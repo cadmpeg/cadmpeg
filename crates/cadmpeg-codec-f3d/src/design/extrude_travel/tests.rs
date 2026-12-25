@@ -267,8 +267,6 @@ fn a_start_group_that_does_not_close_states_no_start() {
     }
 }
 
-/// A group of bodies beside the face group of an extent that ends at a face is
-/// no second end.
 #[test]
 fn an_extrusion_through_all_to_a_face_ends_at_its_face_group() {
     let bodies = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
@@ -282,9 +280,6 @@ fn an_extrusion_through_all_to_a_face_ends_at_its_face_group() {
     assert_eq!(read.end(), Some(&groups[0]));
 }
 
-/// A new body with a distance whose one group is its profile stores no start
-/// group. Another group, a group that does not close, or another operation can
-/// hold or lack the start group.
 #[test]
 fn a_new_body_whose_one_group_is_its_profile_starts_at_an_offset() {
     use DesignConstructionOperandRole::{ExtrudeProfile, Other};
@@ -328,8 +323,6 @@ fn a_new_body_whose_one_group_is_its_profile_starts_at_an_offset() {
     }
 }
 
-/// A group that does not close before the group of a side that goes through
-/// all is the start group where the profile and the bodies are read.
 #[test]
 fn a_through_all_side_does_not_stand_for_an_unclosed_start_group() {
     use DesignConstructionOperandRole::{ExtrudeBodiesA, ExtrudeProfile, Other};

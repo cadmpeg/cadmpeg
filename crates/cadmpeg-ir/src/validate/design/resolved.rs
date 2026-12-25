@@ -175,14 +175,9 @@ struct Resolver<'a, 'g, 'c> {
     graph: &'g RefGraph<'g>,
     geom_first: u32,
     geom_len: usize,
-    /// Maps a `RefGraph` record id index (`0..graph.record_count()`) to its
-    /// first slot in `ir.geometry`, or `None` if absent from `ir.geometry`.
     geom_slot_by_id: Vec<Option<u32>>,
-    /// CSR offsets indexed by `slot - geom_first` (`len == geom_len + 1`).
     derived_child_offsets: Vec<u32>,
-    /// Derived child slots (body -> regions, shell -> faces).
     derived_child_slots: Vec<u32>,
-    /// The entries of `ir.design.names` by the slot of the record they name.
     names_by_slot: OnceLock<SlotNames<'g>>,
 }
 
@@ -443,8 +438,6 @@ pub(crate) fn leaves_state(
     !held && (topology.contains(target) || !IdentitySet::contains(ids, target))
 }
 
-/// The topology arena of each record id of `topology`, keeping the first of
-/// a repeated one.
 fn arenas(topology: &Topology) -> HashMap<&str, Arena, FastBuildHasher> {
     let mut arenas = HashMap::default();
     for (arena, id, _) in records(topology) {

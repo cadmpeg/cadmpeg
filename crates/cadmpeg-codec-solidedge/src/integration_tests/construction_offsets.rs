@@ -103,7 +103,6 @@ fn construction_offset_decodes_and_checks() {
     assert_neutral_model_is_valid(&result);
 }
 
-/// A document whose offset surface takes the faces of `proxy`.
 fn offset_of_faces(proxy: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     use test_support::{cluster_and_map, document, navigator_body, part_body, type_table, Object};
     let mut offset = part_body("JMOffsetSurfaceAssocFunc");

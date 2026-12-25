@@ -209,8 +209,6 @@ pub(crate) fn context() -> cadmpeg_core::decode::DecodeContext<'static> {
     .0
 }
 
-/// The formula that `neutral` states over `references`. Its text names each
-/// parameter by the key of its id.
 pub(crate) fn formula(
     neutral: &str,
     references: &[&cadmpeg_ir::design::ids::ParameterId],

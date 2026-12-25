@@ -19,9 +19,7 @@ use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PieceReading {
-    /// Every piece count equals the pieces of the member-list partition.
     Stored,
-    /// A circle with a coincident twin took an assumed node at angle pi.
     CoincidentCircleAssumed,
 }
 
@@ -500,14 +498,6 @@ fn has_coincident_twin(
     })
 }
 
-/// The piece each member names: piece `ordinal` (counted from 1 along the
-/// curve's stored direction) of the `count` pieces into which the other
-/// curves of `entities` divide the member's line or arc. A circle that no
-/// other curve touches is one piece. A circle whose coincident twin has a
-/// member with the same words and whose count exceeds its nodes by one
-/// takes [`twin_circle_piece`] when `assume_twin_circles` is set. `None` when
-/// an entity is another kind of curve, a member repeats a piece, or an ordinal
-/// or count disagrees with the division.
 fn member_pieces(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],

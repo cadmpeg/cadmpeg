@@ -11,7 +11,6 @@ use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::test_support::{code_count, coedges_of, decode, reported_count};
 use cadmpeg_ir::codec::DecodeResult;
 
-/// A trimmed plane whose outer parameter curve lies 0.1 from its model curve.
 fn shifted_outer(preference: u8) -> DecodeResult {
     let bytes =
         trimmed_plane_with_inner_loop_and_outer_pcurve("106,1,5,0,0.1,0,1.1,0,1.1,1,0.1,1,0.1,0;");
@@ -84,8 +83,6 @@ fn disagreeing_curves_with_no_stated_preference_project_no_face() {
     }
 }
 
-/// A unit square on a plane. `model` and `parameter` state the line that each
-/// boundary representation runs from `(1, 1)`.
 fn composite_square(preference: u8, model: &str, parameter: &str) -> DecodeResult {
     let line = |status, parameters: &str| OwnedTestEntity::new(110, 0, "LINE", status, parameters);
     decode(owned_test_file(&[
@@ -133,8 +130,6 @@ fn a_preferred_parameter_curve_with_a_gap_projects_no_face() {
     assert!(result.ir().geometry.faces.is_empty());
 }
 
-/// The support is the plane `S(u, v) = (u, v, 0)` with `u` from 0.2, and the
-/// middle pole of the parameter curve lies at `u`.
 fn passing_the_lower_bound(preference: i64, u: &str) -> DecodeResult {
     decode(subrange_nurbs_surface_boundary_file_with_pcurve(
         preference,

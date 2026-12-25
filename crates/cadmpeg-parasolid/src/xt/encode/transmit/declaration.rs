@@ -8,11 +8,8 @@
 
 pub(super) struct Descriptor {
     name: &'static str,
-    /// Pointer class; zero for a value field.
     class: u16,
-    /// Value type code of a value field.
     data_type: &'static str,
-    /// Whether the field has variable extent.
     variable: bool,
 }
 
@@ -59,8 +56,6 @@ pub(super) fn declare(name: &str, description: &str, fields: &[Descriptor]) -> O
 }
 
 impl Descriptor {
-    /// The field descriptor: name, pointer class, extent, the value type of a
-    /// value field, and the transmit flag of a variable field.
     pub(super) fn encoded(&self) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         short_string(&mut out, self.name)?;

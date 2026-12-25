@@ -390,7 +390,6 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
 struct IndirectNameTokens<'a> {
     by_object: HashMap<u32, Vec<(&'a str, u16)>>,
     by_value: HashMap<&'a str, Vec<(&'a str, u16)>>,
-    /// Per value, how many names in every lane carry it with an object id.
     identified_by_value: HashMap<&'a str, usize>,
 }
 

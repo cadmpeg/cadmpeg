@@ -443,18 +443,12 @@ impl Stream {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Item {
-    /// An inline shell: points in metres and strips.
     Shell {
-        /// Vertices.
         points: Vec<[f32; 3]>,
-        /// Triangle strips.
         strips: Vec<Vec<u32>>,
     },
-    /// An instance of an earlier item of the same body.
     Instance {
-        /// Index of the source item within the body (over all sub-segments).
         source: usize,
-        /// The affine.
         matrix: [f32; 12],
     },
 }
@@ -467,28 +461,17 @@ pub(crate) struct BodySpec {
 
 #[derive(Debug, Clone)]
 pub(crate) enum NodeSpec {
-    /// A placed instance of a library body.
     Part {
-        /// Segment name, such as `assempart0`.
         segment: String,
-        /// Display name.
         name: String,
-        /// Library body index.
         body: usize,
-        /// The modelling matrix, when the part has one.
         matrix: Option<[f32; 12]>,
-        /// Whether the node carries a `name=` user option.
         user_name: bool,
     },
-    /// A sub-assembly.
     Sub {
-        /// Segment name, such as `subassem3`.
         segment: String,
-        /// Display name.
         name: String,
-        /// Children.
         children: Vec<NodeSpec>,
-        /// The modelling matrix, when the sub-assembly has one.
         matrix: Option<[f32; 12]>,
     },
 }

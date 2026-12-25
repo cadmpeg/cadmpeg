@@ -3,15 +3,12 @@
 use super::*;
 use cadmpeg_core::serde_erase::json;
 
-/// The LP-UTF16 field of `text`.
 fn text_field(text: &str) -> Vec<u8> {
     let mut field = Vec::new();
     lp_utf16(&mut field, text);
     field
 }
 
-/// An eleven-byte discriminator-6 document parameter with the given comment
-/// and the ten-byte expression trailer.
 fn eleven_byte_document(comment: &str) -> Vec<u8> {
     let mut frame = parameter_record(None, "37 mm", "User Parameter", Some("mm"), "w", 3.7);
     frame[22..30].copy_from_slice(&6u64.to_le_bytes());

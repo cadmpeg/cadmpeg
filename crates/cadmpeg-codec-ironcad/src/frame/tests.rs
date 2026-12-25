@@ -25,7 +25,6 @@ fn block_that_inflates_to_another_size_is_rejected() {
     assert!(read(&stream).is_err());
 }
 
-/// Bytes `0, 1, ..., 250, 0, 1, ...` of `length`.
 fn pattern(length: usize) -> Vec<u8> {
     (0..length)
         .map(|index| u8::try_from(index % 251).unwrap())

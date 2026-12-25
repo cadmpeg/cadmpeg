@@ -41,9 +41,7 @@ use super::bytes::{
 pub(crate) struct ConsolidatedPcurveSite {
     pub(crate) knot: FiniteReal,
     pub(crate) point: FiniteVector<2>,
-    /// UV first derivative.
     pub(crate) first_derivatives: FiniteVector<2>,
-    /// UV second derivative.
     pub(crate) second_derivatives: FiniteVector<2>,
 }
 
@@ -556,7 +554,6 @@ impl WidthCodedToken {
     }
 }
 
-/// Length-closed A/B-family frame shared by edge-definition and descriptor records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConsolidatedRawFrame<Offset = usize> {
     pub(crate) pos: Offset,
@@ -664,42 +661,28 @@ pub(crate) struct ConsolidatedFrame {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConsolidatedFamily {
-    /// U32-length A family.
     A,
-    /// U8-length B family.
     B,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConsolidatedRecord {
-    /// Zero-based logical record-source ordinal supplied by the container.
     source_index: usize,
-    /// Byte range in the reconstructed logical record source.
     source_range: Range<usize>,
-    /// Physical placement of the frame.
     placement: ConsolidatedPlacement,
-    /// Record family.
     family: ConsolidatedFamily,
-    /// Header token admitted together with its byte width.
     token: WidthCodedToken,
-    /// Independent flag byte.
     flag: ConsolidatedFrameFlag,
-    /// Record class byte.
     class: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ConsolidatedPlacement {
-    /// A frame contained in one physical extent.
     Contiguous {
-        /// Complete physical frame range.
         range: Range<usize>,
-        /// Physical payload range.
         payload: Range<usize>,
     },
-    /// A frame crossing physical extents.
     Spanning {
-        /// Physical start offset.
         byte_offset: usize,
     },
 }
@@ -825,13 +808,6 @@ pub(crate) fn consolidated_records_in_image(
     )
 }
 
-/// A physical record-source extent proved to lie inside the image it indexes.
-///
-/// A source extent comes from a parsed stream descriptor. The record scanner
-/// reads every byte of the extent, so an extent the image does not hold cannot
-/// be shortened to fit it: [`SourceExtent::within`] refuses to build one, and
-/// the type has no other constructor from parsed values. The complete image is
-/// always its own extent.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SourceExtent(Range<usize>);
 
@@ -859,8 +835,6 @@ pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option
         .map(|range| range.start)
 }
 
-/// The image ranges that hold the bytes of `range`, in stream order. The
-/// stream concatenates `extents`.
 pub(crate) fn image_ranges(
     extents: impl IntoIterator<Item = Range<usize>>,
     range: Range<usize>,
@@ -883,8 +857,6 @@ pub(crate) fn image_ranges(
         .filter(|piece| !piece.is_empty())
 }
 
-/// The bytes of `range` in the stream that concatenates `extents`. Extents of
-/// one stream are disjoint, so a range longer than `data` holds none.
 pub(crate) fn stream_bytes(
     data: &[u8],
     extents: impl IntoIterator<Item = Range<usize>>,
@@ -917,12 +889,6 @@ pub(crate) fn consolidated_records_in_ranges(
     .expect("read the consolidated records from the sources")
 }
 
-/// Inventory records in descriptor-scoped logical sources stated as byte
-/// ranges of `data`.
-///
-/// A range the image does not hold is not an extent of it and states no record
-/// source. Fixture builders state ranges directly; container decode paths carry
-/// [`SourceExtent`] values proved at the directory.
 #[cfg(test)]
 pub(crate) fn consolidated_records_in_range_sources<S, R>(
     data: &[u8],
@@ -944,15 +910,6 @@ where
     .expect("read the consolidated records from the sources")
 }
 
-/// Inventory records in descriptor-scoped logical sources. Physical extents
-/// within one source are visited in logical-offset order. A frame that starts
-/// immediately after a retained frame and spans an extent boundary is retained
-/// as an ordinal-bearing non-contiguous frame; typed payload decoding requires
-/// one physical extent.
-///
-/// A source that states the extent of its allocation journal is read from the
-/// journal start to the journal end, frame by frame. Other sources are scanned
-/// for frame runs.
 pub(crate) fn consolidated_records_in_sources<S, R>(
     data: &[u8],
     sources: S,
@@ -1087,7 +1044,6 @@ fn run_frame_admitted(record: &ConsolidatedRecord) -> bool {
 struct LogicalSource<'a> {
     data: &'a [u8],
     ranges: Vec<Range<usize>>,
-    /// Logical start of each extent.
     starts: Vec<usize>,
     length: usize,
 }
@@ -1179,9 +1135,7 @@ impl<'a> LogicalSource<'a> {
 const JOURNAL_PREFACE_WINDOW: usize = 65_536;
 
 struct StatedJournal {
-    /// Logical start of the first frame.
     start: usize,
-    /// Every frame of the journal, in stored order.
     frames: Vec<ConsolidatedRecord>,
 }
 

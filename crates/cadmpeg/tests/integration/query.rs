@@ -664,9 +664,6 @@ fn check_and_summary_report_the_limits_of_a_partial_document() {
     );
 }
 
-/// The unit cube with one face flipped: its sense disagrees with its loop
-/// winding, so the volume and centroid are unavailable with
-/// `volume.orientation-conflict` (category `input`).
 #[test]
 fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     let dir = tempdir().unwrap();

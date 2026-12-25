@@ -397,9 +397,6 @@ fn a_revision_exact_spline_refuses_a_legacy_cache_on_its_only_write_route() {
     );
 }
 
-/// A positive scale keeps a fit tolerance non-negative, so a scaled
-/// tolerance is refused only when it overflows; the cache contract that
-/// states it keeps its layout.
 #[test]
 fn a_scaled_fit_tolerance_is_refused_only_when_it_overflows() {
     let scale = |value: f64| crate::scalar::PositiveReal::new(value).expect("a positive scale");

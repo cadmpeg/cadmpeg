@@ -42,7 +42,6 @@ pub(crate) fn stream_outcome<T>(outcome: Result<T, StreamFailure>) -> Result<T, 
     }
 }
 
-/// The native token of a codec of format `test`.
 #[cfg(test)]
 pub(crate) fn native_token() -> cadmpeg_ir::native::NativeToken {
     use cadmpeg_core::decode::View;

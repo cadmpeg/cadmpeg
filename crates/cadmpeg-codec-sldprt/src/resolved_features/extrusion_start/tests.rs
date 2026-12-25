@@ -7,7 +7,6 @@ use super::{
 };
 use cadmpeg_test_support::bytes::push_fields;
 
-/// Where the extrusion's block starts.
 const BLOCK_AT: usize = 100;
 const START_TOKEN: [u8; 2] = [0xb0, 0x83];
 
@@ -33,9 +32,6 @@ fn block(with_word: bool) -> Vec<u8> {
     bytes
 }
 
-/// An extrusion payload: padding, the block, and a start object of `kind`
-/// that names its class by token or by declaration. A nonzero type word is
-/// followed by a display dimension.
 fn payload(kind: u32, declared: bool, with_word: bool) -> Vec<u8> {
     let mut payload = vec![0; BLOCK_AT];
     payload.extend(block(with_word));

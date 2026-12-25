@@ -93,10 +93,6 @@ fn repeated<'a>(
     )
 }
 
-/// In a compound-file lane, a refused dimension forms where its sketch
-/// points measure its value within the part's linear tolerance. Beyond it
-/// the dimension stays native, and one loss note names its scalars and
-/// states that their class is unknown.
 #[test]
 fn a_refused_dimension_of_a_compound_lane_is_measured_within_the_linear_tolerance() {
     const TOLERANCE_MM: f64 = 1.0e-3;
@@ -120,12 +116,6 @@ fn a_refused_dimension_of_a_compound_lane_is_measured_within_the_linear_toleranc
     );
 }
 
-/// In a compound-file lane, a driving scalar after a measured refused
-/// dimension, with the same operands and value, takes that dimension's
-/// class and measures the same two sketch points. The lane keeps the first
-/// relation in lane order, forms no second relation on those points, and
-/// one `sketch.dimension-repeated` note names the driving scalar and the
-/// kept relation.
 #[test]
 fn a_following_driving_value_that_repeats_a_measured_refused_dimension_forms_no_second_relation() {
     let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
@@ -161,11 +151,6 @@ fn a_following_driving_value_that_repeats_a_measured_refused_dimension_forms_no_
     );
 }
 
-/// In a compound-file lane, a refused dimension whose relation-class token
-/// names a class outside the point-distance families stays native, and the
-/// loss note names its display and driving scalars. The two relation
-/// classes of [`compound_refused_dimension_lane`] trade names, and each
-/// declaration keeps its end.
 #[test]
 fn a_refused_dimension_of_a_compound_lane_whose_token_names_another_family_stays_native() {
     let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
@@ -200,11 +185,6 @@ fn a_refused_dimension_of_a_compound_lane_whose_token_names_another_family_stays
     );
 }
 
-/// In a compound-file lane, a driving scalar with no operands that carries
-/// the name of a refused dimension's display scalar gives that dimension's
-/// relation its value. Where the sketch points measure that value the
-/// relation forms and holds the driving scalar; elsewhere the loss note
-/// names the display scalar and the driving scalar.
 #[test]
 fn a_detached_driving_value_of_a_refused_dimension_is_held_or_named_in_the_loss_note() {
     for (reach, forms) in [(DRIVING_METRES, true), (0.03, false)] {

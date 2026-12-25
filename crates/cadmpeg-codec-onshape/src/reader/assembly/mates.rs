@@ -198,7 +198,6 @@ struct Connector {
     frame: Transform,
     world: Option<Transform>,
     nested: bool,
-    /// The native path from the root to the mated occurrence.
     steps: Vec<String>,
 }
 type MateResult = Result<Mate, (OnshapeLossCode, String)>;
@@ -365,7 +364,6 @@ fn mated_frame(entity: &Value) -> Mapping<Transform> {
 #[derive(Default)]
 struct Unread {
     ids: Vec<String>,
-    /// Whether a list of quantities is not read, or not read to its end.
     partial: bool,
 }
 

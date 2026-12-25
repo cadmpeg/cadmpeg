@@ -13,127 +13,62 @@ const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("solidcraf
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SolidcraftLossCode {
-    /// The container marker or the document format tag selects no declared
-    /// dialect row.
     SourceDialectUnverified,
-    /// A source attribute leaves out the control characters that its text holds.
     HeaderControlsOmitted,
     /// The ZIP central directory was unreadable and members were recovered
     /// from local headers.
     ContainerDirectoryRecovered,
-    /// A blob reference is not `blobs/<sha256>.<extension>` with a known
-    /// extension.
     BlobReferenceMalformed,
-    /// A blob reference names a member that the container does not hold.
     BlobMissing,
-    /// A blob's SHA-256 differs from the digest in its name.
     BlobDigestMismatch,
-    /// A blob member that no document field references.
     BlobUnreferenced,
-    /// A blob payload was retained without decoding.
     PayloadUndecoded,
-    /// Feature records were retained without decoding.
     HistoryUndecoded,
-    /// Parameter records were retained without decoding.
     ParametersUndecoded,
-    /// A top-level document section was retained without decoding.
     DocumentSectionUndecoded,
-    /// The model cache was retained without decoding.
     ModelCacheUndecoded,
-    /// The design carries no model cache, so it carries no evaluated geometry.
     ModelCacheAbsent,
-    /// A container member outside the design document was retained without
-    /// decoding.
     EntryRetained,
-    /// A drawing container was retained without decoding.
     DrawingUndecoded,
-    /// The document part does not parse as a JSON object.
     DocumentUnreadable,
-    /// The model cache was computed for another document.
     ModelCacheStale,
-    /// The model cache manifest or payload does not follow the cache format.
     ModelCacheMalformed,
-    /// A cached body slice did not decode into neutral topology.
     BodyUndecoded,
-    /// An edge curve has no neutral carrier.
     CurveUntyped,
-    /// A surface-intersection edge takes its leader curve as its carrier.
     CurveApproximated,
-    /// A face surface has no neutral carrier.
     SurfaceUntyped,
-    /// A face's pcurves are in the parameters of a NURBS form that the
-    /// neutral carrier does not use.
     PcurveOmitted,
-    /// A blend face keeps its net as its carrier; its definition stays in
-    /// the retained cache.
     BlendReduced,
-    /// A sweep face keeps its net as its carrier; its definition stays in the cache.
     SweepReduced,
-    /// A ball patch face keeps its net as its carrier; its sphere stays in the cache.
     BallPatchReduced,
-    /// A placed revolution face keeps its net as its carrier; its definition
-    /// stays in the cache.
     RevolutionReduced,
-    /// A face that two shells use is written in the first shell only.
     FaceShared,
-    /// A sketch curve has no neutral sketch entity.
     SketchCurveUntyped,
-    /// A sketch plane depends on the model and is unresolved.
     SketchPlaneUnresolved,
-    /// A sketch constraint has no neutral family.
     SketchConstraintNative,
-    /// A field of a native feature or relation is too long, or has no value
-    /// form, for a native option.
     NativeValueOmitted,
-    /// A joint has no neutral form.
     AssemblyJointUnresolved,
-    /// A joint names an occurrence inside a component that is placed several
-    /// times, and is stated on the first placement.
     AssemblyJointCopyAssumed,
-    /// A limit of a joint is no range of two numbers.
     AssemblyJointLimitsUnread,
-    /// A placement of or in a component the document does not hold, or one
-    /// that makes a component contain itself, is not placed.
     AssemblyOccurrenceUnplaced,
-    /// The transform of an occurrence is absent or does not read, so the
-    /// occurrence states no placement.
     AssemblyPlacementUnread,
-    /// Joint links and motion studies were retained without decoding.
     AssemblyLinksUndecoded,
-    /// A change the design lists as pending and the decoder does not read.
     PendingChangeUnread,
-    /// A split piece named a side that was read from its saved witness point.
     SplitSideInferred,
-    /// A look's opacity is outside the closed unit interval, so the look is
-    /// read as opaque.
     LookOpacityUnread,
-    /// The writer replaced an unsupported result or history prefix with STEP.
     WriterHistoryStepFallback,
-    /// A text parameter has no numeric value, so the writer omits it.
     WriterTextParameterOmitted,
-    /// The sheet's parameters remain editable without the sheet layout.
     WriterSpreadsheetLayoutOmitted,
-    /// No constraint, role or feature uses the omitted sketch text.
     WriterSketchTextOmitted,
-    /// Curve ends at one place get a joint that the source does not state.
     WriterSketchJointAssumed,
-    /// A presentation feature has no geometric effect, so the writer omits it.
     WriterPresentationFeatureOmitted,
-    /// Component and occurrence records replace an assembly timeline marker.
     WriterAssemblyMarkerOmitted,
-    /// A weldment or body-export marker changes no body, and the target has no such item.
     WriterProductMarkerOmitted,
-    /// Occurrence transforms retain only the final captured position.
     WriterPositionHistoryBaked,
-    /// A mirror keeps the stored plane, because its source names the plane by a record that the writer cannot follow.
     WriterMirrorPlaneBaked,
-    /// An offset plane keeps its place, and the component of its parent plane is not written.
     WriterPlaneComponentOmitted,
-    /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
     WriterSuppressedOccurrenceOmitted,
-    /// A component that only suppressed occurrences reach is left out with its bodies and features.
     WriterSuppressedComponentOmitted,
-    /// A `Joint` or `Place` feature that uses an omitted occurrence is left out.
     WriterSuppressedOccurrenceFeatureOmitted,
 }
 

@@ -14,7 +14,6 @@ use super::{
     NurbsCurve2d, TextCurve, TextCurve2d, TextSurface, MAX_GEOMETRY_NESTING_DEPTH,
 };
 
-/// The `count` records of a geometry table.
 pub(super) fn read_table<S: RecordSource, T>(
     source: &mut S,
     count: usize,
@@ -49,7 +48,6 @@ fn unknown_family<S: RecordSource>(
     ))
 }
 
-/// `range`, the parameter range that `label` stores in increasing order.
 pub(super) fn increasing_range(
     label: &str,
     range: [FiniteReal; 2],
@@ -62,7 +60,6 @@ pub(super) fn increasing_range(
     Ok(range)
 }
 
-/// A vector that `label` stores and that is not zero.
 fn read_direction(
     source: &mut impl RecordSource,
     label: &str,
@@ -82,7 +79,6 @@ pub(super) fn read_range(
     increasing_range(label, range)
 }
 
-/// `record`, which `admit` accepts as the basis of one more inline record.
 fn nested<T, N>(admit: fn(T) -> Result<N, String>, record: T) -> Result<N, CodecError> {
     admit(record).map_err(CodecError::Malformed)
 }
@@ -248,8 +244,6 @@ pub(super) fn read_curve(
     })
 }
 
-/// The location, axis, and x direction of a conic. The y direction, which
-/// follows them, is the product of the two directions.
 fn read_conic_frame(
     source: &mut impl RecordSource,
 ) -> Result<(FinitePoint3, FiniteVector3, FiniteVector3), CodecError> {
@@ -308,7 +302,6 @@ pub(super) fn read_surface(
     })
 }
 
-/// A surface of `kind` 1 to 5, which starts with its frame.
 fn read_analytic_surface(
     source: &mut impl RecordSource,
     kind: u8,
@@ -370,7 +363,6 @@ fn frame_v_reversed(axis: Vector3, x_axis: Vector3, y_axis: Vector3) -> bool {
     ) < 0.0
 }
 
-/// The values of a curve record of a Bezier or a B-spline form.
 struct SplineRecord<P> {
     degree: u32,
     knots: Vec<FiniteReal>,
@@ -379,7 +371,6 @@ struct SplineRecord<P> {
     periodic: bool,
 }
 
-/// A Bezier curve whose poles each store `reals` values.
 fn read_bezier<S: RecordSource, P>(
     source: &mut S,
     reals: usize,
@@ -399,8 +390,6 @@ fn read_bezier<S: RecordSource, P>(
     })
 }
 
-/// A B-spline curve whose poles each store `reals` values. `knot_bound` gives
-/// the most knots from the pole count and the degree.
 fn read_bspline<S: RecordSource, P: Clone>(
     source: &mut S,
     reals: usize,
@@ -487,7 +476,6 @@ fn checked_grid_count(u_count: usize, v_count: usize, label: &str) -> Result<usi
         .ok_or_else(|| CodecError::malformed(format_args!("{label} pole count overflows")))
 }
 
-/// Poles with the weights of a rational record.
 type Poles<P> = (Vec<P>, Option<Vec<FiniteReal>>);
 
 fn read_pole_grid(
@@ -503,7 +491,6 @@ fn read_pole_grid(
     })
 }
 
-/// `count` poles, each followed by its weight when the record is rational.
 fn weighted_poles<S: RecordSource, P>(
     source: &mut S,
     count: usize,
@@ -521,8 +508,6 @@ fn weighted_poles<S: RecordSource, P>(
     Ok((poles, weights))
 }
 
-/// The knot vector of `count` distinct knots with their multiplicities, which
-/// number at most `maximum` together.
 pub(super) fn read_knots(
     source: &mut impl RecordSource,
     count: usize,
@@ -546,9 +531,6 @@ pub(super) fn read_knots(
     Ok(knots)
 }
 
-/// The knot vector length of a nonperiodic B-spline with `poles` poles of
-/// degree `degree`. A periodic B-spline stores fewer knots, so this bounds
-/// every B-spline's knot multiplicities.
 fn knot_vector_length(poles: usize, degree: u32) -> Result<usize, CodecError> {
     usize::try_from(degree)
         .ok()
@@ -556,8 +538,6 @@ fn knot_vector_length(poles: usize, degree: u32) -> Result<usize, CodecError> {
         .ok_or_else(|| CodecError::Malformed("B-spline knot vector length overflows".into()))
 }
 
-/// The most knots a parameter curve keeps: a surplus vector up to
-/// `KEPT_PCURVE_KNOTS` is read as stored, and the transfer refuses the pcurve.
 fn parameter_curve_knot_bound<S: RecordSource>(
     _: &S,
     poles: usize,
@@ -691,7 +671,6 @@ pub(super) fn normalize_periodic_surface(
     .map_err(|error| CodecError::Malformed(error.to_string()))
 }
 
-/// The poles of a Bezier form of degree `degree` along one parameter.
 fn pole_count_of(degree: u32) -> Result<usize, CodecError> {
     usize::try_from(degree)
         .ok()
@@ -699,7 +678,6 @@ fn pole_count_of(degree: u32) -> Result<usize, CodecError> {
         .ok_or_else(|| CodecError::malformed("Bezier degree overflows"))
 }
 
-/// The clamped knot vector of a Bezier form with `poles` poles.
 fn clamped_bezier_knots(poles: usize) -> Result<Vec<FiniteReal>, CodecError> {
     poles
         .checked_mul(2)

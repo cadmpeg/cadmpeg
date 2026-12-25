@@ -187,9 +187,6 @@ fn sphere_pcurve_is_latitude_first() {
     sphere_case(-2.5, true);
 }
 
-/// A torus record and its native point at minor angle `first` and major
-/// angle `second`, negated by `reverse_v`. The native point uses the
-/// magnitude of the minor radius.
 fn torus_case(major: f64, minor: f64, reverse_v: bool) {
     let center = [-1.0, 0.5, 2.0];
     let axis = [0.0, 1.0, 0.0];

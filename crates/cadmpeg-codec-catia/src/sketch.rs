@@ -43,7 +43,6 @@ pub(crate) fn transfer<'a>(
 
 struct SketchRecords<'n, 'a> {
     named: &'n NamedRecords<'a>,
-    /// `None` marks an identity that two or more objects carry.
     design_objects: HashMap<&'a str, Option<&'a CatiaDesignObject>>,
     graph_scope: &'n ModelingGraphScope,
 }

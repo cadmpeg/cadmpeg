@@ -408,9 +408,6 @@ fn a_later_match_refused_by_the_assumption_gate_charges_no_later_curve_loss() {
 
 type StoredMember = (u32, u32, [u32; 2]);
 
-/// A selection of one selected region with the loops `own`, each with whether
-/// it is a hole, made up of `atomics`. Each atomic region is an exterior loop
-/// and an optional hole loop.
 fn atomic_operand_of_loops(
     own: &[(&[StoredMember], bool)],
     atomics: &[(&[StoredMember], Option<&[StoredMember]>)],
@@ -441,7 +438,6 @@ fn atomic_operand_of_loops(
     })).unwrap()
 }
 
-/// A plate of curves 1 to 4 with a square island of curves 5 to 8.
 fn plate_with_island() -> Vec<SketchEntity> {
     let id = rounded_id();
     vec![
@@ -460,8 +456,6 @@ fn island(flag: u32, primaries: std::ops::RangeInclusive<u32>) -> Vec<StoredMemb
     primaries.map(|primary| (primary, flag, [1, 1])).collect()
 }
 
-/// The exterior curves of each region that `profile` selects on `entities`.
-/// `None` when the selection stays unread.
 fn selected_exteriors(
     entities: &[SketchEntity],
     profile: &DesignSketchProfileOperand,
@@ -520,7 +514,6 @@ fn a_clockwise_exterior_loop_selects_the_face_that_the_atomic_regions_leave_open
     let filled = selected_exteriors(&entities, &exterior).unwrap();
     assert_eq!(filled, [plate_only[0].clone(), (5..=8).collect()]);
 
-    // The atomic regions hold the face already.
     let held = atomic_operand_of_loops(&loops(false), &[plate, (inner.as_slice(), None)]);
     assert_eq!(selected_exteriors(&entities, &held).unwrap(), filled);
 }

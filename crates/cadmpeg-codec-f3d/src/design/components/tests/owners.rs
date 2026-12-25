@@ -229,8 +229,6 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
     }
 }
 
-/// A history-only body-map pair at `offset` whose body has the entity suffix
-/// `suffix`, as the wire form states one: no body and no owner.
 fn history_only(offset: u64, suffix: u64) -> crate::records::bodies::DesignBodyBinding {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "id": format!("{}:design-body-binding#{offset}", super::STREAM),

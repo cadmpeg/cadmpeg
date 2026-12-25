@@ -29,10 +29,8 @@ const EPS: f64 = 1.0e-12;
 const UNREAD: &str = "feature.operand-not-transferred";
 const VERSIONS: [&str; 3] = ["0.21.2", "1.0.2", "1.1.4"];
 
-/// A turn about an axis: the angle in degrees, and the axis.
 type Turn = (f64, [f64; 3]);
 const NO_TURN: Turn = (0.0, [0.0, 0.0, 1.0]);
-/// The turn that `F16h` stores, which gives the normal -Z.
 const DOWN: Turn = (180.0, [0.0, 1.0, 0.0]);
 
 fn recipe(file: &str) -> Vec<u8> {
@@ -71,8 +69,6 @@ fn support(links: &[(&str, &str)]) -> String {
     )
 }
 
-/// `file` with the values of the properties `changes` of its datum plane
-/// replaced.
 fn changed(file: &str, changes: &[(&str, String)]) -> Vec<u8> {
     rewrite_entry(&recipe(file), "Document.xml", |document| {
         let mut document = String::from_utf8(document.to_vec()).expect("UTF-8 document");
@@ -95,7 +91,6 @@ fn changed(file: &str, changes: &[(&str, String)]) -> Vec<u8> {
 
 struct Decoded {
     ir: CadIr,
-    /// The messages of the losses of unread operands of the datum plane.
     refused: Vec<String>,
 }
 
@@ -129,7 +124,6 @@ impl Decoded {
         plane
     }
 
-    /// The relation and the sense of each input of the plane.
     fn roles(&self) -> Vec<Option<(Relation, Option<bool>)>> {
         self.plane()
             .inputs
@@ -142,7 +136,6 @@ impl Decoded {
             .collect()
     }
 
-    /// The value of the parameter that the ratio of `input` names.
     fn ratio(&self, input: &ConstructionInput) -> f64 {
         let Some(ScalarDimension::Ratio(Dimension::Parameter(id))) = &input.value else {
             panic!("ratio of a parameter: {:?}", input.value)
@@ -164,7 +157,6 @@ impl Decoded {
         value.get()
     }
 
-    /// Asserts that the plane is at `origin` with `normal`.
     #[track_caller]
     fn assert_frame(&self, origin: [f64; 3], normal: [f64; 3]) {
         let resolved = self.plane().resolved.as_ref().expect("resolved plane");
@@ -178,7 +170,6 @@ impl Decoded {
         }
     }
 
-    /// Asserts that the plane is normal to an edge at `ratio` from its start.
     #[track_caller]
     fn assert_normal_to_edge(&self, ratio: f64, against: bool) {
         assert_eq!(
@@ -195,7 +186,6 @@ impl Decoded {
         assert!(self.refused.is_empty(), "{:?}", self.refused);
     }
 
-    /// Asserts that `input` picks the element `name` of the feature `owner`.
     #[track_caller]
     fn assert_element(&self, input: &ConstructionInput, owner: &str, name: &str) {
         let [picked] = picks(input) else {
@@ -215,7 +205,6 @@ impl Decoded {
         assert_eq!(stored.as_str(), name);
     }
 
-    /// Asserts that the plane has no role, for `reason`.
     #[track_caller]
     fn assert_unproven(&self, reason: &str) {
         assert_eq!(self.roles(), [None]);
@@ -237,12 +226,10 @@ fn picks(input: &ConstructionInput) -> &[Picked] {
     picks.as_slice()
 }
 
-/// `F16h` with `changes`.
 fn edge(changes: &[(&str, String)]) -> Decoded {
     Decoded::of(changed("1.1.4-F16h", changes))
 }
 
-/// `F16f` with `changes`.
 fn cylinder(changes: &[(&str, String)]) -> Decoded {
     Decoded::of(changed("1.1.4-F16f", changes))
 }
@@ -270,8 +257,6 @@ fn a_fraction_is_measured_from_the_start_of_the_edge() {
     decoded.assert_normal_to_edge(0.25, true);
 }
 
-/// Each curve has a plane at 0.3 and a turned one at 0.6. The edges of the box
-/// run with and against its faces.
 #[test]
 fn a_fraction_is_of_the_parameter_range_from_the_start_of_each_curve() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -315,7 +300,6 @@ fn a_fraction_is_of_the_parameter_range_from_the_start_of_each_curve() {
             )
         };
         assert_eq!(relation(at), (Relation::AtParameter, Some(false)), "{name}");
-        // The turn is a step after the attachment.
         assert_eq!(relation(normal), (Relation::Perpendicular, Some(true)));
         let id = match &at.value {
             Some(ScalarDimension::Ratio(Dimension::Parameter(id))) if by_length => id,
@@ -426,7 +410,6 @@ fn a_second_reference_of_a_normal_plane_states_no_role() {
 
 #[test]
 fn a_plane_normal_to_a_circle_is_at_its_fraction_of_the_turn() {
-    // A quarter of the turn is at +Y, where the circle runs towards -X.
     let decoded = cylinder(&[
         ("MapMode", r#"<Integer value="7"/>"#.to_owned()),
         ("MapPathParameter", fraction(0.25)),
@@ -457,8 +440,6 @@ fn a_tangent_plane_states_its_face_and_its_vertex() {
         );
         decoded.assert_frame([0.0, -10.0, 0.0], [0.0, -1.0, 0.0]);
         decoded.assert_element(&decoded.plane().inputs[0], "Pad", "Face1");
-        // The owner of the vertex comes after the plane in the Body. It has
-        // its own geometry, so the pick needs no state that holds it.
         decoded.assert_element(&decoded.plane().inputs[1], owner, "Vertex1");
         assert!(
             decoded.refused.is_empty(),

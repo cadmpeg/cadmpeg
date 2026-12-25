@@ -276,8 +276,6 @@ fn a_type_49_constraint_is_horizontal() {
     assert_eq!([end.get().u, end.get().v], [3.0, 0.0]);
 }
 
-/// An axis operand is an axis of the sketch only when the sketch's support
-/// lists it.
 #[test]
 fn an_axis_that_the_support_does_not_list_is_no_operand() {
     native(&decode_with_axes(
@@ -415,8 +413,6 @@ fn a_type_34_constraint_puts_a_point_on_an_operand_or_a_line_on_a_line() {
     ));
 }
 
-/// The last operand of type 45 is the mirror line, and the last operand of
-/// type 46 is the equidistant point.
 #[test]
 fn the_last_of_three_operands_is_the_mirror_line_or_the_equidistant_point() {
     let symmetric = decode_constraint(

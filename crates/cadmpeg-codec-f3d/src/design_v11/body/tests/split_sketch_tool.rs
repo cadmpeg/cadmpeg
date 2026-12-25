@@ -127,7 +127,6 @@ fn with_spatial_entities(document: Document) -> Document {
 
 #[derive(Clone, Copy)]
 enum StoredVector {
-    /// The record has no direction.
     Absent,
 }
 

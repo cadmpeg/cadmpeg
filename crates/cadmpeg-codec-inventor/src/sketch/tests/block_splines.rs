@@ -35,7 +35,6 @@ fn a_block_instance_places_the_splines_of_its_definition() {
     else {
         panic!("spline geometry");
     };
-    // The pole (0, 2) after a quarter turn and 5 cm along the u axis.
     assert_eq!(curve.control_points()[1].get(), Point2::new(30.0, 0.0));
     assert_eq!(
         spline.endpoint_refs,

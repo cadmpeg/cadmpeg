@@ -125,7 +125,6 @@ fn two_lines_bound_no_area_and_an_arc_with_its_chord_does() {
     assert!(bounds_area(&pair(&[0, 1, 2]), is_line));
 }
 
-/// The path as its signed curves, whether it closes and whether it is stated.
 fn run(ends: &[[&str; 2]], key: impl Fn(usize) -> usize) -> Option<(Vec<i32>, bool, bool)> {
     path(ends, key).map(|path| (signed(&path.links), path.closed, path.stated()))
 }
@@ -137,7 +136,6 @@ fn a_path_runs_the_way_of_more_of_its_curves() {
     assert_eq!(run(&forward, stored), Some((vec![1, 0, 2], false, true)));
     let mixed = [["b", "a"], ["c", "b"], ["c", "d"]];
     assert_eq!(run(&mixed, stored), Some((vec![-3, 1, 0], false, false)));
-    // Curves 1 and 2 outvote the first curve, which still starts the ring.
     let ring = [["a", "b"], ["c", "b"], ["a", "c"]];
     assert_eq!(run(&ring, stored), Some((vec![-1, 2, 1], true, false)));
 }

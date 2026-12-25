@@ -91,8 +91,6 @@ impl<'a> PipeIndex<'a> {
             })),
             groups: HashMap::new(),
         };
-        // Dynamic class tags number each segment's type rows from 256 in
-        // MetaStream order.
         let mut ordered = types
             .iter()
             .filter_map(|data| Some((design_segment(data.id())?, data)))

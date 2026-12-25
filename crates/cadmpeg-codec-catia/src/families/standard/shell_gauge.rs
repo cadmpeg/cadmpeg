@@ -96,7 +96,6 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
 struct LoopVotes {
     with: usize,
     against: usize,
-    /// Weaker readings, which decide only when no other reading exists.
     near_with: usize,
     near_against: usize,
 }
@@ -183,7 +182,6 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
 
 struct DisplayBoundary {
     corners: HashMap<VertexId, usize>,
-    /// The boundary points from each corner to the next corner.
     runs: HashMap<usize, Vec<usize>>,
     points: Vec<[f64; 3]>,
 }
@@ -347,7 +345,6 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
     Ok(votes)
 }
 
-/// The loops joined by shared edges, in loop order.
 fn loop_components(ir: &CadIr, index: &Places) -> Vec<Vec<LoopId>> {
     let loops = &ir.geometry.loops;
     let uses = loops.iter().enumerate().flat_map(|(position, loop_)| {
@@ -444,7 +441,6 @@ fn surface_normal_at<'ctx, 'arena: 'ctx>(
 
 pub(crate) type Triangle = [[f64; 3]; 3];
 
-/// The display triangles that name each face.
 pub(crate) fn face_triangle_map(ir: &CadIr) -> HashMap<FaceId, Vec<Triangle>> {
     let mut triangles = HashMap::<FaceId, Vec<Triangle>>::new();
     for tessellation in &ir.model.tessellations {
@@ -569,8 +565,6 @@ fn segment_distance(start: [f64; 3], end: [f64; 3], point: [f64; 3]) -> f64 {
 use super::point_run::{dot, sub};
 use cadmpeg_ir::math::array::cross;
 
-/// Display triangles over the first loop of each face, in the direction of that
-/// loop.
 #[cfg(test)]
 pub(crate) fn attach_loop_mesh(ir: &mut CadIr) {
     use cadmpeg_ir::tessellation::{
@@ -924,8 +918,6 @@ mod tests {
         ir.geometry.faces.extend(extra.geometry.faces);
     }
 
-    /// One face over `points` with one loop through the edges of each entry of
-    /// `loops`, with the display triangles `triangles` over the same points.
     fn patch(
         surface: SolvedSurfaceGeometry,
         points: &[Point3],

@@ -739,7 +739,6 @@ fn generated_f3d_rewrites_topology_bound_nurbs_curve() {
         .any(|curve| curve == &expected));
 }
 
-/// The first pole of the first pcurve that `smbh` decodes to.
 #[track_caller]
 fn first_pcurve_pole(smbh: &[u8], context: &str) -> Option<cadmpeg_ir::math::Point2> {
     let result = decode_smbh(smbh, context);

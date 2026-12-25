@@ -122,8 +122,6 @@ fn fillet_selection(
     }
 }
 
-/// Each end of an edge takes the dimension of its own control vector, also where another edge has
-/// the same two radii. An edge without endpoint references shares radii that all the others have.
 #[test]
 fn edges_of_equal_radii_keep_the_dimensions_of_their_own_vertices() {
     let names = ["D0", "D01", "D02", "D03"];

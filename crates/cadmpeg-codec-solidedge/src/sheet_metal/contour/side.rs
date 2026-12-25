@@ -23,15 +23,10 @@ const FIRST_NEIGHBOUR: &str = "the first profile member has a neighbour at each 
 
 #[derive(Debug, PartialEq, Eq)]
 struct Walk {
-    /// The walk runs against the stored direction of the curve.
     against: bool,
-    /// The assumption that gives the start of the walk.
     assumed: &'static str,
 }
 
-/// The walk along the open chain `curves`, which are in member list order,
-/// relative to the curve `target`. The walk starts at the free end of the
-/// first curve.
 fn walk(curves: &[[Point; 2]], target: usize) -> Result<Walk, String> {
     let found = chains(&joints(curves.iter().copied()));
     let links = match found.as_slice() {

@@ -73,8 +73,6 @@ fn a_segment_with_either_pattern_family_reads_its_count_bindings() {
     }
 }
 
-/// The count property ordinal of the fixture pattern's first direction, and the
-/// parameter record that ordinal 70 holds.
 const FIXTURE_COUNT: u32 = 86;
 
 fn bound_index(

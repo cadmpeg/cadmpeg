@@ -729,7 +729,6 @@ impl Visitor<'_> for UnitContent<'_> {
     }
 }
 
-/// The deserializer of a field that the object does not state, as serde's.
 struct Missing(&'static str);
 
 impl<'de> Deserializer<'de> for Missing {

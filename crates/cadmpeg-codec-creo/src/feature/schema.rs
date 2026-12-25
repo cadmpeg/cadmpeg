@@ -21,7 +21,6 @@ pub(crate) enum SchemaClass {
     Unknown(UnknownSchemaClass),
 }
 
-/// Unclassified code, constructed only by normalizing an encoded integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UnknownSchemaClass(u32);
 

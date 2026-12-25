@@ -22,7 +22,6 @@ pub(crate) struct SketchFrame {
 }
 
 impl SketchFrame {
-    /// The design frame: origin, u as x, normal as z, and z × x as y.
     pub(crate) fn design(self) -> Option<FrameValue> {
         FrameValue::from_normal_and_u_axis(
             FinitePoint3::new(self.origin)?,
@@ -81,12 +80,10 @@ pub(crate) struct SketchRecord {
     pub(crate) curves: Vec<SketchCurve>,
     pub(crate) splines: Vec<SketchSpline>,
     pub(crate) projections: Vec<SketchProjection>,
-    /// The ends of the lines whose length a constraint states.
     pub(crate) line_ends: Vec<SketchEntity<Planar>>,
     /// The points that stand at the ends and the centers of curves, each with
     /// one such role.
     pub(crate) roles: Vec<(SketchEntityId, EntityRole<Planar>)>,
-    /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
     pub(crate) unstated_constraints: bool,
     pub(crate) unread: Unread,
 }

@@ -61,9 +61,6 @@ fn a_conic_reads_its_rational_quadratic_poles_in_millimetres() {
     );
 }
 
-/// The base members of a conic for base-type `version` (`7`, `8`, or `9`),
-/// with `fixed`, `a`, `b`, `construction`, an empty counted reference list,
-/// and `projected`.
 fn conic_members(
     version: u32,
     fixed: u8,

@@ -256,14 +256,12 @@ pub(crate) fn triangle_flux(corners: [Point3; 3], origin: Point3) -> ([f64; FLUX
 pub(crate) struct FluxFrame<'a, 'ir> {
     pub(crate) chart: &'a Chart<'ir>,
     pub(crate) origin: Point3,
-    /// The length the quadrature targets are relative to.
     pub(crate) scale: f64,
     pub(crate) reach: f64,
     /// The components whose accuracy the quadrature targets; the others
     /// ride along on the same panels.
     pub(crate) active: [bool; FLUX],
     pub(crate) exact_orientation: bool,
-    /// Optional per-face precomputed span bases.
     pub(crate) span_bases: Option<&'a crate::canonical::surface::FaceSpanBases>,
 }
 

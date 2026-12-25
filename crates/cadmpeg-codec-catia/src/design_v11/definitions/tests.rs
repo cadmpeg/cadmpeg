@@ -281,9 +281,6 @@ fn an_axis_system_has_its_stored_frame() {
     near(vector(&frame["resolved"]["z_axis"]), [0.0, -1.0, 0.0]);
 }
 
-/// The coordinates of a point on a plane are in a frame on that plane. The
-/// second coordinate is along the stored direction. Without that direction,
-/// and from a reference point, the reading is assumed.
 #[test]
 fn a_point_on_a_plane_has_two_coordinates() {
     let point = |second: Option<[f64; 3]>, from: Option<u8>| {
@@ -340,7 +337,6 @@ fn a_point_on_a_plane_has_two_coordinates() {
     assert!(assumed(&point(Some([-1.0, 0.0, 0.0]), Some(40))));
 }
 
-/// A definition that selects itself through its reference has no position.
 #[test]
 fn a_cycle_of_definitions_has_no_position() {
     let mut records = offset(0, xy_plane());

@@ -158,8 +158,6 @@ fn a_corner_round_or_corner_chamfer_keeps_only_its_own_operand_loss() {
     }
 }
 
-/// A fillet that projects as an operation, with a second edge set whose items
-/// store `second` index-reference lists.
 fn projected_two_set_fillet(
     ctx: &DecodeContext<'_>,
     first: &[&[u32]],
@@ -213,7 +211,6 @@ fn projected_two_set_fillet(
     (inventory, feature)
 }
 
-/// Replaces the selection of the first fillet group with a resolved one.
 fn resolve_first_group(feature: &mut FeatureRead) {
     let Some(Operation::Fillet { sets }) = &mut feature.operation else {
         panic!("fillet")

@@ -213,7 +213,6 @@ impl<'m> BodyNames<'m> {
     }
 }
 
-/// The common prefix of a name record, up to its first list.
 fn name_prefix(cursor: &mut Cursor<'_>, form: u32) -> Result<(), CodecError> {
     cursor.u32("name header value")?;
     cursor.u16("name header id")?;

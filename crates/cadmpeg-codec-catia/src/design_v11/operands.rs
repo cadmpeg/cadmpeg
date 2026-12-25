@@ -130,16 +130,10 @@ pub(super) struct Open {
     pub(super) unplaced: Vec<String>,
     surface_sides: Vec<String>,
     surface_readings: Vec<String>,
-    /// Feature records that take their whole profile sketch, a contour of which
-    /// they can leave out.
     profiles: Vec<String>,
-    /// Feature records whose stored `Profile` or `ExtendedProfile` field gives
-    /// no profile.
     unread_profiles: Vec<String>,
-    /// Features whose profile member and body disagree on the sketch.
     profile_identities: Vec<String>,
     sheet_readings: Vec<String>,
-    /// Selected records that stand for an element of another document.
     external: BTreeSet<String>,
 }
 
@@ -346,9 +340,7 @@ pub(super) struct Value {
 }
 
 enum StoredSize<S> {
-    /// The ribbon has no size field.
     Absent,
-    /// The part of the size that has a reading, and whether that is all of it.
     Stored { size: Option<S>, complete: bool },
 }
 
@@ -361,7 +353,6 @@ impl<S> StoredSize<S> {
 
 struct TurnEnd {
     limit: Limit<Angle>,
-    /// The stored angle, where it has a reading.
     degrees: Option<f64>,
 }
 
@@ -381,9 +372,7 @@ fn lacks(record: &NamedRecord<'_>, names: &[&str]) -> bool {
 
 #[derive(Default)]
 pub(super) struct BodyIdentities {
-    /// The body that lists each feature, by entity.
     bodies: HashMap<u32, u32>,
-    /// The nonzero identity of each member, by body and member entity.
     members: HashMap<(u32, u32), u32>,
 }
 
@@ -407,10 +396,7 @@ impl BodyIdentities {
 }
 
 enum Listed<'r, 'a> {
-    /// The one element.
     Element(&'r NamedRecord<'a>),
-    /// A sketch for which the `Profile` record and the body state different
-    /// persistent identities.
     Mismatch {
         profile: &'r NamedRecord<'a>,
         sketch: &'r SketchId,
@@ -705,8 +691,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(value(target)?.filter(|value| value.kind == kind))
     }
 
-    /// The parameter of the value of kind `kind` that field `name` selects,
-    /// where `accepts` takes the stored value.
     fn parameter(
         &self,
         record: &NamedRecord<'a>,
@@ -1177,7 +1161,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The turn between two ends. The sense of a partial turn is assumed.
     fn turn(
         &mut self,
         record: &NamedRecord<'a>,

@@ -37,8 +37,6 @@ fn a_support_side_whose_placed_support_overflows_misses_its_contract_by_inf() {
     );
 }
 
-/// The parabola with vertex `vertex` along x, opening in y, with focal
-/// distance `focal`: its point at `t` is `vertex + (focal t^2, 2 focal t, 0)`.
 fn parabola(vertex: Point3, focal: f64) -> SolvedCurveGeometry {
     SolvedCurveGeometry::Parabola(
         crate::geometry::analytic::ParabolaCurve::try_new(

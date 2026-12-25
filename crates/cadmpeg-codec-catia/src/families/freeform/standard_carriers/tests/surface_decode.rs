@@ -199,7 +199,6 @@ fn u32_a34_implied_interiors_above_degree3_charge_a_loss_except_degree5() {
     assert_eq!(explicit.v_count(), 7);
     assert!(explicit_refusal.take_notes().is_empty());
 
-    // Degree 7 repeats an interior knot 5 times: 8 + 5 + 8 - 8 poles.
     let (high, mut high_refusal) = decode(&frame(7, &[0.0, 1.0, 3.0], 13, None));
     let high = high.expect("degree-7 multi-span surface");
     assert_eq!((high.v_degree(), high.v_count()), (7, 13));

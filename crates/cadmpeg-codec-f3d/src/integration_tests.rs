@@ -96,6 +96,7 @@ mod fusion_section_edges;
 mod fusion_sheet_metal_convert;
 mod fusion_sheet_metal_rule;
 mod fusion_sheet_metal_seams;
+mod fusion_sheet_metal_unfold;
 mod fusion_shell_removed_faces;
 mod fusion_silhouette_split;
 mod fusion_sketch_origins;
@@ -716,9 +717,6 @@ fn an_explicit_catalog_row_does_not_replay_a_different_dialect() {
     assert_ne!(written, source, "the source archive must not be replayed");
 }
 
-/// The patch path names a dialect too, and it is the source's: patching
-/// rewrites members inside the retained archive and never its `Manifest.dat`,
-/// so the output is still whatever the source was.
 #[test]
 fn the_patch_path_names_the_preserved_dialect() {
     let result = decode(f3d_with_smbh_and_manifest_version(

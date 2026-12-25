@@ -21,11 +21,8 @@ const ROW_OPEN: u8 = 0xe3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum SurfaceOwner {
-    /// `list_type` `62`: the body whose identifier is `list_id`.
     Body(u32),
-    /// `list_type` `39`: the quilt whose identifier is `list_id`.
     Quilt(u32),
-    /// Null `list_id` and `list_type`.
     Unowned,
 }
 
@@ -160,7 +157,6 @@ pub(crate) fn quilt_geometry_ids<'a>(
     let by_id = |rows: &'a [SurfaceRow]| unique_index(rows.iter().map(|row| (row.id, row)));
     let visible = by_id(surface_rows);
     let datums = by_id(active_datum_rows);
-    // The rows of the complete chains have an answer.
     let mut complete = HashMap::new();
     for root in roots {
         follow(*root, &mut complete, |id| {

@@ -973,41 +973,23 @@ impl TryFrom<GuiDocumentRecordWire> for GuiDocumentRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AnnotationRuntimeType {
-    /// The `App::Annotation` runtime type.
     Annotation,
-    /// The `App::AnnotationLabel` runtime type.
     AnnotationLabel,
-    /// The `TechDraw::DrawViewAnnotation` runtime type.
     DrawViewAnnotation,
-    /// The `TechDraw::DrawViewAnnotationPython` runtime type.
     DrawViewAnnotationPython,
-    /// The `TechDraw::DrawRichAnno` runtime type.
     DrawRichAnno,
-    /// The `TechDraw::DrawRichAnnoPython` runtime type.
     DrawRichAnnoPython,
-    /// The `TechDraw::DrawViewDimension` runtime type.
     DrawViewDimension,
-    /// The `TechDraw::DrawViewDimExtent` runtime type.
     DrawViewDimExtent,
-    /// The `TechDraw::LandmarkDimension` runtime type.
     LandmarkDimension,
-    /// The `TechDraw::DrawViewBalloon` runtime type.
     DrawViewBalloon,
-    /// The `TechDraw::DrawLeaderLine` runtime type.
     DrawLeaderLine,
-    /// The `TechDraw::DrawLeaderLinePython` runtime type.
     DrawLeaderLinePython,
-    /// The `TechDraw::DrawViewSymbol` runtime type.
     DrawViewSymbol,
-    /// The `TechDraw::DrawViewSymbolPython` runtime type.
     DrawViewSymbolPython,
-    /// The `TechDraw::DrawViewImage` runtime type.
     DrawViewImage,
-    /// The `TechDraw::DrawViewImagePython` runtime type.
     DrawViewImagePython,
-    /// The `TechDraw::DrawWeldSymbol` runtime type.
     DrawWeldSymbol,
-    /// The `TechDraw::DrawWeldSymbolPython` runtime type.
     DrawWeldSymbolPython,
 }
 
@@ -1105,9 +1087,7 @@ pub(crate) struct SemanticAnnotationRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TechDrawPageKind {
-    /// Native page.
     Page,
-    /// Python page.
     Python,
 }
 
@@ -1116,16 +1096,11 @@ pub(crate) struct TechDrawNonPageKind(String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TechDrawKind {
-    /// Page with ordered views and optional template.
     Page {
-        /// Persisted page class.
         runtime: TechDrawPageKind,
-        /// Ordered page views.
         views: Vec<String>,
-        /// Page template object.
         template: Option<String>,
     },
-    /// Non-page drawing object.
     Other(TechDrawNonPageKind),
 }
 
@@ -1268,21 +1243,13 @@ pub(crate) struct ProductNodeRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ProductNode {
-    /// `App::DocumentObjectGroup`.
     Group(ContainerNode),
-    /// `App::Part` or assembly container.
     Part(ContainerNode),
-    /// `App::LinkGroup`.
     LinkGroup {
-        /// Group placement and any explicit `Group` membership.
         container: ContainerNode,
-        /// Ordered `ElementList` application objects.
         element_objects: Vec<String>,
     },
-    /// `App::Link` or `App::LinkElement`.
     Occurrence(Box<LinkOccurrence>),
-    /// An object whose definition places copies of one prototype: a `Draft`
-    /// array or a mirrored product.
     Array(Box<LinkOccurrence>),
 }
 
@@ -1319,9 +1286,7 @@ pub(crate) struct LinkArray {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinkArrayCardinality {
-    /// The link is not an array and carries one occurrence.
     Scalar,
-    /// The link is an array of this many elements.
     Elements(NonZeroU64),
 }
 
@@ -1372,11 +1337,9 @@ impl CopyOnChangePolicy {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CopyOnChange {
-    /// Admitted persisted policy index.
     policy: CopyOnChangePolicy,
     pub(crate) source: Option<LinkTarget>,
     pub(crate) group: Option<LinkTarget>,
-    /// Whether the tracked source changed.
     touched: Option<bool>,
 }
 
@@ -1808,37 +1771,21 @@ pub(crate) struct GuiPropertyRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ArchiveSpanRole {
-    /// ZIP local-header signature for the named entry.
     LocalSignature(String),
-    /// ZIP local-header fields for the named entry.
     LocalFields(String),
-    /// ZIP local-header name for the named entry.
     LocalName(String),
-    /// ZIP local-header extra data for the named entry.
     LocalExtra(String),
-    /// ZIP compressed payload for the named entry.
     CompressedPayload(String),
-    /// ZIP data descriptor for the named entry.
     DataDescriptor(String),
-    /// ZIP padding following the named entry.
     EntryArchivePadding(String),
-    /// ZIP central-header signature for the named entry.
     CentralSignature(String),
-    /// ZIP central-header fields for the named entry.
     CentralFields(String),
-    /// ZIP central-header name for the named entry.
     CentralName(String),
-    /// ZIP central-header extra data for the named entry.
     CentralExtra(String),
-    /// ZIP central-header comment for the named entry.
     CentralComment(String),
-    /// ZIP64 end-of-central-directory record.
     Zip64EndRecord,
-    /// ZIP64 end-of-central-directory locator.
     Zip64EndLocator,
-    /// ZIP end-of-central-directory record.
     EndRecord,
-    /// ZIP padding not owned by an entry.
     ArchivePadding,
 }
 
@@ -2306,9 +2253,7 @@ pub(crate) struct DynamicPropertyMeta {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ExternalDocument {
-    /// Path carried by a `file` attribute.
     File(NonBlankString),
-    /// Document identity carried without a `file` attribute.
     Name(NonBlankString),
 }
 
@@ -2467,19 +2412,12 @@ pub(crate) struct ValueRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PropertyBody {
-    /// Persisted payload is unreadable; only its exact XML is authoritative.
     Unreadable(String),
-    /// Status-only transient property declaration.
     Transient,
-    /// Persisted property payload.
     Persisted {
-        /// Ordered value elements.
         values: Vec<ValueRecord>,
-        /// Generically recovered ordered link targets; `None` is a null link.
         links: Vec<Option<LinkTarget>>,
-        /// Referenced archive entries.
         side_entries: Vec<String>,
-        /// Dynamic-property metadata, when carried.
         dynamic: Option<DynamicPropertyMeta>,
     },
 }
@@ -2555,18 +2493,13 @@ pub(crate) fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
-/// The finite number that `text` states.
 pub(crate) fn parse_finite(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-/// One entry of an `ExpressionEngine`.
 #[derive(Clone, Copy)]
 pub(crate) struct Binding<'a> {
-    /// The path of the bound value below its object, without the `.` that
-    /// `FreeCAD` writes before the path of a component.
     pub(crate) path: &'a str,
-    /// Whether that `.` is there. It is part of the path of a named constraint.
     pub(crate) dotted: bool,
     pub(crate) expression: Option<&'a str>,
 }
@@ -2602,7 +2535,6 @@ impl PropertyRecord {
         }
     }
 
-    /// The value element of a property that stores one element, `tag`.
     pub(crate) fn sole_value(&self, tag: &str) -> Option<&ValueRecord> {
         match self.values() {
             [value] if value.tag == tag => Some(value),
@@ -2610,7 +2542,6 @@ impl PropertyRecord {
         }
     }
 
-    /// The entries of an `ExpressionEngine` that name a path.
     pub(crate) fn bindings(&self) -> impl Iterator<Item = Binding<'_>> {
         self.values()
             .iter()
@@ -2626,8 +2557,6 @@ impl PropertyRecord {
             })
     }
 
-    /// Whether this is the `Proxy` of an object of the Python class `class` of
-    /// `module`.
     pub(crate) fn is_python_class(&self, module: &str, class: &str) -> bool {
         self.type_name == "App::PropertyPythonObject"
             && self.values().iter().any(|value| {
@@ -2636,12 +2565,10 @@ impl PropertyRecord {
             })
     }
 
-    /// The flag of a property that stores one `Bool` element.
     pub(crate) fn sole_flag(&self) -> Option<bool> {
         parse_bool(self.sole_value("Bool")?.attributes.get("value")?)
     }
 
-    /// Recovered link targets; empty for a transient declaration.
     pub(crate) fn links(&self) -> &[Option<LinkTarget>] {
         match &self.body {
             PropertyBody::Persisted { links, .. } => links,
@@ -2978,7 +2905,6 @@ pub(crate) fn deserialize_lowercase_native_bytes<'de, D: serde::Deserializer<'de
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryEncoding {
-    /// `data` is the bytes.
     Raw,
     /// `data` is a raw-DEFLATE stream that expands to the bytes.
     Deflate,
@@ -3089,8 +3015,6 @@ impl StoredEntry {
         digest.matches(self.byte_len, &self.sha256)
     }
 
-    /// The record with its bytes expanded, where they are `byte_len` bytes
-    /// long and have digest `sha256`.
     fn expand(self) -> Result<EntryRecord<'static>, String> {
         let disagrees = || "entry byte_len/sha256 disagrees with data".to_owned();
         let (data, deflated) = match self.encoding {
@@ -3167,7 +3091,6 @@ impl TryFrom<StoredEntry> for EntryRecord<'_> {
     }
 }
 
-/// The length, SHA-256, and CRC-32 of bytes given in order.
 #[derive(Default)]
 struct ExpandedDigest {
     len: u64,
@@ -3183,8 +3106,6 @@ impl ExpandedDigest {
         self.crc32.update(bytes);
     }
 
-    /// The CRC-32, where the bytes are `byte_len` long and have digest
-    /// `sha256`.
     fn matches(self, byte_len: u64, sha256: &str) -> Option<u32> {
         use sha2::Digest as _;
         let digest = self.sha256.finalize();
@@ -3213,18 +3134,9 @@ pub(crate) struct LogicalSpan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LogicalClassification {
-    /// Framing bytes with no native owner.
     Structural,
-    /// Typed native record bytes.
-    Typed {
-        /// Native record that owns the bytes.
-        owner: String,
-    },
-    /// Named opaque payload bytes.
-    NamedOpaque {
-        /// Native record that owns the bytes.
-        owner: String,
-    },
+    Typed { owner: String },
+    NamedOpaque { owner: String },
 }
 
 impl LogicalClassification {

@@ -113,7 +113,6 @@ struct SketchConstraints<'n, 'a> {
     /// The elements that have a curve.
     drawn: Vec<&'n SketchEntityId>,
     members: Vec<&'n NamedRecord<'a>>,
-    /// The operand of each member entity identity.
     operands: HashMap<u32, Member<'n>>,
 }
 
@@ -423,7 +422,6 @@ fn type_number(identity: &[u8]) -> Option<u32> {
     })
 }
 
-/// The length of a line, as the distance of its ends along `along`.
 fn line_length<'n>(
     ctx: &DecodeContext<'_>,
     points: &mut CurvePoints<'n>,

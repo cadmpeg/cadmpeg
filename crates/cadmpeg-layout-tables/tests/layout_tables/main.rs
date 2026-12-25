@@ -618,7 +618,6 @@ fn section_bodies(markdown: &str) -> BTreeMap<String, String> {
 struct Context {
     code_files: BTreeMap<String, std::io::Result<String>>,
     root: PathBuf,
-    /// Spec path -> section number -> normalized body.
     specs: BTreeMap<String, BTreeMap<String, String>>,
     /// Every `id` declared by a `[[dialect]]` row in `crates/cadmpeg-registry/docs/dialects.toml`.
     dialects: Option<BTreeSet<String>>,

@@ -3,7 +3,6 @@
 
 use crate::test_support::test_archive::decode_entries;
 
-/// The messages of the losses that give up one shape record.
 fn given_up_shapes(result: &cadmpeg_ir::DecodeResult) -> Vec<String> {
     result
         .report()
@@ -90,7 +89,6 @@ fn gives_up_a_shape_whose_placed_vertex_position_overflows_to_non_finite() {
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
 </Document>"#;
-    // The location and both vertex points are finite; their sum is not.
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 1
 1 1 0 0 1.7e308 0 1 0 0 0 0 1 0

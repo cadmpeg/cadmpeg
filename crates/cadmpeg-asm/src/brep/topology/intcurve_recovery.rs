@@ -47,10 +47,7 @@ pub(super) struct EdgeUseContext {
 }
 
 pub(super) enum RecoveredCurve {
-    /// Exact analytic curve (or exact pcurve isoline on an analytic surface),
-    /// with zero geometric approximation beyond input tolerances.
     Exact(NurbsCurve),
-    /// Fitted cubic B-spline approximation with maximum verified residual.
     Approximated {
         curve: NurbsCurve,
         max_residual: f64,
@@ -948,10 +945,6 @@ fn build_cubic_hermite_nurbs(
     NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points: poles }, false).ok()
 }
 
-/// The greatest `distance` of `curve` at the middle of each interval between
-/// two fitted parameters. The curve meets its fitted points, so the middles
-/// are where it leaves the curve it stands for. `None` where `curve` or
-/// `distance` has no value.
 fn measure_curve_residual(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -976,7 +969,6 @@ fn measure_curve_residual(
     Ok(Some(max_err))
 }
 
-/// The distance of `point` from the farther of two supports.
 fn farthest_support_distance(
     ctx: &DecodeContext<'_>,
     point: Point3,

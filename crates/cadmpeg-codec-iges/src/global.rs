@@ -269,7 +269,6 @@ impl GlobalRecord {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProjectedGlobal {
-    /// The millimetre length of the model unit, before the model scale.
     unit_mm: PositiveReal,
     length_factor_mm: PositiveReal,
     minimum_resolution_mm: f64,
@@ -297,8 +296,6 @@ pub(crate) struct MatrixContext {
     pub(crate) length_factor_mm: f64,
     pub(crate) precision: RealPrecision,
     pub(crate) minimum_resolution_mm: f64,
-    /// The bound on every model-space coordinate, `None` where the file gives
-    /// none.
     pub(crate) maximum_coordinate_mm: Option<f64>,
 }
 
@@ -1097,8 +1094,6 @@ impl Resolution {
         supplied
     }
 
-    /// The bound on every model-space coordinate, `None` where the file
-    /// gives none: a zero value states that the bound is unspecified.
     fn maximum_coordinate(&mut self, global_table: GlobalTable) -> Option<PositiveReal> {
         match self.supplied_real(FIELD_MAXIMUM_COORDINATE) {
             SuppliedReal::Absent if global_table == GlobalTable::V5_0 => {}
@@ -1375,7 +1370,6 @@ struct LengthUnit {
     model_scale: Option<PositiveReal>,
     units_flag: Option<i64>,
     units_name: Option<String>,
-    /// The millimetre length of the model unit, before the model scale.
     unit_mm: Option<PositiveReal>,
     length_factor_mm: Option<PositiveReal>,
 }

@@ -156,12 +156,10 @@ fn directory_line_weight_is_semantic(entry: &DirectoryEntry, global_table: Globa
     !(matches!(global_table, GlobalTable::V4_0) && matches!(entry.entity_type, 124 | 314 | 406))
 }
 
-/// The appearances that the colors of the file have given the model.
 #[derive(Default)]
 struct Colors(HashSet<AppearanceId>);
 
 impl Colors {
-    /// States the appearance `id` of `color` where the model has none yet.
     fn state(
         &mut self,
         model: &mut Model,

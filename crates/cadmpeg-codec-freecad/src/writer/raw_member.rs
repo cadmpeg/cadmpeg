@@ -19,9 +19,6 @@ const DOS_DATE: u16 = (1 << 5) | 1;
 const EXTERNAL_ATTRIBUTES: u32 = 0o100_644 << 16;
 const UTF8_NAME: u16 = 1 << 11;
 
-/// Write `stream`, which expands to `byte_len` bytes with CRC-32 `crc32`, to
-/// `archive` as member `name`, or return `false` and write nothing where the
-/// member needs ZIP64 sizes.
 pub(super) fn copy<W: Write + Seek>(
     archive: &mut ZipWriter<W>,
     name: &str,

@@ -20,8 +20,6 @@ fn stated(id: &str, kind: &serde_json::Value, value: f64) -> DesignParameter {
     .expect("a design parameter")
 }
 
-/// The cube of the shared example, 10 on a side, whose first two faces are
-/// carried by coaxial cylinders about the x axis.
 fn cube_with_bend(inner: f64, outer: f64) -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};

@@ -3,8 +3,6 @@
 use crate::sketch::PmDcSketchConstraint;
 use cadmpeg_core::serde_erase::json;
 
-/// `relation` after `edit` rewrites its wire form, which must then read as the
-/// `expected` relation.
 pub(crate) fn rewired(
     relation: &PmDcSketchConstraint,
     expected: &str,

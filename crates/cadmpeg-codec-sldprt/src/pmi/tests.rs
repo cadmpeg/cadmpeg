@@ -605,8 +605,6 @@ fn fixture_payload(
     payload
 }
 
-/// [`fixture_payload`] of the 25 mm linear dimension `D1@Sketch1` with the
-/// identity `guid`.
 fn sketch_dimension_payload(guid: &str, reordered: bool, decoy: bool, malformed: bool) -> Vec<u8> {
     fixture_payload(
         "D1@Sketch1",
@@ -709,8 +707,6 @@ fn malformed_uppercase_pmi_guid_keeps_normalized_loss_text() {
         .contains("abcdef01-89ab-cdef-0123-456789abcdef"));
 }
 
-/// `losses` holds only the `record.undecoded` naming the dimension of
-/// `guid`.
 fn assert_given_up(losses: &[cadmpeg_ir::report::loss::LossNote], guid: &str) {
     let [given_up] = losses else {
         panic!("one given-up record: {losses:?}");

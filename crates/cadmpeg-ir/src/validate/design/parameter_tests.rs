@@ -528,7 +528,6 @@ fn a_general_tolerance_is_checked_without_a_design() {
     );
 }
 
-/// The document of `target` with a program that assigns it 1 mm.
 fn assigning(mut ir: CadIr, key: &str, target: ParameterRef) -> CadIr {
     ir.design.programs.push(ParameterProgram {
         id: id("program", key),

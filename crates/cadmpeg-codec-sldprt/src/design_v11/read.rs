@@ -35,7 +35,6 @@ pub(super) struct Read<'a> {
     pub(super) features: FeatureIndex<'a>,
     records: HistoryFeatures<'a>,
     fillets: VariableFilletObjects<'a>,
-    /// What the data records of each hole state, by the id of its record.
     holes: OnceCell<HashMap<String, HoleData>>,
 }
 
@@ -88,8 +87,6 @@ impl<'a> Read<'a> {
         self.records.get(id)
     }
 
-    /// The sketches that the record `owner` lists as its children, in order,
-    /// or those that its object names where the record has no list.
     pub(super) fn children(&self, owner: &records::Feature) -> Vec<&'a records::Feature> {
         let children = match owner.properties.get("DissectableChildren") {
             Some(children) => children

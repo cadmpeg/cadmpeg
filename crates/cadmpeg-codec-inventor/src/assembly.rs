@@ -261,7 +261,6 @@ pub(crate) struct AssemblyProjection {
 
 enum Placed {
     At(Transform),
-    /// Suppressed, with no placement record.
     Absent,
     GivenUp,
 }
@@ -1243,7 +1242,6 @@ fn parse_grounding(payload: View<'_>, version: u8) -> Result<OccurrenceGrounding
 }
 
 impl Cursor<'_> {
-    /// Reads one u32 version word when the segment version stores it.
     fn version_word(&mut self, stored: bool, field: &'static str) -> Result<(), CodecError> {
         if stored {
             self.u32(field)?;
@@ -1278,7 +1276,6 @@ mod tests {
 
     mod visibility;
 
-    /// The document that the definition an occurrence places names.
     fn prototype_document<'p>(
         projection: &'p super::AssemblyProjection,
         occurrence: &Occurrence,
@@ -1705,7 +1702,6 @@ mod tests {
         );
     }
 
-    /// The synthetic document identifier of external reference `reference_id`.
     fn fixture_document_id(reference_id: u32) -> String {
         cadmpeg_ir::native::bytes::NativeBytes::from(fixture_document(reference_id)).to_string()
     }
