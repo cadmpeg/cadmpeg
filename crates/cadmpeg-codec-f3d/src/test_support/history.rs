@@ -934,21 +934,25 @@ pub(crate) fn three_faces_at_one_vertex() -> AsmHistoricalTopology {
     }
 }
 
-/// History state 4, which holds [`three_faces_at_one_vertex`].
-pub(crate) fn three_face_history() -> AsmHistory {
+/// The history `id`, whose state 4 holds [`three_faces_at_one_vertex`]. The
+/// faces 10, 11 and 12 carry `names` under the Design reference `reference`.
+pub(crate) fn three_face_history(id: &str, names: [&str; 3], reference: i64) -> AsmHistory {
+    let mut topology = three_faces_at_one_vertex();
+    topology.persistent_subentity_tags = [10, 11, 12]
+        .into_iter()
+        .zip(names)
+        .map(|(face, name)| face_name_tag(face, name, &[reference]))
+        .collect();
+    let state = AsmDeltaState {
+        node_index: 0,
+        ..delta_state(format!("{id}:state#4"), id, 4)
+    };
     history(
-        "f3d:history".into(),
+        id.into(),
         0,
         None,
         false,
-        vec![(
-            AsmDeltaState {
-                node_index: 0,
-                ..delta_state("f3d:history:state#4".into(), "f3d:history", 4)
-            },
-            Some(three_faces_at_one_vertex()),
-            Vec::new(),
-        )],
+        vec![(state, Some(topology), Vec::new())],
     )
 }
 

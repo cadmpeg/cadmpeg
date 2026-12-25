@@ -1102,7 +1102,7 @@ fn bind_post_related_history_sweep_workers(
     #[derive(Default)]
     struct PostBatch {
         shell_walls: Vec<(usize, super::shell_walls::ShellWallSelection)>,
-        vertices: Vec<super::vertex_recipes::VertexRecipeOutcome>,
+        vertices: Vec<Result<super::vertex_recipes::VertexRecipeOutcome, cadmpeg_core::CodecError>>,
         datums: Vec<Result<super::datum_inputs::Found, cadmpeg_core::CodecError>>,
         mirrors: Vec<super::selection::MirrorFacePlaneOutcome>,
         derivations: Vec<super::sketch_derivations::SketchDerivationPrimaryOutcome>,
@@ -1136,8 +1136,12 @@ fn bind_post_related_history_sweep_workers(
         scope_histories,
         histories,
     );
-    let (vertex_plan, vertex_jobs) =
-        super::vertex_recipes::prepare_vertex_recipe_history(scopes, timelines, histories);
+    let (vertex_plan, vertex_jobs) = super::vertex_recipes::prepare_vertex_recipe_history(
+        scopes,
+        timelines,
+        histories,
+        scope_histories,
+    );
     let datum_jobs = super::datum_inputs::prepare_datum_inputs(
         scopes,
         &datum_picks,

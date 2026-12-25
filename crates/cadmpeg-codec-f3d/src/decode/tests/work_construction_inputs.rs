@@ -102,7 +102,7 @@ fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
         });
     }
     let timeline = two_scope_timeline(&stream, [1, 2]);
-    let history = three_face_history();
+    let history = three_face_history("f3d:history", ["6", "2", "5"], 301);
     let recipe = ConstructionRecipe {
         id: format!("{stream}:construction-recipe#{recipe_name_at}"),
         byte_offset: u64::try_from(recipe_name_at).unwrap(),
@@ -142,6 +142,7 @@ fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
                 tags: &tags,
                 timelines: std::slice::from_ref(&timeline),
                 histories: std::slice::from_ref(&history),
+                scope_histories: &std::collections::HashMap::new(),
             },
         )
         .unwrap();

@@ -2,40 +2,42 @@
 //! Vertex recipe and edge treatment vertex history.
 
 use super::body_closures::stable_ref;
-use super::datum_faces::{authored_input_states, locate_state};
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
+use super::feature_states::{last_states, FeatureStates};
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
 use crate::history_records::states::{histories_of_scope, scope_state_pair};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignVertexResolution};
+use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
 const NO_VERTEX: &str =
     "a vertex operand selects no unique common vertex in the preceding history state";
 
-type PlaneResult =
-    Result<[crate::records::feature::work_geometry::DesignVertexResolution; 3], &'static str>;
+/// The three resolved recipes of a work plane, or why it has none.
+type PlaneResult = Result<Box<[DesignVertexRecipe; 3]>, &'static str>;
 
 pub(super) enum VertexRecipeJob {
     WorkPoint {
         entry_index: usize,
         state_id: i64,
         solved_position: cadmpeg_ir::math::Point3,
-        recipe: crate::records::feature::work_geometry::DesignVertexRecipe,
+        recipe: DesignVertexRecipe,
     },
     WorkPlane {
         entry_index: usize,
         state_id: i64,
         transform: Option<[[f64; 4]; 4]>,
-        inputs: Box<[crate::records::feature::work_geometry::DesignVertexRecipe; 3]>,
+        inputs: Box<[DesignVertexRecipe; 3]>,
     },
 }
 
 pub(super) enum VertexRecipeOutcome {
     WorkPoint {
         entry_index: usize,
-        resolution: Option<crate::records::feature::work_geometry::DesignVertexResolution>,
+        recipe: DesignVertexRecipe,
     },
     WorkPlane {
         entry_index: usize,
@@ -46,7 +48,8 @@ pub(super) enum VertexRecipeOutcome {
 struct WorkPlaneEntryPlan {
     scope_index: usize,
     checked_only: bool,
-    outcome: PlaneResult,
+    /// Why the plane has no resolution where no state gives one.
+    reason: &'static str,
 }
 
 pub(super) struct VertexRecipePlan {
@@ -54,101 +57,106 @@ pub(super) struct VertexRecipePlan {
     plane_entries: Vec<WorkPlaneEntryPlan>,
 }
 
+/// The states that the vertex recipes of a datum are read in, and whether a
+/// feature before the datum stores a state.
+struct DatumStates {
+    states: Vec<(usize, usize, i64)>,
+    stored: bool,
+}
+
+/// By index of its scope, the states of each work point and work plane.
+fn datum_states(
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> HashMap<usize, DatumStates> {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let order = crate::design::features::ordinals(scopes, timelines);
+    let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
+    let datums = scopes.iter().enumerate().filter(|(_, scope)| {
+        matches!(
+            scope.kind(),
+            DesignFeatureKind::WorkPoint | DesignFeatureKind::WorkPlane
+        )
+    });
+    datums
+        .map(|(index, scope)| {
+            let before = features.before(scope);
+            let states = last_states(before)
+                .into_iter()
+                .filter_map(|(history, state)| {
+                    let held = histories.get(history)?.states().get(state)?;
+                    Some((history, state, held.state_id))
+                })
+                .collect();
+            let stored = !before.is_empty();
+            (index, DatumStates { states, stored })
+        })
+        .collect()
+}
+
 pub(super) fn prepare_vertex_recipe_history(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
 ) -> (VertexRecipePlan, Vec<(usize, usize, VertexRecipeJob)>) {
-    let input_states = authored_input_states(
-        scopes,
-        timelines,
-        &[
-            crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-            crate::records::feature::scope::DesignFeatureKind::WorkPoint,
-        ],
-    );
+    let datum_states = datum_states(scopes, timelines, histories, scope_histories);
     let mut point_targets = Vec::new();
     let mut plane_entries = Vec::new();
     let mut jobs = Vec::new();
 
     for (scope_index, scope) in scopes.iter_mut().enumerate() {
-        match scope.kind() {
-            crate::records::feature::scope::DesignFeatureKind::WorkPoint => {
-                let state_id = input_states.get(&scope.id).copied();
-                let Some(construction) = scope.work_point_construction_mut() else {
-                    continue;
-                };
-                let solved_position = cadmpeg_ir::math::Point3::new(
-                    construction.position[0].get() * 10.0,
-                    construction.position[1].get() * 10.0,
-                    construction.position[2].get() * 10.0,
-                );
-                for (recipe_index, recipe) in construction.rule.vertex_recipes_mut().enumerate() {
-                    recipe.resolution = None;
-                    let Some(state_id) = state_id else {
-                        continue;
+        let Some(DatumStates { states, stored }) = datum_states.get(&scope_index) else {
+            continue;
+        };
+        let transform = scope.work_plane_transform();
+        // A construction that the frame does not name is kept only on a checked resolution.
+        let checked_only = scope.work_plane_reference().is_none();
+        if let Some(construction) = scope.work_point_construction_mut() {
+            let solved_position = cadmpeg_ir::math::Point3::new(
+                construction.position[0].get() * 10.0,
+                construction.position[1].get() * 10.0,
+                construction.position[2].get() * 10.0,
+            );
+            for (recipe_index, recipe) in construction.rule.vertex_recipes_mut().enumerate() {
+                recipe.resolution = None;
+                let entry_index = point_targets.len();
+                point_targets.push((scope_index, recipe_index));
+                jobs.extend(states.iter().map(|&(history, state, state_id)| {
+                    let job = VertexRecipeJob::WorkPoint {
+                        entry_index,
+                        state_id,
+                        solved_position,
+                        recipe: recipe.clone(),
                     };
-                    let Some((history_index, state_index)) = locate_state(histories, state_id)
-                    else {
-                        continue;
-                    };
-                    let entry_index = point_targets.len();
-                    point_targets.push((scope_index, recipe_index));
-                    jobs.push((
-                        history_index,
-                        state_index,
-                        VertexRecipeJob::WorkPoint {
-                            entry_index,
-                            state_id,
-                            solved_position,
-                            recipe: recipe.clone(),
-                        },
-                    ));
-                }
+                    (history, state, job)
+                }));
             }
-            crate::records::feature::scope::DesignFeatureKind::WorkPlane => {
-                let transform = scope.work_plane_transform();
-                let state_id = input_states.get(&scope.id).copied();
-                // A construction that the frame does not name is kept only on a checked resolution.
-                let checked_only = scope.work_plane_reference().is_none();
-                let Some(construction) = scope.work_plane_construction_mut() else {
-                    continue;
+        } else if let Some(construction) = scope.work_plane_construction_mut() {
+            construction.clear_resolution();
+            let entry_index = plane_entries.len();
+            jobs.extend(states.iter().map(|&(history, state, state_id)| {
+                let job = VertexRecipeJob::WorkPlane {
+                    entry_index,
+                    state_id,
+                    transform: transform
+                        .map(crate::records::sketch_placement::SketchPlacementMatrix::rows),
+                    inputs: Box::new(construction.inputs().clone()),
                 };
-                construction.clear_resolution();
-                let entry_index = plane_entries.len();
-                let initial = match state_id {
-                    None => Err("no authored feature before it has a history state"),
-                    Some(state_id) => match locate_state(histories, state_id) {
-                        None => Err("no history holds its preceding history state once"),
-                        Some((history_index, state_index)) => {
-                            let [first, second, third] = construction.inputs();
-                            jobs.push((
-                                history_index,
-                                state_index,
-                                VertexRecipeJob::WorkPlane {
-                                    entry_index,
-                                    state_id,
-                                    transform: transform.map(
-                                        crate::records::sketch_placement::SketchPlacementMatrix::rows,
-                                    ),
-                                    inputs: Box::new([
-                                        first.clone(),
-                                        second.clone(),
-                                        third.clone(),
-                                    ]),
-                                },
-                            ));
-                            Err("its preceding history state holds no topology")
-                        }
-                    },
-                };
-                plane_entries.push(WorkPlaneEntryPlan {
-                    scope_index,
-                    checked_only,
-                    outcome: initial,
-                });
-            }
-            _ => {}
+                (history, state, job)
+            }));
+            plane_entries.push(WorkPlaneEntryPlan {
+                scope_index,
+                checked_only,
+                reason: match (states.is_empty(), stored) {
+                    (false, _) => "its preceding history state holds no topology",
+                    (true, true) => "no history holds its preceding history state once",
+                    (true, false) => "no authored feature before it has a history state",
+                },
+            });
         }
     }
 
@@ -164,9 +172,9 @@ pub(super) fn prepare_vertex_recipe_history(
 pub(super) fn visit_vertex_recipe_refs(
     topology: &AsmHistoricalTopology,
     jobs: &[&VertexRecipeJob],
-    out: &mut Vec<VertexRecipeOutcome>,
+    out: &mut Vec<Result<VertexRecipeOutcome, CodecError>>,
 ) {
-    let mut topology_queries = TopologyQueryCache::default();
+    let mut caches = VertexCaches::default();
     for &job in jobs {
         match job {
             VertexRecipeJob::WorkPoint {
@@ -175,132 +183,144 @@ pub(super) fn visit_vertex_recipe_refs(
                 solved_position,
                 recipe,
             } => {
-                let resolution = vertex_recipe_candidate(recipe, topology, &mut topology_queries)
-                    .filter(|&(_, position)| point_matches(position, *solved_position))
-                    .and_then(|(vertex, _)| {
-                        crate::records::feature::work_geometry::DesignVertexResolution::new(
-                            *state_id, vertex,
-                        )
-                    });
-                out.push(VertexRecipeOutcome::WorkPoint {
-                    entry_index: *entry_index,
-                    resolution,
-                });
+                let mut recipe = recipe.clone();
+                let found = resolve_vertex(&mut recipe, *state_id, topology, &mut caches);
+                out.extend(
+                    found
+                        .map(|position| {
+                            position
+                                .filter(|&position| point_matches(position, *solved_position))
+                                .map(|_| VertexRecipeOutcome::WorkPoint {
+                                    entry_index: *entry_index,
+                                    recipe,
+                                })
+                        })
+                        .transpose(),
+                );
             }
             VertexRecipeJob::WorkPlane {
                 entry_index,
                 state_id,
                 transform,
                 inputs,
-            } => {
-                let [first, second, third] = inputs.as_ref();
-                let outcome = (|| {
-                    let candidates = [
-                        vertex_recipe_candidate(first, topology, &mut topology_queries)
-                            .ok_or(NO_VERTEX)?,
-                        vertex_recipe_candidate(second, topology, &mut topology_queries)
-                            .ok_or(NO_VERTEX)?,
-                        vertex_recipe_candidate(third, topology, &mut topology_queries)
-                            .ok_or(NO_VERTEX)?,
-                    ];
-                    if !three_point_plane_matches(
-                        *transform,
-                        candidates.map(|(_, position)| position),
-                    ) {
-                        return Err("its three vertices are not distinct non-collinear vertices on the solved placement plane with a parallel normal");
-                    }
-                    let [Some(first), Some(second), Some(third)] = candidates.map(|(vertex, _)| {
-                        crate::records::feature::work_geometry::DesignVertexResolution::new(
-                            *state_id, vertex,
-                        )
-                    }) else {
-                        return Err("a selected vertex has a negative slot");
-                    };
-                    Ok([first, second, third])
-                })();
-                out.push(VertexRecipeOutcome::WorkPlane {
-                    entry_index: *entry_index,
-                    outcome,
-                });
-            }
+            } => out.push(
+                resolve_plane(inputs.clone(), *state_id, *transform, topology, &mut caches).map(
+                    |outcome| VertexRecipeOutcome::WorkPlane {
+                        entry_index: *entry_index,
+                        outcome,
+                    },
+                ),
+            ),
         }
     }
 }
 
+/// Resolve the three vertices of a work plane in one state, and check them
+/// against its solved placement.
+fn resolve_plane<'a>(
+    mut inputs: Box<[DesignVertexRecipe; 3]>,
+    state_id: i64,
+    transform: Option<[[f64; 4]; 4]>,
+    topology: &'a AsmHistoricalTopology,
+    caches: &mut VertexCaches<'a>,
+) -> Result<PlaneResult, CodecError> {
+    let mut positions = [cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0); 3];
+    for (input, at) in inputs.iter_mut().zip(&mut positions) {
+        let Some(position) = resolve_vertex(input, state_id, topology, caches)? else {
+            return Ok(Err(NO_VERTEX));
+        };
+        *at = position;
+    }
+    Ok(if three_point_plane_matches(transform, positions) {
+        Ok(inputs)
+    } else {
+        Err("its three vertices are not distinct non-collinear vertices on the solved placement plane with a parallel normal")
+    })
+}
+
+/// State what the recipes select. A datum takes the vertices of the one
+/// history whose state holds vertices that agree with its solved geometry.
 pub(super) fn finish_vertex_recipe_history(
-    mut plan: VertexRecipePlan,
-    outcomes: impl IntoIterator<Item = VertexRecipeOutcome>,
+    plan: VertexRecipePlan,
+    outcomes: impl IntoIterator<Item = Result<VertexRecipeOutcome, CodecError>>,
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let mut points = HashMap::<usize, Vec<DesignVertexRecipe>>::new();
+    let mut planes = HashMap::<usize, Vec<PlaneResult>>::new();
     for outcome in outcomes {
-        match outcome {
+        match outcome? {
             VertexRecipeOutcome::WorkPoint {
                 entry_index,
-                resolution,
-            } => {
-                if let Some(&(scope_index, recipe_index)) = plan.point_targets.get(entry_index) {
-                    if let Some(construction) = scopes[scope_index].work_point_construction_mut() {
-                        if let Some(recipe) =
-                            construction.rule.vertex_recipes_mut().nth(recipe_index)
-                        {
-                            recipe.resolution = resolution;
-                        }
-                    }
-                }
-            }
+                recipe,
+            } => points.entry(entry_index).or_default().push(recipe),
             VertexRecipeOutcome::WorkPlane {
                 entry_index,
                 outcome,
-            } => {
-                if let Some(entry) = plan.plane_entries.get_mut(entry_index) {
-                    entry.outcome = outcome;
-                }
-            }
+            } => planes.entry(entry_index).or_default().push(outcome),
+        }
+    }
+
+    for (entry_index, (scope_index, recipe_index)) in plan.point_targets.into_iter().enumerate() {
+        let found = points.remove(&entry_index).unwrap_or_default();
+        let (Ok([resolved]), Some(construction)) = (
+            <[DesignVertexRecipe; 1]>::try_from(found),
+            scopes[scope_index].work_point_construction_mut(),
+        ) else {
+            continue;
+        };
+        if let Some(recipe) = construction.rule.vertex_recipes_mut().nth(recipe_index) {
+            *recipe = resolved;
         }
     }
 
     let mut losses = Vec::new();
-    for entry in plan.plane_entries {
+    for (entry_index, entry) in plan.plane_entries.into_iter().enumerate() {
         let scope = &mut scopes[entry.scope_index];
-        match entry.outcome {
-            Ok(resolution) => {
-                if let Some(construction) = scope.work_plane_construction_mut() {
-                    construction
-                        .try_set_resolution(resolution)
-                        .map_err(cadmpeg_core::CodecError::malformed)?;
-                }
+        let (mut agreeing, mut reason) = (Vec::new(), entry.reason);
+        for outcome in planes.remove(&entry_index).unwrap_or_default() {
+            match outcome {
+                Ok(inputs) => agreeing.push(inputs),
+                Err(found) => reason = found,
             }
-            Err(reason) if entry.checked_only => {
-                if let Some(frame) = scope.work_plane_frame_mut() {
-                    frame.work_plane_construction = None;
-                }
-                losses.push(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
-                    "WorkPlane {} withholds the three-point construction of its placement because {reason}; it states its solved frame.",
-                    scope.id
-                )));
+        }
+        if agreeing.len() > 1 {
+            reason = "the states of several histories hold three vertices that agree with it";
+        }
+        if let Ok([inputs]) = <[Box<[DesignVertexRecipe; 3]>; 1]>::try_from(agreeing) {
+            if let Some(construction) = scope.work_plane_construction_mut() {
+                construction
+                    .try_set_inputs(inputs)
+                    .map_err(CodecError::malformed)?;
             }
-            Err(_) => {}
+        } else if entry.checked_only {
+            if let Some(frame) = scope.work_plane_frame_mut() {
+                frame.work_plane_construction = None;
+            }
+            losses.push(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
+                "WorkPlane {} withholds the three-point construction of its placement because {reason}; it states its solved frame.",
+                scope.id
+            )));
         }
     }
     Ok(losses)
 }
 
-/// Resolve persistent vertex recipes in the last history-bearing feature state
-/// that precedes their owning construction in authored timeline order, and
-/// the losses of the three-point constructions withheld for want of a checked
-/// resolution.
+/// Resolve persistent vertex recipes in the states that precede their owning
+/// construction in authored timeline order, and the losses of the three-point
+/// constructions withheld for want of a checked resolution.
 #[cfg(test)]
 pub(crate) fn bind_vertex_recipe_history(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
-    let (plan, jobs) = prepare_vertex_recipe_history(scopes, timelines, histories);
+    scope_histories: &HashMap<String, String>,
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let (plan, jobs) = prepare_vertex_recipe_history(scopes, timelines, histories, scope_histories);
     let batches = super::binding_histories::visit_histories_with_topology(
         super::binding_histories::BindingHistories::Shared(histories),
         jobs,
         true,
-        |_histories, _h, _s, topology, group, out: &mut Vec<VertexRecipeOutcome>| {
+        |_histories, _h, _s, topology, group, out: &mut Vec<Result<VertexRecipeOutcome, _>>| {
             let refs: Vec<&VertexRecipeJob> = group.iter().collect();
             visit_vertex_recipe_refs(topology, &refs, out);
         },
@@ -374,39 +394,28 @@ pub(super) fn visit_edge_treatment_vertex_group(
     group: Vec<VertexHistoryJob<'_>>,
     first_error: &mut Option<(usize, cadmpeg_core::CodecError)>,
 ) {
-    let mut topology_queries = TopologyQueryCache::default();
-    let mut recipe_topologies = RecipeTopologyCache::default();
+    let mut caches = VertexCaches::default();
     for VertexHistoryJob {
         position,
         previous_state_id,
         operand,
     } in group
     {
-        let mut failed = false;
-        for reference in &mut operand.recipe.recipe_references {
-            if let Err(error) = bind_historical_recipe_reference_candidates(
-                reference,
-                topology,
-                &mut recipe_topologies,
-            ) {
+        let vertex = common_recipe_vertex(
+            &mut operand.recipe,
+            topology,
+            &mut caches.recipe_topologies,
+            &mut caches.topology_queries,
+        );
+        match vertex {
+            Ok(vertex) => {
+                operand.recipe.resolution = vertex
+                    .and_then(|vertex| DesignVertexResolution::new(previous_state_id, vertex));
+            }
+            Err(error) => {
                 super::edge_operand_history::keep_first_error(first_error, position, error);
-                failed = true;
-                break;
             }
         }
-        if failed {
-            continue;
-        }
-        let Some(vertex) =
-            recipe_reference_common_vertex(&operand.recipe, topology, &mut topology_queries)
-        else {
-            continue;
-        };
-        operand.recipe.resolution =
-            crate::records::feature::work_geometry::DesignVertexResolution::new(
-                previous_state_id,
-                vertex,
-            );
     }
 }
 
@@ -436,32 +445,49 @@ pub(crate) fn bind_edge_treatment_vertex_history(
     Ok(())
 }
 
-pub(super) fn vertex_recipe_candidate<'a>(
-    recipe: &crate::records::feature::work_geometry::DesignVertexRecipe,
-    topology: &'a AsmHistoricalTopology,
-    topology_queries: &mut TopologyQueryCache<'a>,
-) -> Option<(i64, cadmpeg_ir::math::Point3)> {
-    let mut face_slots = Vec::new();
-    for reference in &recipe.recipe_references {
-        let mut slots = reference
-            .candidate_faces
-            .iter()
-            .filter_map(|face| stable_ref(face.as_str()))
-            .filter(|face| topology.faces.contains(face))
-            .collect::<Vec<_>>();
-        slots.sort_unstable_by(Ord::cmp);
-        slots.dedup();
-        let [slot] = slots.as_slice() else {
-            return None;
-        };
+/// The indexes of the states that vertex recipes are read in.
+#[derive(Default)]
+struct VertexCaches<'a> {
+    recipe_topologies: RecipeTopologyCache<'a>,
+    topology_queries: TopologyQueryCache<'a>,
+}
 
-        face_slots.push(*slot);
+/// Bind the names of `recipe` to the faces that carry them in `topology`, and
+/// return the one vertex that the names share there. All fragments of a face
+/// that carry a name stand for it together.
+pub(super) fn common_recipe_vertex<'a>(
+    recipe: &mut DesignVertexRecipe,
+    topology: &'a AsmHistoricalTopology,
+    recipe_topologies: &mut RecipeTopologyCache<'a>,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Result<Option<i64>, CodecError> {
+    for reference in &mut recipe.recipe_references {
+        bind_historical_recipe_reference_candidates(reference, topology, recipe_topologies)?;
     }
-    if face_slots.is_empty() {
-        return None;
-    }
-    let vertex = common_face_vertex(&face_slots, topology, topology_queries)?;
-    unique_historical_vertex_position(vertex, topology).map(|position| (vertex, position))
+    let names = recipe.recipe_references.iter().map(|reference| {
+        let faces = reference.candidate_faces.iter();
+        faces.filter_map(|face| stable_ref(face.as_str()))
+    });
+    Ok(common_vertex(names, topology, topology_queries))
+}
+
+/// Resolve `recipe` in the state `state_id`, and return the position of its
+/// vertex there.
+fn resolve_vertex<'a>(
+    recipe: &mut DesignVertexRecipe,
+    state_id: i64,
+    topology: &'a AsmHistoricalTopology,
+    caches: &mut VertexCaches<'a>,
+) -> Result<Option<cadmpeg_ir::math::Point3>, CodecError> {
+    let vertex = common_recipe_vertex(
+        recipe,
+        topology,
+        &mut caches.recipe_topologies,
+        &mut caches.topology_queries,
+    )?;
+    recipe.resolution = vertex.and_then(|vertex| DesignVertexResolution::new(state_id, vertex));
+    let resolved = recipe.resolution.map(DesignVertexResolution::vertex_slot);
+    Ok(resolved.and_then(|vertex| unique_historical_vertex_position(vertex, topology)))
 }
 
 pub(super) fn three_point_plane_matches(
@@ -519,14 +545,22 @@ pub(super) fn boundary_vertices_for_faces(
     (!vertices.is_empty()).then_some(vertices)
 }
 
-/// The one vertex that the boundaries of every face set share.
-fn sole_common_vertex(
-    face_sets: impl IntoIterator<Item = impl IntoIterator<Item = i64>>,
-    index: &VertexBoundaryIndex,
-    edge_endpoints: &super::topology_cache::EdgeEndpoints,
+/// The one vertex that the boundaries of every set of `names` share. A set
+/// without a face of the state shares none.
+pub(super) fn common_vertex<'a>(
+    names: impl IntoIterator<Item = impl IntoIterator<Item = i64>>,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<i64> {
+    let index = topology_queries
+        .vertices
+        .get(topology, VertexBoundaryIndex::new);
+    let edge_endpoints = topology_queries
+        .endpoints
+        .get(topology, super::topology_cache::endpoint_index);
     let mut common = None::<HashSet<i64>>;
-    for faces in face_sets {
+    for faces in names {
+        let faces = faces.into_iter().filter(|face| index.faces.contains(face));
         let vertices = boundary_vertices_for_faces(faces, index, edge_endpoints)?;
         if let Some(common) = &mut common {
             common.retain(|vertex| vertices.contains(vertex));
@@ -540,48 +574,6 @@ fn sole_common_vertex(
     } else {
         None
     }
-}
-
-pub(super) fn common_face_vertex<'a>(
-    face_slots: &[i64],
-    topology: &'a AsmHistoricalTopology,
-    topology_queries: &mut TopologyQueryCache<'a>,
-) -> Option<i64> {
-    let index = topology_queries
-        .vertices
-        .get(topology, VertexBoundaryIndex::new);
-    let edge_endpoints = topology_queries
-        .endpoints
-        .get(topology, super::topology_cache::endpoint_index);
-    sole_common_vertex(
-        face_slots.iter().map(|&face| std::iter::once(face)),
-        index,
-        edge_endpoints,
-    )
-}
-
-pub(super) fn recipe_reference_common_vertex<'a>(
-    recipe: &crate::records::feature::work_geometry::DesignVertexRecipe,
-    topology: &'a AsmHistoricalTopology,
-    topology_queries: &mut TopologyQueryCache<'a>,
-) -> Option<i64> {
-    let index = topology_queries
-        .vertices
-        .get(topology, VertexBoundaryIndex::new);
-    let edge_endpoints = topology_queries
-        .endpoints
-        .get(topology, super::topology_cache::endpoint_index);
-    sole_common_vertex(
-        recipe.recipe_references.iter().map(|reference| {
-            reference
-                .candidate_faces
-                .iter()
-                .filter_map(|face| stable_ref(face.as_str()))
-                .filter(|face| index.faces.contains(face))
-        }),
-        index,
-        edge_endpoints,
-    )
 }
 
 pub(super) fn unique_historical_vertex_position(

@@ -6,15 +6,14 @@ use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::face_resolution::historical_brep_source;
+use super::feature_states::{last_states, FeatureStates};
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
-use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
-use crate::ids::{native_stream, DEFAULT_STREAM};
 use crate::records::dimensions::reference_lanes;
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::datum_input::{
@@ -58,13 +57,19 @@ pub(super) fn prepare_datum_inputs<'a>(
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Vec<(usize, usize, DatumInputJob<'a>)> {
-    let states = input_states(scopes, picks, timelines, histories, scope_histories);
+    let order = crate::design::features::ordinals(scopes, timelines);
+    let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
+    let mut states = HashMap::new();
     let mut jobs = Vec::new();
     for (position, pick) in picks.iter().enumerate() {
         let DatumInputName::Recipe(recipe) = &pick.name else {
             continue;
         };
-        for (&history, &state) in states.get(&pick.scope).into_iter().flatten() {
+        let states = states.entry(pick.scope).or_insert_with(|| {
+            let scope = scopes.get(pick.scope);
+            scope.map_or_else(BTreeMap::new, |scope| last_states(features.before(scope)))
+        });
+        for (&history, &state) in &*states {
             jobs.push((
                 history,
                 state,
@@ -176,67 +181,6 @@ pub(crate) fn bind(
         },
     );
     finish_datum_inputs(picks, batches.into_iter().flatten(), scopes)
-}
-
-/// By scope of `picks` and by history, the last state that a feature before
-/// the scope in authored order leaves.
-fn input_states(
-    scopes: &[DesignParameterScope],
-    picks: &[DatumInputPick],
-    timelines: &[DesignFeatureTimeline],
-    histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
-) -> HashMap<usize, BTreeMap<usize, usize>> {
-    let ordinals = crate::design::features::ordinals(scopes, timelines).positions;
-    let lookup = StateLookup::new(histories);
-    let result = |scope: &DesignParameterScope| {
-        let id = scope.history_state_id()?;
-        let history = match scope_histories.get(&scope.id) {
-            Some(bound) => lookup.named(bound)?,
-            None => {
-                let &[history] = lookup.candidates(id, None).as_slice() else {
-                    return None;
-                };
-                history
-            }
-        };
-        Some((history, lookup.state(history, id)?))
-    };
-    let stream = |scope: &DesignParameterScope| {
-        native_stream(&scope.id)
-            .unwrap_or(DEFAULT_STREAM)
-            .to_owned()
-    };
-    let ordinal = |scope: &DesignParameterScope| {
-        let stream = native_stream(&scope.id).unwrap_or(DEFAULT_STREAM);
-        ordinals.get(&(stream, scope.record_index)).copied()
-    };
-    let mut results = HashMap::<String, BTreeMap<u64, (usize, usize)>>::new();
-    for scope in scopes {
-        if let (Some(ordinal), Some(index)) = (ordinal(scope), result(scope)) {
-            results
-                .entry(stream(scope))
-                .or_default()
-                .insert(ordinal, index);
-        }
-    }
-    let mut states = HashMap::new();
-    for pick in picks {
-        let Some(scope) = scopes.get(pick.scope) else {
-            continue;
-        };
-        if states.contains_key(&pick.scope) {
-            continue;
-        }
-        let mut before = BTreeMap::new();
-        if let (Some(ordinal), Some(results)) = (ordinal(scope), results.get(&stream(scope))) {
-            for &(history, state) in results.range(..ordinal).rev().map(|(_, index)| index) {
-                before.entry(history).or_insert(state);
-            }
-        }
-        states.insert(pick.scope, before);
-    }
-    states
 }
 
 /// The incidence of the faces, edges and vertices of one state.

@@ -21,10 +21,11 @@ use super::face_operand_history::{
 };
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::face_resolution::historical_brep_source;
+use super::feature_states::{last_state_in, FeatureState, FeatureStates, StateIndex};
 use super::recipe_index::RecipeTopologyCache;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
-use super::vertex_recipes::{recipe_reference_common_vertex, vertex_recipe_candidate};
+use super::vertex_recipes::common_recipe_vertex;
 use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::body_reference_tails::{decode_stream_selection_nodes, SelectionNodes};
@@ -43,7 +44,6 @@ use crate::design::decode::operands::recipe_structure::{
 };
 use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
-use crate::history_records::states::unique_history_state;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
 use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
@@ -283,66 +283,12 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         .collect();
     let source_ordinals =
         crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
-    let history_scopes_by_stream = history_scopes_by_stream(inputs.scopes, &source_ordinals);
-    let entering_states =
-        sketch_entering_states(inputs.scopes, &source_ordinals, &history_scopes_by_stream);
-    let histories_by_id: HashMap<&str, usize> = inputs
-        .histories
-        .iter()
-        .enumerate()
-        .map(|(index, history)| (history.id.as_str(), index))
-        .collect();
-    let history_ptr_indices: HashMap<*const AsmHistory, usize> = inputs
-        .histories
-        .iter()
-        .enumerate()
-        .map(|(index, history)| (std::ptr::from_ref(history), index))
-        .collect();
-    let unique_state_index = |history_index: usize, state_id: i64| -> Option<usize> {
-        let history = inputs.histories.get(history_index)?;
-        let mut matches = history
-            .states()
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| state.state_id == state_id);
-        let (index, _) = matches.next()?;
-        matches.next().is_none().then_some(index)
-    };
-
-    // The history and the state that a scope commits: the one that the scope
-    // binds, else the one that stores the state id alone.
-    let state_of = |scope_id: &str, state_id: i64| -> Option<(usize, usize)> {
-        let bound = inputs
-            .scope_histories
-            .get(scope_id)
-            .and_then(|history_id| histories_by_id.get(history_id.as_str()).copied())
-            .and_then(|history_index| {
-                Some((history_index, unique_state_index(history_index, state_id)?))
-            });
-        bound.or_else(|| {
-            let (history, state) = unique_history_state(inputs.histories, state_id)?;
-            let history_index = *history_ptr_indices.get(&std::ptr::from_ref(history))?;
-            let state_index = history
-                .states()
-                .iter()
-                .position(|candidate| std::ptr::eq(candidate, state))?;
-            Some((history_index, state_index))
-        })
-    };
-
-    // Whether a scope can commit the state to the history: the history stores
-    // the state id, and the scope binds no other history.
-    let can_commit_to = |history_index: usize, scope_id: &str, state_id: i64| -> bool {
-        let bound = inputs
-            .scope_histories
-            .get(scope_id)
-            .and_then(|history_id| histories_by_id.get(history_id.as_str()));
-        bound.is_none_or(|bound| *bound == history_index)
-            && inputs.histories[history_index]
-                .states()
-                .iter()
-                .any(|state| state.state_id == state_id)
-    };
+    let features = FeatureStates::new(
+        inputs.scopes,
+        &source_ordinals,
+        inputs.histories,
+        inputs.scope_histories,
+    );
     let results = ResultRecords::new(inputs);
     let mut recipes_by_stream: HashMap<&str, Vec<&ConstructionRecipe>> = HashMap::new();
     for recipe in inputs.recipes {
@@ -546,12 +492,11 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         if inputs.histories.is_empty() {
             continue;
         }
-        let Some(&(preceding_scope_id, state_id)) =
-            entering_states.get(&(stream, derivation.sketch_reference))
-        else {
+        let preceding = features.before(scope);
+        let Some(nearest) = preceding.last() else {
             continue;
         };
-        let primary = state_of(preceding_scope_id, state_id);
+        let primary = nearest.left.known();
         let selection = body_nodes_cache
             .entry(stream)
             .or_insert_with(|| {
@@ -573,27 +518,12 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
                     .get(&(stream, node.creating_scope_record_index))
                     .copied()
             })
-            .and_then(|creator| state_of(&creator.id, creator.history_state_id()?))
-            .and_then(|(history_index, _)| {
-                last_state_in_history(
-                    history_scopes_by_stream.get(stream).map(Vec::as_slice),
-                    sketch_ordinal,
-                    history_index,
-                    state_of,
-                    |scope_id, state_id| can_commit_to(history_index, scope_id, state_id),
-                )
-            });
+            .and_then(|creator| features.known(creator))
+            .and_then(|(history_index, _)| last_state_in(preceding, history_index));
         let entering_known = primary.is_some();
         let (primary, entering) = named_history_first(primary, body_state);
         let (mut siblings, siblings_known) = if inputs.histories.len() > 1 {
-            preceding_sibling_history_state_indices(
-                history_scopes_by_stream.get(stream).map(Vec::as_slice),
-                sketch_ordinal,
-                primary.map(|(history_index, _)| history_index),
-                inputs.scope_histories,
-                &histories_by_id,
-                inputs.histories,
-            )
+            preceding_sibling_states(preceding, primary.map(|(history_index, _)| history_index))
         } else {
             (Vec::new(), true)
         };
@@ -1715,69 +1645,6 @@ fn recipe_record_bounds(
     Some((u64::try_from(rec_start).ok()?, u64::try_from(limit).ok()?))
 }
 
-/// A history-bearing feature scope ordered along a Design stream timeline.
-#[derive(Clone, Copy)]
-struct HistoryScopeEntry<'a> {
-    ordinal: u64,
-    scope_id: &'a str,
-    state_id: i64,
-}
-
-/// Group all history-bearing scopes by stream, sorted by timeline ordinal.
-fn history_scopes_by_stream<'a>(
-    scopes: &'a [DesignParameterScope],
-    source_ordinals: &HashMap<(&str, u32), u64>,
-) -> HashMap<&'a str, Vec<HistoryScopeEntry<'a>>> {
-    let mut by_stream: HashMap<&'a str, Vec<HistoryScopeEntry<'a>>> = HashMap::new();
-    for scope in scopes {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        let Some(&ordinal) = source_ordinals.get(&(stream, scope.record_index)) else {
-            continue;
-        };
-        let Some(state_id) = scope.history_state_id() else {
-            continue;
-        };
-        by_stream
-            .entry(stream)
-            .or_default()
-            .push(HistoryScopeEntry {
-                ordinal,
-                scope_id: scope.id.as_str(),
-                state_id,
-            });
-    }
-    for entries in by_stream.values_mut() {
-        entries.sort_by_key(|entry| entry.ordinal);
-    }
-    by_stream
-}
-
-/// The state that `state_of` gives for the last of `entries` before
-/// `sketch_ordinal` that commits to the history `history_index`. An entry that
-/// `state_of` does not place, and that `can_commit` to the history, leaves the
-/// last state open.
-fn last_state_in_history(
-    entries: Option<&[HistoryScopeEntry<'_>]>,
-    sketch_ordinal: u64,
-    history_index: usize,
-    state_of: impl Fn(&str, i64) -> Option<(usize, usize)>,
-    can_commit: impl Fn(&str, i64) -> bool,
-) -> Option<(usize, usize)> {
-    entries?
-        .iter()
-        .rev()
-        .skip_while(|entry| entry.ordinal >= sketch_ordinal)
-        .find_map(|entry| match state_of(entry.scope_id, entry.state_id) {
-            Some(state) => (state.0 == history_index).then_some(Some(state)),
-            None => can_commit(entry.scope_id, entry.state_id).then_some(None),
-        })?
-}
-
-/// A state of a history: the history index and the state index.
-type StateIndex = (usize, usize);
-
 /// The state to match a recipe in, and the state to match it in next:
 /// `entering` of the last scope before the sketch, and `named` of the history
 /// of the body that the selection names.
@@ -1803,49 +1670,26 @@ fn one_match(matches: &[SourceHit], entering: Option<usize>) -> Option<SourceHit
         .copied()
 }
 
-/// For each distinct ASM history other than `primary_history_index`, collect the
-/// `(history_index, state_index)` of the latest history-bearing feature state
-/// strictly preceding `sketch_ordinal` in the same stream. The flag is false
-/// where one of these histories does not hold that state exactly once.
-fn preceding_sibling_history_state_indices(
-    stream_entries: Option<&[HistoryScopeEntry<'_>]>,
-    sketch_ordinal: u64,
-    primary_history_index: Option<usize>,
-    scope_histories: &HashMap<String, String>,
-    histories_by_id: &HashMap<&str, usize>,
-    histories: &[AsmHistory],
-) -> (Vec<(usize, usize)>, bool) {
-    let Some(entries) = stream_entries else {
-        return (Vec::new(), true);
-    };
+/// The last state of each history that the features before a sketch are bound
+/// to, except the history `primary`, latest first. The flag is false where one
+/// of these histories does not hold that state exactly once.
+fn preceding_sibling_states(
+    preceding: &[FeatureState],
+    primary: Option<usize>,
+) -> (Vec<StateIndex>, bool) {
     let mut known = true;
-    let end = entries.partition_point(|entry| entry.ordinal < sketch_ordinal);
-    let mut seen_histories = HashSet::new();
-    if let Some(primary) = primary_history_index {
-        seen_histories.insert(primary);
-    }
+    let mut seen_histories = primary.into_iter().collect::<HashSet<_>>();
     let mut out = Vec::new();
-    for entry in entries[..end].iter().rev() {
-        let Some(history_id) = scope_histories.get(entry.scope_id) else {
-            continue;
-        };
-        let Some(&history_index) = histories_by_id.get(history_id.as_str()) else {
-            continue;
-        };
-        if !seen_histories.insert(history_index) {
+    for feature in preceding.iter().rev() {
+        if !feature
+            .bound
+            .is_some_and(|history| seen_histories.insert(history))
+        {
             continue;
         }
-        let Some(history) = histories.get(history_index) else {
-            continue;
-        };
-        let mut matches = history
-            .states()
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| state.state_id == entry.state_id);
-        match (matches.next(), matches.next()) {
-            (Some((state_index, _)), None) => out.push((history_index, state_index)),
-            _ => known = false,
+        match feature.left.known() {
+            Some(state) => out.push(state),
+            None => known = false,
         }
     }
     (out, known)
@@ -1994,37 +1838,6 @@ fn is_compact_derivation_locator(
     let nested_ref =
         take_reference(bytes, &mut cursor).and_then(crate::bytes::Reference::into_local)?;
     (nested_ref.0 != 0 && bytes.get(cursor..end) == Some(&[0; 6])).then_some(entity_ref)
-}
-/// For each `Sketch` scope in an ordered timeline, find the last
-/// history-bearing feature scope and state that precedes it in the same stream.
-fn sketch_entering_states<'a>(
-    scopes: &'a [DesignParameterScope],
-    source_ordinals: &HashMap<(&str, u32), u64>,
-    history_scopes_by_stream: &HashMap<&'a str, Vec<HistoryScopeEntry<'a>>>,
-) -> HashMap<(&'a str, u32), (&'a str, i64)> {
-    let mut out = HashMap::new();
-    for scope in scopes
-        .iter()
-        .filter(|scope| scope.kind() == DesignFeatureKind::Sketch)
-    {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        let Some(&ordinal) = source_ordinals.get(&(stream, scope.record_index)) else {
-            continue;
-        };
-        let Some(entries) = history_scopes_by_stream.get(stream) else {
-            continue;
-        };
-        let end = entries.partition_point(|entry| entry.ordinal < ordinal);
-        if let Some(entry) = end.checked_sub(1).and_then(|idx| entries.get(idx)) {
-            out.insert(
-                (stream, scope.record_index),
-                (entry.scope_id, entry.state_id),
-            );
-        }
-    }
-    out
 }
 
 #[derive(Clone, Copy)]
@@ -2445,17 +2258,13 @@ pub(crate) fn resolve_vertex_source<'a>(
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
 ) -> Result<Option<i64>, CodecError> {
-    for reference in &mut recipe.recipe_references {
-        bind_historical_recipe_reference_candidates(
-            reference,
-            topology,
-            &mut caches.recipe_topologies,
-        )?;
-    }
+    let vertex = common_recipe_vertex(
+        recipe,
+        topology,
+        &mut caches.recipe_topologies,
+        &mut caches.topology_queries,
+    )?;
     let live_vertices = live_family_slots(&mut caches.live_vertices, topology, &topology.vertices);
-    let vertex = vertex_recipe_candidate(recipe, topology, &mut caches.topology_queries)
-        .map(|(slot, _)| slot)
-        .or_else(|| recipe_reference_common_vertex(recipe, topology, &mut caches.topology_queries));
     Ok(vertex.filter(|slot| live_vertices.contains(*slot)))
 }
 
@@ -2463,6 +2272,7 @@ pub(crate) fn resolve_vertex_source<'a>(
 mod tests {
     mod solved_sources;
 
+    use super::super::feature_states::LeftState;
     use super::*;
     use crate::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
@@ -2833,124 +2643,41 @@ mod tests {
         );
     }
 
-    /// The history `id` whose states `state_ids` each hold the box-corner
-    /// topology and versions of faces 10, 20 and 30.
-    fn box_corner_history(id: &str, state_ids: &[i64]) -> crate::history_records::AsmHistory {
-        let state = |state_id: i64| {
-            let mut topology = box_corner_topology();
-            topology.faces.sort_unstable();
-            topology.face_loops.sort_by_key(|row| row.owner_ref);
-            topology
-                .persistent_subentity_tags
-                .sort_by_key(|row| row.entity_ref);
-            let versions = [10, 20, 30]
-                .into_iter()
-                .map(|entity_ref| crate::history_records::AsmEntityVersion {
-                    entity_ref,
-                    record_ref: entity_ref,
-                })
-                .collect();
-            (
-                crate::test_support::history::delta_state(
-                    format!("{id}:state#{state_id}"),
-                    id,
-                    state_id,
-                ),
-                Some(topology),
-                versions,
-            )
-        };
-        crate::test_support::history::history(
-            id.to_owned(),
-            0,
-            None,
-            false,
-            state_ids.iter().map(|&state_id| state(state_id)).collect(),
-        )
+    fn feature(ordinal: u64, bound: Option<usize>, left: LeftState) -> FeatureState {
+        FeatureState {
+            ordinal,
+            bound,
+            left,
+        }
     }
 
     #[test]
-    fn sibling_history_states_obey_feature_order_and_skip_primary() {
-        let h_a = box_corner_history("h_a", &[1, 2]);
-        let h_b = box_corner_history("h_b", &[10, 20]);
-        let h_c = box_corner_history("h_c", &[30]);
-        let histories = vec![h_a, h_b, h_c];
-        let histories_by_id: HashMap<&str, usize> = histories
-            .iter()
-            .enumerate()
-            .map(|(i, h)| (h.id.as_str(), i))
-            .collect();
-        let mut scope_histories = HashMap::new();
-        scope_histories.insert("s1".to_owned(), "h_a".to_owned());
-        scope_histories.insert("s2".to_owned(), "h_b".to_owned());
-        scope_histories.insert("s3".to_owned(), "h_b".to_owned());
-        scope_histories.insert("s4".to_owned(), "h_a".to_owned());
-        scope_histories.insert("s5".to_owned(), "h_c".to_owned());
-        let entries = vec![
-            HistoryScopeEntry {
-                ordinal: 1,
-                scope_id: "s1",
-                state_id: 1,
-            },
-            HistoryScopeEntry {
-                ordinal: 2,
-                scope_id: "s2",
-                state_id: 10,
-            },
-            HistoryScopeEntry {
-                ordinal: 3,
-                scope_id: "s3",
-                state_id: 20,
-            },
-            HistoryScopeEntry {
-                ordinal: 4,
-                scope_id: "s4",
-                state_id: 2,
-            },
-            // Forward-ordered scope after sketch ordinal 5 must be excluded.
-            HistoryScopeEntry {
-                ordinal: 6,
-                scope_id: "s5",
-                state_id: 30,
-            },
+    fn sibling_states_are_the_latest_of_each_bound_history_but_the_primary() {
+        let known =
+            |ordinal, state: StateIndex| feature(ordinal, Some(state.0), LeftState::Known(state));
+        let preceding = [
+            known(1, (0, 0)),
+            known(2, (1, 0)),
+            known(3, (1, 1)),
+            known(4, (0, 1)),
+            // A feature that no history is bound to names no sibling.
+            feature(5, None, LeftState::Known((2, 0))),
         ];
-        let (siblings, known) = preceding_sibling_history_state_indices(
-            Some(&entries),
-            5,
-            Some(0),
-            &scope_histories,
-            &histories_by_id,
-            &histories,
-        );
-        // Only h_b's latest preceding state (20) is eligible; h_a is primary
-        // and h_c is forward-ordered after ordinal 5.
-        let summary: Vec<(&str, i64)> = siblings
-            .iter()
-            .map(|&(h_idx, s_idx)| {
-                (
-                    histories[h_idx].id.as_str(),
-                    histories[h_idx].states()[s_idx].state_id,
-                )
-            })
-            .collect();
-        assert_eq!(summary, vec![("h_b", 20)]);
-        assert!(known);
-
-        // History h_b does not hold the state of this scope.
-        let absent = [HistoryScopeEntry {
-            ordinal: 3,
-            scope_id: "s3",
-            state_id: 99,
-        }];
         assert_eq!(
-            preceding_sibling_history_state_indices(
-                Some(&absent),
-                5,
-                Some(0),
-                &scope_histories,
-                &histories_by_id,
-                &histories,
-            ),
+            preceding_sibling_states(&preceding, Some(0)),
+            (vec![(1, 1)], true)
+        );
+        assert_eq!(
+            preceding_sibling_states(&preceding, None),
+            (vec![(0, 1), (1, 1)], true)
+        );
+        // The history 1 does not hold the state of this feature.
+        let absent = [
+            known(1, (1, 0)),
+            feature(2, Some(1), LeftState::Open(vec![1])),
+        ];
+        assert_eq!(
+            preceding_sibling_states(&absent, Some(0)),
             (Vec::new(), false)
         );
     }
@@ -2959,38 +2686,22 @@ mod tests {
     /// the body of the history 0.
     #[test]
     fn a_recipe_is_matched_in_the_history_of_the_body_that_its_selection_names() {
-        let entry = |ordinal, scope_id, state_id| HistoryScopeEntry {
-            ordinal,
-            scope_id,
-            state_id,
-        };
-        let entries = [
-            entry(1, "body", 5),
-            entry(2, "shared", 7),
-            entry(3, "edit", 9),
-            entry(4, "unstored", 8),
-            entry(5, "mirror", 6),
-            entry(7, "later", 11),
+        let known = |ordinal, state| feature(ordinal, None, LeftState::Known(state));
+        let preceding = [
+            known(1, (0, 5)),
+            feature(2, None, LeftState::Open(vec![0, 2])),
+            known(3, (0, 9)),
+            feature(4, None, LeftState::Open(Vec::new())),
+            known(5, (1, 6)),
         ];
-        let state_of = |scope_id: &str, state_id: i64| {
-            let history = match scope_id {
-                "body" | "edit" | "later" => 0,
-                "mirror" => 1,
-                _ => return None,
-            };
-            Some((history, usize::try_from(state_id).unwrap()))
-        };
-        let last = |entries: Option<&[HistoryScopeEntry<'_>]>, ordinal, history| {
-            last_state_in_history(entries, ordinal, history, state_of, |_, state| state == 7)
-        };
-        let named = last(Some(&entries), 6, 0);
+        let named = last_state_in(&preceding, 0);
         assert_eq!(named, Some((0, 9)));
-        assert_eq!(last(Some(&entries), 3, 0), None);
-        assert_eq!(last(Some(&entries), 2, 0), Some((0, 5)));
-        assert_eq!(last(Some(&entries), 6, 2), None);
-        assert_eq!(last(None, 6, 0), None);
+        assert_eq!(last_state_in(&preceding[..2], 0), None);
+        assert_eq!(last_state_in(&preceding[..1], 0), Some((0, 5)));
+        assert_eq!(last_state_in(&preceding, 2), None);
+        assert_eq!(last_state_in(&[], 0), None);
 
-        let entering = state_of("mirror", 6);
+        let entering = preceding[4].left.known();
         assert_eq!(named_history_first(entering, named), (named, entering));
         assert_eq!(named_history_first(entering, None), (entering, None));
         assert_eq!(named_history_first(None, named), (named, None));
@@ -3350,53 +3061,6 @@ mod tests {
         assert_eq!(one_match(&both, None), None);
         assert_eq!(one_match(&both[1..], Some(1)), Some(face(2, 20)));
         assert_eq!(one_match(&[], Some(1)), None);
-    }
-
-    #[test]
-    fn sibling_history_states_allow_primary_when_none_and_dedup_multiple_states() {
-        let h_a = box_corner_history("h_a", &[1]);
-        let h_b = box_corner_history("h_b", &[10]);
-        let histories = vec![h_a, h_b];
-        let histories_by_id: HashMap<&str, usize> = histories
-            .iter()
-            .enumerate()
-            .map(|(i, h)| (h.id.as_str(), i))
-            .collect();
-        let mut scope_histories = HashMap::new();
-        scope_histories.insert("s1".to_owned(), "h_a".to_owned());
-        scope_histories.insert("s2".to_owned(), "h_b".to_owned());
-        let entries = vec![
-            HistoryScopeEntry {
-                ordinal: 1,
-                scope_id: "s1",
-                state_id: 1,
-            },
-            HistoryScopeEntry {
-                ordinal: 2,
-                scope_id: "s2",
-                state_id: 10,
-            },
-        ];
-        // When primary is absent, both preceding sibling histories are returned
-        // (most recent first), so uniqueness check rejects ambiguous hits.
-        let (siblings, _) = preceding_sibling_history_state_indices(
-            Some(&entries),
-            3,
-            None,
-            &scope_histories,
-            &histories_by_id,
-            &histories,
-        );
-        let summary: Vec<(&str, i64)> = siblings
-            .iter()
-            .map(|&(h_idx, s_idx)| {
-                (
-                    histories[h_idx].id.as_str(),
-                    histories[h_idx].states()[s_idx].state_id,
-                )
-            })
-            .collect();
-        assert_eq!(summary, vec![("h_b", 10), ("h_a", 1)]);
     }
 
     fn write_header(buf: &mut Vec<u8>, tag: &str, record_index: u32) -> usize {

@@ -2263,6 +2263,7 @@ pub(super) fn bind_work_construction_inputs(
         scopes,
         inputs.timelines,
         inputs.histories,
+        inputs.scope_histories,
     )?);
     Ok(losses)
 }
@@ -2279,6 +2280,7 @@ pub(super) struct WorkConstructionInputs<'a> {
     pub(super) tags: &'a [PersistentSubentityTag],
     pub(super) timelines: &'a [DesignFeatureTimeline],
     pub(super) histories: &'a [AsmHistory],
+    pub(super) scope_histories: &'a HashMap<String, String>,
 }
 
 /// End the companion payloads that no recipe and no dimension frame carries past
@@ -3187,6 +3189,7 @@ fn extend_related_design_records(
         timelines,
         &prereqs.construction_recipes,
         &design.asm_histories,
+        &scope_histories,
     )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);

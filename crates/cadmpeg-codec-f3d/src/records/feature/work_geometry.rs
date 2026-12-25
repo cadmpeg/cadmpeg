@@ -610,15 +610,14 @@ impl DesignWorkPlaneConstruction {
         }
     }
 
-    /// Commit three distinct vertices from one state, preserving the old value on failure.
-    pub(crate) fn try_set_resolution(
+    /// Replace the inputs by the same recipes with one resolution, preserving
+    /// the old value on failure.
+    pub(crate) fn try_set_inputs(
         &mut self,
-        resolution: [DesignVertexResolution; 3],
+        inputs: Box<[DesignVertexRecipe; 3]>,
     ) -> Result<(), String> {
-        validate_three_point_resolutions(resolution.map(Some))?;
-        for (input, resolution) in self.inputs.iter_mut().zip(resolution) {
-            input.resolution = Some(resolution);
-        }
+        validate_three_point_resolutions(inputs.each_ref().map(|input| input.resolution))?;
+        self.inputs = inputs;
         Ok(())
     }
 }

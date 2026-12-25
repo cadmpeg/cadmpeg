@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::history_records::AsmHistory;
+use crate::records::feature::work_geometry::{
+    DesignVertexRecipe, DesignWorkPointConstruction, DesignWorkPointInput,
+    DesignWorkPointInputCarrier, DesignWorkPointRule, DesignWorkPointRuleForm,
+};
 use crate::test_support::history::{three_face_history, two_scope_timeline};
+use std::collections::HashMap;
 
 #[test]
 fn three_point_recipe_vertices_must_define_the_solved_plane() {
@@ -55,7 +61,8 @@ fn extrude_scope() -> crate::records::feature::scope::DesignParameterScope {
     extrude
 }
 
-/// A vertex recipe at `record_index` whose references name faces 10, 11 and 12.
+/// A vertex recipe at `record_index` whose references have the names 10, 11 and
+/// 12, which the faces with these slots carry in the final model.
 fn vertex_recipe(
     record_index: u32,
     recipe_id_tail: impl std::fmt::Display,
@@ -90,19 +97,24 @@ fn vertex_recipe(
     .unwrap()
 }
 
-#[test]
-fn work_point_vertex_recipe_resolves_common_historical_vertex() {
-    use crate::records::feature::work_geometry::{
-        DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
-    };
-    use cadmpeg_ir::ids::FaceId;
+/// The history `id` whose state 4 names the faces as [`vertex_recipe`] does.
+fn named_history(id: &str) -> AsmHistory {
+    three_face_history(id, ["10", "11", "12"], 200)
+}
 
-    let recipe = vertex_recipe(202, "vertex");
+/// `recipe` as the input of a work point at (40, 30, 0) mm after the feature
+/// of [`extrude_scope`], after its histories are bound.
+fn bound_work_point(
+    recipe: DesignVertexRecipe,
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> DesignVertexRecipe {
     let mut work_point = crate::records::feature::scope::DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#200"),
         crate::records::feature::scope::DesignFeatureKind::WorkPoint,
         200,
     );
+    let carrier = Box::new(DesignWorkPointInputCarrier::VertexRecipe { recipe });
     if let crate::records::feature::scope::DesignScopePayloadMut::WorkPoint(slot) =
         work_point.payload_mut()
     {
@@ -111,84 +123,92 @@ fn work_point_vertex_recipe_resolves_common_historical_vertex() {
             point_record_byte_offset: 0,
             position: crate::test_support::reals([4.0, 3.0, 0.0]),
             position_offset: 0,
-            rule: crate::records::feature::work_geometry::DesignWorkPointRule::try_from(
-                crate::records::feature::work_geometry::DesignWorkPointRuleForm::Vertex {
-                    input: DesignWorkPointInput::try_new(
-                        202,
-                        0,
-                        Some(Box::new(DesignWorkPointInputCarrier::VertexRecipe {
-                            recipe,
-                        })),
-                    )
-                    .unwrap(),
-                },
-            )
+            rule: DesignWorkPointRule::try_from(DesignWorkPointRuleForm::Vertex {
+                input: DesignWorkPointInput::try_new(202, 0, Some(carrier)).unwrap(),
+            })
             .expect("compatible WorkPoint rule"),
             reference_type_offset: 0,
         });
     }
-    let history = three_face_history();
-    let timeline = two_scope_timeline(STREAM, [100, 200]);
     let mut scopes = vec![extrude_scope(), work_point];
-
     crate::history::vertex_recipes::bind_vertex_recipe_history(
         &mut scopes,
-        std::slice::from_ref(&timeline),
-        std::slice::from_ref(&history),
+        &[two_scope_timeline(STREAM, [100, 200])],
+        histories,
+        scope_histories,
     )
     .expect("authored WorkPoint history");
     let construction = scopes[1]
         .work_point_construction()
         .expect("WorkPoint construction");
-    let crate::records::feature::work_geometry::DesignWorkPointRuleForm::Vertex { input } =
-        construction.rule.form()
-    else {
+    let DesignWorkPointRuleForm::Vertex { input } = construction.rule.form() else {
         panic!("test construction is vertex-based")
     };
     let Some(DesignWorkPointInputCarrier::VertexRecipe { recipe }) = input.carrier() else {
         panic!("test input carries a vertex recipe")
     };
+    recipe.clone()
+}
+
+/// The state and the vertex slot that `recipe` resolves to.
+fn resolved(recipe: &DesignVertexRecipe) -> Option<(i64, i64)> {
+    let resolution = recipe.resolution?;
+    Some((resolution.state_id, resolution.vertex_slot()))
+}
+
+#[test]
+fn work_point_vertex_recipe_resolves_common_historical_vertex() {
+    let histories = [named_history("f3d:history")];
+    let unbound = HashMap::new();
+    let recipe = bound_work_point(vertex_recipe(202, "vertex"), &histories, &unbound);
+    assert_eq!(resolved(&recipe), Some((4, 40)));
+
+    // One name leaves the three vertices of its face.
+    let mut ambiguous = vertex_recipe(202, "vertex");
+    ambiguous.recipe_references.truncate(1);
+    let ambiguous = bound_work_point(ambiguous, &histories, &unbound);
+    assert_eq!(resolved(&ambiguous), None);
+}
+
+#[test]
+fn a_vertex_recipe_takes_the_faces_that_carry_its_names_in_the_input_state() {
+    // A later operation moved the name 12 from face slot 12 to face slot 99.
+    let mut recipe = vertex_recipe(202, "vertex");
+    recipe.recipe_references[2].candidate_faces = vec![crate::ids::brep_face_id(99)];
+    let recipe = bound_work_point(recipe, &[named_history("f3d:history")], &HashMap::new());
+    assert_eq!(resolved(&recipe), Some((4, 40)));
     assert_eq!(
-        recipe.resolution.map(|resolution| resolution.state_id),
-        Some(4)
-    );
-    assert_eq!(
-        recipe
-            .resolution
-            .map(crate::records::feature::work_geometry::DesignVertexResolution::vertex_slot),
-        Some(40)
+        recipe.recipe_references[2].candidate_faces,
+        [crate::ids::brep_face_id(12)]
     );
 
-    let mut ambiguous = scopes;
-    let construction = ambiguous[1]
-        .work_point_construction_mut()
-        .expect("WorkPoint construction");
-    let recipe = construction
-        .rule
-        .vertex_recipes_mut()
-        .next()
-        .expect("vertex recipe");
-    recipe.recipe_references[0]
-        .candidate_faces
-        .push(FaceId::mint(crate::ids::brep_entity_id(11)).expect("identity grammar"));
-    crate::history::vertex_recipes::bind_vertex_recipe_history(
-        &mut ambiguous,
-        std::slice::from_ref(&timeline),
-        std::slice::from_ref(&history),
-    )
-    .expect("authored WorkPoint history");
-    let construction = ambiguous[1]
-        .work_point_construction()
-        .expect("WorkPoint construction");
-    let crate::records::feature::work_geometry::DesignWorkPointRuleForm::Vertex { input } =
-        construction.rule.form()
-    else {
-        panic!("test construction is vertex-based")
+    // No face of the state carries the name 12.
+    let mut recipe = vertex_recipe(202, "vertex");
+    recipe.recipe_references[2].candidate_faces = vec![crate::ids::brep_face_id(12)];
+    let unnamed = three_face_history("f3d:history", ["10", "11", "13"], 200);
+    let recipe = bound_work_point(recipe, &[unnamed], &HashMap::new());
+    assert_eq!(resolved(&recipe), None);
+    assert_eq!(
+        recipe.recipe_references[2].candidate_faces,
+        [crate::ids::brep_face_id(12)]
+    );
+}
+
+#[test]
+fn a_vertex_recipe_reads_the_history_that_the_feature_before_it_is_bound_to() {
+    let histories = [
+        three_face_history("f3d:first", ["1", "2", "3"], 200),
+        named_history("f3d:second"),
+    ];
+    let bound = |history: &str| HashMap::from([(extrude_scope().id, history.to_owned())]);
+    let read = |scope_histories: &HashMap<String, String>| {
+        let recipe = vertex_recipe(202, "vertex");
+        resolved(&bound_work_point(recipe, &histories, scope_histories))
     };
-    let Some(DesignWorkPointInputCarrier::VertexRecipe { recipe }) = input.carrier() else {
-        panic!("test input carries a vertex recipe")
-    };
-    assert_eq!(recipe.resolution, None);
+    assert_eq!(read(&bound("f3d:second")), Some((4, 40)));
+    assert_eq!(read(&bound("f3d:first")), None);
+    // Both histories hold the state 4, so an unbound feature leaves it open.
+    assert_eq!(read(&HashMap::new()), None);
 }
 
 #[test]
@@ -236,7 +256,7 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
         }
         scope
     };
-    let history = three_face_history();
+    let history = named_history("f3d:history");
     let timeline = two_scope_timeline(STREAM, [100, 200]);
     let bind = |frame_reference: Option<u32>, histories: &[crate::history_records::AsmHistory]| {
         let mut scopes = vec![extrude.clone(), plane(frame_reference)];
@@ -244,6 +264,7 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
             &mut scopes,
             std::slice::from_ref(&timeline),
             histories,
+            &HashMap::new(),
         )
         .expect("authored WorkPlane history");
         (scopes.remove(1), losses)
