@@ -283,12 +283,12 @@ mod tests {
     use crate::document::CadIr;
     use crate::report::Severity;
 
-    pub(super) fn found(ir: &CadIr, fragment: &str) -> Vec<(Severity, Option<String>)> {
+    pub(super) fn found(ir: &CadIr, rule: &str) -> Vec<(Severity, Option<String>)> {
         crate::validate::validate_neutral(ir)
             .unwrap()
             .findings
             .into_iter()
-            .filter(|finding| finding.message.contains(fragment))
+            .filter(|finding| finding.rule.as_str() == rule)
             .map(|finding| (finding.severity, finding.entity))
             .collect()
     }

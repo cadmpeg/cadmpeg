@@ -7,16 +7,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::codec::write::value_unwritable;
-use cadmpeg_ir::design::configuration::{FeatureStateOverride, ParameterOverride};
+use cadmpeg_ir::design::configuration::{FeatureStateOverride, Overrides, ParameterOverride};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 
-use super::{agree, chain, resolved, spelled, Values};
+use super::{agree, chain, evaluated_and_held, evaluations, resolved, spelled};
 use crate::design::configurations::{CellValue, OwnParameter};
 
 pub(crate) struct Rebased {
@@ -74,7 +74,8 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
         else {
             continue;
         };
-        let stated = resolved(&chain(active, &records)).parameters;
+        let overrides = resolved(&chain(active, &records));
+        let stated = &overrides.parameters;
         if stated.is_empty() {
             continue;
         }
@@ -84,7 +85,7 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
             .filter(|parameter| parameter.scope == scope.definition)
             .map(|parameter| (&parameter.id, parameter))
             .collect::<HashMap<_, _>>();
-        let taken = taken(&stated, &scoped, &ir.tolerances);
+        let taken = taken(&overrides, &scoped, design, &ir.tolerances);
         if taken.is_empty() {
             continue;
         }
@@ -98,8 +99,9 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
             if chain.iter().any(|link| link.id == active.id) {
                 continue;
             }
-            let inherited = resolved(&chain).parameters;
-            let mut values = Values::new(&inherited, &scoped);
+            let overrides = resolved(&chain);
+            let inherited = &overrides.parameters;
+            let values = held(&overrides, &scoped, design);
             for taken in taken.iter().filter(|taken| stated.contains_key(taken.id)) {
                 let previous = scoped[taken.id].definition.expression();
                 let restated = match inherited.get(taken.id) {
@@ -117,11 +119,14 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
                         })
                     }
                     None => {
-                        carried.insert(taken.id);
-                        Some(ParameterOverride {
+                        let previous = ParameterOverride {
                             expression: taken.expression.as_ref().and(previous.cloned()),
-                            value: values.value(taken.id),
-                        })
+                            value: values.get(taken.id).cloned(),
+                        };
+                        if previous.expression.is_some() || previous.value.is_some() {
+                            carried.insert(taken.id);
+                        }
+                        Some(previous)
                     }
                 };
                 if let Some(restated) =
@@ -304,9 +309,21 @@ pub(crate) fn rebased_features(ir: &CadIr) -> Option<CadIr> {
     out
 }
 
-fn taken<'a>(
-    stated: &BTreeMap<ParameterId, ParameterOverride>,
+/// The value of each parameter of `scoped` in a configuration that resolves
+/// `overrides`: its expression's, else its cache there.
+fn held<'a>(
+    overrides: &'a Overrides,
     scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
+    design: &'a Design,
+) -> HashMap<&'a ParameterId, ParameterValue> {
+    let [_, held] = evaluated_and_held(overrides, scoped, &design.parameters, &design.programs);
+    held
+}
+
+fn taken<'a>(
+    overrides: &Overrides,
+    scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
+    design: &'a Design,
     tolerances: &Tolerances,
 ) -> Vec<Taken<'a>> {
     let names = scoped
@@ -325,7 +342,8 @@ fn taken<'a>(
             _ => value != &parameter.value,
         }
     };
-    let mut values = Values::new(stated, scoped);
+    let stated = &overrides.parameters;
+    let values = held(overrides, scoped, design);
     let mut taken = Vec::new();
     for (id, over) in stated {
         let Some((&id, &parameter)) = scoped.get_key_value(id) else {
@@ -338,7 +356,7 @@ fn taken<'a>(
             (Some(_), ParameterDefinition::Expression(_)) | (None, _) => None,
             (Some(_), _) => continue,
         };
-        let value = values.value(id);
+        let value = values.get(id).cloned();
         if expression.is_none() && !differs(parameter, &value) {
             continue;
         }
@@ -373,22 +391,27 @@ fn taken<'a>(
     let applied = taken
         .iter()
         .map(|taken| (taken.id.clone(), stated[taken.id].clone()))
-        .collect::<BTreeMap<_, _>>();
-    let mut after = Values::new(&applied, scoped);
-    let base = BTreeMap::new();
-    let mut before = Values::new(&base, scoped);
+        .collect();
+    let applied = Overrides {
+        parameters: applied,
+        ..Overrides::default()
+    };
+    let base = Overrides::default();
+    let evaluations =
+        |overrides| evaluations(overrides, scoped, &design.parameters, &design.programs);
+    let (after, before) = (evaluations(&applied), evaluations(&base));
     let mut dependents = scoped
         .iter()
         .filter(|(id, _)| !stated.contains_key(**id))
         .collect::<Vec<_>>();
     dependents.sort_by_key(|(id, _)| **id);
     for (id, parameter) in dependents {
-        let (Some(now), Some(then)) = (after.evaluation(id), before.evaluation(id)) else {
+        let (Some(now), Some(then)) = (after.get(*id), before.get(*id)) else {
             continue;
         };
         let (Some(own), Some(previous)) = (
-            CellValue::stated(&now, parameter.kind.as_ref()),
-            CellValue::stated(&then, parameter.kind.as_ref()),
+            CellValue::stated(now, parameter.kind.as_ref()),
+            CellValue::stated(then, parameter.kind.as_ref()),
         ) else {
             continue;
         };
@@ -398,7 +421,7 @@ fn taken<'a>(
         taken.push(Taken {
             id,
             expression: None,
-            value: Some(now),
+            value: Some(now.clone()),
             own: Own {
                 expression: None,
                 value: Some(own),

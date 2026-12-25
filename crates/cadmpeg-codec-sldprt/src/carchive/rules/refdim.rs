@@ -2,6 +2,7 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{f64s, isclass, objat};
+use super::frame::frame_end;
 
 const REF_DIM_LABEL_LEAD: usize = 20;
 
@@ -79,8 +80,7 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     let body_len = |flag_at: usize| {
-        let frame = if r.eq(r.p + flag_at, &[1]) { 12 } else { 3 };
-        let direction_flag = flag_at + 1 + 8 * frame + 8 + 1;
+        let direction_flag = frame_end(r, r.p + flag_at)? - r.p + 1;
         let direction = if r.eq(r.p + direction_flag, &[1]) {
             3
         } else {
@@ -96,17 +96,21 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         } else {
             0
         };
-        tail_at + second + REF_DIM_TAIL
+        Some(tail_at + second + REF_DIM_TAIL)
     };
+    let ends_at_object = |len: &usize| objat(r, r.p + len);
     // The frame flag stands after sixteen or seventeen bytes.
-    let shifted = body_len(REF_DIM_FRAME_FLAG + 1);
-    let len = if r.zeros(r.p + REF_DIM_FRAME_FLAG, 1)
-        && !objat(r, r.p + body_len(REF_DIM_FRAME_FLAG))
-        && objat(r, r.p + shifted)
+    let near = body_len(REF_DIM_FRAME_FLAG);
+    let len = if near.as_ref().is_some_and(ends_at_object) || !r.zeros(r.p + REF_DIM_FRAME_FLAG, 1)
     {
-        shifted
+        near
     } else {
-        body_len(REF_DIM_FRAME_FLAG)
+        body_len(REF_DIM_FRAME_FLAG + 1)
+            .filter(ends_at_object)
+            .or(near)
+    };
+    let Some(len) = len else {
+        return Err(bad(format!("reference dimension frame at +{}", r.p)));
     };
     let body = r.slice(r.p, len).to_vec();
     r.skip(len);

@@ -3,7 +3,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 
-use super::{relation, Member, Shape, StoredConstraint};
+use super::{relation, type_number, Member, Shape, StoredConstraint};
 use crate::native::feature_tree::NamedFields;
 use crate::native::{CatiaCatalog, CatiaNative};
 use crate::test_support::test_feature_tree::{part, stream_with_catalog, CATALOG};
@@ -31,6 +31,43 @@ fn read(payload: &[u8]) -> Option<StoredConstraint> {
 
 fn entity() -> SketchEntityId {
     SketchEntityId::mint("catia:outer:sketch-entity#0000000000-0000000001").unwrap()
+}
+
+/// A stored identity with the one name `name`.
+fn named_type(name: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(name.len()).unwrap();
+    let mut identity = vec![0x11, 0x03];
+    identity.extend([7; 16]);
+    identity.extend(u32::from(length + 2).to_le_bytes());
+    identity.extend(length.to_le_bytes());
+    identity.extend(name);
+    identity
+}
+
+/// The 18-byte name of a type whose last four bytes are `number`.
+fn type_name(number: u32) -> Vec<u8> {
+    let mut name = vec![
+        0x02, 0x10, 0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa9,
+    ];
+    name.extend(number.to_be_bytes());
+    name
+}
+
+/// The type name holds the number of the type plus three.
+#[test]
+fn a_type_has_an_entity_name_or_a_type_name() {
+    let mut entity_name = vec![0x09];
+    entity_name.extend(33_u32.to_le_bytes());
+    assert_eq!(type_number(&named_type(&entity_name)), Some(33));
+    assert_eq!(type_number(&named_type(&type_name(0x24))), Some(33));
+    assert_eq!(type_number(&named_type(&type_name(2))), None);
+    let mut other = type_name(0x24);
+    other[13] = 0xaa;
+    assert_eq!(type_number(&named_type(&other)), None);
+    let mut long = type_name(0x24);
+    long.push(0);
+    assert_eq!(type_number(&named_type(&long)), None);
+    assert_eq!(type_number(&named_type(&type_name(0x24)[..17])), None);
 }
 
 #[test]

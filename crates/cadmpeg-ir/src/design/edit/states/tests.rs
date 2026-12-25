@@ -343,6 +343,7 @@ fn the_typed_reach_is_the_reach_through_string_values() {
                 select(topology, &expected)
             };
             assert_eq!(index.records(&set).unwrap(), records, "{set:?}");
+            assert_eq!(topology.clone().into_extent(&set).unwrap(), records);
             for block in [1, 2, 3] {
                 let reach = reach_in_blocks(topology, &set, block).unwrap();
                 let held: BTreeSet<String> =

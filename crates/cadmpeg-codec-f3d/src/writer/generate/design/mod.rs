@@ -51,8 +51,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
-    evaluation_missing, evaluation_stale, ArenaDisposition, DesignArenaDispositions,
-    MissingStateForm,
+    evaluation_missing, evaluation_stale, value_unwritable, ArenaDisposition,
+    DesignArenaDispositions, MissingStateForm,
 };
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
@@ -728,6 +728,17 @@ pub(super) fn plan_with_expressions<'a>(
             .chain(&rolled_items)
             .filter_map(|item| records.get(item.feature()))
             .flat_map(|record| item::unwritten_inputs(record)),
+    ));
+    losses.extend(value_unwritable(
+        "F3D",
+        "has no record for the Boolean tolerance and the removal of splitter boundaries of these \
+         features",
+        item.items()
+            .iter()
+            .chain(&rolled_items)
+            .filter_map(|item| records.get(item.feature()))
+            .filter(|record| record.treats_its_result())
+            .map(|record| record.id.as_str()),
     ));
     losses.extend(unwritten_records(
         target,

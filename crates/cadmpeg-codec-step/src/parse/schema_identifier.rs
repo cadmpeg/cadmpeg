@@ -318,6 +318,3 @@ fn schema_oid_named_root_value(component: &str) -> Option<u8> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

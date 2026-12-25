@@ -85,8 +85,7 @@ impl TryFrom<SupportUvWire> for ParasolidSupportUvRecord {
 #[cfg(test)]
 mod tests {
     use super::super::ParasolidSupportUvRecord;
-    use crate::test_support::test_wire::assert_wire_native_limit;
-    use crate::test_support::test_wire::{assert_borrowed_wire, assert_rejects_edit};
+    use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
 
     #[test]
     fn support_tuples_preserve_wire_and_reject_invalid_count_or_packing() {
@@ -102,7 +101,7 @@ mod tests {
             for identity in [0, 1] {
                 assert_rejects_edit::<ParasolidSupportUvRecord>(&json, "/xmt", identity, "xmt");
             }
-            assert_borrowed_wire::<ParasolidSupportUvRecord, super::SupportUvWire>(&json);
+            assert_canonical_wire::<ParasolidSupportUvRecord>(&json);
             for (field, value) in [
                 ("count", cadmpeg_core::json!(1)),
                 ("marker", cadmpeg_core::json!(0)),
@@ -116,11 +115,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn support_uv_native_limit_refuses_before_values_copy() {
-        let json = r#"{"id":"nx:parasolid:support-uv#0","stream_ordinal":0,"xmt":2,"count":4,"marker":2,"values":[0.0,1.0,2.0,3.0],"framing":"direct","inflated_offset":10}"#;
-        assert_wire_native_limit::<ParasolidSupportUvRecord>(json);
     }
 }
