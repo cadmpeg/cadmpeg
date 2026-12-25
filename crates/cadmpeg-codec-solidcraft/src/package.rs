@@ -315,6 +315,23 @@ impl<'a> Package<'a> {
         self.archive.open(ctx, name)
     }
 
+    /// The payload of member `name`. `None` when the package has no such member
+    /// or the member does not expand.
+    pub(crate) fn payload(
+        &self,
+        ctx: &DecodeContext<'a>,
+        name: &str,
+    ) -> Result<Option<View<'a>>, CodecError> {
+        if !self.contains(name) {
+            return Ok(None);
+        }
+        match self.member(ctx, name) {
+            Ok(view) => Ok(Some(view)),
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+
     /// The stored bytes of member `name`, at their offsets in the package.
     pub(crate) fn stored(&self, name: &str) -> Result<View<'a>, CodecError> {
         self.archive.stored_member(self.root, name)

@@ -1392,6 +1392,65 @@ fn a_point_cloud_decodes_placed_in_the_design() {
     assert_eq!(cloud["colors"][1]["b"], 1.0);
 }
 
+/// `archive` with the stored bytes `payload` damaged, so that the member that
+/// holds them fails its CRC-32.
+fn damaged(mut archive: Vec<u8>, payload: &[u8]) -> Vec<u8> {
+    let at = archive
+        .windows(payload.len())
+        .position(|window| window == payload)
+        .unwrap();
+    archive[at] ^= 0xff;
+    archive
+}
+
+#[test]
+fn a_damaged_cloud_or_canvas_member_keeps_the_rest_of_the_design() {
+    let cloud = b"SCPNTS01 cloud payload";
+    let image = b"\x89PNG\r\n\x1a\nimage";
+    let (cloud_name, image_name) = (blob_name(cloud, "points"), blob_name(image, "png"));
+    let mut document = box_document("solidcraft/57");
+    document["point_clouds"] = json!([{
+        "id": 1, "name": "Scan", "file": "scan.xyz", "origin": [0.0, 0.0, 0.0],
+        "points": "", "points_blob": cloud_name, "units": "mm",
+    }]);
+    document["canvases"] = json!([{
+        "id": 1, "name": "Front", "format": "png", "data": "", "image_blob": image_name,
+        "pixels": [2, 2], "plane": {"type": "origin", "name": "XZ"}, "center": [0.0, 0.0],
+        "width": 10.0, "angle": 0.0, "opacity": 0.5, "visible": true,
+    }]);
+    let whole = container(&document, &[(&cloud_name, cloud), (&image_name, image)]);
+    for (payload, member) in [
+        (cloud.as_slice(), &cloud_name),
+        (image.as_slice(), &image_name),
+    ] {
+        let bytes = damaged(whole.clone(), payload);
+        let result = SolidcraftCodec
+            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+            .unwrap();
+        assert_eq!(timeline(result.ir()).len(), 1);
+        let losses: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| (loss.code.to_string(), loss.message.clone()))
+            .collect();
+        assert!(
+            losses.iter().any(|(code, message)| {
+                code == "solidcraft/container.blob-digest-mismatch"
+                    && message.contains(member.as_str())
+                    && message.contains("does not expand")
+            }),
+            "{losses:?}"
+        );
+        assert!(
+            losses
+                .iter()
+                .any(|(code, _)| code == "solidcraft/document.section-undecoded"),
+            "{losses:?}"
+        );
+    }
+}
+
 #[test]
 fn a_note_decodes_to_a_pmi_note_at_its_anchor() {
     let mut document = box_document("solidcraft/57");

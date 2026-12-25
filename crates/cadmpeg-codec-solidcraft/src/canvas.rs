@@ -35,10 +35,12 @@ fn image<'a>(
     record: &Value,
 ) -> Result<Option<Vec<u8>>, CodecError> {
     if let Some(name) = record.get("image_blob").and_then(Value::as_str) {
-        let Some(package) = package.filter(|package| package.contains(name)) else {
+        let Some(package) = package else {
             return Ok(None);
         };
-        return Ok(Some(package.member(ctx, name)?.window().to_vec()));
+        return Ok(package
+            .payload(ctx, name)?
+            .map(|view| view.window().to_vec()));
     }
     Ok(record.get("data").and_then(Value::as_str).and_then(base64))
 }

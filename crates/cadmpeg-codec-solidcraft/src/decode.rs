@@ -339,10 +339,9 @@ fn retained_records(
     match &source.package {
         Some(package) => {
             for name in package.roles().keys() {
-                let view = match package.member(ctx, name) {
-                    Ok(view) => view,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => package.stored(name)?,
+                let view = match package.payload(ctx, name)? {
+                    Some(view) => view,
+                    None => package.stored(name)?,
                 };
                 retain(name, view.window())?;
             }
