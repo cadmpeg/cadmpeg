@@ -104,6 +104,7 @@ mod fusion_text_profiles;
 mod fusion_thicken_corner;
 mod fusion_thin_extrude;
 mod fusion_timeline_state;
+mod fusion_torus_primitives;
 mod fusion_trim_pieces;
 mod fusion_two_sided_extrude;
 mod grounded_occurrences;

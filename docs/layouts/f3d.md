@@ -14326,6 +14326,46 @@ Unstated regions:
 
 - `0..21` (21 B): Indexed header and inherited prefix.
 
+## `torus_compact_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 74 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 25 | 4 | `operation` | `u32` | little | spec | compact torus prefix has operation offset 25 and marker offset 29 |
+| 29 | 1 | `marker` | `u8` | little | spec | compact torus prefix has operation offset 25 and marker offset 29 · value `1` |
+| 30 | 11 | `major_diameter_owner` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
+| 41 | 11 | `placement` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
+| 52 | 11 | `minor_diameter_owner` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
+| 63 | 11 | `result` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
+
+Unstated regions:
+
+- `0..25` (25 B): Indexed header and inherited prefix.
+
+## `torus_shifted_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 70 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 4 | `operation` | `u32` | little | spec | shifted torus prefix has operation offset 21 and marker offset 25 |
+| 25 | 1 | `marker` | `u8` | little | spec | shifted torus prefix has operation offset 21 and marker offset 25 · value `1` |
+| 26 | 11 | `major_diameter_owner` | `bytes[11]` | little | spec | at offsets 26, 37, 48, and 59 |
+| 37 | 11 | `placement` | `bytes[11]` | little | spec | at offsets 26, 37, 48, and 59 |
+| 48 | 11 | `minor_diameter_owner` | `bytes[11]` | little | spec | at offsets 26, 37, 48, and 59 |
+| 59 | 11 | `result` | `bytes[11]` | little | spec | at offsets 26, 37, 48, and 59 |
+
+Unstated regions:
+
+- `0..21` (21 B): Indexed header and inherited prefix.
+
 ## `captured_position_prefix`
 
 Spec §Captured component positions · layout: byte offsets · size: 33 B
