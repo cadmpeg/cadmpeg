@@ -2166,7 +2166,7 @@ pub(crate) fn unprofiled_region_losses(
     let mut done = 0usize;
     if workers > 1 {
         if let Some(forks) = work.forks(workers) {
-            let results = ctx.fork_each(workers, &target_sketches, |local_ctx, &sketch| {
+            let results = ctx.fork_prefix(workers, &target_sketches, |local_ctx, &sketch| {
                 let local = forks.local();
                 let regions = crate::design::geometry::atomic_sketch_regions(
                     sketch, entities, tolerance, &local, local_ctx,
@@ -2181,14 +2181,10 @@ pub(crate) fn unprofiled_region_losses(
                 }
                 Some((sketch_boundaries, local.completed(&forks)?))
             });
-            for result in results {
-                if !ctx.commit_fork(&result) {
-                    break;
-                }
-                let (sketch_boundaries, used) = result.value;
+            done = results.len();
+            for (sketch_boundaries, used) in results {
                 work.merge(&used);
                 boundaries.extend(sketch_boundaries);
-                done += 1;
             }
         }
     }
@@ -7814,6 +7810,8 @@ fn bind_planar_selection_operand(
     Ok(())
 }
 
+/// Binds the region selection of each of `items`, a stream, an owner and an
+/// operand each, in order.
 fn bind_planar_selection_operands<'a>(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
@@ -7829,7 +7827,7 @@ fn bind_planar_selection_operands<'a>(
     let mut done = 0usize;
     if workers > 1 {
         if let Some(forks) = profile_work.forks(workers) {
-            let results = ctx.fork_each(workers, items, |local_ctx, (stream, owner, operand)| {
+            let results = ctx.fork_prefix(workers, items, |local_ctx, (stream, owner, operand)| {
                 let local = forks.local();
                 let scoped = ScopedExtrudeProfileResolution {
                     entities: resolution.sketch_entities,
@@ -7856,16 +7854,12 @@ fn bind_planar_selection_operands<'a>(
                 .ok()?;
                 Some((item_bound, local.completed(&forks)?))
             });
-            for result in results {
-                if !ctx.commit_fork(&result) {
-                    break;
-                }
-                let (item_bound, used) = result.value;
+            done = results.len();
+            for (item_bound, used) in results {
                 profile_work.merge(&used);
                 bound.losses.extend(item_bound.losses);
                 bound.profiles.extend(item_bound.profiles);
                 bound.loft_sections.extend(item_bound.loft_sections);
-                done += 1;
             }
         }
     }

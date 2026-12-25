@@ -118,15 +118,12 @@ fn attach_container_payloads(
             .id(&cadmpeg_ir::identity_component!("opaque"), ordinal);
         annotations.note(&id, &annotation_stream, offset, Some(content.label()));
         annotations.exactness(&id, Exactness::ByteExact);
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            "retain NX opaque container payload",
-        )?;
-        scan.note_untyped(&id, [ArenaClass::Model, ArenaClass::Design]);
+        let data = ctx.retained_copy(bytes, "retain NX opaque container payload")?;
         push_native_unknown(
             ctx,
             unknowns,
-            UnknownRecord::retained(id, offset, bytes.to_vec(), Vec::new()),
+            UnknownRecord::retained(id, offset, data, Vec::new())
+                .with_untyped([ArenaClass::Model, ArenaClass::Design]),
         )?;
     }
     attach_jpeg_preview_assets(ctx, ir, scan, annotations, unknowns)?;
@@ -152,10 +149,16 @@ fn attach_indexed_om_unknowns(
                 )
                 .is_none()
             });
-        let note_untyped = |id: &UnknownId, is_control: bool| {
-            if ctx.container_only() || (unclassified_control && is_control) {
-                scan.note_untyped(id, [ArenaClass::Model, ArenaClass::Design]);
-            }
+        let retained = |id, offset, bytes: &[u8], is_control: bool| {
+            let data = ctx.retained_copy(bytes, "retain NX indexed object-model record")?;
+            let record = UnknownRecord::retained(id, offset, data, Vec::new());
+            Ok::<_, CodecError>(
+                if ctx.container_only() || (unclassified_control && is_control) {
+                    record.with_untyped([ArenaClass::Model, ArenaClass::Design])
+                } else {
+                    record
+                },
+            )
         };
         match &section.store {
             crate::om::IndexedStore::Fixed { records } => {
@@ -167,16 +170,8 @@ fn attach_indexed_om_unknowns(
                     let offset = entry_offset + cadmpeg_core::decode::u64_from_index(record.offset);
                     annotations.note(&id, &annotation_stream, offset, Some("OM_ENTITY_RECORD"));
                     annotations.exactness(&id, Exactness::ByteExact);
-                    ctx.retain_bytes(
-                        cadmpeg_core::decode::u64_from_index(record.bytes.len()),
-                        "retain NX indexed object-model record",
-                    )?;
-                    note_untyped(&id, false);
-                    push_native_unknown(
-                        ctx,
-                        unknowns,
-                        UnknownRecord::retained(id, offset, record.bytes.to_vec(), Vec::new()),
-                    )?;
+                    let record = retained(id, offset, record.bytes, false)?;
+                    push_native_unknown(ctx, unknowns, record)?;
                 }
             }
             crate::om::IndexedStore::OffsetOnly {
@@ -192,16 +187,8 @@ fn attach_indexed_om_unknowns(
                     let offset = entry_offset + cadmpeg_core::decode::u64_from_index(record.offset);
                     annotations.note(&id, &annotation_stream, offset, Some("OM_DATA_BLOCK"));
                     annotations.exactness(&id, Exactness::ByteExact);
-                    ctx.retain_bytes(
-                        cadmpeg_core::decode::u64_from_index(record.bytes.len()),
-                        "retain NX indexed object-model record",
-                    )?;
-                    note_untyped(&id, record_index == 0);
-                    push_native_unknown(
-                        ctx,
-                        unknowns,
-                        UnknownRecord::retained(id, offset, record.bytes.to_vec(), Vec::new()),
-                    )?;
+                    let record = retained(id, offset, record.bytes, record_index == 0)?;
+                    push_native_unknown(ctx, unknowns, record)?;
                 }
             }
         }

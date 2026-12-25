@@ -2039,7 +2039,7 @@ impl StreamUnits {
             let chunks = members
                 .chunks(members.len().div_ceil(2 * workers))
                 .collect::<Vec<_>>();
-            for fork in ctx.fork_each(workers, &chunks, |local, chunk| {
+            pending = ctx.fork_prefix(workers, &chunks, |local, chunk| {
                 let carriers = super::carriers::StreamCarriers::reach_only(table);
                 chunk
                     .iter()
@@ -2048,14 +2048,9 @@ impl StreamUnits {
                         Some((graph.ok()?, trace))
                     })
                     .collect::<Option<Vec<_>>>()
-            }) {
-                if !ctx.commit_fork(&fork) {
-                    break;
-                }
-                pending.extend(fork.value);
-            }
+            });
         }
-        let mut pending = pending.into_iter();
+        let mut pending = pending.into_iter().flatten();
         let mut dirty_arenas_mask = 0_u64;
         let mut first_dirty_key = [u64::MAX; ARENAS];
         for &label in &broken_units {

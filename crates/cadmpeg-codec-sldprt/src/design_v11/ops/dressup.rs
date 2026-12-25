@@ -90,13 +90,14 @@ fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
     let [first, second, third] = lists[..] else {
         return None;
     };
-    let face = |member: &Option<WalkedEntity>| matches!(member, Some(WalkedEntity::Face(_)));
+    let face =
+        |member: &Option<WalkedEntity>| member.as_ref().is_some_and(WalkedEntity::names_face);
     if !first.iter().any(face) || !second.iter().any(face) {
         return None;
     }
     let mut side = |members: &[Option<WalkedEntity>], clause: &'static str| {
         let faces = members.iter().map(|member| match member {
-            Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+            Some(face) if face.names_face() => reader.entity(face),
             _ => None,
         });
         match picks::named(faces.collect::<Vec<_>>().into_iter()) {
@@ -155,7 +156,7 @@ fn listed_edges<O: MemberOrder>(
         _ => None,
     });
     let faces = faces.iter().map(|member| match member {
-        Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+        Some(face) if face.names_face() => reader.entity(face),
         _ => None,
     });
     let edges = edges.collect::<Option<Vec<_>>>()?;

@@ -5,6 +5,7 @@ use crate::loss::Diagnostics;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
@@ -2351,15 +2352,12 @@ impl<'a> DecodeContext<'a> {
         );
         let (mut ir, unknowns) = self.session.into_parts();
         source_fidelity.attach_native_unknown_records(&mut ir, "rhino", unknowns, ctx)?;
-        let untyped = self
-            .opaque_records
-            .iter()
-            .map(|record| record.id().clone())
-            .collect::<Vec<_>>();
-        source_fidelity.retain_unknown_records("", self.opaque_records)?;
-        for id in untyped {
-            source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
-        }
+        source_fidelity.retain_unknown_records(
+            "",
+            self.opaque_records
+                .into_iter()
+                .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model])),
+        )?;
         losses.extend(crate::container::commit_given_up(
             ctx,
             self.scan.data,
@@ -2399,14 +2397,6 @@ impl<'a> DecodeContext<'a> {
         if self.history.is_empty() && natives.is_empty() {
             return Ok(());
         }
-        let root = self
-            .session
-            .document()
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map(|definition| definition.id.clone());
         let ctx = self.expand.ctx();
         let objects = self.object_bodies();
         let source = crate::history::v11::Source {
@@ -2414,35 +2404,32 @@ impl<'a> DecodeContext<'a> {
             archive: self.archive(),
             scale: self.neutral_scale(),
         };
-        let design = ctx.run_part(|| {
-            let root = root.ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("the document has no root product")
-            })?;
-            crate::history::v11::project(
-                ctx,
-                self.history,
-                &objects,
-                source,
-                root,
-                &natives,
-                self.session.document(),
-            )
-        })?;
-        match design {
-            Ok(design) => {
-                let document = self.session.document_mut()?;
-                document.design.features = design.features;
-                document.design.containers = design.containers;
-                document.design.scopes.push(design.scope);
-                self.report.typed_losses.extend(design.losses);
-            }
-            Err(error) => self.report.typed_losses.push(Cause::Undecoded.note(format!(
-                "rhino v11 design is not stated ({} history record(s), {} native object \
-                 feature(s)): {error}",
-                self.history.len(),
-                natives.len()
-            ))),
-        }
+        let history = self.history;
+        project_layer(
+            ctx,
+            &cadmpeg_ir::codec_id!("rhino"),
+            self.session.document_mut()?,
+            &mut self.report.typed_losses,
+            |ir, losses| {
+                let root = ir
+                    .model
+                    .product_definitions
+                    .iter()
+                    .find(|definition| definition.is_root())
+                    .map(|definition| definition.id.clone())
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("the document has no root product")
+                    })?;
+                let design = crate::history::v11::project(
+                    ctx, history, &objects, source, root, &natives, ir,
+                )?;
+                ir.design.features = design.features;
+                ir.design.containers = design.containers;
+                ir.design.scopes.push(design.scope);
+                losses.extend(design.losses);
+                Ok(())
+            },
+        )?;
         Ok(())
     }
 

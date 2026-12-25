@@ -1161,4 +1161,4 @@ fn decode_graph_with_workers(
 #[cfg(test)]
 mod tests;
 
-mod identity_rewrite;
+pub mod identity_rewrite;

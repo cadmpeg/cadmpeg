@@ -1297,6 +1297,7 @@ fn decode_header_chunk(
                             Some(
                                 crate::layout::circular_pattern_linked_axis_record::LEN
                                     | crate::layout::rectangular_pattern_linked_extent_direction_record::LEN
+                                    | crate::layout::circular_pattern_typed_linked_axis_record::LEN
                             )
                         )
                     });

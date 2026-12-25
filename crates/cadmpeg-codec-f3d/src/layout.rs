@@ -14554,10 +14554,22 @@ pub(crate) mod rectangular_pattern_linked_spacing_direction_record {
 pub(crate) mod rectangular_pattern_linked_extent_direction_record {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 215;
+    /// Offset of `selection_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_REFERENCE: usize = 97;
+    /// Offset of `selection_link_one` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_ONE: usize = 108;
+    /// Offset of `selection_link_two` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_TWO: usize = 119;
+    /// Offset of `auxiliary_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const AUXILIARY_REFERENCE: usize = 134;
+    /// Offset of `index_plus_two_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const INDEX_PLUS_TWO_REFERENCE: usize = 179;
     /// Offset of `separator_zero_run` (`bytes[2]`). Spec §Assembly operands.
     pub(crate) const SEPARATOR_ZERO_RUN: usize = 190;
     /// Offset of `index_plus_one_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const INDEX_PLUS_ONE_REFERENCE: usize = 192;
+    /// Offset of `scope_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SCOPE_REFERENCE: usize = 204;
 }
 
 /// Byte offsets for the `local_component_occurrence_attributed_source_matrix` record.
@@ -14962,6 +14974,18 @@ pub(crate) mod circular_pattern_linked_axis_record {
     pub(crate) const SELECTION_LINK_TWO: usize = 144;
     /// Offset of `auxiliary_count` (`u32`, little-endian). Spec §Assembly operands.
     pub(crate) const AUXILIARY_COUNT: usize = 155;
+}
+
+/// Byte offsets for the `circular_pattern_typed_linked_axis_record` record.
+///
+/// Spec §Assembly operands. Record length 495 B.
+///
+/// ```text
+/// The paired header starts at offset 495.
+/// ```
+pub(crate) mod circular_pattern_typed_linked_axis_record {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 495;
 }
 
 /// Byte offsets for the `assembly_ownerless_as_built_scope` record.

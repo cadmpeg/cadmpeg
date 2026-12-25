@@ -144,7 +144,7 @@ use crate::records::feature::scope::DesignScopeTailFlags;
 
 use super::records::Records;
 use super::Walk as Inputs;
-use crate::ids::document_prefix;
+use crate::ids::{document_prefix, history_prefix};
 
 #[cfg(test)]
 mod tests;
@@ -637,13 +637,6 @@ pub(crate) fn project(
 ) -> Result<Projection, CodecError> {
     let prepared = prepare_projection(ctx, token, ir, records, walk, scope, tails)?;
     commit_projection(ctx, ir, scope, prepared, losses)
-}
-
-fn history_prefix(definition: &str) -> String {
-    match crate::ids::member_definition_key(definition) {
-        Some(key) => format!("{key}@"),
-        None => document_prefix(definition).to_owned(),
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
