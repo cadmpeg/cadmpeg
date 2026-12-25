@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::Point3;
 
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
@@ -134,50 +135,6 @@ fn chart_v(value: f64, bounds: Option<[f64; 2]>) -> Option<f64> {
         return None;
     }
     Some(value.clamp(lower, upper))
-}
-
-fn solve_columns(matrix: &[Vec<f64>], values: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
-    let count = values.len();
-    let columns = values.first()?.len();
-    if matrix.len() != count
-        || matrix.iter().any(|row| row.len() != count)
-        || values.iter().any(|row| row.len() != columns)
-    {
-        return None;
-    }
-    let mut rows = matrix
-        .iter()
-        .zip(values)
-        .map(|(row, value)| {
-            let mut augmented = row.clone();
-            augmented.extend(value);
-            augmented
-        })
-        .collect::<Vec<_>>();
-    for column in 0..count {
-        let pivot = (column..count).max_by(|&left, &right| {
-            rows[left][column]
-                .abs()
-                .total_cmp(&rows[right][column].abs())
-        })?;
-        if rows[pivot][column].abs() < MIN_PIVOT {
-            return None;
-        }
-        rows.swap(column, pivot);
-        let scale = rows[column][column];
-        for value in &mut rows[column] {
-            *value /= scale;
-        }
-        let (before, tail) = rows.split_at_mut(column);
-        let (pivot_row, after) = tail.split_first_mut()?;
-        for row in before.iter_mut().chain(after) {
-            let factor = row[column];
-            for (entry, pivot_entry) in row[column..].iter_mut().zip(&pivot_row[column..]) {
-                *entry -= factor * pivot_entry;
-            }
-        }
-    }
-    Some(rows.into_iter().map(|row| row[count..].to_vec()).collect())
 }
 
 pub(super) fn fit(
@@ -654,8 +611,8 @@ fn fit_patch_with_knots(
             .map(|site| basis_row(knots, sites.len(), *site))
             .collect::<Option<Vec<_>>>()
     };
-    let bu = rows(&ku, &gu)?;
-    let bv = rows(&kv, &gv)?;
+    let mut bu = rows(&ku, &gu)?;
+    let mut bv = rows(&kv, &gv)?;
     let mut samples = (0..u_poles)
         .map(|_| [[0.0; 3]; RECTANGULAR_V_POLES])
         .collect::<Vec<_>>();
@@ -664,12 +621,12 @@ fn fit_patch_with_knots(
             samples[i][j] = eval_at(*u, *v)?;
         }
     }
-    let values = samples
+    let mut intermediate = samples
         .iter()
         .map(|row| row.iter().flatten().copied().collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    let intermediate = solve_columns(&bu, &values)?;
-    let values = (0..RECTANGULAR_V_POLES)
+    solve_dense(&mut bu, &mut intermediate, MIN_PIVOT)?;
+    let mut along_v = (0..RECTANGULAR_V_POLES)
         .map(|j| {
             intermediate
                 .iter()
@@ -677,7 +634,7 @@ fn fit_patch_with_knots(
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let along_v = solve_columns(&bv, &values)?;
+    solve_dense(&mut bv, &mut along_v, MIN_PIVOT)?;
     let poles = (0..u_poles)
         .map(|i| {
             std::array::from_fn::<_, RECTANGULAR_V_POLES, _>(|j| {
@@ -796,30 +753,6 @@ fn fit_patch_with_knots(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn simultaneous_coordinates_preserve_pivoted_solutions() {
-        use super::solve_columns;
-        let matrix = vec![
-            vec![0.0, 2.0, 1.0],
-            vec![1.0, -2.0, -3.0],
-            vec![2.0, 3.0, 1.0],
-        ];
-        let values = vec![vec![1.0, -1.0], vec![-6.0, 7.0], vec![2.0, 3.5]];
-        let expected = [[1.0, 2.0], [-1.0, 0.5], [3.0, -2.0]];
-        let actual = solve_columns(&matrix, &values).expect("invertible system");
-        for (actual, expected) in actual.iter().zip(expected) {
-            for (&actual, expected) in actual.iter().zip(expected) {
-                assert!((actual - expected).abs() < 1.0e-12);
-            }
-        }
-        assert!(solve_columns(
-            &[vec![1.0, 2.0], vec![2.0, 4.0]],
-            &[vec![3.0, 6.0], vec![6.0, 12.0]]
-        )
-        .is_none());
-        assert!(solve_columns(&matrix, &[vec![1.0], vec![2.0, 3.0], vec![4.0]]).is_none());
-    }
-
     #[test]
     fn rectangular_patch_fits_a_range_that_ends_at_or_below_zero() {
         use cadmpeg_ir::geometry::blends::{

@@ -27,6 +27,7 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::SchemaBaseUnestablished { .. } => Code::KernelSchemaBaseUnestablished,
         XtLoss::SchemaFieldListsAssumed { .. } => Code::KernelSchemaFieldsAssumed,
         XtLoss::CarrierBlendSubtypeAssumed { .. }
+        | XtLoss::CarrierSweptScaleAssumed { .. }
         | XtLoss::CarrierSpunFrameAssumed { .. }
         | XtLoss::CarrierMeshReceiveAssumed { .. }
         | XtLoss::CarrierPolylineParameterAssumed { .. }
