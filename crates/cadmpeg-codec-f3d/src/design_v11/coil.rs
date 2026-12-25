@@ -155,6 +155,9 @@ fn placement(
     if reversed && resolved.is_some() {
         source.mark("value.helix.placement.resolved", Exactness::Derived);
     }
+    if support.is_some() && resolved.is_none() {
+        source.unstated("the placement frame");
+    }
     let reference = match (support, &resolved) {
         (Some(support), _) => {
             let pick = stored
@@ -332,7 +335,8 @@ fn result(source: &mut Source<'_>) -> SolidOutput {
         scope.coil_target_group_admits(group.role(), group.scope_reference_ordinal)
     });
     let groups = groups.collect::<Vec<_>>();
-    let targets = source.targets(operation, !groups.is_empty(), |source| {
+    let held = groups.iter().any(|group| !group.members().is_empty());
+    let targets = source.targets(operation, held, |source| {
         let group = match groups.as_slice() {
             [group] => Some(*group),
             _ => None,
