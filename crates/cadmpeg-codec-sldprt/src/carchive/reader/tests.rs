@@ -124,8 +124,8 @@ fn a_feature_keeps_the_numbers_of_its_children() {
     });
 }
 
-/// The mark record of a fillet writes the first of its object lists. The lists of another class are
-/// not kept.
+/// The mark record of a fillet or a chamfer writes the first of its object lists. The lists of
+/// another class are not kept.
 #[test]
 fn a_fillet_keeps_what_the_members_of_its_lists_name() {
     let ctx = service_decode_context();
@@ -155,7 +155,8 @@ fn a_fillet_keeps_what_the_members_of_its_lists_name() {
     }];
     assert_eq!(read(&["Fillet_c"]), kept);
     assert_eq!(read(&["Fillet_c", "moPMarkRecord_c"]), kept);
-    assert_eq!(read(&["Chamfer_c"]), []);
+    assert_eq!(read(&["Chamfer_c", "moPMarkRecord_c"]), kept);
+    assert_eq!(read(&["moDraft_c"]), []);
     assert_eq!(read(&["Fillet_c", "edgeRadiusObject_c"]), []);
 }
 
