@@ -15,17 +15,15 @@ When an item is resolved, delete it in the same change that writes the answer in
 the specification. Do not keep a Resolved part. Neutral projection limits are
 listed in [the coverage document](freecad_fcstd-coverage.md).
 
-## TD-03. Arc sweep and center-line adjustment
+## TD-03. Cosmetic arcs with `Source` 1
 
-**Question.** How do the cosmetic arc sweep fields and the center-line shift, rotation, extension,
-and flip fields give the stored curve?
+**Question.** Does the Y of an arc record with `Source` 1 run up or down?
 
-**Known.** Arc records contain a center, a radius, end points, angles, `Clockwise`, and `Large`.
-Center-line records contain branch geometry and the `HShift`, `VShift`, `Rotate`, `Extend`, and
-`Flip` fields.
+**Known.** The arc records of `techdraw-cosmetic.FCStd` have `Source` 0, and their Y runs up. The Y of
+its line and circle records, which have `Source` 1, runs down. The decoder keeps an arc record with
+another `Source` native, with a loss.
 
-**Need.** Nonempty arc and center-line records whose sweep and adjustment values are set
-independently.
+**Need.** A saved view with an arc record that has `Source` 1 and is not symmetric about the X axis.
 
 ## TD-4799. Line formats and cosmetic vertices of a view
 
@@ -33,8 +31,9 @@ independently.
 `Weight` or a vertex `Size` state, what frame and scale do a cosmetic vertex's `Point` and
 `PermaPoint` have, and which projected edge does a `GeomFormat` `GeomIndex` name?
 
-**Known.** The specification gives the grammar of the records. Each view of the committed files stores
-the four lists empty. The decoder states the fields as options of the view, without these meanings,
+**Known.** The specification gives the grammar of the records. `techdraw-cosmetic.FCStd` has cosmetic
+edges and center lines of one style, weight, and color; no committed file has a cosmetic vertex or
+a geometry format. The decoder states the fields as options of the view, without these meanings,
 and charges one loss for each cosmetic vertex and each geometry format.
 
 **Need.** A saved view with cosmetic vertices, cosmetic edges, and center lines of two styles, weights,
@@ -245,7 +244,7 @@ that identify the side of the travel.
 
 **Question.** Which record holds the value of a formula reference to a `VarSet` member, an indexed constraint, a component of a vector property, or a property of another document?
 
-**Known.** The formula text states the reference. The decoder keeps the text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. `Constraints[i]` occurs as the target path of a binding. The formula form of each of these references has no example.
+**Known.** The formula text states the reference. The decoder keeps the text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. `Constraints[i]` occurs as the target path of a binding. The formula form of each of these references has no example. A Boolean property and a `Base` component of an `AttachmentOffset` that a formula names have a parameter; no file stores the result of a formula that names one.
 
 **Need.** A saved document with an `App::VarSet` that has a length, an angle, an integer, and a Boolean property, and one bound feature property for each of them. Formulas that read `Sketch.Constraints[0]`, `.x` of a vector property, and `Document#Object.Property`, with the second document. Each file must hold the stored result.
 
@@ -283,13 +282,19 @@ that identify the side of the travel.
 
 **Need.** Saved sketches with each form, solved, with three operands where the form has them.
 
-## EX-4065B. Sketch attachment modes without a mapped input role
+## EX-4065B. Attachment references and modes with no stored example
 
-**Question.** Which semantic input roles correspond to sketch attachment modes such as `NormalToEdge` and `InertialCS` when a sketch links reference subelements?
+**Question.** From which end of an edge does `NormalToEdge` measure `MapPathParameter`, which rules give the in-plane X axis, and which input roles do the attachment modes and references with no stored example have?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs:1869,1933` emits `fcstd/design.sketch-support-unread` and leaves the support input without a role when the attachment mode maps to no defined neutral input role.
+**Known.** `F16h` establishes `NormalToEdge` for one line edge at the fraction 0.5, and `F16f` establishes `TangentPlane` for a cylindrical face and then a vertex on it (`freecad_fcstd.md` §8, Attachment roles). The decoder tests a circle, and a fraction other than 0.5 from the start of the edge, against the stored frame. `support` in `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs` gives every other case one input with no role and emits `fcstd/design.sketch-support-unread` for a sketch or `fcstd/feature.operand-not-transferred` for a datum.
 
-**Need.** Saved sketches attached with `NormalToEdge`, `InertialCS`, and other unmapped attachment modes, together with how each reference subelement participates in the computed attachment plane.
+**Need.** Saved objects of these kinds, each with its resolved `Placement`:
+
+- `NormalToEdge` at a fraction other than 0.5, on a line and on a circle, each also on an edge with reversed orientation.
+- `NormalToEdge` on an ellipse, a B-spline, and another curve whose parameter is not proportional to its length.
+- `NormalToEdge` with a vertex as a second reference, and with a whole object or a datum line as the reference.
+- `TangentPlane` on a cone, a sphere, a torus, and a B-spline face, with a vertex that is not on the face, and with the vertex as the first reference.
+- `InertialCS` and the other modes that have no role in the decoder.
 
 ## EX-4065C. Feature output bodies absent from design state records
 
@@ -440,3 +445,17 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 **Conflict.** None.
 
 **Note.** An unfolded wall outside the known form remains native and emits `fcstd/feature.sheet-metal-wall-not-transferred`. A refold outside it remains native and emits `fcstd/feature.sheet-metal-not-transferred`.
+
+---
+
+## DO-01. Draft curves with trimmed corners, subdivisions, or another parameterization
+
+**Question.** How do `FilletRadius`, `ChamferSize`, and `Subdivisions` change a Draft wire, polygon, or rectangle, how do `Rows` and `Columns` divide a rectangle, and which knots does a `Parameterization` other than 1 give a Draft B-spline?
+
+**Known.** `draft_objects.FCStd` stores a wire, a rectangle, a circle, an arc, a polygon of each `DrawMode`, a B-spline, and a point, with `FilletRadius`, `ChamferSize`, and `Subdivisions` 0, `Rows` and `Columns` 1, and `Parameterization` 1. The rules for these values are in the format document.
+
+**Need.** Saved Draft objects of each class with each of these values changed on its own, a closed B-spline, and a wire with `Base` and `Tool`.
+
+**Conflict.** None.
+
+**Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`.
