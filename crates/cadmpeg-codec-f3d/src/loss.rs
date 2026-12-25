@@ -1534,7 +1534,8 @@ pub(crate) enum F3dLossCode {
     FeatureFaceOperandFallbackContradicted,
     FeatureFaceOperandFallbackReplacedByRecipeEdge,
     /// An Extrude to-face termination keeps its native group: its recipe face and
-    /// the derived preceding-face set disagree and no stored cap decides.
+    /// the derived preceding-face set disagree and no stored cap decides, or the
+    /// plane of its derived face is parallel to the travel.
     FeatureExtrudeTargetDisputed,
     /// A rectangular-pattern instance search stopped at a local cap.
     FeaturePatternInstanceSearchCapped,

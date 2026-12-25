@@ -1751,6 +1751,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         )?,
     );
     losses.extend(profile_work.losses());
+    let profile_normals = crate::history::extrude_target::across_travel::ProfileSources {
+        sketches: &sketches.planar,
+        placements: &design.design_sketch_placements,
+        groups: &design.design_construction_operand_groups,
+        naming_spaces: &prereqs.design_component_naming_spaces,
+        components: &crate::history::extrude_target::across_travel::owning_components(
+            scan,
+            &extrusions,
+            &design.design_parameter_scopes,
+            &prereqs.design_types,
+        )?,
+    }
+    .normals(&extrusions, &design.design_parameter_scopes);
     let unprofiled = crate::design::profile_select::unprofiled_region_losses(
         ctx,
         unprofiled,
@@ -1776,8 +1789,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         angular_tolerance: geometry.tolerances.angular.get(),
     };
     let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
-    let (targets, target_losses) =
-        crate::history::extrude_target::bind(&extrusions, &sketches.planar, &mut limits)?;
+    let (targets, target_losses) = crate::history::extrude_target::bind(
+        &extrusions,
+        &sketches.planar,
+        &profile_normals,
+        &mut limits,
+    )?;
     losses.extend(crate::history::face_operand_history::OwnNameFace::charge(
         &own_names,
         &design.design_face_operands,
