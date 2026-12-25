@@ -189,11 +189,12 @@ fn bind_loft_with(
 ) {
     let (archive, headers, entities, sketches) = operands(count, rings, incidence);
     let mut groups = (0..count).map(section).collect::<Vec<_>>();
-    let scopes = [DesignParameterScope::empty(
+    let scopes = [DesignParameterScope::try_empty(
         &format!("{STREAM}:scope#7"),
         DesignScopePayload::Loft(None),
         7,
-    )];
+    )
+    .unwrap()];
     let resolution = SketchProfileResolution {
         entities: &entities,
         ..sketches.resolution()

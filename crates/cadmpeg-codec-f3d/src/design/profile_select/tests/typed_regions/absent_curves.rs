@@ -316,14 +316,15 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         }
     }))
     .unwrap();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: (case.form == Form::Nested).then_some(operand),
             ..Default::default()
         })),
         7,
-    );
+    )
+    .unwrap();
     let mut histories = Vec::new();
     if let Some((left, right)) = case.cap {
         scope
@@ -775,4 +776,63 @@ fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
             .assert_native();
         }
     }
+}
+
+/// Two lines that cross, `P` and `Q`, and a side that closes each of the two
+/// wedges between them. The Sketch lost the side `Y` of the left wedge and
+/// holds `Y2` in its place.
+const P: u64 = 301;
+const Q: u64 = 302;
+const X: u64 = 303;
+const Y: u64 = 304;
+const Y2: u64 = 305;
+
+/// The table tracks the side of each wedge between `P` and `Q`. The right
+/// wedge is stored too, so its side `X` was in the Sketch with `Y` and did not
+/// take its place.
+#[test]
+fn a_tracked_curve_that_another_stored_ring_names_does_not_replace_a_lost_curve() {
+    let segments: [Segment; 4] = [
+        (P, (-10.0, -10.0), (10.0, 10.0)),
+        (Q, (-10.0, 10.0), (10.0, -10.0)),
+        (X, (10.0, 10.0), (10.0, -10.0)),
+        (Y2, (-10.0, -10.0), (-10.0, 10.0)),
+    ];
+    let left: [Stored; 3] = [(Q, true, [1, 2]), (Y, true, [1, 1]), (P, false, [1, 2])];
+    let right: [Stored; 3] = [(Q, false, [2, 2]), (X, true, [1, 1]), (P, true, [2, 2])];
+    let loops: [(bool, &[Stored]); 1] = [(true, &left)];
+    let tracked = vec![track(X, P, Q), track(Y, P, Q), track(Y2, P, Q)];
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &loops,
+        second: &right,
+        tracked: tracked.clone(),
+        profile: &[P, Q, X, Y2],
+        ..Case::default()
+    });
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("no regions: {:?}", bound.losses);
+    };
+    assert_eq!(regions.as_slice().len(), 2);
+    let curves = regions
+        .iter()
+        .flat_map(SketchProfileRegion::trimmed_uses)
+        .map(|use_| use_.entity.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    let expected = [P, Q, X, Y2]
+        .map(|id| neutral_sketch_curve_id(&bound.sketch, id, 0))
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(curves, expected);
+    bound.assert_assumed("{305}", "{304}");
+
+    // Without the right wedge, `X` is as good a reading as `Y2`.
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &loops,
+        tracked,
+        profile: &[P, Q, X, Y2],
+        ..Case::default()
+    });
+    bound.assert_native();
 }

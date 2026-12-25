@@ -64,7 +64,7 @@ struct Bound {
 }
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         SCOPE,
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_prologue: Some(prologue(
@@ -74,7 +74,8 @@ fn scope() -> DesignParameterScope {
             ..DesignExtrudeScope::default()
         })),
         80,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.previous_history_state_id = Some(4);
@@ -513,7 +514,7 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
 }
 
 #[test]
-fn the_curves_of_one_spatial_profile_are_the_profile_of_an_extrusion() {
+fn the_curves_of_the_selected_spatial_profiles_are_the_profile_of_an_extrusion() {
     use crate::design::sketches::{SpatialSketchEntityUse, SpatialSketchProfile};
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 
@@ -577,7 +578,15 @@ fn the_curves_of_one_spatial_profile_are_the_profile_of_an_extrusion() {
             curve(3)
         ]))
     );
-    assert_eq!(selected(profiles(vec![0, 1])), None);
+    assert_eq!(
+        selected(profiles(vec![1, 0])),
+        Some(DesignSelectedProfile::SpatialEntities(vec![
+            curve(4),
+            curve(1),
+            curve(2),
+            curve(3)
+        ]))
+    );
     let unresolved = ProfileRef::spatial_sketch_selection(id.clone(), vec![SCOPE.to_owned()]);
     assert_eq!(selected(unresolved.unwrap()), None);
 }

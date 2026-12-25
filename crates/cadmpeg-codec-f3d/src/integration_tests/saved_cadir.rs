@@ -47,16 +47,7 @@ fn write(ir: &CadIr, decoded: &DecodeResult) -> (Vec<u8>, ExportReport) {
 }
 
 fn parameter(ir: &CadIr, name: &str) -> ParameterId {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|candidate| *candidate == name)
-        })
-        .expect("design parameter")
+    cadmpeg_test_support::design::parameter_named(ir, name)
         .id
         .clone()
 }

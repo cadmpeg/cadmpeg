@@ -108,11 +108,12 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
     ];
     let selections = groups.each_ref().map(half_disc);
     let scopes = [7, 8].map(|record| {
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("{STREAM}:scope#{record}"),
             DesignScopePayload::Loft(None),
             record,
         )
+        .unwrap()
     });
     let resolution = SketchProfileResolution {
         profile_curves: &selections,
@@ -171,11 +172,12 @@ fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
     ]);
     let (archive, _, headers, entities) = fixture_with_member_ring(&[1, 2, 3, 4, 5], [0, 1, 1]);
     let mut groups = [profile_group(8, 9, 100)];
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:scope#8"),
         DesignScopePayload::Revolve(None),
         8,
-    );
+    )
+    .unwrap();
     let stored = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "operation": "new_body", "operation_offset": 1,
         "angle": 1.2, "angle_record_index": 20, "angle_offset": 2

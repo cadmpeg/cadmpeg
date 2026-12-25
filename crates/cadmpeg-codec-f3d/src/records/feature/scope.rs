@@ -395,6 +395,11 @@ cadmpeg_core::named_optional_field!(
     "fillet_sets"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_fillet_full_rounds,
+    super::full_round::DesignFullRoundList,
+    "fillet_full_rounds"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_hem_operation,
     DesignHemOperation,
     "hem_operation"
@@ -770,41 +775,6 @@ impl DesignScopeTailFlags {
         )
     }
 
-    /// The loss notes of the assumptions under which the feature that
-    /// `subject` names is read from these flags. `stateless` tells whether the
-    /// feature commits no history state (f3d.md §3.1, "In every form, the state
-    /// bytes").
-    pub(crate) fn assumption_notes(
-        &self,
-        subject: &str,
-        stateless: bool,
-    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        use crate::loss::F3dLossCode;
-        let wide = self.wide_state.map(|state| {
-            let state = state.into_inner();
-            let bytes = (0..3)
-                .filter(|byte| state[*byte] > 1)
-                .map(|byte| format!("{} at state byte {byte}", state[byte]))
-                .collect::<Vec<_>>()
-                .join(" and ");
-            F3dLossCode::FeatureStateByteAboveOne.note(format!(
-                "{subject} stores {bytes}; a state byte that is not zero is read as set (open item DR-1032)"
-            ))
-        });
-        let assumed = self.unevaluated || !(self.rolled_back || stateless);
-        let active = (self.no_result && assumed && !self.suppressed()).then(|| {
-            let code = if self.unevaluated {
-                F3dLossCode::FeatureUnevaluatedStateAssumed
-            } else {
-                F3dLossCode::FeatureNoResultActiveAssumed
-            };
-            code.note(format!(
-                "{subject} stores the no-result flag and no suppression state byte; it is read as an active feature with no current result"
-            ))
-        });
-        wide.into_iter().chain(active).collect()
-    }
-
     pub(crate) fn lie_within(&self, scope: &DesignParameterScope) -> bool {
         let (Some(state_end), Some(end)) = (
             self.state_offset.checked_add(3),
@@ -928,7 +898,7 @@ impl ScopePayloadCompleteness for super::chamfer_set::DesignChamferScope {
 
 impl ScopePayloadCompleteness for super::fillet_set::DesignFilletScope {
     fn is_uninterpreted(&self) -> bool {
-        self.fixed.is_none() && self.sets.is_none()
+        self.fixed.is_none() && self.sets.is_none() && self.full_rounds.is_none()
     }
 }
 
@@ -1840,6 +1810,13 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_fillet_sets"
     )]
     fillet_sets: Option<super::fillet_set::DesignFilletSetList>,
+    /// Full rounds named by the prefix of a Fillet scope.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_fillet_full_rounds"
+    )]
+    fillet_full_rounds: Option<super::full_round::DesignFullRoundList>,
     /// Exact fixed scalar lane carried by an equal-distance Chamfer scope.
     #[serde(
         default,
@@ -2820,6 +2797,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if wire.fillet_sets.is_some() {
             present.push("fillet_sets");
         }
+        if wire.fillet_full_rounds.is_some() {
+            present.push("fillet_full_rounds");
+        }
         if wire.fixed_chamfer_parameters.is_some()
             || wire.chamfer_sets.is_some()
             || wire.chamfer_specification.is_some()
@@ -2905,6 +2885,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 DesignScopePayload::Fillet(super::fillet_set::DesignFilletScope {
                     fixed: wire.fixed_fillet_parameters.take(),
                     sets: wire.fillet_sets.take(),
+                    full_rounds: wire.fillet_full_rounds.take(),
                 })
             }
             DesignFeatureKind::Chamfer => {
@@ -3277,6 +3258,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.hem_operation.is_some()
             || wire.fixed_fillet_parameters.is_some()
             || wire.fillet_sets.is_some()
+            || wire.fillet_full_rounds.is_some()
             || wire.fixed_chamfer_parameters.is_some()
             || wire.chamfer_sets.is_some()
             || wire.chamfer_specification.is_some()
@@ -3725,6 +3707,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             hem_operation: None,
             fixed_fillet_parameters: None,
             fillet_sets: None,
+            fillet_full_rounds: None,
             fixed_chamfer_parameters: None,
             chamfer_sets: None,
             chamfer_specification: None,
@@ -3880,6 +3863,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::Fillet(value) => {
                 wire.fixed_fillet_parameters = value.fixed;
                 wire.fillet_sets = value.sets;
+                wire.fillet_full_rounds = value.full_rounds;
             }
             DesignScopePayload::Chamfer(value) => {
                 wire.fixed_chamfer_parameters = value.fixed;
@@ -4891,6 +4875,14 @@ impl DesignParameterScope {
         }
     }
 
+    /// The full rounds that the prefix of a Fillet scope names.
+    pub(crate) fn full_rounds(&self) -> Option<&super::full_round::DesignFullRoundList> {
+        match &self.payload {
+            DesignScopePayload::Fillet(value) => value.full_rounds.as_ref(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn fixed_chamfer_parameters(&self) -> Option<&DesignFixedChamferParameters> {
         match &self.payload {
             DesignScopePayload::Chamfer(value) => value.fixed.as_ref(),
@@ -5434,15 +5426,26 @@ impl DesignParameterScope {
         }));
     }
 
-    pub(crate) fn empty<P>(id: &str, payload: P, record_index: u32) -> Self
+    pub(crate) fn try_empty<P>(
+        id: &str,
+        payload: P,
+        record_index: u32,
+    ) -> Result<Self, DesignParameterScopePayloadError>
     where
         P: TryInto<DesignScopePayload>,
         P::Error: std::fmt::Debug,
     {
+        let class_tag =
+            DesignClassTag::try_from("256".to_owned()).map_err(DesignParameterScopePayloadError)?;
+        let paired_class_tag =
+            DesignClassTag::try_from("257".to_owned()).map_err(DesignParameterScopePayloadError)?;
+        let payload = payload
+            .try_into()
+            .map_err(|error| DesignParameterScopePayloadError(format!("{error:?}")))?;
         Self::try_new(DesignParameterScopeDraft {
             id: id.to_string(),
             byte_offset: 0,
-            class_tag: DesignClassTag::try_from("256".to_owned()).unwrap(),
+            class_tag,
             record_index,
             frame_length: 128,
             kind_offset: 32,
@@ -5457,13 +5460,12 @@ impl DesignParameterScope {
                 value: record_index,
                 offset: 14,
             }]),
-            payload: payload.try_into().unwrap(),
+            payload,
             unclosed_construction_operand_groups: Vec::new(),
             deleted_members: None,
-            paired_class_tag: DesignClassTag::try_from("257".to_owned()).unwrap(),
+            paired_class_tag,
             paired_byte_offset: 128,
         })
-        .unwrap()
     }
 }
 

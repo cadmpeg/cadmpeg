@@ -22,11 +22,12 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
     let bytes = view.unread().to_vec();
 
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#97558",
         crate::records::feature::scope::DesignFeatureKind::Sweep,
         97558,
-    );
+    )
+    .unwrap();
     scope.class_tag =
         crate::records::references::DesignClassTag::try_from("372".to_owned()).unwrap();
     scope.paired_class_tag =

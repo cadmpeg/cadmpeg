@@ -12,10 +12,12 @@ use cadmpeg_ir::eval::{
 };
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::section::{plane_cylinder, CylinderSection, CylinderSectionLimits};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::UnitVector3;
 
 use super::fit::{SectionPoint, Sides};
 
@@ -363,16 +365,25 @@ fn cylinder_ellipse(
         _ => None,
     })?;
     let (origin, normal) = section_plane(solved, track, points)?;
-    let axis = *cylinder.frame().axis().as_raw();
-    let cosine = normal.dot(axis);
-    if cosine.abs() <= PARALLEL_SINE {
-        return None;
-    }
-    let on_axis = cylinder.origin().get();
-    let center = on_axis.translated(axis, origin.vector_from(on_axis).dot(normal) / cosine);
-    let major = (axis - normal.scale(cosine)).unit()?;
     let radius = cylinder.radius().get();
-    let long = radius / cosine.abs();
+    let CylinderSection::Ellipse {
+        center,
+        major_direction,
+        major_radius: long,
+    } = plane_cylinder(
+        (origin, UnitVector3::normalized(normal)?),
+        (cylinder.origin().get(), *cylinder.frame().axis()),
+        radius,
+        CylinderSectionLimits {
+            parallel: PARALLEL_SINE,
+            perpendicular: 0.0,
+            contact: 0.0,
+        },
+    )?
+    else {
+        return None;
+    };
+    let major = *major_direction.as_raw();
     let across = normal.cross(major);
     let angle = |point: Point3| {
         let arm = point.vector_from(center);

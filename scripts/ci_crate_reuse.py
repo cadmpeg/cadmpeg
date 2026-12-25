@@ -19,15 +19,39 @@ import subprocess
 import sys
 from pathlib import Path
 
-import ci_cargo
+try:
+    from . import ci_cargo, ci_codec_families
+except ImportError:
+    import ci_cargo
+    import ci_codec_families
 
 # What the build reads outside the directories of the upstream crates.
 SHARED = ('.cargo/config.toml', '.gitattributes', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml',
           'crates/cadmpeg-registry/docs/dialects.toml', 'rust-toolchain.toml',
           # Cargo does not see what the rustc wrapper does to a unit's arguments.
-          'scripts/ci_cargo.py', 'scripts/ci_crate_reuse.py', 'scripts/ci_rustc_lock.py')
-CODECS = ('f3d', 'sldprt')
-UNDER_TEST = {'cadmpeg', 'cadmpeg-registry', *(f'cadmpeg-codec-{codec}' for codec in CODECS)}
+          'scripts/ci_cargo.py', 'scripts/ci_codec_families.py',
+          'scripts/ci_crate_reuse.py', 'scripts/ci_rustc_lock.py')
+CODECS = (
+    'alibre', 'catia', 'creo', 'edrawings', 'f3d', 'freecad', 'iges',
+    'inventor', 'ironcad', 'nx', 'onshape', 'pvz', 'rhino', 'sat',
+    'shapr3d', 'sldprt', 'solidcraft', 'solidedge', 'xt',
+)
+# Both build loops span every shared non-codec upstream crate with identical
+# features across all 19 CODECS.
+BUILD_CODECS = ('f3d', 'sldprt')
+
+
+def under_test() -> set[str]:
+    """Return every package compiled fresh outside the shared upstream save."""
+    return {
+        'cadmpeg', 'cadmpeg-registry', 'cadmpeg-codec-usd',
+        *(crate for codec in CODECS for crate in ci_codec_families.family_crates(codec)),
+    }
+
+
+# Include `cadmpeg-codec-usd` unconditionally so `freecad`'s dependency on it
+# does not enter `upstream()` and invalidate saves for unrelated codecs.
+UNDER_TEST = under_test()
 DEBUG = Path('target/debug')
 OLD = 946684800  # 2000-01-01
 
@@ -38,16 +62,17 @@ def output(*argv: str) -> str:
 
 def selection(codec: str) -> list[str]:
     """Return the packages that ci_scope.py selects for a change to one codec."""
-    return ['cadmpeg', f'cadmpeg-codec-{codec}', 'cadmpeg-registry']
+    return sorted({'cadmpeg', *ci_codec_families.family_crates(codec), 'cadmpeg-registry'})
 
 
 def upstream() -> set[str]:
     """Return the directories of the workspace crates that the codecs' test jobs build and do not test."""
+    excluded = under_test()
     tree = ''.join(output(*ci_cargo.command(
         ['tree', '--edges', 'normal,build,dev', '--prefix', 'none', '--format', '{p}'],
-        selection(codec), codecs=[codec])) for codec in CODECS)
+        selection(codec), codecs=[codec])) for codec in BUILD_CODECS)
     crates = re.findall(r'^(\S+) v\S+ (?:\(proc-macro\) )?\((/[^)]+)\)', tree, re.M)
-    return {os.path.relpath(path) for name, path in crates if name not in UNDER_TEST}
+    return {os.path.relpath(path) for name, path in crates if name not in excluded}
 
 
 def keyed() -> dict[str, str]:
@@ -57,9 +82,11 @@ def keyed() -> dict[str, str]:
 
 
 def key() -> None:
-    """Print the key as a step output, or nothing in the test job of a codec without a save."""
-    if not set(json.loads(os.environ.get('CI_CODEC_FEATURES', '[]'))) <= set(CODECS):
-        return
+    """Print the key as a step output, or nothing unless CI selects one eligible codec."""
+    if 'CI_CODEC_FEATURES' in os.environ:
+        selected = json.loads(os.environ['CI_CODEC_FEATURES'] or '[]')
+        if not (len(selected) == 1 and selected[0] in CODECS):
+            return
     environment = sorted((name, value) for name, value in os.environ.items()
                          if name == 'ImageOS' or name.startswith('CARGO_PROFILE_'))
     print('key=crates-' + hashlib.sha256(json.dumps([environment, keyed()]).encode()).hexdigest()[:32])
@@ -91,8 +118,9 @@ def prune() -> None:
 
     CI_RUSTC_EMPTY_HARNESS gives a harness without tests the unit hash of the real one.
     """
+    excluded = under_test()
     for unit in [*DEBUG.glob('.fingerprint/*'), *DEBUG.glob('build/*')]:
-        if unit.name[:-17] in UNDER_TEST or any(unit.glob('test-*')):
+        if unit.name[:-17] in excluded or any(unit.glob('test-*')):
             shutil.rmtree(unit)
             for artifact in DEBUG.glob(f'deps/*-{unit.name[-16:]}*'):
                 artifact.unlink()
@@ -100,7 +128,7 @@ def prune() -> None:
 
 def build() -> None:
     isolate()
-    for codec in CODECS:
+    for codec in BUILD_CODECS:
         # The Cargo command of the CLI shard in ci_cargo.py, so that both build the same units.
         subprocess.run([sys.executable, 'scripts/ci_cargo.py', 'test', '--no-run', '--bins', '--tests'], check=True,
                        env={**os.environ, 'CI_PACKAGES': json.dumps(selection(codec)),
