@@ -386,7 +386,7 @@ fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
 #[test]
 fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_record() {
     use crate::records::feature::thread::{
-        DesignThreadAngle, DesignThreadConstruction, DesignThreadDiameters, DesignThreadForm,
+        DesignThreadAngle, DesignThreadConstruction, DesignThreadDiameters, DesignThreadEnd,
         DesignThreadNominalSize,
     };
 
@@ -398,10 +398,7 @@ fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_reco
     };
     *slot = Some(DesignThreadConstruction {
         angle: DesignThreadAngle::SIXTY,
-        form: DesignThreadForm::Compact(Some(Located {
-            value: std::num::NonZeroU32::new(10).unwrap(),
-            offset: 0,
-        })),
+        external: false,
         class: cadmpeg_core::text::NonBlankString::new("6H").unwrap(),
         designation_offset: 0,
         designation: cadmpeg_core::text::NonBlankString::new("M3x0.5").unwrap(),
@@ -411,8 +408,15 @@ fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_reco
         face_group_record_indices: vec![15],
         diameters: DesignThreadDiameters::new(0.3086, 0.2529, 0.2743).unwrap(),
         modeled: true,
-        full_length: None,
-        extended: None,
+        full_length: true,
+        hole: Some(Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        }),
+        owners: None,
+        end: DesignThreadEnd::High,
+        layout_assumed: false,
+        hand: cadmpeg_ir::design::options::Hand::Right,
     });
     let sketch = scope(STREAM, DesignFeatureKind::Sketch, 20);
     let scopes = [hole, thread, sketch];

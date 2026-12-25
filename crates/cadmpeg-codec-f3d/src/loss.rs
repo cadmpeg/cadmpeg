@@ -580,19 +580,34 @@ pub(crate) enum F3dLossCode {
     FeatureEdgeGroupMembersLost,
     /// Feature scopes have no complete neutral feature definition.
     FeatureDefinitionIncomplete,
-    /// The first construction-marker byte of a word-prefixed compact Thread or
-    /// an external extended compact Thread is read as the full-length flag.
+    /// The full-length flag of an external Thread that names a Hole is read as
+    /// in every other Thread, or a Thread with flag `0` and no owner is read as
+    /// one along the full face length.
     ThreadFullLengthAssumed,
-    /// The second construction-marker byte of a Thread without the extended
-    /// prefix is read as the end of the face that its length starts from.
+    /// The second marker byte of a Thread in an assumed layout is read as the
+    /// end of the face that its length starts from.
     ThreadEndAssumed,
-    /// A Thread scope without the extended prefix stores modeled flag `0`, which is read as a cosmetic thread.
+    /// A Thread scope of an assumed layout without face entries stores modeled
+    /// flag `0`, which is read as a cosmetic thread.
     ThreadModeledFlagAssumed,
-    /// An extended Thread prefix stores no face entries for a thread whose
+    /// A Thread scope stores face-entry count `0` for a thread whose
     /// modeled flag is `1`; the thread is read as modeled.
     ThreadModeledEntriesAbsent,
-    /// A Thread scope does not state its side or its hand; the missing value stays unread.
-    ThreadDetailNative,
+    /// A member of a Thread scope is read as in type version `5` in a record that
+    /// does not settle it.
+    ThreadLayoutAssumed,
+    /// The helical faces of a modeled Thread that names a Hole are read with the
+    /// hand of its right-handed flag, or that flag does not read and the Thread
+    /// is read as right-handed.
+    ThreadHandAssumed,
+    /// The face-selection groups of a Thread scope come from its reference table
+    /// in place of its record.
+    ThreadFaceGroupsAssumed,
+    /// A Thread scope stores a null owner that its other members require, or an
+    /// owner reference that does not read, or
+    /// names a length or an offset owner that its reference table or the owner
+    /// records do not confirm.
+    ThreadOwnerUnresolved,
     /// The stored radius of the face an external Thread names exceeds half its
     /// major diameter; it is read as the radius before the operation resizes the
     /// face to the major diameter.
@@ -2295,7 +2310,10 @@ impl F3dLossCode {
             Self::ThreadEndAssumed => "feature.thread-end-assumed",
             Self::ThreadModeledFlagAssumed => "feature.thread-modeled-flag-assumed",
             Self::ThreadModeledEntriesAbsent => "feature.thread-modeled-entries-absent",
-            Self::ThreadDetailNative => "feature.thread-detail-native",
+            Self::ThreadLayoutAssumed => "feature.thread-layout-assumed",
+            Self::ThreadHandAssumed => "feature.thread-hand-assumed",
+            Self::ThreadFaceGroupsAssumed => "feature.thread-face-groups-assumed",
+            Self::ThreadOwnerUnresolved => "feature.thread-owner-unresolved",
             Self::ThreadFaceRadiusAboveMajorAssumed => {
                 "feature.thread-face-radius-above-major-assumed"
             }
@@ -3424,7 +3442,10 @@ impl F3dLossCode {
             | Self::ThreadEndAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
-            | Self::ThreadDetailNative
+            | Self::ThreadLayoutAssumed
+            | Self::ThreadHandAssumed
+            | Self::ThreadFaceGroupsAssumed
+            | Self::ThreadOwnerUnresolved
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
             | Self::ThreadConstructionUnresolved
@@ -4186,7 +4207,10 @@ impl F3dLossCode {
             | Self::ThreadEndAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
-            | Self::ThreadDetailNative
+            | Self::ThreadLayoutAssumed
+            | Self::ThreadHandAssumed
+            | Self::ThreadFaceGroupsAssumed
+            | Self::ThreadOwnerUnresolved
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
             | Self::ThreadConstructionUnresolved
@@ -5027,7 +5051,10 @@ mod tests {
                 "feature.thread-end-assumed",
                 "feature.thread-modeled-flag-assumed",
                 "feature.thread-modeled-entries-absent",
-                "feature.thread-detail-native",
+                "feature.thread-layout-assumed",
+                "feature.thread-hand-assumed",
+                "feature.thread-face-groups-assumed",
+                "feature.thread-owner-unresolved",
                 "feature.thread-face-radius-above-major-assumed",
                 "feature.thread-hole-native",
                 "feature.thread-construction-unresolved",

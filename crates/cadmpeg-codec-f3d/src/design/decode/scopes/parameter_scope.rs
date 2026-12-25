@@ -75,8 +75,7 @@ use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
 use super::thread::{
-    exact_thread_construction, thread_construction_loss, thread_full_length_loss,
-    thread_modeled_entries_loss, thread_modeled_flag_loss,
+    stored_thread, thread_construction_loss, thread_losses, thread_type_version, ThreadVersion,
 };
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
@@ -1258,28 +1257,18 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction = exact_thread_construction(bytes, &scope, parameter_owners)
+            let row = class_types.get(&scope.class_tag.code()).copied();
+            let version = ThreadVersion::new(thread_type_version(row));
+            let stored = stored_thread(bytes, &scope, version, parameter_owners)
                 .map_err(|refusal| {
                     losses.extend(thread_construction_loss(bytes, &scope, refusal));
                 })
                 .ok();
-            losses.extend(
-                construction
-                    .as_ref()
-                    .and_then(|construction| thread_modeled_flag_loss(&scope, construction)),
-            );
-            losses.extend(
-                construction
-                    .as_ref()
-                    .and_then(|construction| thread_full_length_loss(&scope, construction)),
-            );
-            losses.extend(
-                construction.as_ref().and_then(|construction| {
-                    thread_modeled_entries_loss(bytes, &scope, construction)
-                }),
-            );
+            if let Some(stored) = &stored {
+                losses.extend(thread_losses(&scope, stored, parameter_owners));
+            }
             if let scope::DesignScopePayloadMut::Thread(slot) = scope.payload_mut() {
-                *slot = construction;
+                *slot = stored.map(|stored| stored.construction);
             }
         }
         {

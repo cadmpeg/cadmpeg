@@ -1528,101 +1528,28 @@ pub(super) fn validate_parameter_scopes(
         let thread_link = match scope.thread_construction() {
             None => true,
             Some(construction) => {
-                let expected_groups = construction
-                    .form
-                    .scoped_face_groups(scope, &native.design_parameter_owners);
-                construction
-                    .form
-                    .owners_hold(
-                        scope,
-                        &native.design_parameter_owners,
-                        construction.full_length,
-                    )
-                    && construction
-                        .form
-                        .reference_count_holds(scope.reference_members().len())
-                    && construction.face_group_record_indices == expected_groups
-                    && construction.form.designation_offset_holds(
-                        construction.designation_offset,
-                        scope.byte_offset(),
-                        construction.class.as_str(),
-                    )
-                    && match construction.form {
-                        records::feature::thread::DesignThreadForm::Compact(Some(reference))
-                        | records::feature::thread::DesignThreadForm::CompactExtended(reference) => {
-                            reference.offset > construction.designation_offset
-                                && reference.offset < scope.paired_byte_offset()
-                                && records_by_index
-                                    .contains_key(&(native_stream, reference.value.get()))
-                        }
-                        records::feature::thread::DesignThreadForm::Compact(None)
-                        | records::feature::thread::DesignThreadForm::Standard
-                        | records::feature::thread::DesignThreadForm::StandardLegacy
-                        | records::feature::thread::DesignThreadForm::StandardExtended
-                        | records::feature::thread::DesignThreadForm::StandardOwnersLeading
-                        | records::feature::thread::DesignThreadForm::StandardCompact
-                        | records::feature::thread::DesignThreadForm::CompactLegacy
-                        | records::feature::thread::DesignThreadForm::CompactOwnersLeading
-                        | records::feature::thread::DesignThreadForm::CompactOwnersTrailing => true,
-                    }
+                let table = scope.reference_members();
+                construction.groups_hold(scope)
+                    && construction.designation_offset > scope.byte_offset()
+                    && construction.hole.is_none_or(|hole| {
+                        hole.offset > construction.designation_offset
+                            && hole.offset < scope.paired_byte_offset()
+                            && records_by_index.contains_key(&(native_stream, hole.value.get()))
+                    })
                     && construction
                         .face_group_record_indices
                         .iter()
-                        .enumerate()
-                        .all(|(group_ordinal, record_index)| {
-                            let compact_member = if matches!(
-                                construction.form,
-                                records::feature::thread::DesignThreadForm::Compact(_)
-                                    | records::feature::thread::DesignThreadForm::CompactExtended(
-                                        _
-                                    )
-                                    | records::feature::thread::DesignThreadForm::CompactLegacy
-                                    | records::feature::thread::DesignThreadForm::CompactOwnersLeading
-                                    | records::feature::thread::DesignThreadForm::CompactOwnersTrailing
-                                    | records::feature::thread::DesignThreadForm::StandardOwnersLeading
-                            ) {
-                                let Some(reference_ordinal) =
-                                    group_ordinal.checked_mul(2).and_then(|ordinal| {
-                                        ordinal
-                                            .checked_add(construction.form.face_reference_start())
-                                    })
-                                else {
-                                    return false;
-                                };
-                                let Some(member_ordinal) = reference_ordinal.checked_add(1) else {
-                                    return false;
-                                };
-                                let Some(member_record_index) =
-                                    scope.reference_members().values().nth(member_ordinal)
-                                else {
-                                    return false;
-                                };
-                                let Ok(scope_reference_ordinal) = u32::try_from(reference_ordinal)
-                                else {
-                                    return false;
-                                };
-                                Some((scope_reference_ordinal, *member_record_index))
-                            } else {
-                                None
-                            };
-                            let mut groups = scope_groups.clone()
-                                .filter(|group| {
-                                    design_stream(&group.id) == native_stream
-                                        && group.scope_record_index == scope.record_index
-                                        && group.record_index == *record_index
-                                        && group.role() == DesignOperandRole::ROLE_0X10
-                                        && compact_member.is_none_or(
-                                            |(scope_reference_ordinal, member_record_index)| {
-                                                group.scope_reference_ordinal
-                                                    == scope_reference_ordinal
-                                                    && group
-                                                        .members()
-                                                        .iter()
-                                                        .map(|member| member.value)
-                                                        .eq([member_record_index])
-                                            },
-                                        )
-                                });
+                        .all(|record_index| {
+                            let mut groups = scope_groups.clone().filter(|group| {
+                                design_stream(&group.id) == native_stream
+                                    && group.scope_record_index == scope.record_index
+                                    && group.record_index == *record_index
+                                    && group.role() == DesignOperandRole::ROLE_0X10
+                                    && usize::try_from(group.scope_reference_ordinal)
+                                        .ok()
+                                        .and_then(|ordinal| table.values().nth(ordinal))
+                                        == Some(record_index)
+                            });
                             groups.next().is_some() && groups.next().is_none()
                         })
             }

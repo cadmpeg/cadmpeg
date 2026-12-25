@@ -1,89 +1,93 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::feature::thread::DesignThreadForm;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
+use crate::records::feature::thread::DesignThreadConstruction;
+use crate::records::identity::ReferenceRun;
+use crate::records::topology::{
+    construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
+};
+use cadmpeg_core::serde_erase::json;
 
-#[test]
-fn standard_compact_admits_the_two_designation_offsets_after_a_two_unit_class() {
-    assert!(DesignThreadForm::StandardCompact.has_standard_reference_table());
-    for offset in [38, 42] {
-        assert!(DesignThreadForm::StandardCompact.designation_offset_holds(
-            1000 + offset,
-            1000,
-            "6g"
-        ));
-    }
-    for offset in [0, 37, 39, 41, 43] {
-        assert!(!DesignThreadForm::StandardCompact.designation_offset_holds(
-            1000 + offset,
-            1000,
-            "6g"
-        ));
-    }
-    assert!(!DesignThreadForm::StandardCompact.designation_offset_holds(10, 1000, "6g"));
+/// Whether a Thread scope with the reference `table` and the construction that
+/// `edit` leaves holds beside face group 100, whose sole member is record 101.
+fn holds(table: &[u32], edit: impl Fn(&mut serde_json::Value)) -> bool {
+    let mut wire = cadmpeg_core::json!({
+        "external": false, "class": "6H", "designation_offset": 3038,
+        "designation": "M8x1", "nominal_size_text": "8.0", "nominal_size": 8.0,
+        "profile": "ISO Metric profile", "major_diameter": 0.8,
+        "minor_diameter": 0.6, "pitch_diameter": 0.7, "pitch": 0.1, "modeled": false,
+        "angle": 60.0, "full_length": true,
+        "trailing_reference_record_index": 101, "trailing_reference_offset": 3160,
+        "end": "high", "layout_assumed": false, "hand": "right", "face_group_record_indices": [100]
+    });
+    edit(&mut wire);
+    let construction: DesignThreadConstruction = json::from_value(wire).unwrap();
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let mut native = super::construction_group::native(true, false);
+        let mut scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+            DesignFeatureKind::Thread,
+            10,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.byte_offset = 3000;
+                draft.reference_count_offset = 3200;
+                draft.reference_members = ReferenceRun::unlocated(table.to_vec());
+                draft.layout_fixture_references();
+                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                draft.layout_fixture_tail();
+                draft.payload = DesignScopePayload::Thread(Some(construction));
+            })
+            .unwrap();
+        native
+            .design_record_headers
+            .push(crate::records::decal::DesignRecordHeader {
+                id: "f3d:Design/BulkStream.dat:design-record-header#10".into(),
+                record_index: 10,
+                class_tag: scope.class_tag.clone(),
+                byte_offset: 3000,
+            });
+        native.design_parameter_scopes = vec![scope];
+        native.design_construction_operand_groups[0].operand_role =
+            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
+        let mut findings = Vec::new();
+        super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
+        findings.is_empty()
+    })
 }
 
 #[test]
-fn extended_standard_thread_has_one_face_group_and_a_designation_at_46() {
-    assert!(!DesignThreadForm::StandardExtended.has_standard_reference_table());
-    assert_eq!(
-        DesignThreadForm::StandardExtended.face_groups(&[101, 102, 120, 123]),
-        [101]
-    );
-    assert_eq!(
-        DesignThreadForm::StandardExtended.face_groups(&[101, 102, 105, 106, 109, 110, 120, 123]),
-        [101, 105, 109]
-    );
-    assert!(DesignThreadForm::StandardExtended.designation_offset_holds(1046, 1000, "6g"));
-}
-
-#[test]
-fn extended_standard_thread_layout_rejects_short_prefixes_and_extra_references() {
-    for delta in [34, 38, 42, 43] {
+fn a_thread_links_its_hole_and_its_face_groups() {
+    assert!(holds(&[100, 101], |_| {}));
+    for (field, value) in [
+        ("designation_offset", 3000),
+        ("trailing_reference_offset", 3038),
+        ("trailing_reference_offset", 9000),
+        ("trailing_reference_record_index", 77),
+    ] {
         assert!(
-            !DesignThreadForm::StandardExtended.designation_offset_holds(1000 + delta, 1000, "6g")
+            !holds(&[100, 101], |wire| wire[field] = cadmpeg_core::json!(value)),
+            "{field} {value}"
         );
     }
-    for delta in [44, 46, 50] {
-        assert!(DesignThreadForm::StandardExtended.designation_offset_holds(
-            1000 + delta,
-            1000,
-            "6g"
-        ));
-    }
-    for count in [0, 2, 3, 5] {
-        assert!(!DesignThreadForm::StandardExtended.reference_count_holds(count));
-    }
-    for count in [4, 6, 8] {
-        assert!(DesignThreadForm::StandardExtended.reference_count_holds(count));
-    }
-    assert!(
-        DesignThreadForm::CompactExtended(crate::records::identity::Located {
-            value: std::num::NonZeroU32::new(7).unwrap(),
-            offset: 1100,
-        })
-        .designation_offset_holds(1046, 1000, "6g")
-    );
 }
 
 #[test]
-fn extended_compact_thread_places_face_pairs_after_two_owners() {
-    let form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
-        value: std::num::NonZeroU32::new(7).unwrap(),
-        offset: 1100,
-    });
-    assert_eq!(form.face_reference_start(), 2);
-    assert!(!form.has_standard_reference_table());
-    assert!(form.reference_count_holds(4));
-    assert!(form.reference_count_holds(6));
-    assert!(!form.reference_count_holds(2));
-    assert!(!form.reference_count_holds(5));
-}
-
-#[test]
-fn a_longer_thread_class_moves_the_designation_by_two_bytes_per_unit() {
-    let form = DesignThreadForm::StandardLegacy;
-    assert!(form.designation_offset_holds(1042, 1000, "4g6g"));
-    assert!(form.designation_offset_holds(1046, 1000, "4g6g"));
-    assert!(!form.designation_offset_holds(1038, 1000, "4g6g"));
-    assert!(form.designation_offset_holds(1036, 1000, "H"));
+fn a_thread_group_stands_at_its_ordinal_in_the_reference_table() {
+    assert!(!holds(&[101, 100], |_| {}));
+    assert!(holds(&[100, 10, 101], |_| {}));
+    for groups in [cadmpeg_core::json!([101]), cadmpeg_core::json!([100, 100])] {
+        assert!(!holds(&[100, 101], |wire| {
+            wire["face_group_record_indices"] = groups.clone();
+        }));
+    }
 }

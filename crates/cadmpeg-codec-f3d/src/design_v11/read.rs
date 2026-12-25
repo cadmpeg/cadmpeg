@@ -391,7 +391,7 @@ impl<'a> Index<'a> {
         let mut threads = HashMap::<_, Vec<_>>::new();
         for scope in &records.design_parameter_scopes {
             let named = scope.thread_construction().and_then(|stored| {
-                let hole = stored.form.hole_reference()?;
+                let hole = stored.hole?;
                 Some((native_stream(&scope.id)?, hole.value.get(), stored))
             });
             if let Some((stream, hole, stored)) = named {

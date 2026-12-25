@@ -2,7 +2,7 @@
 //! Indexed records whose primary headers the decoder retains.
 
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+use crate::records::feature::thread::DesignThreadConstruction;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -92,17 +92,14 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
     });
 }
 
-/// A reference-bearing compact Thread trailer names an indexed record outside
-/// the scope reference table. Its primary header is retained with the scope
-/// references, so the trailer reference resolves.
+/// The Hole reference of a Thread names an indexed record outside the scope
+/// reference table. Its primary header is retained with the scope references,
+/// so the Hole reference resolves.
 #[test]
-fn compact_thread_trailer_record_is_a_related_record() {
+fn the_hole_of_a_thread_is_a_related_record() {
     let construction = DesignThreadConstruction {
         angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
-        form: DesignThreadForm::Compact(Some(crate::records::identity::Located {
-            value: std::num::NonZeroU32::new(2075).unwrap(),
-            offset: 144,
-        })),
+        external: false,
         class: cadmpeg_core::text::NonBlankString::new("6H").unwrap(),
         designation_offset: 38,
         designation: cadmpeg_core::text::NonBlankString::new("M3x0.5").unwrap(),
@@ -118,8 +115,15 @@ fn compact_thread_trailer_record_is_a_related_record() {
         )
         .unwrap(),
         modeled: false,
-        full_length: None,
-        extended: None,
+        full_length: true,
+        hole: Some(crate::records::identity::Located {
+            value: std::num::NonZeroU32::new(2075).unwrap(),
+            offset: 144,
+        }),
+        owners: None,
+        end: crate::records::feature::thread::DesignThreadEnd::High,
+        layout_assumed: false,
+        hand: cadmpeg_ir::design::options::Hand::Right,
     };
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#100",
@@ -146,14 +150,16 @@ fn compact_thread_trailer_record_is_a_related_record() {
 }
 
 #[test]
-fn extended_compact_thread_retains_the_hole_header_outside_its_reference_table() {
+fn a_thread_with_owners_retains_the_hole_header_outside_its_reference_table() {
     let construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
-        "form": "compact_extended", "class": "6H", "designation_offset": 46,
+        "external": false, "class": "6H", "designation_offset": 46,
         "designation": "M8x1", "nominal_size_text": "8.0", "nominal_size": 8.0,
         "profile": "ISO Metric profile", "major_diameter": 0.8,
         "minor_diameter": 0.6, "pitch_diameter": 0.7, "pitch": 0.1, "modeled": false, "angle": 60.0,
-        "face_group_record_indices": [109],
-        "trailing_reference_record_index": 90, "trailing_reference_offset": 160
+        "full_length": false,
+        "trailing_reference_record_index": 90, "trailing_reference_offset": 160,
+        "owners": {"length_record_index": 104, "offset_record_index": 101},
+        "end": "high", "layout_assumed": false, "hand": "right", "face_group_record_indices": [109]
     }))
     .unwrap();
     let mut scope = DesignParameterScope::empty(

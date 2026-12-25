@@ -199,22 +199,22 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
-    use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+    use crate::records::feature::thread::DesignThreadConstruction;
     use crate::records::identity::Located;
     use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 
     let thread = |record: u32, owner: u32| {
         let mut construction: DesignThreadConstruction =
             cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "form": "standard_extended", "class": "6H", "designation_offset": 100,
+                "external": false, "class": "6H", "designation_offset": 100,
                 "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
                 "profile": "ISO Metric profile", "major_diameter": 0.4,
                 "minor_diameter": 0.33, "pitch_diameter": 0.36, "pitch": 0.07,
-                "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-                "extended": {"external": false, "right_handed": true}
+                "modeled": false, "angle": 60.0, "full_length": true,
+                "end": "high", "layout_assumed": false, "hand": "right", "face_group_record_indices": []
             }))
             .unwrap();
-        construction.form = DesignThreadForm::CompactExtended(Located {
+        construction.hole = Some(Located {
             value: std::num::NonZeroU32::new(owner).unwrap(),
             offset: 0,
         });

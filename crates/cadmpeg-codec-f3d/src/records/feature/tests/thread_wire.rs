@@ -4,7 +4,7 @@ use cadmpeg_core::serde_erase::json;
 
 fn wire(text: &str, number: &str, angle: Option<&str>) -> String {
     let angle = angle.map_or_else(String::new, |angle| format!(",\"angle\":{angle}"));
-    format!("{{\"form\":\"standard\",\"class\":\"6g\",\"designation_offset\":38,\"designation\":\"G 1/8-28\",\"nominal_size_text\":\"{text}\",\"nominal_size\":{number},\"profile\":\"BSP Pipe Threads\",\"major_diameter\":1.0,\"minor_diameter\":0.5,\"pitch\":0.1,\"pitch_diameter\":0.75,\"modeled\":false{angle},\"face_group_record_indices\":[10]}}")
+    format!("{{\"external\":true,\"class\":\"6g\",\"designation_offset\":38,\"designation\":\"G 1/8-28\",\"nominal_size_text\":\"{text}\",\"nominal_size\":{number},\"profile\":\"BSP Pipe Threads\",\"major_diameter\":1.0,\"minor_diameter\":0.5,\"pitch\":0.1,\"pitch_diameter\":0.75,\"modeled\":false{angle},\"full_length\":true,\"end\":\"high\",\"layout_assumed\":false,\"hand\":\"right\",\"face_group_record_indices\":[10]}}")
 }
 
 #[test]

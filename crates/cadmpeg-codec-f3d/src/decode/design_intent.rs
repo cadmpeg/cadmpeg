@@ -2176,7 +2176,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
 }
 
 /// Indexed records named by parameter scopes: every scope reference and the
-/// record named by a reference-bearing compact Thread trailer, which need not
+/// Hole that a Thread names, which need not
 /// occur in the scope reference table.
 pub(super) fn scope_related_indices(
     scopes: &[crate::records::feature::scope::DesignParameterScope],
@@ -2185,7 +2185,7 @@ pub(super) fn scope_related_indices(
         let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
         let thread_trailer = scope
             .thread_construction()
-            .and_then(|construction| construction.form.hole_reference())
+            .and_then(|construction| construction.hole)
             .map(|reference| reference.value.get());
         scope
             .reference_members()

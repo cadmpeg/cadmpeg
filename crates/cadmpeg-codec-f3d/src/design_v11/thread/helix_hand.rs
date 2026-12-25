@@ -61,7 +61,7 @@ pub(super) fn paths<'a>(
 ///
 /// A thread face has a path radius between the minor radius less one pitch and
 /// the major radius plus one pitch.
-pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstruction) -> Option<Hand> {
+fn hand(paths: &[HelicalPath], construction: &DesignThreadConstruction) -> Option<Hand> {
     if !construction.modeled {
         return None;
     }
@@ -75,6 +75,19 @@ pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstructio
     });
     let first = matching.next()?.hand;
     matching.all(|path| path.hand == first).then_some(first)
+}
+
+/// The hand of `construction`: in a record of an assumed layout the hand of
+/// `paths` where they state one, else the stored hand.
+pub(super) fn stated(
+    construction: &DesignThreadConstruction,
+    paths: impl FnOnce() -> Vec<HelicalPath>,
+) -> Hand {
+    construction
+        .layout_assumed
+        .then(|| hand(&paths(), construction))
+        .flatten()
+        .unwrap_or(construction.hand)
 }
 
 #[cfg(test)]
