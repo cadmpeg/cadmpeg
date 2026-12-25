@@ -998,7 +998,7 @@ pub(crate) fn transfers_non_default_extrusion_termination_branches() {
         })
     ));
     assert!(
-        matches!(&negative.span, Some(Span::Between { end, .. }) if matches!(end.as_ref(), Limit::Amount(_)))
+        matches!(&negative.span, Some(Span::Between { start, end }) if matches!((start.as_ref(), end.as_ref()), (Limit::Amount(_), Limit::Amount(_))))
     );
     for (owner, name, expected) in [
         ("ToFace", "Offset", 2.5),
@@ -1009,6 +1009,7 @@ pub(crate) fn transfers_non_default_extrusion_termination_branches() {
         ("PartExtrusion", "TaperAngle", 2_f64.to_radians()),
         ("PartExtrusion", "TaperAngleRev", 4_f64.to_radians()),
         ("NegativeProfileNormal", "LengthFwd", 5.0),
+        ("NegativeProfileNormal", "LengthRev", -1.0),
     ] {
         let parameter = result
             .ir()

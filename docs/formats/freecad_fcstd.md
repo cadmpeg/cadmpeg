@@ -1875,7 +1875,14 @@ nested, or unsupported index does not select a neutral extrusion; the operation 
 Part `Extrusion` boolean carriers `Solid`, `Reversed`, and `Symmetric` are `App::PropertyBool`
 values with absent defaults `false`. `Solid` selects solid construction, `Reversed` reverses the
 resolved direction, and `Symmetric` uses `LengthFwd` as the total mirrored extent and ignores
-`LengthRev`. A present carrier with another runtime type, without exactly one direct `Bool`, or
+`LengthRev`. `LengthFwd` and `LengthRev` are signed: the body is the prism from `-LengthRev` to
+`LengthFwd` along the direction, so a negative length places its end on the other side of the
+profile. Two lengths below `1e-7` mm stand for a `LengthFwd` equal to the length of `Dir`, and
+lengths whose sum is below `1e-7` mm make no body. `TaperAngle` moves the wires at the `LengthFwd`
+end by `tan(TaperAngle) * LengthFwd` and `TaperAngleRev` those at the `LengthRev` end by
+`tan(TaperAngleRev) * LengthRev`, each half length in a symmetric extrusion, so a negative length
+inverts its taper. With a taper and lengths of opposite signs, the loft does not go through the
+profile, and the operation remains native. A present carrier with another runtime type, without exactly one direct `Bool`, or
 with any other value does not select a neutral extrusion; the operation remains native.
 Part `Revolution` uses `Symmetric` and `Solid`; PartDesign `Revolution` and `Groove` use
 `Midplane`, `Reversed`, and `AllowMultiFace`. These are `App::PropertyBool` values with direct
