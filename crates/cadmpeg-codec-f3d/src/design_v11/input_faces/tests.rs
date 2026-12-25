@@ -491,7 +491,13 @@ mod validated {
     #[test]
     fn a_face_that_a_state_removes_and_adds_again_counts_once() {
         let (mut ir, _) = document(Some(true));
-        let body = ir.design.evaluations[0].content.as_ref().unwrap().delta.records.bodies[0]
+        let body = ir.design.evaluations[0]
+            .content
+            .as_ref()
+            .unwrap()
+            .delta
+            .records
+            .bodies[0]
             .id
             .clone();
         let mut again = ir.design.evaluations[0].clone();
@@ -526,7 +532,9 @@ mod validated {
         ));
         assert_eq!(
             pick.resolved,
-            Some(vec![EntityRef::Face(FaceId::mint("f3d:test:face#0").unwrap())])
+            Some(vec![EntityRef::Face(
+                FaceId::mint("f3d:test:face#0").unwrap()
+            )])
         );
         assert!(losses.is_empty());
     }
