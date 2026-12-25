@@ -20,6 +20,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, Identity};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
 use cadmpeg_ir::UnknownRecord;
@@ -468,7 +469,7 @@ fn closed(
     if body.kind != BodyKind::Solid || faces().next().is_none() {
         return Err(Open::Kind);
     }
-    let degenerate = degenerate_curves(geometry);
+    let records = TopologyRecords::new(geometry);
     let mut uses = HashMap::<&str, usize>::new();
     let mut self_partnered = HashSet::<&str>::new();
     for coedge in in_body(&geometry.coedges, reached) {
@@ -483,39 +484,12 @@ fn closed(
             || (count < 2 && matches!(edge.carrier, EdgeCarrier::Free))
             || (count == 1
                 && self_partnered.contains(edge.id.as_str())
-                && collapsed_to_a_point(edge, &degenerate))
+                && edge.is_point(|curve| records.curves(curve.as_str())))
     });
     if sound {
         Ok(())
     } else {
         Err(Open::Edge)
-    }
-}
-
-fn degenerate_curves(geometry: &Topology) -> HashSet<&str> {
-    geometry
-        .curves
-        .iter()
-        .filter(|curve| {
-            matches!(
-                curve.geometry.solved(),
-                Some(SolvedCurveGeometry::Degenerate(_))
-            )
-        })
-        .map(|curve| curve.id.as_str())
-        .collect()
-}
-
-fn collapsed_to_a_point(edge: &cadmpeg_ir::topology::Edge, degenerate: &HashSet<&str>) -> bool {
-    let Some(ends) = edge.ends.as_ref() else {
-        return false;
-    };
-    if ends.start != ends.end {
-        return false;
-    }
-    match edge.carrier.curve() {
-        None => true,
-        Some(curve) => degenerate.contains(curve.as_str()),
     }
 }
 

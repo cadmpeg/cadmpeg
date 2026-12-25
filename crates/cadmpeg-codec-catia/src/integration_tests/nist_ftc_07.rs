@@ -47,8 +47,13 @@ fn nist_ftc_07_states_no_extrude_profile(decoded: &EditableDecodeResult) {
         .features
         .iter()
         .any(|feature| matches!(feature.definition.operation, FeatureOperation::Extrude(_))));
-    let code = CatiaLossCode::DesignProfileContoursAssumed.note("").code;
-    assert!(!decoded.report().losses.iter().any(|loss| loss.code == code));
+    let unread = CatiaLossCode::DesignProfileUnread.note("").code;
+    let mismatch = CatiaLossCode::DesignProfileIdentityMismatch.note("").code;
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == unread || loss.code == mismatch));
 }
 
 fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult) {

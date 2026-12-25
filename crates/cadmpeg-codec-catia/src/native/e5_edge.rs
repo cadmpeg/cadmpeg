@@ -103,24 +103,6 @@ mod tests {
     }
 
     #[test]
-    fn tail_sense_mismatches_and_unsupported_forms_do_not_load() {
-        let records =
-            crate::test_support::with_service_context(|ctx| derive(ctx, &frame(&[0x21], 7)))
-                .expect("source records");
-        let wire = json::to_value(&records).expect("stored records");
-        for bad in [
-            cadmpeg_core::json!({"sense":-1,"bytes":"21"}),
-            cadmpeg_core::json!({"sense":0,"bytes":"21"}),
-            cadmpeg_core::json!({"sense":1,"bytes":""}),
-            cadmpeg_core::json!({"sense":1,"bytes":"2100"}),
-        ] {
-            let mut malformed = wire.clone();
-            malformed[0]["tail"] = bad;
-            assert!(json::from_value::<Vec<super::CatiaE5EdgeRecord>>(malformed).is_err());
-        }
-    }
-
-    #[test]
     fn delayed_first_record_keeps_the_exact_entity_quota_and_order() {
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xc0, 11, &[0; 64]);

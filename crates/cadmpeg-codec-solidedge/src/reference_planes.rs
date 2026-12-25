@@ -99,7 +99,7 @@ pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, S
             (candidate.norm() - 1.0).abs() <= EPS_NORMAL_UNIT
                 && candidate.dot(*normal.as_raw()).abs() <= EPS_NORMAL_UNIT
         })
-        .and_then(UnitVector3::normalized);
+        .and_then(|candidate| normal.perpendicular_direction(candidate));
     let x_axis = stored_x.unwrap_or_else(|| ReferenceRule::SOLID_EDGE_PLANE.direction(normal));
     Ok(Construction::<kinds::Plane> {
         resolved: Some(PlaneValue {

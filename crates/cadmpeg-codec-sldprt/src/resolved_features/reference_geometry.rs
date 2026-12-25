@@ -1,10 +1,9 @@
 //! Reference-plane, reference-axis, reference-point, and coordinate-system geometry.
 
-use super::compact_reference_planes::principal_sketch_frame;
 use super::curves::SketchPlaneUAxisSource;
 use super::datums::{
-    parallel_plane_offset, plane_distance, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace,
-    PlaneFaceIdentity, PlaneFrame,
+    parallel_plane_offset, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFaceIdentity,
+    PlaneFrame,
 };
 use super::scalars::FeatureObjects;
 use super::selections::{
@@ -56,7 +55,11 @@ use crate::sole::unanimous;
 use cadmpeg_core::decode::u64_from_index;
 
 const EPS_PARALLEL_PLANES_SINE: f64 = 1e-9;
-const EPS_REFERENCE_GEOMETRY_RECONCILE_REFERENCE_PLANE_FRAME_WITH_SOURCE_E9: f64 = 1e-9;
+/// The sine of the angle whose cosine is `1 - 1e-9`: the normals of the stored
+/// frame of a mid plane and of the frame that its constraint constructs.
+const MIDPLANE_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
+/// How far apart, in millimetres, those two frames can lie on one plane.
+const EPS_MIDPLANE_POSITION: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_TWO_POINT_FRAME_E9: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12: f64 = 1e-12;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9: f64 = 1e-9;
@@ -80,18 +83,12 @@ fn reconcile_reference_plane_frame_with_source(
                 constraint.map(|frame| (frame, SketchPlaneUAxisSource::ConstructedMidPlane))
             });
     };
-    let explicit_distance =
-        explicit.1.x * explicit.0.x + explicit.1.y * explicit.0.y + explicit.1.z * explicit.0.z;
-    let alignment = explicit.1.x * constraint.1.x
-        + explicit.1.y * constraint.1.y
-        + explicit.1.z * constraint.1.z;
-    let constraint_distance = constraint.1.x * constraint.0.x
-        + constraint.1.y * constraint.0.y
-        + constraint.1.z * constraint.0.z;
-    if (alignment.abs() - 1.0).abs()
-        <= EPS_REFERENCE_GEOMETRY_RECONCILE_REFERENCE_PLANE_FRAME_WITH_SOURCE_E9
-        && (explicit_distance - alignment.signum() * constraint_distance).abs()
-            <= EPS_REFERENCE_GEOMETRY_RECONCILE_REFERENCE_PLANE_FRAME_WITH_SOURCE_E9
+    if parallel_plane_offset(
+        (explicit.0, explicit.1),
+        (constraint.0, constraint.1),
+        MIDPLANE_NORMAL_SINE,
+    )
+    .is_some_and(|(distance, _)| distance.abs() <= EPS_MIDPLANE_POSITION)
     {
         Some((explicit, SketchPlaneUAxisSource::Native))
     } else {
@@ -124,7 +121,6 @@ pub(super) fn reference_planes(
     let mut matrix_assumed = HashSet::<(usize, usize)>::new();
     let mut reference_candidates = BTreeMap::<(usize, usize), Vec<String>>::new();
     let mut reference_frame_candidates = BTreeMap::<(usize, usize), Vec<PlaneFrame>>::new();
-    let mut explicit_reference_indices = HashSet::new();
     let mut face_owner_candidates = BTreeMap::<(usize, usize), Vec<String>>::new();
     let mut face_candidates = BTreeMap::<(usize, usize), Vec<PlaneFace>>::new();
     let mut known_sources = Vec::new();
@@ -192,7 +188,6 @@ pub(super) fn reference_planes(
                 self_source,
             ) {
                 let index = (history_index, feature_index);
-                explicit_reference_indices.insert(index);
                 let source = source.to_string();
                 reference_candidates.entry(index).or_default().push(source);
             }
@@ -352,17 +347,12 @@ pub(super) fn reference_planes(
             );
         }
     }
-    let distance = |(history_index, feature_index): (usize, usize)| {
-        let feature = &histories[history_index].features[feature_index];
-        plane_distance(feature, planes.get(&feature.id))
-    };
     let mut face_reference_indices = HashSet::new();
     for &index in face_candidates.keys().chain(face_owner_candidates.keys()) {
         face_reference_indices.insert(index);
     }
     for index in &face_reference_indices {
         reference_candidates.remove(index);
-        explicit_reference_indices.remove(index);
     }
     let mut unique_frames = HashMap::new();
     for (&index, frames) in &candidates {
@@ -387,108 +377,11 @@ pub(super) fn reference_planes(
             unique_reference_frames.insert(index, frame);
         }
     }
-    let mut frames_by_reference = Vec::new();
-    for (history_index, history) in histories.iter().enumerate() {
-        for (feature_index, feature) in history.features.iter().enumerate() {
-            let Some(plane) = principal_plane_with_siblings(feature, &history.features) else {
-                continue;
-            };
-            let reference = feature.source_text();
-            frames_by_reference.push((
-                reference,
-                (history_index, feature_index),
-                principal_sketch_frame(plane),
-            ));
-        }
-    }
-    for (&index, &frame) in &unique_frames {
-        let feature = &histories[index.0].features[index.1];
-        let reference = feature.source_text();
-        frames_by_reference.push((reference, index, frame));
-    }
-    for (&index, frames) in &reference_frame_candidates {
-        if reference_candidates.contains_key(&index) || face_reference_indices.contains(&index) {
-            continue;
-        }
-        let mut sources = Vec::new();
-        for &reference in frames {
-            let selected = unanimous(
-                frames_by_reference
-                    .iter()
-                    .filter(|(_, candidate_index, candidate)| {
-                        candidate_index.0 == index.0
-                            && (candidate_index.1 < index.1
-                                || principal_plane_with_siblings(
-                                    &histories[candidate_index.0].features[candidate_index.1],
-                                    &histories[candidate_index.0].features,
-                                )
-                                .is_some())
-                            && offset_plane_reference_frame_matches(*candidate, reference, 0.0)
-                    })
-                    .map(|(source, _, _)| source.as_str()),
-            );
-            if let Some(source) = selected {
-                sources.push(source);
-            }
-        }
-        sources.sort_unstable_by(Ord::cmp);
-        sources.dedup();
-        if let [source] = sources.as_slice() {
-            let source = (*source).to_owned();
-            reference_candidates.entry(index).or_default().push(source);
-        }
-    }
-    for (&index, &frame) in &unique_frames {
-        if reference_candidates.contains_key(&index) || face_reference_indices.contains(&index) {
-            continue;
-        }
-        let Some(distance) = distance(index) else {
-            continue;
-        };
-        if let Some(source) = unanimous(
-            frames_by_reference
-                .iter()
-                .filter(|(_, candidate_index, candidate)| {
-                    candidate_index.0 == index.0
-                        && offset_plane_reference_frame_matches(*candidate, frame, distance.get())
-                })
-                .map(|(source, _, _)| source.as_str()),
-        ) {
-            let source = source.to_owned();
-            reference_candidates.entry(index).or_default().push(source);
-        }
-    }
     let mut sources_by_plane = HashMap::new();
-    for ((history_index, feature_index), mut sources) in reference_candidates {
-        let index = (history_index, feature_index);
-        if !explicit_reference_indices.contains(&index) {
-            if let Some(offset) = unique_frames.get(&index) {
-                if let Some(distance) = distance(index) {
-                    let compatible = |source: &String| {
-                        frames_by_reference.iter().any(
-                            |(candidate_source, candidate_index, candidate)| {
-                                candidate_source == source
-                                    && candidate_index.0 == history_index
-                                    && offset_plane_reference_frame_matches(
-                                        *candidate,
-                                        *offset,
-                                        distance.get(),
-                                    )
-                            },
-                        )
-                    };
-                    if sources.iter().any(&compatible) {
-                        sources.retain(compatible);
-                    }
-                }
-            }
+    for (index, sources) in &reference_candidates {
+        if let Some(source) = unanimous(sources) {
+            sources_by_plane.insert(*index, source.clone());
         }
-        sources.sort_unstable_by(Ord::cmp);
-        sources.dedup();
-        let [source] = sources.as_slice() else {
-            continue;
-        };
-        sources_by_plane.insert(index, source.clone());
     }
     for (history_index, history) in histories.iter().enumerate() {
         let mut records = HashMap::new();

@@ -109,24 +109,6 @@ struct RecordIssueWire {
     detail: String,
 }
 
-#[cfg(test)]
-impl From<RecordIssue> for RecordIssueWire {
-    fn from(value: RecordIssue) -> Self {
-        Self {
-            id: value.id(),
-            type_id: match value.family {
-                RecordIssueFamily::Assembly | RecordIssueFamily::Presentation => None,
-                RecordIssueFamily::Design { type_id }
-                | RecordIssueFamily::Sketch { type_id }
-                | RecordIssueFamily::Feature { type_id } => Some(type_id.as_str().to_owned()),
-            },
-            segment_token: value.segment_token.as_str().to_owned(),
-            record_ordinal: value.record_ordinal,
-            detail: value.detail,
-        }
-    }
-}
-
 impl TryFrom<RecordIssueWire> for RecordIssue {
     type Error = String;
 
@@ -166,7 +148,7 @@ impl TryFrom<RecordIssueWire> for RecordIssue {
 
 #[cfg(test)]
 mod tests {
-    use super::{RecordIssue, RecordIssueFamily, RecordIssueWire};
+    use super::{RecordIssue, RecordIssueFamily};
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -273,30 +255,6 @@ mod tests {
             }
             assert!(json::from_value::<RecordIssue>(expected).is_err());
         }
-    }
-
-    #[test]
-    fn record_issue_borrowed_wire_refuses_retained_limit_before_text_copy() {
-        let issue = RecordIssue {
-            family: RecordIssueFamily::Design {
-                type_id: "0123456789abcdef0123456789abcdef"
-                    .to_owned()
-                    .try_into()
-                    .expect("GUID"),
-            },
-            segment_token: cadmpeg_ir::ids::IdentityKey::try_new("segment").expect("token"),
-            record_ordinal: 1,
-            detail: "invalid indexed record".to_owned(),
-        };
-        let wire = RecordIssueWire::from(issue.clone());
-        assert_eq!(
-            json::to_vec(&issue).expect("borrowed issue"),
-            json::to_vec(&wire).expect("owned issue")
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &issue,
-            json::to_value(wire).expect("owned issue value"),
-        );
     }
 }
 

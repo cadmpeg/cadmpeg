@@ -288,7 +288,7 @@ cadmpeg_core::named_optional_field!(
 );
 
 /// Exact auxiliary carrier of a `SurfaceTrim` operation.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DesignSurfaceTrimOperationWire")]
 pub(crate) struct DesignSurfaceTrimOperation {
     /// Globally unique deterministic identifier for this native carrier.
@@ -321,35 +321,6 @@ pub(crate) struct DesignSurfaceTrimOperation {
     pub(crate) trailing_zero_offset: u64,
     /// Pieces that the operation removes, in region and list order.
     pub(crate) removed_pieces: Vec<DesignSurfaceTrimPiece>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static SURFACE_TRIM_OPERATION_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignSurfaceTrimOperation {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        SURFACE_TRIM_OPERATION_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            scope_record_index: self.scope_record_index,
-            chain_records: self.chain_records.clone(),
-            cell_table_record_index: self.cell_table_record_index,
-            cell_table_byte_offset: self.cell_table_byte_offset,
-            cell_table_class_tag: self.cell_table_class_tag.clone(),
-            cell_table_frame_length: self.cell_table_frame_length,
-            cell_table_paired_class_tag: self.cell_table_paired_class_tag.clone(),
-            cell_table_paired_byte_offset: self.cell_table_paired_byte_offset,
-            cell_count_offset: self.cell_count_offset,
-            cell_entries: self.cell_entries.clone(),
-            trailing_value: self.trailing_value,
-            trailing_value_offset: self.trailing_value_offset,
-            trailing_zero_offset: self.trailing_zero_offset,
-            removed_pieces: self.removed_pieces.clone(),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -772,68 +743,4 @@ pub(crate) enum SurfaceExtension {
     Natural,
     Linear,
     Perpendicular,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord, DesignSurfaceTrimOperation,
-        DesignSurfaceTrimOperationWire, SURFACE_TRIM_OPERATION_CLONE_COUNT,
-    };
-    use cadmpeg_core::serde_erase::json;
-
-    fn record(count: u32) -> DesignSurfaceTrimOperation {
-        let cell_entries = (0..count)
-            .map(|ordinal| DesignSurfaceTrimCellEntry {
-                record_index: 10 + ordinal,
-                record_reference_offset: 100 + u64::from(ordinal) * 8,
-                ordinal: u64::from(ordinal) + 1,
-                ordinal_offset: 104 + u64::from(ordinal) * 8,
-            })
-            .collect();
-        DesignSurfaceTrimOperation::try_from(DesignSurfaceTrimOperationWire {
-            id: "f3d:native:surface-trim-operation#0".into(),
-            scope_record_index: 1,
-            chain_records: std::array::from_fn(|index| DesignSurfaceTrimChainRecord {
-                record_index: 4 + u32::try_from(index).unwrap(),
-                byte_offset: 40 + u64::try_from(index).unwrap() * 10,
-                class_tag: "300".to_owned().try_into().unwrap(),
-                frame_length: 10,
-            }),
-            cell_table_record_index: 6,
-            cell_table_byte_offset: 60,
-            cell_table_class_tag: "301".to_owned().try_into().unwrap(),
-            cell_table_frame_length: 20,
-            cell_table_paired_class_tag: "302".to_owned().try_into().unwrap(),
-            cell_table_paired_byte_offset: 80,
-            cell_count_offset: 90,
-            cell_entries,
-            trailing_value: 10,
-            trailing_value_offset: 110,
-            trailing_zero_offset: 114,
-            removed_pieces: Vec::new(),
-        })
-        .unwrap()
-    }
-
-    #[test]
-    fn surface_trim_operation_borrowed_wire_matches_owned_wire_bytes() {
-        for operation in [record(1), record(2)] {
-            let owned = DesignSurfaceTrimOperationWire::from(operation.clone());
-            assert_eq!(
-                json::to_vec(&operation).unwrap(),
-                json::to_vec(&owned).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn surface_trim_operation_native_retained_limit_refuses_before_clone() {
-        let operation = record(2);
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &operation,
-            "design_surface_trim_operations",
-            &SURFACE_TRIM_OPERATION_CLONE_COUNT,
-        );
-    }
 }

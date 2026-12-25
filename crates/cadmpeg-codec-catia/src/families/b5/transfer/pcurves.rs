@@ -82,14 +82,15 @@ pub(super) fn sphere_great_circle_pcurve(
     pcurve: &B5SphereGreatCirclePcurve,
 ) -> Option<(PcurveGeometry, [FiniteReal; 2])> {
     let chart_scale = pcurve.chart_scale.get();
-    let (azimuth_origin, azimuth_rate, bounds) = match pcurve.reflected {
-        Some((direction, t_bounds)) => (
+    let (azimuth_origin, azimuth_rate) = if pcurve.uses_affine_parameter() {
+        (
             pcurve.chart_shift.get() / chart_scale,
-            direction.get() / chart_scale,
-            t_bounds.finite_endpoints(),
-        ),
-        None => (0.0, chart_scale.recip(), pcurve.u_bounds.finite_endpoints()),
+            pcurve.direction.get() / chart_scale,
+        )
+    } else {
+        (0.0, chart_scale.recip())
     };
+    let bounds = pcurve.parameter_bounds().finite_endpoints();
     Some((
         PcurveGeometry::SphericalGreatCircle(
             cadmpeg_ir::geometry::pcurve::SphericalGreatCirclePcurve::try_new(

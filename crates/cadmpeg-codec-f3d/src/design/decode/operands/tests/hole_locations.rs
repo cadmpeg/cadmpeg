@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::operands::work_constructions::bind_hole_construction_sketch_points;
-use crate::design::test_support::selection_envelope_head;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::hole::DesignHoleConstruction;
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use crate::records::sketch_geometry::SketchPoint;
-use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::Point2;
 use std::collections::HashMap;
@@ -17,21 +15,15 @@ const SKETCH: u32 = 1627;
 const POINT: u64 = 379;
 
 fn envelope(identity: &[u8]) -> Vec<u8> {
-    let mut bytes = selection_envelope_head(
+    crate::design::test_support::nested_selection_envelope(
         *b"338",
         INPUT,
-        INPUT + 3,
-        None,
-        1,
         "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
-    );
-    indexed_header(&mut bytes, *b"258", INPUT);
-    indexed_header(&mut bytes, *b"294", INPUT + 1);
-    indexed_header(&mut bytes, *b"303", INPUT + 2);
-    indexed_header(&mut bytes, *b"305", INPUT + 3);
-    bytes.extend_from_slice(identity);
-    indexed_header(&mut bytes, *b"288", INPUT + 4);
-    bytes
+        [*b"258", *b"294", *b"303", *b"305"],
+        identity,
+        *b"288",
+        INPUT + 4,
+    )
 }
 
 fn marked_identity() -> Vec<u8> {

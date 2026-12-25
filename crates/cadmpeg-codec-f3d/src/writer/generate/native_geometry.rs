@@ -4741,7 +4741,7 @@ pub(crate) fn native_procedural_curve(
         bytes.push(0x0f);
         native_ident(bytes, "int_int_cur")?;
         let discontinuity_flag = asm.is_some_and(|form| form.discontinuity_flag);
-        if has_helix_line_support(target, context) {
+        if has_helix_support(target, context) {
             refuse_support_pcurve_intervals(context)?;
             let fit_tolerance = procedural.cache_fit_tolerance().ok_or_else(|| {
                 CodecError::NotImplemented(
@@ -5507,7 +5507,7 @@ fn native_helix_surface_subtype(
     Ok(())
 }
 
-fn native_helix_line_support_field(
+fn native_helix_support_field(
     bytes: &mut Vec<u8>,
     construction: &HelixSurfaceConstruction,
 ) -> Result<(), CodecError> {
@@ -5516,7 +5516,7 @@ fn native_helix_line_support_field(
     native_helix_surface_subtype(bytes, construction)
 }
 
-fn helix_line_support<'a>(
+fn helix_support<'a>(
     target: &'a CadIr,
     surface: &cadmpeg_ir::geometry::Surface,
 ) -> Option<&'a HelixSurfaceConstruction> {
@@ -5530,16 +5530,14 @@ fn helix_line_support<'a>(
         .iter()
         .find(|procedural| procedural.id == *id)?;
     match procedural.definition() {
-        ProceduralSurfaceDefinition::Helix { construction }
-            if matches!(construction.profile(), HelixSurfaceProfile::Line(_)) =>
-        {
+        ProceduralSurfaceDefinition::Helix { construction } if construction.chart_is_settled() => {
             Some(construction)
         }
         _ => None,
     }
 }
 
-fn has_helix_line_support(
+fn has_helix_support(
     target: &CadIr,
     context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
 ) -> bool {
@@ -5553,7 +5551,7 @@ fn has_helix_line_support(
                 .surfaces
                 .iter()
                 .find(|surface| surface.id == *id)
-                .is_some_and(|surface| helix_line_support(target, surface).is_some())
+                .is_some_and(|surface| helix_support(target, surface).is_some())
         })
 }
 
@@ -6033,7 +6031,9 @@ fn native_offset_support(
     bounds: &[Option<f64>; 4],
     negated_normal: bool,
 ) -> Result<(), CodecError> {
-    let Some(construction) = helix_line_support(target, support) else {
+    let linear = helix_support(target, support)
+        .filter(|construction| matches!(construction.profile(), HelixSurfaceProfile::Line(_)));
+    let Some(construction) = linear else {
         return native_embedded_surface_with_bounds(bytes, &support.geometry, bounds);
     };
     if negated_normal {
@@ -6041,7 +6041,7 @@ fn native_offset_support(
             "F3D offset writing over a helix surface support requires a false first boolean".into(),
         ));
     }
-    native_helix_line_support_field(bytes, construction)?;
+    native_helix_support_field(bytes, construction)?;
     for bound in bounds {
         native_optional_f64(bytes, *bound);
     }
@@ -6246,8 +6246,8 @@ fn native_cache_first_curve_context(
                         "cache-first intcurve references missing support {surface_id}"
                     ))
                 })?;
-            let spline = if let Some(construction) = helix_line_support(target, surface) {
-                native_helix_line_support_field(bytes, construction)?;
+            let spline = if let Some(construction) = helix_support(target, surface) {
+                native_helix_support_field(bytes, construction)?;
                 true
             } else {
                 native_embedded_surface(bytes, &surface.geometry)?;

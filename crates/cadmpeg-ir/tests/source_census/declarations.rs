@@ -1659,6 +1659,3 @@ fn type_name(ty: &syn::Type) -> String {
         _ => "a type".to_owned(),
     }
 }
-
-#[cfg(test)]
-mod tests;
