@@ -65,6 +65,13 @@ impl NamedCount {
         }
     }
 
+    /// Moves the names of `other` after the names of this list.
+    pub fn append(&mut self, other: &mut Self) {
+        self.count += std::mem::take(&mut other.count);
+        let room = self.shown - self.named.len().min(self.shown);
+        self.named.extend(other.named.drain(..).take(room));
+    }
+
     /// How many names there are, written or not.
     pub fn count(&self) -> usize {
         self.count
@@ -796,6 +803,10 @@ mod tests {
         assert_eq!(list.to_string(), "0, 1, 2, 3, 4, 5, 6, 7, and 2 more");
         let list = NamedCount::showing(1).with(["a", "b"]);
         assert_eq!(list.separated("; ").to_string(), "a; and 1 more");
+        let (mut all, mut more) = (NamedCount::of(0..7), NamedCount::of(7..10));
+        all.append(&mut more);
+        assert_eq!(all.to_string(), "0, 1, 2, 3, 4, 5, 6, 7, and 2 more");
+        assert!(more.is_empty());
         assert!(NamedCount::default().is_empty());
         assert_eq!(NamedCount::default().to_string(), "");
     }

@@ -504,7 +504,6 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
         ir: CadIr::empty(),
         annotations: cadmpeg_ir::Annotations::default(),
         unknowns: Vec::new(),
-        untyped: Vec::new(),
         remainder: Vec::new(),
         projection_issues: Vec::new(),
         losses: cadmpeg_parasolid::xt::driver::XtLossFacts::default(),

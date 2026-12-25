@@ -1069,7 +1069,7 @@ pub(crate) struct PlaneBindings(
 
 /// Named sketches grouped by the principal plane they lie on.
 #[derive(Default)]
-struct PlaneGroups(Vec<(&'static str, crate::loss::NamedCount)>);
+struct PlaneGroups(Vec<(&'static str, NamedCount)>);
 
 impl PlaneGroups {
     fn push(&mut self, placement: PlaneFrame, name: &str) {
@@ -1084,7 +1084,7 @@ impl PlaneGroups {
         if let Some((_, named)) = self.0.iter_mut().find(|(label, _)| *label == plane) {
             named.push(name);
         } else {
-            let mut named = crate::loss::NamedCount::default();
+            let mut named = NamedCount::default();
             named.push(name);
             self.0.push((plane, named));
         }
@@ -1127,13 +1127,13 @@ impl PlaneBindings {
         sketches: &[crate::design_read::sketches::Sketch],
     ) -> Option<cadmpeg_ir::report::loss::LossNote> {
         let top = principal_sketch_frame(PrincipalPlane::Top);
-        let mut top_reference = crate::loss::NamedCount::default();
+        let mut top_reference = NamedCount::default();
         let mut borrowed = PlaneGroups::default();
         let mut borrowed_over_own = PlaneGroups::default();
         let mut lane_default = PlaneGroups::default();
         let mut lane_default_over_own = PlaneGroups::default();
         let mut lane_frame = PlaneGroups::default();
-        let mut front_fallback = crate::loss::NamedCount::default();
+        let mut front_fallback = NamedCount::default();
         let mut face_class = PlaneGroups::default();
         let mut axes_assumed = PlaneGroups::default();
         let mut padded = PlaneGroups::default();

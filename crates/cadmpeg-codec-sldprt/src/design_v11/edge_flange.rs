@@ -38,7 +38,7 @@ use super::parameters::Entries;
 use super::sheet_metal::{native_position, restate_native};
 use super::sketch::selection;
 use super::swept::Context;
-use super::typed::{counted_note, listed};
+use super::typed::counted_note;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;

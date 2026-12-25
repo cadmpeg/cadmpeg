@@ -1167,8 +1167,8 @@ pub(crate) fn enrich_history_revolution_inputs(
         .map(|(id, source)| (id.to_owned(), source))
         .collect::<HashMap<_, _>>();
     let mut noted = HashSet::new();
-    let mut taken = crate::loss::NamedCount::default();
-    let mut untaken = crate::loss::NamedCount::default();
+    let mut taken = NamedCount::default();
+    let mut untaken = NamedCount::default();
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)

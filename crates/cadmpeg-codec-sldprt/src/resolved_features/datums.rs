@@ -140,14 +140,14 @@ pub(crate) struct OffsetSideReport {
     /// Planes at a nonzero `D1` whose side neither a stored frame nor the
     /// point and normal of their plane-data object states, and planes at a
     /// nonzero `D1` from a face whose plane the decoder does not read.
-    pub(crate) unstated: crate::loss::NamedCount,
+    pub(crate) unstated: NamedCount,
     /// Planes that store a frame, or a point and normal, other than the plane
     /// placed from their source plane and `D1`, each with what differs and
     /// the side the plane keeps.
-    pub(crate) contradicted: crate::loss::NamedCount,
+    pub(crate) contradicted: NamedCount,
     /// Planes whose distance is the `D1` display: the decoder reads no stored
     /// value that the display shows.
-    pub(crate) displayed: crate::loss::NamedCount,
+    pub(crate) displayed: NamedCount,
 }
 
 impl OffsetSideReport {
@@ -211,7 +211,7 @@ impl Datums {
             return Vec::new();
         }
         planes.sort_unstable();
-        let mut named = crate::loss::NamedCount::default();
+        let mut named = NamedCount::default();
         for plane in planes {
             named.push(plane);
         }

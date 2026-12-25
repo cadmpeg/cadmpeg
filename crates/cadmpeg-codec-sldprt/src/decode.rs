@@ -5675,7 +5675,7 @@ fn append_parasolid_container_losses(
         }
     }
     losses.extend(active_partition_unread(scan, None));
-    let mut capped = crate::loss::NamedCount::default();
+    let mut capped = NamedCount::default();
     for section in scan.sections().filter(|section| section.ps_probe_capped()) {
         capped.push(section.source_stream().as_str());
     }

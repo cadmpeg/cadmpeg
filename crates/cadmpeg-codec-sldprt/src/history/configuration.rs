@@ -200,7 +200,7 @@ pub(crate) struct ConfigurationProjection {
     pub(crate) datums: Vec<(ConfigurationId, Datums)>,
     /// The nodes of each configuration that its own lane enriches.
     pub(crate) nodes: HashMap<ConfigurationId, Vec<Node>>,
-    pub(crate) unmatched: crate::loss::NamedCount,
+    pub(crate) unmatched: NamedCount,
 }
 
 /// Read configuration-local parameter values and datums from native lanes.

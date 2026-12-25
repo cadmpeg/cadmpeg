@@ -23,6 +23,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use cadmpeg_core::decode::{
     u64_from_index, DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace, Rollback,
 };
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
 use cadmpeg_ir::design::configuration::DesignConfiguration;

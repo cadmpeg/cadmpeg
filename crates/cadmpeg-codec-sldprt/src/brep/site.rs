@@ -112,7 +112,7 @@ pub(crate) struct Stats {
     /// NURBS edge carriers whose vertex range is off their bound surface.
     pub(crate) off_surface_nurbs_pcurves: usize,
     /// Coedges whose derived pcurve stopped at `SURFACE_SOLVER_LOCAL_WORK`.
-    pub(crate) surface_solver_capped: crate::loss::NamedCount,
+    pub(crate) surface_solver_capped: NamedCount,
     /// No explicit body record was available, so one body hierarchy was derived.
     pub(crate) synthetic_body_grouping: bool,
     /// Where the derived bodies take their kind.
