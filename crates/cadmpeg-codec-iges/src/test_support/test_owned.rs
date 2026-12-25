@@ -53,6 +53,83 @@ pub(crate) fn owned_test_file(entities: &[OwnedTestEntity]) -> Vec<u8> {
     owned_test_file_with_colors(entities, &[])
 }
 
+fn parse_status(status: &str) -> &'static str {
+    match status {
+        "00000000" => "00000000",
+        "00000100" => "00000100",
+        "00000200" => "00000200",
+        "00000300" => "00000300",
+        "00000400" => "00000400",
+        "00000600" => "00000600",
+        "00010000" => "00010000",
+        "00010001" => "00010001",
+        "00010100" => "00010100",
+        "00010200" => "00010200",
+        "00010500" => "00010500",
+        "00020100" => "00020100",
+        "00030000" => "00030000",
+        other => panic!("unknown fixture status code {other}"),
+    }
+}
+
+/// Parses one entity per non-empty line: `LABEL[/FORM][@STATUS] PARAMS`.
+/// The entity type comes from the leading integer of `PARAMS` (before `,` or `;`).
+/// Omitted form defaults to `0`; omitted status defaults to `"00000000"`.
+pub(crate) fn parse_owned_entities(spec: &str) -> Vec<OwnedTestEntity> {
+    spec.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (head, params) = line
+                .split_once(char::is_whitespace)
+                .unwrap_or_else(|| panic!("fixture line missing parameters: {line}"));
+            let params = params.trim();
+            let (label_form, status) = match head.split_once('@') {
+                Some((lf, s)) => (lf, parse_status(s)),
+                None => (head, "00000000"),
+            };
+            let (label, form) = match label_form.split_once('/') {
+                Some((l, f)) => (l, f.parse::<i64>().expect("fixture form")),
+                None => (label_form, 0),
+            };
+            let type_text = params
+                .split([',', ';'])
+                .next()
+                .expect("fixture entity type");
+            let entity_type = type_text.parse::<i64>().expect("fixture entity type");
+            OwnedTestEntity::new(entity_type, form, label, status, params)
+        })
+        .collect()
+}
+
+pub(crate) fn owned_spec(spec: &str) -> Vec<u8> {
+    owned_test_file(&parse_owned_entities(spec))
+}
+
+pub(crate) fn owned_spec_with_global(spec: &str, global: &[u8]) -> Vec<u8> {
+    owned_test_file_with_global(&parse_owned_entities(spec), global)
+}
+
+pub(crate) fn owned_spec_with_fields(
+    spec: &str,
+    global: &[u8],
+    fields: DirectoryFields<'_>,
+) -> Vec<u8> {
+    owned_test_file_with_fields(&parse_owned_entities(spec), global, fields)
+}
+
+pub(crate) fn owned_spec_with_structures(spec: &str, structures: &[(u32, i64)]) -> Vec<u8> {
+    owned_test_file_with_structures(&parse_owned_entities(spec), structures)
+}
+
+pub(crate) fn owned_spec_with_global_and_line_fonts(
+    spec: &str,
+    global: &[u8],
+    line_fonts: &[(u32, i64)],
+) -> Vec<u8> {
+    owned_test_file_with_global_and_line_fonts(&parse_owned_entities(spec), global, line_fonts)
+}
+
 pub(crate) fn owned_test_file_with_raw_parameters(entities: &[OwnedTestEntity]) -> Vec<u8> {
     owned_test_file_with_parameter_layout(entities, INT64_GLOBAL, &DirectoryFields::default(), true)
 }
