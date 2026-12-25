@@ -1043,6 +1043,7 @@ pub(super) fn circular_with(
     };
     let (symmetric, suppressed) = payload.unzip();
     *slot = Some(DesignCircularPatternConstruction {
+        axis_entity: None,
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
@@ -1070,7 +1071,7 @@ pub(super) fn circular_with(
 fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
     let seeds = || [group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)];
     let stated = Document::new([circular(false)]).groups(seeds()).stated();
-    assert!(stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
     assert!(stated.complete());
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
