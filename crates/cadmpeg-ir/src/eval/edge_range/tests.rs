@@ -6,10 +6,9 @@ use super::{
     conic_angle_within, directed_range, forward_arc, forward_range, sampled_arc_runs_forward,
     seam_allowance, snap_to_domain, vertex_parameters,
 };
-use crate::geometry::analytic::{CircleCurve, EllipseCurve};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::{Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry};
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::topology::{IncreasingParameterInterval, Sense};
 use crate::transform::Transform;
 
@@ -18,28 +17,11 @@ const TURN: IncreasingParameterInterval = IncreasingParameterInterval::TURN;
 const EPS_PARAMETER: f64 = 1.0e-12;
 
 fn unit_circle() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("circle"),
-    )
+    crate::test_support::xy_circle(1.0)
 }
 
 fn ellipse() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Ellipse(
-        EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-            1.0,
-        )
-        .expect("ellipse"),
-    )
+    crate::test_support::xy_ellipse(Point3::new(0.0, 0.0, 0.0), 2.0, 1.0)
 }
 
 #[test]
