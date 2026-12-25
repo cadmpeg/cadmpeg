@@ -9,7 +9,8 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{MulOp, Node};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DefiningRole, DistanceAxis, Planar, PlanarCurve, RadialMeasure, SketchRelation,
+    AngleOperands, AngleSector, DefiningRole, DistanceAxis, Planar, PlanarCurve, RadialMeasure,
+    SketchRelation,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::Member;
@@ -347,6 +348,71 @@ fn dimensions_decode_back_by_kind() {
                 "{name}: {omitted}"
             );
         }
+    }
+}
+
+/// The fixture on `plane` whose `tilt` states `sector`.
+fn with_sector((plane, x, y): (PrincipalEntity, [f64; 3], [f64; 3]), stated: AngleSector) -> CadIr {
+    let mut ir = dimensioned(plane, x, y);
+    let SketchRelation::Angle { sector, .. } = tilt_relation(&mut ir) else {
+        panic!("the tilt angle");
+    };
+    *sector = Some(stated);
+    ir
+}
+
+/// The relation of the `tilt` dimension of the fixture.
+fn tilt_relation(ir: &mut CadIr) -> &mut SketchRelation<Planar> {
+    let tilt = constraint_id(SKETCH, "tilt");
+    ir.design
+        .sketch_constraints
+        .iter_mut()
+        .find(|constraint| constraint.id == tilt)
+        .map(|constraint| &mut constraint.relation)
+        .expect("the tilt dimension")
+}
+
+/// Bind the `tilt` angle of the fixture to `stated`.
+fn set_tilt(ir: &mut CadIr, stated: Dimension<Angle>) {
+    let SketchRelation::Angle { value, .. } = tilt_relation(ir) else {
+        panic!("the tilt angle");
+    };
+    *value = stated;
+}
+
+#[test]
+fn a_directed_angle_of_at_most_a_half_turn_is_written_with_its_sector() {
+    let xy = (PrincipalEntity::XyPlane, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let counter_clockwise = AngleSector::Directed {
+        second_reversed: false,
+        clockwise: false,
+    };
+    let (report, _) = write(&with_sector(xy, counter_clockwise));
+    let tilt = constraint_id(SKETCH, "tilt");
+    assert!(!omitted(&report).contains(tilt.as_str()));
+    let supplement = AngleSector::Directed {
+        second_reversed: true,
+        clockwise: true,
+    };
+    let mut ir = with_sector(xy, supplement);
+    set_tilt(
+        &mut ir,
+        Dimension::Literal(Angle::new(std::f64::consts::PI - TILT).expect("an angle")),
+    );
+    let (report, _) = write(&ir);
+    assert!(!omitted(&report).contains(tilt.as_str()));
+    for (second_reversed, clockwise) in [(false, true), (true, true), (true, false)] {
+        let (report, _) = write(&with_sector(
+            xy,
+            AngleSector::Directed {
+                second_reversed,
+                clockwise,
+            },
+        ));
+        assert!(
+            omitted(&report).contains(tilt.as_str()),
+            "{second_reversed} {clockwise}"
+        );
     }
 }
 
