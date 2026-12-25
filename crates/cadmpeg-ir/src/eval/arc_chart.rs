@@ -29,6 +29,8 @@ use cadmpeg_core::decode::ResourceLimit;
 const LINEAR_SPREAD: f64 = 1.0e-3;
 const FIT: f64 = 1.0e-6;
 const SAME_ARC: f64 = 1.0e-9;
+/// The rounding of a point of a curve, relative to its largest coordinate.
+const ROUNDING: f64 = 1.0e-14;
 /// The extent below which the values of a curve along a coordinate are the same
 /// but for rounding, relative to the largest of them.
 const LEVEL: f64 = 1.0e-6;
@@ -324,8 +326,24 @@ impl ArcChart {
     pub fn restate<'ctx, 'arena: 'ctx>(
         &self,
         admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
+        source: PcurveNurbs,
+        range: [f64; 2],
+    ) -> Result<Option<PcurveNurbs>, ResourceLimit> {
+        self.restate_within(admission, source, range, [f64::INFINITY; 2])
+    }
+
+    /// [`Self::restate`] that departs from the curve by at most `within` along
+    /// each source coordinate, where that is less and more than rounding.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of `admission`.
+    pub fn restate_within<'ctx, 'arena: 'ctx>(
+        &self,
+        admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
         mut source: PcurveNurbs,
         range: [f64; 2],
+        within: [f64; 2],
     ) -> Result<Option<PcurveNurbs>, ResourceLimit> {
         if self.is_identity() {
             return Ok(Some(source));
@@ -333,7 +351,16 @@ impl ArcChart {
         if self.rescaled != [None, None] && !map_poles(&mut source, |pole| self.rescale(pole)) {
             return Ok(None);
         }
-        let lanes = self.lanes(&source.pole_rows().raw_points());
+        let mut lanes = self.lanes(&source.pole_rows().raw_points());
+        for ((lane, arcs), within) in lanes.iter_mut().zip(&self.arcs).zip(within) {
+            let [low, high] = lane.ends;
+            let units = within.max(ROUNDING * low.abs().max(high.abs())) / FIT;
+            lane.scale = if arcs.is_identity() {
+                lane.scale.min(units)
+            } else {
+                lane.scale * units.min(1.0)
+            };
+        }
         if self.is_linear(&lanes) {
             return Ok(map_poles(&mut source, |pole| self.along_arcs(pole)).then_some(source));
         }

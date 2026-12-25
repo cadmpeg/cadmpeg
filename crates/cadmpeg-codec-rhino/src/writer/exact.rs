@@ -20,11 +20,15 @@ use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint2;
 
 pub(super) const DOMAIN_END_SLACK: f64 = 1e-12;
 const CONSTANT_COORDINATE_SPREAD: f64 = 1e-12;
 pub(super) const JOIN_GAP: f64 = 1e-9;
+/// The part of the tolerance of a face that the fit of a trim may use. The rest
+/// is for the distance that the source has between the trim and its edge.
+const TRIM_FIT_SHARE: f64 = 0.1;
 // resource-cap: MAX_ARCS = N
 pub(super) const MAX_ARCS: u32 = 4096;
 
@@ -111,10 +115,18 @@ impl ParameterMap {
     }
 }
 
-pub(super) struct AnalyticPatch {
-    pub(super) surface: NurbsSurface,
+/// The maps from the parameters of an analytic surface to those of its patch.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PatchChart {
     pub(super) u: ParameterMap,
     pub(super) v: ParameterMap,
+    /// The most that a point of the surface moves per unit of each parameter.
+    pub(super) speeds: [f64; 2],
+}
+
+pub(super) struct AnalyticPatch {
+    pub(super) surface: NurbsSurface,
+    pub(super) chart: PatchChart,
 }
 
 pub(super) fn analytic_patch(
@@ -129,12 +141,23 @@ pub(super) fn analytic_patch(
     let patch = form
         .patch(turn, false, v, false)
         .map_err(|error| error.to_string())?;
+    let speeds = match form.profile {
+        RevolvedProfile::Ruled { slope, ratio, .. } => {
+            let [low, high] = v.map(|v| form.radius_at(v).abs());
+            let ratio = ratio.max(1.0);
+            [low.max(high) * ratio, (slope * ratio).hypot(1.0)]
+        }
+        RevolvedProfile::Circular { offset, radius } => [offset.abs() + radius.abs(), radius.abs()],
+    };
     Ok(AnalyticPatch {
         surface: patch.surface,
-        u: ParameterMap::Arc(turn),
-        v: patch
-            .profile
-            .map_or(ParameterMap::Identity, ParameterMap::Arc),
+        chart: PatchChart {
+            u: ParameterMap::Arc(turn),
+            v: patch
+                .profile
+                .map_or(ParameterMap::Identity, ParameterMap::Arc),
+            speeds,
+        },
     })
 }
 
@@ -189,11 +212,14 @@ pub(super) fn pcurve_spline(
     })
 }
 
+/// The image of `spline` in the parameters of the patch of `chart`. An image
+/// without an exact NURBS form is a fit that keeps the trim on its edge within
+/// a share of `tolerance`, and inside the part of the patch that `spline` spans.
 pub(super) fn composed_pcurve(
     ctx: &DecodeContext<'_>,
     mut spline: HomogeneousSpline,
-    u: &ParameterMap,
-    v: &ParameterMap,
+    chart: &PatchChart,
+    tolerance: f64,
 ) -> Result<Result<PcurveGeometry, String>, ResourceLimit> {
     let points = spline.points().collect::<Vec<_>>();
     let lane = |point: &Point3, axis: usize| if axis == 0 { point.x } else { point.y };
@@ -205,7 +231,7 @@ pub(super) fn composed_pcurve(
             .all(|point| (lane(point, axis) - first).abs() <= CONSTANT_COORDINATE_SPREAD * scale)
             .then_some(first)
     };
-    let maps = [u, v];
+    let maps = [&chart.u, &chart.v];
     let constants = [constant(0), constant(1)];
     let varying_arcs = (0..2)
         .filter(|axis| matches!(maps[*axis], ParameterMap::Arc(_)) && constants[*axis].is_none())
@@ -240,12 +266,37 @@ pub(super) fn composed_pcurve(
                 Ok(source) => source,
                 Err(error) => return Ok(Err(error.to_string())),
             };
-            let restated = ArcChart::new(u.arcs(), v.arcs()).restate(
+            let restated = ArcChart::new(chart.u.arcs(), chart.v.arcs()).restate_within(
                 EvaluationAdmission::Write(ctx),
                 source,
                 domain,
+                chart.speeds.map(|speed| TRIM_FIT_SHARE * tolerance / speed),
             )?;
-            return Ok(restated
+            // The fit may pass the bounds of the poles by its error, and a trim
+            // may not leave the patch.
+            let [bounds_u, bounds_v] = [0, 1].map(|axis| {
+                let [low, high] = points
+                    .iter()
+                    .map(|point| lane(point, axis))
+                    .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], value| {
+                        [low.min(value), high.max(value)]
+                    });
+                [maps[axis].apply(low), maps[axis].apply(high)]
+            });
+            let inside = restated.and_then(|mut nurbs| {
+                nurbs
+                    .try_map_control_points(|_, pole| {
+                        let pole = pole.get();
+                        FinitePoint2::new(Point2::new(
+                            pole.u.max(bounds_u[0]).min(bounds_u[1]),
+                            pole.v.max(bounds_v[0]).min(bounds_v[1]),
+                        ))
+                        .ok_or(())
+                    })
+                    .is_ok()
+                    .then_some(nurbs)
+            });
+            return Ok(inside
                 .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
                 .ok_or_else(|| "the pcurve has no image in the NURBS parameters".into()));
         }
