@@ -3,15 +3,12 @@ use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::detailcabinet;
 use crate::test_support::carchive::read_object;
 
-/// A detail cabinet before its own fields: `fields` is the bytes after the
-/// block, `version` the file's.
 fn detail_cabinet(version: u32, fields: &[u8]) -> Vec<u8> {
     let mut bytes = feature_bytes(version);
     bytes.extend(fields);
     bytes
 }
 
-/// The cabinet's u16 `0` and its two f64.
 fn cabinet_scalars() -> Vec<u8> {
     let mut bytes = vec![0, 0];
     bytes.extend(0.0_f64.to_le_bytes());

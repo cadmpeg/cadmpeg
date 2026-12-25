@@ -24,21 +24,14 @@ use crate::records::presentation::{
 };
 use crate::records::references::DesignVisualToken;
 
-/// The type of a record that sets an appearance on a component or occurrence.
 pub(super) const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
-/// The type version whose record grammar is settled.
 const TYPE_VERSION: u32 = 2;
-/// The largest number of body instances that take an occurrence appearance.
 // resource-cap: MAX_BOUND_INSTANCES = 4
 pub(crate) const MAX_BOUND_INSTANCES: usize = 1 << 20;
-/// The type version of an occurrence record that a record names.
 const OCCURRENCE_TYPE_VERSION: u32 = 2;
-/// Bytes of the indexed header.
 const RECORD_INDEX_END: usize = 11;
-/// Bytes of the indexed header and the eight zero bytes after it.
 const HEADER_LEN: usize = 19;
 
-/// The occurrences that one record names, by their record index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum NamedOccurrences {
     /// The path, outermost first.
@@ -49,7 +42,6 @@ enum NamedOccurrences {
     Root,
 }
 
-/// An appearance set on the last occurrence of a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OccurrenceAppearance {
     /// The native scope of the Design stream.
@@ -65,7 +57,6 @@ struct OccurrenceAppearance {
     visual: Option<DesignVisualToken>,
 }
 
-/// Whether a body has an appearance of its own. The greater one of two holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum OwnAppearance {
     /// The physical-material library id follows the visual token of the body.
@@ -78,34 +69,17 @@ pub(crate) enum OwnAppearance {
     Set,
 }
 
-/// The appearances that [`bind`] did not state, and those that it stated
-/// under an assumed reading.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Unstated {
-    /// Records whose appearance some instance does not take for a cause other
-    /// than a nearer appearance.
     pub(crate) native: usize,
-    /// Bodies inside an occurrence with an appearance that keep their own
-    /// [`OwnAppearance::Assumed`] one.
     pub(crate) bodies: usize,
-    /// Bodies inside an occurrence with an appearance that take it, although
-    /// their own one is [`OwnAppearance::Unclear`].
     pub(crate) unclear: usize,
-    /// Bound records whose members are other occurrences than their path.
     pub(crate) paths: usize,
-    /// Bound records of a type version without a settled grammar.
     pub(crate) versions: usize,
-    /// Bodies directly in the root component that take the appearance set on
-    /// it.
     pub(crate) root_bodies: usize,
-    /// Bodies that show the appearance of an occurrence, or keep their own,
-    /// in place of the one set on the root component.
     pub(crate) root_hidden: usize,
-    /// Records that name the physical-material library.
     pub(crate) materials: usize,
-    /// Bound records whose visual token several appearances have.
     pub(crate) tokens: usize,
-    /// Records whose visual token several appearances that differ have.
     pub(crate) several: usize,
 }
 
@@ -176,7 +150,6 @@ impl Unstated {
     }
 }
 
-/// The occurrence appearances of a document.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OccurrenceAppearances {
     set: Vec<OccurrenceAppearance>,
@@ -198,14 +171,12 @@ impl OccurrenceAppearances {
         }
     }
 
-    /// Record whether `body` has an appearance of its own.
     pub(super) fn insert_own(&mut self, body: BodyId, origin: OwnAppearance) {
         let held = self.own.entry(body).or_insert(origin);
         *held = origin.max(*held);
     }
 }
 
-/// What one record states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Statement {
     Set {
@@ -217,7 +188,6 @@ enum Statement {
     Material,
 }
 
-/// Read the occurrence-appearance records of one Design `BulkStream`.
 pub(super) fn read_stream(
     stream_name: &str,
     bytes: &[u8],
@@ -304,14 +274,12 @@ fn local_target(record: &[u8], at: &mut usize) -> Option<u64> {
     }
 }
 
-/// An LP-UTF16 string of at least `least` code units.
 fn text(record: &[u8], at: &mut usize, least: usize) -> Option<String> {
     let (value, end) = lp_utf16_bounded(record, *at, least..=256)?;
     *at = end;
     Some(value)
 }
 
-/// The records of a stream that an occurrence-appearance record can name.
 struct NamedRecords {
     occurrences: HashSet<u64>,
     /// The instance records of the root component.
@@ -319,7 +287,6 @@ struct NamedRecords {
     components: HashSet<u64>,
 }
 
-/// Read one record. `named` are the records of its stream.
 fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
     let mut at = HEADER_LEN;
     if record.get(RECORD_INDEX_END..at)? != [0; HEADER_LEN - RECORD_INDEX_END]
@@ -341,7 +308,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
             return None;
         }
     }
-    // Two zero bytes and an RGBA colour.
     if record.get(at..at + 2)? != [0; 2] {
         return None;
     }
@@ -356,7 +322,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
         PHYSICAL_MATERIAL_LIBRARY_ID => return Some(Statement::Material),
         _ => None,
     };
-    // The display name and the preset.
     text(record, &mut at, 0)?;
     text(record, &mut at, 0)?;
     for expected in [0.0_f32, 1.0] {
@@ -373,7 +338,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
     let path_assumed = !path.is_empty() && ascending(&path) != ascending(&members);
     let occurrences = match (path.is_empty(), record.get(at)?) {
         (false, 1 | 2) => NamedOccurrences::Path(path),
-        // Occurrence numbers stand for the references of the path.
         (true, 3) => {
             at += 1;
             let count = index_from_u32(u32_at(record, &mut at)?);
@@ -382,7 +346,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
             }
             NamedOccurrences::Members(members)
         }
-        // The next reference is that to the root component.
         (true, 1) if members.is_empty() => {
             if components != [local_target(record, &mut at)?] {
                 return None;
@@ -398,7 +361,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
     })
 }
 
-/// The occurrence appearances by the path they name.
 #[derive(Default)]
 struct Named<'a> {
     paths: HashMap<(&'a str, Vec<u32>), usize>,
@@ -407,8 +369,6 @@ struct Named<'a> {
 }
 
 impl<'a> Named<'a> {
-    /// The first record of `set` for each path, and the later records that
-    /// repeat its appearance. `assets` are the appearances of `set`.
     fn new(
         set: &'a [OccurrenceAppearance],
         assets: &[Option<AppearanceId>],
@@ -444,7 +404,6 @@ impl<'a> Named<'a> {
             .copied()
     }
 
-    /// The records that name the root component.
     fn roots(&self) -> Vec<usize> {
         let paths = self.paths.iter();
         paths
@@ -452,8 +411,6 @@ impl<'a> Named<'a> {
             .collect()
     }
 
-    /// The Design stream of the records that name the root component, when
-    /// there is one and the occurrences are records of it.
     fn root_stream(&self, carriers: &HashMap<&str, (&'a str, u32)>) -> Option<&'a str> {
         let mut roots = self.paths.keys().filter(|(_, path)| path.is_empty());
         let (stream, _) = roots.next()?;
@@ -461,7 +418,6 @@ impl<'a> Named<'a> {
     }
 }
 
-/// The bodies of one component instance.
 struct Placed<'a> {
     /// The occurrences from the root component to the instance, outermost
     /// first.
@@ -477,8 +433,6 @@ fn ascending(members: &[u32]) -> Vec<u32> {
     members
 }
 
-/// The instance that `occurrence` is in the expanded tree: the occurrences
-/// from the root component to it, outermost first.
 fn instance<'a>(
     occurrence: &'a Occurrence,
     by_id: &HashMap<&OccurrenceId, &'a Occurrence>,
@@ -499,22 +453,6 @@ fn instance<'a>(
     path
 }
 
-/// Bind each occurrence appearance to the body instances that show it: those
-/// inside the occurrence whose body has no appearance of its own, and whose
-/// path holds no nearer occurrence with an appearance, read or not. Where every
-/// instance of a body shows one appearance, the body takes one binding without
-/// a path.
-///
-/// The occurrences of `ir` are the expanded instances, whose `parents` name
-/// the instance each one sits in. `carriers` gives the stream and the record
-/// index of each native occurrence record.
-///
-/// An appearance of the root component counts as set above every occurrence. It
-/// reaches the instances whose occurrences are records of its stream. A design without occurrences has every body in its root component. At most
-/// `limit` body instances take an appearance.
-///
-/// Such a binding keeps the source entity and the change channels of the
-/// material binding it replaces, which identify the body.
 pub(crate) fn bind(
     ir: &mut CadIr,
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
@@ -593,10 +531,6 @@ pub(crate) fn bind(
     }
     let root_stream = named.root_stream(carriers);
 
-    // The records whose occurrence holds a body, and those that some instance
-    // inside does not take: a component of another document, one below an
-    // occurrence without a native record, or one that no stream joins to the
-    // root component.
     let mut populated = BTreeSet::new();
     let mut partial = BTreeSet::new();
     let mut assumed = BTreeSet::new();
@@ -631,14 +565,11 @@ pub(crate) fn bind(
             }
             continue;
         };
-        // A record names occurrences of its own stream.
         let records = keys
             .iter()
             .take_while(|(of, _)| *of == stream)
             .map(|(_, record)| *record)
             .collect::<Vec<_>>();
-        // The records at or above the instance, nearest first. The empty path
-        // is that of the root component.
         let above = (0..=records.len())
             .rev()
             .filter_map(|length| named.at(stream, &records[..length]))
@@ -664,7 +595,6 @@ pub(crate) fn bind(
             partial.insert(nearest);
         }
         if keys.len() != path.len() {
-            // A nearer record can name the occurrence without a native record.
             if !bodies.is_empty() {
                 partial.insert(nearest);
             }
@@ -759,8 +689,6 @@ pub(crate) fn bind(
         }
     }
 
-    // A body that shows one appearance in every instance states it in place
-    // of the appearance of its material.
     let mut replaced = HashMap::<BodyId, AppearanceBinding>::new();
     ir.model.appearance_bindings.retain(|binding| {
         let AppearanceTarget::Body(body) = &binding.target.entity else {
@@ -785,7 +713,6 @@ pub(crate) fn bind(
             binding.channels.clone_from(&material.channels);
         }
     }
-    // A display colour that repeats that of the material leaves with it.
     for body in &mut ir.geometry.bodies {
         let material = replaced
             .get(&body.id)

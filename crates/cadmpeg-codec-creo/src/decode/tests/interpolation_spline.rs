@@ -80,7 +80,6 @@ fn undecoded_local_system_frame() -> FeatureParameterFrame {
     }
 }
 
-/// A scan whose one definition, owned by the feature of the same schema id, holds these frames.
 fn local_system_scan(
     feature_id: u32,
     parameter_frames: Vec<FeatureParameterFrame>,
@@ -94,7 +93,6 @@ fn local_system_scan(
 }
 
 #[test]
-// These checked constructors must accept the explicit test fixtures.
 fn interpolation_spline_remains_a_closed_extrusion_profile() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
@@ -1084,8 +1082,6 @@ fn named_linear_sweep_reuses_materialized_cap_extent() {
         .push(feature_entity_table(7, 29, entries).with_surface_ids([31, 32]));
     let row = |id| surface_row(id, crate::surface::SurfaceKind::Plane, 7, 0);
     scan.surfaces.rows.extend([row(31), row(32)]);
-    // Cap equations establish the construction; an admitted recipe establishes
-    // the authored linear family independently of the generic material label.
     scan.features
         .operations
         .push(crate::feature::operations::FeatureOperation {

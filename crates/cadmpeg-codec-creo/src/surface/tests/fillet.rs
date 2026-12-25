@@ -274,8 +274,6 @@ fn positional_fillet_handles_envelope_backref_compact_scalars_and_inherited_coun
         &params,
     );
 
-    // Append a second positional 0x29 row that omits `0xfc <n>` (inherits n = 3)
-    // and exercises `0xa4 -> 0xbfc0`, `0x41 -> -0xbf`, and `0xe7` repeats.
     let mut second = vec![8, 0x29, 4, 0x01, 0, 0];
     for value in [0.0, 0.0, FRAC_PI_2, 1.0, 0.0, 0.0, 0.0, 10.0, 2.0, 2.0] {
         push_full_scalar(&mut second, value);
@@ -284,13 +282,10 @@ fn positional_fillet_handles_envelope_backref_compact_scalars_and_inherited_coun
     let neg_eighth = f64::from_bits(0xbfc0_1000_0000_0000);
     let neg_half_alt = -0.375;
     let radial = (1.0 - neg_half_alt * neg_half_alt - neg_eighth * neg_eighth).sqrt();
-    // Point at (0, 0, 0) + radial along [1,0,0] rotated? Build orthogonal T = [neg_eighth, neg_half_alt, ...]:
-    // Simpler: use axis-aligned T = [1, 0, 0], C = [0, 0, 0], R = [0, neg_eighth, -radial].
     let norm = (neg_eighth * neg_eighth + radial * radial).sqrt();
     let p0 = [0.0, 2.0 * neg_eighth / norm, -2.0 * radial / norm];
     let p1 = [5.0, 2.0 * neg_eighth / norm, -2.0 * radial / norm];
     let p2 = [10.0, 2.0 * neg_eighth / norm, -2.0 * radial / norm];
-    // Encode pnt_spline without `0xfc`, using 0xa4 (0xbfc0) and 0x41 (-0xbf) directly.
     second.extend_from_slice(&[0xf6, 0x0c, 0xe2, 0x01, 0x00]);
     for point in [p0, p1, p2] {
         push_full_scalar(&mut second, point[0]);
@@ -317,7 +312,6 @@ fn positional_fillet_handles_envelope_backref_compact_scalars_and_inherited_coun
         &params,
     );
     second.push(0xe3);
-    // tan_spline using `0xe7` repeat for zero end tangents.
     second.extend_from_slice(&[0xf6, 0x0c, 0xe2, 0x01, 0x03]);
     push_points(&mut second, &tan_points);
     second.extend_from_slice(&[0x18, 0xe7, 0x05]);
@@ -381,7 +375,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
         &params,
     );
 
-    // Every strict prefix truncation must fail cleanly without emitting a fillet carrier.
     for cut in [8, 25, valid.len() / 2, valid.len() - 2, valid.len() - 1] {
         let truncated = &valid[..cut];
         let records = parameter_records(truncated);
@@ -393,12 +386,10 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
         );
     }
 
-    // Degenerate / invalid geometric and envelope variants must be rejected.
     let mut bad_offset_type = valid.clone();
     let last_idx = bad_offset_type.len() - 2;
     bad_offset_type[last_idx] = 0x01;
     let bad_rows = vec![
-        // Inverted angular bounds: u_max <= u_min.
         build_synthetic_positional_fillet_row(
             &[FRAC_PI_2, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 10.0, 2.0, 2.0],
             None,
@@ -407,7 +398,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &tan_points,
             &params,
         ),
-        // Non-finite envelope bound.
         build_synthetic_positional_fillet_row(
             &[0.0, 0.0, f64::NAN, 1.0, 0.0, 0.0, 0.0, 10.0, 2.0, 2.0],
             None,
@@ -416,7 +406,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &tan_points,
             &params,
         ),
-        // Collapsed radial vector (pnt == ctr).
         build_synthetic_positional_fillet_row(
             &envelope,
             None,
@@ -425,7 +414,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &tan_points,
             &params,
         ),
-        // Non-orthogonal tangent vector.
         build_synthetic_positional_fillet_row(
             &envelope,
             None,
@@ -434,7 +422,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &[[0.0, 1.0, 0.0]; 3],
             &params,
         ),
-        // Non-increasing parameters.
         build_synthetic_positional_fillet_row(
             &envelope,
             None,
@@ -443,7 +430,6 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             &tan_points,
             &[0.0, 0.5, 0.5],
         ),
-        // Non-zero offset_type.
         bad_offset_type,
     ];
 
@@ -526,7 +512,6 @@ fn named_fillet_prototype_transfers_and_seeds_following_positional_row_count() {
     push_full_scalar(&mut payload, 1.0);
     payload.extend_from_slice(b"\xe0\x01offset_type\0\x00\xf1\xf7\x0e\xe3");
 
-    // Second row is positional WITHOUT `0xfc`, inheriting count = 3 from the prototype.
     payload.extend_from_slice(&[8, 0x29, 4, 0x01, 0, 0]);
     for value in [0.0, 0.0, FRAC_PI_2, 1.0, 0.0, 0.0, 0.0, 10.0, 2.0, 2.0] {
         push_full_scalar(&mut payload, value);

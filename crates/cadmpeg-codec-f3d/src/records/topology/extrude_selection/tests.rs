@@ -120,9 +120,6 @@ fn extrude_group_rejects_invalid_run_and_scalar_admission() {
     }
 }
 
-/// The typed-reference group widens the scope reference, every member, and
-/// the three references after the opaque lane by forty bytes each, and it
-/// stores no variant byte.
 #[test]
 fn typed_selection_group_offsets_use_the_wide_reference_stride() {
     let mut wire = selection_group_wire();
@@ -140,7 +137,6 @@ fn typed_selection_group_offsets_use_the_wide_reference_stride() {
     assert_eq!(round_trip["typed_references"], true);
     assert!(round_trip.get("variant").is_none());
 
-    // The plain stride or a variant byte does not fit the typed form.
     let mut plain_stride = wire.clone();
     plain_stride.member_offsets = vec![77, 88];
     assert!(super::DesignExtrudeSelectionGroup::try_from(plain_stride).is_err());
@@ -149,8 +145,6 @@ fn typed_selection_group_offsets_use_the_wide_reference_stride() {
     assert!(super::DesignExtrudeSelectionGroup::try_from(with_variant).is_err());
 }
 
-/// A plain-reference group without the variant byte ends its tail one byte
-/// earlier.
 #[test]
 fn plain_selection_group_without_variant_ends_one_byte_earlier() {
     let mut wire = selection_group_wire();

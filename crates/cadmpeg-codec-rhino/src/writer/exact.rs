@@ -22,18 +22,12 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// Relative slack within which a range end counts as a knot-domain end.
 pub(super) const DOMAIN_END_SLACK: f64 = 1e-12;
-/// Relative spread within which a pcurve coordinate counts as constant.
 const CONSTANT_COORDINATE_SPREAD: f64 = 1e-12;
-/// Relative distance within which two curve pieces meet end to end.
 pub(super) const JOIN_GAP: f64 = 1e-9;
-/// Most arcs one parameter range is split into.
 // resource-cap: MAX_ARCS = N
 pub(super) const MAX_ARCS: u32 = 4096;
 
-/// `previous` continued by `next`, a clamped spline of the same degree that
-/// starts where `previous` ends and moves to start at the end of its domain.
 pub(super) fn joined(
     mut previous: HomogeneousSpline,
     next: HomogeneousSpline,
@@ -63,15 +57,10 @@ pub(super) fn joined(
     Ok(previous)
 }
 
-/// Whether a parameter width is more than one `period`, beyond the slack of
-/// a domain end: the bound of every written periodic patch and trim.
 pub(super) fn exceeds_one_period(width: f64, period: f64) -> bool {
     width > period * (1.0 + DOMAIN_END_SLACK)
 }
 
-/// The rational arcs of `(cos t, sin t)`, or of `(cosh t, sinh t)` when
-/// `hyperbolic`, over `range`, with knots at the parameter values that begin
-/// and end each arc.
 pub(super) fn conic_arcs(range: [f64; 2], hyperbolic: bool) -> Result<RationalArc, String> {
     let [lo, hi] = range;
     let width = hi - lo;
@@ -96,7 +85,6 @@ pub(super) fn conic_arcs(range: [f64; 2], hyperbolic: bool) -> Result<RationalAr
     })
 }
 
-/// How an analytic surface parameter maps onto its NURBS parameter.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum ParameterMap {
     Identity,
@@ -123,8 +111,6 @@ impl ParameterMap {
     }
 }
 
-/// The rational NURBS patch that equals an analytic surface over a
-/// parameter box, with the maps from the analytic to the NURBS parameters.
 pub(super) struct AnalyticPatch {
     pub(super) surface: NurbsSurface,
     pub(super) u: ParameterMap,
@@ -132,8 +118,6 @@ pub(super) struct AnalyticPatch {
 }
 
 /// The NURBS patch of the cylinder, cone, sphere, or torus `form` over
-/// `u × v`, in its own parameterization (spec carrier table): the angular
-/// directions are rational quadratic arcs and the axial ones degree 1.
 pub(super) fn analytic_patch(
     form: &RevolvedForm,
     u: [f64; 2],
@@ -155,8 +139,6 @@ pub(super) fn analytic_patch(
     })
 }
 
-/// The bilinear NURBS patch of the plane `origin + u x + v y` over `u × v`,
-/// in the plane's own parameters.
 pub(super) fn plane_patch(
     origin: Point3,
     x: Vector3,
@@ -181,8 +163,6 @@ pub(super) fn plane_patch(
     .map_err(|error| error.to_string())
 }
 
-/// The clamped 2D spline (in x and y) that equals the pcurve `geometry`
-/// over `range`, a range in its own parameter that may run backward.
 pub(super) fn pcurve_spline(
     geometry: &PcurveGeometry,
     range: [f64; 2],
@@ -210,13 +190,6 @@ pub(super) fn pcurve_spline(
     })
 }
 
-/// The pcurve `spline` carried into the parameters of an analytic surface's
-/// NURBS patch by `u` and `v`.
-///
-/// An angular coordinate that stays constant maps to a constant. Where one
-/// angular coordinate varies, monotonically, and the other coordinate is
-/// constant, the image is the straight segment between the mapped ends:
-/// the same image under another parameter over the same interval. Any other
 /// image has no exact NURBS form, and is the fit of [`ArcChart::restate`].
 pub(super) fn composed_pcurve(
     ctx: &DecodeContext<'_>,
@@ -282,7 +255,6 @@ pub(super) fn composed_pcurve(
     Ok(pcurve_geometry(spline))
 }
 
-/// The pcurve `spline` as NURBS pcurve geometry, unchanged.
 pub(super) fn pcurve_geometry(spline: HomogeneousSpline) -> Result<PcurveGeometry, String> {
     let nurbs = spline.into_pcurve().map_err(|error| error.to_string())?;
     Ok(PcurveGeometry::Nurbs { nurbs })

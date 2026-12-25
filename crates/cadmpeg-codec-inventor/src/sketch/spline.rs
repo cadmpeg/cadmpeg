@@ -24,9 +24,6 @@ use crate::reader::Cursor;
 
 const OPEN_ARRAY_TOLERANCE: f64 = 1.0e-9;
 const OPEN_POLE_TOLERANCE: f64 = 1.0e-12;
-/// Largest per-axis difference, in internal centimetres, between a spline end
-/// pole and the point record the point-order list selects for that end. It
-/// equals the kernel linear tolerance.
 const EPS_SPLINE_END_ON_POLE_CM: f64 = 1.0e-6;
 /// The first word of a type-2 list, read as one little-endian u32.
 const LIST_MARKER_WORD: u32 = 0x3000_0002;
@@ -229,8 +226,6 @@ impl SplineRecord {
         curve.clamped_curve(true)
     }
 
-    /// The end point references the point-order list selects, in curve order:
-    /// the reference at the first order entry, then the reference at the last.
     pub(crate) fn ordered_end_references(&self) -> Vec<PmDcReference> {
         let order = self.point_values.values();
         let references = self.points.references();
@@ -249,13 +244,6 @@ impl SplineRecord {
         }
     }
 
-    /// The stored curve of a record outside the two settled forms: the primary
-    /// block, which equals the secondary block, when it is a clamped polynomial
-    /// B-spline over its whole knot domain and the point-order list selects the
-    /// listed points that equal its end poles. The order list gives the order
-    /// of the listed points along the curve; its first and last entries select
-    /// the end points, which lie at the end poles within the kernel linear
-    /// tolerance. One point at both ends requires equal end poles.
     fn stored_curve(
         &self,
         entity: &PmDcSketchEntity,
@@ -316,11 +304,6 @@ impl SplineRecord {
 }
 
 impl SplineCurve {
-    /// The stored curve over its whole knot domain: a clamped polynomial
-    /// B-spline whose knot vector is the full nondecreasing vector of
-    /// `pole_count + degree + 1` knots, whose end knots repeat `degree + 1`
-    /// times, and whose interval is that domain. The curve is periodic when
-    /// its first and last poles are equal.
     fn domain_curve(&self) -> Result<PcurveNurbs, CurveRefusal> {
         let curve = self;
         let degree = usize::try_from(curve.degree).map_err(|_| CurveRefusal::Controls)?;
@@ -499,13 +482,8 @@ pub(super) fn native_reason(
         .map(CurveRefusal::message)
 }
 
-/// Kernel linear tolerance on a projected sketch curve. Stored coordinates
-/// are centimetres and the projection multiplies them by ten, so `1e-6` cm
-/// is `1e-5` mm.
 pub(super) const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
 
-/// The loss for spline-point relations that remain. `count` is the number
-/// whose operands resolve and whose point does not lie on the polynomial curve.
 pub(crate) fn point_relation_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::InventorLossCode::SketchSplinePointNative.note(format!(
         "Retained {count} Inventor spline-point relation(s): the spline has no resolved polynomial curve, or the point does not lie on it, so the locus and the curve parameter stay unresolved."

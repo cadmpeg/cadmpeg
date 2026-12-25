@@ -14,14 +14,12 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::schema::{index, integers, reals, token, vectors3, Issues};
 use crate::stage::Prim;
 
-/// One curve as NURBS data, in scene units.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveData {
     pub(crate) degree: u32,
     pub(crate) knots: Vec<f64>,
     pub(crate) points: Vec<[f64; 3]>,
     pub(crate) weights: Option<Vec<f64>>,
-    /// The parameter range, when narrower than the knot domain.
     pub(crate) range: Option<[f64; 2]>,
 }
 
@@ -55,7 +53,6 @@ pub(crate) struct Batch {
     pub(crate) unread: usize,
 }
 
-/// Why a basis curve has no NURBS data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refusal {
     /// The vertex count breaks the condition of its type and wrap (§13.1).
@@ -78,15 +75,12 @@ enum Wrap {
     Pinned,
 }
 
-/// Uniform knots `0, 1, …, count - 1`.
 fn uniform_knots(count: usize) -> Vec<f64> {
     (0..count)
         .map(|knot| cadmpeg_core::convert::f64_from_index(knot).unwrap_or(f64::NAN))
         .collect()
 }
 
-/// A clamped knot vector for `segments` segments of `degree`, with knots of
-/// multiplicity `degree` at each interior segment joint.
 fn bezier_knots(segments: usize, degree: usize) -> Vec<f64> {
     let mut knots = Vec::new();
     for segment in 0..=segments {
@@ -219,7 +213,6 @@ fn basis_curve(
     }
 }
 
-/// The vertex counts and points of a curve batch, split per curve.
 fn split<'p>(
     prim: &Prim<'_>,
     points: &'p [[f64; 3]],
@@ -240,7 +233,6 @@ fn split<'p>(
     )
 }
 
-/// Reads a `BasisCurves` prim, or returns why it states no curve batch.
 pub(crate) fn basis_curves(prim: &Prim<'_>, issues: &mut Issues) -> Result<Batch, Cause> {
     let since = issues.malformed.len();
     let points = vectors3(prim, "points", issues).ok_or_else(|| issues.cause_since(since))?;
@@ -288,7 +280,6 @@ pub(crate) fn basis_curves(prim: &Prim<'_>, issues: &mut Issues) -> Result<Batch
     Ok(out)
 }
 
-/// Reads a `NurbsCurves` prim, or returns why it states no curve batch.
 pub(crate) fn nurbs_curves(prim: &Prim<'_>, issues: &mut Issues) -> Result<Batch, Cause> {
     let since = issues.malformed.len();
     let points = vectors3(prim, "points", issues).ok_or_else(|| issues.cause_since(since))?;

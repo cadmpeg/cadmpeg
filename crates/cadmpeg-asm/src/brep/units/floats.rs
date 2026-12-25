@@ -4,9 +4,6 @@
 
 use serde::ser::{self, Serialize};
 
-/// Whether `a` and `b`, two rows that compare equal, hold floats of equal
-/// bits: two floats that compare equal differ in bits only in the sign of
-/// a zero. `scratch` holds what the comparison collects.
 pub(super) fn same_bits<T: Serialize>(a: &T, b: &T, scratch: &mut Vec<u64>) -> bool {
     if !collect(a, scratch) {
         return false;
@@ -222,8 +219,6 @@ macro_rules! fields_eq {
 }
 fields_eq!(SerializeStruct, SerializeStructVariant);
 
-/// Collects into `out` the bits of each float of `value`. False where the
-/// serialization fails.
 fn collect<T: Serialize>(value: &T, out: &mut Vec<u64>) -> bool {
     out.clear();
     value.serialize(&mut Floats(out)).is_ok()

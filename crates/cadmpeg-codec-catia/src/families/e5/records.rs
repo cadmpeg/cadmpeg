@@ -29,39 +29,29 @@ use crate::families::e5::graph::Sign;
 use crate::wire::bytes::{f64_le, f64_point, f64_vector, read_f64_array};
 use crate::wire::records::scan_vertex_records;
 
-/// A directly decoded E5 circle carrier.
 #[derive(Debug, Clone)]
 pub(in crate::families::e5) struct E5Circle {
     /// Offset of the `e5 0d 03` record in the source buffer.
     pub(super) pos: usize,
-    /// The complete circle carrier.
     pub(super) geometry: CurveGeometry,
 }
 
 /// A class-`0xc8` plane carrier.
 #[derive(Debug, Clone)]
 pub(in crate::families::e5) struct E5Plane {
-    /// Offset of the framed record.
     pub(super) pos: usize,
-    /// Stream-assigned record identifier.
     pub(super) record_id: u32,
-    /// Stored plane origin.
     pub(super) origin: FinitePoint3,
-    /// Stored in-plane axes.
     pub(super) axes: (UnitVector3, UnitVector3),
-    /// Natural U-coordinate bounds.
     #[cfg(test)]
     pub(super) u_range: [f64; 2],
-    /// Natural V-coordinate bounds.
     #[cfg(test)]
     pub(super) v_range: [f64; 2],
 }
 
 /// Payload byte `0` of a class-`0xc8` plane.
 const E5_PLANE_PREFIX: u8 = 0x80;
-/// Payload offset of the axis zero-mask.
 const E5_PLANE_MASK: usize = 25;
-/// Dot-product tolerance for a stored unit axis pair.
 const E5_PLANE_AXIS_TOLERANCE: f64 = 1.0e-9;
 
 /// Read `ux,uy,uz,vx,vy,vz` from a class-`0xc8` payload.
@@ -112,7 +102,6 @@ pub(in crate::families) fn stored_plane_axes(payload: &[u8]) -> Option<(UnitVect
 }
 
 impl E5Plane {
-    /// The face carrier, whose chart is the stored frame.
     pub(super) fn surface(&self) -> Option<E5Surface> {
         let (u_axis, v_axis) = self.axes;
         let normal = UnitVector3::normalized(u_axis.as_raw().cross(*v_axis.as_raw()))?;
@@ -130,30 +119,20 @@ impl E5Plane {
     }
 }
 
-/// The construction of a procedural carrier.
 #[derive(Debug, Clone)]
 pub(in crate::families) struct E5Procedure {
-    /// The neutral construction.
     pub(super) definition: ProceduralSurfaceDefinition,
-    /// The model-space curve that a swept construction names.
     pub(super) directrix: Option<(CurveId, CurveGeometry)>,
-    /// The base surface of an `Offset` definition, with its identity when the
-    /// stream does not emit it as its own surface record.
     pub(super) offset_base: Option<(Option<cadmpeg_ir::ids::SurfaceId>, Box<E5Surface>)>,
 }
 
-/// A decoded E5 surface carrier.
 #[derive(Debug, Clone)]
 pub(in crate::families) struct E5Surface {
     /// Offset of the `e5 0d 03` record in the source buffer.
     pub(super) pos: usize,
-    /// Persistent E5 record id.
     pub(in crate::families) record_id: u32,
-    /// The complete analytic surface carrier.
     pub(in crate::families) geometry: SurfaceGeometry,
-    /// Component-wise scale from native E5 UV coordinates to neutral UV.
     pub(super) uv_scale: [FiniteReal; 2],
-    /// The construction of a rolling-ball, extrusion, or revolution carrier.
     pub(super) procedure: Option<E5Procedure>,
     /// A class-`0xe7` record in a stored form with an unsettled reading. The
     /// settled form has zero axis words, the identity parameterization, and
@@ -162,9 +141,6 @@ pub(in crate::families) struct E5Surface {
 }
 
 impl E5Surface {
-    /// Neutral coordinates of a point or a vector of the native chart. The
-    /// native chart of a revolution states the profile parameter first, and
-    /// the neutral one states the angle first.
     pub(super) fn neutral_uv(&self, [u, v]: [f64; 2]) -> Point2 {
         let u = u * self.uv_scale[0].get();
         let v = v * self.uv_scale[1].get();
@@ -180,7 +156,6 @@ impl E5Surface {
         }
     }
 
-    /// Whether [`Self::neutral_uv`] reverses the orientation of the chart.
     pub(super) fn reverses_native_chart(&self) -> bool {
         let exchanged = self.procedure.as_ref().is_some_and(|procedure| {
             matches!(
@@ -195,7 +170,6 @@ impl E5Surface {
                 .fold(false, |odd, scale| odd ^ (scale.get() < 0.0))
     }
 
-    /// The surface of a face whose carrier has no reading.
     pub(super) fn unread(record_id: u32) -> Self {
         Self {
             pos: 0,
@@ -218,9 +192,7 @@ impl E5Surface {
 /// A class-`0xd8` E5 rolling-ball surface carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct E5RollingBallJet {
-    /// Offset of the framed record.
     pub(super) pos: usize,
-    /// Persistent E5 record id.
     pub(in crate::families) record_id: u32,
     /// Knots, multiplicities, and complete derivative channels in native order.
     stations: Vec<
@@ -230,20 +202,15 @@ pub(in crate::families) struct E5RollingBallJet {
             FinitePoint3,
         >,
     >,
-    /// Native surface-sense flag retained without reinterpretation.
     pub(in crate::families) sense: Sign,
     /// Section parameter at the second limiting point.
     radius: PositiveReal,
-    /// Whether the maximal section limits are wider than the current ones, or
-    /// the knots are wider than the current spine range.
     pub(in crate::families) assumed_limits: bool,
 }
 
 impl E5RollingBallJet {
-    /// Degree of every scalar jet channel.
     const DEGREE: u32 = 5;
 
-    /// Convert the admitted carrier payload to the exact neutral jet form.
     pub(in crate::families) fn definition(&self) -> Option<ProceduralSurfaceDefinition> {
         let stations = self.stations.clone();
         cadmpeg_ir::geometry::blends::RollingBallJetStations::from_parts(Self::DEGREE, stations)
@@ -251,8 +218,6 @@ impl E5RollingBallJet {
             .map(ProceduralSurfaceDefinition::RollingBallJet)
     }
 
-    /// The face carrier with the construction identity `construction`. The
-    /// native section parameter runs from zero to the radius.
     pub(super) fn surface(&self, construction: ProceduralSurfaceId) -> Option<E5Surface> {
         Some(E5Surface {
             pos: self.pos,
@@ -281,7 +246,6 @@ impl E5RollingBallJet {
 pub(in crate::families) struct E5SurfaceWrapper {
     /// Offset of the framed record.
     pos: usize,
-    /// Persistent E5 record id.
     pub(in crate::families) record_id: u32,
     /// Five references in serialized order.
     references: [u32; 5],
@@ -290,7 +254,6 @@ pub(in crate::families) struct E5SurfaceWrapper {
 }
 
 impl E5SurfaceWrapper {
-    /// The first reference, which names the wrapped geometric carrier.
     #[must_use]
     pub(in crate::families) fn underlying_surface(&self) -> u32 {
         self.references[0]
@@ -305,7 +268,6 @@ pub(in crate::families) struct E5Record {
 }
 
 impl E5Record {
-    /// The record id and the payload.
     pub(in crate::families) fn read<'a>(&self, data: &'a [u8]) -> Option<(u32, &'a [u8])> {
         Some((
             View::u32_le_at(data, self.pos + 9)?,
@@ -318,11 +280,6 @@ impl E5Record {
     }
 }
 
-/// The E5 record-family token from the layout table.
-///
-/// The container scanner finds E5 records with
-/// [`crate::container::E5_MARKER`]. The two constants state the same three
-/// bytes; the assertion below fails the build if they diverge.
 const MARKER: &[u8; 3] = &crate::layout::token::E5_RECORD_FAMILY;
 
 const _: () = assert!(
@@ -342,7 +299,6 @@ pub(super) fn e5_records(data: &[u8]) -> impl Iterator<Item = E5Record> + '_ {
     crate::container::all_e5_record_spans(data).filter_map(|range| e5_record(data, range.start))
 }
 
-/// The records of the model and the template records of `data`.
 pub(in crate::families) fn e5_frames(data: &[u8]) -> impl Iterator<Item = E5Record> + '_ {
     crate::container::all_e5_frame_spans(data).filter_map(|range| e5_record(data, range.start))
 }
@@ -593,8 +549,6 @@ fn e5_offset_distances(data: &[u8]) -> HashMap<u32, f64> {
         .collect()
 }
 
-/// `offset` is the distance from the section that the tail radius measures to
-/// the stored limiting points.
 fn parse_e5_rolling_ball_jet(
     data: &[u8],
     record: E5Record,
@@ -646,10 +600,6 @@ fn parse_e5_rolling_ball_jet(
             &mut multiplicities,
             read_d8_u32,
         )?;
-        // `station_count < 2` is refused above, so the interior station count is
-        // the exact difference. The checked subtraction refuses a stated count this
-        // record cannot span instead of saturating it to an empty interior, which
-        // would admit any interior multiplicity.
         let interior_station_count = station_count.checked_sub(2)?;
         if multiplicities.first() != Some(&6)
             || multiplicities.last() != Some(&6)
@@ -985,10 +935,8 @@ pub(super) fn nurbs_surface_arc_starts(payload: &[u8], arcs: [u32; 2]) -> Option
     Some(starts)
 }
 
-/// One stored axis of a NURBS surface or of a curve in model space.
 pub(super) struct NurbsAxis {
     pub(super) degree: u32,
-    /// The third word, `0` or `1`.
     pub(super) word: u32,
     first_arc: i32,
     pub(super) knots: Vec<f64>,
@@ -1083,7 +1031,6 @@ fn radius_scaled_right_handed(
 
 fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
     use crate::layout::e5_sphere as sphere;
-    // The shorter record ends before the chart origin.
     if record.size != sphere::LEN && record.size != sphere::CHART_ORIGIN {
         return None;
     }
@@ -1140,8 +1087,6 @@ fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteR
     Some((geometry, [scale, scale]))
 }
 
-/// The axis about which `frame_u` turns toward `frame_v`, when the three
-/// stored rows are unit and orthogonal.
 pub(super) fn turn_axis(frame_u: Vector3, frame_v: Vector3, axis: Vector3) -> Option<UnitVector3> {
     let turn = UnitVector3::new(frame_u.cross(frame_v))?;
     let admitted = UnitVector3::new(frame_u).is_some()
@@ -1223,8 +1168,6 @@ fn e5_cylinder(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLeng
     Some((geometry, radius))
 }
 
-/// Radians of the azimuth for one radius of native U. A payload of another
-/// length stores no chart, and its U is the arc length.
 fn e5_cylinder_angle_mark(data: &[u8], record: E5Record) -> Option<PositiveReal> {
     use crate::layout::e5_cylinder_payload as chart;
     if record.size != chart::LEN && record.size != chart::LEN + 8 {
@@ -1233,7 +1176,6 @@ fn e5_cylinder_angle_mark(data: &[u8], record: E5Record) -> Option<PositiveReal>
     PositiveReal::new(f64_le(record.read(data)?.1, chart::MARK_U)?.get())
 }
 
-/// The major and the minor radius that scale the native chart of a torus.
 fn e5_torus_chart_radii(data: &[u8], record: E5Record) -> Option<[f64; 2]> {
     use crate::layout::e5_torus_payload as chart;
     let (_, payload) = record.read(data)?;
@@ -1839,7 +1781,6 @@ mod tests {
             payload.extend_from_slice(&[0; 76]);
             payload
         };
-        // Only the span from 0 to 2 holds the local limit 2.
         for (first_arc, admitted) in [(1, true), (0, false), (2, false), (3, false), (-1, false)] {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xe7, 116, &payload(first_arc));

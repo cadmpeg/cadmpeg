@@ -22,12 +22,10 @@ const AXES: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// The solved frame of the one frame datum of the design, if it states one.
 fn frame(placement: Placement) -> Option<FrameValue> {
     read(placement).0
 }
 
-/// The solved frame of the design and whether its input count is assumed.
 fn read(placement: Placement) -> (Option<FrameValue>, bool) {
     let result = decode(f3d_with_placement(&synthetic_geometry_smbh(), placement));
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -62,7 +60,6 @@ fn close(actual: [f64; 3], expected: [f64; 3]) {
     }
 }
 
-/// `frame` has this origin in millimetres and these x and z axes.
 fn assert_frame(frame: Option<FrameValue>, origin: [f64; 3], x: [f64; 3], z: [f64; 3]) {
     let frame = frame.expect("a solved frame");
     let at = frame.origin.get();
@@ -73,8 +70,6 @@ fn assert_frame(frame: Option<FrameValue>, origin: [f64; 3], x: [f64; 3], z: [f6
     close([axis.x, axis.y, axis.z], z);
 }
 
-/// The matrix of the vertex (40, 30, 10) mm with offsets 1, 2 and 3 mm and the
-/// rotation `Rx(10°) · Ry(20°) · Rz(30°)`.
 #[test]
 fn a_coordinate_system_states_its_turned_axes_and_its_unturned_offsets() {
     let (sin_x, cos_x) = 10_f64.to_radians().sin_cos();
@@ -110,9 +105,6 @@ fn a_coordinate_system_states_its_turned_axes_and_its_unturned_offsets() {
     }
 }
 
-/// The face frame at (20, 15, 10) mm turns by 30 degrees about z, then by 180
-/// degrees about its x axis. The offsets 1, 2 and 3 mm run along the turned
-/// axes.
 #[test]
 fn a_flipped_joint_origin_states_its_solved_frame() {
     let (sin, cos) = 30_f64.to_radians().sin_cos();
@@ -159,8 +151,6 @@ fn an_unflipped_joint_origin_states_its_solved_frame() {
     );
 }
 
-/// The numbers of the records that the frame datum of the design takes as its
-/// inputs.
 fn input_records(placement: Placement) -> Vec<Vec<i64>> {
     let result = decode(f3d_with_placement(&synthetic_geometry_smbh(), placement));
     let mut frames = result.ir().design.features.iter().filter_map(|feature| {
@@ -270,7 +260,6 @@ fn a_joint_origin_carrier_with_the_identity_marker_states_the_identity_frame() {
             [1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0],
         );
-        // The offsets and the angle stay parameters of the feature.
         let ir = wire(result.ir());
         let origin = rows(&ir["design"]["features"])
             .iter()

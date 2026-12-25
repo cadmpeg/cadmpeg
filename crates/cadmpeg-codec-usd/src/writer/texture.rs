@@ -19,11 +19,8 @@ use crate::schema::shading::{TextureSlot, TEXTURE_SLOTS};
 use crate::schema::texture::SlotKind;
 use crate::usdz;
 
-/// The package directory of the images the writer embeds.
 const TEXTURE_DIRECTORY: &str = "textures";
 
-/// One texture to write: its slot, the channel a scalar slot reads, and
-/// the asset path to write.
 pub(super) struct Planned<'ir> {
     pub(super) slot: &'static TextureSlot,
     pub(super) channel: char,
@@ -32,7 +29,6 @@ pub(super) struct Planned<'ir> {
 }
 
 impl Planned<'_> {
-    /// The preview-surface input name.
     fn input(&self) -> &'static str {
         self.slot.names[0]
     }
@@ -97,8 +93,6 @@ impl Planned<'_> {
     }
 }
 
-/// The pair that an input states, with the input's unauthored value for the
-/// member that the mapping does not state.
 fn stated(pair: [Option<FiniteReal>; 2], unauthored: f64) -> Option<[f64; 2]> {
     pair.iter()
         .any(Option::is_some)
@@ -122,8 +116,6 @@ fn address(repeat: bool) -> &'static str {
 }
 
 impl<'ir> Writer<'ir, '_> {
-    /// The textures of `appearance` to write, each slot once, in slot
-    /// order.
     pub(super) fn planned_textures(&mut self, appearance: &'ir Appearance) -> Vec<Planned<'ir>> {
         let mut out: Vec<Planned<'ir>> = Vec::new();
         for texture in &appearance.textures {
@@ -157,8 +149,6 @@ impl<'ir> Writer<'ir, '_> {
         out
     }
 
-    /// The asset path of the image of `texture`: a package member for an
-    /// image that a package holds, and otherwise the image's location.
     fn texture_file(&mut self, texture: &TextureRef) -> Option<String> {
         let TextureAssetId::Asset(id) = &texture.asset_guid else {
             return None;
@@ -219,8 +209,6 @@ impl<'ir> Writer<'ir, '_> {
         }
     }
 
-    /// The package member that holds `bytes`, added under the base name of
-    /// `name` when no member holds them.
     fn member(&mut self, name: &str, bytes: Vec<u8>) -> Option<String> {
         let members = self.package.as_mut()?;
         let hash = std::hash::BuildHasher::hash_one(self.member_indices.hasher(), &bytes);
@@ -247,9 +235,6 @@ impl<'ir> Writer<'ir, '_> {
         Some(name)
     }
 
-    /// Writes the coordinate readers and the `UsdUVTexture` shaders of
-    /// `planned` under the material at `path`, and returns the connection
-    /// of each preview input.
     pub(super) fn preview_textures(
         &mut self,
         planned: &[Planned<'_>],
@@ -336,9 +321,6 @@ impl<'ir> Writer<'ir, '_> {
         connections
     }
 
-    /// Writes the `MaterialX` image nodes of `planned` under the material at
-    /// `path` for a surface of family `column`, and returns the connection
-    /// of each surface input.
     pub(super) fn materialx_textures(
         &mut self,
         planned: &[Planned<'_>],
@@ -458,8 +440,6 @@ impl<'ir> Writer<'ir, '_> {
         connections
     }
 
-    /// The `OmniPBR` texture inputs of `planned`, with the transform of the
-    /// first transformed texture.
     pub(super) fn omni_pbr_textures(planned: &[Planned<'_>]) -> Vec<(String, String, String)> {
         let mut out = Vec::new();
         for texture in planned {

@@ -23,8 +23,6 @@ use super::{
     ParameterMap, RationalArc,
 };
 
-/// Relative distance within which an exact form and its source agree at a
-/// sample parameter.
 const EXACT_FORM_AGREEMENT: f64 = 1e-9;
 
 fn samples(range: [f64; 2]) -> impl Iterator<Item = f64> {
@@ -39,8 +37,6 @@ fn reference() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
 }
 
-/// The analytic parameter that `arcs`, whose knots are analytic parameters,
-/// reach at the NURBS parameter `value`.
 pub(super) fn stated(arcs: RationalArc, hyperbolic: bool, value: f64) -> f64 {
     let [start, end] = arcs.span_at(value);
     let half = (end - start) / 2.0;
@@ -252,8 +248,6 @@ fn a_composition_without_an_exact_form_follows_the_stated_curve() {
     }
 }
 
-/// A trim below a placement gives the spline of the placed circle; a range
-/// that runs backward gives it from its other end.
 #[test]
 fn a_placed_and_trimmed_circle_has_a_spline_in_both_directions() {
     let circle = PcurveGeometry::Circle(

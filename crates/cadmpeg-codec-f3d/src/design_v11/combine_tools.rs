@@ -19,17 +19,14 @@ use crate::records::feature::combine::{
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::xref::XrefReference;
 
-/// The designs that an archive inserts and the records that name their bodies.
 pub(super) struct Inserted<'a> {
     pub(super) references: &'a [XrefReference],
     pub(super) visibilities: &'a [BodyVisibility],
     pub(super) definitions: &'a [ProductDefinition],
     pub(super) occurrences: &'a [Occurrence],
-    /// The bodies that the current state of each design scope holds.
     pub(super) current: BTreeMap<ProductDefinitionId, BTreeSet<BodyId>>,
 }
 
-/// The body of an inserted design that one tool names.
 struct Tool<'a> {
     occurrence: &'a OccurrenceId,
     prototype: &'a ProductDefinitionId,
@@ -37,7 +34,6 @@ struct Tool<'a> {
     context: PickContext,
 }
 
-/// The identity of the body of another design that `tool` names.
 fn external(tool: &DesignCombineBodySelection) -> Option<String> {
     match (&tool.external_identity, &tool.legacy_external_identity) {
         (Some(identity), None) => Some(crate::record_ids::neutral_combine_external_body_id(
@@ -50,9 +46,6 @@ fn external(tool: &DesignCombineBodySelection) -> Option<String> {
     }
 }
 
-/// The loss for a Combine `feature` with a legacy selector whose tools the
-/// selectors do not tell apart: one tool stores no cross-document selector, or
-/// two selectors have one identity.
 pub(super) fn refusal(feature: &FeatureId, operation: &DesignCombineOperation) -> Option<LossNote> {
     let mut identities = BTreeSet::new();
     let legacy = operation
@@ -70,7 +63,6 @@ pub(super) fn refusal(feature: &FeatureId, operation: &DesignCombineOperation) -
     })
 }
 
-/// The sole item of `items`, or the `reason` for their count.
 fn one<T>(
     items: impl Iterator<Item = T>,
     reason: impl FnOnce(usize) -> String,
@@ -82,9 +74,6 @@ fn one<T>(
 }
 
 impl Inserted<'_> {
-    /// State in `picks`, the picks of the tools of `operation`, the bodies of
-    /// the inserted designs that the tools name. `context` gives the context
-    /// of a pick of `feature` in an occurrence.
     pub(super) fn state(
         &self,
         (feature, scope): (&FeatureId, &DesignParameterScope),
@@ -134,7 +123,6 @@ impl Inserted<'_> {
         )
     }
 
-    /// The bodies that the tools of `operation` name, in tool order.
     fn tools(
         &self,
         scope: &DesignParameterScope,

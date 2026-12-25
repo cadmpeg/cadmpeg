@@ -79,8 +79,6 @@ fn resolve_carrier_intersection_curve(
         None => (candidates.len() == 1).then_some(0),
     };
     let selected = selected.or_else(|| {
-        // A one-sided pcurve on an unresolved adjacent face supplies only a
-        // finite-edge witness. It does not veto the exact infinite plane line.
         (tag == "plane_intersection_line"
             && (points.is_none() || allow_unresolved_endpoint_witness))
             .then_some(())
@@ -90,16 +88,9 @@ fn resolve_carrier_intersection_curve(
     selected.and_then(|index| candidates.into_iter().nth(index))
 }
 
-/// Squared length of the normal cross product below which two plane normals
-/// are parallel.
 const EPS_COPLANAR_NORMAL_CROSS_SQUARED: f64 = 1.0e-18;
-/// Plane offset, relative to the larger model coordinate, below which two
-/// parallel planes are one plane.
 const EPS_COPLANAR_OFFSET: f64 = 1.0e-9;
 
-/// The line through an edge's two solved endpoints when both incident faces
-/// lie on one plane and a face path maps onto the endpoints in exactly one
-/// order.
 fn coplanar_face_edge_line(
     faces: [PlaneEquation; 2],
     points: [[f64; 3]; 2],
@@ -125,17 +116,10 @@ fn coplanar_face_edge_line(
     .map(|line| CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
 }
 
-/// Squared length of the axis cross product below which two cylinder axes
-/// are parallel.
 const EPS_SHARED_CYLINDER_AXIS_CROSS_SQUARED: f64 = 1.0e-18;
-/// Radius, axis-line, and generator deviation relative to the model scale
-/// below which two cylinder carriers and an edge agree.
 const EPS_SHARED_CYLINDER_AGREEMENT: f64 = 1.0e-9;
-/// Chart-parameter difference, relative to the larger parameter, below which a
-/// cylinder chart path has one `u` value.
 const EPS_GENERATOR_PATH_PARAMETER: f64 = 1.0e-9;
 
-/// Whether two placed cylinder equations describe one cylinder.
 fn one_cylinder([first, second]: [CylinderEquation; 2]) -> bool {
     let (Some(first_axis), Some(second_axis)) = (
         crate::vecmath::normalize(first.axis),
@@ -162,7 +146,6 @@ fn one_cylinder([first, second]: [CylinderEquation; 2]) -> bool {
             <= EPS_SHARED_CYLINDER_AGREEMENT * scale
 }
 
-/// Distance from `point` to the line through `origin` along unit `axis`.
 fn axis_line_distance(origin: [f64; 3], axis: [f64; 3], point: [f64; 3]) -> f64 {
     let offset: [f64; 3] = std::array::from_fn(|index| point[index] - origin[index]);
     let along = crate::vecmath::dot(offset, axis);
@@ -170,9 +153,6 @@ fn axis_line_distance(origin: [f64; 3], axis: [f64; 3], point: [f64; 3]) -> f64 
     crate::vecmath::dot(radial, radial).sqrt()
 }
 
-/// The generator line through an edge's two solved endpoints when both
-/// incident faces lie on one cylinder, the endpoints lie on one generator, and
-/// a constant-`u` face path maps onto the endpoints in exactly one order.
 fn shared_cylinder_generator_line(
     faces: [CylinderEquation; 2],
     points: [[f64; 3]; 2],
@@ -238,8 +218,6 @@ fn same_sphere(first: SphereEquation, second: SphereEquation) -> bool {
             .all(|(first, second)| (first - second).abs() <= EPS_SHARED_CYLINDER_AGREEMENT * scale)
 }
 
-/// The resolved circle of another edge between the same two faces of one
-/// sphere that contains both solved endpoints of `row`.
 fn shared_sphere_seam_circle(
     scan: &ContainerScan,
     curves: &[Curve],
@@ -285,7 +263,6 @@ fn shared_sphere_seam_circle(
     found
 }
 
-/// Whether a mapped face path yields `start` and `end` in exactly one order.
 fn path_maps_onto_once(
     path: [[f64; 3]; 2],
     start: cadmpeg_ir::units::FinitePoint3,
@@ -426,7 +403,6 @@ enum SharedCarrier {
     Cylinder([CylinderEquation; 2]),
 }
 
-/// Whether two placed plane equations describe one plane.
 fn one_plane([first, second]: [PlaneEquation; 2]) -> bool {
     let normal_cross = <[f64; 3]>::from(
         cadmpeg_ir::math::Vector3::from(first.normal)
@@ -665,8 +641,6 @@ enum NurbsBoundaryKind {
     SharedExtrusionGenerator,
 }
 
-/// Boundary curve of an extrusion surface against a plane, with the
-/// section-generator fallback.
 fn extrusion_plane_boundary_curve(
     nurbs: &NurbsSurface,
     surface_id: u32,

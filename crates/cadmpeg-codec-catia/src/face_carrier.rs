@@ -26,22 +26,16 @@ use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
 use crate::surface_distance::on_nurbs_surface;
 use crate::swept_distance::SweptCarrier;
 
-/// Stations of a surface sample on one parameter axis, at most.
 const SAMPLE_STATIONS: usize = 128;
 
-/// Local searches that one surface sample starts, at most.
 const SAMPLE_STARTS: usize = 16;
 
-/// Steps of one search on an offset surface.
 const OFFSET_SEARCH_STEPS: usize = 24;
 
-/// Trials of one step of that search: the full step and its halvings.
 const OFFSET_SEARCH_TRIALS: usize = 8;
 
-/// Carriers that one [`Carriers`] keeps, at most.
 const KEPT_CARRIERS: usize = 1024;
 
-/// The carriers of the surfaces of a model, each built at its first use.
 pub(crate) struct Carriers<'t, 'a> {
     topology: &'t TopologyIndex<'a>,
     built: HashMap<&'a SurfaceId, FaceCarrier<'a>>,
@@ -55,7 +49,6 @@ impl<'t, 'a> Carriers<'t, 'a> {
         }
     }
 
-    /// The carrier of `surface`, which `id` names.
     pub(crate) fn of(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -72,7 +65,6 @@ impl<'t, 'a> Carriers<'t, 'a> {
     }
 }
 
-/// The carrier of a face.
 pub(crate) struct FaceCarrier<'a>(Shape<'a>);
 
 enum Shape<'a> {
@@ -87,14 +79,12 @@ enum Shape<'a> {
     Unknown,
 }
 
-/// A NURBS surface with what the searches on it share.
 struct Sampled<'a> {
     surface: &'a NurbsSurface,
     bounds: OnceCell<Option<PoleBox>>,
     sample: OnceCell<Sample>,
 }
 
-/// The points of a surface at the ends and the middle of each knot span.
 struct Sample {
     u_stations: Vec<f64>,
     v_stations: Vec<f64>,
@@ -111,7 +101,6 @@ impl<'a> Sampled<'a> {
         }
     }
 
-    /// Whether the surface can pass within `reach` of `point`.
     fn reaches(&self, point: Point3, reach: f64) -> bool {
         self.bounds
             .get_or_init(|| PoleBox::of_surface(self.surface))
@@ -168,13 +157,10 @@ impl<'a> FaceCarrier<'a> {
         Ok(Self(Shape::new(ctx, topology, surface)?))
     }
 
-    /// Whether the carrier states a surface that a point can be measured from.
     pub(crate) fn is_known(&self) -> bool {
         !matches!(self.0, Shape::Unknown)
     }
 
-    /// Whether `point` can lie on the carrier within `allowance`. A carrier
-    /// without a box of its poles can hold each point.
     pub(crate) fn can_hold(&self, point: Point3, allowance: f64) -> bool {
         match &self.0 {
             Shape::Nurbs(nurbs) => nurbs.reaches(point, allowance),
@@ -185,15 +171,10 @@ impl<'a> FaceCarrier<'a> {
         }
     }
 
-    /// Whether a search finds the point of the carrier nearest to a given point.
     pub(crate) fn is_searched(&self) -> bool {
         matches!(self.0, Shape::Nurbs(_) | Shape::Offset { .. })
     }
 
-    /// Whether `point` lies on the carrier within `allowance`. The local
-    /// searches from `parameters`, which are those of the last point found and
-    /// receive those of this point, and from the nearest pole precede the
-    /// complete search.
     pub(crate) fn holds(
         &self,
         ctx: &DecodeContext<'_>,
@@ -225,8 +206,6 @@ impl<'a> FaceCarrier<'a> {
         self.holds_near(ctx, point, allowance, parameters)
     }
 
-    /// Whether `point` lies on the carrier within `allowance`. The search
-    /// starts at `parameters`, which receives those of the point.
     pub(crate) fn holds_near(
         &self,
         ctx: &DecodeContext<'_>,
@@ -255,10 +234,6 @@ impl<'a> FaceCarrier<'a> {
         }
     }
 
-    /// Distance of `point` from the carrier, or `None` when it is not known.
-    /// The distance from a NURBS surface, or from an offset of one, is that of
-    /// the nearest point which local searches find, of which one starts at
-    /// `parameters`.
     pub(crate) fn distance(
         &self,
         ctx: &DecodeContext<'_>,
@@ -327,9 +302,6 @@ impl Sample {
         })
     }
 
-    /// Parameters of the sample points that lie nearer to `point` than their
-    /// neighbours, nearest first. The sample has the ends and the middle of
-    /// each knot span, so each sheet of a folded surface has its own start.
     fn minima(&self, point: Point3) -> Vec<Point2> {
         let rows = self
             .rows
@@ -360,7 +332,6 @@ impl Sample {
     }
 }
 
-/// The ends and the middle of each span of `knots` inside the domain.
 fn stations(knots: &[f64], [low, high]: [f64; 2]) -> Vec<f64> {
     let mut stations = vec![low];
     let mut from = low;
@@ -374,10 +345,6 @@ fn stations(knots: &[f64], [low, high]: [f64; 2]) -> Vec<f64> {
     stations.into_iter().step_by(step).collect()
 }
 
-/// Least distance of `point` from the offset surface that the searches from
-/// `parameters` and from the nearest pole find, then those from a sample of the
-/// support. A distance within `allowance` ends the search, and `parameters`
-/// receives its parameters.
 fn offset_distance(
     ctx: &DecodeContext<'_>,
     (sampled, offset): (&Sampled<'_>, f64),
@@ -409,8 +376,6 @@ fn offset_distance(
     Ok(least)
 }
 
-/// The parameters and the distance of the offset point nearest to `point` that
-/// a search from `start` finds.
 fn offset_search(
     ctx: &DecodeContext<'_>,
     (support, offset): (&NurbsSurface, f64),
@@ -460,7 +425,6 @@ mod tests {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::units::UnitVector3;
 
-    /// The square of side 10 in the plane z = 0, whose normal is +Z.
     fn square() -> NurbsSurface {
         let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
         let row = |x: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 10.0, 0.0)];

@@ -356,7 +356,6 @@ fn unit_interval_parameter(root: f64) -> Option<f64> {
     Some(root)
 }
 
-/// At most four stationary parameters and three interval roots of a cubic.
 #[derive(Debug)]
 pub(in super::super) struct CubicRoots {
     values: [f64; 7],
@@ -435,10 +434,6 @@ pub(in super::super) fn cubic_unit_interval_roots(
         ((cubic_value * parameter + quadratic_value) * parameter + linear_value) * parameter
             + constant_value
     };
-    // The cubic coefficient states the degree: it is zero where the third
-    // difference of the plane distances cancels inside the error of its own
-    // terms, and the problem is then the quadratic the remaining coefficients
-    // state.
     if cubic_value == 0.0 {
         let mut roots = CubicRoots::new();
         for root in real_roots(quadratic, linear, constant) {
@@ -503,11 +498,6 @@ pub(in super::super) fn cubic_unit_interval_roots(
     roots
 }
 
-/// Generator curve where a cubic extrusion surface meets a plane.
-///
-/// A refused boundary lane states no generator curve. The model carries the
-/// surface and the plane without it, so the refusal is a loss note naming the
-/// `VisibGeom` surface row and the decode continues with `Ok(None)`.
 pub(in super::super) fn cubic_extrusion_plane_generator_curve(
     nurbs: &NurbsSurface,
     surface_id: u32,
@@ -785,9 +775,6 @@ mod tests {
 
     #[test]
     fn numerical_followup_degenerate_bezier_plane_distances_state_a_zero_difference() {
-        // Plane distances in arithmetic progression. The exact second and third
-        // differences of -8.9, -2.0, 4.9, 11.8 are zero, and the second
-        // difference computes as -1.7763568394002505e-15.
         let [cubic, quadratic, linear, constant] =
             super::plane_distance_coefficients([-8.9, -2.0, 4.9, 11.8]);
         assert_eq!([cubic.stated(), quadratic.stated()], [0.0, 0.0]);
@@ -800,9 +787,6 @@ mod tests {
         };
         assert_eq!(roots.as_slice(), [-constant.stated() / linear.stated()]);
 
-        // Plane distances that are exactly quadratic in the polygon index. The
-        // exact third difference of -0.1, -0.1, 0.0, 0.2 is zero and it computes
-        // as -2.7755575615628914e-17; the second difference stays.
         let [cubic, quadratic, linear, constant] =
             super::plane_distance_coefficients([-0.1, -0.1, 0.0, 0.2]);
         assert_eq!(cubic.stated(), 0.0);

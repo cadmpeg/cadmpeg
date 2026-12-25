@@ -16,12 +16,8 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use super::graph::{finite_f64_le, E5Pcurve};
 use super::records::E5Surface;
 
-/// Largest relative difference of two scalars that state one quantity.
 const SHARED_SCALAR_RELATIVE: f64 = 1.0e-9;
-/// Largest relative inner product of the axes of an ellipse, and largest
-/// relative difference of the radii of a circle.
 const PRINCIPAL_AXIS_RELATIVE: f64 = 1.0e-12;
-/// Nesting bound of a chart function.
 // resource-cap: MAX_FUNCTION_DEPTH = 2
 pub(super) const MAX_FUNCTION_DEPTH: usize = 8;
 
@@ -60,7 +56,6 @@ pub(super) enum ChartFunction {
     },
 }
 
-/// A quotient of two combinations of `1`, `cos θ`, and `sin θ`.
 struct Harmonic {
     /// Angle for one unit of the parameter; zero for a constant.
     rate: f64,
@@ -74,7 +69,6 @@ fn same_scalar(left: f64, right: f64) -> bool {
     (left - right).abs() <= SHARED_SCALAR_RELATIVE * left.abs().max(right.abs())
 }
 
-/// The rate of two functions of one angle, of which either can be constant.
 fn shared_rate(left: f64, right: f64) -> Option<f64> {
     if left == 0.0 {
         return Some(right);
@@ -145,7 +139,6 @@ impl ChartFunction {
         }
     }
 
-    /// The value at `t`, which can leave the finite range.
     pub(super) fn value(&self, t: f64) -> f64 {
         match self {
             Self::Linear { constant, rate } => constant.get() + rate.get() * t,
@@ -178,8 +171,6 @@ impl ChartFunction {
         }
     }
 
-    /// The scale, the offset, and the only term of a combination that uses
-    /// one of its functions.
     fn single_term(&self) -> Option<(f64, f64, &Self)> {
         let Self::Combination {
             factors,
@@ -196,7 +187,6 @@ impl ChartFunction {
         }
     }
 
-    /// `(constant, rate)` of a linear function.
     fn linear(&self) -> Option<(f64, f64)> {
         if let Self::Linear { constant, rate } = self {
             return Some((constant.get(), rate.get()));
@@ -206,8 +196,6 @@ impl ChartFunction {
         Some((factor * constant + offset, factor * rate))
     }
 
-    /// `[radius, slope, rate, phase]` of a sphere section on the equator's
-    /// latitude origin.
     fn sphere_section(&self) -> Option<[f64; 4]> {
         if let Self::SphereSection {
             radius,
@@ -325,8 +313,6 @@ fn read_scalars<const N: usize>(view: &mut View<'_>) -> Option<[FiniteReal; N]> 
     Some(values)
 }
 
-/// A p-curve over an angle `θ` whose neutral chart coordinates are quotients
-/// of combinations of `1`, `cos θ`, and `sin θ` with one denominator.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct E5Arc {
     /// Native parameter length of one radian.
@@ -350,7 +336,6 @@ fn combine(row: [f64; 3], basis: [f64; 3]) -> f64 {
     row[0] * basis[0] + row[1] * basis[1] + row[2] * basis[2]
 }
 
-/// Chart coordinates of the constant, the cosine, and the sine term.
 fn planar_chart(surface: &E5Surface, u: [f64; 3], v: [f64; 3]) -> ArcChart {
     let columns: [Point2; 3] =
         std::array::from_fn(|index| surface.neutral_uv([u[index], v[index]]));
@@ -361,7 +346,6 @@ fn planar_chart(surface: &E5Surface, u: [f64; 3], v: [f64; 3]) -> ArcChart {
 }
 
 impl E5Arc {
-    /// The arc of `pcurve` on `surface`, for the forms that state one.
     pub(super) fn of(pcurve: &E5Pcurve, surface: &E5Surface) -> Option<Self> {
         match pcurve {
             E5Pcurve::Circle { center, radius, .. } => Some(Self::ellipse(
@@ -445,13 +429,10 @@ impl E5Arc {
         })
     }
 
-    /// The angle of a native parameter.
     pub(super) fn angle(&self, parameter: f64) -> f64 {
         parameter / self.radian
     }
 
-    /// Neutral chart coordinates at `angle`. The azimuth of a polar arc is
-    /// stated in one turn.
     pub(super) fn uv(&self, angle: f64) -> Point2 {
         let basis = [1.0, angle.cos(), angle.sin()];
         let weight = combine(self.weight, basis);
@@ -469,7 +450,6 @@ impl E5Arc {
         }
     }
 
-    /// Center, cosine, and sine columns of an ellipse in the neutral chart.
     pub(super) fn ellipse_columns(&self) -> Option<[Point2; 3]> {
         let ArcChart::Planar([u, v]) = self.chart else {
             return None;
@@ -478,8 +458,6 @@ impl E5Arc {
             .then(|| std::array::from_fn(|index| Point2::new(u[index], v[index])))
     }
 
-    /// The degree-2 rational curve through increasing `breaks`, which are
-    /// angles. The curve parameter is the angle at each break.
     pub(super) fn geometry(
         &self,
         breaks: &[f64],
@@ -540,9 +518,6 @@ impl E5Arc {
     }
 }
 
-/// The model-space conic of the chart curve `c + p cos θ + q sin θ` on a plane,
-/// and the angle `δ` of its first principal axis. The curve parameter is
-/// `θ − δ`.
 pub(super) fn plane_conic(
     plane: &PlaneSurface,
     [center, p, q]: [Point2; 3],
@@ -594,8 +569,6 @@ pub(super) fn plane_conic(
     ))
 }
 
-/// The section of a sphere by a plane through its center, in the native
-/// parameter.
 pub(super) fn great_circle(
     pcurve: &E5Pcurve,
     surface: &E5Surface,

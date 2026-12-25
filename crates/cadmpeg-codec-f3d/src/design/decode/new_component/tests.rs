@@ -56,7 +56,6 @@ impl Default for Stored {
     }
 }
 
-/// A local reference to `record`, with the type `guid` where `inline` is set.
 fn reference(out: &mut Vec<u8>, record: u64, guid: &str, inline: bool) {
     out.push(1);
     out.extend(record.to_le_bytes());
@@ -136,7 +135,6 @@ impl Stored {
         })
     }
 
-    /// The one group, and its one loss as its code and text.
     fn one(&self) -> (DesignNewComponent, Option<(String, String)>) {
         let (mut groups, losses) = self.read();
         assert_eq!(groups.len(), 1);

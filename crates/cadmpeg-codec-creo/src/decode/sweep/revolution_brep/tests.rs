@@ -11,7 +11,6 @@ use cadmpeg_ir::AnnotationBuilder;
 
 type OutlineLine = ([f64; 2], [f64; 2]);
 
-/// Feature 40 revolving one profile of `lines` about the section axis.
 fn revolved_outline(
     lines: &[OutlineLine],
 ) -> (

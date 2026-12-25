@@ -10,7 +10,6 @@ use super::{
 };
 use cadmpeg_test_support::bytes::push_lp_utf16;
 
-/// The class names of an assembly document, by form.
 const ASSEMBLY_CLASSES: [&str; 17] = [
     "References Collection Object",
     "CLSID_JAsmReference",
@@ -40,36 +39,28 @@ const AXIAL_FORM: u16 = 6;
 const TANGENT_FORM: u16 = 7;
 const ANGULAR_FORM: u16 = 8;
 const PICK_FORM: u16 = 9;
-/// The object identifier of the relation list.
 pub(crate) const RELATIONS: u32 = 2;
-/// The object identifier of the references collection.
 pub(crate) const COLLECTION: u32 = 1;
-/// Bytes of an occurrence object, the frame included.
 const OCCURRENCE_LEN: usize = 229;
 /// The file moniker CLSID in stored byte order.
 const MONIKER_CLSID: [u8; 16] = [0x03, 0x03, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46];
 
-/// The row-major identity rotation.
 const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-/// One occurrence object.
 pub(crate) struct OccurrenceSpec {
     pub(crate) id: u32,
     pub(crate) state: u32,
     pub(crate) site: u32,
     pub(crate) rotation: [f64; 9],
-    /// The translation in metres.
     pub(crate) translation: [f64; 3],
     pub(crate) unit: f64,
     /// The pattern role byte at object offset 14.
     pub(crate) role: u8,
     pub(crate) early_tail: bool,
-    /// The object length to keep, the frame included, or `None` for all of it.
     pub(crate) keep: Option<usize>,
 }
 
 impl OccurrenceSpec {
-    /// An occurrence of `site` at identity.
     pub(crate) fn at_identity(id: u32, site: u32) -> Self {
         Self {
             id,
@@ -85,19 +76,12 @@ impl OccurrenceSpec {
     }
 }
 
-/// One site object and its link stream.
 pub(crate) struct SiteSpec<'a> {
     pub(crate) id: u32,
-    /// The absolute and relative paths of the two monikers, or `None` for a
-    /// site with no link stream.
     pub(crate) links: Option<[&'a str; 2]>,
-    /// The Unicode path of each moniker's extension, or `None` for a moniker
-    /// that stores no Unicode path.
     pub(crate) long: [Option<&'a str>; 2],
 }
 
-/// One file moniker: the CLSID, the up-level count, the counted path and the
-/// terminating words.
 fn moniker(up_level: u16, path: &str, long: Option<&str>) -> Vec<u8> {
     let mut bytes = MONIKER_CLSID.to_vec();
     bytes.extend_from_slice(&up_level.to_le_bytes());
@@ -126,8 +110,6 @@ fn moniker(up_level: u16, path: &str, long: Option<&str>) -> Vec<u8> {
     bytes
 }
 
-/// The link stream of a site: a 12-byte header, the absolute moniker, other
-/// bytes, then the relative moniker.
 pub(crate) fn link_stream(links: [&str; 2], long: [Option<&str>; 2]) -> Vec<u8> {
     let mut bytes = vec![0_u8; 12];
     bytes.extend_from_slice(&moniker(0, links[0], long[0]));
@@ -171,9 +153,6 @@ pub(crate) fn words_bytes(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
-/// A document whose references collection lists `listed` and that holds the
-/// occurrence objects `occurrences` and the sites `sites`. It has no
-/// visibility table.
 pub(crate) fn assembly_document(
     listed: &[u32],
     occurrences: &[OccurrenceSpec],
@@ -196,7 +175,6 @@ pub(crate) fn structure_stream(entries: &[(u32, u32)]) -> Vec<u8> {
     bytes
 }
 
-/// The bytes of a property list of `pairs` pairs.
 fn property_list(pairs: u32) -> Vec<u8> {
     let mut bytes = pairs.to_le_bytes().to_vec();
     for key in 0..pairs {
@@ -206,8 +184,6 @@ fn property_list(pairs: u32) -> Vec<u8> {
     bytes
 }
 
-/// An entry of an occurrence structure list that carries a property list of
-/// `pairs` pairs where `pairs` is `Some`.
 pub(crate) fn structure_entry(flags: u32, object: u32, pairs: Option<u32>) -> Vec<u8> {
     let detail = if pairs.is_some() {
         0x40_0000 | 0x1_0000_u32
@@ -225,7 +201,6 @@ pub(crate) fn structure_entry(flags: u32, object: u32, pairs: Option<u32>) -> Ve
     bytes
 }
 
-/// A node of an occurrence structure list with the members `members`.
 pub(crate) fn structure_node(object: u32, pairs: Option<u32>, members: &[Vec<u8>]) -> Vec<u8> {
     let detail = if pairs.is_some() { 0x1_0000_u32 } else { 0 };
     let mut bytes = 0x8000_0000_u32.to_le_bytes().to_vec();
@@ -241,7 +216,6 @@ pub(crate) fn structure_node(object: u32, pairs: Option<u32>, members: &[Vec<u8>
     bytes
 }
 
-/// A structure list of the items `items`, each an entry or a node.
 pub(crate) fn structure_items(items: &[Vec<u8>]) -> Vec<u8> {
     let mut bytes = vec![0_u8; 16];
     bytes.extend_from_slice(&u32::try_from(items.len()).unwrap().to_le_bytes());
@@ -251,8 +225,6 @@ pub(crate) fn structure_items(items: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-/// As [`assembly_document`], with the `Preview/Structure/IOT` stream `structure`
-/// where it is `Some`.
 pub(crate) fn assembly_document_with_structure(
     listed: &[u32],
     occurrences: &[OccurrenceSpec],
@@ -285,7 +257,6 @@ pub(crate) fn document_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     document(&borrowed)
 }
 
-/// The streams of [`assembly_document`], by path.
 fn assembly_streams(
     listed: &[u32],
     occurrences: &[OccurrenceSpec],
@@ -304,7 +275,6 @@ fn assembly_streams(
     )
 }
 
-/// One relation object of an assembly.
 #[derive(Clone)]
 pub(crate) enum RelationSpec {
     Raw {
@@ -385,7 +355,6 @@ pub(crate) enum RelationSpec {
 }
 
 impl RelationSpec {
-    /// The object identifier.
     pub(crate) fn id(&self) -> u32 {
         match self {
             Self::Raw { id, .. }
@@ -544,7 +513,6 @@ impl RelationSpec {
     }
 }
 
-/// A pick object with the identifier `id`.
 fn pick_object(id: u32) -> Object {
     Object {
         id,
@@ -554,8 +522,6 @@ fn pick_object(id: u32) -> Object {
     }
 }
 
-/// The bitmap of a references collection of `count` entries that store no name:
-/// the bit of each entry is set.
 fn unnamed_bits(count: usize) -> Vec<u8> {
     let mut bits = vec![0_u8; count.div_ceil(8)];
     for index in 0..count {
@@ -580,8 +546,6 @@ pub(crate) fn relation_list_body(listed: &[u32]) -> Vec<u8> {
     body
 }
 
-/// As [`assembly_document`], with a relation list of `listed` and the objects
-/// of `relations` and of the pick objects `picks`.
 pub(crate) fn assembly_document_with_relations(
     occurrences: &[OccurrenceSpec],
     sites: &[SiteSpec<'_>],
@@ -598,8 +562,6 @@ pub(crate) fn assembly_document_with_relations(
     )
 }
 
-/// As [`assembly_document_with_relations`], with the relation list object body
-/// `list`, or without a relation list object for `None`.
 pub(crate) fn assembly_document_with_list(
     occurrences: &[OccurrenceSpec],
     sites: &[SiteSpec<'_>],
@@ -818,24 +780,16 @@ fn assembly_streams_with_collection(
     files
 }
 
-/// The object identifier of the reference engine.
 const ENGINE: u32 = 4000;
 
 /// One copy of an occurrence body in an embedded document (§9.17).
 pub(crate) struct BodyCopySpec {
-    /// The part feature, whose identifier is the body identifier.
     pub(crate) part: u32,
-    /// The external reference of the embedded document.
     pub(crate) reference: u32,
-    /// The node of the assembly.
     pub(crate) node: u32,
-    /// The external reference that the node names.
     pub(crate) node_reference: u32,
 }
 
-/// An assembly of the one occurrence `occurrence` whose site `embedded`
-/// embeds a document with the body copy `copy` of that occurrence and the
-/// primary partition `partition`.
 pub(crate) fn assembly_with_embedded_document(
     occurrence: &OccurrenceSpec,
     embedded: u32,
@@ -847,7 +801,6 @@ pub(crate) fn assembly_with_embedded_document(
     ))
 }
 
-/// The named streams of [`assembly_with_embedded_document`].
 pub(crate) fn assembly_with_embedded_files(
     occurrence: &OccurrenceSpec,
     embedded: u32,
@@ -947,7 +900,6 @@ pub(crate) fn assembly_with_embedded_files(
     files
 }
 
-/// The `FamilyInfo` stream naming `active`.
 pub(crate) fn family_info(active: &str) -> Vec<u8> {
     unit_string(active)
 }
@@ -958,19 +910,13 @@ fn unit_string(name: &str) -> Vec<u8> {
     bytes
 }
 
-/// One record of the member table.
 pub(crate) struct RecordSpec<'a> {
     pub(crate) name: &'a str,
-    /// The first list: the occurrences the member excludes.
     pub(crate) excluded: &'a [u32],
-    /// The second list: the occurrences of the family.
     pub(crate) listed: &'a [u32],
-    /// The last word of the record.
     pub(crate) word: u32,
 }
 
-/// The member table of `records`: a header, then per record the name, the
-/// first list, 12 bytes, two blocks, the second list and the trailing words.
 pub(crate) fn member_table_of(records: &[RecordSpec<'_>]) -> Vec<u8> {
     let mut bytes = b"\x44\xf5\x90\x6c\x03\0\0\0QQP\0\0\xa0\0\0".to_vec();
     bytes.extend_from_slice(&u32::try_from(records.len()).unwrap().to_le_bytes());
@@ -999,7 +945,6 @@ pub(crate) fn member_table_of(records: &[RecordSpec<'_>]) -> Vec<u8> {
     bytes
 }
 
-/// Insert replacement triples after the exclusion list of each record.
 pub(crate) fn member_table_with_replacements(
     records: &[RecordSpec<'_>],
     replacements: &[[u32; 3]],
@@ -1024,8 +969,6 @@ pub(crate) fn member_table_with_replacements(
     bytes
 }
 
-/// The member table with one record per `(name, listed)` member: no
-/// exclusion and the last word `3`.
 pub(crate) fn member_table(members: &[(&str, &[u32])]) -> Vec<u8> {
     member_table_of(
         &members
@@ -1040,7 +983,6 @@ pub(crate) fn member_table(members: &[(&str, &[u32])]) -> Vec<u8> {
     )
 }
 
-/// One member storage of a family document.
 pub(crate) struct MemberSpec<'a> {
     pub(crate) name: &'a str,
     pub(crate) listed: &'a [u32],
@@ -1060,7 +1002,6 @@ pub(crate) fn family_document(
     family_document_with_streams(info, table, members, sites, Vec::new())
 }
 
-/// [`family_document`] with the further streams `extra`, by full path.
 pub(crate) fn family_document_with_streams(
     info: Vec<u8>,
     table: Option<Vec<u8>>,
@@ -1099,21 +1040,15 @@ pub(crate) fn family_document_with_streams(
     )
 }
 
-/// The copies of an assembly pattern: `(first index, second index, reference
-/// object)`.
 pub(crate) type CopySpec = (u32, u32, u32);
 
-/// An assembly pattern over the seed occurrence `references[0]`, whose copies
-/// are the other `references`.
 pub(crate) struct AssemblyPatternSpec<'a> {
     pub(crate) pattern: &'a PatternSpec<'a>,
     pub(crate) references: &'a [OccurrenceSpec],
     pub(crate) copies: &'a [CopySpec],
-    /// The layout object the pattern names, or the pattern-2d object.
     pub(crate) layout: Option<u32>,
 }
 
-/// The object of the pattern, the first object of its copies and the site.
 pub(crate) const PATTERN_OBJECT: u32 = 30;
 const FIRST_COPY_OBJECT: u32 = 40;
 pub(crate) const PATTERN_SITE: u32 = 6;
@@ -1143,9 +1078,6 @@ fn copy_object_body(spec: &AssemblyPatternSpec<'_>, copy: CopySpec) -> Vec<u8> {
     body
 }
 
-/// The bytes after the frame of the `CLSID_JPattern2d` object of an assembly
-/// layout: the references to the sketch geometry, the anchor text and the
-/// parameters 84 bytes after it.
 fn layout_object_body(pattern: &PatternSpec<'_>) -> Vec<u8> {
     let mut object = vec![0_u8; 20];
     for index in 0..pattern.geometry.len() {
@@ -1160,14 +1092,10 @@ fn layout_object_body(pattern: &PatternSpec<'_>) -> Vec<u8> {
     object
 }
 
-/// An assembly document with a pattern: the pattern part's profile objects,
-/// the references collection listing every reference, the references, one
-/// site, the pattern object and its copy objects.
 pub(crate) fn assembly_pattern_document(spec: &AssemblyPatternSpec<'_>) -> Vec<u8> {
     assembly_pattern_document_named(spec, |name| name)
 }
 
-/// [`assembly_pattern_document`] whose type table renames each class.
 pub(crate) fn assembly_pattern_document_named(
     spec: &AssemblyPatternSpec<'_>,
     rename: fn(&'static str) -> &'static str,
@@ -1243,8 +1171,6 @@ pub(crate) fn assembly_pattern_document_named(
     ])
 }
 
-/// As [`assembly_document`], with a visibility table that hides the objects
-/// `hidden`.
 pub(crate) fn assembly_document_with_visibility(
     listed: &[u32],
     occurrences: &[OccurrenceSpec],

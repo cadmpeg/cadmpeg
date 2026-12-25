@@ -25,9 +25,6 @@ pub(super) fn check_references(records: &ProcessRecords<'_>, findings: &mut Vec<
     check_units(records, findings);
 }
 
-/// `Tooling`, `Preset.tool` where it is stated, `ToolPocket.tool`,
-/// `Setup.machine`, and `Program.machine` resolve; no machine has two pockets
-/// holding one tool.
 fn check_tooling(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     let process = &records.ir.process;
     for operation in &process.operations {
@@ -406,8 +403,6 @@ pub(super) fn check_native_refs(
     });
 }
 
-/// A unit named outside an expression is a length symbol where it states a
-/// length unit.
 fn check_units(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     let process = &records.ir.process;
     for tool in &process.tools {

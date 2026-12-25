@@ -82,8 +82,6 @@ pub(in crate::design_v11) fn project(
             values
         });
 
-    // Evaluation is used only to compare configuration samples; it is never
-    // installed as a source-stored base cache.
     let base_evaluated = samples.get(&active).map(|observed| {
         let mut values = vec![None; parameters.len()];
         for &position in &graph.ordered {

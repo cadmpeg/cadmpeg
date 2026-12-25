@@ -24,22 +24,14 @@ use crate::wire::{vector, Uuid};
 const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_DEGENERATE: f64 = 1.0e-10;
 
-/// Maximum embedded curve nesting depth.
 // resource-cap: MAX_CURVE_DEPTH = 2
 const MAX_CURVE_DEPTH: usize = 32;
-/// Highest degree a polycurve join raises its segments to. Bezier elevation
-/// costs the square of the degree per span; Rhino commands stop at degree 11.
 // resource-cap: MAX_JOIN_DEGREE = 2
 const MAX_JOIN_DEGREE: usize = 64;
-/// Elevated Bezier poles, `degree` per span, that one polycurve join produces.
 // resource-cap: MAX_JOIN_ELEVATED_POLES = 4
 const MAX_JOIN_ELEVATED_POLES: usize = 1 << 20;
-/// Acceptance tolerance for circle plane axes and evaluated radius points.
 const CIRCLE_TOLERANCE: f64 = EPS_CURVE_DEGENERATE;
-/// `ON_ZERO_TOLERANCE`, the absolute coordinate difference of coincident points.
 pub(crate) const COINCIDENCE_ABSOLUTE_TOLERANCE: f64 = 2.328_306_436_538_696_3e-10;
-/// `ON_RELATIVE_TOLERANCE`, the coordinate difference of coincident points
-/// relative to the sum of their magnitudes.
 const COINCIDENCE_RELATIVE_TOLERANCE: f64 = 2.273_736_754_432_320_6e-13;
 
 const POINT: Uuid = Uuid::from_canonical([
@@ -85,7 +77,6 @@ const REV_SURFACE: Uuid = crate::surfaces::REV_SURFACE;
 const REV_SURFACE_LEGACY: Uuid = crate::surfaces::REV_SURFACE_LEGACY;
 const SUM_SURFACE: Uuid = crate::surfaces::SUM_SURFACE;
 
-/// A decoded point or curve before it is inserted into the IR arenas.
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedGeometry {
     /// One point.
@@ -110,20 +101,14 @@ pub(crate) enum DecodedGeometry {
     },
 }
 
-/// Point-cloud geometry transferred to the neutral model.
 #[derive(Debug, Clone)]
 pub(crate) struct PointCloud {
-    /// Ordered points.
     pub(crate) points: Vec<FinitePoint3>,
-    /// Whether a unit conversion was applied.
     pub(crate) scaled: bool,
-    /// Whether the record stores normals, colors, or values of its points.
     pub(crate) has_channels: bool,
-    /// Repairs applied to optional channels that do not match the point count.
     pub(crate) warnings: Diagnostics,
 }
 
-/// A curve carrier or a recursive polycurve construction.
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedCurve {
     /// Solved leaf geometry.
@@ -158,9 +143,6 @@ impl DecodedCurve {
         }
     }
 
-    /// The arcs along the parameter of the carrier. The source parameter is in
-    /// proportion to the angle over them. A circle carrier has the source
-    /// parameter.
     pub(crate) fn arcs(&self) -> CoordinateArcs {
         match self {
             Self::Leaf { geometry, arc, .. } => arc
@@ -188,7 +170,6 @@ impl DecodedCurve {
         }
     }
 
-    /// [`Self::arcs`] of this curve as a polycurve piece over `target`.
     fn arcs_over(&self, target: [FiniteReal; 2]) -> Vec<RationalArc> {
         let target = target.map(FiniteReal::get);
         match self {
@@ -253,7 +234,6 @@ impl DecodedCurve {
 static UNKNOWN_REPORTED_CURVE: CurveGeometry =
     CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
 
-/// A semantic geometry error.
 #[derive(Debug)]
 pub(crate) enum GeometryError {
     /// A bounded payload uses a future or unsupported version.
@@ -269,8 +249,6 @@ impl GeometryError {
         Self::Malformed(FramingError::structural(offset, message))
     }
 
-    /// Keeps a resource limit that an allocation for `what` met, and calls any
-    /// other refusal of it malformed.
     pub(crate) fn allocation_refused(offset: usize, what: &str, error: &CodecError) -> Self {
         match error {
             CodecError::ResourceLimit(limit) => Self::Codec(CodecError::ResourceLimit(*limit)),
@@ -278,13 +256,10 @@ impl GeometryError {
         }
     }
 
-    /// Refuses a derived or already-decoded value that has no byte position.
     pub(crate) fn unpositioned(message: impl Into<String>) -> Self {
         Self::Malformed(FramingError::unpositioned(message))
     }
 
-    /// A payload the decoder has no reading for, or a count above a decoder
-    /// cap, that ends the decode of its record.
     pub(crate) fn undecoded(offset: usize, message: impl Into<String>) -> Self {
         Self::Malformed(FramingError::unsupported(offset, message))
     }
@@ -296,7 +271,6 @@ impl GeometryError {
         }
     }
 
-    /// The cause of a give-up that this error ends.
     pub(crate) const fn cause(&self) -> cadmpeg_ir::unknown::part::Cause {
         match self {
             Self::UnsupportedVersion { .. } => cadmpeg_ir::unknown::part::Cause::Undecoded,
@@ -376,7 +350,6 @@ impl From<cadmpeg_core::decode::ParseError> for GeometryError {
     }
 }
 
-/// Dispatches a class UUID to the supported simple-geometry reader.
 pub(crate) fn supported_class(uuid: Uuid) -> bool {
     matches!(
         uuid,
@@ -402,7 +375,6 @@ pub(crate) fn supported_class(uuid: Uuid) -> bool {
     )
 }
 
-/// Returns whether a class derives from the curve carrier family.
 pub(crate) fn curve_class(uuid: Uuid) -> bool {
     matches!(
         uuid,
@@ -419,7 +391,6 @@ pub(crate) fn curve_class(uuid: Uuid) -> bool {
     )
 }
 
-/// Returns whether a class derives from the surface carrier family.
 pub(crate) fn surface_class(uuid: Uuid) -> bool {
     matches!(
         uuid,
@@ -494,13 +465,8 @@ mod alias_tests {
             bytes.extend_from_slice(&coordinate.to_le_bytes());
         }
         for value in [
-            0.0_f64, 0.0, 0.0, // plane origin
-            1.0, 0.0, 0.0, // plane X
-            0.0, 1.0, 0.0, // plane Y
-            0.0, 0.0, 1.0, // plane Z
-            0.0, 0.0, 1.0, 0.0, // plane equation
-            0.0, 0.0, 0.0, // bounding-box minimum
-            1.0, 1.0, 1.0, // bounding-box maximum
+            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
         ] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
@@ -530,7 +496,6 @@ mod alias_tests {
     }
 }
 
-/// Decode one top-level class-data payload.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -542,7 +507,6 @@ pub(crate) fn decode(
     decode_inner(ctx, data, class_uuid, range, scale, archive, 0)
 }
 
-/// Decodes a Brep C2 curve in surface parameter space.
 pub(crate) fn decode_2d(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -653,7 +617,6 @@ pub(crate) fn decode_inner(
     Ok(result)
 }
 
-/// Reads one bounded polymorphic child and requires it to be a curve.
 pub(crate) fn decode_embedded_curve(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -690,9 +653,6 @@ pub(crate) fn decode_embedded_curve(
     .map(|(_, curve)| curve)
 }
 
-/// Reads the class wrapper at the reader position as a curve of a supported
-/// class. A refusal calls it `label`. Returns the offset of the wrapper with the
-/// curve.
 fn read_child_curve(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
@@ -721,7 +681,6 @@ fn read_child_curve(
     Ok((start, curve))
 }
 
-/// Reads one bounded polymorphic plane-space curve and applies length scaling.
 pub(crate) fn decode_embedded_curve_2d(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -883,14 +842,6 @@ pub(crate) fn remap_nurbs_domain(
         .map_err(|error| GeometryError::malformed(offset, error.to_string()))
 }
 
-/// Gives each piece of a polycurve the parameter interval the polycurve maps
-/// onto it, so the pieces laid end to end carry the polycurve's parameter.
-/// `children` holds each piece with its start parameter, and `end` closes the
-/// last interval. A NURBS piece takes its interval by an affine knot map, a
-/// nested polycurve by an affine map of its own parameters, and a circle
-/// whose interval is its own domain `[0, 2π]` stays as it is. Any other piece
-/// takes its exact NURBS form over the interval; a piece with no such form
-/// stays as it is.
 pub(crate) fn fit_polycurve_pieces(
     children: &mut [(FiniteReal, DecodedCurve)],
     end: FiniteReal,
@@ -907,9 +858,6 @@ pub(crate) fn fit_polycurve_pieces(
     Ok(())
 }
 
-/// Whether two points are coincident as `ON_PointsAreCoincident` tests them:
-/// each pair of coordinates differs by at most an absolute or a relative
-/// tolerance.
 pub(crate) fn points_coincident(first: Point3, second: Point3) -> bool {
     [
         (first.x, second.x),
@@ -924,8 +872,6 @@ pub(crate) fn points_coincident(first: Point3, second: Point3) -> bool {
     })
 }
 
-/// The transition from each fitted piece to the next, including the closing
-/// transition, measured in file units.
 pub(crate) fn polycurve_transitions(
     ctx: &DecodeContext<'_>,
     children: &[(FiniteReal, DecodedCurve)],
@@ -958,8 +904,6 @@ pub(crate) fn polycurve_transitions(
         .collect())
 }
 
-/// The start and end points of a fitted polycurve piece. A leaf other than a
-/// NURBS curve or a full circle, and a piece that does not evaluate, has none.
 fn piece_ends(
     ctx: &DecodeContext<'_>,
     piece: &DecodedCurve,
@@ -996,7 +940,6 @@ fn piece_ends(
     Ok(point(domain[0])?.zip(point(domain[1])?).map(Into::into))
 }
 
-/// Whether a polycurve piece over `target` keeps its circle carrier.
 fn keeps_circle(geometry: &CurveGeometry, target: [f64; 2]) -> bool {
     matches!(
         geometry,
@@ -1086,8 +1029,6 @@ pub(crate) struct NurbsJoin {
     pub(crate) warnings: Diagnostics,
 }
 
-/// `segment` as Bezier spans of degree `target`, adding the `target` poles of
-/// each span to the join's `elevated_poles`.
 fn elevated_segment(
     segment: &NurbsCurve,
     target: u32,
@@ -1118,12 +1059,8 @@ fn elevated_segment(
     spline.elevated(target).ok_or_else(invalid)
 }
 
-/// The distance, relative to the largest coordinate, by which the products and
-/// quotients with the weights can move the two copies of one point apart.
 const JOIN_ROUNDING: f64 = 8.0 * f64::EPSILON;
 
-/// Moves the end of `previous` and the start of `next` to their midpoint, and
-/// gives the gap that this closes, zero for two copies of one point.
 fn meet_halfway(previous: &mut HomogeneousSpline, next: &mut HomogeneousSpline) -> f64 {
     let (Some(end), Some(start)) = (previous.points().next_back(), next.points().next()) else {
         return 0.0;
@@ -1283,9 +1220,6 @@ fn read_polycurve_2d(
     })
 }
 
-/// The segment curves of a polycurve with their start parameters, and the end
-/// parameter. A refusal calls the polycurve `label`; `decode_child` also takes
-/// the offset of the segment wrapper.
 fn read_polycurve_segments(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
@@ -1329,7 +1263,6 @@ fn read_polycurve_segments(
     Ok((children, end_parameter))
 }
 
-/// Consumes one legacy Brep C2 polycurve payload and returns its byte range.
 pub(crate) fn consume_legacy_polycurve_2d(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -1603,8 +1536,6 @@ fn read_arc(
 #[derive(Debug, Clone, Copy)]
 struct Circle {
     center: FinitePoint3,
-    // The source circle uses a stricter unit and orthogonality tolerance than
-    // the IR frame. These axes keep their source values until frame assembly.
     axis: Vector3,
     xaxis: Vector3,
     yaxis: Vector3,
@@ -1699,7 +1630,6 @@ fn read_polycurve(
     })
 }
 
-/// Consumes one legacy Brep C3 polycurve payload and returns its byte range.
 pub(crate) fn consume_legacy_polycurve(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -1933,8 +1863,6 @@ mod tests {
 
     #[test]
     fn long_polycurve_segment_decomposes_in_linear_time() {
-        // 2^14 internal knots each need two insertions; a whole-curve copy per
-        // insertion would move about 2^29 poles.
         let spans = 1_usize << 14;
         let end = f64::from(u32::try_from(spans).expect("small count"));
         let mut knots = vec![0.0; 4];
@@ -1996,7 +1924,6 @@ mod tests {
             false,
         )
         .expect("high-degree segment");
-        // One more span than the cap leaves for the high segment's one span.
         let spans = super::MAX_JOIN_ELEVATED_POLES / degree;
         let mut knots = vec![1.0];
         knots.extend((0..=spans).map(|knot| 1.0 + f64::from(u32::try_from(knot).expect("small"))));
@@ -2057,7 +1984,6 @@ mod tests {
         with_test_context(|ctx| super::read_polycurve_2d(ctx, data, reader, archive, depth))
     }
 
-    /// A point cloud whose optional channels disagree with the point count.
     fn mismatched_point_cloud_payload() -> Vec<u8> {
         let mut payload = vec![0x12];
         payload.extend(2_i32.to_le_bytes());
@@ -2066,11 +1992,7 @@ mod tests {
         }
         payload.extend(
             [
-                0.0_f64, 0.0, 0.0, // origin
-                1.0, 0.0, 0.0, // x
-                0.0, 1.0, 0.0, // y
-                0.0, 0.0, 1.0, // z
-                0.0, 0.0, 1.0, 0.0, // equation
+                0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
             ]
             .into_iter()
             .flat_map(f64::to_le_bytes),
@@ -2086,7 +2008,6 @@ mod tests {
         payload
     }
 
-    /// A refused scalar names its own first byte, not the byte after it.
     #[test]
     fn nonfinite_point_cloud_value_is_refused_at_the_value_first_byte() {
         let mut payload = mismatched_point_cloud_payload();
@@ -2102,7 +2023,6 @@ mod tests {
         ));
     }
 
-    /// Every redundant point-cloud channel repair carries the repair code itself.
     #[test]
     fn point_cloud_channel_repairs_carry_the_redundant_field_code() {
         let payload = mismatched_point_cloud_payload();
@@ -2221,15 +2141,8 @@ mod tests {
     #[test]
     fn source_circle_keeps_checked_center_and_radius() {
         let values = [
-            1.0_f64, 2.0, 3.0, // plane origin
-            1.0, 0.0, 0.0, // x axis
-            0.0, 1.0, 0.0, // y axis
-            0.0, 0.0, 1.0, // z axis
-            0.0, 0.0, 1.0, -3.0, // plane equation
-            2.0,  // radius
-            3.0, 2.0, 3.0, // zero angle
-            1.0, 4.0, 3.0, // quarter turn
-            -1.0, 2.0, 3.0, // half turn
+            1.0_f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -3.0,
+            2.0, 3.0, 2.0, 3.0, 1.0, 4.0, 3.0, -1.0, 2.0, 3.0,
         ];
         let mut bytes = values
             .into_iter()
@@ -2468,7 +2381,6 @@ mod tests {
         assert_eq!(curve.control_points()[0], Point3::new(2.0, 0.0, 0.0));
     }
 
-    /// Scales a solved leaf curve by two in plane space.
     #[track_caller]
     fn doubled(geometry: SolvedCurveGeometry, expectation: &str) -> CurveGeometry {
         let mut decoded = DecodedCurve::leaf(CurveGeometry::Solved(geometry), Diagnostics::new());

@@ -74,10 +74,7 @@ fn a_bounded_curve_starts_and_ends_where_its_parameters_say() {
         },
         [[1.0 + 3.0_f64.sqrt(), 3.0], [-1.0, 2.0]],
     );
-    // The major axis is vertical, so the minor one points to -u.
     assert_ends(&ellipse(Some([0.0, FRAC_PI_2])), [[1.0, 6.0], [-2.0, 2.0]]);
-    // Two units off the axis of a parabola of focal length 1, the curve is
-    // one unit from the tangent at its vertex.
     assert_ends(
         &PlanarCurve::Parabola {
             vertex: at(1.0, 2.0),
@@ -137,7 +134,6 @@ fn an_unclamped_spline_is_evaluated_at_the_ends_of_its_domain() {
     let ctx = service_decode_context();
     let curve = spline((0..7).map(f64::from).collect(), None, false);
     assert_eq!(curve.ends(), None);
-    // A uniform quadratic passes the middle of each side of its polygon.
     assert_eq!(
         curve.evaluated_ends(&ctx).unwrap(),
         Some([at(1.0, 2.0), at(7.0, 2.0)])

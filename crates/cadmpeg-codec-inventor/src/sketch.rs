@@ -45,51 +45,23 @@ pub(crate) mod text;
 use point_tail::PointPairedAssociation;
 
 const EPS_SKETCH_LINE_CARRIER_MATCHES_E10: f64 = 1.0e-10;
-/// Largest perpendicular distance, in internal centimetres, at which an
-/// endpoint lies on a line carrier. It equals the kernel linear tolerance.
 const EPS_SKETCH_LINE_ON_CARRIER_CM: f64 = 1.0e-6;
 const EPS_SKETCH_PROJECT_PLACEMENT_E10: f64 = 1.0e-10;
-/// Largest distance, in internal centimetres, between an arc end point and the
-/// stored circle. It equals the kernel linear tolerance, so the projected arc
-/// ends meet their point records within the document tolerance.
 const EPS_SKETCH_ARC_END_ON_CIRCLE_CM: f64 = 1.0e-6;
-/// Largest departure of an ellipse piece end point from the stored ellipse,
-/// in units of the ellipse size: the radius-normalized distance of the end
-/// point from the center may depart from one by at most this much, so the
-/// distance in centimetres that the departure allows scales with the size.
 const EPS_SKETCH_ELLIPSE_END_ON_CURVE: f64 = 1.0e-6;
-/// First save version whose midpoint relation ends with a u32 value.
 const MIDPOINT_VALUE_VERSION: u8 = 20;
 /// Entity-flag bits that every planar curve form carries on curves of profile
 /// wire bodies: `0x40`, `0x1000`, and `0x40000`.
 const PROFILE_CURVE_FLAGS: u32 = 0x40 | 0x1000 | 0x4_0000;
-/// Additional profile-wire flag bit of lines and circles.
 const LINE_CIRCLE_PROFILE_FLAG: u32 = 0x200;
-/// Entity-flag bit of a line or circle that profile regions bound; it does
-/// not mark construction geometry.
 const REGION_CURVE_FLAG: u32 = 0x100;
-/// Entity-flag bit of a line that a distance dimension measures as an axis:
-/// the dimension parameter is twice the distance between the operands.
-/// Profile wire bodies also use lines with this bit.
 const AXIS_LINE_FLAG: u32 = 0x8000;
-/// Additional profile-wire flag bit of splines.
 const SPLINE_PROFILE_FLAG: u32 = 0x4;
-/// Entity-flag bit that marks construction geometry on every curve kind. No
-/// curve with this bit bounds a profile loop.
 const CURVE_CONSTRUCTION_FLAG: u32 = 0x8_0000;
-/// Entity-flag bits that mark a line as construction geometry. No line with
-/// one of these bits bounds a profile loop.
 const LINE_CONSTRUCTION_FLAGS: u32 = CURVE_CONSTRUCTION_FLAG | 0x20_0000;
-/// Entity-flag bit that marks construction geometry on a line or circle. No
-/// curve with this bit bounds a profile region that a feature used, and no
-/// relation references the curve.
 const LINE_CIRCLE_CONSTRUCTION_FLAG: u32 = 0x800;
-/// Entity-flag bit that does not mark construction geometry on a line or
-/// circle: curves with it bound profile regions that features used.
 const USED_REGION_FLAG: u32 = 0x800_0000;
 
-/// Entity-flag bits whose meaning is resolved for the curve form of `entity`:
-/// the bits that profile wire bodies carry and the construction bits.
 fn resolved_curve_flags(entity: &PmDcSketchEntity) -> u32 {
     match entity.kind {
         PmDcSketchEntityKind::Line { .. } => {
@@ -116,7 +88,6 @@ fn resolved_curve_flags(entity: &PmDcSketchEntity) -> u32 {
     }
 }
 
-/// Whether the record is a curve whose entity flags carry a construction bit.
 pub(crate) fn marks_construction(entity: &PmDcSketchEntity) -> bool {
     let flags = match entity.kind {
         PmDcSketchEntityKind::Line { .. } => {
@@ -133,11 +104,6 @@ pub(crate) fn marks_construction(entity: &PmDcSketchEntity) -> bool {
     entity.entity_flags & flags != 0
 }
 
-/// Whether the record is a construction line whose stored carrier and
-/// resolved endpoints disagree. Which of the two is authoritative is not
-/// known, so such a line projects no neutral geometry. A zero-length segment
-/// or a zero carrier direction is not a carrier conflict. `point` resolves a
-/// point reference of the entity's segment to its position.
 pub(crate) fn construction_carrier_conflict(
     entity: &PmDcSketchEntity,
     point: impl Fn(&str, u32) -> Option<[FiniteReal; 2]>,
@@ -185,10 +151,6 @@ fn same_position(first: [f64; 2], second: [f64; 2]) -> bool {
         .all(|(a, b)| (a - b).abs() <= SAME_POSITION_ULPS * f64::EPSILON * a.abs().max(b.abs()))
 }
 
-/// Whether the record is a line whose first two point references resolve to
-/// one position. The span has no length, so the line has no neutral geometry
-/// and bounds no profile; the stored carrier does not define a segment. `point`
-/// resolves a point reference of the entity's segment to its position.
 pub(crate) fn degenerate_line(
     entity: &PmDcSketchEntity,
     point: impl Fn(&str, u32) -> Option<[FiniteReal; 2]>,
@@ -206,7 +168,6 @@ pub(crate) fn rounded_degenerate_line(
         .is_some_and(|(start, end)| start != end && same_position(start, end))
 }
 
-/// The stored positions of the first two point references of a line.
 fn line_endpoints(
     entity: &PmDcSketchEntity,
     point: impl Fn(&str, u32) -> Option<[FiniteReal; 2]>,
@@ -223,8 +184,6 @@ fn line_endpoints(
     Some((start.map(FiniteReal::get), end.map(FiniteReal::get)))
 }
 
-/// Whether the record is a curve whose entity flags carry a bit with an
-/// unresolved construction meaning.
 fn has_unresolved_flags(entity: &PmDcSketchEntity) -> bool {
     matches!(
         entity.kind,
@@ -235,7 +194,6 @@ fn has_unresolved_flags(entity: &PmDcSketchEntity) -> bool {
     ) && entity.entity_flags & !resolved_curve_flags(entity) != 0
 }
 
-/// Largest departure of a block-instance placement from a rigid motion.
 const EPS_SKETCH_BLOCK_PLACEMENT_RIGID: f64 = 1.0e-9;
 const CIRCLE_STATE_ARC: u8 = 0;
 const CIRCLE_STATE_FULL: u8 = 1;
@@ -246,8 +204,6 @@ pub(crate) mod stored_curve;
 
 pub(crate) const SKETCH_TYPE: [u8; 16] = inventor_id(0x9087_4d11);
 pub(crate) const TRANSFORM_TYPE: [u8; 16] = inventor_id(0x9087_4d18);
-/// A face placement: its presence names the transform of a sketch placed on a
-/// face of a body.
 pub(crate) const FACE_PLACEMENT_TYPE: [u8; 16] = inventor_id(0x9087_4d23);
 const POINT_TYPE: [u8; 16] = sketch_entity_id(0xce52_df35);
 const LINE_TYPE: [u8; 16] = sketch_entity_id(0xce52_df3a);
@@ -343,12 +299,9 @@ pub(crate) struct SketchInventory {
     pub(crate) transforms: Vec<PmDcTransform>,
     pub(crate) directions: Vec<PmDcDirection>,
     pub(crate) constraints: Vec<PmDcSketchConstraint>,
-    /// Projection links from sketch curves to the model edges they follow.
     pub(crate) projection_links: Vec<Located<projection::ProjectionLinkPayload>>,
-    /// Edge items and edge naming selectors that projection links name.
     pub(crate) edge_items: Vec<Located<projection::EdgeItemPayload>>,
     pub(crate) selector_sources: Vec<Located<projection::SelectorSourcePayload>>,
-    /// Text and box member records. They store no curve and close their sketch.
     pub(crate) text_members: Vec<text::TextMember>,
     pub(crate) issues: Vec<RecordIssue>,
 }
@@ -527,37 +480,18 @@ pub(crate) struct SketchProjection {
     pub(crate) unresolved_sketches: usize,
     pub(crate) unresolved_entities: usize,
     pub(crate) unresolved_constraints: usize,
-    /// Projected curves whose construction state is unresolved; they stay out
-    /// of the sketch profile tables.
     pub(crate) unresolved_construction: usize,
-    /// Projection links whose source edge does not resolve; their curves
-    /// project as free geometry.
     pub(crate) unresolved_projection_sources: usize,
-    /// Construction lines whose carrier and endpoints disagree; they stay
-    /// native.
     pub(crate) native_carrier_conflicts: usize,
-    /// Lines whose endpoints coincide; they stay native.
     pub(crate) native_degenerate_lines: usize,
     /// Those lines whose endpoints coincide only up to rounding.
     pub(crate) native_rounded_lines: usize,
-    /// Assembly sketches a face-placement record names, with their entities
-    /// and constraints: they sit on a face of an occurrence and stay native.
     pub(crate) assembly_face_sketches: usize,
     pub(crate) assembly_face_entities: usize,
     pub(crate) assembly_face_constraints: usize,
-    /// State-2 points that stay native. Their operands are not two projected
-    /// lines, or one projected line and one projected circle, that both carry
-    /// the stored point.
     pub(crate) unprojected_paired: usize,
-    /// Relations transferred as native relations with their operands because
-    /// their constraint maps hold loci outside the solved solver hints.
     pub(crate) relation_map_native: usize,
-    /// Dimension relations transferred as native relations with their
-    /// operands and no parameter binding; the parameter record did not
-    /// project.
     pub(crate) relation_parameter_native: usize,
-    /// Spline-point relations that remain, whose operands resolve, and whose
-    /// point does not lie on the polynomial curve.
     pub(crate) native_spline_points: usize,
 }
 
@@ -585,7 +519,6 @@ pub(crate) struct PmDcSketchEntityPayload {
 }
 
 impl PmDcSketchEntityPayload {
-    /// Whether this is a line that a distance dimension measures as an axis.
     pub(crate) fn is_axis_line(&self) -> bool {
         matches!(self.kind, PmDcSketchEntityKind::Line { .. })
             && self.entity_flags & AXIS_LINE_FLAG != 0
@@ -1099,8 +1032,6 @@ pub(crate) fn inventory(
     Ok(inventory)
 }
 
-/// The segment major version whose planar sketches store `count_value` as a
-/// u16.
 const NARROW_COUNT_SKETCH_MAJOR: u8 = 10;
 
 pub(crate) fn parse_sketch(source: View<'_>, version: u8) -> Result<PmDcSketchPayload, CodecError> {
@@ -1134,9 +1065,6 @@ pub(crate) fn parse_sketch(source: View<'_>, version: u8) -> Result<PmDcSketchPa
     })
 }
 
-/// The read of a face-placement record: the content header and the reference
-/// to the transform record of the sketch the record places on a face. The
-/// fields after that reference stay native.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FacePlacementPayload {
     pub(crate) save_version_major: u8,
@@ -1376,7 +1304,6 @@ fn edge_prefix(
             cursor.u32("edge list gate 1")?,
         ];
         match gate {
-            // A closed gate stores no auxiliary list.
             [0, 0] => return close_edge_prefix(cursor, fixed_tail, field, points, auxiliary),
             [1, 0] => {}
             _ => {
@@ -1815,8 +1742,6 @@ pub(crate) fn project(
             record,
         )
     }));
-    // Projection links join a curve record to the source index of the edge
-    // naming selector that names the model edge the curve was projected from.
     let projection_links = unique_index(inventory.projection_links.iter().filter_map(|record| {
         let ordinal = record.curve.index().checked_sub(1)?;
         Some(((record.identity.segment_token.as_str(), ordinal), record))
@@ -1840,7 +1765,6 @@ pub(crate) fn project(
         let token = entity.identity.segment_token.as_str();
         let key = (token, entity.identity.record_ordinal);
         let link = projection_links.get(&key).and_then(Option::as_ref)?;
-        // The kind code names the curve's record type.
         if Some(link.kind) != projection::kind_code(&entity.identity.type_id) {
             return None;
         }
@@ -1848,8 +1772,6 @@ pub(crate) fn project(
         let item = edge_items
             .get(&(token, item_ordinal))
             .and_then(Option::as_ref)?;
-        // An explicit edge item lists one selector source index, carries the
-        // index value -1, and ends with the value 0.
         if item.index_value != -1 || item.value != 0 {
             return None;
         }
@@ -2063,7 +1985,6 @@ pub(crate) fn project(
         match line_decision(entity) {
             read::LineDecision::Project => {}
             read::LineDecision::CarrierConflict => {
-                // The line stays native: no neutral geometry and no guessed line.
                 unresolved_entities += 1;
                 if let Some(id) = sketch_id(sketch) {
                     carrier_conflicts.push(id);
@@ -2501,10 +2422,6 @@ pub(crate) fn project(
     })
 }
 
-/// Excludes the assembly sketches that a face-placement record names from the
-/// projection, with their entities and constraints, and counts them. A sketch
-/// on a face of an occurrence needs the join from the face to a transferred
-/// occurrence, which is not established, so the sketch stays native.
 pub(crate) fn exclude_face_placed(
     projection: &mut SketchProjection,
     inventory: &SketchInventory,
@@ -2563,9 +2480,6 @@ pub(crate) fn exclude_face_placed(
         .filter(|entity| face_ids.contains(&entity.sketch))
         .filter_map(|entity| entity.native_ref.clone())
         .collect();
-    // A projection link of an excluded curve names a source edge that does
-    // not resolve; the curve stays native with its sketch instead of
-    // projecting as free geometry, so the generic count gives the curve back.
     let resolved: HashSet<&str> = reads
         .projected_edges
         .iter()
@@ -2646,9 +2560,6 @@ pub(crate) fn exclude_face_placed(
     Ok(())
 }
 
-/// Coincident constraints for state-2 points that lie on two projected lines,
-/// or on one projected line and one projected circle, and the count of paired
-/// points that stay native.
 fn project_paired_points(
     ctx: &DecodeContext<'_>,
     inventory: &SketchInventory,
@@ -2777,8 +2688,6 @@ fn projected_paired_curve(kind: &PmDcSketchEntityKind, curve: &PlanarCurve) -> b
     )
 }
 
-/// The loss for construction lines whose stored carrier and endpoints
-/// disagree.
 pub(crate) fn carrier_conflict_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| {
         crate::loss::InventorLossCode::SketchConstructionCarrierConflict.note(format!(
@@ -2787,7 +2696,6 @@ pub(crate) fn carrier_conflict_loss(count: usize) -> Option<cadmpeg_ir::report::
     })
 }
 
-/// The loss for lines whose endpoints coincide.
 pub(crate) fn degenerate_line_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| {
         crate::loss::InventorLossCode::SketchDegenerateLineNative.note(format!(
@@ -2796,7 +2704,6 @@ pub(crate) fn degenerate_line_loss(count: usize) -> Option<cadmpeg_ir::report::l
     })
 }
 
-/// The loss for lines whose endpoints differ and are read as one position.
 pub(crate) fn rounded_line_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| {
         crate::loss::InventorLossCode::SketchLineEndpointsRoundingAssumed.note(format!(
@@ -2805,9 +2712,6 @@ pub(crate) fn rounded_line_loss(count: usize) -> Option<cadmpeg_ir::report::loss
     })
 }
 
-/// The loss for sketch records that do not transfer. The count is those
-/// sketch records. Entity and constraint records that stay native do not
-/// charge this loss when every sketch record transferred.
 pub(crate) fn graph_loss(
     sketches: usize,
     entities: usize,
@@ -2820,11 +2724,6 @@ pub(crate) fn graph_loss(
     })
 }
 
-/// The loss for polygon control relations whose two vertex references differ.
-/// The relation repeats one vertex reference in every record that shows the
-/// pattern, but that reading is not proven, so a relation with two different
-/// vertices is kept native without it. The relation defines no geometry, so
-/// the sketch still closes.
 pub(crate) fn polygon_control_vertex_loss(
     constraints: &[PmDcSketchConstraint],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -2855,8 +2754,6 @@ fn measures_axis_line(members: &[&read::ReadEntity], axis_lines: &HashSet<String
     })
 }
 
-/// The reason a constraint transfers as a native relation although its
-/// record reads exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeFallback {
     /// The constraint maps hold loci outside the solved solver hints.
@@ -2944,8 +2841,6 @@ fn native_kind_name(kind: &PmDcSketchConstraintKind) -> &'static str {
     }
 }
 
-/// The orientation word a relation kind stores, as the relation projection
-/// states it.
 fn relation_orientation(kind: &PmDcSketchConstraintKind) -> Option<u32> {
     use PmDcSketchConstraintKind as Kind;
     match kind {
@@ -2959,7 +2854,6 @@ fn relation_orientation(kind: &PmDcSketchConstraintKind) -> Option<u32> {
     }
 }
 
-/// The parameter reference a dimension kind binds, when the kind stores one.
 fn dimension_parameter(constraint: &PmDcSketchConstraint) -> Option<PmDcReference> {
     use PmDcSketchConstraintKind as Kind;
     match &constraint.kind {
@@ -2974,8 +2868,6 @@ fn dimension_parameter(constraint: &PmDcSketchConstraint) -> Option<PmDcReferenc
     }
 }
 
-/// Whether a dimension relation's parameter binding fails to resolve, as its
-/// projection arm would refuse it.
 fn dimension_parameter_unresolved(
     constraint: &PmDcSketchConstraint,
     parameters: &HashMap<String, ParameterId>,
@@ -3012,8 +2904,6 @@ pub(crate) fn constraint_maps_supported(constraint: &PmDcSketchConstraint) -> bo
         || solver_hint(constraint)
 }
 
-/// Spline-point relations in `relations` whose operands resolve to read
-/// entities and whose point does not lie on the polynomial curve.
 fn count_off_curve_spline_points(
     relations: &[read::PendingConstraint],
     raw_by_native: &HashMap<String, &PmDcSketchConstraint>,
@@ -3038,8 +2928,6 @@ fn count_off_curve_spline_points(
     Ok(count)
 }
 
-/// Whether `constraint` is a spline-point whose operands both resolve and
-/// whose point does not lie on the polynomial curve.
 fn spline_point_misses_curve(
     constraint: &PmDcSketchConstraint,
     by_native: &HashMap<&str, &read::ReadEntity>,
@@ -3292,14 +3180,8 @@ fn project_constraint(
     )
 }
 
-/// Largest unqualified reference-map value of a tangent or perpendicular
-/// relation's solver hint: 0, 1, or 2.
 const CURVE_END_HINT_MAX_CODE: u32 = 2;
 
-/// Whether the constraint maps hold only the relation's solver hint: in each
-/// map, at most one entry for each of its two operands. Reference-map values
-/// are null; a tangent or perpendicular relation's values can also be the
-/// unqualified codes 1 and 2.
 fn solver_hint(constraint: &PmDcSketchConstraint) -> bool {
     let (operands, max_code) = match constraint.kind {
         PmDcSketchConstraintKind::Coincident { first, second }
@@ -3327,7 +3209,6 @@ fn solver_hint(constraint: &PmDcSketchConstraint) -> bool {
         )
 }
 
-/// Whether every key names one of the two operands, and no operand twice.
 fn distinct_operand_keys(
     keys: impl IntoIterator<Item = PmDcReference>,
     operands: [PmDcReference; 2],
@@ -3380,7 +3261,6 @@ pub(crate) fn read_geometry(
     read_placed_geometry(entity, entities, &BlockPlacement::IDENTITY)
 }
 
-/// The curve read from an entity record, moved by a block placement.
 fn read_placed_geometry(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
@@ -3468,7 +3348,6 @@ fn read_placed_geometry(
                 (CurveEnds::Bounded(start, end), CIRCLE_STATE_ARC) => {
                     let start = resolve_point(token, start.index())?;
                     let end = resolve_point(token, end.index())?;
-                    // A mirror reverses the arc's counterclockwise sense.
                     let (start, end) = if placement.mirrored() {
                         (end, start)
                     } else {
@@ -3519,7 +3398,6 @@ fn read_placed_geometry(
                 };
                 let start = resolve_point(token, start.index())?;
                 let end = resolve_point(token, end.index())?;
-                // A mirror reverses the arc's counterclockwise sense.
                 let (start, end) = if placement.mirrored() {
                     (end, start)
                 } else {
@@ -3656,11 +3534,6 @@ fn line_carrier_matches(
     if parallel_error > EPS_SKETCH_LINE_CARRIER_MATCHES_E10 {
         return false;
     }
-    // A parallel span whose endpoints lie inside the kernel linear tolerance,
-    // and closer than the span is long, is the same segment as the carrier.
-    // The scale-free ratio below rejects that segment when the span is short
-    // relative to a still-tiny offset, and it rejects a parallel copy
-    // displaced by its own length at every scale.
     if endpoints_lie_on_carrier(origin, direction, start, end) {
         return true;
     }
@@ -3727,7 +3600,6 @@ fn resolve_point(
     Some(position)
 }
 
-/// The first two members of a curve's point list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CurveEnds {
     /// Two null references: the curve is closed.
@@ -3750,16 +3622,12 @@ fn curve_ends(points: &PmDcReferenceList) -> Option<CurveEnds> {
     }
 }
 
-/// The polar angle of an arc end about the arc center, when the end lies on the circle.
 fn arc_end_angle(center: [FiniteReal; 2], radius: f64, end: [FiniteReal; 2]) -> Option<f64> {
     let du = end[0].get() - center[0].get();
     let dv = end[1].get() - center[1].get();
     ((du.hypot(dv) - radius).abs() <= EPS_SKETCH_ARC_END_ON_CIRCLE_CM).then(|| dv.atan2(du))
 }
 
-/// The parameter of an ellipse point: the direction angle of the point from
-/// the center in the stored half-axis frame, when the point lies on the
-/// ellipse within the kernel linear tolerance of its size.
 fn ellipse_end_angle(
     center: [FiniteReal; 2],
     direction: [FiniteReal; 2],
@@ -3784,8 +3652,6 @@ fn neutral_point(value: [FiniteReal; 2]) -> Point2 {
     Point2::new(value[0].get() * 10.0, value[1].get() * 10.0)
 }
 
-/// Whether `binding` names the curve's stored center point, and both entities
-/// lie in `sketch`.
 fn names_stored_center(
     binding: &read::CenterBinding,
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -3810,7 +3676,6 @@ fn names_stored_center(
     stored.is_some() && stored.as_deref() == point.native_ref.as_deref()
 }
 
-/// The record id of the center point that a circle record names.
 fn stored_center_ref(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
@@ -3833,7 +3698,6 @@ pub(crate) fn entity_endpoint_refs(
     placed_endpoint_refs(entity, entities, &BlockPlacement::IDENTITY)
 }
 
-/// The endpoint records of an entity in the direction of its placed geometry.
 fn placed_endpoint_refs(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
@@ -3931,9 +3795,6 @@ pub(crate) fn project_placement(
     read::SketchAxes::new(axes.origin, axes.normal, axes.u_axis)
 }
 
-/// The closed profiles of the curves of one sketch, by their first curve: each
-/// closed curve, and each loop of curves that share end records. A curve with a
-/// free end does not take the loop that it hangs on.
 fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
     let mut profiles = Vec::new();
     let mut curves = Vec::new();
@@ -3978,8 +3839,6 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
     profiles.into_iter().map(|(_, uses)| uses).collect()
 }
 
-/// A rigid placement of block-definition geometry in its consuming sketch,
-/// in internal centimetres.
 #[derive(Debug, Clone, Copy)]
 struct BlockPlacement {
     linear: [[f64; 2]; 2],
@@ -3992,8 +3851,6 @@ impl BlockPlacement {
         offset: [0.0, 0.0],
     };
 
-    /// The placement of a block-instance matrix, when the matrix is a rigid
-    /// motion of the plane.
     fn new(matrix: &[[FiniteReal; 3]; 3]) -> Option<Self> {
         let m = matrix.map(|row| row.map(FiniteReal::get));
         let near = |value: f64, expected: f64| {
@@ -4011,7 +3868,6 @@ impl BlockPlacement {
         })
     }
 
-    /// Whether the placement reverses orientation.
     fn mirrored(&self) -> bool {
         self.linear[0][0].mul_add(self.linear[1][1], -(self.linear[0][1] * self.linear[1][0])) < 0.0
     }
@@ -4033,7 +3889,6 @@ impl BlockPlacement {
     }
 }
 
-/// The curves of a block instance's definition, in record order.
 #[cfg(test)]
 pub(crate) fn block_definition_curves<'a>(
     instance: &PmDcSketchEntity,
@@ -4044,8 +3899,6 @@ pub(crate) fn block_definition_curves<'a>(
     curves
 }
 
-/// The curves of a block instance's definition, in associative-id order
-/// (falling back to record order when a curve has no entity-style link).
 pub(crate) fn block_definition_curves_ordered<'a>(
     instance: &PmDcSketchEntity,
     entities: impl IntoIterator<Item = &'a PmDcSketchEntity>,
@@ -4125,7 +3978,6 @@ pub(crate) fn block_curve_offsets(curves: &[&PmDcSketchEntity]) -> Option<Vec<u3
     Some(offsets)
 }
 
-/// The neutral id of one definition curve placed by one block instance.
 pub(crate) fn block_curve_id(
     instance: &PmDcSketchEntity,
     curve: &PmDcSketchEntity,
@@ -4139,9 +3991,6 @@ pub(crate) fn block_curve_id(
     .ok()
 }
 
-/// The definition curves that one projected block instance places in its
-/// sketch and the decision for each definition line that stays native, or
-/// nothing when another curve does not project.
 fn place_block_curves(
     instance: &PmDcSketchEntity,
     sketch: &SketchId,
@@ -4209,8 +4058,6 @@ impl RecordPayload for PmDcSketchEntityPayload {
     const KIND: &'static str = "sketch-entity";
 }
 
-/// A sketch entity record of the given kind. A construction record is a line
-/// with the construction flags.
 #[cfg(test)]
 pub(crate) fn test_entity(
     header: PmDcContentHeader,
@@ -4297,8 +4144,6 @@ pub(crate) mod tests {
         FiniteReal::new(value).expect("finite test scalar")
     }
 
-    /// The projection of `inventory` under the service policy, with no placed
-    /// faces.
     fn projection(inventory: &SketchInventory) -> super::SketchProjection {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
@@ -4349,8 +4194,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// An inventory of one sketch that names the member record `member` and
-    /// one point record at `point_ordinal`.
     fn sketch_with_point(member: u32, point_ordinal: u32) -> SketchInventory {
         let mut sketch_bytes = content(0);
         sketch_bytes.extend_from_slice(&0_i32.to_le_bytes());
@@ -4688,8 +4531,6 @@ pub(crate) mod tests {
 
     #[test]
     fn parses_newer_segment_version_entity_forms() {
-        // A version 29 point: a u32 after the flags, two stamps, and a link
-        // list after the association list.
         let mut point = content_at(4, 29, &[-1, 2908]);
         point.extend_from_slice(&0u32.to_le_bytes());
         point.extend_from_slice(&0x8000_0003u32.to_le_bytes());
@@ -4714,7 +4555,6 @@ pub(crate) mod tests {
                 if links.references().iter().map(|value| value.index()).collect::<Vec<_>>() == [6]
         ));
 
-        // A version 25 line whose closed gate stores no auxiliary list.
         let line = |gate: [u32; 2]| {
             let mut bytes = content_at(7, 25, &[-1, 2502]);
             bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -4740,7 +4580,6 @@ pub(crate) mod tests {
             assert!(parse_entity(SketchEntityTag::Line, source, 25).is_err());
         });
 
-        // A version 25 circle whose closed gate stores no auxiliary list.
         let mut circle = content_at(8, 25, &[-1, 2502]);
         circle.extend_from_slice(&0u32.to_le_bytes());
         circle.extend_from_slice(&0x8000_0003u32.to_le_bytes());
@@ -4758,7 +4597,6 @@ pub(crate) mod tests {
                 if auxiliary.is_empty() && radius.get() == 2.5
         ));
 
-        // A version 23 entity stores one stamp; a stamp below -1 is refused.
         let one_stamp = |stamp: i32| {
             let mut bytes = content_at(7, 23, &[stamp]);
             bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -4778,7 +4616,6 @@ pub(crate) mod tests {
             assert!(parse_entity(SketchEntityTag::Line, source, 23).is_err());
         });
 
-        // From version 28 the u32 after the flags is 0.
         let mut extended = content_at(4, 29, &[-1, 2908]);
         extended[14..18].copy_from_slice(&1u32.to_le_bytes());
         extended.extend_from_slice(&0u32.to_le_bytes());
@@ -5036,8 +4873,6 @@ pub(crate) mod tests {
             PmDcSketchEntityKind::Polygon { reference, value: 0 } if reference.index() == 4
         ));
 
-        // A block instance with a translation-only 3-by-3 placement, a member
-        // link, and the block group, which has no parameter reference.
         let mut instance = entity_prefix(8, 3, 0);
         instance.extend(references(&[30, 10]));
         instance.extend_from_slice(&0x0111u16.to_le_bytes());
@@ -5122,8 +4957,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Four points and four lines closing a square, listed by one sketch placed
-    /// on a resolved plane, and that sketch's payload.
     fn closed_square_inventory() -> (SketchInventory, PmDcSketchPayload) {
         let mut transform = parse(
             &{
@@ -5349,7 +5182,6 @@ pub(crate) mod tests {
         mapped_constraint.extend_from_slice(&0x3000u16.to_le_bytes());
         mapped_constraint.extend_from_slice(&1u32.to_le_bytes());
         mapped_constraint.extend_from_slice(&[0; 8]);
-        // The scalar-map key is not an operand, so the map is not a solver hint.
         mapped_constraint.extend_from_slice(&6u32.to_le_bytes());
         mapped_constraint.extend_from_slice(&0.5f64.to_le_bytes());
         mapped_constraint.extend(list(6, &[]));
@@ -5453,7 +5285,6 @@ pub(crate) mod tests {
             )
         })
         .collect();
-        // The origin is the midpoint of the closing line.
         let mut midpoint = constraint_header(8, 0);
         midpoint.extend_from_slice(&(0x8000_0000u32 | 7).to_le_bytes());
         midpoint.extend_from_slice(&(0x8000_0000u32 | 4).to_le_bytes());
@@ -5507,8 +5338,6 @@ pub(crate) mod tests {
         assert_eq!(projected.reads.sketches[0].profiles[0].len(), 2);
     }
 
-    /// A block instance in sketch record 2 at `ordinal`, placing definition
-    /// record 40 with the explicit cells of `placement`.
     fn block_instance(ordinal: u32, masks: [u16; 2], placement: &[f64]) -> PmDcSketchEntity {
         let mut bytes = entity_prefix(ordinal, 3, 0);
         for reference in [41u32, 50] {
@@ -5526,8 +5355,6 @@ pub(crate) mod tests {
         located(parsed, BLOCK_INSTANCE_TYPE, ordinal)
     }
 
-    /// Block-definition records 20 through 25: a full circle of radius 1
-    /// about the definition origin and a line from (1, 0) to (3, 0).
     fn block_definition() -> Vec<PmDcSketchEntity> {
         let point = |ordinal, position| {
             let parsed = parse(&point_bytes(ordinal, 41, position), |_, source| {
@@ -5558,7 +5385,6 @@ pub(crate) mod tests {
         ]
     }
 
-    /// The half disc with a block instance that places the block definition.
     fn block_inventory() -> SketchInventory {
         let mut inventory = half_disc_inventory();
         let mut sketch = PmDcSketchPayload::clone(&inventory.sketches[0]);
@@ -5572,7 +5398,6 @@ pub(crate) mod tests {
             cadmpeg_ir::identity_key!("segment"),
             2,
         );
-        // A quarter turn counterclockwise, then 5 cm along the sketch u axis.
         inventory
             .entities
             .push(block_instance(9, [0x010a, 0x00d3], &[5.0, 0.0]));
@@ -5615,7 +5440,6 @@ pub(crate) mod tests {
             Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { start, end })
                 if start.get() == Point2::new(50.0, 10.0) && end.get() == Point2::new(50.0, 30.0)
         ));
-        // The placed circle is a profile loop of the consuming sketch.
         assert!(projected.reads.sketches[0]
             .profiles
             .iter()
@@ -5639,8 +5463,6 @@ pub(crate) mod tests {
         let placement = BlockPlacement::new(&mirror).expect("rigid placement");
         let geometry =
             read_placed_geometry(arc, &entities, &placement).expect("placed arc geometry");
-        // The upper half arc from (1, 0) to (-1, 0) becomes the lower half arc
-        // from (-1, 0) to (1, 0).
         assert!(matches!(
             geometry.planar,
             Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Arc { start, end, .. })
@@ -5680,8 +5502,6 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>(),
             [21, 24, 25, 26]
         );
-        // Circles 21 and 26 take 0 and 1; line 24 takes 2 and its end points
-        // 3 and 4; the arc takes 5 and its new end point 6.
         assert_eq!(block_curve_offsets(&curves), Some(vec![0, 2, 5, 1]));
     }
 
@@ -5706,8 +5526,6 @@ pub(crate) mod tests {
         ));
     }
 
-    /// A relation keyed by line 8 and point 4 whose maps hold one hint entry
-    /// for the line, with reference-map value `code`.
     fn hinted_relation(code: u32) -> PmDcSketchConstraint {
         let mut bytes = content(11);
         bytes.extend_from_slice(&(-1i32).to_le_bytes());
@@ -5737,7 +5555,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// The same record read as a tangent relation.
     fn as_tangent(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
         crate::test_support::sketch_relations::rewired(relation, "tangent wire", |wire| {
             wire["kind"] = cadmpeg_core::json!({
@@ -5751,7 +5568,6 @@ pub(crate) mod tests {
     #[test]
     fn a_tangent_hint_can_name_a_curve_end() {
         assert!(solver_hint(&hinted_relation(0)));
-        // Only a tangent hint names a curve end.
         assert!(!solver_hint(&hinted_relation(2)));
         assert!(solver_hint(&as_tangent(&hinted_relation(2))));
         assert!(solver_hint(&as_tangent(&hinted_relation(1))));
@@ -5840,8 +5656,6 @@ pub(crate) mod tests {
         let coincident = hinted_relation(2);
         let tangent = as_tangent(&coincident);
         let references = crate::validate::sketch_constraint_references;
-        // Both kinds store the same operands; only the coincident map value
-        // counts as a reference.
         assert_eq!(
             references(&coincident).len(),
             references(&tangent).len() + 1
@@ -5877,8 +5691,6 @@ pub(crate) mod tests {
     #[test]
     fn a_coincident_relation_with_a_solver_hint_projects() {
         let (mut inventory, mut sketch) = closed_square_inventory();
-        // Point 4 lies at the start of line 7; the maps hold the hint keyed
-        // by the line.
         let mut hinted = content(11);
         hinted.extend_from_slice(&(-1i32).to_le_bytes());
         hinted.extend_from_slice(&0u32.to_le_bytes());
@@ -5926,8 +5738,6 @@ pub(crate) mod tests {
         assert_eq!(projected.reads.constraints.len(), 1);
     }
 
-    /// The closed square with a horizontal constraint on its first line, the
-    /// constraint listed by the sketch.
     fn constrained_square_inventory() -> SketchInventory {
         let (mut inventory, mut sketch) = closed_square_inventory();
         let mut horizontal = constraint_header(11, 0);
@@ -6137,8 +5947,6 @@ pub(crate) mod tests {
         ));
     }
 
-    /// The member losses of records of the types `ids`, of which the first
-    /// `unresolved` are unresolved and the first `admitted` are admitted.
     fn generated_member_losses(
         unresolved: u32,
         admitted: u32,
@@ -6154,8 +5962,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// Asserts that `losses` are the loss `code` for `retained` members without
-    /// a curve and the generic loss for one member, and returns the former.
     #[track_caller]
     fn assert_family_and_one_other_loss<'a>(
         losses: &'a [cadmpeg_ir::report::loss::LossNote],
@@ -6176,13 +5982,11 @@ pub(crate) mod tests {
         family
     }
 
-    /// Adds the hinted relation and lists it as member 12 of the sketch.
     fn add_relation(inventory: &mut SketchInventory) {
         inventory.constraints.push(hinted_relation(0));
         text_member::list_member(inventory, 11);
     }
 
-    /// The face placement record `ordinal` that names transform `transform_index`.
     fn face_placement(
         header: &PmDcContentHeader,
         transform_index: u32,

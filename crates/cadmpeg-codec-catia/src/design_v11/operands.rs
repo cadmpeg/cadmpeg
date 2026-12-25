@@ -42,13 +42,11 @@ use crate::sketch::record::SketchRecord;
 mod shapes;
 mod sheet_metal;
 
-/// The class of a record that selects a curve of a sketch.
 const SKETCH_CURVE: &str = "FeatureWIREREDGE";
 
 const CONSTANT_RIBBON: &str = "CstEdgeRibbon";
 const VARIABLE_RIBBON: &str = "VarEdgeRibbon";
 
-/// The records that hold values for the feature that selects them.
 const OPERAND_CLASSES: [&str; 48] = [
     "Axis1",
     "CATSm_BeadPunch",
@@ -102,29 +100,19 @@ const OPERAND_CLASSES: [&str; 48] = [
 
 const HORIZONTAL_AXIS: &str = "2DAxis_HDirection";
 const VERTICAL_AXIS: &str = "2DAxis_VDirection";
-/// The class of the record that holds the plane and the axes of a sketch.
 const SKETCH_SUPPORT: &str = "SketchSupport";
 
-/// The kinds of a limit that ends at its stored length.
 const LENGTH_LIMITS: [i32; 2] = [0, 1];
-/// The kind of a limit that ends at the next face of the body.
 const NEXT_LIMIT: i32 = 2;
-/// The kinds of a limit that ends at the last material.
 const LAST_LIMITS: [i32; 2] = [3, 6];
-/// The kinds of a limit that ends at the element that `Init` selects.
 const ELEMENT_LIMITS: [i32; 2] = [4, 5];
 const FULL_TURN_DEGREES: f64 = 360.0;
-/// A stored turn within this of one full turn is a full turn.
 const FULL_TURN_EPS: f64 = 1.0e-9;
 
-/// The records of operand lists that the features of a graph of any size can
-/// read. Features can share a list.
 const LISTED_READS_FLOOR: usize = 1 << 12;
-/// The further reads for each record of the graph.
 // resource-cap: MAX_LISTED_READS_PER_RECORD = 4
 const MAX_LISTED_READS_PER_RECORD: usize = 64;
 
-/// The operand readings that a part leaves open, by loss code.
 #[derive(Default)]
 pub(super) struct Open {
     unread: Vec<String>,
@@ -137,9 +125,7 @@ pub(super) struct Open {
     unread_recesses: Vec<String>,
     threads: Vec<String>,
     propagations: Vec<String>,
-    /// Datums and lines whose definition or position has an assumed reading.
     pub(super) definitions: Vec<String>,
-    /// Datums and lines without a position.
     pub(super) unplaced: Vec<String>,
     surface_sides: Vec<String>,
     surface_readings: Vec<String>,
@@ -351,14 +337,12 @@ impl Open {
     }
 }
 
-/// One stored value of a record that an operand selects.
 pub(super) struct Value {
     pub(super) id: ParameterId,
     pub(super) kind: ScalarKind,
     pub(super) stored: f64,
 }
 
-/// The size that a ribbon states.
 enum StoredSize<S> {
     /// The ribbon has no size field.
     Absent,
@@ -373,7 +357,6 @@ impl<S> StoredSize<S> {
     };
 }
 
-/// One end of a turn.
 struct TurnEnd {
     limit: Limit<Angle>,
     /// The stored angle, where it has a reading.
@@ -389,13 +372,11 @@ impl TurnEnd {
     }
 }
 
-/// Whether `record` holds none of the fields `names`.
 fn lacks(record: &NamedRecord<'_>, names: &[&str]) -> bool {
     let fields = record.fields();
     fields.is_complete() && !names.iter().any(|name| fields.contains(name))
 }
 
-/// The persistent identities that the bodies state for their members.
 #[derive(Default)]
 pub(super) struct BodyIdentities {
     /// The body that lists each feature, by entity.
@@ -405,8 +386,6 @@ pub(super) struct BodyIdentities {
 }
 
 impl BodyIdentities {
-    /// Add the body `body`, which lists `features` and whose list stores
-    /// `members` as entities with their identities.
     pub(super) fn add(
         &mut self,
         body: u32,
@@ -419,14 +398,12 @@ impl BodyIdentities {
             .extend(stated.map(|(member, identity)| ((body, member), identity)));
     }
 
-    /// The identity that the body of `feature` states for `member`.
     fn of(&self, feature: u32, member: u32) -> Option<u32> {
         let body = *self.bodies.get(&feature)?;
         self.members.get(&(body, member)).copied()
     }
 }
 
-/// What the profile record of a feature lists.
 enum Listed<'r, 'a> {
     /// The one element.
     Element(&'r NamedRecord<'a>),
@@ -440,40 +417,28 @@ enum Listed<'r, 'a> {
     },
 }
 
-/// Reads the operands of the features of one object graph.
 pub(super) struct Reader<'r, 'a> {
     pub(super) ctx: &'r DecodeContext<'r>,
     pub(super) named: &'r NamedRecords<'a>,
     pub(super) graph: &'a str,
     pub(super) graph_offset: u64,
-    /// The definition that holds the part's design.
     pub(super) scope: &'r ProductDefinitionId,
-    /// The sketches of the graph, by the feature that owns them.
     pub(super) sketches: &'r BTreeMap<&'r FeatureId, &'r SketchRecord>,
     pub(super) identities: BodyIdentities,
     pub(super) curves: SketchCurves<'r>,
-    /// The reads of listed operand records that are left.
     pub(super) reads: WorkBudget,
-    /// Whether the current feature hit a refusal from `reads`.
     pub(super) read_refused: Cell<bool>,
-    /// The value records that a feature owns. The first feature that reaches
-    /// a value owns it.
     pub(super) reached: BTreeSet<u32>,
-    /// The operand records whose values a feature owns.
     pub(super) entered: BTreeSet<u32>,
-    /// What each element that a transform refers to is.
     pub(super) elements: BTreeMap<u32, Option<shapes::Element>>,
-    /// The positions of the graph's datums and lines.
     pub(super) places: Placements<'r, 'a>,
     pub(super) open: Open,
     pub(super) names: Names<'r, 'a>,
 }
 
-/// The curves of sketches by their entities, each with its sketch.
 pub(super) type SketchCurves<'r> =
     BTreeMap<&'r SketchEntityId, (&'r SketchRecord, &'r PlanarCurve)>;
 
-/// The curves of `sketches`.
 pub(super) fn sketch_curves<'r>(
     sketches: &BTreeMap<&'r FeatureId, &'r SketchRecord>,
 ) -> SketchCurves<'r> {
@@ -486,7 +451,6 @@ pub(super) fn sketch_curves<'r>(
     curves
 }
 
-/// Whether `operation` takes no result state of a solid or surface body.
 pub(super) fn is_stateless(operation: &Operation) -> bool {
     matches!(
         operation,
@@ -500,7 +464,6 @@ pub(super) fn is_stateless(operation: &Operation) -> bool {
     )
 }
 
-/// The reads of listed operand records in a graph of `records` records.
 pub(super) fn listed_reads(records: usize) -> WorkBudget {
     WorkBudget::new(
         records
@@ -510,11 +473,9 @@ pub(super) fn listed_reads(records: usize) -> WorkBudget {
     )
 }
 
-/// The values that the reading of one feature reaches.
 type Values = Vec<Found>;
 
 impl<'r, 'a> Reader<'r, 'a> {
-    /// Charge one listed operand read, recording if this feature hit the cap.
     pub(super) fn charge_read(&self) -> bool {
         if self.reads.charge() {
             true
@@ -524,7 +485,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
     }
 
-    /// The operands of the feature `entity_id` and the values it owns.
     pub(super) fn feature(
         &mut self,
         entity_id: u32,
@@ -564,9 +524,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok((operands, values))
     }
 
-    /// The sketch of the profile of `record`, a feature of class `class`, for
-    /// which the profile record and the body state different persistent
-    /// identities.
     fn withheld(
         &self,
         record: &NamedRecord<'a>,
@@ -583,8 +540,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// Leave each pick of `sketch`, or of a part of it, that the feature
-    /// `record` makes with the record that it selects.
     fn withhold(
         &self,
         record: &NamedRecord<'a>,
@@ -609,7 +564,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(())
     }
 
-    /// The operands that `record` stores for a feature of class `class`.
     fn stored(&mut self, record: &NamedRecord<'a>, class: &str) -> Result<Operands, CodecError> {
         Ok(match class {
             "Pad" | "Pocket" => self.extrude(record)?,
@@ -655,9 +609,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// Own each value that the feature `record` selects, and each value of the
-    /// operand records that it selects. The first feature that reaches an
-    /// operand record owns its values.
     fn own(&mut self, record: &'r NamedRecord<'a>, values: &mut Values) -> Result<(), CodecError> {
         let mut open = vec![record];
         while let Some(record) = open.pop() {
@@ -677,7 +628,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(())
     }
 
-    /// Own the value of `record` where no earlier feature owns it.
     pub(super) fn take(
         &mut self,
         record: &NamedRecord<'a>,
@@ -709,7 +659,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(())
     }
 
-    /// The one entity that field `name` selects, alone or in a list.
     pub(super) fn chosen(record: &NamedRecord<'a>, name: &str) -> Option<u32> {
         match record.fields().entities(name) {
             [one] => Some(*one),
@@ -725,7 +674,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         self.named.record(self.graph, Self::chosen(record, name)?)
     }
 
-    /// The records that field `name` selects, in stored order.
     fn records(&self, record: &NamedRecord<'a>, name: &str) -> Vec<&'r NamedRecord<'a>> {
         record
             .fields()
@@ -736,7 +684,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .collect()
     }
 
-    /// The text that field `name` selects, where it is not blank.
     fn text(&self, record: &NamedRecord<'a>, name: &str) -> Option<NonBlankString> {
         match self.select(record, name)?.value()?.value {
             StoredValue::Text(text) => NonBlankString::new(text),
@@ -744,7 +691,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
     }
 
-    /// The value of kind `kind` that field `name` selects.
     fn value(
         &self,
         record: &NamedRecord<'a>,
@@ -790,7 +736,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The value of field `name` where it is not negative.
     fn unsigned(
         &self,
         record: &NamedRecord<'a>,
@@ -800,7 +745,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         self.parameter(record, name, kind, |stored| stored >= 0.0)
     }
 
-    /// The angle between zero and a half turn that field `name` selects.
     fn interior(
         &self,
         record: &NamedRecord<'a>,
@@ -812,7 +756,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map(Dimension::Parameter))
     }
 
-    /// The class and the number of the kind record that `Type` selects.
     fn kind(&self, record: &NamedRecord<'a>) -> Option<(&'a str, i32)> {
         let kind = self.select(record, "Type")?;
         Some((kind.class(), kind.value()?.integer()?))
@@ -864,7 +807,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    /// The axis or the plane of a sketch that `record` is.
     fn sketch_frame(&self, record: &NamedRecord<'a>) -> Result<Option<SketchPick>, CodecError> {
         let entity = match record.class() {
             HORIZONTAL_AXIS => PrincipalEntity::XAxis,
@@ -895,8 +837,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    /// Whether the record `entity_id` stands for an element of another
-    /// document.
     fn is_external(&self, entity_id: u32) -> bool {
         self.named
             .record(self.graph, entity_id)
@@ -908,7 +848,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             })
     }
 
-    /// The records that field `name` selects, each one time.
     pub(super) fn targets(
         &self,
         record: &NamedRecord<'a>,
@@ -945,7 +884,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// `SplitType` zero keeps the side that the normal of the tool points to.
     fn split(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let mut operands = self.tool(record, "SplitPlane")?;
         if operands.tool.is_some() {
@@ -957,8 +895,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(operands)
     }
 
-    /// The feature whose solid a Boolean absorbs. A body that it absorbs is no
-    /// operand of the record: the feature tree gives it.
     fn feature_tool(&self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let selected = self.select(record, "ToolList");
         if selected.is_none_or(|tool| !classes::BODY_FEATURES.contains(&tool.class())) {
@@ -967,7 +903,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         self.tool(record, "ToolList")
     }
 
-    /// The sketch that `record` is.
     pub(super) fn sketch(
         &self,
         record: &NamedRecord<'a>,
@@ -976,7 +911,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(self.sketches.get(&feature).copied())
     }
 
-    /// The one record that the profile record of field `name` lists.
     fn listed(
         &self,
         record: &NamedRecord<'a>,
@@ -1008,7 +942,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    /// `record` as a sketch, a curve of a sketch, or another element.
     fn drawn(&self, record: &NamedRecord<'a>) -> Result<Option<Drawn>, CodecError> {
         if self.is_external(record.entity.entity_id) {
             return self
@@ -1030,7 +963,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The section that the profile record of field `name` lists.
     fn profile(
         &mut self,
         record: &NamedRecord<'a>,
@@ -1090,8 +1022,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The wall of a thin feature, which the property `Thin` one marks.
-    /// `NeutralFiber` one centers the wall on the profile.
     fn wall(&mut self, record: &NamedRecord<'a>) -> Result<Option<Thickness>, CodecError> {
         let properties = record.properties();
         if properties.integer("Thin") != Some(1) {
@@ -1107,7 +1037,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(thickness.map(|id| Thickness::Symmetric(Dimension::Parameter(id))))
     }
 
-    /// The stored length of the limit that field `role` selects.
     fn limit_length(
         &self,
         record: &NamedRecord<'a>,
@@ -1121,8 +1050,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map(|length| length.stored))
     }
 
-    /// The direction of an extrude and whether the property `Rev` reverses it.
-    /// The profile of the feature gives its normal.
     fn heading_of_extrude(
         &mut self,
         record: &NamedRecord<'a>,
@@ -1150,8 +1077,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok((along, reversed))
     }
 
-    /// The start and the end of the feature `record`, where one of them is
-    /// stated. The other one is then `unread`.
     fn both<T>(
         &mut self,
         record: &NamedRecord<'a>,
@@ -1166,8 +1091,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .then(|| (start.unwrap_or_else(&unread), end.unwrap_or_else(&unread)))
     }
 
-    /// The limit of the feature `record` that has no reading, by its stored
-    /// kind.
     fn unread_limit<T>(&mut self, record: &NamedRecord<'a>, kind: Option<(&str, i32)>) -> Limit<T> {
         self.open.unread_limits.push(record.object.id.clone());
         kind.and_then(|(name, value)| NonBlankString::new(format!("{name} {value}")))
@@ -1188,8 +1111,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Some(End::Limit(self.unread_limit(record, kind))))
     }
 
-    /// The end that `limit` states for the feature `record`. `None` for a kind
-    /// without a reading.
     fn known_end(
         &mut self,
         record: &NamedRecord<'a>,
@@ -1271,8 +1192,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         .map(|(start, end)| Span::between(start.limit, end.limit))
     }
 
-    /// The end of a turn at the angle of field `angle`, or at the length of
-    /// the limit that field `limit` selects.
     fn angle_end(
         &mut self,
         record: &NamedRecord<'a>,
@@ -1303,8 +1222,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    /// The axis of a revolve: the center line of its sketch, or the sketch
-    /// line or the axis of its sketch that the feature selects.
     fn axis(
         &self,
         record: &NamedRecord<'a>,
@@ -1322,14 +1239,12 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(self.sketch_axis(axis, declaration, sketch))
     }
 
-    /// The center line of `sketch`, or its axis that the record `axis` selects.
     fn sketch_axis(
         &self,
         axis: Option<&NamedRecord<'a>>,
         declaration: &NamedRecord<'a>,
         sketch: &SketchRecord,
     ) -> Option<SketchPick> {
-        // An axis record without a direction selects no axis.
         let target = match axis.filter(|axis| !lacks(axis, &["Direction"])) {
             None => return self.center_line(declaration, sketch),
             Some(axis) => {
@@ -1354,7 +1269,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The sketch curve `id`, where `admits` holds for it.
     fn curve(
         &self,
         id: &SketchEntityId,
@@ -1367,8 +1281,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The element that gives the axis of a revolve, where it is no part of a
-    /// sketch.
     fn axis_record(&self, record: &NamedRecord<'a>) -> Result<Option<Target>, CodecError> {
         let direction = self
             .select(record, "Axis")
@@ -1379,7 +1291,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
     }
 
-    /// The center line of `sketch`, whose record is `declaration`.
     fn center_line(
         &self,
         declaration: &NamedRecord<'a>,
@@ -1395,7 +1306,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The record that the path of the sweep `record` selects.
     fn path_item(&self, record: &NamedRecord<'a>) -> Option<&'r NamedRecord<'a>> {
         self.select(record, "ExtendedCenterCurve")
             .and_then(|center| self.select(center, "Item"))
@@ -1507,10 +1417,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The thread whose major diameter, minor diameter, pitch, and length the
-    /// four fields select. A minor diameter that is not less than the major
-    /// one is not current. A name of a standard without a size, or a size
-    /// without a standard, is no designation and becomes an option.
     fn thread_spec(
         &self,
         record: &NamedRecord<'a>,
@@ -1563,10 +1469,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The `Mode` of a countersink tells its two current values. Mode zero is
-    /// the depth and the angle, one the depth and the diameter, and two the
-    /// diameter and the angle. A counterdrill is a counterbore with a cone from
-    /// its wall to the bore.
     fn recess(&mut self, record: &NamedRecord<'a>) -> Result<Recess, CodecError> {
         let Some(stored) = self.select(record, "TypeObject") else {
             let head = match record.properties().integer("Type") {
@@ -1634,9 +1536,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(recess.unwrap_or_default())
     }
 
-    /// The edge sets of the ribbons of `record`. A ribbon without a size field
-    /// has the size of the last ribbon of its class with one, and a variable
-    /// ribbon that of the last constant one.
     fn edge_sets<S>(
         &mut self,
         record: &NamedRecord<'a>,
@@ -1714,7 +1613,6 @@ impl<'r, 'a> Reader<'r, 'a> {
                     };
                     stations.push(station);
                 }
-                // The law between the points has no reading.
                 Ok(StoredSize::Stored {
                     size: (stations.len() > 1).then_some(BallRadius::Variable(stations)),
                     complete: false,
@@ -1724,8 +1622,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
     }
 
-    /// The radius of `stored` at its point: a point on an edge, which stores
-    /// its position, or a point feature.
     fn radius_at(&mut self, stored: &NamedRecord<'a>) -> Result<Option<RadiusAt>, CodecError> {
         let Some(vertex) = self.select(stored, "Vertex") else {
             return Ok(None);
@@ -1774,8 +1670,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// `Mode` 0 is two lengths. `Mode` 1, the default, is a length and an
-    /// angle.
     fn chamfer_size(
         &self,
         ribbon: &NamedRecord<'a>,
@@ -1809,7 +1703,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(StoredSize::Stored { size, complete })
     }
 
-    /// The two offsets of a wall, where their sum is a thickness.
     fn offsets(
         &mut self,
         record: &NamedRecord<'a>,
@@ -1868,8 +1761,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// The features that a pattern repeats: its list, and its item where the
-    /// list does not hold it.
     fn seeds(&self, record: &NamedRecord<'a>) -> Result<Vec<Target>, CodecError> {
         let mut seeds = self.targets(record, "ListSpec")?;
         if let Some(item) = self.only(record, "Item")? {
@@ -1880,7 +1771,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(seeds)
     }
 
-    /// The integer that field `name` selects.
     fn count(
         &self,
         record: &NamedRecord<'a>,
@@ -1891,8 +1781,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map(Dimension::Parameter))
     }
 
-    /// The seed's step count from the first instance. The stored position
-    /// starts at one, and position one states none.
     fn seed(&self, record: &NamedRecord<'a>, name: &str) -> Option<Dimension<u32>> {
         let position = self.select(record, name)?.value()?.integer()?;
         u32::try_from(position)
@@ -1902,8 +1790,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map(Dimension::Literal)
     }
 
-    /// The equal steps of the count, the step, and the seed position that
-    /// three fields select.
     fn steps<Q>(
         &self,
         record: &NamedRecord<'a>,
@@ -1938,7 +1824,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    /// The stored switches `names` of a pattern.
     fn switches(record: &NamedRecord<'a>, names: &[&str]) -> Vec<(String, OptionValue)> {
         let properties = record.properties();
         names
@@ -1961,8 +1846,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// `VertexList` names the point of each instance but the seed. Without it,
-    /// `ListSpec` selects the points, or the sketch that has them.
     fn points(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let mut points = self.targets(record, "VertexList")?;
         if points.is_empty() {
@@ -1986,7 +1869,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    /// A rectangular pattern has a run for each direction that it selects.
     fn rectangular(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let first = self.directed(record, "Line1", ["Nb1", "Step1", "i"])?;
         let second = self.directed(record, "Line2", ["Nb2", "Step2", "j"])?;
@@ -1999,7 +1881,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         self.pattern(record, Layout::Rectangular { first, second })
     }
 
-    /// A complete crown divides one turn by its count.
     fn circular(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let Some(axis) = self.only(record, "Direction")? else {
             return Ok(Operands::default());
@@ -2039,7 +1920,6 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 }
 
-/// The property `name` of `record`, which is zero or one.
 fn switch(record: &NamedRecord<'_>, name: &str) -> Option<bool> {
     match record.properties().integer(name)? {
         0 => Some(false),
@@ -2048,7 +1928,6 @@ fn switch(record: &NamedRecord<'_>, name: &str) -> Option<bool> {
     }
 }
 
-/// The one real of each of three properties of `record`.
 fn reals(record: &NamedRecord<'_>, names: [&str; 3]) -> Option<[f64; 3]> {
     let mut reals = [0.0; 3];
     for (real, name) in reals.iter_mut().zip(names) {
@@ -2060,14 +1939,12 @@ fn reals(record: &NamedRecord<'_>, names: [&str; 3]) -> Option<[f64; 3]> {
     Some(reals)
 }
 
-/// The components of the direction that `record` stores.
 fn vector(record: &NamedRecord<'_>) -> Option<[FiniteReal; 3]> {
     let [x, y, z] = reals(record, ["DX", "DY", "DZ"])?.map(FiniteReal::new);
     Some([x?, y?, z?])
         .filter(|components| components.iter().any(|component| component.get() != 0.0))
 }
 
-/// The axis of the part's own frame that `record` is.
 fn explicit_axis(record: &NamedRecord<'_>) -> Option<PrincipalEntity> {
     if record.class() != "GSMAxisExplicit" {
         return None;
@@ -2080,7 +1957,6 @@ fn explicit_axis(record: &NamedRecord<'_>) -> Option<PrincipalEntity> {
     }
 }
 
-/// The value that `record` stores, where it is a value record.
 pub(super) fn value(record: &NamedRecord<'_>) -> Result<Option<Value>, CodecError> {
     let (Some(kind), Some(suffix)) = (scalar_kind(record), record.value()) else {
         return Ok(None);

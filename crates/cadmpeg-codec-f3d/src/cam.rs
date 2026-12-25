@@ -63,9 +63,6 @@ fn read(
     Ok(())
 }
 
-/// Reads one CAM document. A document that cannot be read or exceeds the
-/// per-expansion budget is a loss and contributes no records; resource
-/// exhaustion of the whole decode propagates.
 fn read_entry(
     ctx: &DecodeContext<'_>,
     view: View<'_>,
@@ -125,8 +122,6 @@ fn record(node: XmlNode<'_>) -> bool {
     )
 }
 
-/// Element forms that other CAM documents name records with. The format
-/// does not state them, so a record in one of them stays in the native XML.
 fn unrecognised_form(node: XmlNode<'_>) -> bool {
     matches!(
         node.tag_name().name(),
@@ -134,8 +129,6 @@ fn unrecognised_form(node: XmlNode<'_>) -> bool {
     )
 }
 
-/// Per-document classification facts, computed in one pass so no record
-/// test rescans a subtree or an ancestor chain.
 struct Index<'a> {
     /// The archive entry of the document.
     member: String,
@@ -224,7 +217,6 @@ impl<'a> Index<'a> {
         self.setup_ancestor[id(node)]
     }
 
-    /// The elements below `node` that no nested record owns.
     fn local(&self, node: XmlNode<'a>) -> Cow<'_, [XmlNode<'a>]> {
         if record(node) {
             return Cow::Borrowed(self.locals.get(&id(node)).map_or(&[], Vec::as_slice));
@@ -245,8 +237,6 @@ impl<'a> Index<'a> {
     }
 }
 
-/// The numeric literal and unit suffix of an `expression` of the form
-/// `2mm`, `0.2cm`, `1000mmpm`, `10000rpm`.
 fn literal_suffix(expression: &str) -> Option<&str> {
     let expression = expression.trim();
     let split = expression
@@ -426,7 +416,6 @@ fn wcs(parameters: &[ManufacturingParameter]) -> ManufacturingWcs {
     }
 }
 
-/// The record's name: `displayName`, or `name`, where it is not blank.
 fn record_name(node: XmlNode<'_>) -> Option<&str> {
     ["displayName", "name"]
         .into_iter()
@@ -439,7 +428,6 @@ fn identity(member: &str, node: XmlNode<'_>, kind: &str) -> String {
     format!("{DOCUMENT_SCOPE}{kind}#{digest}:{}", node.range().start)
 }
 
-/// The strategy names the format states; every other name is `Other`.
 fn family(strategy: &str) -> ManufacturingStrategy {
     match strategy {
         "face" => ManufacturingStrategy::Face,
@@ -738,14 +726,9 @@ fn parse(
     Ok(())
 }
 
-/// The scope of a CAM record that no archive member scopes.
 const DOCUMENT_SCOPE: &str = "f3d:cam:";
-/// The start of the scope of a CAM record that an archive member scopes. The
-/// record keeps that id where the member is placed.
 pub(crate) const MEMBER_SCOPE: &str = "f3d:cam/";
 
-/// `text`, an id or a message of a document, with the CAM records that it
-/// names scoped to the archive member `member` that holds the document.
 fn scope_text(text: &str, member: &str) -> String {
     let scope = cadmpeg_ir::hash::digest::Sha256Digest::digest(member.as_bytes());
     text.replace(DOCUMENT_SCOPE, &format!("{MEMBER_SCOPE}{scope}:"))

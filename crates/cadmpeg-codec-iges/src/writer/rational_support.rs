@@ -31,8 +31,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-/// The largest degree `|p| + |q|` of the exact image of a parameter line of
-/// slope `p / q` on a sphere or torus that the writer states.
 const RATIONAL_SLOPE_DEGREE: i32 = 6;
 
 /// Rise in radians within which two loops that wind once lie at one height, so
@@ -43,15 +41,6 @@ const ONE_HEIGHT: f64 = 1e-9 * TAU;
 /// Bernstein weights are not all positive.
 const RATIONAL_PIECE_SPLITS: u32 = 8;
 
-/// The document with each cylinder, cone, sphere or torus face support
-/// restated as the rational B-spline surface that equals it over a domain
-/// that holds its faces, and the parameter curves of those faces restated
-/// on it. A face whose parameter curves are not all exact on the restated
-/// support keeps its model-space boundary: its parameter curves are removed
-/// and each is charged `writer.pcurve-omitted`. Only the supports that
-/// `admit` names are restated. Fails naming a face that no restated domain
-/// holds. The seam cuts name where a loop of a face passes the end of the
-/// turn that holds the face.
 pub(super) fn rational_analytic_supports<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
@@ -148,23 +137,16 @@ pub(super) fn rational_analytic_supports<'ir>(
     Ok((Cow::Owned(restated), losses, cuts))
 }
 
-/// An end of a parameter curve in the direction of its parameter.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum CurveEnd {
     Start,
     End,
 }
 
-/// The ends of parameter curves where a loop of a face on a restated support
-/// passes the end of the turn that holds the face: the end and the start of
-/// the two pieces of a curve cut there, and the ends of two curves that meet
-/// there. Each pair is in sorted order.
 #[derive(Default)]
 pub(super) struct SeamCuts(BTreeSet<[(String, CurveEnd); 2]>);
 
 impl SeamCuts {
-    /// Whether a loop passes the end of its turn where the end `first` of
-    /// one parameter curve meets the end `second` of the next.
     pub(super) fn cut_between(&self, first: (&str, CurveEnd), second: (&str, CurveEnd)) -> bool {
         let mut pair = [first, second].map(|(id, end)| (id.to_owned(), end));
         pair.sort();
@@ -172,9 +154,6 @@ impl SeamCuts {
     }
 }
 
-/// Removes the parameter curve uses of each face in `faces`, and each
-/// parameter curve record that no use then references, with one
-/// `writer.pcurve-omitted` note per removed record.
 fn model_space_boundaries(ir: &mut CadIr, faces: &[ModelSpaceFace]) -> Vec<LossNote> {
     let owners = faces
         .iter()
@@ -244,7 +223,6 @@ fn model_space_boundaries(ir: &mut CadIr, faces: &[ModelSpaceFace]) -> Vec<LossN
     notes
 }
 
-/// The finite start and end points of each bounded parameter curve.
 fn pcurve_ends<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
@@ -269,20 +247,10 @@ fn pcurve_ends<'ir>(
     Ok(ends)
 }
 
-/// Whether the second parameter is an angle, which a torus states.
 pub(super) fn v_periodic(form: &RevolvedForm) -> bool {
     matches!(form.profile, RevolvedProfile::Circular { offset, .. } if offset != 0.0)
 }
 
-/// The face side of each loop in `loops` that winds once around the
-/// support, as the whole periods each loop moves by so that the upper
-/// loop on a periodic parameter lies above the lower one, and the
-/// parameter values the domain must reach past the loops: a pole or apex
-/// that bounds the face, or one period past a lone loop on a periodic
-/// parameter. None where the loops do not bound one face on the support.
-///
-/// The sense of a face is against `S_u × S_v`, so in the parameter plane of
-/// each support a forward face lies to the left of its loops.
 pub(super) fn face_sides(
     form: &RevolvedForm,
     sense: Sense,
@@ -359,7 +327,6 @@ pub(super) fn face_sides(
     Some((shifts, reach))
 }
 
-/// The second parameters of the poles of a sphere and the apex of a cone.
 fn poles(form: &RevolvedForm) -> Vec<f64> {
     match form.profile {
         RevolvedProfile::Ruled { radius, slope, .. } if slope != 0.0 => vec![-radius / slope],
@@ -387,16 +354,12 @@ struct Restated {
     jumps: Vec<[(String, CurveEnd); 2]>,
 }
 
-/// A copy of a parameter curve for the uses on the loops of one face, which
-/// place the curve at another period than the face that first uses it.
 struct FaceCopy {
     source: String,
     id: PcurveId,
     loops: BTreeSet<String>,
 }
 
-/// Adds the copy of its source curve that `copy` names, and moves the uses of
-/// the source on its loops to the copy.
 fn face_copy(ir: &mut CadIr, copy: &FaceCopy) {
     let Some(mut pcurve) = ir
         .geometry
@@ -432,18 +395,12 @@ fn face_copy(ir: &mut CadIr, copy: &FaceCopy) {
     }
 }
 
-/// The pieces of a parameter curve that one face uses across the end of the
-/// turn that holds the face, in the order of the curve's parameter, each with
-/// its parameter range. A curve that meets another curve of its loop at that
-/// end, across the turn, is one piece.
 struct FaceSplit {
     source: String,
     loops: BTreeSet<String>,
     pieces: Vec<(PcurveId, [f64; 2])>,
 }
 
-/// Adds the pieces that `split` names, and replaces each use of the source
-/// curve on its loops with uses of the pieces in the direction of the use.
 fn face_split(ir: &mut CadIr, split: &FaceSplit) {
     let cut = ir
         .geometry
@@ -521,7 +478,6 @@ fn face_split(ir: &mut CadIr, split: &FaceSplit) {
     }
 }
 
-/// A face written with its model-space boundary only.
 struct ModelSpaceFace {
     face: String,
     surface: String,
@@ -553,7 +509,6 @@ impl Exact {
         }
     }
 
-    /// The end points in the direction of the use.
     fn traversed(&self) -> [Point2; 2] {
         if self.backward {
             [self.end, self.start]
@@ -562,7 +517,6 @@ impl Exact {
         }
     }
 
-    /// The curve ends in the direction of the use.
     fn traversed_ends(&self) -> [CurveEnd; 2] {
         if self.backward {
             [CurveEnd::End, CurveEnd::Start]
@@ -572,7 +526,6 @@ impl Exact {
     }
 }
 
-/// The slope `p / q` of a parameter line in lowest whole numbers, `q > 0`.
 #[derive(Clone, Copy)]
 struct Slope {
     p: i32,
@@ -580,7 +533,6 @@ struct Slope {
 }
 
 impl Slope {
-    /// The degree `|p| + q` of the exact image of the line.
     fn degree(self) -> Option<usize> {
         usize::try_from(self.p.unsigned_abs() + self.q.unsigned_abs()).ok()
     }
@@ -602,8 +554,6 @@ impl LoopImages {
         }
     }
 
-    /// The least and greatest value of the parameter `axis` on the loop,
-    /// absent for a loop of no curve.
     fn extent(&self, axis: usize) -> Option<[f64; 2]> {
         let [low, high] = self.span().extent[axis];
         (low.is_finite() && high.is_finite()).then_some([low, high])
@@ -626,10 +576,6 @@ impl LoopImages {
     }
 }
 
-/// The parameter curves of each loop of one face on a revolved support, or
-/// the reason the face keeps its model-space boundary. Each curve of the
-/// chain of a loop moves by whole turns of the `periodic` parameters to start
-/// where the curve before it ends.
 fn face_images(
     ends: &BTreeMap<&str, [Point2; 2]>,
     index: &TopologyIndex<'_>,
@@ -701,8 +647,6 @@ fn face_images(
     Some(Ok(loops))
 }
 
-/// The exact image of one parameter curve use on the restated support, or
-/// the reason it has none.
 fn exact_image(
     ends: &BTreeMap<&str, [Point2; 2]>,
     index: &TopologyIndex<'_>,
@@ -792,8 +736,6 @@ fn exact_image(
     )))
 }
 
-/// The slope `p / q` with `|p| + q` at most [`RATIONAL_SLOPE_DEGREE`] of a
-/// parameter line of extent `delta`.
 fn whole_slope(delta: Point2) -> Option<Slope> {
     if delta.u == 0.0 || delta.v == 0.0 {
         return None;
@@ -806,12 +748,6 @@ fn whole_slope(delta: Point2) -> Option<Slope> {
     })
 }
 
-/// The rational form of the revolved support `surface` over a domain that
-/// holds its faces, with the exact image of each parameter curve on it. A
-/// face that states no loop on a sphere or torus covers the whole support.
-/// The faces move by whole turns into the one window of a turn that holds
-/// the most of them. An error names the first face that this window does not
-/// hold.
 fn restated_support(
     ctx: &DecodeContext<'_>,
     ends: &BTreeMap<&str, [Point2; 2]>,
@@ -1055,7 +991,6 @@ fn restated_support(
             if let Some([low, high]) = heights.0 {
                 v_extent.include(low);
                 v_extent.include(high);
-                // The face reaches the apex where its edges lie on one side.
                 for apex in poles(form) {
                     if low >= apex || high <= apex {
                         v_extent.include(apex);
@@ -1119,12 +1054,10 @@ fn restated_support(
     }))
 }
 
-/// The whole turns that move the value `low` to at least `start`.
 fn window_turns(start: f64, low: f64) -> f64 {
     ((start - low - ANGULAR_TOLERANCE) / TAU).ceil() * TAU
 }
 
-/// The point `value` along the parameter `axis`.
 fn along(axis: usize, value: f64) -> Point2 {
     if axis == 0 {
         Point2::new(value, 0.0)
@@ -1133,13 +1066,6 @@ fn along(axis: usize, value: f64) -> Point2 {
     }
 }
 
-/// The start of one window of a turn of a periodic parameter, and the whole
-/// turns that move each face, of extent `extents` in that parameter, into
-/// that window, or none for a face that the window does not hold. The window
-/// starts at the least value of one face and holds the most faces. Of windows
-/// that hold equally many faces, the window of the face that comes first in
-/// the document applies. Without a face extent, no window applies and no
-/// face moves.
 fn shared_window(extents: &[Option<[f64; 2]>]) -> (Option<f64>, Vec<Option<f64>>) {
     let placed = |start: f64| {
         extents
@@ -1170,18 +1096,6 @@ fn shared_window(extents: &[Option<[f64; 2]>]) -> (Option<f64>, Vec<Option<f64>>
     )
 }
 
-/// Moves each loop of a face that does not turn around the other parameter
-/// by whole turns of the periodic parameter `axis` into one window of a
-/// turn. The loops that turn around the other parameter bound the face in
-/// `axis` and keep their places: the window starts at the least value of
-/// these loops and of `reach`, the bounds their face sides set. Without such
-/// loops, the window is the narrowest that holds the loops that turn around
-/// neither parameter, and of these windows the narrowest that holds every
-/// loop. The chain of a loop that turns around `axis` keeps each curve where
-/// the curve before it ends, except where it passes an end of the window: a
-/// curve that crosses that end is cut there, and its pieces lie at the two
-/// ends of the window; a curve that starts at that end and leaves the window
-/// moves by a turn to the other end.
 fn windowed(loops: &mut [LoopImages], axis: usize, reach: &[f64]) {
     let other = 1 - axis;
     let extents = |turning: bool| {
@@ -1250,7 +1164,6 @@ fn windowed(loops: &mut [LoopImages], axis: usize, reach: &[f64]) {
     }
 }
 
-/// The least value of the parameter `axis` on `image`.
 fn image_low(image: &Exact, axis: usize) -> f64 {
     if axis == 0 {
         image.start.u.min(image.end.u)
@@ -1259,11 +1172,6 @@ fn image_low(image: &Exact, axis: usize) -> f64 {
     }
 }
 
-/// `image` moved by `turns` of the parameter `axis`, in the window of a turn
-/// from `start`, and the turns of the curve after it in the chain. A curve
-/// that crosses an end of the window is cut there into two pieces, and the
-/// piece past that end moves by a turn to the other end. A curve that lies
-/// past an end moves by a turn and starts a turn after the curve before it.
 fn windowed_image(mut image: Exact, axis: usize, start: f64, turns: f64) -> (Vec<Exact>, f64) {
     let coordinate = |point: Point2| if axis == 0 { point.u } else { point.v };
     image.shift(along(axis, turns));
@@ -1337,7 +1245,6 @@ fn windowed_image(mut image: Exact, axis: usize, start: f64, turns: f64) -> (Vec
     (vec![head, tail], next)
 }
 
-/// Whether two parameter curve images start and end at the same points.
 fn same_ends(first: [Point2; 2], second: [Point2; 2]) -> bool {
     first.iter().zip(&second).all(|(first, second)| {
         (first.u - second.u).abs() <= ANGULAR_TOLERANCE
@@ -1345,8 +1252,6 @@ fn same_ends(first: [Point2; 2], second: [Point2; 2]) -> bool {
     })
 }
 
-/// The heights along the axis of the control points of the exact rational
-/// forms of the edge curves of `face`, which bound the heights of the face.
 fn edge_heights(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -1464,7 +1369,6 @@ fn rational_line(
 /// line parameter, its poles and its weights.
 type Piece = ([f64; 2], Vec<Point2>, Vec<f64>);
 
-/// A parameter line `start + s delta` with `delta = k (p, q)`.
 struct Line {
     start: Point2,
     delta: Point2,
@@ -1543,19 +1447,15 @@ impl Line {
     }
 }
 
-/// A real polynomial in `t` by its coefficients in increasing degree.
 #[derive(Clone)]
 struct Polynomial(Vec<f64>);
 
 impl Polynomial {
-    /// The real and imaginary parts `D`, `N` of `(1 + i w)^n` for `n ≥ 0`, or
-    /// of `(1 - i w)^|n|` for `n < 0`, for the linear `w = w[0] + w[1] t`.
     fn tangent_multiple(w: [f64; 2], n: i32) -> (Self, Self) {
         let sign = if n < 0 { -1.0 } else { 1.0 };
         let step = Self(vec![sign * w[0], sign * w[1]]);
         let (mut real, mut imaginary) = (Self(vec![1.0]), Self(vec![0.0]));
         for _ in 0..n.unsigned_abs() {
-            // (a + i b)(1 + i c) = (a - b c) + i (b + a c)
             let next_real = real.plus(&imaginary.times(&step).scaled(-1.0));
             imaginary = imaginary.plus(&real.times(&step));
             real = next_real;
@@ -1634,14 +1534,11 @@ impl Extent {
         *high = high.max(value);
     }
 
-    /// The extent, when it has positive width.
     fn bounds(&self) -> Option<[f64; 2]> {
         self.0.filter(|[low, high]| high > low)
     }
 }
 
-/// The angle `angle` within the range of `arc`, or `None` when it lies
-/// outside by more than [`ANGULAR_TOLERANCE`].
 fn angle_on(arc: &RationalArc, angle: f64) -> Option<f64> {
     let [first, last] = arc.range();
     (angle >= first - ANGULAR_TOLERANCE && angle <= last + ANGULAR_TOLERANCE)

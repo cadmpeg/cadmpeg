@@ -16,27 +16,17 @@ use crate::records::feature::derived_base::{
 };
 use crate::records::feature::scope::DesignParameterScope;
 
-/// The most readings of the stored states of one scope with owned states.
-/// Each reading after the first leaves out the histories that an earlier one
-/// did not read.
 // resource-cap: MAX_OWNED_READINGS = 4
 const MAX_OWNED_READINGS: usize = 4;
 
-/// The states of the scopes of one component that an item owns.
 #[derive(Clone, Copy)]
 pub(super) struct Owned<'a> {
-    /// The last of the states, and the state before the scope that stores it.
     pub(super) tail: Tail<'a>,
-    /// The item creates the component: its history holds no body before the
-    /// item.
     pub(super) created: bool,
-    /// The item can own a component whose record does not read; the other
-    /// fields then say nothing.
     pub(super) unread: bool,
 }
 
 impl Owned<'_> {
-    /// A component that an item can own and that is not read.
     const UNREAD: Self = Self {
         tail: Tail {
             state: None,
@@ -50,8 +40,6 @@ impl Owned<'_> {
     };
 }
 
-/// The states that timeline items own, by stream and record index of the
-/// item, or of the scope that takes the position of the item.
 #[derive(Default)]
 pub(super) struct Items<'a> {
     owned: HashMap<(&'a str, u64), Vec<Owned<'a>>>,
@@ -61,12 +49,9 @@ pub(super) struct Items<'a> {
     /// The scopes, by stream and record index, that an item would own if the
     /// document did not link them to another item.
     left: HashSet<(&'a str, u64)>,
-    /// Why no owned state of a history is taken, by history index.
     pub(super) unread: BTreeMap<usize, String>,
 }
 
-/// One component of an item: the record of its scope, or its owner
-/// collection where the item creates it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Component {
     Derived(u32),
@@ -74,7 +59,6 @@ enum Component {
 }
 
 impl<'a> Items<'a> {
-    /// The items of `records`, which take no state of the scopes they own.
     pub(super) fn stateless(records: &'a Records) -> Self {
         Self {
             creating: records
@@ -89,7 +73,6 @@ impl<'a> Items<'a> {
         }
     }
 
-    /// The items of `records` that own scopes, which bind `histories`.
     pub(super) fn new(records: &'a Records, histories: &'a HashMap<String, String>) -> Self {
         let scopes = &records.design_parameter_scopes;
         let items = timeline_items(&records.design_feature_timelines);
@@ -99,8 +82,6 @@ impl<'a> Items<'a> {
             .iter()
             .map(|scope| (stream_of(scope), u64::from(scope.record_index)))
             .collect::<HashSet<_>>();
-        // The scopes that the document links to a timeline item, which holds
-        // their states.
         let linked = scopes
             .iter()
             .filter(|scope| items.contains(&(stream_of(scope), u64::from(scope.record_index))))
@@ -114,8 +95,6 @@ impl<'a> Items<'a> {
             .collect::<HashSet<_>>();
         let mut components =
             BTreeMap::<(&str, u64), BTreeMap<Component, Vec<&DesignParameterScope>>>::new();
-        // The streams with a component that no item is known to own, and
-        // whether a component-mirror item can own it.
         let mut unread = HashSet::<(&'a str, bool)>::new();
         let mut left = HashSet::new();
         for scope in scopes {
@@ -129,8 +108,6 @@ impl<'a> Items<'a> {
             let named = named_owner(scope)
                 .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
             if scope.component_unread && named.is_none() && !is_linked {
-                // Either kind of item can own a derived base scope that names
-                // no timeline item.
                 unread.insert((stream, false));
                 if derived {
                     unread.insert((stream, true));
@@ -210,7 +187,6 @@ impl<'a> Items<'a> {
         }
     }
 
-    /// These states for the timeline items `items` alone.
     pub(super) fn within(mut self, items: &BTreeMap<FeatureId, (String, u64)>) -> Self {
         let members = items
             .values()
@@ -220,10 +196,6 @@ impl<'a> Items<'a> {
         self
     }
 
-    /// What `read` gives with these states, once it reads each history that
-    /// they lie in and that no earlier reading left unread. `read` returns
-    /// also why a history that owned states bind is not read. `None`
-    /// where [`MAX_OWNED_READINGS`] readings do not suffice.
     pub(super) fn settle<T>(
         mut self,
         mut read: impl FnMut(&Self) -> Result<(BTreeMap<usize, String>, T), CodecError>,
@@ -239,12 +211,10 @@ impl<'a> Items<'a> {
         Ok(None)
     }
 
-    /// Whether the item `record` creates the component of a scope.
     pub(super) fn creates(&self, stream: &str, record: u64) -> bool {
         self.creating.contains(&(stream, record))
     }
 
-    /// Whether an item leaves the scope `record` to the item that links it.
     pub(super) fn leaves(&self, stream: &str, record: u64) -> bool {
         self.left.contains(&(stream, record))
     }
@@ -257,11 +227,6 @@ impl<'a> Items<'a> {
         self.owned.get(&(stream, record)).map(Vec::as_slice)
     }
 
-    /// `kind`, the state of an item by its own scope tail, with the states
-    /// `owned` of the scopes that the item owns. An item whose tail is read
-    /// and binds no state keeps `kind`, and so does an item none of whose
-    /// owned states lies in one of `histories`. `body_states` are the native
-    /// ids of the states that hold a body.
     pub(super) fn kind(
         &self,
         kind: Kind,
@@ -282,8 +247,6 @@ impl<'a> Items<'a> {
         }
     }
 
-    /// Why no state of `owned` is placed, for an item with no state of its
-    /// own.
     pub(super) fn unplaced(
         &self,
         owned: &[Owned<'_>],
@@ -294,8 +257,6 @@ impl<'a> Items<'a> {
         (parts.is_empty() && !open.is_empty()).then(|| joined(open))
     }
 
-    /// The states of `kind` and `owned`, one for each history, and why others
-    /// are not placed.
     fn parts(
         &self,
         kind: &Kind,
@@ -344,8 +305,6 @@ fn joined(reasons: BTreeSet<String>) -> String {
     reasons.into_iter().collect::<Vec<_>>().join("; ")
 }
 
-/// The states that `scopes`, the scopes of `component`, store. The last of
-/// them is not known where one of `scopes` stores none.
 fn state<'a>(
     component: Component,
     scopes: &[&'a DesignParameterScope],
@@ -384,8 +343,6 @@ fn state<'a>(
     }
 }
 
-/// Where the state after the item lies among `histories` for the component
-/// of `owned`, or why it is not placed.
 fn place(
     owned: &Owned<'_>,
     histories: &[History<'_>],

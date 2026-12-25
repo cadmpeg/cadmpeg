@@ -13,8 +13,6 @@ use crate::units::{OrthonormalFrame3, UnitVector3};
 
 mod source_bounds;
 
-/// A degree-one spline that is proved to lie within `tolerance` of a
-/// projection over `range`.
 pub(super) fn fit(
     index: &ModelIndex<'_>,
     projection: &ProjectionCurvePayload,

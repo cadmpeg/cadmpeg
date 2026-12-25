@@ -282,7 +282,6 @@ mod tests {
 
     #[test]
     fn decodes_literal_non_block_stream() {
-        // Nine-bit LSB-first codes 65, 66, 67.
         let stream = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
         assert_eq!(decode(&stream, 3), Some(b"ABC".to_vec()));
         assert_eq!(decode(&stream, 4), None);

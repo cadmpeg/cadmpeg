@@ -45,8 +45,6 @@ fn direct_sketch_point_selection_reads_owner_and_persistent_ids() {
     assert_eq!(selection.next_byte_offset, 270);
 }
 
-/// A direct sketch-point selection of input 100 whose identity record carries
-/// `identity` after its indexed header.
 fn sketch_point_selection(identity: &[u8]) -> Vec<u8> {
     let record_index = 100;
     let mut bytes = selection_envelope_head(

@@ -19,27 +19,20 @@ use crate::loss::RhinoLossCode;
 use crate::rich_text;
 use crate::views::layouts::{DetailView, Frame, Space};
 
-/// Where a dimension object lies, as the document resolves it.
 pub(crate) struct Site<'a> {
     pub(crate) key: &'a IdentityKey,
     pub(crate) name: &'a str,
     pub(crate) visible: Option<bool>,
-    /// The object record.
     pub(crate) record: &'a str,
     pub(crate) space: Space,
     pub(crate) frame: Option<Frame>,
-    /// The detail view the dimension measures through.
     pub(crate) detail: Option<&'a DetailView>,
-    /// Page lengths and model lengths have one unit.
     pub(crate) one_unit: bool,
 }
 
-/// The annotations a dimension object states.
 pub(crate) struct Projected {
     pub(crate) annotations: Vec<PmiAnnotation>,
-    /// The dimension whose nominal is computed from its points.
     pub(crate) derived_nominal: Option<PmiId>,
-    /// What is not stated, and why.
     pub(crate) losses: Vec<(RhinoLossCode, &'static str)>,
 }
 
@@ -58,7 +51,6 @@ pub(crate) fn project(
     .project()
 }
 
-/// The text a dimension shows in place of its number.
 pub(super) enum ShownText {
     Number,
     Text(String),
@@ -66,7 +58,6 @@ pub(super) enum ShownText {
     Template(String),
 }
 
-/// The text that `text` shows, where `<>` stands for the number.
 pub(super) fn shown_text(text: &str) -> ShownText {
     let Some(plain) = rich_text::plain(text) else {
         return ShownText::Template(text.to_owned());
@@ -189,7 +180,6 @@ impl Projection<'_, '_, '_> {
         losses
     }
 
-    /// The dimension, and whether its nominal is computed from its points.
     fn semantic(&mut self) -> Result<(PmiDimension, bool), CodecError> {
         use PmiDimensionKind as Kind;
         let (kind, axis) = match &self.dimension.definition {
@@ -233,7 +223,6 @@ impl Projection<'_, '_, '_> {
         } else {
             PmiQuantity::Length
         };
-        // A page length states a model length where the two have one unit.
         let one_unit = angular
             || self.site.space == Space::Model
             || self.site.one_unit
@@ -264,7 +253,6 @@ impl Projection<'_, '_, '_> {
         Ok((stated, derived))
     }
 
-    /// The text that stands in place of the number.
     fn text(&mut self) -> Result<Option<String>, CodecError> {
         let dimension = self.dimension;
         let source = match &dimension.family {
@@ -359,7 +347,6 @@ impl Projection<'_, '_, '_> {
         Ok(())
     }
 
-    /// The point `point` of the dimension's plane, in the placement's frame.
     fn point_option(&mut self, key: &str, point: [f64; 2]) -> Result<(), CodecError> {
         match self
             .site

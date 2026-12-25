@@ -48,8 +48,6 @@ fn tessellation_error(message: impl Into<String>) -> TessellationError {
 }
 
 /// One mesh vertex carrying its shading normal.
-// A source states raw coordinates; a `Tessellation` holds the admitted row,
-// whose position is a `FinitePoint3` and whose normal is a `FiniteVector3`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -61,8 +59,6 @@ pub struct ShadedVertex<P = Point3, N = Vector3> {
 }
 
 /// One triangle carrying a shading normal at each of its corners.
-// A source states raw normals; a `Tessellation` holds the admitted row, whose
-// normals are `FiniteVector3` values.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -160,10 +156,6 @@ impl<V> Strips<V> {
         self.0.iter_mut().flat_map(Strip::vertices_mut)
     }
 
-    /// Map every vertex in strip order, keeping each strip's vertex count.
-    ///
-    /// Every strip keeps the count the mint proved, so the mapped strips
-    /// satisfy the same proof without a second check.
     fn try_map<W, E>(self, mut map: impl FnMut(V) -> Result<W, E>) -> Result<Strips<W>, E> {
         self.0
             .into_iter()
@@ -222,9 +214,6 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strips<V> {
 /// per-corner normals and never both, and never a normal run that does not
 /// cover the mesh. A strip owns the vertices it spans, so a strip mesh states
 /// neither a triangle list nor a vertex total: both are derived.
-// A source states raw positions and normals. A `Tessellation` holds the
-// admitted mesh, whose positions are `FinitePoint3` values and whose normals
-// are `FiniteVector3` values.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -263,17 +252,10 @@ pub enum TessellationMesh<P = Point3, N = Vector3> {
     },
 }
 
-/// Expand strip runs into triangles in strip order.
-///
-/// [`Strips::new`] proves the strips span no more vertices than a `u32` index
-/// can name, so every index below is in range and the expansion is total.
 fn strip_triangles<V>(strips: &Strips<V>) -> Vec<[u32; 3]> {
     let mut triangles = Vec::new();
     let mut base: u32 = 0;
     for strip in strips.as_slice() {
-        // The walk counts in the `u32` the proof is stated in, so no in-memory
-        // count is narrowed here. A strip holds two more vertices than it has
-        // triangles, so `index` ends at the strip's vertex count less two.
         let mut index: u32 = 0;
         for _ in 0..strip.triangle_count() {
             let a = base + index;
@@ -551,10 +533,6 @@ impl<P: Copy, N: Copy> TessellationMesh<P, N> {
         }
     }
 
-    /// Edit every vertex position in place, keeping every accepted edit.
-    ///
-    /// A refusal leaves the mesh partly edited, so the caller owns the copy
-    /// that states the prior positions.
     fn apply_positions(
         &mut self,
         mut edit: impl FnMut(&mut P) -> Result<(), TessellationError>,
@@ -584,10 +562,6 @@ impl<P: Copy, N: Copy> TessellationMesh<P, N> {
         Ok(())
     }
 
-    /// Edit every shading normal in place, keeping every accepted edit.
-    ///
-    /// A refusal leaves the mesh partly edited, so the caller owns the copy
-    /// that states the prior normals.
     fn apply_normals(
         &mut self,
         mut edit: impl FnMut(&mut N) -> Result<(), TessellationError>,
@@ -663,8 +637,6 @@ impl<P, N> TessellationMesh<P, N> {
         })
     }
 
-    /// Map every vertex position in mesh order, keeping the triangles, the
-    /// strip spans and the normals.
     fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
@@ -713,8 +685,6 @@ impl<P, N> TessellationMesh<P, N> {
         })
     }
 
-    /// Map every shading normal in mesh order, keeping the positions, the
-    /// triangles and the strip spans.
     fn try_map_normals<M, E>(
         self,
         mut normal: impl FnMut(N) -> Result<M, E>,
@@ -793,13 +763,11 @@ impl TessellationMesh<FinitePoint3, FiniteVector3> {
     }
 }
 
-/// Admit one mesh position whose every coordinate is finite.
 fn admit_vertex(point: Point3) -> Result<FinitePoint3, TessellationError> {
     FinitePoint3::new(point)
         .ok_or_else(|| tessellation_error("vertices contain a non-finite coordinate"))
 }
 
-/// Admit one shading normal whose every component is finite.
 fn admit_normal(normal: Vector3) -> Result<FiniteVector3, TessellationError> {
     FiniteVector3::new(normal)
         .ok_or_else(|| tessellation_error("normals contain a non-finite coordinate"))
@@ -1221,9 +1189,6 @@ fn require_triangle_indices<'a>(
     Ok(())
 }
 
-/// Requires each triangle of `mesh` to name vertices of it. A strip's
-/// triangles do so by construction: [`Strips::new`] proves that the vertex
-/// span fits a `u32` index, and [`Strip::new`] that a row holds a triangle.
 fn require_mesh_indices<P, N>(mesh: &TessellationMesh<P, N>) -> Result<(), TessellationError> {
     match mesh {
         TessellationMesh::List {
@@ -1336,8 +1301,6 @@ fn require_colors(
     }
 }
 
-/// Claims in `memberships` each triangle of `triangles`, which must rise
-/// strictly and name no triangle that is already claimed.
 fn claim_triangles(triangles: &[u32], memberships: &mut [bool]) -> bool {
     triangles
         .windows(2)
@@ -1795,8 +1758,6 @@ impl TessellationChannel {
             ));
         }
         let element_count = match std::num::NonZeroUsize::new(item_size_usize) {
-            // A zero item size is admitted only with empty data, checked
-            // above, so the channel holds no element.
             None => 0,
             Some(item_size) => data.len() / item_size,
         };
@@ -1950,7 +1911,6 @@ impl JsonSchema for TessellationChannel {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_name, NonBlankString, "name");
 cadmpeg_core::named_optional_field!(deserialize_color, Color, "color");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");

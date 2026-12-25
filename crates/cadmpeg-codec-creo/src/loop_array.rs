@@ -30,7 +30,6 @@ const PROTOTYPE_FIELDS: [&[u8]; 8] = [
     b"object_data",
 ];
 
-/// Layout marker between the loop-array label and its array opener.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LayoutMarker {
     /// The `f2` marker.
@@ -48,59 +47,37 @@ impl serde::Serialize for LayoutMarker {
     }
 }
 
-/// One validated `lo_array` frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoopArrayFrame {
-    /// Byte offset of the `lo_array` label.
     pub(crate) offset: usize,
     /// Optional layout marker immediately after the label: `f2` or `f3`.
     /// Older frames omit this marker and begin directly with `f8`.
     pub(crate) variant: Option<LayoutMarker>,
-    /// Stored loop-array slot extent.
     pub(crate) declared_count: u32,
-    /// Native class reference from the frame header and prototype close.
     pub(crate) class_id: u32,
-    /// Byte offset immediately after the named prototype close.
     pub(crate) prototype_end: usize,
-    /// Byte offset of the next array label or the section end.
     pub(crate) end: usize,
-    /// Additional validated rows exceed the declared extent.
     pub(crate) overfull: bool,
 }
 
-/// One complete positional `lo_array` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoopArrayRecord {
-    /// Owning frame label offset.
     pub(crate) frame_offset: usize,
-    /// `lo_id` compact integer.
     pub(crate) lo_id: u32,
-    /// `lo_type` compact integer.
     pub(crate) lo_type: u32,
-    /// `lo_subtype` compact integer.
     pub(crate) lo_subtype: u32,
-    /// `feat_id` compact integer.
     pub(crate) feature_id: u32,
-    /// Raw compact-integer `attributes` value.
     pub(crate) attributes: u32,
-    /// `direction` compact integer.
     pub(crate) direction: u32,
-    /// `next_lo_ptr` compact integer.
     pub(crate) next_lo_ptr: u32,
-    /// Exact row body from the first body byte through its `e3` close.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the fixed row prefix.
     pub(crate) offset: usize,
-    /// Byte offset of the first body byte.
     pub(crate) body_offset: usize,
 }
 
-/// Results of scanning all `lo_array` frames in one section payload.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LoopArrayScan {
-    /// Validated frame headers and named prototypes.
     pub(crate) frames: Vec<LoopArrayFrame>,
-    /// Complete positional rows from non-overfull frames.
     pub(crate) records: Vec<LoopArrayRecord>,
 }
 
@@ -193,9 +170,6 @@ fn row_end(data: &[u8], body_start: usize, end: usize) -> Option<usize> {
         if matches!(token.kind, psb::TokenKind::CompoundClose) {
             return Some(cursor);
         }
-        // `token_at` answers only for an offset inside `data`, so every token
-        // it states spans at least its own head byte. A zero-length token would
-        // not advance the walk, and the mint refuses it instead of flooring it.
         cursor = cursor.checked_add(std::num::NonZeroUsize::new(token.length)?.get())?;
     }
     None
@@ -291,7 +265,6 @@ fn parse_frame(
     ))
 }
 
-/// Retain structurally complete `lo_array` frames and positional rows.
 pub(crate) fn scan(data: &[u8]) -> LoopArrayScan {
     let mut result = LoopArrayScan::default();
     let mut search = 0;

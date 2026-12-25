@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native XML tag and operation-kind helpers for write.
 
-/// Whether `name` is an XML name without a colon, the only element or
-/// attribute name a written Keywords text can hold.
-///
-/// The reader parses with namespaces: a colon starts a prefix, and the text
-/// declares none. The ranges are the `NameStartChar` and `NameChar`
-/// productions of XML 1.0, which the reader applies.
 pub(crate) fn valid_xml_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(name_start)
@@ -44,8 +38,6 @@ fn name_start(character: char) -> bool {
     )
 }
 
-/// Whether an XML document can hold `character`, literally or as a character
-/// reference (the `Char` production of XML 1.0).
 pub(crate) fn xml_char(character: char) -> bool {
     matches!(
         character,

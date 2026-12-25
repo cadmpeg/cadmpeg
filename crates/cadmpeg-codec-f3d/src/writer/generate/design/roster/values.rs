@@ -15,12 +15,8 @@ use sha2::{Digest, Sha256};
 
 use crate::writer::generate::presentation::deterministic_guid;
 
-/// 2026-01-01T00:00:00 UTC in microseconds: the timestamp of the component
-/// record where the document states no save time.
 const COMPONENT_TIME: u64 = 1_767_225_600_000_000;
-/// Microseconds from the component record's timestamp to the scope's.
 const SCOPE_DELAY: u64 = 1000;
-/// Microseconds from the scope's timestamp to the result owner's.
 const RESULT_DELAY: u64 = 7;
 /// Millimetres per centimetre: Design records store lengths in centimetres.
 const MM_PER_CM: f64 = 10.0;
@@ -50,8 +46,6 @@ pub(super) struct BodyBox {
 }
 
 impl BodyBox {
-    /// The six values a Scene record stores: `(xmax, ymax, zmax, xmin,
-    /// ymin, zmin)`.
     pub(super) fn scene(&self) -> [f64; 6] {
         let ([x0, y0, z0], [x1, y1, z1]) = (self.min, self.max);
         [x1, y1, z1, x0, y0, z0]
@@ -69,7 +63,6 @@ impl BodyBox {
     }
 }
 
-/// Why a design's unit system fell back to `MmMKS`.
 #[derive(Clone, Copy)]
 pub(super) enum UnitFallback {
     /// The document declares no length unit.
@@ -79,20 +72,15 @@ pub(super) enum UnitFallback {
     Unmodeled(UnitSymbol),
 }
 
-/// The values of one written design.
 pub(in crate::writer::generate) struct Values {
     pub(in crate::writer::generate) stamps: Timestamps,
     /// The seed of every fresh GUID of the archive.
     seed: String,
-    /// The unit-system record `AssetSettings` names.
     pub(super) unit_system: u32,
     /// Why the unit system fell back to `MmMKS` (record 67), where it did.
     pub(super) unit_system_fallback: Option<UnitFallback>,
     pub(super) name: String,
-    /// The document up axis `AssetSettings` stores as its direction pair.
     pub(super) up_axis: Option<UpAxis>,
-    /// The vertex box of each result body, in body order; `None` where the
-    /// body's vertices span no extent.
     pub(super) boxes: Vec<Option<BodyBox>>,
 }
 
@@ -137,19 +125,15 @@ impl Values {
         }
     }
 
-    /// The fresh GUID of `role` in this archive, in uppercase.
     pub(super) fn guid(&self, role: &str) -> String {
         deterministic_guid(role, &self.seed)
     }
 
-    /// The fresh GUID of `role` in this archive, in lowercase.
     pub(super) fn lower_guid(&self, role: &str) -> String {
         self.guid(role).to_ascii_lowercase()
     }
 }
 
-/// The unit-system record of the document's length unit, or `None` when the
-/// document states none or a unit outside Fusion's five custom unit systems.
 fn unit_system(length: Option<UnitSymbol>) -> Option<u32> {
     Some(match length? {
         UnitSymbol::Mm => 67,

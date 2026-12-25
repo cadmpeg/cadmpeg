@@ -259,7 +259,6 @@ fn a_declared_count_that_differs_stops_the_table() {
     );
 }
 
-/// The third row's offset and the offset of its `tha_ref` byte.
 fn third_row() -> (Vec<u8>, usize, usize) {
     let payload = members_table();
     let third_row = payload

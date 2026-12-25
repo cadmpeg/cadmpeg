@@ -28,8 +28,6 @@ type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 static INPUT: Anchor = Anchor::Input;
 
-/// Checks every feature whose definition, in the configuration of a stored
-/// input state, joins.
 pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: &mut Vec<Finding>) {
     let records = &index.records;
     let ir = records.ir;
@@ -108,8 +106,6 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, states: &States<'a>, findings: 
     }
 }
 
-/// `(has_any_body, has_solid_or_general_body)` for a stored state; `None`
-/// where a chain does not resolve.
 fn input_body_presence<'a>(
     states: &States<'a>,
     state: &Stored<'a>,
@@ -142,10 +138,6 @@ fn input_body_presence<'a>(
     }
 }
 
-/// Top-down short-circuit walk matching bottom-up replay of `layers` over
-/// `bottom`: tracks shadowed/removed ids from newest layer down so the last
-/// entry for each body id decides its kind and returns early once a solid or
-/// general body is found.
 fn chain_body_presence<'a>(
     layers: &[(&'a crate::document::Topology, &FastSet<&'a str>)],
     bottom: Option<&Extent<'a>>,
@@ -181,8 +173,6 @@ fn chain_body_presence<'a>(
     (has_any, false)
 }
 
-/// Whether one of the bodies of a stored state has no region there. A body
-/// whose mark says that the document leaves a region out does not count.
 fn holds_emptied_body<'a>(
     states: &States<'a>,
     state: &Stored<'a>,
@@ -263,9 +253,6 @@ fn has_unfilled_marked_body<'a>(
         .any(|(id, body)| body.unstated.is_none() && !filled.contains(id))
 }
 
-/// Whether `operation` builds a solid: a solid or thin-walled result of a
-/// swept, primitive, or implicit solid, a rib, a thickening, or a boundary
-/// fill.
 fn builds_solid(operation: &FeatureOperation) -> bool {
     matches!(
         operation,

@@ -71,9 +71,6 @@ fn invalid_entity_parameters_report_projection_losses() {
         let [loss] = named.as_slice() else {
             panic!("{entity_type}: one loss names the reason: {named:#?}");
         };
-        // The projection keeps the native record of a CSG primitive and of
-        // an annotation; it gives up the others, and the one give-up carries
-        // the codec loss's text.
         if matches!(entity_type, 150 | 212) {
             assert_eq!(loss.code, code, "{entity_type}");
         } else {
@@ -101,7 +98,6 @@ fn an_entity_that_needs_a_given_up_entity_is_dropped_with_it_and_others_keep_the
     let image = super::CardImage::new(&[], crate::representation::Representation::FixedAscii);
     let ids = super::GivenUpIds::new(&image, &[], &[]).unwrap();
     let mut entries = (1..=21).step_by(2).map(curve_entry).collect::<Vec<_>>();
-    // D15 is a loop, which the projection names by no record of its own.
     entries[7].entity_type = 508;
     let entry = |sequence: u32| &entries[usize::try_from(sequence / 2).unwrap()];
     let note = |sequence| super::geometry_note(entry(sequence), format_args!("D{sequence}"));
@@ -116,22 +112,16 @@ fn an_entity_that_needs_a_given_up_entity_is_dropped_with_it_and_others_keep_the
         );
     };
     let mut losses = Vec::new();
-    // D1 is unreadable. D3 needs D1, and D5 needs D3.
     super::give_up(&mut losses, entry(1), Cause::Unreadable, note(1));
     needing(&mut losses, 3, 1, Cause::Unreadable);
     needing(&mut losses, 5, 3, Cause::Undecoded);
-    // D7 needs D17, which has no give-up.
     needing(&mut losses, 7, 17, Cause::Unreadable);
-    // D9 and D11 need each other.
     needing(&mut losses, 9, 11, Cause::Undecoded);
     needing(&mut losses, 11, 9, Cause::Undecoded);
-    // D13 is unreadable and also needs D1.
     needing(&mut losses, 13, 1, Cause::Undecoded);
     super::give_up(&mut losses, entry(13), Cause::Unreadable, note(13));
-    // D15 needs D1, and D19 needs D15.
     needing(&mut losses, 15, 1, Cause::Undecoded);
     needing(&mut losses, 19, 15, Cause::Undecoded);
-    // D21 needs D23, which has no Directory Entry: the pointer is dangling.
     needing(&mut losses, 21, 23, Cause::Undecoded);
     let by_sequence = entries
         .iter()
@@ -140,8 +130,6 @@ fn an_entity_that_needs_a_given_up_entity_is_dropped_with_it_and_others_keep_the
 
     super::settle_needs(&mut losses, &by_sequence, &ids).unwrap();
 
-    // An entity given up on its own keeps the cause of its marker, except
-    // that a dangling pointer is unreadable whatever the marker says.
     let charged = losses
         .iter()
         .filter(|loss| gives_up(&loss.code))
@@ -157,9 +145,6 @@ fn an_entity_that_needs_a_given_up_entity_is_dropped_with_it_and_others_keep_the
             (21, Cause::Unreadable.kind()),
         ]
     );
-    // Each give-up keeps the `why` that `give_up_entities` folds into it.
-    // The `why` of a dropped entity goes, also of D15, which has no projected
-    // record to drop: the give-up of D1 is the one entry for the lost fact.
     let whys = losses
         .iter()
         .filter(|loss| loss.code == crate::loss::IgesLossCode::GeometryNotProjected.kind())

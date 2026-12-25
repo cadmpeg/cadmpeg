@@ -10,20 +10,10 @@ use crate::math::Point3;
 use crate::scalar::FiniteReal;
 use cadmpeg_core::decode::WorkBudget;
 
-/// Grid subdivisions per axis for the unseeded coarse start grid.
 pub(super) const COARSE_GRID: usize = 8;
-/// Nodes per axis on the coarse start grid.
 pub(super) const COARSE_AXIS: usize = COARSE_GRID + 1;
-/// Total nodes on the coarse start grid (`9 * 9 = 81`).
 pub(super) const COARSE_NODES: usize = COARSE_AXIS * COARSE_AXIS;
 
-/// The first poles, as `[u, v]`, of the knot spans on which `surface` can come
-/// within `reach` of `point`. Over one knot span a surface with positive
-/// weights lies in the box of the poles that act on it. `None` where a weight
-/// is not positive.
-///
-/// Each span along `u` costs one unit of work, and one unit for each span along
-/// `v` where its poles come near the point.
 pub(super) fn spans_near(
     surface: &NurbsSurface,
     point: Point3,
@@ -63,7 +53,6 @@ pub(super) fn spans_near(
     Some(spans)
 }
 
-/// The coarse-grid hull of one surface.
 pub(super) enum CoarseHullState {
     Unbuilt,
     /// The surface states no bounds.
@@ -72,8 +61,6 @@ pub(super) enum CoarseHullState {
 }
 
 impl CoarseHullState {
-    /// The hull of `surface` at the coarse start nodes, built at the first
-    /// call, or `None` when the surface states no bounds.
     pub(super) fn get_or_build<'ctx, 'arena: 'ctx>(
         &mut self,
         admission: EvaluationAdmission<'ctx, 'arena>,
@@ -92,7 +79,6 @@ impl CoarseHullState {
     }
 }
 
-/// The bounding boxes of the poles that state each coarse start node.
 pub(super) struct CoarseHull {
     /// Unique `(u_span, v_span)` support pole boxes (`None` if out of bounds or
     /// any pole has weight `<= 0`). Length is in `1..=COARSE_NODES`.
@@ -168,13 +154,10 @@ impl CoarseHull {
         Some(Self { boxes, node_box })
     }
 
-    /// The boxes one [`Self::eval_bounds`] measures.
     pub(super) fn box_count(&self) -> usize {
         self.boxes.len()
     }
 
-    /// Write a lower bound of the distance from `point` to the surface point
-    /// at each coarse start node.
     pub(super) fn eval_bounds(&self, point: Point3, bounds: &mut [f64; COARSE_NODES]) {
         let mut box_dists = [0.0_f64; COARSE_NODES];
         for (dist, support) in box_dists.iter_mut().zip(&self.boxes) {
@@ -186,7 +169,6 @@ impl CoarseHull {
     }
 }
 
-/// The knot span of each of `values`, or `None` when one of them has none.
 fn axis_spans<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     knots: &[f64],

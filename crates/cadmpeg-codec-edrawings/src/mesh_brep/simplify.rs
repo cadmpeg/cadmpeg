@@ -6,7 +6,6 @@ use super::loops::Loops;
 use super::mesh::Mesh;
 use super::{MeshBrepError, COLLINEAR_TOLERANCE_MM};
 
-/// Vertices on any face boundary.
 pub(super) fn boundary_vertices(mesh: &Mesh, loops: &Loops) -> Result<Vec<bool>, MeshBrepError> {
     let mut on_boundary = vec![false; mesh.pos.len()];
     for (he, &flag) in loops.boundary.iter().enumerate() {
@@ -17,15 +16,6 @@ pub(super) fn boundary_vertices(mesh: &Mesh, loops: &Loops) -> Result<Vec<bool>,
     Ok(on_boundary)
 }
 
-/// Decide which boundary vertices stay.
-///
-/// A vertex that exactly two edges meet at is a candidate for removal: both
-/// edges then lie between the same two faces (or bound the same lone face) on
-/// both sides, so every face drops it consistently. A maximal chain of such
-/// vertices is merged into one edge only where every dropped vertex lies
-/// within [`COLLINEAR_TOLERANCE_MM`] of the merged straight segment; a
-/// Douglas-Peucker pass keeps the vertices that violate it. Vertices of any
-/// other degree (corners, pinch points, junctions) always stay.
 pub(super) fn select_kept(
     mesh: &Mesh,
     twin: &[u32],
@@ -97,8 +87,6 @@ fn simplify_ring(
     let first = match anchor {
         Some(position) => position,
         None => {
-            // Every vertex is a removal candidate: keep one so the loop has
-            // an edge to carry.
             let vertex = *verts.first().ok_or(MeshBrepError::Internal("empty loop"))?;
             *keep.slot_mut(to_usize(vertex)?)? = true;
             0
@@ -137,10 +125,6 @@ fn simplify_ring(
     Ok(())
 }
 
-/// Keep the chain vertices that stray more than the tolerance from the
-/// segment joining the chain's retained neighbours. Bounds point-segment
-/// evaluations per chain so lopsided splits keep every remaining interior
-/// vertex instead of turning quadratic.
 pub(super) fn douglas_peucker(
     mesh: &Mesh,
     chain: &[u32],
