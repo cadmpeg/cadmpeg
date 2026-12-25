@@ -250,3 +250,55 @@ fn bound_body_member_vector_string_and_area_properties_project_as_parameters() {
     assert!(parameter(decoded.ir(), "fcstd:design:parameter#Extrude:Volume").is_some());
     assert!(parameter(decoded.ir(), "fcstd:design:parameter#Extrude:Label").is_none());
 }
+
+#[test]
+fn linked_object_labels_referenced_by_formulas_project_as_scope_parameters() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object name="Sheet" type="Spreadsheet::Sheet"/>
+ <Object name="Vars" type="App::VarSet"/>
+ <Object name="Mat" type="App::MaterialObjectPython"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Mat"><Properties Count="2">
+  <Property name="Label" type="App::PropertyString"><String value="Stainless"/></Property>
+  <Property name="Label2" type="App::PropertyString"><String value="Grade304"/></Property>
+ </Properties></Object>
+ <Object name="Vars"><Properties Count="3">
+  <Property name="Label" type="App::PropertyString"><String value="Variables"/></Property>
+  <Property name="Material" type="App::PropertyLink" group="Base" doc="" attr="0" ro="0" hide="0"><Link value="Mat"/></Property>
+  <Property name="Empty" type="App::PropertyLink" group="Base" doc="" attr="0" ro="0" hide="0"><Link value=""/></Property>
+ </Properties></Object>
+ <Object name="Sheet"><Properties Count="1">
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="3">
+   <Cell address="A1" content="=Vars.Material.Label"/>
+   <Cell address="A2" content="=Vars.Material.Label2"/>
+   <Cell address="A3" content="=Vars.Empty.Label"/>
+  </Cells></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_valid_document(decoded.ir());
+    let label = parameter(decoded.ir(), "fcstd:design:parameter#Mat:Label").unwrap();
+    assert!(label.owner.is_none());
+    assert_eq!(label.value, Some(ParameterValue::Text("Stainless".into())));
+    let label2 = parameter(decoded.ir(), "fcstd:design:parameter#Mat:Label2").unwrap();
+    assert!(label2.owner.is_none());
+    assert_eq!(label2.value, Some(ParameterValue::Text("Grade304".into())));
+    assert!(parameter(decoded.ir(), "fcstd:design:parameter#Vars:Label").is_none());
+    let dropped_code = FreecadLossCode::ParameterDependencyDropped.note("").code;
+    let dropped: Vec<&str> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == dropped_code)
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert!(dropped[0].contains("#Sheet:cell:A3"), "{dropped:?}");
+}

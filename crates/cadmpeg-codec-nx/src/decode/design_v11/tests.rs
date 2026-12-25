@@ -408,7 +408,11 @@ fn parameter_of(key: &str) -> Dimension<cadmpeg_ir::scalar::Length> {
 
 #[test]
 fn an_operation_binds_each_consumed_expression_and_charges_the_rest() {
-    let mut source = operation("blend", "BLEND", Definition::EdgeBlend);
+    let mut source = operation(
+        "blend",
+        "BLEND",
+        Definition::EdgeBlend(crate::native::operation::EdgeBlend::default()),
+    );
     source.uses = ["p1", "p2", "p3"]
         .map(|key| parameter_use("blend", key))
         .into();
@@ -619,7 +623,11 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
     );
     let mut ir = CadIr::empty();
     ir.geometry.bodies.push(target.clone());
-    let blend = operation("blend", "BLEND", Definition::EdgeBlend);
+    let blend = operation(
+        "blend",
+        "BLEND",
+        Definition::EdgeBlend(crate::native::operation::EdgeBlend::default()),
+    );
     project_history(&mut ir, &history(vec![combine_of(operand), blend]));
     let combine = ir
         .design

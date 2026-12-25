@@ -338,7 +338,7 @@ fn cache_from_subtype_refs<T, E>(
 ) -> Option<Result<T, E>> {
     let mut seen = toks::SmallSeen::default();
     let mut pending = Vec::new();
-    pending.push(toks::subtype_refs(toks));
+    pending.push(toks::owned_subtype_refs(toks).into_iter());
     while let Some(references) = pending.last_mut() {
         let Some(index) = references.next() else {
             pending.pop();
@@ -354,7 +354,7 @@ fn cache_from_subtype_refs<T, E>(
             Ok(CacheLookup::Missing) => {}
             Err(error) => return Some(Err(error)),
         }
-        pending.push(toks::subtype_refs(target.tokens()));
+        pending.push(toks::owned_subtype_refs(target.tokens()).into_iter());
     }
     None
 }
