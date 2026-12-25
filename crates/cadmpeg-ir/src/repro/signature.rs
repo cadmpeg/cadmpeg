@@ -3,7 +3,7 @@
 use crate::design::names::CodecId;
 use crate::report::{check::Finding, Severity};
 use crate::scalar::FiniteReal;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -242,35 +242,10 @@ fn number_at(text: &str, leading_dot: bool) -> Option<(usize, FiniteReal)> {
         }
         return Some((end, FiniteReal::new(value)?));
     }
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
-    let mut digits = end - start;
-    if bytes.get(end) == Some(&b'.') && (digits > 0 || leading_dot) {
-        end += 1;
-        let fraction = end;
-        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-        digits += end - fraction;
-    }
-    if digits == 0 {
+    if !leading_dot && bytes.get(start) == Some(&b'.') {
         return None;
     }
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let exponent = end;
-        end += 1;
-        if matches!(bytes.get(end), Some(b'+' | b'-')) {
-            end += 1;
-        }
-        let digits = end;
-        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-        if end == digits {
-            end = exponent;
-        }
-    }
+    end += number_length(bytes.get(start..)?)?;
     let value = text[..end].parse::<f64>().ok()?;
     Some((end, FiniteReal::new(value)?))
 }

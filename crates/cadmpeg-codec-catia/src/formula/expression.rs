@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::text::number_length;
 use cadmpeg_ir::bounds::MAX_EXPRESSION_DEPTH;
 use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::{AddOp, BinaryOp, Constant, Function, MulOp, Node, UnaryOp};
@@ -796,25 +797,7 @@ impl<'a> Reader<'a> {
     /// A number and its optional unit word.
     fn number(&mut self) -> Option<Term> {
         let start = self.at;
-        let digits = |reader: &mut Self| {
-            reader
-                .take_while(|character| character.is_ascii_digit())
-                .len()
-        };
-        let mut count = digits(self);
-        if self.rest().starts_with('.') {
-            self.at += 1;
-            count += digits(self);
-        }
-        (count > 0).then_some(())?;
-        if self.rest().starts_with(['e', 'E']) {
-            let mantissa_end = self.at;
-            self.at += 1;
-            self.at += usize::from(self.rest().starts_with(['+', '-']));
-            if digits(self) == 0 {
-                self.at = mantissa_end;
-            }
-        }
+        self.at += number_length(self.rest().as_bytes())?;
         let value = self.text.get(start..self.at)?.parse::<f64>().ok()?;
         self.skip_whitespace();
         let word = self.name();

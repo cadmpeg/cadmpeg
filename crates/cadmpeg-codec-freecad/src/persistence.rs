@@ -864,21 +864,24 @@ fn link_grammar(type_name: &str) -> Option<LinkGrammar> {
     Some(grammar)
 }
 
+/// The element that `node` holds, where it holds one.
+pub(crate) fn sole_element<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let mut elements = node.children().filter(roxmltree::Node::is_element);
+    elements.next().filter(|_| elements.next().is_none())
+}
+
 fn single_value_element<'a, 'input>(
     property: roxmltree::Node<'a, 'input>,
     tag: &str,
     type_name: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    let mut elements = property.children().filter(roxmltree::Node::is_element);
-    let value = elements.next().ok_or_else(|| {
-        CodecError::malformed(format_args!("{type_name} requires one {tag} value"))
-    })?;
-    if !value.has_tag_name(tag) || elements.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "{type_name} requires exactly one {tag} value"
-        )));
-    }
-    Ok(value)
+    sole_element(property)
+        .filter(|value| value.has_tag_name(tag))
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!("{type_name} requires exactly one {tag} value"))
+        })
 }
 
 fn counted_children<'a, 'input>(

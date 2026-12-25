@@ -1894,6 +1894,7 @@ mod tests {
 
     mod frame_conversion;
     mod joint_placed_count;
+    mod partial_alignment;
     mod placement_owner_run;
 
     /// A linear limit owner stores centimetres and an angular one radians
