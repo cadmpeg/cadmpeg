@@ -81,13 +81,14 @@ fn settings_native_links_require_the_retained_v3_tail_width() {
     );
 }
 
-/// The class tag selects the row of a record that a second row also
-/// registers.
+/// A second row can also register the settings record, whose class tag selects
+/// its row, and the rule and presentation records, for which one row of the
+/// expected type is enough.
 #[test]
 fn settings_native_links_accept_a_second_registration() {
     let mut native = native();
-    native.design_types[1].set_entities(crate::records::identity::ReferenceRun::unlocated(vec![
-        50, 51,
+    native.design_types[3].set_entities(crate::records::identity::ReferenceRun::unlocated(vec![
+        50, 51, 52, 53,
     ]));
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::CadIr::empty();

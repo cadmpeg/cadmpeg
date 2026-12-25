@@ -346,7 +346,7 @@ fn at_chain_pose(
 
 #[cfg(test)]
 mod tests {
-    use super::{path_pose, PathPose};
+    use super::{own_pose, path_pose, PathPose};
     use cadmpeg_ir::transform::Transform;
 
     fn at(x: f64) -> Transform {
@@ -368,6 +368,38 @@ mod tests {
         assert_eq!(
             path_pose(&[(1, at(5.0)), (2, at(7.0)), (2, at(8.0))]),
             Some(PathPose::Disagrees)
+        );
+    }
+
+    /// The stored matrix of a path is a rigid motion. A mirrored source
+    /// placement mirrors the instance too.
+    #[test]
+    fn a_mirrored_source_placement_mirrors_the_pose_of_the_path() {
+        let reference: crate::records::xref::XrefReference =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": "f3d:xref:reference#0",
+                "ordinal": 0,
+                "from": "root.f3d",
+                "relative_path": "part.f3d",
+                "neutron_role": "role",
+                "neutron_data": "",
+                "owned_poses": [{"carrier_record_index": 1, "owner_record_indices": [2]}]
+            }))
+            .unwrap();
+        let mirror = Transform::affine([
+            [-1.0, 0.0, 0.0, 5.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap();
+        let own = own_pose(&reference, mirror, |_| true).unwrap().unwrap();
+        assert_eq!(own.paths, [0]);
+        assert_eq!(
+            own.pose,
+            PathPose::Placed {
+                world: mirror,
+                owners: 1
+            }
         );
     }
 }
