@@ -40,11 +40,12 @@ pub(crate) fn metadata(
 }
 
 pub(crate) fn split_face_scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::SplitFace,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 0;

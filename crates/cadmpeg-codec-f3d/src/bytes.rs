@@ -18,6 +18,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 pub(crate) mod property_block;
 pub(crate) mod reference_fields;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub(crate) mod utf16;
 use utf16::Utf16View;
 

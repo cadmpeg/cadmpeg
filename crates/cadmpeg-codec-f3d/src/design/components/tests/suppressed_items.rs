@@ -66,7 +66,8 @@ fn timeline(items: &[(u32, DesignScopeTailFlags)]) -> DesignFeatureTimeline {
                     offset: 0,
                 })
                 .collect(),
-        ),
+        )
+        .unwrap(),
         "256".to_owned().try_into().unwrap(),
         one,
         0,
@@ -154,11 +155,12 @@ fn assumed() -> Vec<LossKind> {
 }
 
 fn derived_scope(record: u32, suppressed: bool) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         DesignFeatureKind::DerivedInstance,
         record,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
         *slot = Some(derived_construction(
             &created(),
@@ -271,11 +273,12 @@ fn external() -> XrefReference {
 }
 
 fn suppressed_scope(kind: DesignFeatureKind, record: u32) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         kind,
         record,
-    );
+    )
+    .unwrap();
     scope.tail_flags = Some(flags(true, false));
     scope
 }

@@ -3858,11 +3858,12 @@ mod tests {
         let (carriers, components) = nested_fixture();
         let mut transform = super::IDENTITY;
         transform[0][3] = 2.0;
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#600"),
             crate::records::feature::scope::DesignFeatureKind::DerivedInstance,
             600,
-        );
+        )
+        .unwrap();
         if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
             scope.payload_mut()
         {
@@ -4052,11 +4053,12 @@ mod tests {
             .unwrap()
         };
         let native_occurrences = [occurrence(100, 700, SOURCE), occurrence(101, 701, COPY)];
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
             crate::records::feature::scope::DesignFeatureKind::CopyPaste,
             10,
-        );
+        )
+        .unwrap();
         if let crate::records::feature::scope::DesignScopePayloadMut::CopyPaste(slot) =
             scope.payload_mut()
         {
@@ -4089,11 +4091,12 @@ mod tests {
     fn derived_instance_projects_its_joined_local_occurrence() {
         const COMPONENT: &str = "11111111-2222-4333-8444-555555555555";
         const OCCURRENCE: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#385",
             crate::records::feature::scope::DesignFeatureKind::DerivedInstance,
             385,
-        );
+        )
+        .unwrap();
         let native_occurrence = DesignComponentOccurrence::try_new(
             crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
                 id: "f3d:Design/BulkStream.dat:design-component-occurrence#382".into(),
@@ -4226,11 +4229,12 @@ mod tests {
     }
 
     fn component_insert_scope(record_index: u32, role: &str) -> DesignParameterScope {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#{record_index}"),
             crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
             record_index,
-        );
+        )
+        .unwrap();
         if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
             scope.payload_mut()
         {

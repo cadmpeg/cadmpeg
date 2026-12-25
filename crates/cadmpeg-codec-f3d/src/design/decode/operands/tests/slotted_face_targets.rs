@@ -18,11 +18,12 @@ const FIRST: u32 = 91;
 const SECOND: u32 = 95;
 
 fn two_target_extrude(operation: DesignExtrudeOperation, reversed: bool) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::Extrude,
         SCOPE,
-    );
+    )
+    .unwrap();
     if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
         scope.payload_mut()
     {

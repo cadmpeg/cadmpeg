@@ -502,7 +502,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 incident_curves: Vec::new(),
             },
             record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                586,
+                std::num::NonZeroU64::new(586).unwrap(),
                 crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
                 None,
                 0.0,
@@ -542,7 +542,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     incident_curves: Vec::new(),
                 },
                 record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                    586,
+                    std::num::NonZeroU64::new(586).unwrap(),
                     crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
                     None,
                     0.0,
