@@ -24,7 +24,7 @@ use super::offset::{
 };
 use super::support_uv::{
     attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_speculation,
-    blend_spine_cache_fit_tolerance_with_index, evaluate_in_order, is_blend_surface, linear_knots,
+    blend_spine_cache_fit_tolerance_with_index, evaluate_in_order, is_blend_surface,
     parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter, BlendGrids,
     CompletionLedger, LaneAttemptStop, LaneGrids, TakeOutcome,
 };
@@ -3775,7 +3775,7 @@ fn transfer_intersection_pcurve_with_budget(
     }
     let nurbs = PcurveNurbs::from_lanes(
         1,
-        linear_knots(&sample_parameters),
+        cadmpeg_ir::geometry::nurbs::linear_knots(sample_parameters.iter().copied()),
         control_points,
         None,
         false,

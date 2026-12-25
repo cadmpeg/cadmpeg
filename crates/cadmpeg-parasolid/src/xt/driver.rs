@@ -70,7 +70,7 @@ use crate::xt::carrier::support_uv::{
     complete_ext11_support_uv_with_budget_and_workers,
     complete_parameterization_equivalent_support_uv,
     complete_support_uv_with_budget_and_endpoint_witnesses,
-    invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers, linear_knots,
+    invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers,
     support_uv_budget_exhausted, support_uv_completion_budget_limit,
     validate_serialized_support_uv_with_index, validated_support_uv_endpoint_witnesses,
     CompletionLedger, IntersectionCompletionSource, LaneAttemptLog, PendingExt11SupportUv,
@@ -2357,7 +2357,7 @@ fn emit_intersections(
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                     cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                         1,
-                        linear_knots(&charted.samples.parameters()),
+                        cadmpeg_ir::geometry::nurbs::linear_knots(charted.samples.parameters()),
                         charted.samples.points(),
                         None,
                         false,

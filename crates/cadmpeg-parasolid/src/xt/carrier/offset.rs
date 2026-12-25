@@ -7,7 +7,7 @@ use super::blend::{
 };
 use super::geometry_work::GeometryWorkBudget;
 use super::nurbs_fit::fit_nurbs_surface_parameter;
-use super::support_uv::{linear_knots, missing_support_parameter};
+use super::support_uv::missing_support_parameter;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
 use cadmpeg_core::CodecError;
@@ -2453,7 +2453,11 @@ pub(crate) fn intersection_side(
                 .into_iter()
                 .map(|point| FinitePoint2::new(point).map(FinitePoint2::get))
                 .collect::<Option<Vec<_>>>()
-                .map(|control_points| (control_points, linear_knots(parameters)))
+                .map(|control_points| {
+                    let knots =
+                        cadmpeg_ir::geometry::nurbs::linear_knots(parameters.iter().copied());
+                    (control_points, knots)
+                })
         }
         _ => None,
     };

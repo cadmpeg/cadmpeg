@@ -3,7 +3,7 @@ use super::{keep_refusal, FitBudget, FitEvaluation, MAX_PATCHES};
 use crate::eval::model_curve_point_by_id;
 use crate::geometry::analytic::{EllipseCurve, LineCurve, PrincipalAxes};
 use crate::geometry::curve_payloads::ProjectionCurvePayload;
-use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+use crate::geometry::nurbs::{linear_knots, NurbsCurve, NurbsPoles3};
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
@@ -172,9 +172,7 @@ pub(super) fn fit(
     }
     budget.largest_grid = budget.largest_grid.max(points.len());
     budget.poles = budget.poles.checked_sub(points.len())?;
-    let mut knots = vec![range[0]];
-    knots.extend(parameters);
-    knots.push(range[1]);
+    let knots = linear_knots(parameters);
     Some(SolvedCurveGeometry::Nurbs(
         NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).ok()?,
     ))

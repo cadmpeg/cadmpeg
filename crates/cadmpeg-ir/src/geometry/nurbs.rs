@@ -32,6 +32,25 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+/// The knots of the spline of degree one that has its poles at `parameters`:
+/// the parameters with both ends doubled.
+#[must_use]
+pub fn linear_knots(parameters: impl IntoIterator<Item = f64>) -> Vec<f64> {
+    let mut knots = Vec::from_iter(parameters);
+    if let (Some(&first), Some(&last)) = (knots.first(), knots.last()) {
+        knots.insert(0, first);
+        knots.push(last);
+    }
+    knots
+}
+
+/// The [`linear_knots`] of `count` poles at their indexes.
+#[must_use]
+pub fn index_knots(count: usize) -> Vec<f64> {
+    let next = |index: &f64| Some(index + 1.0);
+    linear_knots(std::iter::successors(Some(0.0), next).take(count))
+}
+
 #[inline]
 pub(super) fn is_negative_zero(value: f64) -> bool {
     value == 0.0 && value.is_sign_negative()

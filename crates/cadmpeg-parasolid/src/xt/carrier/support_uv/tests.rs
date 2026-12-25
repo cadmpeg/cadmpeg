@@ -188,11 +188,6 @@ fn distinct_chart_endpoints_reject_constant_uv_even_with_loose_fit() {
 }
 
 #[test]
-fn linear_knots_repeat_end_parameters() {
-    assert_eq!(super::linear_knots(&[0.0, 1.0]), [0.0, 0.0, 1.0, 1.0]);
-}
-
-#[test]
 fn support_uv_completion_skips_at_local_geometry_work_limit() {
     crate::test_support::with_decode_context(|ctx| {
         let support_budget = cadmpeg_core::decode::WorkBudget::new(10);
