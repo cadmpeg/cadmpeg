@@ -405,6 +405,7 @@ pub(super) fn thicken_definition(
             faces,
             thickness: Some(thickness),
             side,
+            resolved: None,
         },
         supports,
     ))
@@ -876,6 +877,7 @@ pub(super) struct HoleProjection {
     pub(super) counterbore: Option<Counterbore>,
     pub(super) chamfer: Option<ChamferSize>,
     pub(super) grouped_simple_through: bool,
+    pub(super) resolved: Option<crate::om::feature_constructions::ResolvedHole>,
 }
 
 #[derive(Default)]
@@ -905,6 +907,8 @@ pub(super) struct LabelSources<'a> {
     pub(super) draft: DraftRecord,
     pub(super) mirror: MirrorFeatureRecord,
     pub(super) cylinder: Cylinder,
+    pub(super) pattern: Option<crate::om::feature_constructions::ResolvedPattern>,
+    pub(super) thicken: Option<crate::om::feature_constructions::ResolvedThicken>,
 }
 
 pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definition {
@@ -990,13 +994,23 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
             faces: FaceOperand::Unread,
             thickness: None,
             side: None,
+            resolved: sources.thicken,
         },
-        "Pattern Feature"
-        | "Pattern Geometry"
-        | "Geometry Instance"
+        "Pattern Feature" => Definition::Pattern {
+            geometry: false,
+            resolved: sources.pattern,
+        },
+        "Pattern Geometry" => Definition::Pattern {
+            geometry: true,
+            resolved: sources.pattern,
+        },
+        "Geometry Instance"
         | "Multi Instance Output"
         | "IDENTICAL INSTANCE OUTPUT"
-        | "Instance Feature" => Definition::Pattern,
+        | "Instance Feature" => Definition::Pattern {
+            geometry: false,
+            resolved: None,
+        },
         "CPROJ_CMB" => Definition::CombinedProjection {
             parameters: sources.native_parameters,
         },
@@ -1068,6 +1082,7 @@ fn hole(kind: &str, payload_strings: &[&str], measured: HoleProjection) -> Hole 
             .map(HoleExtent::Blind)
             .or_else(|| through.then_some(HoleExtent::Through)),
         positions: measured.positions,
+        resolved: measured.resolved,
     }
 }
 
@@ -1090,6 +1105,7 @@ fn hole_package(measured: HoleProjection) -> Hole {
             .and_then(|diameter| PositiveLength::try_from(diameter).ok()),
         extent: grouped.then_some(HoleExtent::Through),
         positions: measured.positions,
+        resolved: measured.resolved,
     }
 }
 

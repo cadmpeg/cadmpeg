@@ -1096,8 +1096,19 @@ fn attach_feature_operations(
     annotations: &mut AnnotationBuilder,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let has_inch = model
+        .om
+        .expressions
+        .iter()
+        .any(|exp| matches!(exp.unit.property_name().as_str(), "inch" | "in"));
+    let has_mm = model
+        .om
+        .expressions
+        .iter()
+        .any(|exp| matches!(exp.unit.property_name().as_str(), "millimeter" | "mm"));
+    let length_scale = if has_inch && !has_mm { 25.4 } else { 1.0 };
     let model_projection =
-        model_projection::ModelProjection::build(&scan.container, &ir.tolerances);
+        model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
     let features = &model.features;
     let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
     for label in &features.feature_operation_labels {
@@ -1760,16 +1771,33 @@ fn attach_feature_operations(
                 }
             }
         }
+        let resolved_block = model_projection.blocks.get(&label.source_offset);
         let block = Block {
             size: block_dimensions_by_operation
                 .get(label.id.as_str())
                 .and_then(|dimensions| block_size(dimensions)),
             placement: block_projection.map(|(_, placement)| placement),
             new_body: block_new_body,
+            resolved_expressions: resolved_block.map(|b| b.size_expressions.clone()),
+            resolved_frame: resolved_block.map(|b| b.frame.clone()),
         };
+        let mode = record
+            .and_then(|record| record.core.as_ref())
+            .and_then(crate::om::operation_core::OperationCore::boolean_property)
+            .and_then(|(_, mode)| PrimitiveMode::named(mode));
         let sphere_definition = sphere_projection
             .filter(|_| sphere_new_body)
-            .map(|(_, sphere)| Definition::Sphere(sphere));
+            .map(|(_, sphere)| Definition::Sphere(sphere))
+            .or_else(|| {
+                (label.value == "SPHERE")
+                    .then(|| model_projection.spheres.get(&label.source_offset))
+                    .flatten()
+                    .map(|s| Definition::ResolvedSphere {
+                        center: s.center,
+                        diameter_expression: s.diameter_expression.clone(),
+                        mode,
+                    })
+            });
         let sew_projection = if label.value == "SEW" {
             sew_body_definition(
                 body_references.get(label.id.as_str()).copied(),
@@ -1954,6 +1982,9 @@ fn attach_feature_operations(
                 plane: resolved_model.map(|resolved| resolved.plane.clone()),
                 native_ref: label.id.clone(),
                 entities: Vec::new(),
+                entities_unprojected: !resolved_model.is_some_and(|resolved| {
+                    resolved.geom_list_decoded && resolved.unprojected_entity_count == 0
+                }),
             }))
         } else {
             None
@@ -1977,10 +2008,6 @@ fn attach_feature_operations(
         } else {
             None
         };
-        let mode = record
-            .and_then(|record| record.core.as_ref())
-            .and_then(crate::om::operation_core::OperationCore::boolean_property)
-            .and_then(|(_, mode)| PrimitiveMode::named(mode));
         let definition = if let Some(definition) = primary_definition.or(brep_projection) {
             definition
         } else if let Some(sketch) = sketch {
@@ -2105,6 +2132,7 @@ fn attach_feature_operations(
                             grouped_simple_through: hole_packages
                                 .outputs
                                 .contains_key(label.id.as_str()),
+                            resolved: model_projection.holes.get(&label.source_offset).cloned(),
                         },
                         datum: model_projection.datum_for(label.source_offset),
                         mode,
@@ -2129,6 +2157,8 @@ fn attach_feature_operations(
                         draft: resolved_draft,
                         mirror: resolved_mirror,
                         cylinder: resolved_cylinder,
+                        pattern: model_projection.patterns.get(&label.source_offset).cloned(),
+                        thicken: model_projection.thickens.get(&label.source_offset).cloned(),
                     },
                 )
             }
@@ -2585,6 +2615,7 @@ fn note_sketch(
         plane,
         native_ref: label.id.clone(),
         entities,
+        entities_unprojected: false,
     }
 }
 
