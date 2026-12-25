@@ -25,7 +25,25 @@ pub(crate) enum Shapr3dLossCode {
     HistoryVariablesPending,
     HistoryReferenceUnresolved,
     HistoryOptionPartial,
-    SketchesPending,
+    ItemNameUnresolved,
+    ItemPlacementAssumed,
+    ItemPlacementUnresolved,
+    MaterialDefinitionUnresolved,
+    MaterialUnreadable,
+    MaterialFaceUnresolved,
+    MaterialColorSpaceAssumed,
+    DocumentUnitsAssumed,
+    FolderStructureNoncanonical,
+    SketchRowUnreadable,
+    SketchCurveUnsupported,
+    SketchCurveUnverified,
+    SketchCurveMissingRef,
+    SketchPeriodicUnrolled,
+    SketchConstraintNative,
+    SketchVisibilityNotTransferred,
+    SketchAuxTablesPending,
+    SketchLegacyConstraintsPending,
+    SketchScanCapped,
 }
 }
 
@@ -79,10 +97,73 @@ impl Shapr3dLossCode {
                 "history.option-partial",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
-            Self::SketchesPending => (
-                "sketch.decode-pending",
+            Self::SketchRowUnreadable => ("sketch.row-unreadable", LossTaxonomy::DecodeDiagnostic),
+            Self::SketchCurveUnsupported => (
+                "sketch.curve-unsupported",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::ItemNameUnresolved => {
+                ("item.name-unresolved", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::ItemPlacementAssumed => (
+                "item.placement-assumed",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::ItemPlacementUnresolved => (
+                "item.placement-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::MaterialDefinitionUnresolved => (
+                "material.definition-unresolved",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::MaterialUnreadable => {
+                ("material.unreadable", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::MaterialFaceUnresolved => (
+                "material.face-unresolved",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::MaterialColorSpaceAssumed => (
+                "material.color-space-assumed",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::DocumentUnitsAssumed => (
+                "document.units-assumed",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::FolderStructureNoncanonical => {
+                ("folder.noncanonical", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::SketchCurveUnverified => (
+                "sketch.curve-unverified",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchCurveMissingRef => (
+                "sketch.curve-missing-ref",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchPeriodicUnrolled => (
+                "sketch.periodic-unroll-assumed",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::SketchConstraintNative => (
+                "sketch.constraint-native",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchVisibilityNotTransferred => (
+                "sketch.visibility-not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SketchAuxTablesPending => (
+                "sketch.aux-tables-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchLegacyConstraintsPending => (
+                "sketch.legacy-constraints-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchScanCapped => ("sketch.scan-capped", LossTaxonomy::DecodeDiagnostic),
         }
     }
 
@@ -157,7 +238,73 @@ mod tests {
                 Shapr3dLossCode::HistoryOptionPartial,
                 "history.option-partial",
             ),
-            (Shapr3dLossCode::SketchesPending, "sketch.decode-pending"),
+            (Shapr3dLossCode::ItemNameUnresolved, "item.name-unresolved"),
+            (
+                Shapr3dLossCode::ItemPlacementAssumed,
+                "item.placement-assumed",
+            ),
+            (
+                Shapr3dLossCode::ItemPlacementUnresolved,
+                "item.placement-unresolved",
+            ),
+            (
+                Shapr3dLossCode::MaterialDefinitionUnresolved,
+                "material.definition-unresolved",
+            ),
+            (Shapr3dLossCode::MaterialUnreadable, "material.unreadable"),
+            (
+                Shapr3dLossCode::MaterialFaceUnresolved,
+                "material.face-unresolved",
+            ),
+            (
+                Shapr3dLossCode::MaterialColorSpaceAssumed,
+                "material.color-space-assumed",
+            ),
+            (
+                Shapr3dLossCode::DocumentUnitsAssumed,
+                "document.units-assumed",
+            ),
+            (
+                Shapr3dLossCode::FolderStructureNoncanonical,
+                "folder.noncanonical",
+            ),
+            (
+                Shapr3dLossCode::SketchRowUnreadable,
+                "sketch.row-unreadable",
+            ),
+            (
+                Shapr3dLossCode::SketchCurveUnsupported,
+                "sketch.curve-unsupported",
+            ),
+            (
+                Shapr3dLossCode::SketchCurveUnverified,
+                "sketch.curve-unverified",
+            ),
+            (
+                Shapr3dLossCode::SketchCurveMissingRef,
+                "sketch.curve-missing-ref",
+            ),
+            (
+                Shapr3dLossCode::SketchPeriodicUnrolled,
+                "sketch.periodic-unroll-assumed",
+            ),
+            (
+                Shapr3dLossCode::SketchConstraintNative,
+                "sketch.constraint-native",
+            ),
+            (
+                Shapr3dLossCode::SketchVisibilityNotTransferred,
+                "sketch.visibility-not-transferred",
+            ),
+            (
+                Shapr3dLossCode::SketchAuxTablesPending,
+                "sketch.aux-tables-pending",
+            ),
+            (
+                Shapr3dLossCode::SketchLegacyConstraintsPending,
+                "sketch.legacy-constraints-pending",
+            ),
+            (Shapr3dLossCode::SketchScanCapped, "sketch.scan-capped"),
         ];
         assert_eq!(Shapr3dLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

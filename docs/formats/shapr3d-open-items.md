@@ -22,7 +22,7 @@ Need: Compare the partition's `HistoryNames` and `Metadata` records against the 
 
 **Question.** What are the complete operand layouts of remaining modeling operations, `HistoryTreeNodeType` `7`, and cached call record slots in `PersistedCalls` and `ModelerEffects`?
 
-**Known.** `HistoryTreeNodes(HistoryTreeNodeID, HistoryTreeNodeType, Properties)` uses JSON or MessagePack payloads, DFS pre-order traversal from the type-`0` root, typed literal tags, `Settings.HistorySuppressedNodes`, and core operation layouts documented in `docs/formats/shapr3d.md` §3.
+**Known.** `HistoryTreeNodes(HistoryTreeNodeID, HistoryTreeNodeType, Properties)` uses JSON or MessagePack payloads, DFS pre-order traversal from the type-`0` root, typed literal tags, `Settings.HistorySuppressedNodes`, and core operation layouts documented in `docs/formats/shapr3d.md` §5.
 
 **Need.** Build a part using history groups, construction planes and axes, circular patterns, holes, ribs, and threads, saving after each step, and inspect `HistoryTreeNodes`, `HistoryNames`, and `PersistedCalls`.
 
@@ -76,18 +76,52 @@ Need: Compare the partition's `HistoryNames` and `Metadata` records against the 
 
 **Need.** Save parts using each operation across multiple schema revisions and verify every parameter slot, option flag, and principal axis orientation against resulting geometry.
 
-### SH-03. Sketch curve and constraint binary payloads
+### SH-03. Unsettled sketch constraint types, auxiliary sketch tables, and legacy constraint tables
 
-**Question.** What binary layout encodes 2D curves, points, dimensions, and geometric constraints in `SketchCurves`, `Constraints`, `ConstraintPointProperties`, and `SketchControllers`?
+**Question.** What exact operand rules, sign conventions, and semantics govern JSON constraint types `0`, `1`, `4`, `9`, `10`, `11`, `13`, `18`, `19`, `22`, `30`, and any other type numbers, non-aligned `distanceType` values (`0`, `1`) on type `3`, periodic type-`3` NURBS unrolling, driven-dimension or expression fields, `HistorySketch*` / `HistoryManagedSketch*` / `ConstraintVisualMementos` / `SketchCurveSuccessors` / `SketchCurveProperties` payloads, and legacy schema typed `Constraint*` tables?
 
-**Known.** `SketchControllers` stores sketch plane frames `(PlaneCenterX..Z, PlaneNormX..Z, PlaneUDirX..Z)` alongside sketch identifiers and visibility flags. `SketchCurves` and `Constraints` store binary `Data` blobs keyed by `SketchID`.
+**Known.** `SketchControllers` plane frames, JSON curve types `0`–`5`, legacy typed curve tables, `ConstraintPointProperties` coincidence groups and `locked` point IDs, `StandaloneConstraintPoints` origin entries, `Symbols.Data.center` points, and JSON constraint types `2`, `3` (`distanceType = 2`), `5`, `6`, `7`, `8`, `12`, `16`, `17`, and `21` are recorded in `shapr3d.md` §3. Type `10` holds `(arc1, arc2, circle1, circle2)` matching equal radius rather than concentricity. Type `13` holds `(line1, line2, axis)` matching line-line symmetry. Type `18` and `19` hold `(ellipse, radius)` matching ellipse `majorRadius` and `minorRadius`. Type `22` holds `(elements, xAmount, xMeasureType, yAmount, yMeasureType)`. Type `30` holds `(offsetPairing, offsetDistance, signFlipFlags, helpPoints)`.
 
-**Need.** Build a sketch containing one line, one circle, one dimension, and one perpendicular constraint, changing one value per save, and compare the `Data` blobs in `SketchCurves` and `Constraints`.
+**Need.** Build sketches exercising each remaining constraint type (angle with reversed endpoints, point-to-line distance, equal lines/radii, tangent with shared points, symmetric points/lines, ellipse radii, rectangular/circular patterns, offsets, horizontal/vertical point-to-point distances, periodic splines, and driven or expression-bound dimensions), save after each edit, and compare `Constraints`, `ConstraintPointProperties`, and `HistorySketch*` tables.
 
-### SH-04. Units, materials, and drawings
+### SH-04. Units, materials, colour space, and drawings
 
-**Question.** Which `Settings`, `UISerialization`, `MaterialInstances`, and `Paperspace*` fields define document units, per-body materials, and drawing views?
+**Question.** Which `Settings` key maps `UnitKey` values and stores display units when `UISerialization` is empty, what colour space encodes `baseColor` RGB bytes, what schemas populate `MaterialDefinitions` and `MaterialTextures`, what built-in colours correspond to `0xCAFEBABE`, and what binary payloads encode populated `Paperspace*` drawing rows?
 
-**Known.** `Settings.UISerialization` stores a JSON object containing `WorkspaceKey.UnitKey` in earlier schemas and is empty in newer schemas. `MaterialInstances` stores `(InstanceID, DefinitionID, Properties)`.
+**Known.** Earlier schemas store `Settings.UISerialization` as UTF-8 JSON containing `WorkspaceKey.UnitKey` (`0`, `1`, `3`, and `4` appear alongside metric and inch-multiple `Grid.LockedDensity` values in metres; `2` is absent) and leave `UISerialization` empty or absent in newer schemas (`WorkspaceSchemaVersion >= 239`). `MaterialInstances.Properties` stores `baseColor` as `0xRRGGBBAA` with real opacity bytes below `255`, sentinel `0xCAFEBABE` for definition-backed materials, default grey `0xA0A0A4`, and float sentinel `1337.0`. `MaterialDefinitions` and `MaterialTextures` are empty where inspected. Populated drawing tables appear in `Drawings`, `DrawingViewToBodyAssociations`, `DrawingViewToNamedBodyAssociations`, `PaperspaceViews`, `PaperspaceBaseViews`, `PaperspaceProjectedViews`, and `PaperspaceTexts`.
 
-**Need.** Save identical unit-cube models under millimeter and inch unit settings and with distinct body materials, then compare `Settings`, `Metadata`, `MetadataAssignments`, and `MaterialInstances`.
+**Need.** Save identical unit-cube parts under mm, cm, m, in, and ft in both legacy and modern releases; save a part with a mid-grey non-default colour, a translucent material, a built-in textured material, and a user-created textured material; and save a minimal drawing with one base, projected, section, and detail view.
+
+## Temporary slice items
+
+### SH-sketches-1. History-step construction planes and axes
+
+**Question.** What exact parameter layouts encode `CreateCGPlaneWithFaceOffset`, `CreateCGPlaneWithMidPlane`, and other `CreateCG*` construction plane and axis steps in `HistoryTreeNodes`, and how do they connect to `HistoryNames` and `Metadata`?
+
+**Known.** `CreateCGPlaneWithFaceOffset` stores three parameters: a face name identifier, an offset real literal in meters (`[12, [[1, 1], offset_m]]`), and a display size real literal in meters. `CreateCGPlaneWithMidPlane` stores two face name identifiers and a display size real literal in meters.
+
+**Need.** Build offset, mid-plane, angled, and three-point construction planes and axes, save after each addition, and compare `HistoryTreeNodes`, `HistoryNames`, `HistoryNameAnchoringPoints`, and `Metadata` records.
+
+### SH-items-1. Split-body disambiguation and copy instantiation
+
+**Question:** How do split pieces sharing the same `made_of` set and copied instances from `PersistedCalls` slot 3 resolve to distinct display names, folders, and visibility rows without geometric guessing?
+
+**Known:** `PersistedCalls` 6-slot slot 3 records `[tag, [true, sourceTag], moveOpt]` for copied instances sharing a source partition, and split operations produce multiple live tags referencing the same canonical `HistoryNames` set.
+
+**Need:** Save a part containing one split block (with renamed halves) and one moved copy of an extruded block, then compare `PersistedCalls` slots 2–5, `HistoryNames`, `Metadata`, and `MetadataAssignments` across both halves and the copy.
+
+### SH-items-2. Native per-face material lineage and `Type = 20` references
+
+**Question:** How do `MetadataTypeID = 2` assignments targeting `HistoryNames` types `1`, `6`, `9`, and `20` map back to current Parasolid faces?
+
+**Known:** Imported face material rows link through `Type 0 -> Type 11 (bodyID, identifier)`. Native face material rows anchor on `Type 1` (`callKeyPrefix`), `Type 6` (`originals`), `Type 9` (`weakName` with optional `originalCenterOfGravity`), and `Type 20` (`weakName` with `localCenters[].centerOfBBox`).
+
+**Need:** Save a native block with one painted side face, split that face, repaint one half, and compare `HistoryNames`, `MetadataAssignments`, and `PersistedCalls` slot-2 lineage records against the resulting Parasolid face identities.
+
+### SH-items-3. Baked versus unbaked transform boundary
+
+**Question:** Which schema boundary determines whether `Transform` entries in `ModelerEffects` or `PersistedCalls` slot 3 remain unapplied in the stored Parasolid stream?
+
+**Known:** In `ModelerEffects` with `BodyRevisionPartitions`, a pure translation in `ModelerEffects` is already reflected in `Block` while `Deltas` holds pre-move coordinates. In `PersistedCalls` 6-slot with `BodyRevisionBlocks`, slot-3 moves recorded after a body's last slot-2 rebuild are absent from the stored `Block` coordinates, whereas a slot-2 rebuild incorporates earlier slot-3 moves and `HistoryImportedBodies.Transform`.
+
+**Need:** Save an identical block translated by a fixed offset in `ModelerEffects`, 3-slot `PersistedCalls`, 5-slot `PersistedCalls`, and 6-slot `PersistedCalls` (both before and after a subsequent feature rebuild), then compare decoded Parasolid bounding boxes against the recorded transform matrices.

@@ -73,6 +73,7 @@ impl MsgPackValue {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn as_bytes(&self) -> Option<&[u8]> {
         match self {
             Self::Bin(bytes) => Some(bytes.as_slice()),
@@ -88,10 +89,12 @@ impl MsgPackValue {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn get(&self, index: usize) -> Option<&Self> {
         self.as_array()?.get(index)
     }
 
+    #[cfg(test)]
     pub(crate) fn is_nil(&self) -> bool {
         matches!(self, Self::Nil)
     }
@@ -105,9 +108,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<MsgPackValue, CodecError> {
     let consumed = usize::try_from(cursor.position())
         .map_err(|_| CodecError::malformed("MessagePack cursor position overflows usize"))?;
     if consumed != bytes.len() {
+        let trailing = bytes
+            .len()
+            .checked_sub(consumed)
+            .ok_or_else(|| CodecError::malformed("MessagePack cursor moved past payload length"))?;
         return Err(CodecError::malformed(format!(
-            "MessagePack payload has {} trailing byte(s)",
-            bytes.len().saturating_sub(consumed)
+            "MessagePack payload has {trailing} trailing byte(s)"
         )));
     }
     Ok(value)
@@ -222,6 +228,7 @@ fn decode_value(
                 .map_err(|_| CodecError::malformed("MessagePack map length overflows usize"))?;
             read_map(cursor, len, total_len, depth, budget)
         }
+        // endian-exception: reconstructed-scalar
         0xe0..=0xff => Ok(MsgPackValue::Int(i64::from(i8::from_be_bytes([marker])))),
     }
 }
@@ -344,6 +351,7 @@ fn read_i8_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<i8, CodecE
     let array: [u8; 1] = bytes
         .try_into()
         .map_err(|_| CodecError::malformed("MessagePack i8 truncated"))?;
+    // endian-exception: reconstructed-scalar
     Ok(i8::from_be_bytes(array))
 }
 
@@ -352,6 +360,7 @@ fn read_u16_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<u16, Code
     let array: [u8; 2] = bytes
         .try_into()
         .map_err(|_| CodecError::malformed("MessagePack u16 truncated"))?;
+    // endian-exception: reconstructed-scalar
     Ok(u16::from_be_bytes(array))
 }
 
@@ -360,6 +369,7 @@ fn read_i16_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<i16, Code
     let array: [u8; 2] = bytes
         .try_into()
         .map_err(|_| CodecError::malformed("MessagePack i16 truncated"))?;
+    // endian-exception: reconstructed-scalar
     Ok(i16::from_be_bytes(array))
 }
 
@@ -368,6 +378,7 @@ fn read_u32_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<u32, Code
     let array: [u8; 4] = bytes
         .try_into()
         .map_err(|_| CodecError::malformed("MessagePack u32 truncated"))?;
+    // endian-exception: reconstructed-scalar
     Ok(u32::from_be_bytes(array))
 }
 
@@ -376,6 +387,7 @@ fn read_i32_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<i32, Code
     let array: [u8; 4] = bytes
         .try_into()
         .map_err(|_| CodecError::malformed("MessagePack i32 truncated"))?;
+    // endian-exception: reconstructed-scalar
     Ok(i32::from_be_bytes(array))
 }
 
@@ -384,6 +396,7 @@ fn read_u64_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<u64, Code
     let array: [u8; 8] = bytes
         .try_into()
         .map_err(|_| CodecError::malformed("MessagePack u64 truncated"))?;
+    // endian-exception: reconstructed-scalar
     Ok(u64::from_be_bytes(array))
 }
 
@@ -392,6 +405,7 @@ fn read_i64_be(cursor: &mut Cursor<&[u8]>, total_len: usize) -> Result<i64, Code
     let array: [u8; 8] = bytes
         .try_into()
         .map_err(|_| CodecError::malformed("MessagePack i64 truncated"))?;
+    // endian-exception: reconstructed-scalar
     Ok(i64::from_be_bytes(array))
 }
 

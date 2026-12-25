@@ -14,6 +14,7 @@ const PAGE_SIZE: usize = 4096;
 pub(crate) enum Field<'a> {
     Null,
     Int(i64),
+    Float(f64),
     Text(&'a str),
     Blob(&'a [u8]),
 }
@@ -386,6 +387,10 @@ fn encode_record(fields: &[Field<'_>]) -> Vec<u8> {
             Field::Int(1) => encode_varint(9, &mut header),
             Field::Int(value) => {
                 encode_varint(6, &mut header);
+                body.extend_from_slice(&value.to_be_bytes());
+            }
+            Field::Float(value) => {
+                encode_varint(7, &mut header);
                 body.extend_from_slice(&value.to_be_bytes());
             }
             Field::Text(text) => {

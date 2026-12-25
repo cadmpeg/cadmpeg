@@ -151,10 +151,10 @@ fn decodes_metadata_settings_and_pending_losses_at_design_depth() {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "history.decode-pending"));
-    assert!(report
+    assert!(!report
         .losses
         .iter()
-        .any(|loss| Shapr3dLossCode::SketchesPending.matches(loss)));
+        .any(|loss| loss.code.local_code() == "sketch.decode-pending"));
 }
 
 #[test]
@@ -1011,3 +1011,95 @@ fn decodes_shape_with_user_fields_and_reports_unverified_delta() {
 
 #[path = "history/ops_tests.rs"]
 mod ops_tests;
+
+#[test]
+fn decodes_body_and_sketch_under_one_root_product_definition() {
+    let cube = cube_stream();
+    let line_json =
+        r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
+    let db = sqlite_db_with_tables(&[
+        TableData {
+            name: "Shapes",
+            sql: "CREATE TABLE Shapes(ShapeID BLOB, ShapeData BLOB, Hidden BOOL, ShapeName BLOB)",
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Blob(b"\x01"),
+                    Field::Blob(&cube),
+                    Field::Int(0),
+                    Field::Text("Cube"),
+                ],
+            )],
+        },
+        TableData {
+            name: "SketchControllers",
+            sql: "CREATE TABLE SketchControllers(SketchID INT PRIMARY KEY, Name TEXT, IsHidden INT, OrderInList INT, PlaneCenterX DOUBLE, PlaneCenterY DOUBLE, PlaneCenterZ DOUBLE, PlaneNormX DOUBLE, PlaneNormY DOUBLE, PlaneNormZ DOUBLE, PlaneUDirX DOUBLE, PlaneUDirY DOUBLE, PlaneUDirZ DOUBLE)",
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(10),
+                    Field::Text("Profile"),
+                    Field::Int(0),
+                    Field::Int(0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(1.0),
+                    Field::Float(1.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                ],
+            )],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: "CREATE TABLE SketchCurves(CurveID INT PRIMARY KEY, SketchID INT, Data BLOB, IsMissingReference INT)",
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(1),
+                    Field::Int(10),
+                    Field::Blob(line_json.as_bytes()),
+                    Field::Int(0),
+                ],
+            )],
+        },
+    ]);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    let options = DecodeOptions {
+        demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &options)
+        .unwrap();
+    let ir = decoded.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.design.sketches.len(), 1);
+    assert_eq!(ir.model.product_definitions.len(), 1);
+    let root = &ir.model.product_definitions[0];
+    assert_eq!(root.id.as_str(), "shapr3d:model:product-definition#root");
+    assert_eq!(root.bodies.len(), 1);
+    let scope = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == root.id)
+        .unwrap();
+    assert!(!scope.roots.is_empty());
+    let findings = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let errors: Vec<_> = findings
+        .findings
+        .iter()
+        .filter(|f| f.severity == cadmpeg_ir::report::Severity::Error)
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "unexpected validation errors: {errors:?}"
+    );
+}

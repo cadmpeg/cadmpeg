@@ -56,22 +56,154 @@ Body B-rep payloads are Parasolid neutral-binary transmit streams (`PS\x00\x00..
 
 ### 2.3 Construction geometry
 
-`ConstructionGeometryPlanes` and `ConstructionGeometryLines` store construction geometry outside the solid body tables and are not emitted as solid bodies.
+`ConstructionGeometryPlanes` and `ConstructionGeometryLines` store construction geometry outside the solid body tables and are not emitted as solid bodies; see §3.4 for their datum layout.
 
 ### 2.4 History, sketches, and metadata
 
-- Parametric history tables: `HistoryTreeNodes`, `PersistedCalls`, `ModelerEffects`, `HistoryFolders`, `HistoryNames`, `HistoryNameAnchoringPoints`, `HistoryImportedBodies`, `HistoryImportedPrototypes`, `HistorySketchConstraints`, `HistorySketchDescriptorOrder`, `HistorySketchPointCoincidences`, `HistoryManagedSketchCurves`, `HistoryManagedSketchPoints`. Binary payloads in `HistoryTreeNodes`, `PersistedCalls`, and `ModelerEffects` use MessagePack framing (with JSON in earlier `HistoryTreeNodes` roots).
+- Parametric history tables: `HistoryTreeNodes`, `PersistedCalls`, `ModelerEffects`, `HistoryFolders`, `HistoryNames`, `HistoryNameAnchoringPoints`, `HistoryImportedBodies`, `HistoryImportedPrototypes`, `HistorySketchConstraints`, `HistorySketchDescriptorOrder`, `HistorySketchPointCoincidences`, `HistoryManagedSketchCurves`, `HistoryManagedSketchPoints`. Binary payloads in `HistoryTreeNodes`, `PersistedCalls`, and `ModelerEffects` use MessagePack framing in newer schemas and UTF-8 JSON with base64 little-endian typed literals in intermediate schemas.
 - Sketch and constraint tables: `SketchControllers`, `SketchCurves`, `Constraints`, `ConstraintPointProperties`, `ConstraintVisualMementos`, `ConstructionSketches`, `StandaloneConstraintPoints`, `Symbols`.
 - Item metadata and appearance tables: `Metadata`, `MetadataAssignments`, `MaterialInstances`, `MaterialDefinitions`, `MaterialTextures`, `VisualEnvironmentInstances`.
-- Drawing tables: `Drawings`, `DrawingViewToBodyAssociations`, and `Paperspace*` tables.
+- Drawing tables: `Drawings`, `DrawingNameRemapping`, `DrawingViewToBodyAssociations` (or `DrawingViewToNamedBodyAssociations`), and `Paperspace*` tables store drawing definitions, view-to-body links, sheet views, and annotations when a workspace contains drawings.
 
-## 3. Modeling history (`HistoryTreeNodes`)
+## 3. Sketches, constraints, and construction geometry
+
+All sketch coordinates, radii, distances, plane origins, and display sizes are stored in **meters** (independent of `Settings.UISerialization.WorkspaceKey.UnitKey`). All angles are stored in **radians**.
+
+### 3.1 `SketchControllers`
+
+`SketchControllers` stores one row per sketch with columns `(SketchID, Name, IsHidden, OrderInList, PlaneCenterX..Z, PlaneNormX..Z, PlaneUDirX..Z)`.
+
+- `SketchID` is an integer in history-enabled workspaces and a 32-byte ASCII hex UUID blob in earlier workspaces.
+- The sketch plane frame has origin `(PlaneCenterX, PlaneCenterY, PlaneCenterZ)`, z axis `normalize(PlaneNormX, PlaneNormY, PlaneNormZ)`, x axis orthonormalized from `(PlaneUDirX, PlaneUDirY, PlaneUDirZ)` perpendicular to z, and right-handed y axis `z × x`.
+- `IsHidden` stores `0` (visible) or `1` (hidden). `OrderInList` is not reliable as creation order; creation order lives in the history tree.
+- In history-enabled workspaces, each `MaterializeSketchPlane` step links 1:1 to a `SketchControllers` row through parameter 0 tagged integer `[10, SketchID]`.
+
+### 3.2 `SketchCurves` and `ConstructionSketches`
+
+Two layouts exist:
+
+1. **JSON layout (`SketchCurves.Data`):** columns `(CurveID, SketchID, Data, IsMissingReference)` (plus optional `ManagedCurveType` in newer schemas). `CurveID` is a 32-byte hex UUID string in pre-history workspaces and an integer in history workspaces. Point objects carry `{"id", "x", "y"}` in meters.
+   - Type `0` — Line: `start`, `end`.
+   - Type `1` — Circular arc: `center`, `start`, `end`, swept counterclockwise from `start` to `end` in the right-handed sketch frame.
+   - Type `2` — Circle: `center`, `radius`.
+   - Type `3` — Control-point NURBS: `controlPoints`, `degree`, `knots` (distinct strictly increasing values), `multiplicities` (each in `1..=degree+1`), `weights` (positive values matching `controlPoints`, or `[]` for polynomial), `periodic`. Every control point `id` (including interior control points) is a valid target for point constraints and coincidences. Periodic curves unroll to open knot vectors by wrapping the first `degree` poles and extending knots by `last - first`.
+   - Type `4` — Fit spline: `interpolatingPoints`, `controlPointPositions`, `derivativeVectors` (each `{"x", "y", "forced"}`), `parametrization`, `knots`, `multiplicities`, `weights`, `degree`, `periodic`.
+   - Type `5` — Full ellipse: `center`, `direction`, `majorRadius`, `minorRadius`. When `majorRadius < minorRadius`, swapping radii and rotating `direction` by a quarter turn counterclockwise yields the major-first ellipse form.
+2. **Legacy typed-table layout (`SketchCurves.CurveType`, without `Data`):** joins `SketchCurves(CurveID, SketchID, CurveType)` to `SketchLines(LineID, StartPointID, EndPointID)`, `SketchArcs(ArcID, StartPointID, MidPointID, EndPointID, CenterPointID)`, `SketchCircles(CircleID, CenterPointID, StartPointID)`, and `SketchSplines(SplineID, SplineData)` (with `SketchSplinePoints(SplineID, PointID, PointIndexInSpline)`), referencing `ConstraintPoints(PointID, SketchID, XPosition, YPosition)`. Legacy arcs are oriented counterclockwise from `start` to `end` through `mid` (swapping `start` and `end` when `ccw(start, mid) > ccw(start, end)`).
+
+`ConstructionSketches(SketchID, ConstructionCurves)` stores JSON `{"elements": [{"id": <CurveID>}, ...]}` listing curves marked as construction geometry.
+
+### 3.3 `ConstraintPointProperties`, `StandaloneConstraintPoints`, `Symbols`, and `Constraints`
+
+- `ConstraintPointProperties(SketchID, Data)` stores JSON `{"locked": [<PointID>...], "groups": [{"id", "points": [<PointID>...], "isBroken": bool}]}`. Non-broken groups encode transitive point coincidence. `locked` lists fixed point IDs.
+- `StandaloneConstraintPoints(PointID, SketchID, Data, Type)` stores standalone point records (`Data = {"x", "y"}` in meters); entries at `(0, 0)` reference the sketch plane origin.
+- `Symbols(SymbolID, SketchID, Data)` stores compound sketch symbols (for example rectangle symbols with `type: 0`, `lines`, `center: {"id", "x", "y"}`, `subtype`). The `center.id` point is a valid reference target for coincidences and constraints.
+- `Constraints(ConstraintID, SketchID, Data, IsBroken)` stores JSON objects discriminated by integer `type`. Settled type numbers:
+  - Type `2`: Circle radius (`circle`, `radius` in meters).
+  - Type `3`: Point-to-point distance (`point1`, `point2`, `distance` in meters, `distanceType = 2` for Euclidean aligned distance).
+  - Type `5`: Point on curve (`point`, `curve`, optional `curveParam`).
+  - Type `6`: Parallel lines (`line1`, `line2`).
+  - Type `7`: Perpendicular lines (`line1`, `line2`).
+  - Type `8`: Horizontal/vertical line (`line`, `axis`: `0` horizontal, `1` vertical).
+  - Type `12`: Midpoint (`line`, `point`).
+  - Type `16`: Line-to-line distance (`line1`, `line2`, `distance` in meters).
+  - Type `17`: Arc sweep angle (`arc`, `angle` in radians, counterclockwise).
+  - Type `21`: Unified radius (`curve`, `radius` in meters).
+
+### 3.4 Legacy construction geometry
+
+Pre-history workspaces store standalone datums in:
+
+- `ConstructionGeometryPlanes(GeometryID, Name, IsHidden, CenterX/Y/ZPosition, NormalX/Y/ZValue, Size, OrderInList[, ReferenceX/Y/ZValue])`. Positions and `Size` are in meters.
+- `ConstructionGeometryLines(GeometryID, Name, IsHidden, StartX/Y/ZPosition, VectorX/Y/Z, OrderInList)`. Start position and direction vector are in meters.
+
+## 4. Items, names, folders, materials, and placement
+
+### 4.1 `HistoryNames`
+
+`HistoryNames(NameID, Type, Data[, Version])` stores persistent topology name records whose `Data` column is a UTF-8 JSON object:
+
+- `Type = 0`: topology created by a step call (`callKey: {nodeID, entropy}`, `qualifier`, optional `sourceTopologyNames`). `qualifier = 4` denotes a whole body; other qualifiers denote faces or lower topology.
+- `Type = 1`: step-output wildcard (`callKeyPrefix: {nodeID, entropyPrefix}`, `qualifier`).
+- `Type = 5`: body union wrapper (`originals: [NameID, ...]`).
+- `Type = 6`: face originals wrapper (`originals: [NameID, ...]`).
+- `Type = 8`: weak name wrapper (`weakName: NameID`).
+- `Type = 9`: weak face reference with optional `originalCenterOfGravity: {x, y, z}` (metres).
+- `Type = 11`: imported topology reference (`bodyID`, `identifier`). A null or absent `identifier` denotes a whole imported body (`HistoryImportedBodies.ImportedBodyID`); an integer `identifier` denotes an imported face, edge, or vertex matching the 32-bit `node_id` field stored in the Parasolid record.
+- `Type = 18`: anchored metadata target (`callKey`, `nameToAnchor: NameID`).
+- `Type = 19`: wrapper around another name (`wrappedName: NameID`, `kind`). Both `kind = 0` (body name anchors) and `kind = 1` (material anchors) occur and are unwrapped iteratively.
+- `Type = 20`: split-face reference (`weakName`, `localCenters: [{weakFaceName, centerOfBBox: {x, y, z}}]`, metres).
+
+Older workspaces repeat identical `(Type, Data)` rows under distinct `NameID` values. Canonicalizing each duplicate group iteratively to the lowest `NameID` reconciles references stored under different IDs.
+
+An imported body's canonical name normalizes `Type = 0` (`qualifier = 4`, single `sourceTopologyNames` entry referencing a whole-body `Type = 11` row) to that `Type = 11` `NameID`.
+
+### 4.2 `Metadata` and `MetadataAssignments`
+
+`Metadata(MetadataID, MetadataTypeID, Data)` stores item property rows:
+
+- `MetadataTypeID = 0`: UTF-8 display name.
+- `MetadataTypeID = 1`: visibility flag encoded as ASCII `"0"` (visible) or `"1"` (hidden).
+- `MetadataTypeID = 2`: ASCII integer text referencing `MaterialInstances.InstanceID`.
+- `MetadataTypeID = 3`: empty payload serving as the item handle referenced by `HistoryFolders` entries with `"type": 6`.
+
+`MetadataAssignments(NameID, MetadataID)` binds `Metadata` rows to `HistoryNames` rows of `Type = 18`. When multiple rows of the same `MetadataTypeID` target the same canonical body name set, the highest `MetadataID` is the latest assignment.
+
+### 4.3 Cached call records (`ModelerEffects` and `PersistedCalls`)
+
+Both tables store MessagePack keys `[nodeID, [callIndex]]` and MessagePack payloads:
+
+- **`ModelerEffects` (4-slot array):** `[partitions, frames, records, tail]`. `partitions` lists `[PartitionID, mark]` pairs; `mark = -1` marks a deleted partition. `records` lists `[index, before, after, tags, nameIDs, ...]` where `nameIDs[0]` names the body for `partitions[index]`. Step transforms in `ModelerEffects` are applied directly in `BodyRevisionPartitions.Block`.
+- **`PersistedCalls` (3-slot array):** `[0, [0], [true, [partitions, frames, records, ...]]]`, using the same inner partition and record arrays without a tag-to-entry table.
+- **`PersistedCalls` (5-slot array):** `[0, slot1, [true, [frames, entries, tags]], slot3, slot4]`.
+- **`PersistedCalls` (6-slot array):** `[0, slot1, modified, placements, forked, created]`.
+  - Slot 1 holds `[0]` or a plane frame `[5, [origin, normal, u]]`.
+  - Slot 2 (`modified`): `[true, [frames, entries, tags]]`, where `entries` lists `[PartitionID, [true, [before, after, dTags, dNames, ..., lineage]]]` and `tags` lists `[tag, entryIndex, ...]`. `after = [false]` marks a consumed body; `dTags`/`dNames` maps tag `0` to the body's own `NameID`; `lineage` records `[0, localTags, [[otherEntryIndex, otherTags], ...]]`.
+  - Slot 3 (`placements`): `[true, [matrices, [[tag, copyOpt, moveOpt], ...]]]`. Each matrix is a 16-element column-major 4×4 transform in metres. A `moveOpt` entry `[true, matrixIndex]` records a transform applied after the body's last slot-2 rebuild; a rebuild in slot 2 resets the pending transform to identity. A `copyOpt` entry `[true, sourceTag]` creates a copied instance sharing the source partition; an entry with both options `[false]` removes the tag.
+  - Slot 4 (`forked`): `[true, [[[tag, oldPartitionID, newPartitionID, ...], ...]]]` assigns a copy-on-write partition to an existing tag.
+  - Slot 5 (`created`): `[true, [[[firstID, PartitionID, field2, tag], ...]]]`. For `MaterializeImportedBodies`, `firstID` is `HistoryImportedBodies.ImportedBodyID`. `field2` varies across releases and is not a constant tag.
+
+### 4.4 Folder trees
+
+Item browser folders live in one of three layouts:
+
+- `HistoryFolders(FolderID, FolderName, Hidden, NamedChildren)`: `NamedChildren` is UTF-8 JSON `{"elements": [{"id": ..., "type": <int>}]}` with `type = 0` (subfolder `FolderID`), `type = 2` (sketch ID), and `type = 6` (`MetadataID` of a `MetadataTypeID = 3` row).
+- `Folders(FolderID, FolderName, Hidden, FolderElements)`: same JSON envelope with `type = 0` (subfolder), `type = 1` (legacy `Shapes.ShapeID`), `type = 2` (sketch), `type = 4` (construction element), and `type = 5` (image). Workspaces in the transition range populate both `Folders` and `HistoryFolders`.
+- `ShapeGroups(ShapeGroupID, ShapeGroupName, Hidden, OrderInList)`: flat ordered groups linked by `Shapes.ShapeGroupID`.
+
+In `HistoryFolders` and `Folders`, the single row with `FolderName = "root"` roots the tree. Effective folder visibility multiplies `!Hidden` along the ancestor chain.
+
+### 4.5 Materials and colours
+
+`MaterialInstances(InstanceID, [DefinitionID,] Properties)` stores material properties in either form:
+
+- UTF-8 JSON object containing `baseColor`, optional `transmission`, `ior`, `roughnessScale`, `scale`, `autoRotation`, and `manualRotation`.
+- Seven-element MessagePack array `[baseColor, transmission, ior, roughnessScale, scale, autoRotation, manualRotation]`.
+
+`baseColor` is a 32-bit unsigned integer packed as big-endian `0xRRGGBBAA`, with opacity in the low byte. Two sentinel values occur:
+
+- `0xCAFEBABE`: placeholder indicating the appearance takes its base colour from `MaterialDefinitions` or a built-in material definition.
+- `0xA0A0A4` (RGB bits): default neutral grey.
+
+The float value `1337.0` in `transmission`, `ior`, `roughnessScale`, or `scale` marks an unset property.
+
+Parasolid transmit streams in `Shapes` and `BodyRevisionPartitions` may also carry `SDL/TYSA_COLOUR` attributes on whole bodies and faces. Explicit `MaterialInstances` colours take precedence over `SDL/TYSA_COLOUR`; `0xA0A0A4`, `0xCAFEBABE`, and unset rows leave `SDL/TYSA_COLOUR` intact.
+
+### 4.6 Legacy `Shapes`
+
+In `Shapes`, `ShapeName`, `Hidden`, and `ShapeGroupID` are optional schema columns. Workspaces using `ShapeGroups` omit `ShapeName` and `Hidden` and link each shape to a group via `ShapeGroupID`.
+
+### 4.7 Display units
+
+In earlier workspaces, `Settings.UISerialization` holds a UTF-8 JSON object whose `WorkspaceKey.UnitKey` integer identifies the display length unit (`Grid.LockedDensity` is stored in metres). Newer workspaces leave `Settings.UISerialization` empty or absent.
+
+## 5. Modeling history (`HistoryTreeNodes`)
 
 `HistoryTreeNodes` stores `(HistoryTreeNodeID, HistoryTreeNodeType, Properties)`. Each workspace uses one encoding for `Properties`: UTF-8 JSON when the payload starts with `{`, or MessagePack otherwise.
 
 Step order follows depth-first pre-order traversal from the type-`0` root node, because `HistoryTreeNodeID` order does not match display order. `Settings.HistorySuppressedNodes` stores a JSON object `{"nodes":[...]}` listing suppressed step node identifiers.
 
-### 3.1 Node types
+### 5.1 Node types
 
 | Type | Role | JSON `Properties` | MessagePack `Properties` |
 | ---: | --- | --- | --- |
@@ -85,7 +217,7 @@ Step order follows depth-first pre-order traversal from the type-`0` root node, 
 
 Type-`0` children contain both modeling steps (`type 2`) and variable definitions (`type 4`). Type-`1` children hold type-`6` wrappers inside `MaterializeSketchPlane`.
 
-### 3.2 Literal value tags
+### 5.2 Literal value tags
 
 JSON literals decode from RFC 4648 base64 into a little-endian `u32` tag followed by its payload. Floating-point lengths are in metres and angles are in radians.
 
@@ -119,7 +251,7 @@ MessagePack literals wrap each value as `[[[tag, payload]]]` at node root and `[
 | `11` | Imported body reference | `u64` (`HistoryImportedBodies.ImportedBodyID`) |
 | `12` | Quantity | `[[kind, power], f64]` where `(0, 0)` is dimensionless, `(1, 1)` is metres, and `(2, 1)` is radians |
 
-### 3.3 Core modeling operation layouts
+### 5.3 Core modeling operation layouts
 
 - **`MaterializeSketchPlane` (`3` or `4` parameters):** `p[0]` is `SketchID`; `p[1]` is the support plane (`Unset` or `NameID`); `p[2]` is a type-`1` node carrying constraint expression wrappers; optional `p[3]` lists projected or referenced topology names.
 - **`Extrude` (`8`, `10`, `14`, or `15` parameters):** `p[0]` is the profile name list (type-`3` profiles carry `fins` and optional `finsOfInnerLoops`); `p[1]` is signed distance (metres, variable reference, or expression node); `p[2]` is draft angle (radians); `p[3]` is an optional context body list; `p[4]` is an integer flag; `p[5]` is the operation mode (`0` new body, `1` union, `3` subtract); `p[6]` is the target body name list. The `10`-parameter and larger layouts add `p[8]` (`bool`) and `p[9]` (`i32` symmetric flag, where `1` applies `p[1]` on each side). The `14`- and `15`-parameter layouts add `p[10]` (origin/limit mode: `0` from profile plane, `1` start offset in `p[11]`, `2` to-face target in `p[12]`), `p[13]` (length), and optional `p[14]` (`Unset`).
@@ -127,7 +259,7 @@ MessagePack literals wrap each value as `[[[tag, payload]]]` at node root and `[
 - **`Delete` (`1` parameter):** `p[0]` lists target `NameID` values (bodies, faces, or edges).
 - **`Transform` (`6` parameters):** `p[0]` lists bodies, `p[1]` lists faces, `p[2]` lists edges, `p[3]` is the start frame map, `p[4]` is the end frame map, and `p[5]` is the `copy` boolean.
 
-### 3.4 Expression operations
+### 5.4 Expression operations
 
 Type-`2` expression nodes appear in parameter slots and inside type-`6` wrappers:
 
@@ -135,7 +267,7 @@ Type-`2` expression nodes appear in parameter slots and inside type-`6` wrappers
 - `ArithmeticNegate`: `p[0]` operand.
 - `ApplyUnit`: `p[0]` dimensionless operand, `p[1]` unit code (`0` millimetres).
 
-### 3.5 Topology name resolution (`HistoryNames` and cached calls)
+### 5.5 Topology name resolution (`HistoryNames` and cached calls)
 
 `HistoryNames` stores `(NameID, Type, Data)` (with optional `Version`). Duplicate `(Type, Data)` rows canonicalize to the lowest `NameID`. Call records in `PersistedCalls` (three-, five-, and six-slot layouts) and `ModelerEffects` pair parallel `tags` and `name_ids` arrays with `PartitionID` entries and record partition lineage (`UsedUp` or `mark == -1` to `Changed` or `mark >= 0`).
 
@@ -146,7 +278,7 @@ Type-`2` expression nodes appear in parameter slots and inside type-`6` wrappers
 - Type `16` encodes built-in principal planes (`3` XY with normal `(0, 0, 1)`, `4` XZ with normal `(0, 1, 0)`, `5` YZ with normal `(1, 0, 0)`) and principal axes (`0`, `1`, `2`).
 - Weak names (types `8`, `9`, `10`, and `20`) carry centroid fallback data and are never matched by position or size; unresolved or ambiguous targets stay native picks with `Unresolved` resolution and `shapr3d:history.reference-unresolved`.
 
-### 3.6 Face, edge, body, boolean, pattern, and datum operation layouts
+### 5.6 Face, edge, body, boolean, pattern, and datum operation layouts
 
 Lengths are in metres and angles are in radians; MessagePack tag `3` encodes untyped floats in earlier revisions and tag `12` encodes unit-tagged quantities in newer revisions.
 
