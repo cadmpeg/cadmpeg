@@ -192,7 +192,9 @@ A list-valued field holds a list operation. The forms are:
 | `add key = [ … ]` | add these items if absent (deprecated form of `append`) |
 | `reorder key = [ … ]` | order the weaker items by this list |
 
-One field can have one statement of each list-op form. In a single layer with no weaker layer, the effective list of a field is its explicit items, or its prepended items then its appended and added items.
+One field can have one statement of each list-op form in one specification. An explicit list replaces the weaker items and the other statements of its specification. Without one, the statements of a specification apply to the weaker items in the order delete, add, prepend, append, reorder. A prepended or appended item that the weaker items hold moves to its new place. With no weaker item, the effective list is the prepended items, then the added items, then the appended items.
+
+The specifications of a field apply from the weakest to the strongest. Relationship targets and connection sources compose over all opinions of a prim (§8.1), as paths of the stage. References, payloads, inherits, and specializes compose over the specifications of one prim path in one layer stack (§8.4). Two references are equal when they name one layer, prim path, and time offset.
 
 ### 4.3 Layer metadata
 
@@ -523,7 +525,7 @@ A relative asset path resolves against the directory of the layer that states it
 
 The layer stack of a layer is the layer, then the layer stacks of its sublayers in `subLayers` order. A layer occurs once in a stack; a sublayer that the stack already holds adds no opinions. The root layer stack is the layer stack of the decoded layer.
 
-A prim path names a prim in the namespace of a layer stack. The opinions of a prim at path `P` in a stack are the specifications at `P` in each layer of the stack, strong to weak. The root prims of the stage are the root prims of every layer in the root layer stack, in the order of the strongest `reorder rootPrims` statement.
+A prim path names a prim in the namespace of a layer stack. The opinions of a prim at path `P` in a stack are the specifications at `P` in each layer of the stack, strong to weak. All of them are stronger than the opinions that the arcs of the prim add. The root prims of the stage are the root prims of every layer in the root layer stack, in the order of the strongest `reorder rootPrims` statement.
 
 An inherit, a specialize, and a reference or payload with no asset path target a prim in the layer stack of their own arc's layer stack. A reference or payload with an asset path targets a prim in the layer stack of the layer that the asset path names: the prim that its prim path names, or the prim that the layer's `defaultPrim` names. The target prim path maps to the referencing prim, with the descendants of each.
 
@@ -884,9 +886,9 @@ A `Mesh` prim is a polygonal surface.
 
 The length of `faceVertexIndices` is the sum of `faceVertexCounts`. Each index is less than the length of `points`. A face has at least three vertices. A face whose count is below three is degenerate and is not part of the surface. A face listed in `holeIndices` is not part of the surface.
 
-For `rightHanded`, the front side of a face is the side from which its vertices go counterclockwise. For `leftHanded`, the front side is the opposite side.
-
 A face is the region that its polygon encloses, and the polygon can be concave.
+
+For `rightHanded`, the front side of a face is the side from which its vertices go counterclockwise. For `leftHanded`, the front side is the opposite side.
 
 `subdivisionScheme = none` states that the faces are the surface. Another scheme states that the faces are a control cage and the surface is the limit surface of that scheme.
 
