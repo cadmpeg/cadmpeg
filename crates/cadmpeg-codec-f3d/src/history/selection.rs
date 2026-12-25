@@ -1586,7 +1586,8 @@ pub(super) fn visit_mirror_face_plane_job(
                 .iter()
                 .filter(|state| state.state_id == job.state_id);
             let state = states.next().filter(|_| states.next().is_none())?;
-            super::mirror_result::plane(&job.slots, topology, &history.topology(state)?)
+            let after = history.topology(state)?;
+            super::mirror_result::plane(&job.slots, topology, &after)
         }),
         from_result,
     }
