@@ -14,11 +14,12 @@ pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
         },
     };
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#10"),
         DesignFeatureKind::Hole,
         10,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
@@ -146,11 +147,12 @@ pub(super) fn native_with_scope(
     members: Vec<u32>,
 ) -> crate::native::F3dNative {
     let mut native = native(true, false);
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         kind,
         10,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);

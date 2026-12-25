@@ -41,11 +41,12 @@ fn history(source: &str, chain: &[i64]) -> crate::history_records::AsmHistory {
 }
 
 fn scope(record: u32, previous: i64, state: i64) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         DesignFeatureKind::Extrude,
         record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.previous_history_state_id = Some(previous);

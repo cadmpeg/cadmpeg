@@ -41,11 +41,12 @@ fn group(members: &[u32]) -> DesignConstructionOperandGroup {
 }
 
 fn scope() -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#42"),
         DesignFeatureKind::Extrude,
         42,
     )
+    .unwrap()
 }
 
 fn face(record: u32, ordinal: u32, slots: &[i64], named: bool) -> DesignFaceOperand {
@@ -156,7 +157,7 @@ fn edge(record: u32) -> DesignEdgeOperand {
 }
 
 fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#42"),
         DesignScopePayload::Sweep(Some(DesignSweepScope {
             construction: construction.then(|| DesignSweepConstruction {
@@ -174,6 +175,7 @@ fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
         })),
         42,
     )
+    .unwrap()
 }
 
 fn section(stream: &str, member: u32) -> DesignConstructionOperandGroup {
