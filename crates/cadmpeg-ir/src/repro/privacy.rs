@@ -434,6 +434,7 @@ fn holds_text(hex: &str) -> bool {
             .get(from..)
             .unwrap_or_default()
             .chunks_exact(2)
+            // endian-exception: reconstructed-scalar
             .map(|unit| u16::from_le_bytes([unit[0], unit[1]]));
         char::decode_utf16(units)
             .map(|unit| unit.unwrap_or('\0'))
