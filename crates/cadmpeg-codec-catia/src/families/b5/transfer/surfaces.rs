@@ -695,6 +695,7 @@ fn emit_extrusion_procedure(
 mod tests {
     use super::emit_extrusion_procedure;
     use crate::families::b5::transfer::surfaces::revolve_nurbs;
+    use crate::test_support::test_geometry::{line_curve, plane};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::CurveGeometry;
@@ -738,22 +739,16 @@ mod tests {
             directrix: ResolvedExtrusionDirectrix::SurfaceCurve {
                 support: ResolvedExtrusionSupport {
                     surface_object_id: 10,
-                    surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                            Vector3::new(1.0, 0.0, 0.0),
-                            Vector3::new(0.0, 1.0, 0.0),
-                        )
-                        .expect("valid plane"),
-                    )),
-                },
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                    surface: plane(
                         cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(1.0, 0.0, 0.0),
                         Vector3::new(0.0, 1.0, 0.0),
-                    )
-                    .expect("exact reference lift"),
-                )),
+                    ),
+                },
+                curve: line_curve(
+                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                ),
             },
         };
         let mut ir = CadIr::empty();

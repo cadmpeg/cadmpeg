@@ -1714,9 +1714,11 @@ fn translated_range(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::{
+        circle_curve, cylinder_surface, line_curve, xy_plane,
+    };
     use std::f64::consts::{PI, TAU};
 
-    use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::math::Vector3;
 
     use super::*;
@@ -1726,9 +1728,7 @@ mod tests {
         let origin = Point3::new(0.0, 0.0, 0.0);
         let axis = Vector3::new(0.0, 0.0, 1.0);
         let reference = Vector3::new(1.0, 0.0, 0.0);
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(origin, axis, reference, 2.0).expect("cylinder"),
-        ));
+        let surface = cylinder_surface(origin, axis, reference, 2.0);
         let witness = CircleCurve::try_new(origin, axis, reference, 2.0).expect("circle");
         let target = CircleCurve::try_new(Point3::new(0.0, 0.0, 3.0), axis, reference, 2.0)
             .expect("translated circle");
@@ -2008,9 +2008,8 @@ mod tests {
     fn repair_ir_revolution_winding_syncs_cap_rebuilds_plane_pcurve_and_charges_dropped() {
         use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey};
         use cadmpeg_ir::document::CadIr;
-        use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-        use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
+        use cadmpeg_ir::geometry::{Curve, Surface};
         use cadmpeg_ir::ids::{
             CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ShellId, SurfaceId,
             VertexId,
@@ -2028,15 +2027,12 @@ mod tests {
             let cid = CurveId::mint(format!("catia:test:curve#{idx}")).expect("cid");
             ir.geometry.curves.push(Curve {
                 id: cid.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    CircleCurve::try_new(
-                        Point3::new(0.0, 0.0, z),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        r,
-                    )
-                    .expect("circle"),
-                )),
+                geometry: circle_curve(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    r,
+                ),
                 parameter_range: None,
                 source_object: None,
             });
@@ -2046,9 +2042,7 @@ mod tests {
             let cid = CurveId::mint(format!("catia:test:curve#{idx}")).expect("cid");
             ir.geometry.curves.push(Curve {
                 id: cid.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(p, dir).expect("line"),
-                )),
+                geometry: line_curve(p, dir),
                 parameter_range: None,
                 source_object: None,
             });
@@ -2065,29 +2059,17 @@ mod tests {
         let cap_id = SurfaceId::mint("catia:test:surf#1").expect("surf1");
         ir.geometry.surfaces.push(Surface {
             id: cyl_id.clone(),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Cylinder(
-                    CylinderSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        r,
-                    )
-                    .expect("cylinder"),
-                ),
+            geometry: cylinder_surface(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                r,
             ),
             source_object: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: cap_id.clone(),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("plane"),
-            )),
+            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: None,
         });
 

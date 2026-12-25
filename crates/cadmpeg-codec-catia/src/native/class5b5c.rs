@@ -183,12 +183,10 @@ mod tests {
             .consolidated_class5b5c_records
             .first()
             .expect("control record");
-        let arena_name = "consolidated_class5b5c_records";
-        let json_len = json::to_vec(record).expect("control JSON").len();
-        crate::test_support::assert_retained_limit_refuses(arena_name, record, json_len);
-        crate::test_support::with_service_context(|ctx| {
-            crate::test_support::store_record(ctx, arena_name, record);
-        });
+        crate::test_support::assert_retained_limit_is_json_length(
+            "consolidated_class5b5c_records",
+            record,
+        );
     }
     #[test]
     fn frame_wire_preserves_byte_payload_and_checks_derived_length() {

@@ -1064,6 +1064,7 @@ fn increasing_range(parameters: [f64; 2]) -> Option<[f64; 2]> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::{line_curve, xy_plane};
     use cadmpeg_core::decode::WorkBudget;
     use std::collections::HashMap;
 
@@ -1071,8 +1072,7 @@ mod tests {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
     use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-        SurfaceGeometry,
+        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, Surface,
     };
     use cadmpeg_ir::math::{Point2, Vector3};
 
@@ -1097,15 +1097,12 @@ mod tests {
             face_local_slot: ordinal,
             uv_endpoints: None,
             pcurve: None,
-            model_curve: Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    start,
-                    end.vector_from(start)
-                        .unit()
-                        .expect("non-degenerate test edge"),
-                )
-                .expect("valid LineCurve fixture"),
-            ))),
+            model_curve: Some(line_curve(
+                start,
+                end.vector_from(start)
+                    .unit()
+                    .expect("non-degenerate test edge"),
+            )),
             model_curve_construction: None,
             model_parameters: Some(crate::test_support::test_b5::finite_pair([
                 0.0,
@@ -1293,14 +1290,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(Surface {
             id: SurfaceId::mint("catia:test:surface#0").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    points[0],
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: xy_plane(points[0]),
             source_object: None,
         });
         for run in &runs {
@@ -1312,15 +1302,12 @@ mod tests {
                 ir.geometry.curves.push(Curve {
                     parameter_range: None,
                     id: curve_ids[&support.record_ordinal].clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                            start,
-                            end.vector_from(start)
-                                .unit()
-                                .expect("non-degenerate test edge"),
-                        )
-                        .expect("valid LineCurve fixture"),
-                    )),
+                    geometry: line_curve(
+                        start,
+                        end.vector_from(start)
+                            .unit()
+                            .expect("non-degenerate test edge"),
+                    ),
                     source_object: None,
                 });
             }
@@ -1516,14 +1503,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(Surface {
             id: test_surface_id(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    TRIANGLE[0],
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: xy_plane(TRIANGLE[0]),
             source_object: None,
         });
         for support in runs.iter().flat_map(|run| &run.supports) {
@@ -1755,14 +1735,7 @@ mod tests {
             let mut ir = CadIr::empty();
             ir.geometry.surfaces.push(Surface {
                 id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        points[0],
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid plane"),
-                )),
+                geometry: xy_plane(points[0]),
                 source_object: None,
             });
             let mut annotations = AnnotationBuilder::new();
@@ -1794,17 +1767,14 @@ mod tests {
 
 #[cfg(test)]
 mod orientation_admission_tests {
+    use crate::test_support::test_geometry::line_curve;
     #[test]
     fn zero_entity_curve_orientation_propagates_caller_depth_refusal() {
-        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::math::{Point3, Vector3};
-        let curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0).unit().expect("unit direction"),
-            )
-            .expect("line"),
-        ));
+        let curve = line_curve(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0).unit().expect("unit direction"),
+        );
         crate::test_support::with_depth_limit(0, |ctx| {
             let error = super::curve_orientation(
                 ctx,

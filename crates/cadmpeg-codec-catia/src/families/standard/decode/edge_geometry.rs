@@ -2467,10 +2467,10 @@ mod incidence_tests {
 mod edge_curve_miss_tests {
     use super::{attach_free_vertices, state_edge_curve_misses};
     use crate::families::FamilyEntityAdmission;
+    use crate::test_support::test_geometry::line_curve;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::analytic::LineCurve;
-    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::geometry::Curve;
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
@@ -2508,10 +2508,7 @@ mod edge_curve_miss_tests {
         ir.geometry.curves.push(Curve {
             id: curve.clone(),
             parameter_range: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
-                    .expect("line"),
-            )),
+            geometry: line_curve(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
             source_object: None,
         });
         ir.geometry.edges.push(Edge {

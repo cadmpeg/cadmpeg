@@ -4576,6 +4576,7 @@ mod unselected_tests;
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::{self, cone_surface, line_pcurve};
 
     use super::{
         append_consolidated_line_profiles, append_freeform_surface_pools,
@@ -5036,23 +5037,8 @@ mod tests {
 
     #[test]
     fn paired_surface_lifts_require_one_matching_carrier() {
-        let plane = |z| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, z),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            ))
-        };
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let plane = |z| test_geometry::xy_plane(Point3::new(0.0, 0.0, z));
+        let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         let resolved = plane(0.0);
         let matching = plane(0.001);
         let distant = plane(1.0);
@@ -5082,21 +5068,8 @@ mod tests {
 
     #[test]
     fn paired_surface_lifts_keep_a_finite_midpoint_in_a_wide_parameter_range() {
-        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane"),
-        ));
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid pcurve"),
-        );
+        let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
+        let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         assert_eq!(
             crate::test_support::with_service_context(|ctx| unique_paired_surface_lift_match(
                 ctx,
@@ -5113,17 +5086,14 @@ mod tests {
     #[test]
     fn cone_locus_equality_accepts_only_the_same_apex_shift() {
         let cone = |origin, radius| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    origin,
-                    Vector3::new(-1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    radius,
-                    1.0,
-                    std::f64::consts::FRAC_PI_4,
-                )
-                .expect("valid ConeSurface fixture"),
-            ))
+            cone_surface(
+                origin,
+                Vector3::new(-1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                radius,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
         };
         let apex_form = cone(Point3::new(111.0, 0.0, 0.0), 0.0);
         let shifted = cone(Point3::new(107.5, 0.0, 0.0), 3.5);
@@ -5135,54 +5105,36 @@ mod tests {
     #[test]
     fn equivalent_cone_pcurve_moves_to_the_target_axial_origin() {
         let cone = |origin, radius| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    origin,
-                    Vector3::new(-1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    radius,
-                    1.0,
-                    std::f64::consts::FRAC_PI_4,
-                )
-                .expect("valid ConeSurface fixture"),
-            ))
+            cone_surface(
+                origin,
+                Vector3::new(-1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                radius,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
         };
         let source = cone(Point3::new(107.5, 0.0, 0.0), 3.5);
         let target = cone(Point3::new(111.0, 0.0, 0.0), 0.0);
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.25, 1.5),
-                Point2::new(2.0, -0.5),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let pcurve = line_pcurve(Point2::new(0.25, 1.5), Point2::new(2.0, -0.5));
         assert_eq!(
             rechart_equivalent_surface_pcurve(&pcurve, &source, &target)
                 .expect("finite pcurve rechart"),
-            Some(PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    Point2::new(0.25, 5.0),
-                    Point2::new(2.0, -0.5)
-                )
-                .expect("valid LinePcurve fixture")
-            ))
+            Some(line_pcurve(Point2::new(0.25, 5.0), Point2::new(2.0, -0.5)))
         );
     }
 
     #[test]
     fn equivalent_cone_rechart_reports_overflow_for_finite_nurbs_poles() {
         let cone = |origin, radius| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    origin,
-                    Vector3::new(-1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    radius,
-                    1.0,
-                    std::f64::consts::FRAC_PI_4,
-                )
-                .expect("valid ConeSurface fixture"),
-            ))
+            cone_surface(
+                origin,
+                Vector3::new(-1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                radius,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
         };
         let shift = f64::MAX * 0.5;
         let source = cone(
@@ -5428,14 +5380,7 @@ mod tests {
             .expect("identity grammar");
         ir.geometry.surfaces.push(Surface {
             id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: Some(
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
@@ -5496,14 +5441,7 @@ mod tests {
             .expect("identity grammar");
         ir.geometry.surfaces.push(Surface {
             id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: Some(
                 crate::assemble::cgm_source("carrier", 0x1234)
                     .expect("build the CGM source object"),
@@ -5549,25 +5487,11 @@ mod tests {
         for (id, geometry) in [
             (
                 "known-0",
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid PlaneSurface fixture"),
-                )),
+                test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             ),
             (
                 "known-1",
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid PlaneSurface fixture"),
-                )),
+                test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             ),
             (
                 "unknown",
@@ -5643,14 +5567,11 @@ mod tests {
             )),
             tolerance: None,
         });
-        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(10.0, 20.0, 0.0),
-                Vector3::new(0.0, -1.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ));
+        let plane = test_geometry::plane(
+            Point3::new(10.0, 20.0, 0.0),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
         let support_ids = [
             SurfaceId::mint("catia:test:surface#standard-plane%230".to_string())
                 .expect("identity grammar"),

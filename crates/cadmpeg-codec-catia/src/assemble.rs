@@ -1069,6 +1069,7 @@ mod route_tests {
         circle_parameter_range_from_surface_branch, neutral_model_is_admissible,
         rational_pcurve_arc, unresolved_carrier_counts,
     };
+    use crate::test_support::test_geometry::{self, line_curve};
 
     use cadmpeg_ir::document::CadIr;
 
@@ -1162,14 +1163,7 @@ mod route_tests {
     #[test]
     fn surface_circle_branch_preserves_tiny_nonzero_sweep() {
         let sweep = 1e-200_f64;
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ));
+        let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         let range = crate::test_support::with_service_context(|ctx| {
             circle_parameter_range_from_surface_branch(
                 ctx,
@@ -1195,14 +1189,7 @@ mod route_tests {
 
     #[test]
     fn surface_circle_branch_rejects_nonfinite_or_degenerate_inputs() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ));
+        let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         let args = || {
             (
                 Point3::new(0.0, 0.0, 0.0),
@@ -1343,13 +1330,10 @@ mod route_tests {
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: CurveId::mint(format!("catia:test:curve#{key}")).expect("identity grammar"),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::new(0.0, 0.0, f64::from(key)),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid LineCurve fixture"),
-                )),
+                geometry: line_curve(
+                    Point3::new(0.0, 0.0, f64::from(key)),
+                    Vector3::new(1.0, 0.0, 0.0),
+                ),
                 source_object: None,
             });
         }
@@ -1585,14 +1569,7 @@ mod route_tests {
             }
             ir
         };
-        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane fixture"),
-        ));
+        let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
         assert_eq!(unresolved_carrier_counts(&chain(plane)), (0, 0));
         let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         assert_eq!(unresolved_carrier_counts(&chain(unknown)), (0, CHAIN + 1));
