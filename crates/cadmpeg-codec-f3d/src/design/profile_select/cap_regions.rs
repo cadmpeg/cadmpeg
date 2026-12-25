@@ -30,17 +30,6 @@ pub(super) mod joined;
 pub(super) mod overlap;
 pub(super) mod spatial;
 
-use std::collections::{HashMap, HashSet};
-
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
-use std::f64::consts::TAU;
-
-use cadmpeg_ir::math::planar::circle;
-use cadmpeg_ir::math::planar::segment::{angle_in_sweep, point_chord_distance, PlanarSegment};
-use cadmpeg_ir::math::planar::{encloses, ray_crosses};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, atomic_sketch_regions_cached, boundary_use_carrier,
@@ -55,6 +44,14 @@ use crate::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::planar::segment::{angle_in_sweep, point_chord_distance, PlanarSegment};
+use cadmpeg_ir::math::planar::{circle, encloses, ray_crosses};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
+use std::collections::{HashMap, HashSet};
+use std::f64::consts::TAU;
 
 const ARC_SEGMENTS: u32 = 64;
 const SAMPLE_GRID: u32 = 24;
@@ -320,6 +317,48 @@ impl Piece {
     }
 }
 
+/// The points `offset` either side of the middle of `piece`.
+fn sides_of_middle(piece: &PlanarSegment, offset: f64) -> Option<(Point2, Point2)> {
+    let middle = piece.middle();
+    let (du, dv) = match *piece {
+        PlanarSegment::Line { start, end } => {
+            let length = distance(start, end);
+            (length > 0.0).then_some(())?;
+            (-(end.v - start.v) / length, (end.u - start.u) / length)
+        }
+        PlanarSegment::Arc { center, radius, .. } => (
+            (middle.u - center.u) / radius.get(),
+            (middle.v - center.v) / radius.get(),
+        ),
+    };
+    Some((
+        Point2::new(middle.u + du * offset, middle.v + dv * offset),
+        Point2::new(middle.u - du * offset, middle.v - dv * offset),
+    ))
+}
+
+/// Appends the polyline of `piece`, without its end, to `ring`.
+fn push_polyline(piece: &PlanarSegment, ring: &mut Vec<Point2>) {
+    match *piece {
+        PlanarSegment::Line { start, .. } => ring.push(start),
+        PlanarSegment::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            for k in 0..ARC_SEGMENTS {
+                let angle = start_angle
+                    + (end_angle - start_angle) * f64::from(k) / f64::from(ARC_SEGMENTS);
+                ring.push(Point2::new(
+                    center.u + radius.get() * angle.cos(),
+                    center.v + radius.get() * angle.sin(),
+                ));
+            }
+        }
+    }
+}
+
 pub(super) fn distance(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).hypot(a.v - b.v)
 }
@@ -504,7 +543,7 @@ pub(super) struct Cap {
     pub(super) loops: Vec<Vec<Point2>>,
     loop_bounds: Vec<Aabb2>,
     bounds: Aabb2,
-    pieces: Vec<Piece>,
+    pieces: Vec<PlanarSegment>,
     pub(super) corners: Vec<Point2>,
     pub(super) area: f64,
     pub(super) measured: Vec<Option<Vec<Point2>>>,
@@ -513,7 +552,7 @@ pub(super) struct Cap {
 impl Cap {
     fn new(
         loops: Vec<Vec<Point2>>,
-        pieces: Vec<Piece>,
+        pieces: Vec<PlanarSegment>,
         corners: Vec<Point2>,
         area: f64,
         measured: Vec<Option<Vec<Point2>>>,
@@ -572,12 +611,12 @@ impl Cap {
     }
 }
 
-fn carrier_pieces_contain(pieces: &[Piece], point: Point2, tolerance: f64) -> bool {
+fn carrier_pieces_contain(pieces: &[PlanarSegment], point: Point2, tolerance: f64) -> bool {
     let above = |y: f64| y - point.v > tolerance;
     let mut crossings = 0usize;
     for piece in pieces {
         match *piece {
-            Piece::Line(a, b) => {
+            PlanarSegment::Line { start: a, end: b } => {
                 if above(a.v) != above(b.v) {
                     let parameter = (point.v - a.v) / (b.v - a.v);
                     if a.u + parameter * (b.u - a.u) > point.u {
@@ -585,13 +624,15 @@ fn carrier_pieces_contain(pieces: &[Piece], point: Point2, tolerance: f64) -> bo
                     }
                 }
             }
-            Piece::Arc {
+            PlanarSegment::Arc {
                 center,
                 radius,
-                start,
-                sweep,
+                start_angle,
+                end_angle,
             } => {
-                let start = start.rem_euclid(TAU);
+                let radius = radius.get();
+                let sweep = end_angle - start_angle;
+                let start = start_angle.rem_euclid(TAU);
                 let low = start.min(start + sweep);
                 let high = start.max(start + sweep);
                 let mut cuts = [0.0_f64; 9];
@@ -646,7 +687,7 @@ fn refine_carrier_samples_indexed(
                     Some(work) => boundary_use_carrier_indexed(usage, entities, work)?,
                     None => boundary_use_carrier(usage, entities)?,
                 };
-                pieces.push(Piece::from(carrier));
+                pieces.push(carrier);
             }
         }
         let interior = |point| {
@@ -657,38 +698,15 @@ fn refine_carrier_samples_indexed(
             continue;
         }
         let mut found = None;
-        for piece in &pieces {
-            let middle = piece.points()[1];
-            let (u, v) = match *piece {
-                Piece::Line(a, b) => {
-                    let length = distance(a, b);
-                    if length <= tolerance {
-                        continue;
-                    }
-                    (-(b.v - a.v) / length, (b.u - a.u) / length)
-                }
-                Piece::Arc { start, sweep, .. } => {
-                    let angle = start + sweep / 2.0;
-                    (angle.cos(), angle.sin())
-                }
-            };
+        'pieces: for piece in &pieces {
             for factor in [SIDE_OFFSET, 2.0 * SIDE_OFFSET, 10.0 * SIDE_OFFSET] {
-                for sign in [-1.0, 1.0] {
-                    let point = Point2::new(
-                        middle.u + sign * factor * tolerance * u,
-                        middle.v + sign * factor * tolerance * v,
-                    );
-                    if interior(point) {
-                        found = Some(point);
-                        break;
-                    }
-                }
-                if found.is_some() {
+                let Some((left, right)) = sides_of_middle(piece, factor * tolerance) else {
                     break;
+                };
+                found = [right, left].into_iter().find(|point| interior(*point));
+                if found.is_some() {
+                    break 'pieces;
                 }
-            }
-            if found.is_some() {
-                break;
             }
         }
         sampled[index].point = found?;
@@ -859,7 +877,7 @@ fn sampled_cap_outline_agrees_indexed(
         let Some(carrier) = carrier else {
             return Ok(false);
         };
-        outline.push(Piece::from(carrier));
+        outline.push(carrier);
         let points = match work {
             Some(work) => boundary_use_samples_indexed(usage, entities, work, CURVE_SAMPLES, ctx)?,
             None => boundary_use_samples(usage, entities, CURVE_SAMPLES, ctx)?,
@@ -875,7 +893,6 @@ fn sampled_cap_outline_agrees_indexed(
             return Ok(false);
         }
     }
-    let outline: Vec<_> = outline.iter().collect();
     Ok(!outline.is_empty()
         && cap
             .pieces
@@ -1467,7 +1484,11 @@ fn outlines_agree_indexed(
     let rings = chosen
         .iter()
         .flat_map(|index| std::iter::once(*index).chain(sampled[*index].nested.iter().copied()));
-    let mut counted: Vec<(&cadmpeg_ir::design::ids::SketchEntityId, Piece, usize)> = Vec::new();
+    let mut counted: Vec<(
+        &cadmpeg_ir::design::ids::SketchEntityId,
+        PlanarSegment,
+        usize,
+    )> = Vec::new();
     let mut curves: Vec<Curve<'_>> = Vec::new();
     for ring in rings {
         for use_ in &sampled[ring].region.boundary {
@@ -1497,31 +1518,32 @@ fn outlines_agree_indexed(
                 curves.push((&use_.entity, range, points, 1));
                 continue;
             };
-            let piece = Piece::from(carrier);
+            let same = |other: &PlanarSegment| {
+                carrier.same_points(other, |a, b| distance(a, b) <= tolerance)
+            };
             match counted
                 .iter_mut()
-                .find(|(entity, other, _)| *entity == &use_.entity && piece.same(other, tolerance))
+                .find(|(entity, other, _)| *entity == &use_.entity && same(other))
             {
                 Some((_, _, count)) => *count += 1,
-                None => counted.push((&use_.entity, piece, 1)),
+                None => counted.push((&use_.entity, carrier, 1)),
             }
         }
     }
-    let outline: Vec<&Piece> = counted
+    let outline: Vec<PlanarSegment> = counted
         .iter()
         .filter(|(_, _, count)| count % 2 == 1)
-        .map(|(_, piece, _)| piece)
+        .map(|(_, piece, _)| *piece)
         .collect();
     let curves: Vec<&[Point2]> = curves
         .iter()
         .filter(|(_, _, _, count)| count % 2 == 1)
         .map(|(_, _, points, _)| points.as_slice())
         .collect();
-    let cap_pieces: Vec<&Piece> = cap.pieces.iter().collect();
     if outline.is_empty() && curves.is_empty()
         || !outline
             .iter()
-            .all(|piece| piece.covered_by(&cap_pieces, tolerance))
+            .all(|piece| piece.covered_by(&cap.pieces, tolerance))
     {
         return Ok(Agreement::No);
     }
@@ -1560,7 +1582,10 @@ fn outlines_agree_indexed(
         }
         let along = match measured {
             Some(points) => points.iter().all(along_curve),
-            None => piece.points().iter().all(along_curve),
+            None => {
+                let (start, end) = piece.ends();
+                [start, piece.middle(), end].iter().all(along_curve)
+            }
         };
         if !along {
             return Ok(Agreement::No);
@@ -1895,14 +1920,14 @@ fn parallel_plane(
     }
 }
 
-fn union_outline(caps: &[Cap], tolerance: f64) -> Option<Vec<&Piece>> {
+fn union_outline(caps: &[Cap], tolerance: f64) -> Option<Vec<PlanarSegment>> {
     let in_union = |point: Point2| caps.iter().any(|cap| cap.contains(point));
     let offset = SIDE_OFFSET * tolerance;
     let mut outline = Vec::new();
-    for piece in caps.iter().flat_map(|cap| cap.pieces.iter()) {
-        let (left, right) = piece.sides_of_middle(offset)?;
+    for piece in caps.iter().flat_map(|cap| &cap.pieces) {
+        let (left, right) = sides_of_middle(piece, offset)?;
         if in_union(left) != in_union(right) {
-            outline.push(piece);
+            outline.push(*piece);
         }
     }
     Some(outline)
@@ -1949,7 +1974,7 @@ fn face_cap_reading(
             let (piece, points) = edge_piece(frame, index, face, edge, (from, to), tolerance)?;
             measured.push(points);
             corners.push(frame.project(from));
-            piece.push(&mut ring);
+            push_polyline(&piece, &mut ring);
             pieces.push(piece);
         }
         if ring.len() < 3 {
@@ -2039,7 +2064,7 @@ fn edge_piece(
     edge: i64,
     (from, to): (Point3, Point3),
     tolerance: f64,
-) -> Option<(Piece, Option<Vec<Point2>>)> {
+) -> Option<(PlanarSegment, Option<Vec<Point2>>)> {
     let normal = frame.normal;
     let start = frame.project(from);
     let end = frame.project(to);
@@ -2067,7 +2092,7 @@ fn edge_piece(
             {
                 return match interior {
                     Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
-                    _ => Some((Piece::Line(start, end), None)),
+                    _ => Some((PlanarSegment::Line { start, end }, None)),
                 };
             }
         }
@@ -2113,13 +2138,13 @@ fn edge_piece(
         return None;
     }
     if closed {
-        return Some((full_circle(center, radius, start), None));
+        return full_circle(center, radius, start).map(|piece| (piece, None));
     }
     let middle = interior?;
     if !on_circle(middle) {
         return None;
     }
-    Some((arc_through(center, radius, start, middle, end), None))
+    arc_through(center, radius, start, middle, end).map(|piece| (piece, None))
 }
 
 fn sampled_piece(
@@ -2130,14 +2155,14 @@ fn sampled_piece(
     axis: Option<&crate::history_records::AsmHistoricalCurveAxis>,
     normal: cadmpeg_ir::math::Vector3,
     tolerance: f64,
-) -> Option<Piece> {
+) -> Option<PlanarSegment> {
     if closed {
         return None;
     }
     let Some(middle) =
         interior.filter(|point| point_chord_distance(*point, (start, end)) > tolerance)
     else {
-        return axis.is_none().then_some(Piece::Line(start, end));
+        return axis.is_none().then_some(PlanarSegment::Line { start, end });
     };
     if axis.is_some_and(|axis| {
         (axis.direction.dot(normal).abs() / axis.direction.norm() - 1.0).abs() > PARALLEL_CAP
@@ -2145,19 +2170,29 @@ fn sampled_piece(
         return None;
     }
     let (center, radius) = circle::through(start, middle, end)?;
-    (radius > tolerance).then(|| arc_through(center.get(), radius, start, middle, end))
-}
-
-fn full_circle(center: Point2, radius: f64, start: Point2) -> Piece {
-    Piece::Arc {
-        center,
-        radius,
-        start: (start.v - center.v).atan2(start.u - center.u),
-        sweep: TAU,
+    if radius <= tolerance {
+        return None;
     }
+    arc_through(center.get(), radius, start, middle, end)
 }
 
-fn arc_through(center: Point2, radius: f64, start: Point2, middle: Point2, end: Point2) -> Piece {
+fn full_circle(center: Point2, radius: f64, start: Point2) -> Option<PlanarSegment> {
+    let start_angle = (start.v - center.v).atan2(start.u - center.u);
+    Some(PlanarSegment::Arc {
+        center,
+        radius: PositiveLength::try_from(radius).ok()?,
+        start_angle,
+        end_angle: start_angle + TAU,
+    })
+}
+
+fn arc_through(
+    center: Point2,
+    radius: f64,
+    start: Point2,
+    middle: Point2,
+    end: Point2,
+) -> Option<PlanarSegment> {
     let angle = |point: Point2| (point.v - center.v).atan2(point.u - center.u);
     let first = angle(start);
     let counterclockwise = (angle(end) - first).rem_euclid(TAU);
@@ -2166,12 +2201,12 @@ fn arc_through(center: Point2, radius: f64, start: Point2, middle: Point2, end: 
     } else {
         counterclockwise - TAU
     };
-    Piece::Arc {
+    Some(PlanarSegment::Arc {
         center,
-        radius,
-        start: first,
-        sweep,
-    }
+        radius: PositiveLength::try_from(radius).ok()?,
+        start_angle: first,
+        end_angle: first + sweep,
+    })
 }
 
 fn polygon_area(ring: &[Point2]) -> f64 {

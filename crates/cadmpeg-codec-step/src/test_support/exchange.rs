@@ -65,17 +65,49 @@ pub(crate) fn decode_inline_with_options(
     StepCodec::default().decode(&mut Cursor::new(source), options)
 }
 
+pub(crate) const AP214_SHEET: &str = include_str!("../../tests/fixtures/ap214_sheet.p21");
+
+/// Apply `replacements` in order to `base`, then insert `extra_records` just
+/// before `ENDSEC;\nEND-ISO-10303-21;` when non-empty.
+pub(crate) fn patch_p21(base: &str, replacements: &[(&str, &str)], extra_records: &str) -> String {
+    let mut source = base.to_owned();
+    for (from, to) in replacements {
+        source = source.replace(from, to);
+    }
+    if !extra_records.is_empty() {
+        source = source.replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            &format!("{extra_records}\nENDSEC;\nEND-ISO-10303-21;"),
+        );
+    }
+    source
+}
+
+/// Patch `base` and decode the resulting STEP exchange under default options.
+#[track_caller]
+pub(crate) fn decode_patched(
+    base: &str,
+    replacements: &[(&str, &str)],
+    extra_records: &str,
+) -> DecodeResult {
+    decode_source(patch_p21(base, replacements, extra_records))
+}
+
+/// Patch `ap214_sheet.p21` and decode the resulting STEP exchange.
+#[track_caller]
+pub(crate) fn decode_sheet(replacements: &[(&str, &str)]) -> DecodeResult {
+    decode_patched(AP214_SHEET, replacements, "")
+}
+
 pub(crate) fn equivalent_seam_source() -> String {
-    String::from_utf8(include_bytes!("../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
-        .replace(
+    patch_p21(
+        AP214_SHEET,
+        &[(
             "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
             "#57=SEAM_CURVE('',#16,(#56,#69),.PCURVE_S1.);",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=LINE('',#51,#53);\nENDSEC;\nEND-ISO-10303-21;",
-        )
+        )],
+        "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=LINE('',#51,#53);",
+    )
 }
 
 #[track_caller]
