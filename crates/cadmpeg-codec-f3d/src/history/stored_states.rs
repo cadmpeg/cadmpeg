@@ -789,6 +789,7 @@ impl StateReader {
         workers: usize,
     ) -> Result<Result<Read, String>, CodecError> {
         struct PlannedItem {
+            step: WalkStep,
             undo_indices: Vec<usize>,
             want: Want,
             projection: bool,
@@ -810,6 +811,7 @@ impl StateReader {
             warmup_meta: Option<(Want, u64, Vec<usize>)>,
         }
         struct PostStop {
+            step: WalkStep,
             want: Want,
             reason: String,
             exhaust_work: bool,
@@ -832,7 +834,7 @@ impl StateReader {
         let head_unit_workers = workers.max(1);
         let mut head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
-        let seg_size = wanted.len().div_ceil(wave_width).clamp(4, 24);
+        let seg_size = segment_size(wanted.len(), wave_width);
         let use_delta_patch = sink.supports_delta_patch();
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
         let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
@@ -845,6 +847,8 @@ impl StateReader {
         let mut undone = None::<usize>;
         let mut ambiguous = Ambiguous::default();
         let mut walker = EntityVersionWalker::new(states, active_count, archived_ids);
+        let mut step = WalkStep::HEAD;
+        let repeated = repeated_states(states);
 
         if let Some(index) = walker.next_step() {
             let versions = walker.versions();
@@ -889,6 +893,7 @@ impl StateReader {
             factory.frozen_carriers = Some(std::sync::Arc::new(frozen_carriers));
         }
 
+        let mut gate = DoneGate::new();
         let mut pending_undos = Vec::new();
         let mut current_start_versions = None::<SlotVersions>;
         let mut current_entry_undos = Vec::new();
@@ -909,7 +914,8 @@ impl StateReader {
                                   start_versions: &SlotVersions,
                                   warmup: Option<&PlannedWarmup>,
                                   sink: &mut dyn Sink,
-                                  refusals: &mut Refusals|
+                                  refusals: &mut Refusals,
+                                  gate: &mut DoneGate|
          -> Result<(), CodecError> {
             let serial_start_seq = seg
                 .first_seq
@@ -920,7 +926,7 @@ impl StateReader {
             let serial_decoder = factory.make(&self.work, serial_start_seq, head_unit_workers);
             let mut versions = start_versions.clone();
             for (item_idx, item) in seg.items.iter().enumerate() {
-                if sink.done() {
+                if item_idx >= start_item && !gate.admits(sink, item.step) {
                     break;
                 }
                 for &later in &item.undo_indices {
@@ -1255,10 +1261,14 @@ impl StateReader {
             Some(SegmentOutput { items: outcomes })
         };
 
-        while !sink.done()
-            && !fell_back_to_serial
-            && (!walker_exhausted || !current_items.is_empty())
-        {
+        while !fell_back_to_serial && (!walker_exhausted || !current_items.is_empty()) {
+            let resumes = match current_items.first() {
+                Some(item) => gate.admits(sink, item.step),
+                None => gate.admits_later(sink),
+            };
+            if !resumes {
+                break;
+            }
             let wave_start_versions = current_start_versions
                 .clone()
                 .unwrap_or_else(|| walker.versions().clone());
@@ -1268,6 +1278,7 @@ impl StateReader {
                     walker_exhausted = true;
                     break;
                 };
+                step = step.next();
                 let versions = walker.versions();
                 if let Some(later) = undone.replace(index) {
                     ambiguous.undo(&states[later]);
@@ -1280,6 +1291,7 @@ impl StateReader {
                 for WantRead { want, projection } in head.wants(wanted, state_id) {
                     if let Some(reason) = plan.next(&ambiguous) {
                         post_stop.push(PostStop {
+                            step,
                             want: want.clone(),
                             reason,
                             exhaust_work: false,
@@ -1290,6 +1302,7 @@ impl StateReader {
                     if charge > planned_work {
                         plan.note(WORK_BOUND, false);
                         post_stop.push(PostStop {
+                            step,
                             want: want.clone(),
                             reason: WORK_BOUND.to_owned(),
                             exhaust_work: true,
@@ -1316,6 +1329,7 @@ impl StateReader {
                     let item_seq = next_seq;
                     next_seq += 1;
                     current_items.push(PlannedItem {
+                        step,
                         undo_indices,
                         want: want.clone(),
                         projection,
@@ -1370,7 +1384,9 @@ impl StateReader {
                 .warmup_meta
                 .as_ref()
                 .map(|(w_want, _, _)| w_want);
-            let compactor = sink.step_compactor_after(&wave_wants, prev_wave_want);
+            let compactor = sink
+                .step_compactor_after(&wave_wants, prev_wave_want)
+                .map(|compactor| SingleOccurrence::guard(compactor, &repeated));
             let predicted_full: usize = wave_segments
                 .iter()
                 .map(|seg| {
@@ -1459,7 +1475,12 @@ impl StateReader {
             let mut delta_fallback_at: Option<usize> = None;
             let mut wave_aborted = wave_aborted_early;
             for (seg, fork) in wave_segments.iter().zip(forks) {
-                if sink.done() || wave_aborted {
+                if wave_aborted
+                    || !seg
+                        .items
+                        .first()
+                        .is_none_or(|item| gate.admits(sink, item.step))
+                {
                     break;
                 }
                 if !ctx.commit_fork(&fork) {
@@ -1470,7 +1491,7 @@ impl StateReader {
                 for (item_idx, (item, outcome)) in
                     seg.items.iter().zip(fork.value.items).enumerate()
                 {
-                    if sink.done() {
+                    if !gate.admits(sink, item.step) {
                         break;
                     }
                     let item_revs = match &outcome {
@@ -1588,7 +1609,7 @@ impl StateReader {
             if wave_aborted || forks_len < wave_segments.len() {
                 let mut replay_versions = wave_start_versions;
                 for (s, seg) in wave_segments.iter().enumerate() {
-                    if sink.done() {
+                    if gate.closed() {
                         break;
                     }
                     let prev_end_versions = (s >= committed_in_wave && seg.warmup_meta.is_some())
@@ -1618,6 +1639,7 @@ impl StateReader {
                             seg_warmup.as_ref(),
                             sink,
                             &mut refusals,
+                            &mut gate,
                         )?;
                     }
                     for item in &seg.items {
@@ -1627,7 +1649,7 @@ impl StateReader {
                     }
                 }
                 if let Some(start_versions) = current_start_versions.take() {
-                    if !sink.done() {
+                    if !gate.closed() {
                         let warmup = current_warmup.take();
                         let warmup_meta = warmup
                             .as_ref()
@@ -1647,6 +1669,7 @@ impl StateReader {
                             warmup.as_ref(),
                             sink,
                             &mut refusals,
+                            &mut gate,
                         )?;
                     }
                 }
@@ -1654,12 +1677,38 @@ impl StateReader {
             }
         }
 
-        if fell_back_to_serial && !sink.done() && !walker_exhausted {
+        // The wants past a stop come after every item planned before them and
+        // before the states that the walk has not reached yet.
+        for PostStop {
+            step,
+            want,
+            reason,
+            exhaust_work,
+        } in post_stop
+        {
+            if !gate.admits(sink, step) {
+                break;
+            }
+            let reason = match &refusals.stopped {
+                Some(stopped) => stopped.clone(),
+                None => {
+                    if exhaust_work {
+                        self.work.exhaust();
+                    }
+                    refusals.note(&reason, false);
+                    reason
+                }
+            };
+            sink.state(&want, Err(reason));
+        }
+
+        if fell_back_to_serial && !walker_exhausted && gate.admits_later(sink) {
             let tail_decoder = factory.make(&self.work, next_seq, head_unit_workers);
-            while !sink.done() {
-                let Some(index) = walker.next_step() else {
+            while let Some(index) = walker.next_step() {
+                step = step.next();
+                if !gate.admits(sink, step) {
                     break;
-                };
+                }
                 let versions = walker.versions();
                 if let Some(later) = undone.replace(index) {
                     ambiguous.undo(&states[later]);
@@ -1683,33 +1732,133 @@ impl StateReader {
         if !walker.finish() {
             return Ok(Err("the walk of its states is incomplete".to_owned()));
         }
-        for PostStop {
-            want,
-            reason,
-            exhaust_work,
-        } in post_stop
-        {
-            if sink.done() {
-                break;
-            }
-            let reason = match &refusals.stopped {
-                Some(stopped) => stopped.clone(),
-                None => {
-                    if exhaust_work {
-                        self.work.exhaust();
-                    }
-                    refusals.note(&reason, false);
-                    reason
-                }
-            };
-            sink.state(&want, Err(reason));
-        }
 
         Ok(Ok(head.into_read(refusals)))
     }
 }
 
 const WORK_BOUND: &str = "the state work bound is reached";
+
+/// The most items of one segment of a parallel walk that reads `wants` wants
+/// in waves of `wave_width` segments.
+fn segment_size(wants: usize, wave_width: usize) -> usize {
+    wants.div_ceil(wave_width).clamp(4, 24)
+}
+
+/// The position of one physical state in the walk of a history. The walk
+/// visits each `delta_state` record once, and two records may store one
+/// state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WalkStep(usize);
+
+impl WalkStep {
+    const HEAD: Self = Self(0);
+
+    fn next(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
+
+/// Asks [`Sink::done`] where the serial walk asks it: before the first item
+/// of each physical state after the head, never between the wants of one
+/// state. Every path by which the parallel walk hands an item to the sink
+/// passes this gate, so the sink takes the items that the serial walk gives
+/// it.
+struct DoneGate {
+    at: WalkStep,
+    closed: bool,
+}
+
+impl DoneGate {
+    fn new() -> Self {
+        Self {
+            at: WalkStep::HEAD,
+            closed: false,
+        }
+    }
+
+    /// Whether the walk hands the sink an item of the physical state `step`.
+    fn admits(&mut self, sink: &dyn Sink, step: WalkStep) -> bool {
+        if step == self.at {
+            return true;
+        }
+        if !self.admits_later(sink) {
+            return false;
+        }
+        self.at = step;
+        true
+    }
+
+    /// Whether the walk goes on past the physical state of the last item
+    /// that it admitted.
+    fn admits_later(&mut self, sink: &dyn Sink) -> bool {
+        self.closed = self.closed || sink.done();
+        !self.closed
+    }
+
+    fn closed(&self) -> bool {
+        self.closed
+    }
+}
+
+/// The state ids that more than one physical state of the walk stores.
+fn repeated_states(states: &[DeltaStateView<'_>]) -> FastSet<i64> {
+    let mut seen = FastSet::default();
+    states
+        .iter()
+        .filter(|state| !seen.insert(state.state_id))
+        .map(|state| state.state_id)
+        .collect()
+}
+
+/// A [`StepCompactor`] that takes no worker-local step from or into a state
+/// that two physical states of the walk store. A worker steps from the
+/// physical state just before; the sink may step from another occurrence of
+/// the same want, so only the sink can take such a step.
+struct SingleOccurrence<'c> {
+    inner: Box<dyn StepCompactor + 'c>,
+    repeated: &'c FastSet<i64>,
+}
+
+impl<'c> SingleOccurrence<'c> {
+    fn guard(
+        inner: Box<dyn StepCompactor + 'c>,
+        repeated: &'c FastSet<i64>,
+    ) -> Box<dyn StepCompactor + 'c> {
+        if repeated.is_empty() {
+            inner
+        } else {
+            Box::new(Self { inner, repeated })
+        }
+    }
+}
+
+impl StepCompactor for SingleOccurrence<'_> {
+    fn can_compact(&self, prev: &Want, curr: &Want) -> bool {
+        !self.repeated.contains(&prev.state)
+            && !self.repeated.contains(&curr.state)
+            && self.inner.can_compact(prev, curr)
+    }
+
+    fn must_keep_records(&self, want: &Want) -> bool {
+        self.inner.must_keep_records(want)
+    }
+
+    fn can_delta_base(&self, prev: &Want) -> bool {
+        self.inner.can_delta_base(prev)
+    }
+
+    fn compact_step(
+        &self,
+        restored_prev: Option<&StateRecords>,
+        prev_sequence: u64,
+        curr: &mut StateRecords,
+        revisions: StepRevisions<'_>,
+    ) -> CompactStep {
+        self.inner
+            .compact_step(restored_prev, prev_sequence, curr, revisions)
+    }
+}
 
 struct ParallelInput<'a, 'b> {
     states: &'b [DeltaStateView<'a>],

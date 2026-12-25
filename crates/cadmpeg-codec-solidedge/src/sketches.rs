@@ -1249,6 +1249,7 @@ struct ProfileGroup {
 struct PendingSketch {
     sketch: SketchId,
     primary_profile: u32,
+    frame: FrameValue,
     pattern: bool,
     curve_members: Vec<(u32, u32)>,
     cw_arcs: BTreeSet<u32>,
@@ -1573,7 +1574,7 @@ fn emit_sketch_group(
         owner: feature_id(owner_object),
         name: None,
         plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
-            resolved: Some(frame),
+            resolved: Some(frame.clone()),
             ..Construction::default()
         })),
         origin: None,
@@ -1588,6 +1589,7 @@ fn emit_sketch_group(
     state.contexts.push(PendingSketch {
         sketch: gid,
         primary_profile,
+        frame,
         pattern: is_pattern,
         curve_members,
         cw_arcs,
@@ -1932,6 +1934,7 @@ pub(crate) fn project(
             relations::SketchContext {
                 profile: pending.primary_profile,
                 sketch: pending.sketch,
+                frame: pending.frame,
                 curves,
                 cw_arcs: pending.cw_arcs,
                 members: pending.members,

@@ -520,8 +520,11 @@ pub(super) fn surface_transfer_coverage(
             *id == row.id
                 && kinds.iter().flatten().any(|kind| {
                     kind.same_family(row.kind)
-                        || (row.kind == crate::surface::SurfaceKind::Fillet
-                            && *kind == crate::surface::SurfaceKind::Spline)
+                        || (matches!(
+                            row.kind,
+                            crate::surface::SurfaceKind::Fillet
+                                | crate::surface::SurfaceKind::Extrusion(_)
+                        ) && *kind == crate::surface::SurfaceKind::Spline)
                 })
         }) {
             coverage.record_transferred_row(row.kind);
@@ -542,5 +545,67 @@ pub(super) fn surface_variant(kind: crate::surface::SurfaceKind) -> Option<&'sta
             crate::surface::ExtrusionVariant::TabulatedCylinder,
         ) => Some("tabulated_cylinder"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::surface_transfer_coverage;
+    use crate::surface::{ExtrusionVariant, PositionalFrame, SurfaceKind};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    #[test]
+    fn surface_transfer_coverage_counts_extrusion_transferred_as_nurbs() {
+        let rows = vec![
+            crate::test_support::surface_row(
+                10,
+                SurfaceKind::Extrusion(ExtrusionVariant::TabulatedCylinder),
+                1,
+                0,
+            ),
+            crate::test_support::surface_row(
+                11,
+                SurfaceKind::Extrusion(ExtrusionVariant::Linear),
+                1,
+                0,
+            ),
+        ];
+        let frame =
+            PositionalFrame::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]).expect("frame");
+        let directrix = crate::legacy_geometry::LegacyHermiteSpline {
+            points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            tangents: vec![[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            params: vec![0.0, 1.0],
+        };
+        let patch = crate::decode::sweep::nurbs::legacy_tabulated_cylinder_nurbs_surface(
+            frame,
+            &directrix,
+            [0.0, 1.0],
+        )
+        .expect("nurbs patch");
+        let surfaces: Vec<_> = [10, 11]
+            .into_iter()
+            .map(|id| {
+                let mut surface = crate::test_support::model_surface(
+                    id,
+                    SolvedSurfaceGeometry::Nurbs(patch.clone()),
+                );
+                surface.source_object = Some(cadmpeg_ir::SourceObjectAssociation {
+                    geometry_role: None,
+                    format: cadmpeg_ir::codec_id!("creo"),
+                    object_id: cadmpeg_core::text::NonBlankString::new(format!("VisibGeom:{id}"))
+                        .expect("object id"),
+                    instance_path: Vec::new(),
+                });
+                surface
+            })
+            .collect();
+        assert!(matches!(
+            surfaces[0].geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+        ));
+        let coverage = surface_transfer_coverage(&rows, &surfaces, &[]).expect("coverage");
+        assert_eq!(coverage.unique_rows(), 2);
+        assert_eq!(coverage.transferred_rows(), 2);
     }
 }

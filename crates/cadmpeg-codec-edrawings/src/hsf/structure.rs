@@ -141,7 +141,10 @@ const NODE_PREFIXES: [&str; 3] = ["assempart", "instance", "subassem"];
 const PART_SEGMENT: &str = "part";
 const REFERENCE_SEGMENT: &str = "reference";
 const REFNAME_SEGMENT: &str = "refname";
+const CONFIGNAME_SEGMENT: &str = "configname";
 const NAME_SEGMENT: &str = "name";
+const FULL_DESCRIPTION_SEGMENT: &str = "fulldescriptionname";
+const COMPONENT_DESCRIPTION_SEGMENT: &str = "componentdescription";
 const CONFIG_NAME_SEGMENT: &str = "config name";
 const DISPLAY_STATES_SEGMENT: &str = "displaystates";
 const INCLUDES_SEGMENT: &str = "includes";
@@ -190,6 +193,9 @@ pub(super) struct Node {
     pub(super) body_path_ids: Vec<u32>,
     pub(super) refname_slot: Option<u32>,
     pub(super) name_slot: Option<u32>,
+    pub(super) config_name_slot: Option<u32>,
+    pub(super) full_description_slot: Option<u32>,
+    pub(super) component_description_slot: Option<u32>,
     pub(super) axis_line_seg: Option<u32>,
     pub(super) index_name: Option<String>,
     pub(super) user_name: Option<String>,
@@ -837,6 +843,71 @@ impl Extractor<'_, '_, '_> {
         self.structure.paths.intern_path_from(self.ctx, 0, trimmed)
     }
 
+    fn register_library_body(&mut self, id: SegmentId, name: &str) -> Result<usize, CodecError> {
+        let path_id = self.intern_canonical_path(name)?;
+        match self.body_index.get(&path_id).copied() {
+            Some(index) => {
+                self.structure
+                    .duplicate_bodies
+                    .push(self.structure.paths.format_path(path_id, true));
+                Ok(index)
+            }
+            None => {
+                let index = self.structure.bodies.len();
+                self.ctx.retain_bytes(
+                    u64_from_index(std::mem::size_of::<LibraryBody>()),
+                    RETAIN_STRUCTURE,
+                )?;
+                self.body_index.insert(path_id, index);
+                self.structure.bodies.push(LibraryBody {
+                    seg_id: id,
+                    path_id,
+                    ..LibraryBody::default()
+                });
+                Ok(index)
+            }
+        }
+    }
+
+    fn visit_inactive_config(
+        &mut self,
+        seg_id: SegmentId,
+        enclosing_body: Option<usize>,
+    ) -> Result<(), CodecError> {
+        let Some(segment) = self.tree.segment(seg_id) else {
+            return Ok(());
+        };
+        let name = segment.name.as_str();
+        let body = if (name.starts_with(LIBRARY_PREFIX) || name.starts_with(RELATIVE_PREFIX))
+            && name.contains(BODY_INFIX)
+            && enclosing_body.is_none()
+        {
+            Some(self.register_library_body(seg_id, name)?)
+        } else {
+            enclosing_body
+        };
+        self.path_stack.push(name);
+        if let Some(body_idx) = body {
+            for record in &segment.records {
+                if let RecordKind::Slot {
+                    id,
+                    kind: SlotKind::Shell,
+                    ..
+                } = record.kind
+                {
+                    if let Some(library) = self.structure.bodies.get_mut(body_idx) {
+                        library.slots.push(id);
+                    }
+                }
+            }
+        }
+        for &child in &segment.children {
+            self.visit_inactive_config(child, body)?;
+        }
+        self.path_stack.pop();
+        Ok(())
+    }
+
     fn classify(
         &mut self,
         id: SegmentId,
@@ -851,30 +922,7 @@ impl Extractor<'_, '_, '_> {
             && name.contains(BODY_INFIX)
             && enclosing_body.is_none()
         {
-            let path_id = self.intern_canonical_path(name)?;
-            let index = match self.body_index.get(&path_id).copied() {
-                Some(index) => {
-                    self.structure
-                        .duplicate_bodies
-                        .push(self.structure.paths.format_path(path_id, true));
-                    index
-                }
-                None => {
-                    let index = self.structure.bodies.len();
-                    self.ctx.retain_bytes(
-                        u64_from_index(std::mem::size_of::<LibraryBody>()),
-                        RETAIN_STRUCTURE,
-                    )?;
-                    self.body_index.insert(path_id, index);
-                    self.structure.bodies.push(LibraryBody {
-                        seg_id: id,
-                        path_id,
-                        ..LibraryBody::default()
-                    });
-                    index
-                }
-            };
-            Ok(Role::Body(index))
+            Ok(Role::Body(self.register_library_body(id, name)?))
         } else if is_model_view || is_node_segment(name) {
             let index = self.structure.nodes.len();
             self.ctx.retain_bytes(
@@ -973,7 +1021,7 @@ impl Extractor<'_, '_, '_> {
             && is_numbered(&segment.name, "config")
             && self.active_config_seg != Some(seg_id)
         {
-            return Ok(());
+            return self.visit_inactive_config(seg_id, None);
         }
         let role = if is_root {
             Role::Other
@@ -1342,6 +1390,33 @@ impl Extractor<'_, '_, '_> {
                             }
                         }
                     },
+                    Some(CONFIGNAME_SEGMENT) if closed_parent == Some(Role::Reference) => {
+                        if let Some(target) =
+                            node.and_then(|index| self.structure.nodes.get_mut(index))
+                        {
+                            target.config_name_slot = target.config_name_slot.or(Some(id));
+                        }
+                    }
+                    Some(FULL_DESCRIPTION_SEGMENT)
+                        if matches!(closed_parent, Some(Role::Node(_))) =>
+                    {
+                        if let Some(target) =
+                            node.and_then(|index| self.structure.nodes.get_mut(index))
+                        {
+                            target.full_description_slot =
+                                target.full_description_slot.or(Some(id));
+                        }
+                    }
+                    Some(COMPONENT_DESCRIPTION_SEGMENT)
+                        if matches!(closed_parent, Some(Role::Node(_))) =>
+                    {
+                        if let Some(target) =
+                            node.and_then(|index| self.structure.nodes.get_mut(index))
+                        {
+                            target.component_description_slot =
+                                target.component_description_slot.or(Some(id));
+                        }
+                    }
                     Some(NAME_SEGMENT) => match closed_parent {
                         Some(Role::Node(_)) => {
                             if let Some(target) =
