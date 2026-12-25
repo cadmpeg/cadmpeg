@@ -14,6 +14,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::transform::Transform;
 
 use super::shape::MILLIMETRES_PER_METRE;
 use super::tree::{
@@ -297,6 +298,21 @@ pub(super) fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
         .iter()
         .zip(IDENTITY_MATRIX)
         .all(|(&got, want)| (f64::from(got) - f64::from(want)).abs() <= IDENTITY_MATRIX_TOL)
+}
+
+/// The largest [`Transform::rigid_deviation`] of a rotation that a stream
+/// matrix or a product of stream matrices rounds to single precision.
+pub(super) const RIGID_MATRIX_TOL: f64 = 1.0e-5;
+
+/// The column-vector form of a stream matrix, with its translation times
+/// `unit_scale`. `None` when a value is not finite.
+pub(super) fn column_transform(matrix: &[f32; 12], unit_scale: f64) -> Option<Transform> {
+    let [r0, r1, r2, r3, r4, r5, r6, r7, r8, tx, ty, tz] = matrix.map(f64::from);
+    Transform::affine([
+        [r0, r3, r6, tx * unit_scale],
+        [r1, r4, r7, ty * unit_scale],
+        [r2, r5, r8, tz * unit_scale],
+    ])
 }
 
 pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> [f32; 12] {

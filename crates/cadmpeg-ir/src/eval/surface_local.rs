@@ -479,6 +479,19 @@ pub(super) fn nurbs_surface_first_order_with_hint(
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
+    nurbs_surface_first_order_with_patch(scratch, surface, u_at, v_at, span_hint, None)
+}
+
+/// [`nurbs_surface_first_order_with_hint`] additionally reusing a caller-owned
+/// [`fast_nurbs::LocalSpanPatch`] across Newton iterates on the same span.
+pub(super) fn nurbs_surface_first_order_with_patch(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+    patch: Option<&mut Option<fast_nurbs::LocalSpanPatch>>,
+) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     scratch
         .admission
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
@@ -486,7 +499,7 @@ pub(super) fn nurbs_surface_first_order_with_hint(
         if fast_nurbs::enabled() {
             let charged = scratch.admission.counted_work().is_some();
             if let Some(lanes) =
-                fast_nurbs::surface_first_lanes_hinted(surface, at, *span_hint, charged)
+                fast_nurbs::surface_first_lanes_patched(surface, at, *span_hint, patch, charged)
             {
                 *span_hint = Some(lanes.spans);
                 let point = finite_point(lanes.point);

@@ -12,13 +12,12 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::{Located, ReferenceRun};
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::records::topology::construction::{
-    DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
-    DesignConstructionOperandRole, DesignGroupEntity,
+    DesignConstructionOperandGroupDraft, DesignConstructionOperandRole, DesignGroupEntity,
 };
 use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
+    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
 };
-use crate::test_support::{operand_group_frame, real};
+use crate::test_support::real;
 use crate::tree::operand_keys::OperandKeys;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
@@ -35,17 +34,18 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
+mod circular_controls;
 mod circular_spacing;
 mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
 mod operand_places;
 mod path_patterns;
+mod pattern_seed_scopes;
 mod pipe;
 mod shell;
 mod split_compact_selection;
 mod split_direction;
-mod split_operand_assumptions;
 mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
@@ -118,26 +118,15 @@ pub(in crate::design_v11) fn group(
     role: DesignOperandRole,
 ) -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: format!("{STREAM}:group#{record}"),
-        scope_record_index: SCOPE,
         scope_reference_ordinal: ordinal,
-        record_index: record,
-        byte_offset: 0,
         class_tag: "262".to_owned().try_into().unwrap(),
-        members: members
-            .iter()
-            .zip((0..).step_by(11))
-            .map(|(value, offset)| Located {
-                value: *value,
-                offset,
-            })
-            .collect(),
-        lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18)).unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(role),
-        role_offset: 0,
-        paired_class_tag: "258".to_owned().try_into().unwrap(),
-        paired_byte_offset: 0,
+        ..crate::design::test_support::operand_group_draft(
+            format!("{STREAM}:group#{record}"),
+            SCOPE,
+            record,
+            crate::design::test_support::located_members(members, 0),
+            DesignConstructionOperandRole::Other(role),
+        )
     })
     .unwrap()
 }
@@ -148,34 +137,21 @@ pub(in crate::design_v11) fn entity(
     edge: Option<i64>,
 ) -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-        id: format!("{STREAM}:entity-selection#{record}"),
-        scope_record_index: SCOPE,
-        group_record_index: 100,
-        group_member_ordinal: 0,
-        record_index: record,
-        byte_offset: 0,
         class_tag: "372".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
         asset_id_offset: 0,
-        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-            .to_owned()
-            .try_into()
-            .unwrap(),
         context_id_offset: 0,
-        serialization_form: SelectionSerializationForm::Zero,
         identity_record_index: record + 3,
         identity_record_offset: 0,
-        primary_identity: identity,
         primary_identity_offset: 21,
-        secondary: None,
-        historical_edge_candidates: Vec::new(),
-        historical_face_candidates: Vec::new(),
         resolved_edge_slot: edge,
         next_record_index: record + 4,
         next_byte_offset: 29,
+        ..crate::design::test_support::entity_selection_draft(
+            format!("{STREAM}:entity-selection#{record}"),
+            SCOPE,
+            record,
+            identity,
+        )
     })
     .unwrap()
 }
@@ -990,6 +966,8 @@ pub(in crate::design_v11) fn circular_with(
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
+        compute_option: None,
+        seed_kind: None,
         count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,
         count_offset: 0,
@@ -1071,56 +1049,6 @@ fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
 }
 
 #[test]
-fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
-    let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
-    seed.try_edit(|draft| draft.history_state_id = Some(3))
-        .unwrap();
-    let id = crate::record_ids::neutral_feature_id(&seed);
-    let groups = || [group(0, 100, &[101], DesignOperandRole::BODIES_A)];
-    let seeds = |scopes: Vec<DesignParameterScope>| {
-        let stated = Document::new(scopes)
-            .groups(groups())
-            .entities([entity(101, 40, None)])
-            .stated();
-        assert!(stated.complete());
-        let FeatureOperation::Pattern(pattern) = stated.operation else {
-            panic!("expected a pattern")
-        };
-        pattern.seeds
-    };
-    let PatternSeeds::Features { features, .. } = seeds(vec![circular(false), seed]) else {
-        panic!("expected feature seeds")
-    };
-    assert_eq!(picks(&features)[0].target, PickTarget::FeatureResult(id));
-    let PatternSeeds::Faces(faces) = seeds(vec![circular(false)]) else {
-        panic!("expected face seeds")
-    };
-    assert_eq!(names(&faces), [101]);
-}
-
-#[test]
-fn a_seed_scope_that_is_no_feature_leaves_its_faces_as_seeds_with_a_loss() {
-    let code = F3dLossCode::FeaturePatternFeatureSeedSubstituted;
-    let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
-    seed.try_edit(|draft| draft.history_state_id = Some(3))
-        .unwrap();
-    let mut document = Document::new([circular(false), seed])
-        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)])
-        .entities([entity(101, 40, None)]);
-    assert!(!document.stated().noted(code));
-    document.outside_design = vec![40];
-    let stated = document.stated();
-    assert!(noted_with(&stated, code, "no features of the design"));
-    let FeatureOperation::Pattern(pattern) = stated.operation else {
-        panic!("expected a pattern")
-    };
-    let PatternSeeds::Faces(faces) = &pattern.seeds else {
-        panic!("expected face seeds")
-    };
-    assert_eq!(names(faces), [101]);
-}
-
-#[test]
 fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
     use crate::records::feature::mirror::DesignMirrorConstruction;
     let mirrored = |seed_feature: Option<u32>| {
@@ -1154,7 +1082,7 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
     for (seed_feature, assumed) in [(None, false), (Some(40), true)] {
         let stated = mirrored(seed_feature);
         assert_eq!(
-            noted_with(&stated, code, "no feature of the design"),
+            noted_with(&stated, code, "no earlier feature of the design"),
             assumed
         );
         let FeatureOperation::Pattern(pattern) = stated.operation else {

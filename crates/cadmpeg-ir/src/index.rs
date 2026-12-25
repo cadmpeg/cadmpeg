@@ -2,6 +2,7 @@
 //! Borrowed identity index over a complete CAD model.
 
 pub(crate) mod identities;
+pub mod records;
 
 use identities::{hash_str, FlatStrMap};
 use std::collections::HashMap;

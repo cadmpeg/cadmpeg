@@ -2,7 +2,8 @@
 //! Tabulated-surface byte fixtures for crate tests.
 
 use crate::test_support::test_owned::{
-    owned_test_file_with_fields, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
+    owned_spec_with_fields, owned_test_file_with_fields, DirectoryFields, OwnedTestEntity,
+    FIXTURE_GLOBAL,
 };
 
 pub(crate) fn placed_tabulated_hyperbola_file() -> Vec<u8> {
@@ -10,30 +11,11 @@ pub(crate) fn placed_tabulated_hyperbola_file() -> Vec<u8> {
 }
 
 pub(crate) fn placed_tabulated_hyperbola_file_with_global(global: &[u8]) -> Vec<u8> {
-    owned_test_file_with_fields(
-        &[
-            OwnedTestEntity::new(
-                104,
-                2,
-                "HYPERBOL",
-                "00010000",
-                "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
-            ),
-            OwnedTestEntity::new(
-                124,
-                0,
-                "FRAME",
-                "00000000",
-                "124,1,0,0,10,0,1,0,20,0,0,1,30;",
-            ),
-            OwnedTestEntity::new(
-                122,
-                0,
-                "TABULATE",
-                "00000000",
-                "122,1,3.086161269630487,3.525603580931404,2;",
-            ),
-        ],
+    owned_spec_with_fields(
+        "\
+HYPERBOL/2@00010000 104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;
+FRAME 124,1,0,0,10,0,1,0,20,0,0,1,30;
+TABULATE 122,1,3.086161269630487,3.525603580931404,2;",
         global,
         DirectoryFields {
             line_fonts: &[(1, 1), (5, 1)],

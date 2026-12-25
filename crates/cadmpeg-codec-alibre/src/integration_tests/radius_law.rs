@@ -334,21 +334,27 @@ fn the_blend_beside_a_cylinder_shows_its_start_at_the_smaller_radius() {
 }
 
 #[test]
-fn one_bent_rail_proves_no_law() {
-    let ir = with_rails(&[1.0, 2.0, 3.0], &[1.0, 1.5, 3.0], BOX_HEIGHT);
-    assert!(!proven_as_stored(&ir));
-}
-
-#[test]
-fn rails_that_open_unlike_each_other_prove_no_law() {
-    let ir = with_rails(&[1.0, 3.0], &[3.0, 1.0], BOX_HEIGHT);
-    assert!(!proven_as_stored(&ir));
-}
-
-#[test]
-fn one_radius_along_the_edge_proves_no_law() {
-    let ir = with_rails(&[2.0, 2.0], &[2.0, 2.0], BOX_HEIGHT);
-    assert!(!proven_as_stored(&ir));
+fn invalid_rails_prove_no_law() {
+    for (label, first, second) in [
+        (
+            "bent rail",
+            [1.0, 2.0, 3.0].as_slice(),
+            [1.0, 1.5, 3.0].as_slice(),
+        ),
+        (
+            "unlike opening",
+            [1.0, 3.0].as_slice(),
+            [3.0, 1.0].as_slice(),
+        ),
+        (
+            "constant radius",
+            [2.0, 2.0].as_slice(),
+            [2.0, 2.0].as_slice(),
+        ),
+    ] {
+        let ir = with_rails(first, second, BOX_HEIGHT);
+        assert!(!proven_as_stored(&ir), "{label}");
+    }
 }
 
 #[test]

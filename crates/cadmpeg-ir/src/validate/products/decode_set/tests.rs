@@ -56,28 +56,22 @@ fn decode_set(occurrence: &str) -> CadIr {
 
 #[test]
 fn a_qualified_scope_begins_with_the_key_of_a_file_definition() {
-    const FRAGMENT: &str = "the key of no `File` definition";
-    assert_eq!(
-        found(&decode_set("test:pin@model:occurrence#a"), FRAGMENT),
-        []
-    );
+    const RULE: &str = "products.entity-id-scope-key-names-no-file";
+    assert_eq!(found(&decode_set("test:pin@model:occurrence#a"), RULE), []);
     for key in ["bolt", "root"] {
         let id = format!("test:{key}@model:occurrence#a");
         let mut ir = decode_set("test:pin@model:occurrence#a");
         ir.model.occurrences[0].id = id.as_str().try_into().unwrap();
-        assert_eq!(found(&ir, FRAGMENT), [(Severity::Error, Some(id))]);
+        assert_eq!(found(&ir, RULE), [(Severity::Error, Some(id))]);
     }
 }
 
 #[test]
 fn records_of_a_component_file_carry_its_key() {
-    const FRAGMENT: &str = "does not begin its scope with that file's key `pin@`";
+    const RULE: &str = "products.component-record-scope-unqualified";
+    assert_eq!(found(&decode_set("test:pin@model:occurrence#a"), RULE), []);
     assert_eq!(
-        found(&decode_set("test:pin@model:occurrence#a"), FRAGMENT),
-        []
-    );
-    assert_eq!(
-        found(&decode_set("test:model:occurrence#a"), FRAGMENT),
+        found(&decode_set("test:model:occurrence#a"), RULE),
         [(Severity::Error, Some("test:model:occurrence#a".to_owned()))]
     );
 }
@@ -127,13 +121,13 @@ fn with_design_and_topology(feature: &str, region: &str) -> CadIr {
 
 #[test]
 fn features_and_topology_of_a_component_file_carry_its_key() {
-    const FRAGMENT: &str = "does not begin its scope with that file's key `pin@`";
+    const RULE: &str = "products.component-record-scope-unqualified";
     let qualified =
         with_design_and_topology("test:pin@design:feature#301", "test:pin@model:region#r");
-    assert_eq!(found(&qualified, FRAGMENT), []);
+    assert_eq!(found(&qualified, RULE), []);
     let unqualified = with_design_and_topology("test:design:feature#301", "test:model:region#r");
     assert_eq!(
-        found(&unqualified, FRAGMENT),
+        found(&unqualified, RULE),
         [
             (Severity::Error, Some("test:design:feature#301".to_owned())),
             (Severity::Error, Some("test:model:region#r".to_owned())),
@@ -155,24 +149,24 @@ fn digest_findings(ir: &CadIr, key: &str) -> Vec<Finding> {
 fn file_digests_name_component_files_only() {
     let ir = decode_set("test:pin@model:occurrence#a");
     assert!(digest_findings(&ir, "test:model:product-definition#pin").is_empty());
-    for (key, fragment) in [
+    for (key, rule) in [
         (
             "test:model:product-definition#root",
-            "for the root definition",
+            "products.file-digest-of-root",
         ),
         (
             "test:pin@model:product-definition#part",
-            "read from no file of its own",
+            "products.file-digest-of-no-file",
         ),
         (
             "test:model:product-definition#missing",
-            "for no product definition",
+            "products.file-digest-of-no-definition",
         ),
     ] {
         let findings = digest_findings(&ir, key);
         assert_eq!(findings.len(), 1, "{findings:#?}");
         assert_eq!(findings[0].severity, Severity::Error);
         assert_eq!(findings[0].entity.as_deref(), Some(key));
-        assert!(findings[0].message.contains(fragment), "{findings:#?}");
+        assert_eq!(findings[0].rule.as_str(), rule, "{findings:#?}");
     }
 }

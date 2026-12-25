@@ -159,6 +159,8 @@ pub(crate) struct ExactProfiles {
     long_tags: HashMap<String, HashMap<u32, String>>,
     stops: HashMap<String, crate::carchive::WalkStop>,
     sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
+    /// The guide curves of the lofts that the walk of each lane read.
+    guides: HashMap<String, Vec<crate::carchive::reader::WalkedGuides>>,
     contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     made_bodies: HashMap<String, Vec<(String, Vec<u32>)>>,
@@ -681,6 +683,27 @@ impl ExactProfiles {
     ) -> Option<&crate::carchive::reader::WalkedSweep> {
         let sweeps = self.sweeps.get(lane)?.iter();
         sole::sole(sweeps.filter(|sweep| sweep.name == name))
+    }
+
+    /// Keep the guide curves of the lofts that the walk of the lane `lane` read.
+    pub(crate) fn insert_guides(
+        &mut self,
+        lane: &str,
+        guides: Vec<crate::carchive::reader::WalkedGuides>,
+    ) {
+        self.guides.insert(lane.to_owned(), guides);
+    }
+
+    /// The guide curves of the one loft named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn guides(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&[Option<crate::carchive::reader::GuideContour>]> {
+        let lofts = self.guides.get(lane)?.iter();
+        let loft = sole::sole(lofts.filter(|loft| loft.name == name))?;
+        Some(&loft.guides)
     }
 
     pub(crate) fn insert_thread_values(

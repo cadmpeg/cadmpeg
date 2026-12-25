@@ -12,7 +12,6 @@
 //! between the wall and the flange, and the final B-rep holds the flange's
 //! two bend faces over the whole edge.
 
-use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -28,11 +27,12 @@ use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-pub(super) use self::sheet::Brep;
 use self::sheet::{Sheet, Vec3};
 use super::parameters::Entries;
 use super::sheet_metal::{native_position, restate_native};
@@ -143,7 +143,7 @@ pub(super) struct Inputs<'a> {
 
 pub(super) fn project(
     features: &mut [Feature],
-    brep: &Brep<'_>,
+    brep: &TopologyRecords<'_>,
     inputs: &Inputs<'_>,
 ) -> EdgeFlanges {
     let mut out = EdgeFlanges::default();
@@ -401,7 +401,7 @@ fn picked_edge(
 fn build(
     features: &[Feature],
     at: usize,
-    brep: &Brep<'_>,
+    brep: &TopologyRecords<'_>,
     flange: &EdgeFlange,
     inputs: &Inputs<'_>,
 ) -> Result<Built, &'static str> {

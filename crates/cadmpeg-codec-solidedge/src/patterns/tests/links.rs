@@ -16,78 +16,32 @@ fn pattern_profile_directed(
     step: f64,
     direction: u8,
 ) -> Vec<crate::test_support::Object> {
-    use crate::test_support::{profile_group, Member2d};
-    const PATTERN_GUID: [u8; 16] = [
-        0xc0, 0xee, 0x45, 0x01, 0x02, 0x16, 0xce, 0x11, 0xb7, 0xee, 0x08, 0x00, 0x36, 0x01, 0xe5,
-        0x3b,
-    ];
-    let mut objects = profile_group(
-        100,
-        &XY,
-        1,
-        200,
+    use crate::test_support::Member2d;
+    pattern_profile_objects(
         &[
             Member2d::Constraint,
             Member2d::DirectedArc([0.020, 0.015, 0.01, 0.0, TAU], direction),
         ],
-    );
-    let mut p2d = vec![0_u8; 20];
-    for word in [0x10_u32, 0x8000_0000, 201] {
-        p2d.extend_from_slice(&word.to_le_bytes());
-    }
-    p2d.extend_from_slice(&PATTERN_GUID);
-    let base = p2d.len();
-    p2d.resize(base + 50, 0);
-    p2d[base + 14..base + 18].copy_from_slice(&2_u32.to_le_bytes());
-    p2d[base + 26..base + 30].copy_from_slice(&count.to_le_bytes());
-    p2d[base + 30..base + 34].copy_from_slice(&1_u32.to_le_bytes());
-    p2d[base + 34..base + 42].copy_from_slice(&step.to_le_bytes());
-    for object in &mut objects {
-        if object.id == 200 {
-            object.form = 20;
-            object.body = p2d.clone();
-        }
-    }
-    objects
+        &[201],
+        2,
+        count,
+        step,
+    )
 }
 
 fn linear_pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
-    use crate::test_support::{profile_group, Member2d};
-    const PATTERN_GUID: [u8; 16] = [
-        0xc0, 0xee, 0x45, 0x01, 0x02, 0x16, 0xce, 0x11, 0xb7, 0xee, 0x08, 0x00, 0x36, 0x01, 0xe5,
-        0x3b,
-    ];
-    let mut objects = profile_group(
-        100,
-        &XY,
-        1,
-        200,
+    use crate::test_support::Member2d;
+    pattern_profile_objects(
         &[
             Member2d::Constraint,
             Member2d::Line([0.0, 0.0, step * f64::from(count - 1), 0.0]),
             Member2d::Line([0.0, 0.0, 0.0, 0.0]),
         ],
-    );
-    let mut p2d = vec![0_u8; 20];
-    for id in [201_u32, 202] {
-        for word in [0x10_u32, 0x8000_0000, id] {
-            p2d.extend_from_slice(&word.to_le_bytes());
-        }
-    }
-    p2d.extend_from_slice(&PATTERN_GUID);
-    let base = p2d.len();
-    p2d.resize(base + 50, 0);
-    p2d[base + 14..base + 18].copy_from_slice(&1_u32.to_le_bytes());
-    p2d[base + 26..base + 30].copy_from_slice(&count.to_le_bytes());
-    p2d[base + 30..base + 34].copy_from_slice(&1_u32.to_le_bytes());
-    p2d[base + 34..base + 42].copy_from_slice(&step.to_le_bytes());
-    for object in &mut objects {
-        if object.id == 200 {
-            object.form = 20;
-            object.body = p2d.clone();
-        }
-    }
-    objects
+        &[201, 202],
+        1,
+        count,
+        step,
+    )
 }
 
 #[test]

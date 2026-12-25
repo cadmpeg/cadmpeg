@@ -3813,7 +3813,6 @@ fn build_ir(
         crate::history::enrich_design_classes(&mut tree_histories, &design_classes);
         let wrapped = {
             let current = crate::design_v11::faces_of(&ir.geometry, &current_bodies)
-                .into_iter()
                 .collect::<std::collections::HashSet<_>>();
             crate::brep::attrib::wrapped_face_lists(&ir.model.attributes, &current)
         };
@@ -4036,7 +4035,6 @@ fn build_ir(
         )?;
     }
     retired_states::drop_unstated(
-        ctx,
         &mut ir,
         &mut read.configurations,
         &mut annotations,
@@ -4169,6 +4167,7 @@ fn project_design(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<crate::design_v11::Projection, CodecError> {
     let reported = losses.len();
+    let (values, samples) = (&part.read.values, part.configuration_samples);
     let result = ctx.run_part(|| {
         let stated = crate::design_v11::project(ctx, ir, part, losses)?;
         ctx.charge_entities(u64_from_index(stated.added), "admit SLDPRT design records")?;
@@ -4181,6 +4180,7 @@ fn project_design(
                 &cadmpeg_ir::codec_id!("sldprt"),
             );
             ir.design = std::mem::take(&mut projection.design);
+            crate::design_v11::state_samples(ir, values, samples);
             if let Some(root) = projection.root.take() {
                 ir.model.product_definitions.push(root);
             }
@@ -4559,8 +4559,27 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
         .collect();
     let loops: std::collections::BTreeMap<_, _> =
         decoded.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+    // An edge on a point, as at the pole of a sphere, bounds one face only.
+    let points: HashSet<_> = decoded
+        .curves
+        .iter()
+        .filter(|curve| {
+            let solved = curve.geometry.solved();
+            solved.is_some_and(|curve| curve.single_point().is_some())
+        })
+        .map(|curve| &curve.id)
+        .collect();
+    let point_edges: HashSet<_> = decoded
+        .edges
+        .iter()
+        .filter(|edge| edge.curve().is_some_and(|curve| points.contains(curve)))
+        .map(|edge| &edge.id)
+        .collect();
     let mut uses = std::collections::BTreeMap::new();
     for coedge in &decoded.coedges {
+        if point_edges.contains(&coedge.edge) {
+            continue;
+        }
         if let Some(shell) = loops
             .get(&coedge.owner_loop)
             .and_then(|face| faces.get(face))
