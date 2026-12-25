@@ -5,6 +5,7 @@
 //! entity carries the plain name of its blob, or no name where the design has
 //! one model blob, the primary one.
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 
 use crate::brep::brep_identity_namespace;
@@ -44,6 +45,16 @@ pub(crate) fn is_history_of_blob(id: &str, blob: &str) -> bool {
 pub(super) fn entity_in_brep_source(id: &str, source: &str) -> bool {
     entity_brep_source(id)
         .is_some_and(|name| name == source || encoded_identity_key_component_matches(source, name))
+}
+
+/// The identity of `face` in the blob `source`.
+pub(super) fn face_in_brep_source(face: &FaceId, source: &str) -> Result<FaceId, CodecError> {
+    let id = face.as_str();
+    let id = match id.strip_prefix("f3d:brep:") {
+        Some(entity) => format!("{SCHEME_PREFIX}brep/{source}/brep:{entity}"),
+        None => id.to_owned(),
+    };
+    FaceId::mint(id).map_err(CodecError::malformed)
 }
 
 /// Whether a face of the current model can lie in the blob `source`: a face
