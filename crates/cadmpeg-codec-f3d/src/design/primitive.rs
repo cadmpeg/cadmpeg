@@ -7,7 +7,9 @@ use cadmpeg_ir::transform::Transform;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::primitives::DesignBoxPrimitive;
+use crate::records::feature::primitives::{
+    DesignBoxPrimitive, DesignTorusPosition, DesignTorusPrimitive,
+};
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sketch_placement::SketchPlacementMatrix;
@@ -32,10 +34,12 @@ pub(crate) enum Shape {
     Sphere {
         diameter: Size,
     },
-    /// A torus about the z axis of the frame.
+    /// A torus about the z axis of the frame. The record of `major` measures
+    /// the circle that `position` names.
     Torus {
         major: Size,
         minor: Size,
+        position: DesignTorusPosition,
     },
 }
 
@@ -138,23 +142,101 @@ pub(crate) fn read(
                 operation: stored.operation,
             }
         }
-        DesignScopePayload::TorusPrimitive(Some(stored)) => Primitive {
-            shape: Shape::Torus {
-                major: size(
-                    stored.major_diameter.get(),
-                    stored.major_diameter_record_index,
-                ),
-                minor: size(
-                    stored.minor_diameter.get(),
-                    stored.minor_diameter_record_index,
-                ),
-            },
-            frame: Some(frame(stored.transform)?),
-            placement: None,
-            operation: stored.operation,
-        },
+        DesignScopePayload::TorusPrimitive(Some(stored)) => {
+            let minor = stored.minor_diameter.get();
+            let major = stored.major_diameter.get()
+                + match stored.position {
+                    DesignTorusPosition::OnCenter | DesignTorusPosition::Unknown(_) => 0.0,
+                    DesignTorusPosition::Outside => minor,
+                    DesignTorusPosition::Inside => -minor,
+                };
+            Primitive {
+                shape: Shape::Torus {
+                    major: size(major, stored.major_diameter_record_index),
+                    minor: size(minor, stored.minor_diameter_record_index),
+                    position: stored.position,
+                },
+                frame: Some(torus_frame(scope, stored, placements, losses)?),
+                placement: Some(stored.placement_record_index),
+                operation: stored.operation,
+            }
+        }
         _ => return None,
     })
+}
+
+/// The frame of a torus in model space.
+fn torus_frame(
+    scope: &DesignParameterScope,
+    stored: &DesignTorusPrimitive,
+    placements: &[DesignPlacementConstruction],
+    losses: &mut Vec<LossNote>,
+) -> Option<Transform> {
+    let mut assume = |code: F3dLossCode, assumption: &str| {
+        losses.push(code.note(format!("Torus scope {} {assumption} (DR-552)", scope.id)));
+    };
+    if stored.local_frame_assumed {
+        assume(
+            F3dLossCode::TorusLocalFrameAssumed,
+            "uses the rigid local matrix despite an unresolved matrix marker",
+        );
+    }
+    if let DesignTorusPosition::Unknown(code) = stored.position {
+        assume(
+            F3dLossCode::TorusPositionAssumed,
+            &format!(
+                "reads its major diameter on the tube centres although position {code} is unknown"
+            ),
+        );
+    }
+    let local = frame(stored.transform)?;
+    let (placed, support) = supported(
+        scope,
+        Some(stored.placement_record_index),
+        placements,
+        local,
+    );
+    match support {
+        Support::Settled => {}
+        Support::FlagsAssumed => {
+            assume(F3dLossCode::TorusPlacementFlagsAssumed, FLAGS_ASSUMED);
+        }
+        Support::Identity => {
+            assume(F3dLossCode::TorusPlacementFrameAssumed, IDENTITY_ASSUMED);
+        }
+    }
+    Some(placed)
+}
+
+const FLAGS_ASSUMED: &str = "uses its stored support frame despite unresolved placement flags";
+const IDENTITY_ASSUMED: &str = "applies an identity support frame because its placement construction has no unique usable frame";
+
+/// What a primitive's support frame rests on.
+enum Support {
+    Settled,
+    FlagsAssumed,
+    /// No usable frame: the identity stands in for it.
+    Identity,
+}
+
+/// `local` in the support frame of the placement construction at `record`.
+fn supported(
+    scope: &DesignParameterScope,
+    record: Option<u32>,
+    placements: &[DesignPlacementConstruction],
+    local: Transform,
+) -> (Transform, Support) {
+    record
+        .and_then(|record| support_frame(scope, record, placements))
+        .and_then(|(support, assumed)| Some((support.compose(local).ok()?, assumed)))
+        .map_or((local, Support::Identity), |(placed, assumed)| {
+            let support = if assumed {
+                Support::FlagsAssumed
+            } else {
+                Support::Settled
+            };
+            (placed, support)
+        })
 }
 
 /// The frame of a box in model space and the record of its support. The frame
@@ -200,25 +282,11 @@ fn box_frame(
         .and_then(|ordinal| ordinal.checked_sub(1))
         .and_then(|ordinal| members.get(ordinal))
         .copied();
-    let support = record.and_then(|record| support_frame(scope, record, placements));
-    let composed =
-        support.and_then(|(support, assumed)| Some((support.compose(local).ok()?, assumed)));
-    let (placed, assumption) = match composed {
-        Some((placed, false)) => (placed, None),
-        Some((placed, true)) => (
-            placed,
-            Some((
-                F3dLossCode::FeatureBoxSupportFlagsAssumed,
-                "uses its stored support frame despite unresolved placement flags",
-            )),
-        ),
-        None => (
-            local,
-            Some((
-                F3dLossCode::FeatureBoxSupportFrameAssumed,
-                "applies an identity support frame because its placement construction has no unique usable frame",
-            )),
-        ),
+    let (placed, support) = supported(scope, record, placements, local);
+    let assumption = match support {
+        Support::Settled => None,
+        Support::FlagsAssumed => Some((F3dLossCode::FeatureBoxSupportFlagsAssumed, FLAGS_ASSUMED)),
+        Support::Identity => Some((F3dLossCode::FeatureBoxSupportFrameAssumed, IDENTITY_ASSUMED)),
     };
     if let Some((code, assumption)) = assumption {
         losses.push(code.note(format!("Box scope {} {assumption} (DR-123)", scope.id)));

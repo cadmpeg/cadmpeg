@@ -5,21 +5,24 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption, Targets};
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
+use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::primitives::{
     DesignBoxPrimitive, DesignCylinderBodies, DesignCylinderConstruction, DesignCylinderPrimitive,
-    DesignSpherePrimitive, DesignTorusPrimitive,
+    DesignSpherePrimitive, DesignTorusPosition, DesignTorusPrimitive,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::Located;
+use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::test_support::placement_construction::placement;
 
 /// A frame with its z axis along -y and its origin at (10, 20, 30) mm.
 fn matrix() -> SketchPlacementMatrix {
@@ -211,7 +214,7 @@ fn a_box_states_its_sizes_along_the_axes_of_its_frame() {
 }
 
 #[test]
-fn a_sphere_and_a_torus_state_their_diameters() {
+fn a_sphere_states_its_diameter() {
     let positive = |value| cadmpeg_ir::scalar::PositiveReal::new(value).unwrap();
     let sphere = stated(DesignFeatureKind::SpherePrimitive, |payload| {
         if let DesignScopePayloadMut::SpherePrimitive(slot) = payload {
@@ -244,33 +247,150 @@ fn a_sphere_and_a_torus_state_their_diameters() {
     assert_eq!(origin(&sphere), Some(Point3::new(10.0, 20.0, 30.0)));
     let placement = primitive(&sphere).placement.as_ref().unwrap();
     assert_eq!(names(reference(&placement.inputs[0])), [43]);
+}
 
-    let torus = stated(DesignFeatureKind::TorusPrimitive, |payload| {
-        if let DesignScopePayloadMut::TorusPrimitive(slot) = payload {
-            *slot = Some(DesignTorusPrimitive {
-                major_diameter: positive(4.0),
-                major_diameter_record_index: 41,
-                major_diameter_offset: 0,
-                minor_diameter: positive(1.0),
-                minor_diameter_record_index: 42,
-                minor_diameter_offset: 0,
-                transform: matrix(),
-                transform_offset: 72,
-                operation: DesignExtrudeOperation::NewBody,
-                operation_offset: 22,
-            });
-        }
-    });
-    assert!(torus.complete());
+/// A torus of 40 mm and 10 mm whose placement record is 255.
+fn torus(position: DesignTorusPosition) -> DesignTorusPrimitive {
+    let positive = |value| cadmpeg_ir::scalar::PositiveReal::new(value).unwrap();
+    DesignTorusPrimitive {
+        placement_record_index: 255,
+        local_frame_assumed: false,
+        position,
+        major_diameter: positive(4.0),
+        major_diameter_record_index: 41,
+        major_diameter_offset: 0,
+        minor_diameter: positive(1.0),
+        minor_diameter_record_index: 42,
+        minor_diameter_offset: 0,
+        transform: matrix(),
+        transform_offset: Some(72),
+        operation: DesignExtrudeOperation::NewBody,
+        operation_offset: 22,
+    }
+}
+
+fn stated_torus(
+    stored: DesignTorusPrimitive,
+    placements: Vec<DesignPlacementConstruction>,
+) -> Stated {
+    let mut scope = scope(DesignFeatureKind::TorusPrimitive);
+    if let DesignScopePayloadMut::TorusPrimitive(slot) = scope.payload_mut() {
+        *slot = Some(stored);
+    }
+    let mut document = Document::new([scope]);
+    document.records.design_placement_constructions = placements;
+    document.stated()
+}
+
+#[test]
+fn a_torus_lies_in_the_support_frame_that_its_scope_names() {
+    let stated = stated_torus(torus(DesignTorusPosition::OnCenter), vec![placement()]);
+    assert!(stated.complete());
+    assert!(!stated.noted(F3dLossCode::TorusPlacementFrameAssumed));
+    let primitive = primitive(&stated);
     assert_eq!(
-        primitive(&torus).shape,
+        primitive.shape,
         PrimitiveShape::Torus {
             radii: [diameter(40.0), diameter(10.0)],
             latitudes: None,
             longitude: None,
         }
     );
-    assert_eq!(origin(&torus), Some(Point3::new(10.0, 20.0, 30.0)));
+    assert!(primitive.source_settings.is_empty());
+    // The support turns y to -z and z to y, and starts at (1, 2, 3) mm.
+    let placement = primitive.placement.as_ref().unwrap();
+    assert_eq!(names(reference(&placement.inputs[0])), [255]);
+    let frame = placement.resolved.as_ref().unwrap();
+    let origin = frame.origin.get();
+    for (actual, expected) in [origin.x, origin.y, origin.z]
+        .into_iter()
+        .zip([11.0, 32.0, -17.0])
+    {
+        assert!((actual - expected).abs() < 1.0e-9, "{origin:?}");
+    }
+    assert_eq!(Vector3::from(frame.z_axis), Vector3::new(0.0, 0.0, 1.0));
+}
+
+#[test]
+fn a_torus_states_the_centre_circle_of_its_position() {
+    for (position, major, circle) in [
+        (DesignTorusPosition::Outside, 50.0, "outside"),
+        (DesignTorusPosition::Inside, 30.0, "inside"),
+    ] {
+        let stated = stated_torus(torus(position), vec![placement()]);
+        assert!(stated.complete());
+        let primitive = primitive(&stated);
+        assert!(matches!(
+            &primitive.shape,
+            PrimitiveShape::Torus { radii, .. } if *radii == [diameter(major), diameter(10.0)]
+        ));
+        assert!(matches!(
+            primitive.source_settings.values().next(),
+            Some(NativeOption::Text(Dimension::Literal(text))) if text.as_str() == circle
+        ));
+        assert!(stated
+            .marks
+            .iter()
+            .any(|mark| mark.field == "value.shape.value.radii.0"));
+    }
+
+    // The tube fills the measured circle: no centre circle remains.
+    let mut stored = torus(DesignTorusPosition::Inside);
+    stored.minor_diameter = stored.major_diameter;
+    let stated = stated_torus(stored, vec![placement()]);
+    assert!(stated.lost("the diameter"));
+    assert!(stated.marks.is_empty());
+    assert!(matches!(
+        &primitive(&stated).shape,
+        PrimitiveShape::Torus {
+            radii: [None, Some(_)],
+            ..
+        }
+    ));
+}
+
+#[test]
+fn an_assumed_torus_reading_names_its_loss() {
+    let codes = [
+        F3dLossCode::TorusPlacementFrameAssumed,
+        F3dLossCode::TorusPlacementFlagsAssumed,
+        F3dLossCode::TorusLocalFrameAssumed,
+        F3dLossCode::TorusPositionAssumed,
+    ];
+    let mut flagged = placement();
+    flagged.fields.inferred_x_axis.value = 1;
+    let mut marked = torus(DesignTorusPosition::OnCenter);
+    marked.local_frame_assumed = true;
+    let settled = torus(DesignTorusPosition::OnCenter);
+    for (stored, placements, expected) in [
+        (settled.clone(), vec![], codes[0]),
+        (settled, vec![flagged], codes[1]),
+        (marked, vec![placement()], codes[2]),
+        (
+            torus(DesignTorusPosition::Unknown(3)),
+            vec![placement()],
+            codes[3],
+        ),
+    ] {
+        let stated = stated_torus(stored, placements);
+        assert!(stated.complete());
+        for code in codes {
+            assert_eq!(stated.noted(code), code == expected, "{code:?}");
+        }
+        assert!(matches!(
+            &primitive(&stated).shape,
+            PrimitiveShape::Torus { radii, .. } if *radii == [diameter(40.0), diameter(10.0)]
+        ));
+        if expected == F3dLossCode::TorusPlacementFrameAssumed {
+            assert_eq!(origin(&stated), Some(Point3::new(10.0, 20.0, 30.0)));
+        }
+        if expected == F3dLossCode::TorusPositionAssumed {
+            assert!(matches!(
+                primitive(&stated).native_options.values().next(),
+                Some(NativeOption::Integer(Dimension::Literal(3)))
+            ));
+        }
+    }
 }
 
 #[test]

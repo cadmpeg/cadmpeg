@@ -457,6 +457,18 @@ Built through the Fusion API in Fusion `2706.1.17` for the endpoint clauses of a
 | --- | --- | ---: | ---: |
 | `fillet_three_edges_at_corner.f3d` | `(20, 0, 10)`, `(40, 15, 10)`, `(40, 0, 5)` | `11932.6666` | 10 |
 
+### Directions along origin axes
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
+
+| File | Description |
+| --- | --- |
+| `split_face_origin_axis.f3d` | `40 × 30 × 10 mm` block; a Split Face of the top face with a Sketch circle of radius `5 mm` on a plane `20 mm` above `XY`, projected along the Z origin axis |
+| `ruled_origin_axis.f3d` | Surface over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`; a Ruled Surface of `5 mm` along the Y origin axis on its edge at `z = 20 mm` |
+| `silhouette_split_turned_component.f3d` | Component `A`, turned `180°` about `X` and moved to `(50, 0, 0) mm`, with a sphere of radius `8 mm`; a Silhouette Split of the sphere into solid bodies along the Z origin axis of `A`. The body that keeps its name is at `z = 0..8 mm` in `A` |
+| `ruled_direction_sibling_component.f3d` | Component `B`, turned `90°` about `X` and moved to `(50, 0, 0) mm`, and component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`; in `B` a Ruled Surface of `10 mm` along the edge of the box of `C` on the Z axis of `C`. The new face is at `x = 70..80 mm`, `y = -15..0 mm`, `z = 0` in the root component, so it runs along X of the root component and of `B` |
+| `split_face_direction_sibling_component.f3d` | The same components; in `B` a Split Face of a `20 mm` cube with a Sketch circle of radius `5 mm`, projected along the edge of the box of `C` on the X axis of `C`. Fusion reports a reference failure and splits the faces at `x = 50 mm` and `x = 70 mm` of the root component, along X of `B` |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.
@@ -662,6 +674,15 @@ Placed through the Fusion UI in Fusion `2706.1.17`. The block is `40 × 30 × 10
 | `cyl_cut.f3d` | top face of the block, `D 8`, `H -6`, cut | `(20, 15, 10)`, `-z` | `11698.4071` |
 | `cyl_on_face_sketch.f3d` | side face `x = 40` of the block, `D 6`, `H 8`, join | `(40, 14, 5)`, `+x` | `12226.1947` |
 | `cyl_join_two.f3d` | root `XY`, `D 16`, `H 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | `(25, 15, 0)`, `+z` | `13488.6682` |
+
+### Torus primitives
+
+Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Inner Diameter` is `20 mm` and `Torus Diameter` is `4 mm`. Every fixture yields `1 body`.
+
+| File | Torus | Extents (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `torus_join_face.f3d` | top face of a `40 × 30 × 10` block at `(20, 15)`, `On Center`, join | block `z 0..12` | `12394.7842` |
+| `torus_outside.f3d` | root `XY` at the origin, `Outside`, new body | `x −14..14, y −14..14, z −2..2` | `947.482` |
 
 ## Pattern fixtures
 

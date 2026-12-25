@@ -188,6 +188,10 @@ pub(crate) enum F3dLossCode {
     SpherePlacementFrameAssumed,
     SphereDiameterOwnerAssumed,
     SphereDiameterSourceAssumed,
+    TorusPlacementFrameAssumed,
+    TorusPlacementFlagsAssumed,
+    TorusLocalFrameAssumed,
+    TorusPositionAssumed,
 
     /// A construction tracking path has no matching indexed type registration.
     ConstructionTrackingPathUntyped,
@@ -1430,6 +1434,9 @@ pub(crate) enum F3dLossCode {
     FeatureCombineToolConsumptionAssumed,
     FeatureSplitFaceGroupsUnresolved,
     FeatureSplitFaceCarrierTypeAssumed,
+    /// The frame of a solved direction is not proven for its feature, or its
+    /// locators are not read.
+    FeatureDirectionFrameAssumed,
     FeatureSplitFaceIndexedOperandAssumed,
     /// Fixed Fillet scalar lanes have no complete group assignment.
     FeatureFixedFilletAssignmentNative,
@@ -1975,6 +1982,10 @@ impl F3dLossCode {
             Self::SpherePlacementFrameAssumed => "feature.sphere-placement-frame-assumed",
             Self::SphereDiameterOwnerAssumed => "feature.sphere-diameter-owner-assumed",
             Self::SphereDiameterSourceAssumed => "feature.sphere-diameter-source-assumed",
+            Self::TorusPlacementFrameAssumed => "feature.torus-placement-frame-assumed",
+            Self::TorusPlacementFlagsAssumed => "feature.torus-placement-flags-assumed",
+            Self::TorusLocalFrameAssumed => "feature.torus-local-frame-assumed",
+            Self::TorusPositionAssumed => "feature.torus-position-assumed",
 
             Self::ConstructionTrackingPathUntyped => "feature.tracking-path-untyped",
             Self::ConstructionClosingFlagAssumed => "feature.construction-closing-flag-assumed",
@@ -2757,6 +2768,7 @@ impl F3dLossCode {
             }
             Self::FeatureSplitFaceGroupsUnresolved => "feature.split-face-groups-unresolved",
             Self::FeatureSplitFaceCarrierTypeAssumed => "feature.split-face-carrier-type-assumed",
+            Self::FeatureDirectionFrameAssumed => "feature.direction-frame-assumed",
             Self::FeatureSplitFaceIndexedOperandAssumed => {
                 "feature.split-face-indexed-operand-assumed"
             }
@@ -3199,6 +3211,10 @@ impl F3dLossCode {
             | Self::SpherePlacementFrameAssumed
             | Self::SphereDiameterOwnerAssumed
             | Self::SphereDiameterSourceAssumed
+            | Self::TorusPlacementFrameAssumed
+            | Self::TorusPlacementFlagsAssumed
+            | Self::TorusLocalFrameAssumed
+            | Self::TorusPositionAssumed
             | Self::PlacementConstructionUntyped
             | Self::ConstructionTrackingPathUntyped
             | Self::ConstructionClosingFlagAssumed
@@ -3688,6 +3704,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolConsumptionAssumed
             | Self::FeatureSplitFaceGroupsUnresolved
             | Self::FeatureSplitFaceCarrierTypeAssumed
+            | Self::FeatureDirectionFrameAssumed
             | Self::FeatureSplitFaceIndexedOperandAssumed
             | Self::FeatureFixedFilletAssignmentNative
             | Self::FeatureFilletSetListNative
@@ -4140,6 +4157,10 @@ impl F3dLossCode {
             | Self::SpherePlacementFrameAssumed
             | Self::SphereDiameterOwnerAssumed
             | Self::SphereDiameterSourceAssumed
+            | Self::TorusPlacementFrameAssumed
+            | Self::TorusPlacementFlagsAssumed
+            | Self::TorusLocalFrameAssumed
+            | Self::TorusPositionAssumed
             | Self::FeaturePointDirectionInputsUnrepresented
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
@@ -4424,6 +4445,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolConsumptionAssumed
             | Self::FeatureSplitFaceGroupsUnresolved
             | Self::FeatureSplitFaceCarrierTypeAssumed
+            | Self::FeatureDirectionFrameAssumed
             | Self::FeatureSplitFaceIndexedOperandAssumed
             | Self::FeatureFixedFilletAssignmentNative
             | Self::FeatureFilletSetListNative
@@ -4841,6 +4863,10 @@ mod tests {
                 "feature.sphere-placement-frame-assumed",
                 "feature.sphere-diameter-owner-assumed",
                 "feature.sphere-diameter-source-assumed",
+                "feature.torus-placement-frame-assumed",
+                "feature.torus-placement-flags-assumed",
+                "feature.torus-local-frame-assumed",
+                "feature.torus-position-assumed",
                 "feature.tracking-path-untyped",
                 "feature.construction-closing-flag-assumed",
                 "sketch.fixed-point-assumed",
@@ -5378,6 +5404,7 @@ mod tests {
                 "feature.combine-tool-consumption-assumed",
                 "feature.split-face-groups-unresolved",
                 "feature.split-face-carrier-type-assumed",
+                "feature.direction-frame-assumed",
                 "feature.split-face-indexed-operand-assumed",
                 "feature.fixed-fillet-assignment-native",
                 "feature.fillet-set-list-native",

@@ -3295,14 +3295,31 @@ relative radial error 1e-9. All curve coordinates must be finite.
 `Reversed` false. `HLRVisible` selects the hidden-line class and `Visible`
 selects `displayed`. Geometry type 7 supplies a line only when `Points` has
 exactly two points. Geometry type 1 supplies a circle from `Center` and a
-positive `Radius`. All selected points must have Z equal to zero. Arc records and other forms
+positive `Radius`. The Y of `Points` and of a circle's `Center` runs down, so
+the view frame has its negative. Geometry type 2 supplies an arc from `Center`,
+`Radius`, `Start`, `Middle`, and `End`, whose Y runs up. `Middle` selects the sweep.
+An arc record has `Source` 0. The coordinates are
+before the view's scale, as in `techdraw-cosmetic.FCStd`.
+All selected points must have Z equal to zero. Other forms
 retain their native records and emit `drawing.cosmetic-edge-not-transferred`.
 
 `CenterLineList` uses source class `center_line` and `Source` 2. Neutral transfer
-admits a type-7 line with `HShift`, `VShift`, `Rotate`, and `Extend` equal to zero,
-`Flip` false, `Mode` and `Type` each in 0 through 2, and `Start` and `End` equal
-to the two stored branch points. Other curve gates are the cosmetic-edge gates.
-Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
+admits a type-7 line with `Mode` and `Type` each in 0 through 2. The Y of `Start` and
+`End` runs up, and they equal the two stored branch points, whose Y runs down.
+Other curve gates are the cosmetic-edge gates. The stored line is without its
+adjustment, whatever the adjustment fields hold. The drawn line, which is the
+neutral curve, has these changes in the view frame:
+
+- It is turned about its middle by `Rotate` degrees, counterclockwise.
+- It is moved by `HShift` along X and by `VShift` along Y, before the view's scale.
+- Each end moves outward by `Extend`, a length on the sheet: the view frame has
+  `Extend` over the view's scale.
+- `Flip` swaps the ends of a line through two vertices (`Type` 2), and `Extend` then
+  moves each end inward. A line of faces or edges does not depend on `Flip`. FreeCAD
+  changes the stored `Flip` of every line when it opens and saves a document.
+
+A line with an `Extend` other than zero in a view that states no scale, and a line that its
+`Extend` leaves no length, are not transferred. Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
 per record. Each of these losses names the record by its index in its list. Empty lists emit no

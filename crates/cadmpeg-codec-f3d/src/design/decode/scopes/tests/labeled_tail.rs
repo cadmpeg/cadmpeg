@@ -5,6 +5,8 @@
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
+use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
+use crate::metastream::IndexedRecordOffsets;
 use crate::test_support::lp_utf16;
 use crate::test_support::push_reference_u64;
 use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
@@ -176,6 +178,36 @@ fn labeled_72_and_76_byte_tails_read_their_preceding_state_without_a_slot() {
         let (bytes, kind_end) = plain_labeled_frame(&tail);
         assert_eq!(bytes.len() - 11 - kind_end, length + 2 * LABEL.len());
         assert_labeled_with_previous(&tail);
+    }
+}
+
+/// The type of the scope gives its family in place of the stored name.
+#[test]
+fn a_renamed_feature_with_a_direction_reads_its_tail_with_a_slot_reference() {
+    for (kind, guid) in [
+        ("SplitFace", "7C5886AE-A774-4848-A89C-C3A578A9763A"),
+        ("SilhouetteSplit", "D1C361B7-FA73-4D59-9406-066780667135"),
+    ] {
+        let tail = PlainTail {
+            kind,
+            slot: Slot::Reference(56),
+            ..PlainTail::default()
+        };
+        let (bytes, _) = plain_labeled_frame(&tail);
+        let scope = parse_parameter_scope_with_type_guid(
+            &bytes,
+            &IndexedRecordOffsets::build(&bytes),
+            12,
+            &"378".to_owned().try_into().unwrap(),
+            0,
+            Some(guid),
+        )
+        .unwrap()
+        .expect(kind);
+        assert_eq!(scope.kind().as_str(), kind);
+        assert_eq!(scope.label.as_ref().unwrap().value, LABEL);
+        assert_eq!(scope.history_state_id(), Some(7));
+        assert_eq!(scope.previous_history_state_id(), Some(9));
     }
 }
 
