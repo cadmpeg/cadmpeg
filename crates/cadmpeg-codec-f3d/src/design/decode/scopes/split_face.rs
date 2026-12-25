@@ -5,8 +5,10 @@ use super::point_direction::{
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::{take_reference_lossless, Reference};
 use crate::design::decode::meta::DesignPrimaryFrame;
+use crate::design::decode::operands::entity_selections::sole_identity_selection;
 use crate::layout::split_face_method_flags as flags;
 use crate::layout::split_face_scope_prefix as prefix;
+use crate::records::feature::direction_frame::DesignDirectionFrame;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::split_face::{
     DesignSplitFaceCarrierFrame, DesignSplitFaceDirectionReference, DesignSplitFaceMethodControl,
@@ -72,11 +74,22 @@ pub(super) fn split_face_operation(
         direction_reference,
         carrier_frame: None,
         direction: None,
+        direction_frame: DesignDirectionFrame::Owner,
         inputs: Vec::new(),
         input_count: None,
         inputs_complete: false,
+        carrier_tail_length: 0,
+        input_selections: Vec::new(),
     };
     if let Some((carrier, frame)) = carrier {
+        operation.direction_frame = carrier.frame(bytes, frame.version, |record| {
+            let frame = sole_frame(frames, record)?;
+            let registered = frame.design_type;
+            Some((
+                frame.start,
+                (registered.type_guid.as_str(), registered.version),
+            ))
+        });
         operation.carrier_frame = Some(frame);
         operation.direction = Some(Located {
             value: carrier.direction,
@@ -84,6 +97,7 @@ pub(super) fn split_face_operation(
         });
         operation.input_count = carrier.input_count;
         operation.inputs_complete = carrier.inputs_complete;
+        operation.carrier_tail_length = u64_from_index(carrier.tail_length);
         let retained = carrier
             .inputs
             .len()
@@ -110,9 +124,29 @@ pub(super) fn split_face_operation(
                 offset: input.offset,
             };
         }
+        operation.input_selections = inputs
+            .iter()
+            .filter(|_| operation.inputs_complete)
+            .filter_map(|input| {
+                let record = input.value.local_record_index()?;
+                let frame = sole_frame(frames, record)?;
+                sole_identity_selection(bytes, record, frame.start)
+            })
+            .collect();
         operation.inputs = inputs;
     }
     Ok(Some(operation))
+}
+
+/// The one primary frame of the record at `record_index`.
+fn sole_frame<'f, 'a>(
+    frames: &'f [DesignPrimaryFrame<'a>],
+    record_index: u32,
+) -> Option<&'f DesignPrimaryFrame<'a>> {
+    let mut matching = frames
+        .iter()
+        .filter(|frame| frame.entity_id == u64::from(record_index));
+    matching.next().filter(|_| matching.next().is_none())
 }
 
 fn read_method_control(bytes: &[u8], at: usize) -> Option<DesignSplitFaceMethodControl> {

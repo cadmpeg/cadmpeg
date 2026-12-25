@@ -120,22 +120,16 @@ fn pcurve_nurbs(
 
 pub(super) fn chart_pcurve(
     ctx: &DecodeContext<'_>,
-    scan: &crate::container::ContainerScan<'_>,
     record: &TwoChartPcurveSamples,
     face_index: usize,
-    face_id: u32,
 ) -> Result<Option<PcurveGeometry>, CodecError> {
     if record.samples.len() < 3 {
         return Ok(None);
     }
-    let sign = scan
-        .surfaces
-        .legacy_pcurve_v_signs
-        .canonicalize(face_id, [[0.0, 1.0], [0.0, 1.0]])[0][1];
     let samples: Vec<_> = record
         .samples
         .iter()
-        .map(|sample| [sample[face_index][0], sample[face_index][1] * sign])
+        .map(|sample| sample[face_index])
         .collect();
     let chart_points: Vec<[f64; 3]> = samples
         .iter()
@@ -401,11 +395,9 @@ mod tests {
     fn sampled_chart_pcurve_demands_a_complete_sample_path() {
         let mut record = quarter_circle_samples();
         record.samples.truncate(2);
-        let scan = crate::test_support::empty_container_scan();
-        let result = crate::decode::with_service_context(|ctx| {
-            super::chart_pcurve(ctx, &scan, &record, 0, 10)
-        })
-        .expect("chart pcurve evaluation");
+        let result =
+            crate::decode::with_service_context(|ctx| super::chart_pcurve(ctx, &record, 0))
+                .expect("chart pcurve evaluation");
         assert!(result.is_none());
     }
 }

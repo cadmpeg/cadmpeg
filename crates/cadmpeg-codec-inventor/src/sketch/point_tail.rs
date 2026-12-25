@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{PmDcSketchEntityKind, PmDcSketchEntityPayload, PointTail};
 use crate::loss::InventorLossCode;
-use crate::pmdc::{reference_list, Cursor, PmDcContentHeader, PmDcReference};
+use crate::pmdc::{reference_list, PmDcContentHeader, PmDcReference};
+use crate::reader::Cursor;
 
 /// The segment major version whose point tails store the paired association
 /// form and the link-reference list.
@@ -194,21 +195,14 @@ impl PointPairedAssociation {
     }
 }
 
+/// The metadata of a type-2 list of two entries.
 fn pair_list_header(cursor: &mut Cursor<'_>) -> Result<[u32; 2], CodecError> {
-    let marker = [
-        cursor.u16("point pair marker")?,
-        cursor.u16("point pair marker")?,
-    ];
-    let count = cursor.u32("point pair count")?;
-    if marker != [2, 0x3000] || count != 2 {
-        return Err(CodecError::malformed(
+    match cursor.list_head(2, 8, "point pair list", Cursor::u32_array)? {
+        (2, Some(metadata)) => Ok(metadata),
+        _ => Err(CodecError::malformed(
             "Inventor point paired association requires a type-2 pair list",
-        ));
+        )),
     }
-    Ok([
-        cursor.u32("point pair metadata")?,
-        cursor.u32("point pair metadata")?,
-    ])
 }
 
 pub(super) fn parse_tail(cursor: &mut Cursor<'_>, version: u8) -> Result<PointTail, CodecError> {
@@ -218,18 +212,13 @@ pub(super) fn parse_tail(cursor: &mut Cursor<'_>, version: u8) -> Result<PointTa
     let state = cursor.u32("point tail state")?;
     if state == 2 && version >= LINKED_POINT_TAIL_FIRST_MAJOR {
         let scalar_metadata = pair_list_header(cursor)?;
-        let scalars = [
-            cursor.f64("point association scalar")?,
-            cursor.f64("point association scalar")?,
-        ];
+        let scalars = cursor.f64_array("point association scalar")?;
         let operand_metadata = pair_list_header(cursor)?;
         let mut operand = || {
-            let marker = [
-                cursor.u16("point operand list marker")?,
-                cursor.u16("point operand list marker")?,
-            ];
-            let count = cursor.u32("point operand list count")?;
-            if marker != [2, 0x3000] || count != 0 {
+            if !reference_list(cursor, 2, "point operand list")?
+                .references()
+                .is_empty()
+            {
                 return Err(CodecError::malformed(
                     "Inventor point paired association requires empty operand auxiliary lists",
                 ));

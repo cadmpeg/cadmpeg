@@ -83,6 +83,8 @@ pub(crate) enum DesignFeatureFamily {
     SheetMetalHem,
     SheetMetalBend,
     SheetMetalConvert,
+    SheetMetalRip,
+    SheetMetalCornerClosure,
     SheetMetalContourFlange,
     SheetMetalUnfold,
     SheetMetalRefold,
@@ -131,6 +133,8 @@ pub(crate) fn design_feature_family(
         Kind::Hem => Some(DesignFeatureFamily::SheetMetalHem),
         Kind::Bend => Some(DesignFeatureFamily::SheetMetalBend),
         Kind::ConvertToSheetMetal => Some(DesignFeatureFamily::SheetMetalConvert),
+        Kind::Rip => Some(DesignFeatureFamily::SheetMetalRip),
+        Kind::CornerClosure => Some(DesignFeatureFamily::SheetMetalCornerClosure),
         Kind::ContourFlange => Some(DesignFeatureFamily::SheetMetalContourFlange),
         Kind::Unfold => Some(DesignFeatureFamily::SheetMetalUnfold),
         Kind::Refold => Some(DesignFeatureFamily::SheetMetalRefold),
@@ -188,21 +192,23 @@ pub(crate) const fn is_solid_primitive(
 }
 
 /// Return whether `group` is the face seed group of a rectangular, circular,
-/// or Mirror pattern scope: role `0x0000001000000000` at scope-reference
-/// ordinal one.
+/// or Mirror pattern scope. It has role `0x0000001000000000`. A Mirror scope
+/// stores it at scope-reference ordinal one. A rectangular or circular pattern
+/// scope stores it before or after its parameter owners, and ordinal zero names
+/// another record.
 pub(crate) fn is_pattern_face_seed_group(
     kind: &crate::records::feature::scope::DesignFeatureKind,
     group: &crate::records::topology::construction::DesignConstructionOperandGroup,
 ) -> bool {
-    matches!(
-        design_feature_family(kind),
-        Some(
-            DesignFeatureFamily::RectangularPattern
-                | DesignFeatureFamily::CircularPattern
-                | DesignFeatureFamily::Mirror
-        )
-    ) && group.role() == crate::records::topology::extrude_selection::DesignOperandRole::ROLE_0X10
-        && group.scope_reference_ordinal == 1
+    let placed = match design_feature_family(kind) {
+        Some(DesignFeatureFamily::RectangularPattern | DesignFeatureFamily::CircularPattern) => {
+            group.scope_reference_ordinal != 0
+        }
+        Some(DesignFeatureFamily::Mirror) => group.scope_reference_ordinal == 1,
+        _ => false,
+    };
+    placed
+        && group.role() == crate::records::topology::extrude_selection::DesignOperandRole::ROLE_0X10
 }
 
 /// Return whether a Fillet or Chamfer scope stores a localized family name.

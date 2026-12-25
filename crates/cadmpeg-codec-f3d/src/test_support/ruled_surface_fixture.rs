@@ -20,6 +20,7 @@ const INPUT_EDGE: u64 = 1431;
 const CARRIER: u32 = 1440;
 const SELECTOR: u64 = 1441;
 const CREATED_BODY_NODE: u64 = 1450;
+const TAIL_RECORDS: [u64; 4] = [1460, 1461, 1462, 1463];
 
 /// The header and the controls of the scope.
 #[derive(Clone, Copy, Default)]
@@ -39,6 +40,9 @@ pub(crate) struct Controls {
     pub(crate) direction: Option<[f64; 3]>,
     /// The registered version of that record, `4` where it is not given.
     pub(crate) carrier_version: Option<u32>,
+    /// The custom name of the feature. The scope tail then stores a reference
+    /// in its slot.
+    pub(crate) name: Option<&'static str>,
 }
 
 impl Controls {
@@ -53,6 +57,23 @@ fn run(out: &mut Vec<u8>, records: &[u64]) {
     for record in records {
         push_reference_u64(out, *record);
     }
+}
+
+/// The labeled scope tail whose reference slot is filled.
+fn push_renamed_tail(out: &mut Vec<u8>, name: &str) {
+    let [first, slot, second, third] = TAIL_RECORDS;
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    lp_utf16(out, name);
+    out.extend_from_slice(&[0; 7]);
+    push_reference_u64(out, first);
+    push_reference_u64(out, slot);
+    // The preceding state, the two evaluation epochs and the duration.
+    out.extend_from_slice(&[0; 20]);
+    push_reference_u64(out, second);
+    out.extend_from_slice(&[1, 0, 0]);
+    push_reference_u64(out, third);
+    out.extend_from_slice(&[0; 2]);
 }
 
 /// The `SurfaceRuled` scope frame of `docs/formats/f3d.md`.
@@ -102,8 +123,12 @@ fn scope(controls: Controls) -> Vec<u8> {
     run(&mut out, &references);
     out.extend_from_slice(&0_u32.to_le_bytes());
     lp_utf16(&mut out, "SurfaceRuled");
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    out.extend_from_slice(&[0; 74]);
+    if let Some(name) = controls.name {
+        push_renamed_tail(&mut out, name);
+    } else {
+        out.extend_from_slice(&1_u32.to_le_bytes());
+        out.extend_from_slice(&[0; 74]);
+    }
     indexed_header(&mut out, *b"261", SCOPE);
     out
 }

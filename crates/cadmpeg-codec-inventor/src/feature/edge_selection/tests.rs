@@ -544,12 +544,12 @@ fn legacy_names_preserve_every_source_pair_and_require_the_full_family_tail() {
         tokens.extend(std::iter::repeat_n(Token::Long(0), tail_len));
         record.tokens = tokens.clone().into();
         assert_eq!(
-            source_names(&record, &values(&record), 38),
+            source_names(&record, 38).map(|(owner, _, sources)| (owner, sources)),
             Some((0, HashSet::from([61, 63])))
         );
         tokens.pop();
         record.tokens = tokens.into();
-        assert!(source_names(&record, &values(&record), 38).is_none());
+        assert!(source_names(&record, 38).is_none());
     }
 }
 
@@ -1063,7 +1063,7 @@ fn schema_41_dispatches_generated_names_by_record_family() {
         }))
     );
     assert_eq!(
-        source_names(&records[2], &values(&records[2]), 41),
+        source_names(&records[2], 41).map(|(owner, _, sources)| (owner, sources)),
         Some((140, HashSet::from([115])))
     );
     assert_eq!(matched_qualified(&legacy_records(38)[1], 41), None);
