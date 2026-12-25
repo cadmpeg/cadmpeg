@@ -8,23 +8,16 @@ use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The tag of `moCompFeature_c` in the reader's class map.
 const COMPONENT_TAG: u16 = 0x8021;
 
-/// The tag of `moUnitComponent_c` in the reader's class map.
 const UNIT_TAG: u16 = 0x8022;
 
-/// The tag of `moCompEdge_c` in the reader's class map.
 const EDGE_TAG: u16 = 0x8024;
 
-/// The map index that the first declared class takes.
 const FIRST_DECLARED: u32 = 0x30;
 
-/// The map index of `moLinearEdgeGeom_c`, which the first edge object declares: its edge object takes the index after
-/// its class, then its `moCompEdge_c` object and that object's unit component take two more.
 const GEOMETRY_INDEX: u16 = 0x34;
 
-/// The class map: a node name, a display class and the classes that the bend table and the edge data hold.
 fn known() -> HashMap<u32, Arc<str>> {
     HashMap::from([
         (4, Arc::from("moNodeName_c")),
@@ -35,7 +28,6 @@ fn known() -> HashMap<u32, Arc<str>> {
     ])
 }
 
-/// Runs `read` on a reader over `bytes` of a file of `version` at the depth of a display object inside a bend.
 fn with_version<T>(
     bytes: &[u8],
     version: Option<u32>,
@@ -47,16 +39,13 @@ fn with_version<T>(
     })
 }
 
-/// Runs `read` on a reader over `bytes` of a file whose version is not stated.
 fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     with_version(bytes, None, read)
 }
 
-/// The versions of the files whose edge objects end without and with a u32 `0`.
 const WORDLESS_VERSION: u32 = 17000;
 const WORD_VERSION: u32 = 19000;
 
-/// An axis: the 16-byte head and `count` f64 values.
 fn axis(count: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     for word in [8_u32, 16, 1, count] {
@@ -66,8 +55,6 @@ fn axis(count: u32) -> Vec<u8> {
     bytes
 }
 
-/// The first part of a bend table: u16 `0`, u8 `1`, three axes with the counts `counts`, a path of `path` units, u32
-/// `3` and u8 `1`.
 fn axes_part(counts: [u32; 3], path: usize) -> Vec<u8> {
     let mut bytes = vec![0, 0, 1];
     for count in counts {
@@ -80,7 +67,6 @@ fn axes_part(counts: [u32; 3], path: usize) -> Vec<u8> {
     bytes
 }
 
-/// The body of a unit component: u16 `2`, u16 flags, 39 bytes, sixteen `ff` bytes and 20 bytes.
 fn unit_body() -> Vec<u8> {
     let mut bytes = vec![2, 0, 0, 0];
     bytes.extend([0; 39]);
@@ -89,7 +75,6 @@ fn unit_body() -> Vec<u8> {
     bytes
 }
 
-/// A `moCompFeature_c` object with a unit component.
 fn component_object() -> Vec<u8> {
     let mut bytes = COMPONENT_TAG.to_le_bytes().to_vec();
     bytes.extend(UNIT_TAG.to_le_bytes());
@@ -98,7 +83,6 @@ fn component_object() -> Vec<u8> {
     bytes
 }
 
-/// The second part of a bend table with `cells` values and a tail of the 18 bytes `tail`.
 fn values_part(cells: usize, tail: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend(1_u32.to_le_bytes());
@@ -113,7 +97,6 @@ fn values_part(cells: usize, tail: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The 18-byte tail of the second part: eight zero bytes, u16 `1`, a back-reference, u32 `1` and a back-reference.
 fn values_tail() -> Vec<u8> {
     let mut bytes = vec![0; 8];
     bytes.extend(1_u16.to_le_bytes());
@@ -236,7 +219,6 @@ fn the_second_part_of_a_bend_table_refuses_a_broken_tail() {
     ));
 }
 
-/// A `moCompEdge_c` object: its unit component, a zero byte and a back-reference.
 fn edge_component() -> Vec<u8> {
     let mut bytes = EDGE_TAG.to_le_bytes().to_vec();
     bytes.extend(UNIT_TAG.to_le_bytes());
@@ -246,8 +228,6 @@ fn edge_component() -> Vec<u8> {
     bytes
 }
 
-/// The body of an edge object: a back-reference, a `moCompEdge_c` object, 66 zero bytes, the geometry `geometry` and,
-/// with `word`, u32 `0`.
 fn edge_body(geometry: &[u8], word: bool) -> Vec<u8> {
     let mut bytes = 7_u16.to_le_bytes().to_vec();
     bytes.extend(edge_component());
@@ -259,8 +239,6 @@ fn edge_body(geometry: &[u8], word: bool) -> Vec<u8> {
     bytes
 }
 
-/// A `moLinearEdgeGeom_c` object that opens with a declaration (`declared`) or the tag `tag`: u32 `0` and fifteen
-/// f64 values.
 fn geometry(declared: bool, tag: u16) -> Vec<u8> {
     let mut bytes = if declared {
         declaration("moLinearEdgeGeom_c")
@@ -272,17 +250,13 @@ fn geometry(declared: bool, tag: u16) -> Vec<u8> {
     bytes
 }
 
-/// The edge data of `count` edges: 18 zero bytes, the count and the edge objects, each with the end word where `word`.
 fn edge_data(count: u16, word: bool) -> Vec<u8> {
     edge_data_after(count, word, 0)
 }
 
-/// The edge data of `count` edges that the reader reaches after it has given `objects` map indices to objects: the
-/// later edge objects name the class of the first with its index.
 fn edge_data_after(count: u16, word: bool, objects: u16) -> Vec<u8> {
     let mut bytes = vec![0; 18];
     bytes.extend(count.to_le_bytes());
-    // The first edge declares its class and its geometry's class, which take the next map indices.
     bytes.extend(declaration("moMultiEdgeFlangeDataPerEdge_c"));
     bytes.extend(edge_body(&geometry(true, 0), word));
     for _ in 1..count {
@@ -316,7 +290,6 @@ fn an_edge_object_holds_a_zero_word_only_from_version_18000() {
         let mut without = edge_data(count, false);
         let short_end = without.len();
         without.extend(flange_display());
-        // From 18000 an edge object can also end without its zero word.
         for (bytes, version, read) in [
             (&with_word, WORD_VERSION, Some(end)),
             (&without, WORDLESS_VERSION, Some(short_end)),
@@ -341,7 +314,6 @@ fn edge_data_is_left_unread_where_no_display_object_follows() {
         with_reader(&bytes, |r| (flange_edge_data(r), r.p)),
         (Ok(false), 0)
     );
-    // A null pointer where the geometry stands leaves the bytes after the edge object open.
     let mut null_geometry = edge_data(1, false);
     let end = null_geometry.len() - geometry(true, 0).len();
     null_geometry.truncate(end);
@@ -353,7 +325,6 @@ fn edge_data_is_left_unread_where_no_display_object_follows() {
     );
 }
 
-/// A named object that opens with a class declaration and has the identifier 93.
 fn named_object() -> Vec<u8> {
     let mut bytes = declaration("moTemplateFlatPattern_c");
     bytes.extend([0x04, 0x80]);
@@ -394,9 +365,6 @@ fn edge_data_is_not_read_where_its_lead_or_class_differs() {
     assert_eq!(with_reader(&renamed, flange_edge_data), Ok(false));
 }
 
-/// The bend's block and flange block, then the flange display objects with a bend table and edge data among them: a
-/// display object, the first part of the table, two display objects, the second part, a display object, the edge
-/// data, a display object, 90 bytes and a named object. Returns the bytes and the start of the named object.
 fn flange_with_table() -> (Vec<u8>, usize) {
     let (mut bytes, _) = bend_block_and_flange_block(215, 0);
     bytes.extend(flange_display());
@@ -405,7 +373,6 @@ fn flange_with_table() -> (Vec<u8>, usize) {
     bytes.extend(flange_display());
     bytes.extend(values_part(24, &values_tail()));
     bytes.extend(flange_display());
-    // Before the edge data the reader has read four display objects and the component object with its unit component.
     bytes.extend(edge_data_after(2, false, 6));
     bytes.extend(flange_display());
     bytes.extend([0x22; 90]);
@@ -440,8 +407,6 @@ fn a_bend_block_trailer_has_a_word_of_zero_or_one() {
     }
 }
 
-/// The map counter after `bend_later_tail` on a bend whose flange block holds `lookalike` at `string_end + at`, then a
-/// display object and a named object.
 fn counter_after_flange_block(lookalike: &[u8], at: usize) -> u32 {
     let (mut bytes, string_end) = bend_block_and_flange_block(215, 0);
     bytes[string_end + at..string_end + at + lookalike.len()].copy_from_slice(lookalike);
@@ -457,7 +422,6 @@ fn counter_after_flange_block(lookalike: &[u8], at: usize) -> u32 {
 
 #[test]
 fn a_class_tag_lookalike_in_the_identifiers_of_the_block_tail_takes_no_map_index() {
-    // The display class tag and a small word, as the identifier bytes of the block's tail can read.
     let lookalike = [0x06, 0x80, 0x22, 0x00];
     for at in [46, 48, 50] {
         assert_eq!(

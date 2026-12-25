@@ -7,19 +7,14 @@ use crate::layout::box_plane_value_tail as tail;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{declaration, put_f64s, put_u32};
 
-/// The f64 values of the value tail of these streams.
 const VALUES: [f64; 11] = [0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.025, 1.0, 0.0, 0.0, 0.0];
 
-/// A `moCompRefPlane_c` in the valued lead: the component, the feature number and time stamp, the
-/// lead, the box, a point and normal, a clear flag, three values and the frame's f64 `1`, then
-/// `values` and `after`.
 fn plane_with(values: &[u8], after: &[u8]) -> Vec<u8> {
     let mut bytes = declaration("moUnitComponent_c");
     bytes.extend(2_u16.to_le_bytes());
     bytes.extend([0; 41]);
     put_u32(&mut bytes, 101);
     put_u32(&mut bytes, 303);
-    // The valued lead: no `-12345` run, four zero bytes at +42 and a version at +46.
     let mut lead = vec![0; 66];
     lead[46..50].copy_from_slice(&7000_u32.to_le_bytes());
     bytes.extend(lead);
@@ -41,13 +36,10 @@ fn values_then_zero() -> Vec<u8> {
     bytes
 }
 
-/// The object behind the tail.
 fn next_object() -> Vec<u8> {
     declaration("moNodeName_c")
 }
 
-/// Reads a plane at the start of `bytes` for `swVersion` 7000, and returns the read position and
-/// the layout assumptions it charged.
 fn read(bytes: &[u8]) -> (Result<V, Stop>, usize, Vec<String>) {
     read_with(bytes, Some(7000), |reader| {
         let value = comprefplane(reader);

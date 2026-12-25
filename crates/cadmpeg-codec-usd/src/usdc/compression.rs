@@ -11,11 +11,8 @@ use cadmpeg_core::CodecError;
 /// Largest output of one chunk of the chunked framing (spec §9.3).
 // resource-cap: MAX_CHUNK_OUTPUT = 1
 const MAX_CHUNK_OUTPUT: usize = 0x7E00_0000;
-/// Length nibble that continues in the following bytes.
 const LENGTH_CONTINUES: usize = 15;
-/// Smallest match length; the stored nibble adds to it.
 const MIN_MATCH: usize = 4;
-/// Largest number of output bytes one input byte of a block yields.
 // resource-cap: MAX_RATIO = 1
 const MAX_RATIO: usize = 255;
 
@@ -23,8 +20,6 @@ fn corrupt(what: &str) -> CodecError {
     CodecError::malformed(format_args!("corrupt LZ4 block: {what}"))
 }
 
-/// Reads an extended length: `nibble`, plus the following bytes while they
-/// are 255, plus the first byte below 255.
 fn extended(view: &mut View<'_>, nibble: usize) -> Result<usize, CodecError> {
     let mut length = nibble;
     if nibble == LENGTH_CONTINUES {
@@ -41,8 +36,6 @@ fn extended(view: &mut View<'_>, nibble: usize) -> Result<usize, CodecError> {
     Ok(length)
 }
 
-/// Decodes one LZ4 block from `block` onto the end of `out`, which grows to
-/// at most `limit` bytes.
 fn block(block: View<'_>, out: &mut Vec<u8>, limit: usize) -> Result<(), CodecError> {
     let start = out.len();
     let mut view = block;
@@ -80,7 +73,6 @@ fn block(block: View<'_>, out: &mut Vec<u8>, limit: usize) -> Result<(), CodecEr
     Ok(())
 }
 
-/// The size an expansion states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Size {
     /// The output is exactly this many bytes.
@@ -89,8 +81,6 @@ pub(super) enum Size {
     AtMost(usize),
 }
 
-/// Expands the chunked LZ4 framing in `input`, as a view in a derived
-/// space.
 pub(super) fn expand<'a>(
     ctx: &DecodeContext<'a>,
     input: View<'_>,
@@ -102,9 +92,6 @@ pub(super) fn expand<'a>(
             ExpandSpec::Exact(cadmpeg_core::decode::u64_from_index(size)),
         ),
         Size::AtMost(limit) => {
-            // One input byte yields at most `MAX_RATIO` output bytes, so the
-            // output is charged against the expansion allowance before it
-            // exists.
             let reach = input
                 .remaining()
                 .checked_mul(MAX_RATIO)

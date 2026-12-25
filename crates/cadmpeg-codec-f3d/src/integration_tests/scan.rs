@@ -11,7 +11,6 @@ use cadmpeg_core::scan::{DesignScan, ManualClock, ScanClock, ScanLimits, StopRea
 const FIRST: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const SECOND: &str = "D1728651-3640-4CCF-8083-AF7703013978";
 
-/// Scan `bytes` under a clock that never cancels.
 fn scan_bytes(bytes: &[u8], limits: ScanLimits) -> DesignScan {
     F3dCodec::scan_design(View::over_retained(bytes), limits, &ManualClock::default())
 }

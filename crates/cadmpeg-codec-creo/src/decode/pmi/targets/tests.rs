@@ -35,7 +35,6 @@ fn slot_targets_need_agreement_across_sections() {
     assert_eq!(by_slot.get(&418), None);
 }
 
-/// An IR whose edge `id` bounds each listed face through one coedge.
 fn edge_ir(edges: &[(u32, &[u32])]) -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId};
     use cadmpeg_ir::topology::{Coedge, Loop, LoopBoundary, LoopRing, Sense};
@@ -204,8 +203,6 @@ fn a_link_that_names_a_visible_and_a_datum_surface_selects_no_target() {
     );
 }
 
-/// An IR where surface number 7 names a visible surface with one face and,
-/// when `datum` holds, also an `ActDatums` surface.
 fn tolerance_surface_ir(datum: bool) -> cadmpeg_ir::document::CadIr {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     if datum {

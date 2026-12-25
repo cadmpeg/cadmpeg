@@ -32,48 +32,34 @@ pub(crate) const TYPE: [u8; 16] = [
     0xda, 0xd8, 0xe9, 0x3a, 0xd4, 0x11, 0x3a, 0x2c, 0xc0, 0x00, 0xad, 0x96, 0x7a, 0x14, 0x68, 0x4f,
 ];
 
-/// A spatial arc or circle: the annotation edge-item type read as a curve
-/// where a spatial sketch lists the record.
 pub(crate) const ARC_TYPE: [u8; 16] = [
     0x6a, 0x71, 0x43, 0x9e, 0xd2, 0x11, 0xa5, 0x0f, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
 
-/// A spatial point-on-curve relation: a point and a curve it lies on.
 pub(crate) const POINT_ON_CURVE_TYPE: [u8; 16] = [
     0x31, 0x89, 0x53, 0xc5, 0xd6, 0x11, 0x98, 0x0b, 0x45, 0x44, 0x2d, 0xa8, 0x00, 0x42, 0x54, 0x53,
 ];
 
-/// A spatial fixed relation: one entity locked in place.
 pub(crate) const FIXED_TYPE: [u8; 16] = [
     0x1c, 0x0e, 0x24, 0x4f, 0xd9, 0x45, 0xb8, 0xfa, 0xb2, 0x3a, 0xd5, 0xaf, 0x63, 0xdb, 0x21, 0xa5,
 ];
 
-/// The work-point type, read as a spatial point where a spatial sketch lists
-/// the record.
 pub(crate) const POINT_TYPE: [u8; 16] = crate::feature::WORK_POINT_TYPE;
 
-/// The work-axis type, read as a spatial line where a spatial sketch lists
-/// the record.
 pub(crate) const LINE_TYPE: [u8; 16] = crate::feature::WORK_AXIS_TYPE;
 
-/// A spatial spline: a stored polynomial curve block with three-coordinate
-/// poles.
 pub(crate) const SPLINE_TYPE: [u8; 16] = [
     0xde, 0xab, 0x44, 0x7c, 0xd2, 0x11, 0x7a, 0x25, 0x60, 0x00, 0x8c, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
 
-/// A route line: a spatial line that also lists the point at its middle.
 pub(crate) const ROUTE_TYPE: [u8; 16] = [
     0x98, 0x5d, 0xa4, 0xc1, 0x37, 0x47, 0x88, 0x03, 0xbf, 0x8d, 0xee, 0x8b, 0x5f, 0x1a, 0x5d, 0xc9,
 ];
 
-/// A spatial ellipse arc: an ellipse carrier with the angle interval of the
-/// piece.
 pub(crate) const ELLIPSE_ARC_TYPE: [u8; 16] = [
     0x6b, 0x71, 0x43, 0x9e, 0xd2, 0x11, 0xa5, 0x0f, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
 
-/// A copied curve: a reference curve that stores no geometry of its own.
 pub(crate) const COPIED_CURVE_TYPE: [u8; 16] = [
     0x43, 0xad, 0x86, 0x0b, 0x1c, 0x42, 0x69, 0x4a, 0xe0, 0xe0, 0xde, 0xaa, 0xb1, 0x6e, 0x71, 0x54,
 ];
@@ -251,8 +237,6 @@ impl RecordPayload for CopiedCurvePayload {
     const KIND: &'static str = "spatial-sketch-copied-curve";
 }
 
-/// The fields a spatial curve member shares for the native-link check: the
-/// content header, the listed points, the value words, and the save version.
 pub(crate) trait SpatialCurveMember {
     /// The content header of the record.
     fn header(&self) -> &PmDcContentHeader;
@@ -310,8 +294,6 @@ pub(crate) struct Inventory {
     pub(crate) routes: Vec<LocatedRoute>,
     pub(crate) ellipse_arcs: Vec<LocatedEllipseArc>,
     pub(crate) copied_curves: Vec<LocatedCopiedCurve>,
-    /// Member records a spatial sketch lists whose kind is not read, or
-    /// whose record did not parse exactly, by type identifier.
     pub(crate) unread_members: BTreeMap<String, usize>,
     pub(crate) issues: Vec<RecordIssue>,
 }
@@ -370,9 +352,6 @@ pub(crate) fn inventory(
                 }
             }
         }
-        // The members a spatial sketch lists: arcs, splines, route lines, ellipse
-        // arcs, copied curves, and plain relations are read here; points and
-        // lines are read with the work geometry.
         let mut seen = HashSet::new();
         for sketch in inventory.records.iter().filter(|record| {
             record.identity.segment_token.as_str() == token.as_str()
@@ -545,9 +524,6 @@ fn parse_arc(source: View<'_>, version: u8) -> Result<ArcPayload, CodecError> {
     })
 }
 
-/// The plain relation envelope. The trailing word is read first; where that
-/// read does not consume the record exactly, the read without it is tried.
-/// The two reads differ in length, so at most one consumes the record.
 fn parse_constraint(
     source: View<'_>,
     version: u8,

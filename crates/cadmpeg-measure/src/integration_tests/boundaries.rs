@@ -10,10 +10,6 @@ use cadmpeg_ir::topology::{BodyKind, Sense};
 use crate::select::Selection;
 use crate::test_support::builders::{measure, value, Builder};
 
-/// The square `[0, 40]²` whose two sides at the corner `(40, 0)` each miss
-/// it by 0.8 of their tolerance, outward and perpendicular to each other:
-/// their ends lie about 1.13 tolerances apart, more than either tolerance
-/// and within their sum. Each shifted side adds `40 × miss` of area.
 #[test]
 fn edges_missing_a_vertex_within_their_summed_tolerances_close_the_loop() {
     let tolerance = 0.01;

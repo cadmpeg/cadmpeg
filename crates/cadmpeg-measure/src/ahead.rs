@@ -32,30 +32,19 @@ use crate::failure::Measure;
 use crate::quadrature::{gauss_kronrod_nodes, integrate_ahead, Ahead, Integral, Target};
 use crate::{fast_map, FastMap};
 
-/// Splits of one integral before it evaluates nodes ahead: an integral that
-/// converges sooner keeps to its own thread.
 const SPLITS_IN_ORDER: usize = 64;
 
-/// Earlier ahead wakeup for expensive canal and procedural charts so idle
-/// cores help clear stragglers immediately.
 const CANAL_SPLITS_IN_ORDER: usize = 2;
 
-/// Nodes one evaluation ahead gives each thread.
 const NODES_PER_THREAD: usize = 8;
 
-/// The stack of a thread that evaluates nodes ahead.
 const WORKER_STACK_BYTES: usize = 8 << 20;
 
-/// The order in which one rule application reads the nodes of
-/// [`gauss_kronrod_nodes`]: the centre, then each pair from the ends in.
 const RULE_ORDER: [usize; 15] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
 
-/// When a piece integral evaluates nodes ahead, and on how many threads.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Schedule {
-    /// Splits the integral makes before it evaluates nodes ahead.
     pub(crate) splits_in_order: usize,
-    /// Threads that evaluate nodes ahead besides the integral's own.
     pub(crate) idle: usize,
 }
 
@@ -76,12 +65,9 @@ impl Schedule {
     }
 }
 
-/// The value at one node of a loop integral over a piece, from the piece's
-/// sample there.
 pub(crate) type Node<'n, const N: usize> =
     dyn Fn(&Eval<'_, '_>, f64, Sample) -> Measure<[f64; N]> + Sync + 'n;
 
-/// One node evaluated ahead.
 struct Evaluated<const N: usize> {
     value: [f64; N],
     record: Record,
@@ -90,8 +76,6 @@ struct Evaluated<const N: usize> {
     trace: DecodeTrace,
 }
 
-/// `∫ node(t, piece(t)) dt` over the piece from `t0` to `t1`, across
-/// `breaks`, to `target`.
 pub(crate) fn integrate_piece<const N: usize>(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -142,9 +126,6 @@ pub(crate) fn integrate_piece<const N: usize>(
     })
 }
 
-/// The value of the node at `t` evaluated ahead as `ahead`, charged and kept
-/// by the item slice; `None`, changing nothing, where evaluating the node on
-/// the item slice now could differ.
 fn take<const N: usize>(
     eval: &Eval<'_, '_>,
     piece: &Piece<'_>,
@@ -166,7 +147,6 @@ fn take<const N: usize>(
     Some(ahead.value)
 }
 
-/// What every node of one piece integral reads.
 struct Job<'j, 'ir, const N: usize> {
     index: &'j ModelIndex<'ir>,
     chart: &'j Chart<'j>,
@@ -176,8 +156,6 @@ struct Job<'j, 'ir, const N: usize> {
     memo: &'j RwLock<Memo>,
 }
 
-/// What the nodes of one batch are evaluated from: a checkpoint of the
-/// decode context, the item slice's remaining work and its column clears.
 struct Origin {
     checkpoint: DecodeCheckpoint,
     limit: usize,
@@ -185,7 +163,6 @@ struct Origin {
 }
 
 impl<const N: usize> Job<'_, '_, N> {
-    /// The node at `t` evaluated from `origin`.
     fn evaluate(&self, origin: &Origin, t: f64) -> Option<Evaluated<N>> {
         let arena = DecodeArena::new();
         let ctx = origin.checkpoint.resume(&arena);
@@ -213,7 +190,6 @@ impl<const N: usize> Job<'_, '_, N> {
     }
 }
 
-/// The nodes of one evaluation ahead, and the threads that evaluate them.
 struct Board<const N: usize> {
     state: Mutex<Batch<N>>,
     /// Signals a new batch, or the end of the integral.
@@ -241,7 +217,6 @@ impl<const N: usize> Default for Board<N> {
     }
 }
 
-/// One batch of nodes.
 struct Batch<const N: usize> {
     /// The batch's number; 0 before the first.
     number: usize,
@@ -267,8 +242,6 @@ impl<const N: usize> Board<N> {
         self.posted.notify_all();
     }
 
-    /// Evaluate the unclaimed nodes of the current batch, one claim at a
-    /// time, until none is left.
     fn drain<'b>(
         &'b self,
         job: &Job<'_, '_, N>,
@@ -296,7 +269,6 @@ impl<const N: usize> Board<N> {
         batch
     }
 
-    /// The loop of one worker thread: join each batch that has a seat left.
     fn work(&self, job: &Job<'_, '_, N>) {
         let mut seen = 0;
         let mut batch = self.lock();
@@ -317,7 +289,6 @@ impl<const N: usize> Board<N> {
     }
 }
 
-/// The nodes a piece integral evaluates ahead.
 struct Reader<'r, 's, 'env, 'ctx, 'ir, 'm, const N: usize> {
     eval: &'r Eval<'ctx, 'ir>,
     job: &'env Job<'env, 'm, N>,
@@ -422,7 +393,6 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, '_, N> {
     }
 }
 
-/// What the piece integrals of the current thread evaluated ahead.
 #[cfg(test)]
 pub(crate) mod tally {
     use std::cell::Cell;
@@ -430,7 +400,6 @@ pub(crate) mod tally {
     use super::Schedule;
 
     thread_local! {
-        /// The schedule of every piece integral of the thread.
         pub(crate) static FORCED: Cell<Option<Schedule>> = const { Cell::new(None) };
         pub(crate) static TALLY: Cell<Tally> = const { Cell::new(Tally::ZERO) };
     }
@@ -633,7 +602,6 @@ mod tests {
                 board_ref.work(job_ref);
             });
 
-            // Batch 1 finishes completely before the worker starts `board.work`.
             run_batch(1, (0..16).map(|i| f64::from(i) * 0.05).collect());
 
             {
@@ -642,7 +610,6 @@ mod tests {
                 cv.notify_all();
             }
 
-            // Batch 2 runs with the now-awake worker sharing the board.
             run_batch(2, (16..32).map(|i| f64::from(i) * 0.05).collect());
             board.close();
         });

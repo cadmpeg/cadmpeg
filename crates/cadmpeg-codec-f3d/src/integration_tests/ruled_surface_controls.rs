@@ -16,13 +16,10 @@ use crate::F3dCodec;
 const TANGENT: u32 = 1;
 const DIRECTION: u32 = 2;
 
-/// The operation of the one ruled surface of the design.
 fn ruled(controls: Controls) -> Value {
     decoded(controls).0
 }
 
-/// The operation of the one ruled surface, and whether the decode charges the
-/// presence byte of its header.
 fn decoded(controls: Controls) -> (Value, bool) {
     let bytes = f3d_with_ruled_surface(&synthetic_geometry_smbh(), controls);
     let result = F3dCodec
@@ -43,8 +40,6 @@ fn decoded(controls: Controls) -> (Value, bool) {
     (sweep, assumed)
 }
 
-/// The relation to the support faces, the corners, and whether the opposite
-/// face is the reference.
 fn assert_surface(ruled: &Value, from: &str, corner: &str, alternate: bool) {
     let mode = &ruled["section"]["value"]["mode"];
     assert_eq!(mode["kind"], "surface", "{ruled}");

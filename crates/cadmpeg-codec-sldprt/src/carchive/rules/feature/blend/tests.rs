@@ -5,22 +5,16 @@ use crate::test_support::carchive::{named_feature_object, AFTER_NAMED_OBJECT};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The map index of the class of the mark record.
 const MARK_CLASS: u16 = 2;
 
-/// The map index of the class of the name object, which is also the class of an object that follows the loft.
 const NODE_NAME_CLASS: u16 = 1;
 
-/// The map count at which a read starts.
 const FIRST_INDEX: u32 = 0x40;
 
-/// The `swVersion` of the file.
 const VERSION: u32 = 17000;
 
-/// The mark of the mark record.
 const MARK: u32 = 9;
 
-/// The u32 words and bytes of the options block that are not fixed.
 const FREE_RANGES: [(usize, usize); 8] = [
     (0, 4),
     (8, 12),
@@ -32,12 +26,10 @@ const FREE_RANGES: [(usize, usize); 8] = [
     (176, 192),
 ];
 
-/// The offsets of one byte in each fixed field of the options block.
 const FIXED_BYTES: [usize; 14] = [
     4, 12, 32, 72, 95, 99, 107, 122, 123, 131, 160, 175, 192, 200,
 ];
 
-/// The body head of a feature with no children and no bodies.
 fn body_head(groups: u32) -> Vec<u8> {
     let mut bytes = vec![0; 6];
     bytes.extend(1_u16.to_le_bytes());
@@ -60,7 +52,6 @@ fn body_head(groups: u32) -> Vec<u8> {
     bytes
 }
 
-/// A mark record of the form with no lists and no object.
 fn mark_record() -> Vec<u8> {
     let mut bytes = (0x8000 | MARK_CLASS).to_le_bytes().to_vec();
     bytes.extend(MARK.to_le_bytes());
@@ -75,7 +66,6 @@ fn mark_record() -> Vec<u8> {
     bytes
 }
 
-/// An options block whose fixed fields hold their stated values and whose other bytes hold `filler`.
 fn options_block(filler: u8) -> Vec<u8> {
     let mut bytes = vec![filler; options::LEN];
     for (start, end) in [
@@ -101,11 +91,9 @@ fn options_block(filler: u8) -> Vec<u8> {
     bytes
 }
 
-/// A loft with `sections` in its u16 and `total` in its u32 and no cross-sections, then `block`.
 fn loft(groups: u32, total: u32, sections: u16, block: &[u8]) -> Vec<u8> {
     let mut bytes = named_feature_object(true, true);
     bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
-    // The block-tail u32 that a file from `swVersion` 11000 writes where no object follows the block.
     bytes.extend([0; 4]);
     bytes.extend(body_head(groups));
     bytes.extend(mark_record());
@@ -116,7 +104,6 @@ fn loft(groups: u32, total: u32, sections: u16, block: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Reads the loft at the start of `bytes`: the result and the position after it.
 fn read_loft(bytes: &[u8]) -> (Result<V, Stop>, usize) {
     let known = HashMap::from([
         (u32::from(NODE_NAME_CLASS), Arc::<str>::from("moNodeName_c")),

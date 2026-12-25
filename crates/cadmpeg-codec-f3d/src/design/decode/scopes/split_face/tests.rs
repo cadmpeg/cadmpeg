@@ -12,8 +12,6 @@ use crate::test_support::split_face::metadata;
 use crate::test_support::split_face::split_face_scope;
 use cadmpeg_core::serde_erase::json;
 
-/// Stores `operation` in `scope` and returns the scope read back from JSON,
-/// which keeps the operation.
 #[track_caller]
 fn store_and_reload(
     scope: &mut DesignParameterScope,

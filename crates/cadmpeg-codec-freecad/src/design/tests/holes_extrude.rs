@@ -1943,7 +1943,4 @@ fn transfers_sketch_pad_and_pocket_design_history() {
     assert!(design_findings.is_empty(), "{design_findings:#?}");
 }
 
-/// `TaperAngle2` states the draft of a second, independent side. A one-sided
-/// pad has no second side, so a malformed value there maps nowhere and the
-/// feature decodes; a two-sided pad carries it, so the same value refuses.
 mod remaining;

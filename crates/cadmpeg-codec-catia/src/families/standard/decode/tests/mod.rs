@@ -94,7 +94,6 @@ fn standard_pcurve_geometry(
     .expect("compute the standard pcurve geometry")
 }
 
-/// Asserts that `result` refuses the entity that follows the first `limit` entities.
 #[track_caller]
 fn assert_entity_refusal<T>(result: &Result<T, cadmpeg_core::CodecError>, limit: u64) {
     let Err(cadmpeg_core::CodecError::ResourceLimit(refusal)) = result else {
@@ -108,7 +107,6 @@ fn assert_entity_refusal<T>(result: &Result<T, cadmpeg_core::CodecError>, limit:
     assert_eq!(refusal.operation, "admit CATIA family model entity");
 }
 
-/// Asserts that the standard route of `bytes` refuses the entity after `max_entities`.
 #[track_caller]
 fn assert_standard_entity_refusal(bytes: &[u8], max_entities: u64) {
     let scan = crate::test_support::scan_service(bytes.to_vec());

@@ -6,13 +6,10 @@ use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A declaration of a class.
 const OBJECT: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
 
-/// The first word of a fillet's end block.
 const FIRST_WORD: u32 = 0x5230;
 
-/// A fillet's end block: its lead, the five words and `zeros` zero bytes.
 fn fillet_end(words: [u32; 5], zeros: usize) -> Vec<u8> {
     let mut bytes = vec![6, 0, 0, 0, 0, 0];
     for word in words {
@@ -22,8 +19,6 @@ fn fillet_end(words: [u32; 5], zeros: usize) -> Vec<u8> {
     bytes
 }
 
-/// The zero block that a fillet of a file below `swVersion` 6000 writes in place of its end
-/// block: `lead` zero bytes, `word` twice and `tail` zero bytes, then a declared class.
 fn zero_block(word: u32, lead: usize, tail: usize) -> Vec<u8> {
     let mut bytes = vec![0; lead];
     bytes.extend(word.to_le_bytes());
@@ -33,13 +28,10 @@ fn zero_block(word: u32, lead: usize, tail: usize) -> Vec<u8> {
     bytes
 }
 
-/// The length of the zero block at the start of `bytes` and the u32 it states, in a file of
-/// `version`.
 fn zero_block_end_at(bytes: &[u8], version: Option<u32>) -> Option<(usize, u32)> {
     read_with(bytes, version, |reader| zero_block_end(reader))
 }
 
-/// The length of the fillet end block at the start of `bytes`.
 fn end_len(bytes: &[u8]) -> Option<usize> {
     read_with(bytes, None, |reader| fillet_end_len(reader))
 }
@@ -121,8 +113,6 @@ fn a_fillet_end_below_6000_needs_its_lead_the_same_u32_twice_and_zero_bytes() {
     assert_eq!(zero_block_end_at(&bare, Some(5000)), None);
 }
 
-/// The end that a fillet writes as `lead` zero bytes, the head of its end block and `rest` zero
-/// bytes, then a declared class.
 fn head_end(lead: usize, rest: usize) -> Vec<u8> {
     let mut bytes = vec![0; lead];
     bytes.extend(fillet_end([FIRST_WORD, 16, 0x5b2d, 0x58b7, 0x59d1], 0));
@@ -131,7 +121,6 @@ fn head_end(lead: usize, rest: usize) -> Vec<u8> {
     bytes
 }
 
-/// The length of the end with the zero lead at the start of `bytes`.
 fn head_end_bytes(bytes: &[u8]) -> Option<usize> {
     read_with(bytes, Some(5000), |reader| head_end_len(reader))
 }
@@ -167,8 +156,6 @@ fn a_fillet_end_needs_its_head_words_and_zero_bytes() {
     assert_eq!(head_end_bytes(&rest), None);
 }
 
-/// `lead` filler bytes, the 72-byte short extrusion block (u32 `0x10000`, `00 01 00 00`, zero
-/// bytes and u32 `1` at +64) and a declared class.
 fn short_block(lead: usize) -> Vec<u8> {
     let mut bytes = vec![7; lead];
     bytes.extend([0, 0, 1, 0, 0, 1, 0, 0]);
@@ -178,8 +165,6 @@ fn short_block(lead: usize) -> Vec<u8> {
     bytes
 }
 
-/// The reader's position after `short_block_behind` at position `at` of `bytes`, with whether it
-/// found a block.
 fn short_block_end(bytes: &[u8], at: usize) -> (bool, usize) {
     read_with(bytes, None, |reader| {
         reader.p = at;
@@ -212,8 +197,6 @@ fn a_short_extrusion_block_at_the_reader_needs_its_head_zeros_and_object() {
     assert_eq!(short_block_end(&object, 6), (false, 6));
 }
 
-/// A face plane's geometry trailer that ends in `zeros` zero bytes and then `after`: the
-/// `f64 1.0` run, the kind byte, the ends marker, a word `0x66` and zero bytes.
 fn geometry_trailer(zeros: usize, after: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0, 3, 0, 0, 0];
     bytes.extend([0xff; 4]);
@@ -225,7 +208,6 @@ fn geometry_trailer(zeros: usize, after: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The reader's position after `geo_frame` over `bytes`, or `None` where it refuses.
 fn geometry_end(bytes: &[u8]) -> Option<usize> {
     read_with(bytes, None, |reader| {
         geo_frame(reader, 700).ok().map(|()| reader.p)
@@ -248,13 +230,10 @@ fn a_geometry_trailer_before_the_end_of_the_stream_needs_an_object_or_six_zero_b
     assert_eq!(geometry_end(&bytes), Some(bytes.len() - OBJECT.len()));
 }
 
-/// The class a trailer's lists tag: `suObList` at index 3.
 fn trailer_classes() -> HashMap<u32, Arc<str>> {
     HashMap::from([(3, Arc::<str>::from("suObList"))])
 }
 
-/// A geometry trailer behind the box: f64 `1`'s head, kind `2`, `-1`, an identifier, a word, two lists of
-/// one empty `suObList` each and `after`.
 fn hop_list_trailer(after: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0];
     bytes.extend([2, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
@@ -266,8 +245,6 @@ fn hop_list_trailer(after: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The reader's position after `geo_frame` over `bytes` as a part of `swVersion` 10000, or `None` where it
-/// refuses.
 fn hop_list_end(bytes: &[u8]) -> Option<usize> {
     read_with_classes(bytes, trailer_classes(), 20, Some(10000), |reader| {
         geo_frame(reader, 700).ok().map(|()| reader.p)
@@ -294,8 +271,6 @@ fn a_geometry_trailer_with_neither_four_zero_bytes_nor_an_object_is_refused() {
     assert_eq!(hop_list_end(&bytes), None);
 }
 
-/// A feature-object block with no inputs and its tail up to tail +`end`, then u16 `0` and an
-/// object of class index 1. Returns the bytes and the object's offset.
 fn block_then_lead_and_object(end: usize) -> (Vec<u8>, usize) {
     let mut bytes = vec![0; 8 + 12 + 35];
     bytes.extend([0xff, 0xfe, 0xff, 0x00]);
@@ -310,8 +285,6 @@ fn block_then_lead_and_object(end: usize) -> (Vec<u8>, usize) {
     (bytes, object)
 }
 
-/// The reader position after `block` reads the block of `class` at the start of `bytes` in a
-/// file of `version`, with `object_class` at class index 1.
 fn block_end(bytes: &[u8], class: &str, version: u32, object_class: &str) -> usize {
     let known = HashMap::from([(1, Arc::from(object_class))]);
     read_with_classes(bytes, known, 2, Some(version), |reader| {
@@ -358,7 +331,6 @@ fn the_children_of_a_hole_wizard_block_end_at_its_block_tail() {
     );
 }
 
-/// The closing word of a combine, which an optional zero byte and the next object follow.
 #[test]
 fn a_combine_keeps_its_closing_word_before_the_next_object() {
     let read = |lead: &[u8]| {

@@ -1006,7 +1006,6 @@ impl TryFrom<SilhouetteCurveConstructionWire> for SilhouetteCurveConstruction {
     }
 }
 
-/// The support sides a context-first spring layout states.
 fn spring_context_sides<R>(
     supports: &[SpringSupport<R>; 2],
     first_pcurve: &SpringPcurve<R>,
@@ -1333,7 +1332,6 @@ impl SubsetCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1346,7 +1344,6 @@ impl VectorOffsetCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1359,7 +1356,6 @@ impl SpatialOffsetCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1372,7 +1368,6 @@ impl TwoSidedOffsetCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1385,7 +1380,6 @@ impl SilhouetteCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1398,7 +1392,6 @@ impl ThreeSurfaceIntersectionCurvePayload {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1411,7 +1404,6 @@ impl ProjectionCurvePayload {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -1427,8 +1419,6 @@ impl SpringCurvePayload {
         }
     }
 
-    /// Mutable legacy solved-cache slot of the context-first layout. The
-    /// cache-first layout states its tolerance in its cache form.
     pub(super) fn legacy_cache_slot_mut(
         &mut self,
     ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
@@ -1446,8 +1436,6 @@ impl SurfaceOffsetCurveConstruction {
         self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(
         &mut self,
     ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
@@ -1455,7 +1443,6 @@ impl SurfaceOffsetCurveConstruction {
     }
 }
 
-/// Whether an admitted pair is ordered.
 fn ordered(range: &[FiniteReal; 2]) -> bool {
     range[0] <= range[1]
 }
@@ -1467,7 +1454,6 @@ mod support_reversal;
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_range, CurveOffsetRange, "range");
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");
 

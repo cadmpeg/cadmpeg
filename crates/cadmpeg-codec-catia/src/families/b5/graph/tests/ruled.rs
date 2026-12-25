@@ -16,8 +16,6 @@ use cadmpeg_ir::math::Point3;
 const GUIDE: u32 = 2;
 const RULED: u32 = 4;
 
-/// Two parallel straight guides at unit distance, over `[0, 2]`.
-/// `guides` holds the V values of the two guides.
 fn guide_payload(v_limits: [f64; 2], guides: [f64; 2]) -> Vec<u8> {
     let mut payload = vec![0x80, 0x09, 0x15, 0x01, 0x01, 0x09, 0x01];
     payload.extend([0.0_f64, 2.0].map(f64::to_le_bytes).as_flattened());
@@ -53,7 +51,6 @@ fn stream(guide: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A chamfer whose result is the guide jet. `kind` is its result control.
 fn chamfer_stream(guide: &[u8], kind: u8) -> Vec<u8> {
     let mut bytes = stream(guide);
     bytes.truncate(11 + guide.len());
@@ -83,7 +80,6 @@ fn a_chamfer_takes_the_ruled_surface_of_its_guide_jet() {
         .get();
         assert!(point.distance(Point3::new(0.75, 0.5, 0.0)) <= 1e-9);
     }
-    // A cone control does not admit a guide jet.
     for surface in surfaces(&chamfer_stream(&guide, 0x05)) {
         assert!(!matches!(surface, Some(B5Surface::Nurbs(_))));
     }
@@ -119,7 +115,6 @@ fn a_ruled_surface_is_linear_between_the_v_values_of_its_guides() {
             let Some(B5Surface::Nurbs(surface)) = surface else {
                 panic!("the ruled surface is a NURBS surface");
             };
-            // The surface keeps the poles of the one guide span.
             assert_eq!([surface.u_count(), surface.v_count()], [6, 2]);
             for u in [0.0, 0.75, 2.0] {
                 for v in limits {

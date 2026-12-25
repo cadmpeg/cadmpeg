@@ -35,8 +35,6 @@ fn sketch() -> crate::sketch::PmDcSketch {
     )
 }
 
-/// The profile collection at 0, its one selection at 1, and the result
-/// wrapper at 2.
 fn properties() -> Vec<PmDcFeatureProperty> {
     vec![
         test_property(
@@ -60,7 +58,6 @@ fn properties() -> Vec<PmDcFeatureProperty> {
     ]
 }
 
-/// The result wrappers and profile that a patch over `participants` reads.
 fn read(source: &PmDcFeature, participants: &[u32]) -> Option<(Vec<String>, ProfileRead)> {
     let (sketch, properties) = (sketch(), properties());
     let (sketch_id, token) = (sketch.id(), segment());
@@ -114,7 +111,6 @@ fn a_patch_refuses_other_slots_and_a_label_without_one_sketch() {
         (6, &[(0, 0)][..]),
         (6, &[(4, 2)][..]),
         (6, &[(0, 0), (1, 1), (4, 2)][..]),
-        // The result slot holds a collection.
         (6, &[(0, 0), (4, 0)][..]),
     ] {
         assert!(

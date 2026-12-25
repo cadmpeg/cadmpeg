@@ -12,10 +12,8 @@ use crate::parse::{Exchange, GiveUpCause};
 
 const BOUND: &str = "anchor expansion exceeds 1000000 value nodes";
 
-/// Instances after `#3` that each name only the bounded anchor `a23`.
 const REPEATED: RangeInclusive<u64> = 4..=2_003;
 
-/// Anchors `a0` to `a{last}`, each holding two copies of the one before.
 fn doubling_anchors(last: usize) -> String {
     let mut anchors = String::from("<a0>=(1,1);");
     for index in 1..=last {
@@ -25,8 +23,6 @@ fn doubling_anchors(last: usize) -> String {
     anchors
 }
 
-/// One parse of the doubling anchors to `a23` and the instances that name
-/// them, shared by the tests in this module.
 struct Doubling {
     source: String,
     exchange: Exchange,
@@ -67,7 +63,6 @@ fn bounded(subject: &str) -> bool {
     ))
 }
 
-/// The records dropped with the given-up statement `text`.
 fn given_up_with(text: &str) -> Vec<String> {
     let Doubling {
         source, exchange, ..
@@ -113,7 +108,6 @@ fn exponential_anchor_expansion_omits_the_bounded_items() {
         assert!(bounded(&format!("anchor <a{index}>")), "a{index}");
     }
     assert!(bounded("instance #1"));
-    // Each bounded anchor and instance is a part of its own.
     for (kind, statement) in [
         ("anchor_record", "<a17>=(<#a16>,<#a16>);"),
         ("data_record", "#1=ITEM(<#a23>);"),

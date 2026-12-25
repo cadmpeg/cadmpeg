@@ -26,7 +26,6 @@ mod session;
 
 pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
 
-/// Decodes an F3D or F3Z reader.
 pub(crate) fn decode_input<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -35,8 +34,6 @@ pub(crate) fn decode_input<'a>(
     decode_input_with(ctx, token, root, false)
 }
 
-/// [`decode_input`]; `full_native` keeps every source-backed native arena
-/// that a decode retaining the source image would otherwise omit.
 pub(crate) fn decode_input_with<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -73,7 +70,6 @@ pub(crate) fn decode_input_with<'a>(
     Ok(decoded)
 }
 
-/// Decodes an already-scanned F3D or F3Z container.
 pub(crate) fn decode_scanned(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -95,7 +91,6 @@ fn push_loss(losses: &mut Vec<LossNote>, code: F3dLossCode, args: std::fmt::Argu
     losses.push(code.note(args.to_string()));
 }
 
-/// Inspects every document member under the F3Z archive identity.
 pub(crate) fn inspect<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
@@ -126,7 +121,6 @@ pub(crate) fn inspect<'a>(
     ))
 }
 
-/// Decodes a scanned `.f3z` archive into one occurrence-scoped document.
 #[cfg(test)]
 pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
@@ -202,9 +196,6 @@ fn compose_with_workers(
         "f3d",
         [crate::decode::preserve_source_image(scan.source_image)],
     )?;
-    // The archive image holds the root member's bytes, and with them what that
-    // member's image left undecoded. At container depth no member is decoded,
-    // so it is marked with every class a member's parts can hold.
     let archive_untyped = if ctx.container_only() {
         [ArenaClass::Model, ArenaClass::Design].into()
     } else {
@@ -213,8 +204,6 @@ fn compose_with_workers(
     if !archive_untyped.is_empty() {
         fidelity.mark_untyped(crate::ids::FILE_SOURCE_IMAGE_ID, archive_untyped)?;
     }
-    // `outer_losses` already holds the loss of each part the scan or the
-    // member classification gave up.
     crate::decode::commit_parts(
         ctx,
         scan.given_up
@@ -303,8 +292,6 @@ fn compose_with_workers(
     )
 }
 
-/// Gives each given-up part in `stream` that keeps only a digest a copy of
-/// its bytes from the source image record, before that record is removed.
 fn inline_given_up_parts(
     ctx: &DecodeContext<'_>,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
@@ -350,9 +337,6 @@ fn inline_given_up_parts(
     Ok(())
 }
 
-/// The reads that `finalize_result` applies to a merged document beyond the
-/// archive's stated content: the derive sources the root follows, and the walk
-/// of the stored states of the root member.
 #[derive(Clone, Copy)]
 struct FinalizeReads<'a, 's> {
     token: NativeToken,
@@ -708,8 +692,6 @@ fn finalize_result(
             }
             Ok(())
         };
-        // The states that items take from the scopes they own spend what the
-        // other states of every member leave.
         let mut held = Vec::new();
         let mut settle = |ir_mut: &mut cadmpeg_ir::CadIr,
                           job_index: usize,
@@ -864,8 +846,6 @@ fn finalize_result(
             commit_one(&mut ir, job_index, result)?;
         }
         pending_picks.sort_by_key(|member| member.job_index);
-        // Build shared base geometry only after all member projection forks have
-        // been committed and freed so peak memory does not overlap Wave 1.
         let requests: Vec<_> = pending_picks
             .iter()
             .filter(|member| member.ok)

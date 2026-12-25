@@ -32,8 +32,6 @@ fn physically_dependent_point_retains_source_without_becoming_a_free_vertex() {
     );
 }
 
-/// A curve whose required pole does not read is given up, so a pinned decode
-/// refuses on the curve's `record.unreadable` whatever the literal.
 #[test]
 fn a_pinned_decode_refuses_an_unreadable_nurbs_pole() {
     for (literal, unusable) in [

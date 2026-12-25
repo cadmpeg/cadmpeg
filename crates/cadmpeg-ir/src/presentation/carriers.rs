@@ -60,7 +60,6 @@ impl<'a> CarrierRef<'a> {
         }
     }
 
-    /// The identity key of the records stated about this carrier.
     fn key(self) -> IdentityKey {
         match self {
             Self::Curve(id) => crate::identity_key!("curve.").then(id.key()),

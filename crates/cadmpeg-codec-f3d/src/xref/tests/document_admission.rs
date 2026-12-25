@@ -460,8 +460,6 @@ fn assembly_root_without_brep_is_not_a_blocking_loss() {
 
 #[test]
 fn part_without_brep_keeps_blocking_losses() {
-    // A leaf redirections table (no outgoing references) does not make a
-    // BREP-less part a valid assembly.
     let archive = f3d_without_brep("part-design", "part.f3d", &[]);
     let decoded = crate::test_support::native_fixture::decode_full(&archive);
     assert!(decoded
@@ -471,8 +469,6 @@ fn part_without_brep_keeps_blocking_losses() {
         .any(|loss| loss.severity == cadmpeg_ir::report::Severity::Blocking));
 }
 
-/// A document with outgoing references, no BREP stream and no document-type
-/// declaration is an assembly: its model is the placement of its targets.
 #[test]
 fn brepless_document_with_outgoing_references_and_no_docstruct_is_an_assembly() {
     let archive = f3d_with_empty_properties_slot("root.f3d", &[("comp.f3d", XREF_ROLE)]);
@@ -496,7 +492,6 @@ fn brepless_document_with_outgoing_references_and_no_docstruct_is_an_assembly() 
         .contains_key("docstruct_type"));
 }
 
-/// A declared part document is not reclassified by its references.
 #[test]
 fn brepless_part_document_with_outgoing_references_keeps_blocking_losses() {
     let archive = f3d_without_brep("part-design", "part.f3d", &[("comp.f3d", XREF_ROLE)]);
@@ -552,9 +547,6 @@ fn empty_model_maps_with_outgoing_references_are_an_assembly_without_docstruct()
         .contains_key("docstruct_type"));
 }
 
-/// A legacy attributed placement of `role`, with the three-property attribute
-/// block when `attributed`, whose control word is `control` and whose leading
-/// member holds the `source` matrix.
 fn leading_source_frame(
     role: &str,
     attributed: bool,
@@ -584,8 +576,6 @@ fn leading_source_frame(
     frame
 }
 
-/// `frame` places `role` by `local`, and neither a truncation nor an extra byte
-/// of it places anything.
 #[track_caller]
 fn assert_exact_placement(mut frame: Vec<u8>, local: Option<[[f64; 4]; 4]>, role: &str) {
     let placement = super::super::occurrence_placement(&frame, None)
@@ -665,8 +655,6 @@ fn leading_source_placement_admits_control_one_with_a_local_matrix() {
     }
 }
 
-/// The control word states the grounding in each attributed form, and the
-/// ordinal after it numbers the occurrence.
 #[test]
 fn attributed_placements_state_grounding_and_ordinal() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";

@@ -11,7 +11,6 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use super::decode;
 use crate::loss::F3dLossCode;
 
-/// The motion and the limits of each design joint, in feature order.
 pub(super) fn joint_motions(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<(JointMotion, Vec<AxisLimits>)> {
@@ -28,7 +27,6 @@ pub(super) fn joint_motions(
         .collect()
 }
 
-/// The literal minimum and maximum of a bounds entry.
 pub(super) fn literal_bounds<Q: Copy + std::fmt::Debug>(
     bounds: &Bounds<Q>,
     get: impl Fn(Q) -> f64,
@@ -51,8 +49,6 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
         .iter()
         .map(|(motion, _)| motion.clone())
         .collect::<Vec<_>>();
-    // Timeline order: rigid, revolute, slider, cylindrical, pin-slot, planar,
-    // ball, limited revolute, limited slider.
     assert_eq!(
         motions,
         [
@@ -117,9 +113,6 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
     assert!((maximum - 20.0).abs() < 1e-12);
 }
 
-/// The joints were made in the component that holds the ten boxes, whose
-/// records precede those of the boxes: each belongs to it and picks the
-/// occurrences that it holds.
 #[test]
 fn joints_made_in_a_component_belong_to_it() {
     let result =
@@ -151,8 +144,6 @@ fn joints_made_in_a_component_belong_to_it() {
         .all(|loss| loss.code != F3dLossCode::AssemblyJointOwnerUnread.kind()));
 }
 
-/// The component that the one joint of `ir` states, and the contexts of its
-/// picks.
 fn only_joint(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> (Option<&ProductDefinitionId>, Vec<Option<PickContext>>) {
@@ -187,7 +178,6 @@ fn only_joint(
     (*component, contexts)
 }
 
-/// The names of the components that the occurrence path of `context` places.
 fn path_names(ir: &cadmpeg_ir::document::CadIr, context: Option<&PickContext>) -> Vec<String> {
     let path = match context {
         None => return Vec::new(),
@@ -217,9 +207,6 @@ fn path_names(ir: &cadmpeg_ir::document::CadIr, context: Option<&PickContext>) -
         .collect()
 }
 
-/// `Sub` owns the joint between its part `A` and its own origin. The picks
-/// start in `Sub` in its own file, and at the root of the file where an
-/// archive holds it.
 #[test]
 fn a_joint_to_the_origin_of_its_component_picks_there_in_a_file_and_in_an_archive() {
     use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive, XREF_ROLE};

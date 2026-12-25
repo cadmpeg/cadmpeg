@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Match the signed left offset to the stored result before linking the chain.
 
-use super::{push_named, refuse, scalar, Construct, Driver, EntityIndices};
+use super::{push_named, refuse, scalar, weld, Construct, Driver, EntityIndices};
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -14,7 +14,6 @@ use cadmpeg_ir::units::FinitePoint2;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Millimetres. Allow angle-to-endpoint roundoff below the native join threshold.
 const OFFSET_AGREEMENT_MM: f64 = 1.0e-7;
 // Millimetres. SolidCraft joins endpoints this close before intersecting carriers.
 const JOIN_COINCIDENCE_MM: f64 = 1.0e-6;
@@ -22,7 +21,6 @@ const JOIN_COINCIDENCE_MM: f64 = 1.0e-6;
 const MIN_OFFSET_MM: f64 = 1.0e-9;
 // Square millimetres. The native refresh rejects a collapsed or reversed segment.
 const MIN_LINE_PROJECTION_MM2: f64 = 1.0e-9;
-// Sine of the angle below which a line crossing is ill-conditioned.
 const PARALLEL_SINE: f64 = 1.0e-12;
 // Relative distance. The solver can change intersection branches inside this band.
 const JOIN_TIE: f64 = 1.0e-9;
@@ -105,6 +103,27 @@ enum Support {
     Circle { center: Point2, radius: f64 },
 }
 
+/// Makes the centers of a source and its offset one point, which the offset
+/// states, and gives that point.
+fn join_centers(
+    ctx: &Construct<'_>,
+    centers: [Option<usize>; 2],
+    welds: &mut BTreeMap<usize, usize>,
+) -> Result<Point2, CodecError> {
+    let [Some(a), Some(b)] = centers else {
+        return Err(refuse("offset needs a center"));
+    };
+    let [first, second] = [a, b].map(|index| {
+        let [x, y] = ctx.points[index];
+        Point2 { x, y }
+    });
+    if first.distance(second) > OFFSET_AGREEMENT_MM {
+        return Err(refuse("offset needs concentric curves"));
+    }
+    weld(welds, a, b);
+    Ok(first)
+}
+
 struct Piece {
     source: usize,
     output: usize,
@@ -122,6 +141,7 @@ fn piece(
     source: &EntityIndices,
     output: &EntityIndices,
     distance: f64,
+    welds: &mut BTreeMap<usize, usize>,
 ) -> Result<Piece, CodecError> {
     let missing = || refuse("offset needs a line or arc");
     let point = |index: usize| {
@@ -135,6 +155,7 @@ fn piece(
         output.end.ok_or_else(missing)?,
     ];
     let actual = endpoints.map(point);
+    let [source_center, output_center] = [source.center, output.center];
     let source = source
         .curve
         .ok_or_else(|| refuse("offset needs a source curve"))?;
@@ -160,8 +181,8 @@ fn piece(
             let (start, end) = (from.add(normal), to.add(normal));
             (start, end, Support::Line { start, end })
         }
-        Some("arc") if a["c"] == b["c"] => {
-            let center = point(super::indexed_point(&a["c"]).ok_or_else(missing)?);
+        Some("arc") => {
+            let center = join_centers(ctx, [source_center, output_center], welds)?;
             let r = from.distance(center);
             let radius = r - distance;
             if r <= MIN_OFFSET_MM
@@ -180,7 +201,7 @@ fn piece(
                 Support::Circle { center, radius },
             )
         }
-        _ => return Err(refuse("offset needs lines or concentric arcs")),
+        _ => return Err(refuse("offset needs lines or arcs")),
     };
     Ok(Piece {
         source,
@@ -195,8 +216,6 @@ fn piece(
     })
 }
 
-/// The points where two carriers cross, or else the point where they come
-/// within the offset agreement of a contact. Two crossings that agree are one.
 fn intersections(first: Support, second: Support) -> Vec<Point2> {
     let found = match (first, second) {
         (Support::Line { start: a, end: b }, Support::Line { start: c, end: d }) => {
@@ -261,9 +280,7 @@ fn joint(
     if first.actual[1].distance(second.actual[0]) > OFFSET_AGREEMENT_MM {
         return Err(refuse("offset output endpoints do not meet"));
     }
-    if a != b {
-        welds.insert(a.max(b), a.min(b));
-    }
+    weld(welds, a, b);
     if first.end.distance(second.start) < JOIN_COINCIDENCE_MM {
         return Ok(first.end);
     }
@@ -408,7 +425,6 @@ fn lower(
                     .ok_or_else(|| refuse("missing source radius"))?
                     - distance;
                 if b["type"] != "circle"
-                    || src.center != dst.center
                     || r <= MIN_OFFSET_MM
                     || b["r"]
                         .as_f64()
@@ -418,12 +434,13 @@ fn lower(
                         "offset circle disagrees with its source or distance",
                     ));
                 }
+                join_centers(ctx, [src.center, dst.center], welds)?;
                 sources.push(json!([a["id"], true]));
                 outputs.push(&b["id"]);
                 break;
             }
         }
-        pieces.push(piece(ctx, src, dst, distance)?);
+        pieces.push(piece(ctx, src, dst, distance, welds)?);
     }
     let mut closed = true;
     if !pieces.is_empty() {

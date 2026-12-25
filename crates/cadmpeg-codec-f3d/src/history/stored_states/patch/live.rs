@@ -29,23 +29,17 @@ use super::{
     ASM_ROW, NONE, NONE_U32,
 };
 
-/// The guards under which a [`Topology`] rewrites the ids of a row.
 const TOPOLOGY_ROW: [&str; 2] = ["nested topology identities", "identity rewrite sequence"];
 
-/// The guard under which a sequence rewrites the ids of a row.
 const SEQUENCE_ROW: [&str; 1] = ["identity rewrite sequence"];
 
-/// What the admission of the records of a state gave, record by record.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone, Debug, PartialEq))]
 pub(super) struct Admitted {
-    /// The projection of each edge.
     pub(super) edges: Vec<Projection>,
-    /// The support notes of each procedural curve.
     pub(super) supports: Vec<Vec<Note>>,
 }
 
-/// Where the kept rows of one arena of a state take their records from.
 struct Layout {
     /// Length of the leading clean identity prefix (`0..prefix` reuse `0..prefix`).
     prefix: usize,
@@ -67,10 +61,6 @@ struct Layout {
 }
 
 impl Layout {
-    /// The layout that decodes the kept rows at the positions `here`, in
-    /// order, where the last state holds `last` records. None where a kept
-    /// row outside `here` reuses no record of the last state, or one that
-    /// another kept row reuses.
     fn new<T>(kept: &Kept, here: &[usize], last: &[T]) -> Option<Self> {
         let first_here = here.first().copied().unwrap_or(kept.count);
         let prefix = kept.identity_prefix.min(first_here).min(last.len());
@@ -136,7 +126,6 @@ impl Layout {
         }
     }
 
-    /// The positions of the kept rows that the layout decodes.
     fn here(&self) -> impl Iterator<Item = usize> + '_ {
         let prefix = self.prefix;
         self.tail_at
@@ -153,7 +142,6 @@ impl Layout {
         }
     }
 
-    /// The kept row at `position`, of `decoded` and `last`.
     fn get<'a, T>(&self, decoded: &'a [T], last: &'a [T], kept: &Kept, position: usize) -> &'a T {
         match self.at(position) {
             NONE => &last[kept.reused(position)],
@@ -161,8 +149,6 @@ impl Layout {
         }
     }
 
-    /// The kept rows, of `decoded` and of `last`, and the records of `last`
-    /// that they do not take.
     fn assemble<T>(&self, kept: &Kept, decoded: Vec<T>, mut last: Vec<T>) -> (Vec<T>, Vec<T>) {
         if self.prefix == self.last && self.tail_at.is_empty() && self.there.is_empty() {
             return (last, Vec::new());
@@ -233,8 +219,6 @@ impl Layout {
         (last, removed)
     }
 
-    /// The records of the last state that [`Self::assemble`] took into
-    /// `rows` and left in `removed`.
     fn restore<T>(&self, kept: &Kept, mut rows: Vec<T>, removed: Vec<T>) -> Option<Vec<T>> {
         if self.prefix == self.last && self.tail_at.is_empty() && removed.is_empty() {
             return Some(rows);
@@ -260,8 +244,6 @@ impl Layout {
     }
 }
 
-/// The positions of the kept rows of one arena that reuse no kept row of
-/// the last graph, that `forced` marks, or whose row `refresh` names.
 fn fresh(
     arena: &Arena,
     kept: &Kept,
@@ -279,8 +261,6 @@ fn fresh(
     out
 }
 
-/// Of each node of a graph, the kept position of its row in one arena,
-/// where the last fill kept it.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Positions {
@@ -340,7 +320,6 @@ impl Positions {
     }
 }
 
-/// The positions that the build of the records of a state looks up.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct Lookup {
@@ -365,8 +344,6 @@ enum StatedNodes {
     Many(Vec<u32>),
 }
 
-/// Incremental ref-count tracker for one procedural family (`Curve` or
-/// `Surface`) replacing per-state full `HashMap`/`HashSet` rebuilds in `admits`.
 #[derive(Default, Clone)]
 struct CarrierTracker {
     stated: FastMap<Box<str>, StatedNodes>,
@@ -455,8 +432,6 @@ impl CarrierTracker {
     }
 }
 
-/// Persistent incremental procedural attachment validator across consecutive
-/// states.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct AdmitsTracker {
@@ -506,30 +481,24 @@ macro_rules! arenas {
         entities { $($entity:ident: $entity_type:ty,)* }
         procedurals { $($procedural:ident: $procedural_type:ty,)* }
     ) => {
-        /// The layout of each arena of a state.
         struct Layouts {
             $($entity: Layout,)*
             $($procedural: Layout,)*
             unknowns: Layout,
         }
 
-        /// The rows of a state that it decodes, arena by arena.
         struct Rows {
             $($entity: Vec<$entity_type>,)*
             $($procedural: Vec<$procedural_type>,)*
             unknowns: Vec<UnknownRecord>,
         }
 
-        /// The records of the last state that a state does not take.
         pub(super) struct Removed {
             pub(super) records: Topology,
             unknowns: Vec<UnknownRecord>,
         }
 
         impl Layouts {
-            /// The layouts that decode the candidates `dirty` and the
-            /// unknowns `unknowns`, where `last` holds the records of the
-            /// last state.
             fn new(
                 kept: &AllKept,
                 dirty: &DirtyArenas,
@@ -548,13 +517,10 @@ macro_rules! arenas {
                 $(dirty.$procedural = self.$procedural.candidates();)*
             }
 
-            /// The number of kept records of each arena of a [`Topology`].
             fn counts(&self) -> impl Iterator<Item = usize> + '_ {
                 [$(self.$entity.len(),)* $(self.$procedural.len(),)*].into_iter()
             }
 
-            /// The records of the last state that `records`, `unknowns` and
-            /// `removed` took.
             fn restore(
                 &self,
                 kept: &AllKept,
@@ -579,8 +545,6 @@ macro_rules! arenas {
         }
 
         impl Rows {
-            /// The rows of `asm` that `layouts` decodes, qualified as
-            /// [`super::Patch`] qualifies the kept rows of a graph.
             fn decode(
                 ctx: &DecodeContext<'_>,
                 qualify: &mut Qualify<'_>,
@@ -615,8 +579,6 @@ macro_rules! arenas {
                 })
             }
 
-            /// Rewrites the ids of the rows with `map`, as a [`Topology`]
-            /// and a sequence rewrite them.
             fn prefix(
                 self,
                 ctx: &DecodeContext<'_>,
@@ -635,9 +597,6 @@ macro_rules! arenas {
                 })
             }
 
-            /// The kept records of the state, taking the records of `last`
-            /// that they reuse, and the records of `last` that they do not
-            /// take.
             fn assemble(
                 self,
                 layouts: &Layouts,
@@ -682,11 +641,9 @@ arenas!(
     }
 );
 
-/// What the records of a state are built from.
 pub(super) struct Inputs<'i, 'q> {
     pub(super) ctx: &'i DecodeContext<'i>,
     pub(super) qualify: &'i mut Qualify<'q>,
-    /// The identity prefix of the document that the scope reads.
     pub(super) prefix: &'i str,
     pub(super) tolerances: &'i Tolerances,
     pub(super) graph: &'i Graph,
@@ -695,15 +652,10 @@ pub(super) struct Inputs<'i, 'q> {
     pub(super) admits_tracker: &'i mut AdmitsTracker,
     pub(super) asm: &'i AsmBrep,
     pub(super) kept: &'i AllKept,
-    /// The candidates of the state against the last state, which the build
-    /// sets to the records it decodes.
     pub(super) dirty: &'i mut DirtyArenas,
-    /// The number of kept attributes.
     pub(super) attributes: usize,
 }
 
-/// The records of a state built from the records of the last state, and
-/// what restores the records of the last state from them.
 pub(super) struct Built {
     pub(super) records: Topology,
     pub(super) unknowns: Vec<UnknownRecord>,
@@ -713,8 +665,6 @@ pub(super) struct Built {
     pub(super) undo: Undo,
 }
 
-/// What restores the records of the last state from the records of a state
-/// built from them.
 pub(super) struct Undo {
     layouts: Layouts,
     /// The records of the last state without its records and unknowns.
@@ -723,8 +673,6 @@ pub(super) struct Undo {
 }
 
 impl Undo {
-    /// The records of the last state, from `records` and `unknowns`, the
-    /// records of the state built from them.
     pub(super) fn restore(
         self,
         kept: &AllKept,
@@ -771,9 +719,6 @@ fn owners(
     Some(out)
 }
 
-/// Of each kept row of an arena, the value of `decoded`, in order, where
-/// `layout` decodes it, and otherwise the value of `last` at the record it
-/// reuses.
 fn carry<T: Clone>(layout: &Layout, kept: &Kept, decoded: Vec<T>, last: &[T]) -> Vec<T> {
     let mut out = Vec::with_capacity(layout.len());
     out.extend_from_slice(&last[..layout.prefix]);
@@ -814,13 +759,6 @@ fn carry<T: Clone>(layout: &Layout, kept: &Kept, decoded: Vec<T>, last: &[T]) ->
     out
 }
 
-/// The records of a state built from `last`, the records of the state that
-/// the walk decoded right before it, whose admission gave `admitted`. None,
-/// with `last` left as it is, where the records of the state do not follow
-/// record by record from those of the last state: the graph holds a subset
-/// curve, a procedural record that reuses no kept row attaches to a carrier
-/// that the last state holds, or the kept rows do not match the records of
-/// the last state. An error leaves `last` as it is.
 pub(super) fn build(
     inputs: Inputs<'_, '_>,
     last: &mut Option<StateRecords>,
@@ -856,8 +794,6 @@ pub(super) fn build(
         return Ok(None);
     }
 
-    // A procedural record changes only with its row, except a cache-first
-    // spring, whose support check reads other records.
     let candidates = [
         std::mem::replace(
             &mut dirty.procedural_surfaces.here,
@@ -905,9 +841,6 @@ pub(super) fn build(
         .fill(nodes, &arenas.vertices, &kept.vertices);
     lookup.points.fill(nodes, &arenas.points, &kept.points);
 
-    // Each procedural record attaches to its owner as the transfer attaches
-    // it. A decoded owner takes it again; a record of the last state holds
-    // it already.
     let unowned = || CodecError::malformed("an F3D procedural record has no unique owner");
     let curve_owners = owners(
         &lookup.curves,
@@ -1099,7 +1032,6 @@ pub(super) fn build(
     }
     admits_tracker.valid = true;
 
-    // Each decoded edge projects its endpoints onto its line.
     let linear = tolerances.linear.get();
     let mut projections = Vec::with_capacity(rows.edges.len());
     let mut edges = std::mem::take(&mut rows.edges);
@@ -1207,8 +1139,6 @@ pub(super) fn build(
         removed,
     };
 
-    // The support checks of the cache-first springs read the records as the
-    // model admission reads them.
     let mut replaced = Vec::new();
     if records
         .procedural_curves

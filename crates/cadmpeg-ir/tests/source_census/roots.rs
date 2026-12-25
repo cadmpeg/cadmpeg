@@ -19,7 +19,6 @@ use std::path::Path;
 
 use proc_macro2::{TokenStream, TokenTree};
 
-/// Every crate root a path the census accepts can start with.
 pub(crate) const CRATE_ROOTS: &[&str] = &[
     "std",
     "core",
@@ -32,10 +31,8 @@ pub(crate) const CRATE_ROOTS: &[&str] = &[
     "cadmpeg_asm",
 ];
 
-/// The standard crates, which no dependency names.
 const STANDARD_ROOTS: &[&str] = &["std", "core", "alloc"];
 
-/// The workspace package a wire-crate root names.
 fn wire_package(root: &str) -> Option<&'static str> {
     match root {
         "cadmpeg_core" => Some("cadmpeg-core"),
@@ -45,8 +42,6 @@ fn wire_package(root: &str) -> Option<&'static str> {
     }
 }
 
-/// The crate a repository-relative source belongs to: `crates/<name>`, or
-/// the path itself outside `crates/`.
 pub(crate) fn crate_of(path: &str) -> String {
     let mut parts = path.splitn(3, '/');
     match (parts.next(), parts.next()) {
@@ -55,16 +50,12 @@ pub(crate) fn crate_of(path: &str) -> String {
     }
 }
 
-/// Why each crate root can name another item in a crate: one reason for a
-/// relative path and one for an absolute path, keyed by crate and root.
 #[derive(Default)]
 pub(crate) struct RootShadows {
     relative: BTreeMap<(String, String), String>,
     absolute: BTreeMap<(String, String), String>,
 }
 
-/// One token of a flattened stream: a name, a punctuation character, or a
-/// delimiter, with whether it sits in a macro's token tree.
 enum Flat {
     Ident(String, usize, bool),
     Punct(char),
@@ -98,8 +89,6 @@ fn flatten(stream: TokenStream, in_macro: bool, out: &mut Vec<Flat>) {
 }
 
 impl RootShadows {
-    /// Records each token of the source `text` of `path` that can bind one
-    /// of [`CRATE_ROOTS`] in its crate.
     pub(crate) fn record_tokens(&mut self, path: &str, text: &str) {
         let Ok(stream) = text.parse::<TokenStream>() else {
             for root in CRATE_ROOTS {
@@ -138,8 +127,6 @@ impl RootShadows {
         }
     }
 
-    /// Records that a glob import of `target` in `path` can bring in a
-    /// module named by any root, for a relative path.
     pub(crate) fn record_glob(&mut self, path: &str, target: &str) {
         for root in CRATE_ROOTS {
             self.record(
@@ -151,8 +138,6 @@ impl RootShadows {
         }
     }
 
-    /// Records, for each of `crates` under the workspace `root`, every
-    /// crate root its manifest does not bind to its real crate.
     pub(crate) fn record_manifests(&mut self, root: &Path, crates: &[&str]) {
         for krate in crates {
             for name in CRATE_ROOTS {
@@ -174,8 +159,6 @@ impl RootShadows {
             .or_insert(reason);
     }
 
-    /// Why `root`, written in `path` and starting an `absolute` path or
-    /// not, can name another item than its real crate, or `None`.
     pub(crate) fn failure(&self, path: &str, root: &str, absolute: bool) -> Option<&String> {
         let key = (crate_of(path), root.to_owned());
         self.absolute
@@ -184,7 +167,6 @@ impl RootShadows {
     }
 }
 
-/// One dependency entry a manifest states.
 #[derive(Default, Clone)]
 struct Dependency {
     key: String,
@@ -196,7 +178,6 @@ struct Dependency {
     readable: bool,
 }
 
-/// The string a TOML value spells, or `None` for any other value.
 fn string_value(value: &str) -> Option<String> {
     let value = value.trim();
     value
@@ -205,7 +186,6 @@ fn string_value(value: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Split `text` at `separator` outside quotes, brackets and braces.
 fn split_top(text: &str, separator: char) -> Vec<String> {
     let (mut parts, mut current, mut depth, mut quoted) = (Vec::new(), String::new(), 0_i32, false);
     for character in text.chars() {
@@ -225,7 +205,6 @@ fn split_top(text: &str, separator: char) -> Vec<String> {
     parts
 }
 
-/// Applies one `name = value` attribute to a dependency entry.
 fn apply(entry: &mut Dependency, name: &str, value: &str) {
     match name.trim() {
         "package" => match string_value(value) {
@@ -242,7 +221,6 @@ fn apply(entry: &mut Dependency, name: &str, value: &str) {
     }
 }
 
-/// `line` up to a `#` outside a string.
 fn without_comment(line: &str) -> &str {
     let mut quoted = false;
     for (index, character) in line.char_indices() {
@@ -255,8 +233,6 @@ fn without_comment(line: &str) -> &str {
     line
 }
 
-/// Whether `text` opens more brackets and braces than it closes, outside
-/// strings: a statement that continues on the next line.
 fn continues(text: &str) -> bool {
     let (mut depth, mut quoted) = (0_i32, false);
     for character in text.chars() {
@@ -270,9 +246,6 @@ fn continues(text: &str) -> bool {
     depth > 0
 }
 
-/// The dependency entries of a manifest's `[dependencies]`,
-/// `[dev-dependencies]` and `[build-dependencies]` tables, every target's
-/// included, or of its `[workspace.dependencies]` when `workspace`.
 fn dependencies(text: &str, workspace: bool) -> Vec<Dependency> {
     let mut found: Vec<Dependency> = Vec::new();
     let mut section: Option<Option<String>> = None;
@@ -373,7 +346,6 @@ fn dependencies(text: &str, workspace: bool) -> Vec<Dependency> {
     found
 }
 
-/// The `[package]` name a manifest states.
 fn package_name(text: &str) -> Option<String> {
     let mut in_package = false;
     for line in text.lines() {
@@ -393,7 +365,6 @@ fn package_name(text: &str) -> Option<String> {
     None
 }
 
-/// The directory of the workspace's own `package`, relative to `root`.
 fn package_directory(root: &Path, package: &str) -> Option<std::path::PathBuf> {
     let text = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
     let found: Vec<std::path::PathBuf> = dependencies(&text, true)
@@ -408,7 +379,6 @@ fn package_directory(root: &Path, package: &str) -> Option<std::path::PathBuf> {
     (package_name(&stated).as_deref() == Some(package)).then(|| directory.clone())
 }
 
-/// `path` with every `.` and `..` component applied.
 fn normalize(path: &Path) -> std::path::PathBuf {
     let mut normal = std::path::PathBuf::new();
     for component in path.components() {
@@ -423,8 +393,6 @@ fn normalize(path: &Path) -> std::path::PathBuf {
     normal
 }
 
-/// Why the manifest of `krate`, under the workspace `root`, does not bind
-/// `name` to its real crate, or `None`.
 fn manifest_binding(root: &Path, krate: &str, name: &str) -> Option<String> {
     let Ok(text) = std::fs::read_to_string(root.join(krate).join("Cargo.toml")) else {
         return Some(format!(
