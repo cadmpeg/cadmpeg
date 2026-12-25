@@ -54,9 +54,6 @@ use measure::{angle_matches, linear_measurement_matches, separated_by, separatio
 
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
 
-/// Kind stem of a tangent dimension.
-const TANGENT_DIMENSION_KIND: &str = "Tangent Dimension";
-
 /// Native property that holds which side of a circular curve a dimension
 /// measures to.
 const TANGENT_SIDE: &str = "tangent_side";
@@ -717,26 +714,6 @@ fn project_all_dimension_constraints(
          parameter: &DesignParameter,
          parameter_id: &cadmpeg_ir::design::ids::ParameterId| {
             governing_presentation_definition(
-                presentation_frames.iter().filter(|frame| {
-                    native_stream(&frame.id) == Some(scope)
-                        && frame.governing_owner_record_index == owner_record_index
-                }),
-                scope,
-                &projected,
-                MeasuredParameter {
-                    parameter,
-                    id: parameter_id,
-                    value: effective_value(scope, parameter),
-                },
-                linear_tolerance,
-            )
-        };
-    let owner_far_tangent_definition =
-        |scope: &str,
-         owner_record_index: u32,
-         parameter: &DesignParameter,
-         parameter_id: &cadmpeg_ir::design::ids::ParameterId| {
-            far_tangent_presentation_definition(
                 presentation_frames.iter().filter(|frame| {
                     native_stream(&frame.id) == Some(scope)
                         && frame.governing_owner_record_index == owner_record_index
@@ -1587,10 +1564,6 @@ fn project_all_dimension_constraints(
             extension
         } else if let Some(concentric) = concentric {
             concentric
-        } else if let Some(far) =
-            owner_far_tangent_definition(scope, owner.record_index(), parameter, &parameter_id)
-        {
-            far
         } else {
             let mut operands = Vec::new();
             for record in records {
@@ -1781,15 +1754,7 @@ fn project_all_dimension_constraints(
             );
             let exact_definition = presentation_definition
                 .or(parallel_axis_angle)
-                .or(owner_scoped_definition)
-                .or_else(|| {
-                    owner_far_tangent_definition(
-                        scope,
-                        owner.record_index(),
-                        parameter,
-                        &parameter_id,
-                    )
-                });
+                .or(owner_scoped_definition);
             if exact_definition.is_none()
                 && companion
                     .payload()
@@ -2014,13 +1979,23 @@ fn presentation_dimension_definition(
             })
         }),
         [first, second] if parameter.source_kind_str().starts_with("Tangent Dimension") => {
-            tangent_entity_distance_definition(
-                first,
-                second,
+            match tangent_side(
+                &first.geometry,
+                &second.geometry,
                 evaluated_mm,
-                parameter_id,
                 linear_tolerance,
-            )
+            )? {
+                TangentSide::Near => (first.id() != second.id()).then(|| Definition::Distance {
+                    entities: vec![first.id().clone(), second.id().clone()],
+                    parameter: parameter_id.clone(),
+                }),
+                TangentSide::Far => Some(far_tangent_definition(
+                    &frame.operands,
+                    [*first, *second],
+                    parameter,
+                    parameter_id,
+                )),
+            }
         }
         [first, second] if parameter.source_kind_str().starts_with("Linear Dimension") => {
             linear_dimension_definition(
@@ -2130,96 +2105,36 @@ fn tangent_side(
     }
 }
 
-/// The distance a tangent dimension measures to the near side of a circular
-/// curve.
-fn tangent_entity_distance_definition(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-    evaluated_mm: f64,
+/// The native form of a tangent dimension that measures to the far side of a
+/// circular curve.
+fn far_tangent_definition(
+    operands: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationOperand],
+    [first, second]: [&crate::design::sketches::SketchEntity; 2],
+    parameter: &DesignParameter,
     parameter_id: &cadmpeg_ir::design::ids::ParameterId,
-    linear_tolerance: f64,
-) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    if first.id() == second.id()
-        || tangent_side(
-            &first.geometry,
-            &second.geometry,
-            evaluated_mm,
-            linear_tolerance,
-        ) != Some(TangentSide::Near)
-    {
-        return None;
-    }
-    Some(
-        crate::design::sketches::SketchConstraintDefinition::Distance {
-            entities: vec![first.id().clone(), second.id().clone()],
-            parameter: parameter_id.clone(),
-        },
-    )
-}
-
-/// The native form of a tangent dimension of which one presentation frame
-/// measures to the far side of a circular curve.
-fn far_tangent_presentation_definition<'a>(
-    frames: impl Iterator<
-        Item = &'a cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame,
-    >,
-    scope: &str,
-    projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
-    MeasuredParameter {
-        parameter,
-        id: parameter_id,
-        value,
-    }: MeasuredParameter<'_>,
-    linear_tolerance: f64,
-) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    if parameter.dimension_kind().as_str() != TANGENT_DIMENSION_KIND
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let (operands, [first, second]) = sole(frames.filter_map(|frame| {
-        let [first, second] = frame.operands.as_slice() else {
-            return None;
-        };
-        let entity = |operand: &cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationOperand| {
-            projected
-                .get(&(scope, operand.geometry_record_index.get()))
-                .copied()
-        };
-        let members = [entity(first)?, entity(second)?];
-        (members[0].sketch == members[1].sketch
-            && tangent_side(
-                &members[0].geometry,
-                &members[1].geometry,
-                value * MM_PER_CM,
-                linear_tolerance,
-            ) == Some(TangentSide::Far))
-        .then_some((&frame.operands, members))
-    }))?;
+) -> crate::design::sketches::SketchConstraintDefinition {
     let mut native_properties = dimension_instance_properties(parameter);
     native_properties.insert(TANGENT_SIDE.to_owned(), "far".to_owned());
-    Some(
-        crate::design::sketches::SketchConstraintDefinition::Native {
-            native_kind: parameter.dimension_kind(),
-            native_state: None,
-            native_properties,
-            entities: vec![first.id().clone(), second.id().clone()],
-            parameter: Some(parameter_id.clone()),
-            operands: operands
-                .iter()
-                .zip([first, second])
-                .map(|(operand, entity)| SketchNativeOperand {
-                    native_kind: cadmpeg_core::nonblank_literal!("curve"),
-                    field: Some(NativeOperandField {
-                        name: cadmpeg_core::nonblank_literal!("locus"),
-                        role: Some(operand.role),
-                    }),
-                    object_index: Some(operand.geometry_record_index.get()),
-                    native_ref: entity.native_ref.clone(),
-                })
-                .collect(),
-        },
-    )
+    crate::design::sketches::SketchConstraintDefinition::Native {
+        native_kind: parameter.dimension_kind(),
+        native_state: None,
+        native_properties,
+        entities: vec![first.id().clone(), second.id().clone()],
+        parameter: Some(parameter_id.clone()),
+        operands: operands
+            .iter()
+            .zip([first, second])
+            .map(|(operand, entity)| SketchNativeOperand {
+                native_kind: cadmpeg_core::nonblank_literal!("curve"),
+                field: Some(NativeOperandField {
+                    name: cadmpeg_core::nonblank_literal!("locus"),
+                    role: Some(operand.role),
+                }),
+                object_index: Some(operand.geometry_record_index.get()),
+                native_ref: entity.native_ref.clone(),
+            })
+            .collect(),
+    }
 }
 
 fn linear_dimension_definition(

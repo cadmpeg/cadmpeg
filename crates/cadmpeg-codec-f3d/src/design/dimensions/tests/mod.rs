@@ -58,7 +58,7 @@ fn project_spatial_dimension_constraints(
 
 fn presentation_frame(
     id: String,
-    operands: [u32; 2],
+    operands: impl IntoIterator<Item = u32>,
 ) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame {
     let class = |tag: &str| {
         cadmpeg_f3d_native::records::references::DesignClassTag::try_from(tag.to_owned()).unwrap()

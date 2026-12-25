@@ -17,6 +17,7 @@ use cadmpeg_ir::scalar::Length;
 
 const LINE: u32 = 40;
 const CIRCLE: u32 = 41;
+const OTHER_CIRCLE: u32 = 42;
 
 fn circle(u: f64, radius: f64) -> SketchGeometry {
     SketchGeometry::circle(Point2::new(u, 0.0), Length::new(radius).unwrap()).unwrap()
@@ -29,24 +30,32 @@ fn line(u: f64) -> SketchGeometry {
 
 /// The constraints of a tangent dimension of `value_mm` with these
 /// presentation frames and no annotation frame, in a sketch of a line through
-/// the origin and a circle of radius 5 whose centre is 8 from it.
+/// the origin, a circle of radius 5 whose centre is 8 from it, and `other`.
 fn constraints(
     value_mm: f64,
+    other: Option<SketchGeometry>,
     presentation_frames: &[DesignDimensionPresentationFrame],
 ) -> Vec<SketchConstraint> {
     let placement = placement();
     let sketch = neutral_sketch_id(&placement);
-    let curves = [LINE, CIRCLE].map(|record_index| {
-        sketch_curve_identity(
-            format!("{STREAM}:sketch-curve#{record_index}"),
-            record_index,
-            SKETCH_ENTITY,
-            "262",
-            u64::from(record_index),
-            0,
-        )
-    });
-    let entities = [(LINE, line(0.0)), (CIRCLE, circle(8.0, 5.0))]
+    let members = [(LINE, line(0.0)), (CIRCLE, circle(8.0, 5.0))]
+        .into_iter()
+        .chain(other.map(|other| (OTHER_CIRCLE, other)))
+        .collect::<Vec<_>>();
+    let curves = members
+        .iter()
+        .map(|&(record_index, _)| {
+            sketch_curve_identity(
+                format!("{STREAM}:sketch-curve#{record_index}"),
+                record_index,
+                SKETCH_ENTITY,
+                "262",
+                u64::from(record_index),
+                0,
+            )
+        })
+        .collect::<Vec<_>>();
+    let entities = members
         .into_iter()
         .zip(&curves)
         .map(|((record_index, geometry), curve)| {
@@ -89,14 +98,26 @@ fn constraints(
 /// The definitions of a tangent dimension of `value_mm` that one presentation
 /// frame and no annotation frame describes.
 fn presented(value_mm: f64) -> Vec<SketchConstraintDefinition> {
-    let frame = DesignDimensionPresentationFrame {
-        governing_owner_record_index: OWNER,
-        ..presentation_frame(
-            format!("{STREAM}:design-dimension-presentation-frame#0"),
-            [LINE, CIRCLE],
-        )
-    };
-    constraints(value_mm, &[frame])
+    definitions(value_mm, None, &[&[LINE, CIRCLE]])
+}
+
+fn definitions(
+    value_mm: f64,
+    other: Option<SketchGeometry>,
+    frames: &[&[u32]],
+) -> Vec<SketchConstraintDefinition> {
+    let frames = frames
+        .iter()
+        .enumerate()
+        .map(|(ordinal, members)| DesignDimensionPresentationFrame {
+            governing_owner_record_index: OWNER,
+            ..presentation_frame(
+                format!("{STREAM}:design-dimension-presentation-frame#{ordinal}"),
+                members.iter().copied(),
+            )
+        })
+        .collect::<Vec<_>>();
+    constraints(value_mm, other, &frames)
         .into_iter()
         .map(|constraint| constraint.definition)
         .collect()
@@ -166,4 +187,20 @@ fn the_near_side_of_two_circles_is_their_smallest_boundary_distance() {
     assert_eq!(side(&circle(12.0, 5.0), 12.0), None);
     assert_eq!(side(&apart, 5.0), None);
     assert_eq!(tangent_side(&line(0.0), &line(3.0), 3.0, 0.0), None);
+}
+
+#[test]
+fn two_presentation_frames_that_match_one_owner_state_no_relation() {
+    let near = circle(18.0, 5.0);
+    let radius = circle(30.0, 13.0);
+    for (other, frame) in [
+        (&near, &[LINE, OTHER_CIRCLE][..]),
+        (&radius, &[OTHER_CIRCLE][..]),
+    ] {
+        assert_eq!(definitions(13.0, Some(other.clone()), &[frame]).len(), 1);
+        for frames in [[&[LINE, CIRCLE][..], frame], [frame, &[LINE, CIRCLE][..]]] {
+            let stated = definitions(13.0, Some(other.clone()), &frames);
+            assert!(stated.is_empty(), "{stated:#?}");
+        }
+    }
 }

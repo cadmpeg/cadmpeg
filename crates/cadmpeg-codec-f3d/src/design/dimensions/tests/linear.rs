@@ -148,7 +148,7 @@ fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
         10.16,
     ))
     .expect("synthetic far tangent dimension");
-    assert!(
+    assert!(matches!(
         crate::design::dimensions::presentation_dimension_definition(
             "stream",
             &frame(vec![operand(306), operand(331)]),
@@ -159,9 +159,11 @@ fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
                     .expect("identity grammar"),
             ),
             1.0e-6
-        )
-        .is_none()
-    );
+        ),
+        Some(SketchConstraintDefinition::Native { native_properties, entities, .. })
+            if entities.len() == 2
+                && native_properties.get("tangent_side").map(String::as_str) == Some("far")
+    ));
 
     let tangent_radius = parse_design_parameter_record(&parameter_record(
         Some(45),
