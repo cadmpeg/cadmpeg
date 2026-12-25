@@ -1144,6 +1144,8 @@ fn settles_tapered_through_all(
         })
 }
 
+/// Charge each stored number and group that no limit and no start reads. An
+/// unread extent has no limit that reads one.
 fn unused(
     prologue: DesignExtrudePrologue,
     measures: &Measures,
@@ -1151,41 +1153,45 @@ fn unused(
     source: &mut Source<'_>,
 ) {
     use DesignExtrudeExtent as Form;
-    let Some(extent) = prologue.extent() else {
-        return;
-    };
+    let extent = prologue.extent();
     let start = prologue.start();
     let along = matches!(
         extent,
-        Form::OneSidedDistance
-            | Form::TwoSidedDistance
-            | Form::TwoSidedDistanceThroughAll
-            | Form::TwoSidedDistanceToFace
-            | Form::TwoSidedDistanceToFaceControlOne
-            | Form::TwoSidedTargetToDistanceOptionZero
-            | Form::SymmetricDistance
+        Some(
+            Form::OneSidedDistance
+                | Form::TwoSidedDistance
+                | Form::TwoSidedDistanceThroughAll
+                | Form::TwoSidedDistanceToFace
+                | Form::TwoSidedDistanceToFaceControlOne
+                | Form::TwoSidedTargetToDistanceOptionZero
+                | Form::SymmetricDistance
+        )
     );
     let against = match extent {
-        Form::TwoSidedDistance => true,
-        Form::TwoSidedTargetToDistanceOptionZero => measures.along.is_none(),
+        Some(Form::TwoSidedDistance) => true,
+        Some(Form::TwoSidedTargetToDistanceOptionZero) => measures.along.is_none(),
         _ => false,
     };
     let both = matches!(
         extent,
-        Form::TwoSidedToTargetsOptionZero
-            | Form::TwoSidedToTargetsOptionTwo
-            | Form::TwoSidedToFaces
+        Some(
+            Form::TwoSidedToTargetsOptionZero
+                | Form::TwoSidedToTargetsOptionTwo
+                | Form::TwoSidedToFaces
+        )
     );
     let targets = [
         both || matches!(
             extent,
-            Form::TwoSidedTargetToDistanceOptionZero | Form::OneSidedToFace
+            Some(Form::TwoSidedTargetToDistanceOptionZero | Form::OneSidedToFace)
         ),
         both || matches!(
             extent,
-            Form::TwoSidedDistanceToFace
-                | Form::TwoSidedDistanceToFaceControlOne
-                | Form::TwoSidedThroughAllToFace
+            Some(
+                Form::TwoSidedDistanceToFace
+                    | Form::TwoSidedDistanceToFaceControlOne
+                    | Form::TwoSidedThroughAllToFace
+            )
         ),
     ];
     let nonzero =
@@ -1194,13 +1200,15 @@ fn unused(
     let groups = source.read.groups(source.scope);
     let ended = groups.iter().any(|group| {
         group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
-            && faces.ends.is_empty()
+            && (faces.ends.is_empty() || extent.is_none())
     });
     let body = matches!(
         extent,
-        Form::TwoSidedDistanceToFace
-            | Form::TwoSidedDistanceToFaceControlOne
-            | Form::TwoSidedToFaces
+        Some(
+            Form::TwoSidedDistanceToFace
+                | Form::TwoSidedDistanceToFaceControlOne
+                | Form::TwoSidedToFaces
+        )
     ) && groups.iter().any(|group| LimitGroups::shape(group));
     let (ended, body) = (
         ended && !faces.start_absent,

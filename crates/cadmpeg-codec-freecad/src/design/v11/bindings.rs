@@ -101,14 +101,35 @@ pub(super) fn charge_unread_flags(
     parameters: &[DesignParameter],
     features: &[Feature],
     sketches: &[Sketch],
+    properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) {
+    let dynamic_properties = properties
+        .iter()
+        .filter(|property| {
+            matches!(
+                property.body,
+                crate::native::PropertyBody::Persisted {
+                    dynamic: Some(_),
+                    ..
+                }
+            )
+        })
+        .map(|property| property.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
     let held = parameters
         .iter()
         .map(|parameter| (&parameter.id, &parameter.owner))
         .collect::<BTreeMap<_, _>>();
     let mut flags = BTreeMap::<&FeatureId, Vec<&StoredParameter>>::new();
     for parameter in stored {
+        if parameter
+            .native_ref
+            .as_deref()
+            .is_some_and(|id| dynamic_properties.contains(id))
+        {
+            continue;
+        }
         let (Some(owner), Some(object), Some(StoredValue::Boolean(_))) =
             (held.get(&parameter.id), &parameter.owner, &parameter.value)
         else {

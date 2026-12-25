@@ -570,11 +570,6 @@ pub(crate) fn derive_list_names_serialize(attribute: &syn::Attribute) -> bool {
     derive_list_names(attribute, "Serialize")
 }
 
-fn optional_absence_census(root: &Path) -> (usize, Vec<String>) {
-    let (readable, offenders, _) = optional_absence_census_checked(root, HAND_WRITTEN_KEYS);
-    (readable, offenders)
-}
-
 fn optional_absence_census_checked(
     root: &Path,
     hand_written_keys: &[HandWrittenKey],

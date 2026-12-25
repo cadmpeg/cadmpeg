@@ -1047,7 +1047,9 @@ macro_rules! declare_topology {
                 Ok(())
             }
 
-            pub(crate) fn append(&mut self, mut other: Self) {
+            /// Appends every arena of `other` onto the matching arena of this
+            /// topology, each record as it is.
+            pub fn append(&mut self, mut other: Self) {
                 self.append_arenas(&mut other);
             }
 

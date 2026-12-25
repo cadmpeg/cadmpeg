@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: Apache-2.0
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::units::Tolerances;
+
+use super::*;
+
+fn encode_om_f64(value: f64) -> Vec<u8> {
+    if value == 0.0 {
+        return vec![if value.is_sign_negative() { 0x80 } else { 0x00 }];
+    }
+    let raw = (value * 4.0).to_be_bytes();
+    let mut out = vec![raw[0].wrapping_sub(0x10)];
+    out.extend_from_slice(&raw[1..8]);
+    out
+}
+
+fn encode_om_f32_top(value: f64) -> Vec<u8> {
+    let raw = (value * 4.0).to_be_bytes();
+    let mut out = vec![raw[0].wrapping_add(0x10)];
+    out.extend_from_slice(&raw[1..4]);
+    out
+}
+
+fn encode_matrix(refcount: &[u8], u: [f64; 3], v: [f64; 3]) -> Vec<u8> {
+    let mut out = vec![0x00, 0x38, 0x01, 0x03];
+    out.extend_from_slice(refcount);
+    for scalar in u.into_iter().chain(v) {
+        out.extend_from_slice(&encode_om_f64(scalar));
+    }
+    out
+}
+
+fn build_model_section(objects: &[(u32, Vec<u8>)], extra_offset: bool) -> Vec<u8> {
+    // 16-byte OM header; object offsets are relative to offset 15.
+    let mut section = Vec::new();
+    section.extend_from_slice(&OM_SECTION_PREFIX);
+    section.extend_from_slice(&[0, 0, 0, 0]); // payload_len patched at end
+    section.extend_from_slice(b"OM\x01\x01");
+    // Pad header area slightly before objects.
+    section.extend_from_slice(&[0xaa; 16]);
+
+    let mut offsets = Vec::new();
+    for (_, obj) in objects {
+        let rel = u32::try_from(section.len() - OM_OBJECT_BASE_OFFSET).unwrap();
+        offsets.push(rel);
+        section.extend_from_slice(obj);
+    }
+    let end_rel = u32::try_from(section.len() - OM_OBJECT_BASE_OFFSET).unwrap();
+    offsets.push(end_rel);
+    if extra_offset {
+        offsets.push(end_rel);
+    }
+
+    // Index table: 00 00 00 00, offsets, count, ids.
+    section.extend_from_slice(&0u32.to_le_bytes());
+    for off in offsets {
+        section.extend_from_slice(&off.to_le_bytes());
+    }
+    section.extend_from_slice(&u32::try_from(objects.len()).unwrap().to_le_bytes());
+    for (oid, _) in objects {
+        section.extend_from_slice(&oid.to_le_bytes());
+    }
+    // 16-byte section trailer ending with c0 d1 f1 ed.
+    section.extend_from_slice(&[0x11; 12]);
+    section.extend_from_slice(&OM_SECTION_TAIL_MAGIC);
+
+    let payload_len = u32::try_from(section.len() - 16).unwrap();
+    section[8..12].copy_from_slice(&payload_len.to_be_bytes());
+    section
+}
+
+#[test]
+fn om_scalar_decodes_constants_four_byte_and_eight_byte_forms() {
+    let cases: &[(Vec<u8>, f64)] = &[
+        (vec![0x00], 0.0),
+        (vec![0x80], -0.0),
+        (vec![0x01], 1.0),
+        (vec![0x81], -1.0),
+        (vec![0x02], 2.0),
+        (vec![0x82], -2.0),
+        (vec![0x03], 0.5),
+        (vec![0x83], -0.5),
+        (vec![0x04], 0.25),
+        (vec![0x84], -0.25),
+    ];
+    for (bytes, expected) in cases {
+        let mut at = 0;
+        let value = read_om_scalar(bytes, &mut at).unwrap();
+        assert_eq!(at, 1);
+        assert_eq!(value.to_bits(), expected.to_bits());
+    }
+
+    for &sample in &[12.5, -37.25, 0.125, 1_234.567_89, -std::f64::consts::PI] {
+        let buf = encode_om_f64(sample);
+        let mut at = 0;
+        let value = read_om_scalar(&buf, &mut at).unwrap();
+        assert_eq!(at, 8);
+        assert!((value - sample).abs() < 1e-12);
+    }
+
+    for &sample in &[8.0, -16.5, 128.0, -0.75] {
+        let buf = encode_om_f32_top(sample);
+        let mut at = 0;
+        let value = read_om_scalar(&buf, &mut at).unwrap();
+        assert_eq!(at, 4);
+        assert!((value - sample).abs() < 1e-6);
+    }
+
+    // Refusal cases: unknown lead byte, truncated 4-byte/8-byte, NaN/Inf.
+    for bad in [
+        vec![],
+        vec![0x05],
+        vec![0x99],
+        vec![0x30, 0x00, 0x00],
+        vec![0x50, 0x00],
+        vec![0x6f, 0xf0, 0x00, 0x00], // would shift to 0x7f f0 => Inf
+    ] {
+        let mut at = 0;
+        assert_eq!(read_om_scalar(&bad, &mut at), None);
+    }
+}
+
+#[test]
+fn model_ref_decodes_null_relative_and_absolute_encodings() {
+    let mut at = 0;
+    assert_eq!(read_model_ref(&[0xff], &mut at, 100), Some(ModelRef::Null));
+    assert_eq!(at, 1);
+
+    at = 0;
+    assert_eq!(
+        read_model_ref(&[0x45], &mut at, 100),
+        Some(ModelRef::Index(105))
+    );
+    assert_eq!(at, 1);
+
+    at = 0;
+    assert_eq!(
+        read_model_ref(&[0x3a], &mut at, 100),
+        Some(ModelRef::Index(94))
+    );
+    assert_eq!(at, 1);
+
+    // Relative underflow is refused.
+    at = 0;
+    assert_eq!(read_model_ref(&[0x01], &mut at, 5), None);
+
+    // 2-byte absolute: 0x80..0x8f.
+    at = 0;
+    assert_eq!(
+        read_model_ref(&[0x82, 0x34], &mut at, 10),
+        Some(ModelRef::Index(0x234))
+    );
+    assert_eq!(at, 2);
+
+    // 3-byte absolute: 0x90 hi lo, 0xa0..0xaf hi lo.
+    at = 0;
+    assert_eq!(
+        read_model_ref(&[0x90, 0x1d, 0x36], &mut at, 10),
+        Some(ModelRef::Index(0x1d36))
+    );
+    assert_eq!(at, 3);
+
+    at = 0;
+    assert_eq!(
+        read_model_ref(&[0xa1, 0x02, 0x03], &mut at, 10),
+        Some(ModelRef::Index(0x1_0203))
+    );
+    assert_eq!(at, 3);
+}
+
+#[test]
+fn ext_link_table_parses_wide_oids_and_two_byte_timestamps() {
+    let mut section = vec![0x99; 24]; // prefix payload
+                                      // Row 0: 1-byte oid=5, 1-byte t1=1, t2=2
+    section.extend_from_slice(&[0x05, 0x01, 0x05, 0x01, 0x02, 0x4e]);
+    // Row 1: 2-byte oid=0x0123, 2-byte t1=0x0105, 1-byte t2=0x10
+    section.extend_from_slice(&[0x05, 0x02, 0x81, 0x23, 0x81, 0x05, 0x10, 0x4e]);
+    // Row 2: 3-byte oid=0x010203, 1-byte t1=0x04, 2-byte t2=0x0201
+    section.extend_from_slice(&[0x05, 0x01, 0xa1, 0x02, 0x03, 0x04, 0x82, 0x01, 0x4e]);
+    // Row 3: 4-byte oid=0x01020304, 2-byte t1=0x0080, 2-byte t2=0x0081
+    section.extend_from_slice(&[
+        0x05, 0x01, 0xc1, 0x02, 0x03, 0x04, 0x80, 0x80, 0x80, 0x81, 0x4e,
+    ]);
+    // 16-byte OM section trailer
+    section.extend_from_slice(&[0x00; 12]);
+    section.extend_from_slice(&OM_SECTION_TAIL_MAGIC);
+
+    let table = ExtLinkTable::parse(&section).expect("ext link table");
+    assert_eq!(table.len(), 4);
+    assert_eq!(
+        table.get(0),
+        Some(ExtLink {
+            section_kind: 1,
+            object_id: 5
+        })
+    );
+    assert_eq!(
+        table.get(1),
+        Some(ExtLink {
+            section_kind: 2,
+            object_id: 0x0123
+        })
+    );
+    assert_eq!(
+        table.get(2),
+        Some(ExtLink {
+            section_kind: 1,
+            object_id: 0x01_0203
+        })
+    );
+    assert_eq!(
+        table.get(3),
+        Some(ExtLink {
+            section_kind: 1,
+            object_id: 0x0102_0304
+        })
+    );
+    assert_eq!(table.get(4), None);
+}
+
+#[test]
+fn matrix_parser_accepts_prefixed_and_two_byte_refcount_and_rejects_non_orthonormal() {
+    let mut prefixed = vec![0x50];
+    prefixed.extend_from_slice(&encode_matrix(
+        &[0x80, 0x90],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ));
+    let [u, v, w] = parse_matrix(&prefixed).expect("valid prefixed matrix");
+    assert!((u.y - 1.0).abs() < 1e-12);
+    assert!((v.z - 1.0).abs() < 1e-12);
+    assert!((w.x - 1.0).abs() < 1e-12);
+
+    let non_ortho = encode_matrix(&[0x02], [1.0, 0.0, 0.0], [0.5, 0.866_025_4, 0.0]);
+    assert!(parse_matrix(&non_ortho).is_none());
+
+    let non_unit = encode_matrix(&[0x02], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    assert!(parse_matrix(&non_unit).is_none());
+}
+
+#[test]
+fn datum_axis_plane_and_point_decoders_enforce_geometry_invariants() {
+    let tolerances = Tolerances::default();
+    let mut axis_obj = vec![0x06, 0x00];
+    axis_obj.extend_from_slice(&DATUM_AXIS_MARKER);
+    // Stored as (start, end) followed by 80 c4: start=(1,2,3), end=(1,30.575,3) -> dir=(0,1,0).
+    for s in [1.0, 2.0, 3.0, 1.0, 30.575, 3.0] {
+        axis_obj.extend_from_slice(&encode_om_f64(s));
+    }
+    axis_obj.extend_from_slice(&DATUM_AXIS_SUFFIX);
+    let axis = parse_datum_axis(&axis_obj, &tolerances).expect("datum axis");
+    assert_eq!(axis.origin.get(), Point3::new(1.0, 2.0, 3.0));
+    assert!((Vector3::from(axis.direction).y - 1.0).abs() < 1e-12);
+
+    // Without 80 c4 suffix (e.g., 07-tagged datum plane), parse_datum_axis refuses.
+    let mut plane_07_no_suffix = vec![0x06, 0x00];
+    plane_07_no_suffix.extend_from_slice(&DATUM_AXIS_MARKER);
+    for s in [0.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
+        plane_07_no_suffix.extend_from_slice(&encode_om_f64(s));
+    }
+    assert!(parse_datum_axis(&plane_07_no_suffix, &tolerances).is_none());
+
+    // Model section with matrix at idx 0, valid DatumPlane at idx 1, mismatched DatumPlane at idx 2, Point at idx 3.
+    let mat_xy = encode_matrix(&[0x02], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let mut good_plane = vec![0x06, 0x00];
+    good_plane.extend_from_slice(&SKETCH_MATRIX_MARKER);
+    good_plane.push(0x3f); // relative -1 => idx 0
+    good_plane.extend_from_slice(&DATUM_PLANE_MARKER);
+    for s in [0.0, 0.0, 5.0, 0.0, 0.0, 1.0] {
+        good_plane.extend_from_slice(&encode_om_f64(s));
+    }
+
+    let mut bad_plane = vec![0x06, 0x00];
+    bad_plane.extend_from_slice(&SKETCH_MATRIX_MARKER);
+    bad_plane.push(0x3e); // relative -2 => idx 0 (x_axis = (1,0,0), not perp to normal (1,0,0))
+    bad_plane.extend_from_slice(&DATUM_PLANE_MARKER);
+    for s in [0.0, 0.0, 5.0, 1.0, 0.0, 0.0] {
+        bad_plane.extend_from_slice(&encode_om_f64(s));
+    }
+
+    let mut point_obj = vec![
+        0x03, 0x01, 0x04, 0x01, 0xc0, 0x45, 0x04, 0x80, 0x86, 0x01, 0x00, 0x03,
+    ];
+    for s in [4.0, -5.0, 6.5] {
+        point_obj.extend_from_slice(&encode_om_f64(s));
+    }
+
+    let bytes = build_model_section(
+        &[
+            (10, mat_xy),
+            (20, good_plane),
+            (30, bad_plane),
+            (40, point_obj),
+        ],
+        true,
+    );
+    let spans = scan_om_sections(&bytes, 100);
+    assert_eq!(spans.len(), 1);
+    let table = ModelObjectTable::parse(spans[0]).expect("model table");
+    assert_eq!(table.len(), 4);
+    assert_eq!(table.index_by_oid(20), Some(1));
+
+    let plane = parse_datum_plane(&table, 1, &tolerances).expect("valid datum plane");
+    assert_eq!(plane.origin.get(), Point3::new(0.0, 0.0, 5.0));
+    assert!((Vector3::from(plane.normal).z - 1.0).abs() < 1e-12);
+    assert!((Vector3::from(plane.x_axis).x - 1.0).abs() < 1e-12);
+
+    assert!(parse_datum_plane(&table, 2, &tolerances).is_none());
+
+    let (pt_bytes, _) = table.object(table.index_by_oid(40).unwrap()).unwrap();
+    let pt = parse_model_point(pt_bytes).expect("point");
+    assert_eq!(pt.get(), Point3::new(4.0, -5.0, 6.5));
+}
+
+#[test]
+fn sketch_projection_decodes_plane_curves_handles_flipped_arc_and_refuses_off_plane() {
+    let tolerances = Tolerances::default();
+    // Sketch plane: origin=(0, 0, 10), u=(1,0,0), v=(0,1,0), w=(0,0,1).
+    let sketch_mat = encode_matrix(&[0x03], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    // Flipped arc matrix: u_a=(1,0,0), v_a=(0,-1,0) => w_a=(0,0,-1) (opposite to sketch normal!).
+    let flipped_mat = encode_matrix(&[0x02], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]);
+
+    let make_line = |p1: [f64; 3], p2: [f64; 3]| {
+        let mut obj = vec![
+            0x06, 0x00, 0x04, 0x01, 0x04, 0x01, 0xc0, 0x45, 0x04, 0x04, 0x80, 0x86, 0x02, 0x00,
+            0x03, 0x00,
+        ];
+        for s in p1.into_iter().chain(p2) {
+            obj.extend_from_slice(&encode_om_f64(s));
+        }
+        obj
+    };
+
+    let make_arc = |center_local: [f64; 3], r: f64, a0: f64, a1: f64, mat_ref: u8| {
+        let mut obj = vec![
+            0x06, 0x00, 0x06, 0x01, 0x04, 0x01, 0xc0, 0x45, 0x04, 0x04, 0x80, 0x86, 0x02, 0x00,
+            0x03, 0x00,
+        ];
+        for s in center_local.into_iter().chain([r, a0, a1]) {
+            obj.extend_from_slice(&encode_om_f64(s));
+        }
+        obj.push(mat_ref);
+        obj
+    };
+
+    // Indices:
+    // 0: sketch_mat
+    // 1: flipped_mat
+    // 2: ref line (must be excluded via SKETCH_REF_ENTITIES_MARKER)
+    // 3: valid planar line (0,0,10)->(20,0,10)
+    // 4: full circle at (5,5,10) r=3 using sketch_mat (0 - 4 = -4 => 0x3c)
+    // 5: flipped arc at world (10,2,10) => in flipped_mat: cx=10, cy=-2, cz=-10, r=4, a0=0, a1=pi/2, mat_ref = 1 - 5 = -4 => 0x3c
+    //    In world: t=0 -> (14, 2, 10), t=pi/4 -> (10+2*sqrt2, 2-2*sqrt2, 10), t=pi/2 -> (10, -2, 10)
+    //    In sketch 2D (CCW): start = -pi/2, end = 0, midpoint at -pi/4!
+    // 6: off-plane line at z=15 (must be rejected)
+    // 7: degenerate zero-length line (must be rejected)
+    // 8: planar point at (3, 4, 10)
+    // 9: SKETCH_new_sketch
+    // 10: SKETCH_tol_csys ("SKETCH_000", ref -> idx 9 via 0x3f)
+    let ref_line = make_line([0.0, 0.0, 10.0], [1.0, 0.0, 10.0]);
+    let good_line = make_line([0.0, 0.0, 10.0], [20.0, 0.0, 10.0]);
+    let full_circle = make_arc([5.0, 5.0, 10.0], 3.0, 0.0, std::f64::consts::TAU, 0x3c);
+    let flipped_arc = make_arc(
+        [10.0, -2.0, -10.0],
+        4.0,
+        0.0,
+        std::f64::consts::FRAC_PI_2,
+        0x3c,
+    );
+    let off_plane_line = make_line([0.0, 0.0, 15.0], [10.0, 0.0, 15.0]);
+    let zero_line = make_line([1.0, 1.0, 10.0], [1.0, 1.0, 10.0]);
+    let mut point_obj = vec![
+        0x03, 0x01, 0x04, 0x01, 0xc0, 0x45, 0x04, 0x7d, 0x01, 0x00, 0x01,
+    ];
+    for s in [3.0, 4.0, 10.0] {
+        point_obj.extend_from_slice(&encode_om_f64(s));
+    }
+
+    let mut new_sketch = vec![0x06, 0x00];
+    new_sketch.extend_from_slice(&SKETCH_MATRIX_MARKER);
+    new_sketch.push(0x37); // 9 - 9 = 0 => 0x40 - 9 = 0x37
+    new_sketch.extend_from_slice(&SKETCH_REF_ENTITIES_MARKER);
+    new_sketch.push(0x02); // count = 2 => 1 ref (idx 2 = 9 - 7 => 0x39)
+    new_sketch.push(0x39);
+    new_sketch.extend_from_slice(&SKETCH_GEOM_ENTITIES_MARKER);
+    new_sketch.push(0x08); // count = 8 => 7 refs: 2, 3, 4, 5, 6, 7, 8
+    new_sketch.extend_from_slice(&[0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f]);
+    new_sketch.extend_from_slice(&SKETCH_ORIGIN_MARKER);
+    for s in [0.0, 0.0, 10.0] {
+        new_sketch.extend_from_slice(&encode_om_f64(s));
+    }
+
+    let mut tol_csys = vec![0x06, 0x00, 0x03, 0x0c];
+    tol_csys.extend_from_slice(b"SKETCH_000\0");
+    tol_csys.extend_from_slice(&SKETCH_NEW_SKETCH_MARKER);
+    tol_csys.push(0x3f); // 10 - 1 = 9
+
+    let bytes = build_model_section(
+        &[
+            (100, sketch_mat),
+            (101, flipped_mat),
+            (102, ref_line),
+            (103, good_line),
+            (104, full_circle),
+            (105, flipped_arc),
+            (106, off_plane_line),
+            (107, zero_line),
+            (108, point_obj),
+            (109, new_sketch),
+            (110, tol_csys),
+        ],
+        false,
+    );
+    let spans = scan_om_sections(&bytes, 0);
+    let table = ModelObjectTable::parse(spans[0]).expect("table");
+    let resolved = parse_sketch_from_tol_csys(&table, 10, &tolerances).expect("resolved sketch");
+
+    assert_eq!(resolved.name.as_deref(), Some("SKETCH_000"));
+    assert_eq!(resolved.plane.origin.get(), Point3::new(0.0, 0.0, 10.0));
+    assert_eq!(resolved.entities.len(), 4);
+    assert_eq!(resolved.entities[0].object_id, 103);
+    assert_eq!(resolved.entities[1].object_id, 104);
+    assert_eq!(resolved.entities[2].object_id, 105);
+    assert_eq!(resolved.entities[3].object_id, 108);
+
+    match &resolved.entities[0].curve {
+        PlanarCurve::Line { start, end } => {
+            assert_eq!(start.get(), Point2 { u: 0.0, v: 0.0 });
+            assert_eq!(end.get(), Point2 { u: 20.0, v: 0.0 });
+        }
+        other => panic!("expected line, got {other:?}"),
+    }
+    match &resolved.entities[1].curve {
+        PlanarCurve::Circle { center, radius } => {
+            assert_eq!(center.get(), Point2 { u: 5.0, v: 5.0 });
+            assert!((radius.get() - 3.0).abs() < 1e-12);
+        }
+        other => panic!("expected circle, got {other:?}"),
+    }
+    match &resolved.entities[2].curve {
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => {
+            assert_eq!(center.get(), Point2 { u: 10.0, v: 2.0 });
+            assert!((radius.get() - 4.0).abs() < 1e-12);
+            // Flipped normal reverses parameter order so IR arc stays CCW: -pi/2 -> 0.
+            assert!((start.get() - (-std::f64::consts::FRAC_PI_2)).abs() < 1e-12);
+            assert!(end.get().abs() < 1e-12);
+            let mid = Point2 {
+                u: 10.0 + 4.0 * (-std::f64::consts::FRAC_PI_4).portable_sin_cos().1,
+                v: 2.0 + 4.0 * (-std::f64::consts::FRAC_PI_4).portable_sin_cos().0,
+            };
+            assert!(resolved.entities[2].curve.passes_through(mid, 1e-9));
+        }
+        other => panic!("expected arc, got {other:?}"),
+    }
+    match &resolved.entities[3].curve {
+        PlanarCurve::Point(pt) => assert_eq!(pt.get(), Point2 { u: 3.0, v: 4.0 }),
+        other => panic!("expected point, got {other:?}"),
+    }
+}
+
+#[test]
+fn datum_and_point_feature_reference_extractors_validate_framing() {
+    let mut extract = vec![0x11];
+    extract.extend_from_slice(&EXTRACT_DATUM_PREFIX);
+    extract.extend_from_slice(&[0xf0, 0x2a]);
+    extract.extend_from_slice(&EXTRACT_DATUM_SUFFIX);
+    assert_eq!(extract_datum_reference_index(&extract), Some(0x2a));
+    assert_eq!(extract_datum_reference_index(&extract[..30]), None);
+
+    let mut point = vec![0x72];
+    point.extend_from_slice(&POINT_FEATURE_PREFIX);
+    point.extend_from_slice(&[0xf1, 0x01, 0x23]);
+    point.extend_from_slice(&POINT_FEATURE_SUFFIX);
+    assert_eq!(point_feature_reference_index(&point), Some(0x0123));
+    assert_eq!(point_feature_reference_index(&point[..12]), None);
+
+    let common = [
+        0x00, 0x00, 0xf1, 0x02, 0x10, 0x00, 0xc0, 0x1f, 0xff, 0xfd, 0x01, 0x00, 0x00,
+    ];
+    assert_eq!(common_frame_datum_reference_index(&common), Some(0x0210));
+    let common_short = [
+        0x00, 0xf0, 0x19, 0x00, 0xc0, 0x1f, 0xff, 0xff, 0x01, 0x00, 0x00,
+    ];
+    assert_eq!(
+        common_frame_datum_reference_index(&common_short),
+        Some(0x19)
+    );
+    assert_eq!(common_frame_datum_reference_index(&[0x00; 12]), None);
+}

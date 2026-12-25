@@ -445,15 +445,17 @@ pub(super) fn validate_face_operands<'a>(
                             ) => {
                                 operand.recipe_kind
                                     == records::recipes::ConstructionRecipeKind::BoundedFace
-                                    && native.design_edge_identity_operands.iter().any(|identity| {
-                                        design_stream(&identity.id) == native_stream
-                                            && identity.scope_record_index
-                                                == operand.scope_record_index
-                                            && identity.group_record_index == group_record_index
-                                            && identity.group_member_ordinal == group_member_ordinal
-                                            && identity.record_index() == operand.record_index()
-                                            && identity.class_tag == operand.class_tag
-                                    })
+                                    && (scope.full_rounds().is_some()
+                                        || native.design_edge_identity_operands.iter().any(|identity| {
+                                            design_stream(&identity.id) == native_stream
+                                                && identity.scope_record_index
+                                                    == operand.scope_record_index
+                                                && identity.group_record_index == group_record_index
+                                                && identity.group_member_ordinal
+                                                    == group_member_ordinal
+                                                && identity.record_index() == operand.record_index()
+                                                && identity.class_tag == operand.class_tag
+                                        }))
                             }
                             Some(design::DesignFeatureFamily::Emboss) =>
                             {

@@ -84,6 +84,7 @@ pub(crate) struct Document<'a> {
     pub(crate) features: &'a [ReadFeature],
 }
 
+#[derive(Default)]
 pub(crate) struct Projection {
     pub(crate) texts: BTreeSet<FeatureId>,
     pub(crate) unheld: Vec<(String, LossNote)>,
@@ -438,6 +439,7 @@ pub(crate) fn project(
         &parameters,
         &features,
         &sketches.sketches,
+        properties,
         losses,
     );
     unfolds::insert(

@@ -1539,12 +1539,7 @@ fn resolve_identity(
     let key = if !object_id.is_nil() && seen_ids.insert(object_id) {
         format!("{object_id}")
     } else {
-        if object_id.is_nil() {
-            warnings.push(format_args!(
-                "object at {} has nil object UUID",
-                descriptor.range.start
-            ));
-        } else {
+        if !object_id.is_nil() {
             warnings.push(format_args!("duplicate object UUID {object_id}"));
         }
         format!("record-{source_order:06}-offset-{}", descriptor.range.start)

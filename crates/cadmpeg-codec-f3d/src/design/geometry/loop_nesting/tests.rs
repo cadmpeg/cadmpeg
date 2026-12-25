@@ -87,3 +87,55 @@ fn loop_that_crosses_the_exterior_leaves_the_regions_undivided() {
     let (sketch, entities) = circles(&[(0.0, 4.0), (0.0, 1.0), (4.0, 2.0)]);
     assert_eq!(divide(&sketch, &entities, &[loops(0, &[])]), None);
 }
+
+#[test]
+fn loops_of_lines_and_arcs_lie_apart_when_they_neither_meet_nor_nest() {
+    use cadmpeg_ir::scalar::PositiveLength;
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    let arc = |center: (f64, f64), radius: f64, start: f64, sweep: f64| PlanarSegment::Arc {
+        center: Point2::new(center.0, center.1),
+        radius: PositiveLength::new(radius).unwrap(),
+        start_angle: start,
+        end_angle: start + sweep,
+    };
+    let circle = |center: (f64, f64), radius: f64| vec![arc(center, radius, 0.0, TAU)];
+    let line = |start: (f64, f64), end: (f64, f64)| PlanarSegment::Line {
+        start: Point2::new(start.0, start.1),
+        end: Point2::new(end.0, end.1),
+    };
+    // Two sides of length 6, two half circles of radius 2 about (0, 0) and (6, 0).
+    let slot = || {
+        vec![
+            line((0.0, -2.0), (6.0, -2.0)),
+            arc((6.0, 0.0), 2.0, -FRAC_PI_2, PI),
+            line((6.0, 2.0), (0.0, 2.0)),
+            arc((0.0, 0.0), 2.0, FRAC_PI_2, PI),
+        ]
+    };
+    for (name, other, apart) in [
+        ("above", circle((3.0, 5.0), 2.0), true),
+        ("in the box of the slot", circle((7.9, 1.9), 0.3), true),
+        ("over a side", circle((3.0, 3.0), 2.0), false),
+        ("over an end", circle((8.0, 0.0), 1.0), false),
+        ("inside", circle((3.0, 0.0), 1.0), false),
+        ("around", circle((3.0, 0.0), 20.0), false),
+    ] {
+        assert_eq!(
+            loops_lie_apart(vec![slot(), other.clone()]),
+            apart,
+            "{name}"
+        );
+        assert_eq!(loops_lie_apart(vec![other, slot()]), apart, "{name}");
+    }
+    let far = || circle((40.0, 0.0), 1.0);
+    assert!(loops_lie_apart(vec![
+        slot(),
+        far(),
+        circle((50.0, 0.0), 1.0)
+    ]));
+    assert!(!loops_lie_apart(vec![
+        slot(),
+        far(),
+        circle((41.5, 0.0), 1.0)
+    ]));
+}

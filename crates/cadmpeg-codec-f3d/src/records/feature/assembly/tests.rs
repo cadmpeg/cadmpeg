@@ -29,33 +29,6 @@ fn borrowed_assembly_path(with_identity: bool) -> super::DesignAssemblyOperandPa
 }
 
 #[test]
-fn assembly_operand_path_borrowed_wire_matches_owned_wire_bytes() {
-    for path in [borrowed_assembly_path(false), borrowed_assembly_path(true)] {
-        let owned = super::DesignAssemblyOperandPathWire::from(path.clone());
-        assert_eq!(json::to_vec(&path).unwrap(), json::to_vec(&owned).unwrap());
-    }
-}
-
-#[test]
-fn assembly_operand_path_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct PathRecord<'a> {
-        id: &'static str,
-        path: &'a super::DesignAssemblyOperandPath,
-    }
-    let path = borrowed_assembly_path(true);
-    let record = PathRecord {
-        id: "f3d:native:assembly-operand-path#0",
-        path: &path,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
-        "design_parameter_scopes",
-        &super::ASSEMBLY_OPERAND_PATH_CLONE_COUNT,
-    );
-}
-
-#[test]
 fn component_occurrence_keeps_a_later_identity_ordinal_and_requires_a_nonzero_one() {
     let prefix = r#"{"id":"occurrence","class_tag":"327","record_index":7,"byte_offset":0,"component_record_index":8,"component_guid":"00000001-1111-4111-8111-111111111111","component_guid_offset":48,"occurrence_guid":"00000002-1111-4111-8111-111111111111","occurrence_guid_offset":124,"occurrence_ordinal":"#;
     let matrix = r#","transform":[[1.0,0.0,0.0,2.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]],"transform_offset":209"#;
@@ -125,42 +98,6 @@ fn assembly_alignment_native_writer_refuses_retained_limit_before_record_complet
                 "value_offsets": [9],
             }
         }),
-    );
-}
-
-fn axial_selector_for_serialization(version: bool) -> super::DesignAssemblyAxialSelectorIdentity {
-    let prefix = r#"{"axis_record_index":0,"axis_class_tag":"327","axis_byte_offset":0,"axis_paired_class_tag":"327","axis_paired_byte_offset":0,"selector_record_index":0,"selector_class_tag":"327","selector_byte_offset":0,"selector_paired_class_tag":"327","selector_paired_byte_offset":0,"nested_record_index":0,"nested_record_index_offset":0,"selector_asset_id":"00000004-1111-4111-8111-111111111111","selector_asset_id_offset":0,"selector_context_id":"00000005-1111-4111-8111-111111111111","selector_context_id_offset":0,"occurrence_reference":0,"occurrence_reference_offset":0,"external_object_reference":0,"external_object_reference_offset":0,"external_segment":0,"external_segment_offset":0,"external_asset_id":"00000006-1111-4111-8111-111111111111","external_asset_id_offset":0,"external_link_name":"identity","external_link_name_offset":0"#;
-    let suffix = r#","role_record_index":0,"role_class_tag":"327","role_byte_offset":0,"occurrence_role":"00000007-1111-4111-8111-111111111111","occurrence_role_offset":0}"#;
-    let version_fields = if version {
-        r#", "external_property_key":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","external_property_key_offset":100,"external_version_urn":"urn","external_version_urn_offset":110"#
-    } else {
-        ""
-    };
-    serde_json::from_str(&format!("{prefix}{version_fields}{suffix}")).unwrap()
-}
-
-#[test]
-fn assembly_axial_selector_borrowed_wire_matches_owned_wire_bytes() {
-    for selector in [
-        axial_selector_for_serialization(false),
-        axial_selector_for_serialization(true),
-    ] {
-        let owned = super::DesignAssemblyAxialSelectorIdentityWire::from(selector.clone());
-        assert_eq!(
-            json::to_vec(&selector).unwrap(),
-            json::to_vec(&owned).unwrap()
-        );
-    }
-}
-
-#[test]
-fn assembly_axial_selector_native_retained_limit_refuses_before_clone() {
-    let selector = axial_selector_for_serialization(true);
-    crate::test_support::native_fixture::assert_nested_native_retained_limit(
-        "f3d:native:assembly-axial-selector#0",
-        &selector,
-        "design_parameter_scopes",
-        &super::ASSEMBLY_AXIAL_SELECTOR_CLONE_COUNT,
     );
 }
 

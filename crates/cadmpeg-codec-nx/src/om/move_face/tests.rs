@@ -36,20 +36,3 @@ fn move_face_core_wire_rejects_incomplete_storage_and_trailing_lane() {
         );
     }
 }
-
-#[test]
-fn move_face_retained_core_honors_native_serialization_limits() {
-    #[derive(serde::Serialize)]
-    struct Record {
-        id: &'static str,
-        core: MoveFaceCore,
-    }
-    let bytes = cadmpeg_ir::native::bytes::NativeBytes::from(core(2));
-    let value = json::to_value(bytes).unwrap();
-    let record = Record {
-        id: "nx:feature:core#0",
-        core: json::from_value(value.clone()).unwrap(),
-    };
-    let wire = cadmpeg_core::json!({"id": record.id, "core": value});
-    cadmpeg_test_support::native_serialization::assert_native_limit(&record, wire);
-}

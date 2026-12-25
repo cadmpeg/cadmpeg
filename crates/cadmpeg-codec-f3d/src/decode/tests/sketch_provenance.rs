@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
@@ -15,8 +15,7 @@ use crate::design::sketches::{
 };
 use crate::native::F3dNative;
 use crate::records::sketch_geometry::{
-    SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchPointClosure,
-    SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
+    SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchPointDraft,
 };
 use crate::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
@@ -49,25 +48,12 @@ fn placement(record_index: u32) -> DesignSketchPlacement {
 
 fn point() -> SketchPoint {
     SketchPoint::try_from(SketchPointDraft {
-        id: "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-point#30"
-            .to_owned(),
-        record_index: 30,
-        owner_reference: None,
-        geometry_group: None,
-        class_tag: "256".to_owned().try_into().unwrap(),
         byte_offset: 30,
-        coordinate_offset: 141,
-        companion: SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
-        record_form: SketchPointRecordForm::version11(
+        ..crate::design::test_support::sketch_point_draft(
+            "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-point#30"
+                .to_owned(),
             30,
-            SketchPointClosure::Selector0State0,
-            Some(2),
-            0.0,
-        ),
-        paired_reference: 0,
-        coordinates: Point2::new(0.0, 0.0),
+        )
     })
     .unwrap()
 }

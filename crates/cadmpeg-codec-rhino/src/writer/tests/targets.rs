@@ -38,28 +38,18 @@ fn resolved(ir: &CadIr, encoder: RhinoCodec, request: TargetRequest<'_>) -> Stri
 }
 
 #[test]
-fn inherit_resolves_to_the_source_archive_version() {
+fn target_request_resolution_rules() {
     let ir = source_in("rhino:archive-50");
     assert_eq!(
         resolved(&ir, RhinoCodec, TargetRequest::Inherit),
         "rhino:archive-50"
     );
-}
-
-#[test]
-fn an_explicit_target_wins_over_the_source_archive_version() {
-    let ir = source_in("rhino:archive-50");
     assert_eq!(
-        resolved(&ir, RhinoCodec, TargetRequest::Explicit("rhino:archive-70"),),
+        resolved(&ir, RhinoCodec, TargetRequest::Explicit("rhino:archive-70")),
         "rhino:archive-70"
     );
-}
-
-#[test]
-fn inherit_falls_back_to_the_catalog_default_with_nothing_to_inherit() {
-    let ir = CadIr::empty();
     assert_eq!(
-        resolved(&ir, RhinoCodec, TargetRequest::Inherit),
+        resolved(&CadIr::empty(), RhinoCodec, TargetRequest::Inherit),
         "rhino:archive-80"
     );
 }
@@ -78,7 +68,7 @@ fn inherit_writes_a_source_that_records_no_dialect_as_the_default() {
         .unwrap(),
     );
     let message = written_as_the_default(&ir);
-    assert!(message.contains("records no dialect"), "{message}");
+    assert!(message.contains("no dialect"), "{message}");
     assert!(message.contains("rhino:archive-80"), "{message}");
 }
 

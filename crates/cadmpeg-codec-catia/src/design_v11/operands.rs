@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchEntityId, SketchId};
@@ -27,7 +27,7 @@ use super::classes;
 use super::dimensions::{degrees_to_radians, feature_id, parameter_id, scalar_kind, Found};
 use super::names::Names;
 use super::placements::{principal_plane, Placements};
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::native::display::stated_text;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::StoredValue;
@@ -37,6 +37,7 @@ use crate::operation::{
     Operation, OwnedScalar, PatternOperands, RadiusAt, Recess, RoundFaces, ScalarKind, Selected,
     SketchPick, Slope, Target,
 };
+use crate::sketch::contours;
 use crate::sketch::record::SketchRecord;
 
 mod shapes;
@@ -298,7 +299,7 @@ impl Open {
             (
                 self.profiles,
                 CatiaLossCode::DesignProfileContoursAssumed,
-                "feature(s) take their whole profile sketch; the contours of the sketch that each uses are not read",
+                "feature(s) take their whole profile sketch; no record shows that each uses every contour of it",
             ),
             (
                 self.unread_profiles,
@@ -325,7 +326,7 @@ impl Open {
                 losses.push(code.note(format!(
                     "{} {statement}: {}",
                     features.len(),
-                    identity_statement(&features),
+                    NamedCount::of(&features),
                 )));
             }
         }
@@ -972,11 +973,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         if drawn.is_none() && record.fields().contains(name) {
             self.open.unread_profiles.push(record.object.id.clone());
         }
-        if matches!(
-            &drawn,
-            Some(Drawn::Sketch(pick)) if matches!(pick.target, PickTarget::Sketch(_))
-        ) {
-            self.open.profiles.push(record.object.id.clone());
+        if let Some(Drawn::Sketch(SketchPick {
+            target: PickTarget::Sketch(sketch),
+            ..
+        })) = &drawn
+        {
+            let sketch = self.sketches.values().find(|record| record.id == *sketch);
+            let generators = self.names.generators(record.entity.entity_id);
+            if !sketch.is_some_and(|sketch| contours::each_used(sketch, &generators)) {
+                self.open.profiles.push(record.object.id.clone());
+            }
         }
         Ok(drawn)
     }
