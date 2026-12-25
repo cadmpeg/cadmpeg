@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse typed Design body-presentation and browser-node records.
 
-use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{is_guid_prefix, local_reference_target, lp_utf16_bytes, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 #[cfg(test)]
@@ -22,9 +21,12 @@ use crate::design::decode::meta::{
 use crate::design::decode::sketch::{
     parse_genesis_entity_header, parse_settled_entity_header, NamedEntityHeader,
 };
+use cadmpeg_f3d_native::bytes::{
+    is_guid_prefix, local_reference_target, lp_utf16_bytes, take_reference,
+};
 
-use crate::records::entity_header::{DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
-use crate::records::presentation::{
+use cadmpeg_f3d_native::records::entity_header::{DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
+use cadmpeg_f3d_native::records::presentation::{
     is_physical_material_token, lp_visual_token, APPEARANCE_LIBRARY_ID,
     BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_MATERIAL_ENVELOPE_ID,
     BODY_PRESENTATION_TYPE_GUID, BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID,
@@ -53,9 +55,9 @@ pub(crate) struct PresentationMaterial {
     pub(crate) body_name: Option<String>,
     pub(crate) physical_token: String,
     pub(crate) physical_token_offset: u64,
-    pub(crate) visual_guid: crate::records::references::DesignVisualToken,
+    pub(crate) visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken,
     pub(crate) visual_guid_offset: u64,
-    pub(crate) visual_preset: Option<crate::records::identity::Located<String>>,
+    pub(crate) visual_preset: Option<cadmpeg_f3d_native::records::identity::Located<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,7 +73,7 @@ pub(crate) struct BodyPresentation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BodyPresentationOwner {
     Named {
-        entity_id: crate::records::identity::DesignEntityId,
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId,
         entity_id_offset: u64,
     },
     Bare,
@@ -119,7 +121,7 @@ fn browser_node_records_from_frames(
                 .design_type
                 .base_type_guid
                 .value()
-                .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
                 .is_some_and(|base| base.eq_ignore_ascii_case(BROWSER_NODE_BASE_TYPE_GUID))
         {
             return Err(crate::design::text::malformed_design(format_args!(
@@ -400,7 +402,7 @@ fn body_presentations_from_frames(
                 .design_type
                 .base_type_guid
                 .value()
-                .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
                 .is_some_and(|base| base.eq_ignore_ascii_case(BODY_PRESENTATION_BASE_TYPE_GUID))
         {
             return Err(crate::design::text::malformed_design(format_args!(
@@ -610,7 +612,8 @@ fn presentation_material(
         let Some((visual_guid, after_visual)) = lp_visual_token(bytes, visual_at) else {
             continue;
         };
-        let Ok(visual_guid) = crate::records::references::DesignVisualToken::try_from(visual_guid)
+        let Ok(visual_guid) =
+            cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(visual_guid)
         else {
             continue;
         };
@@ -664,9 +667,11 @@ fn presentation_material(
             physical_token_offset: u64_from_index(token_at + 4),
             visual_guid,
             visual_guid_offset: u64_from_index(visual_at + 4),
-            visual_preset: visual_preset.map(|(at, value)| crate::records::identity::Located {
-                value,
-                offset: u64_from_index(at + 4),
+            visual_preset: visual_preset.map(|(at, value)| {
+                cadmpeg_f3d_native::records::identity::Located {
+                    value,
+                    offset: u64_from_index(at + 4),
+                }
             }),
         });
     }
@@ -752,7 +757,8 @@ fn bare_presentation_material(
         let Some((visual_guid, after_visual)) = lp_visual_token(bytes, visual_at) else {
             continue;
         };
-        let Ok(visual_guid) = crate::records::references::DesignVisualToken::try_from(visual_guid)
+        let Ok(visual_guid) =
+            cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(visual_guid)
         else {
             continue;
         };
@@ -905,8 +911,10 @@ enum LocalReference {
 fn local_reference_value(bytes: &[u8], at: &mut usize) -> Option<LocalReference> {
     let reference = take_reference(bytes, at)?;
     match reference {
-        crate::bytes::Reference::Null => Some(LocalReference::Null),
-        crate::bytes::Reference::Local { target, .. } => Some(LocalReference::Target(target)),
+        cadmpeg_f3d_native::bytes::Reference::Null => Some(LocalReference::Null),
+        cadmpeg_f3d_native::bytes::Reference::Local { target, .. } => {
+            Some(LocalReference::Target(target))
+        }
         _ => None,
     }
 }
@@ -1050,13 +1058,14 @@ mod tests {
     use std::collections::HashMap;
 
     use super::{body_presentations, BodyPresentationOwner};
-    use crate::bytes::lp_utf16_bytes;
     use crate::design::test_support::{design_type, primary_record};
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::records::entity_header::{
+    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+    use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
+    use cadmpeg_f3d_native::records::entity_header::{
         SegmentTypeData, DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION,
     };
-    use crate::records::presentation::{
+    use cadmpeg_f3d_native::records::presentation::{
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID,
         BODY_PRESENTATION_MATERIAL_ENVELOPE_ID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
@@ -1064,7 +1073,6 @@ mod tests {
         BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
         PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 
     const SCENE_NODE_TAIL: [u8; 11] = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 

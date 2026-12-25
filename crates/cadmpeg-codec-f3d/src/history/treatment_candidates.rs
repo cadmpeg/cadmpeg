@@ -4,10 +4,12 @@
 use super::body_closures::stable_ref;
 use super::topology_cache::BoundaryEdges;
 use super::treatment_index::TreatmentCache;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
-use crate::history_records::surface_rows::StateRows;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology, PagedSlots, SharedVec};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, KeyedRows};
+use cadmpeg_f3d_native::history_records::surface_rows::StateRows;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalRelation, AsmHistoricalTopology, PagedSlots, SharedVec,
+};
 
 pub(super) fn terminal_edge_recipe_faces(
     primary: &[cadmpeg_ir::ids::FaceId],
@@ -22,21 +24,22 @@ pub(super) fn terminal_edge_recipe_faces(
 }
 
 pub(super) fn terminal_edge_recipe_reference_faces(
-    references: &[crate::records::dimensions::DesignRecipeReference],
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     local_topology_references: Option<&[std::num::NonZeroU32]>,
 ) -> Result<Vec<Vec<cadmpeg_ir::ids::FaceId>>, cadmpeg_core::CodecError> {
     let mut selected = Vec::new();
-    let mut append = |reference: &crate::records::dimensions::DesignRecipeReference| {
-        let faces = if reference.candidate_faces.is_empty() {
-            &reference.alternate_selector_faces
-        } else {
-            &reference.candidate_faces
-        };
-        let faces = faces.clone();
+    let mut append =
+        |reference: &cadmpeg_f3d_native::records::dimensions::DesignRecipeReference| {
+            let faces = if reference.candidate_faces.is_empty() {
+                &reference.alternate_selector_faces
+            } else {
+                &reference.candidate_faces
+            };
+            let faces = faces.clone();
 
-        selected.push(faces);
-        Ok::<(), cadmpeg_core::CodecError>(())
-    };
+            selected.push(faces);
+            Ok::<(), cadmpeg_core::CodecError>(())
+        };
     if let Some(ordinals) = local_topology_references {
         for ordinal in ordinals {
             if let Some(reference) = usize::try_from(ordinal.get())
@@ -62,7 +65,7 @@ pub(super) fn treatment_radius_candidates<'a>(
     preceding: &'a AsmHistoricalTopology,
     deleted_edges: &[i64],
     treatment_cache: &mut TreatmentCache<'a>,
-) -> Vec<crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate> {
+) -> Vec<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate> {
     treatment_edge_candidates(
         result_candidate_faces,
         inserted_faces,
@@ -82,7 +85,7 @@ pub(super) fn treatment_edge_candidates<'a>(
     deleted_edges: &[i64],
     treatment_cache: &mut TreatmentCache<'a>,
 ) -> (
-    Vec<crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate>,
+    Vec<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate>,
     Vec<i64>,
 ) {
     if inserted_faces.is_empty() {
@@ -137,7 +140,7 @@ pub(super) fn treatment_edge_candidates<'a>(
             transitions_out.push(edge);
             if let Some(radius) = radius {
                 radii_out.push(
-                    crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
+                    cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate {
                         edge_slot: edge,
                         radius,
                     },
@@ -422,7 +425,7 @@ pub(super) fn unique_face_carriers(topology: &AsmHistoricalTopology) -> FastMap<
 #[cfg(test)]
 mod tests {
     use super::{treatment_face_supports, BoundaryEdges};
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalRelation,
         AsmHistoricalTopology,
     };

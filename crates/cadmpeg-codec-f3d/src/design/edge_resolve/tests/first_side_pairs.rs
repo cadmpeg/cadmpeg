@@ -3,10 +3,12 @@
 
 use super::{group, recipe_edge_operand};
 use crate::design::edge_resolve::EdgeTreatmentInputs;
-use crate::records::identity::Located;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::edge_recipe::{DesignEdgeRecipeStructure, DesignTopologyRecipeSide};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::edge_recipe::{
+    DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+};
 
 const DELETED: [i64; 6] = [10, 11, 12, 13, 20, 21];
 
@@ -24,7 +26,7 @@ fn reference_context(
     face_slot: Option<usize>,
     shared_edge_slots: &[i64],
     changed_reference_edge_slots: &[i64],
-) -> crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
     let preceding_faces: Vec<_> = face_slot
         .map(|slot| format!("f3d:brep:entity#{slot}"))
         .into_iter()
@@ -79,9 +81,9 @@ fn members() -> Vec<DesignEdgeOperand> {
 fn bind_state_group(
     group_record_index: u32,
     operands: &[DesignEdgeOperand],
-    identities: &[crate::records::topology::edge_identity::DesignEdgeIdentityOperand],
+    identities: &[cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand],
     selection: crate::design::edge_resolve::group_edges::GroupEdges,
-) -> crate::records::topology::construction::DesignConstructionOperandGroup {
+) -> cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup {
     let mut selection_group = group(group_record_index, 1);
     selection_group
         .try_set_members(
@@ -313,7 +315,7 @@ fn group_edges_bind_skips_peeling_when_recipe_and_identity_conflict() {
         two_reference_operand(12, [&[22, 23], &[22, 23]], &[20, 21, 22, 23]),
         two_reference_operand(13, [&[22, 23], &[22, 23]], &[20, 21, 22, 23]),
     ];
-    let conflicting: crate::records::topology::edge_identity::DesignEdgeIdentityOperand =
+    let conflicting: cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:test:edge-id-10",
             "scope_record_index": 1,

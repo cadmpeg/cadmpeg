@@ -2,14 +2,16 @@
 //! The one specification that the prefix of a version-0 `Chamfer` scope stores.
 
 use super::chamfer_set::spec_owners;
-use crate::bytes::{take_reference, Reference};
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::layout::chamfer_scope_prologue as prologue;
-use crate::records::feature::chamfer_set::{DesignChamferSetSpec, DesignChamferSpecification};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::{take_reference, Reference};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::chamfer_set::{
+    DesignChamferSetSpec, DesignChamferSpecification,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
 

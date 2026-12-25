@@ -3,12 +3,12 @@
 //! `Hem` recipe bind.
 
 use super::one_side_recipes::{bind_recipe, bind_recipe_updating, Names};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 const TOP: i64 = 21;
 const FRONT: i64 = 22;

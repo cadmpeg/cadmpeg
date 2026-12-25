@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body recipe operands and frames.
 
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
 use crate::design::decode::dimension_frames::RecipeTags;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
 use crate::layout::{
     body_recipe_family_name_frame as body_recipe_end, body_recipe_single_entry as recipe_record,
     indexed_design_record_header as indexed_header,
@@ -13,18 +11,20 @@ use crate::layout::{
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::sketch_links::PersistentSubentityTag;
-use crate::records::topology::body_recipe::{
-    DesignBodyRecipeOperand, DesignBodyRecipeReference, DesignOperandOwner,
-};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeReference, DesignOperandOwner,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
 use std::collections::HashMap;
 
 pub(crate) fn body_recipe_serialization_form_losses(
@@ -74,7 +74,9 @@ pub(crate) fn decode_body_recipe_operands(
     }
     let hole_scopes: std::collections::HashSet<_> = scopes
         .iter()
-        .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole)
+        .filter(|scope| {
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
+        })
         .map(|scope| (native_stream(&scope.id), scope.record_index))
         .collect();
     let cut_scopes: HashMap<_, _> = scopes
@@ -148,7 +150,7 @@ pub(crate) fn decode_body_recipe_operands(
     }
     for scope in scopes.iter().filter(|scope| {
         scope.combine_operation().is_some()
-            || scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole
+            || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
     }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -558,7 +560,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
         cursor = cursor.checked_add(12)?;
     }
     let nested_reference_at = cursor;
-    let nested_reference = crate::bytes::take_reference(bytes, &mut cursor)?;
+    let nested_reference = cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?;
     let nested_record_index = nested_reference.local()?.0;
     if View::u32_le_at(bytes, cursor)? != 1 {
         return None;
@@ -580,7 +582,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
     }
     let recipe_id = recipe.id.clone();
     DesignBodyRecipeOperand::try_new(
-        crate::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
+        cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
             id: String::new(),
             scope_record_index,
             owner,
@@ -591,7 +593,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
             asset_id_offset: u64::try_from(asset_id_at + 4).ok()?,
             context_id: context_id.try_into().ok()?,
             context_id_offset: u64::try_from(after_asset_id + 4).ok()?,
-            selector_tail: Some(crate::records::identity::Located {
+            selector_tail: Some(cadmpeg_f3d_native::records::identity::Located {
                 value: selector_tail,
                 offset: u64::try_from(selector_tail_at).ok()?,
             }),

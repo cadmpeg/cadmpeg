@@ -2,11 +2,11 @@
 
 use super::{push_genesis_block, push_reference};
 use crate::design::test_support::parameter_record;
-use crate::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
-use crate::records::parameters::{
+use cadmpeg_f3d_native::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
-use crate::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 pub(super) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 pub(super) const OWNER: u32 = 70;
@@ -64,7 +64,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
     document.record_index = 5;
     let dimension = parameter(Some(OWNER), "Linear Dimension-2", owner_offset + 10);
     let owner = DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
+        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 104,
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
@@ -82,7 +82,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
     let companion = DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#72",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         owner_offset + 20,
         DesignClassTag::try_from("408".to_owned()).unwrap(),
@@ -94,17 +94,19 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
     let entity = DesignEntityHeader {
         id: format!(
             "{}:entity#{SKETCH_ENTITY}",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         byte_offset: 0,
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH_ENTITY}"))
-            .unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+            "0_{SKETCH_ENTITY}"
+        ))
+        .unwrap(),
         class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
         optional_slot_present: false,
         registration: DesignEntityRegistration::new(
-            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
             None,
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
         )
         .unwrap(),
     };
@@ -114,8 +116,12 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         let owners = [owner];
         let companions = [companion];
         let entities = [entity];
-        let header = |stream: &str| crate::records::decal::DesignRecordHeader {
-            id: format!("{}:record#{}", crate::ids::native_scope(stream), OWNER + 1),
+        let header = |stream: &str| cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+            id: format!(
+                "{}:record#{}",
+                cadmpeg_f3d_native::ids::native_scope(stream),
+                OWNER + 1
+            ),
             record_index: OWNER + 1,
             class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
             byte_offset: owner_offset + 60,
@@ -124,7 +130,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         let foreign_owner = [header("FusionAssetName[Active]/Design2/BulkStream.dat")];
         let decode_with =
             |parameters: &[DesignParameter],
-             headers: &[crate::records::decal::DesignRecordHeader]| {
+             headers: &[cadmpeg_f3d_native::records::decal::DesignRecordHeader]| {
                 let inputs = super::super::DimensionDecodeInputs {
                     scan,
                     placements: &[],
@@ -157,7 +163,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         null_owner.record_index = 5;
         assert_ne!(
             null_owner.kind(),
-            crate::records::parameters::DesignParameterKind::User
+            cadmpeg_f3d_native::records::parameters::DesignParameterKind::User
         );
         assert_eq!(null_owner.owner_record_index(), None);
         let frames = decode(&[null_owner, dimension.clone()]);

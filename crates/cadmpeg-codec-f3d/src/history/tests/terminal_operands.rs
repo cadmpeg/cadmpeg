@@ -2,7 +2,9 @@
 //! Terminal edges named by counted-name recipe operands.
 
 use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
-use crate::records::topology::edge_recipe::{DesignEdgeRecipeStructure, DesignTopologyRecipeSide};
+use cadmpeg_f3d_native::records::topology::edge_recipe::{
+    DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+};
 
 fn side(header_value: i32, scalars: [i32; 2]) -> DesignTopologyRecipeSide {
     DesignTopologyRecipeSide {

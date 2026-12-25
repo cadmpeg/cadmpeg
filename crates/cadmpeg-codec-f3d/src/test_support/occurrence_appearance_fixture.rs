@@ -7,7 +7,9 @@ use super::protein_fixture::generated_instance_properties_for;
 use super::smbh_geometry_fixture::synthetic_geometry_smbh;
 use super::zip_fixture::protein_asset;
 use super::{lp_utf16, push_reference_u64};
-use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
+use cadmpeg_f3d_native::records::presentation::{
+    APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID,
+};
 
 const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
 

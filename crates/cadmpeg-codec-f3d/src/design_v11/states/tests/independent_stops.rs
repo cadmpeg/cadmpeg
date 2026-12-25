@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 
 const BULK: &str = "f3d:Design/BulkStream.dat";
 

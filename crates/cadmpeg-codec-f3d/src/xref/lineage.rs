@@ -13,7 +13,7 @@ use cadmpeg_ir::products::ExternalDocument;
 
 use super::{message_name, XrefTable};
 use crate::loss::F3dLossCode;
-use crate::records::xref::RequiredXrefText;
+use cadmpeg_f3d_native::records::xref::RequiredXrefText;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LineageMembers {

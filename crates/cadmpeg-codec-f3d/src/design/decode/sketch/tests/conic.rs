@@ -5,7 +5,7 @@ use crate::design::decode::sketch::{
     decode_conic, decode_unreferenced_conic, SKETCH_CONIC_TYPE, SKETCH_CURVE_BASE_TYPE,
     TXT_TAG_OUTLINE_CURVE_TOKEN, UNREFERENCED_SKETCH_CONIC_VERSION,
 };
-use crate::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::math::Point3;
 
 fn conic_payload(rho: f64, degree: u32, weights: [f64; 3], last_knot: f64) -> Vec<u8> {
@@ -241,7 +241,7 @@ fn decode_conic_stream(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> (
-    crate::records::sketch_geometry::SketchCurveIdentity,
+    cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let mut losses = Vec::new();

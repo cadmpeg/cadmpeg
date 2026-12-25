@@ -3,10 +3,12 @@
 
 use super::*;
 use crate::design_v11::extrude::tests::profile_place::{component, place, raised};
-use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{DesignLoftConstruction, DesignSweepConstruction};
-use crate::records::feature::scope::DesignSweepScope;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignLoftConstruction, DesignSweepConstruction,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignSweepScope;
 
 const HOLDER: &str = "the component that holds a selection of the feature";
 

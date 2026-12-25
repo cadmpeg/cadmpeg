@@ -5,7 +5,7 @@ use crate::test_support::native_fixture::f3d_native_mut;
 
 #[test]
 fn validation_names_a_repeated_occurrence_guid() {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
@@ -14,8 +14,10 @@ fn validation_names_a_repeated_occurrence_guid() {
     let occurrence = |record_index: u32| {
         DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
             id: format!("f3d:Design/BulkStream.dat:design-component-occurrence#{record_index}"),
-            class_tag: crate::records::references::DesignClassTag::try_from("339".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "339".to_owned(),
+            )
+            .unwrap(),
             record_index,
             byte_offset: u64::from(record_index) * 1_000,
             component_record_index: 700,
@@ -48,11 +50,11 @@ fn validation_names_a_repeated_occurrence_guid() {
 
 #[test]
 fn validation_admits_a_reflected_occurrence_placement() {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
-    use crate::records::sketch_placement::SketchPlacementMatrix;
+    use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
     let reflected = [
         [-1.0, 0.0, 0.0, 0.0],
@@ -78,7 +80,10 @@ fn validation_admits_a_reflected_occurrence_placement() {
     }
     let occurrence = DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
         id: "f3d:Design/BulkStream.dat:design-component-occurrence#100".to_owned(),
-        class_tag: crate::records::references::DesignClassTag::try_from("351".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "351".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
         byte_offset: 100_000,
         component_record_index: 700,

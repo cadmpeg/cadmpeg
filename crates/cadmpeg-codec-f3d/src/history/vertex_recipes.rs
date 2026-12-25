@@ -8,11 +8,11 @@ use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
-use crate::history_records::states::{histories_of_scope, scope_state_pair};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::work_geometry::DesignVertexResolution;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexResolution;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
@@ -77,12 +77,12 @@ struct DatumStates {
 }
 
 fn datum_states(
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> HashMap<usize, DatumStates> {
-    use crate::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
     let order = crate::design::features::ordinals(scopes, timelines);
     let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
@@ -114,8 +114,8 @@ fn datum_states(
 }
 
 pub(super) fn prepare_vertex_recipe_history(
-    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
-    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
+    scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> (VertexRecipePlan, Vec<(usize, usize, VertexRecipeJob)>) {
@@ -158,8 +158,9 @@ pub(super) fn prepare_vertex_recipe_history(
         } else if let Some(construction) = scope.work_plane_construction_mut() {
             construction.clear_resolution();
             read(plane_entries.len(), states, &|| Datum::Plane {
-                transform: transform
-                    .map(crate::records::sketch_placement::SketchPlacementMatrix::rows),
+                transform: transform.map(
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::rows,
+                ),
                 names: construction
                     .inputs()
                     .each_ref()
@@ -268,7 +269,7 @@ fn assumed_state_loss(scope_id: &str, state_id: i64) -> LossNote {
 pub(super) fn finish_vertex_recipe_history(
     plan: VertexRecipePlan,
     outcomes: impl IntoIterator<Item = Result<VertexRecipeOutcome, CodecError>>,
-    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
+    scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut points = HashMap::<usize, Vec<_>>::new();
     let mut planes = HashMap::<usize, Vec<_>>::new();
@@ -337,8 +338,8 @@ pub(super) fn finish_vertex_recipe_history(
 
 #[cfg(test)]
 pub(crate) fn bind_vertex_recipe_history(
-    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
-    timelines: &[crate::records::entity_header::DesignFeatureTimeline],
+    scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Result<Vec<LossNote>, CodecError> {
@@ -358,22 +359,22 @@ pub(crate) fn bind_vertex_recipe_history(
 pub(super) struct VertexHistoryJob<'a> {
     position: usize,
     previous_state_id: i64,
-    operand: &'a mut crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand,
+    operand: &'a mut cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand,
 }
 
 pub(super) fn prepare_edge_treatment_vertex_history<'a>(
-    operands: &'a mut [crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    operands: &'a mut [cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Vec<(usize, usize, VertexHistoryJob<'a>)> {
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
         operand.recipe.resolution = None;
-        let stream = crate::ids::native_stream(&operand.id);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
         let mut matching_scopes = scopes.iter().filter(|scope| {
             scope.record_index == operand.scope_record_index
-                && crate::ids::native_stream(&scope.id) == stream
+                && cadmpeg_f3d_native::ids::native_stream(&scope.id) == stream
         });
         let Some(scope) = matching_scopes.next() else {
             continue;
@@ -438,8 +439,8 @@ pub(super) fn visit_edge_treatment_vertex_group(
 }
 
 pub(crate) fn bind_edge_treatment_vertex_history(
-    operands: &mut [crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    operands: &mut [cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Result<(), cadmpeg_core::CodecError> {

@@ -106,8 +106,8 @@ fn source_stream(
     members: &[(u32, u32)],
 ) -> (Vec<u8>, std::sync::Arc<crate::metastream::MetaStream>) {
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
     let mut stream = record(8, 25 + 11 * members.len());
     stream[4..7].copy_from_slice(b"256");
@@ -186,7 +186,7 @@ fn scope_validation_requires_the_operation_type_and_version() {
         .to_owned()
         .try_into()
         .unwrap();
-    row.base_type_guid = crate::records::entity_header::BaseTypeGuid::Guid {
+    row.base_type_guid = cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
         value: "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF"
             .to_owned()
             .try_into()
@@ -211,7 +211,7 @@ fn scope_validation_requires_the_operation_type_and_version() {
 
 #[test]
 fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut stream = record(7, 25);
@@ -262,7 +262,7 @@ fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
 
 #[test]
 fn combine_and_plane_cut_charge_only_the_source_fields_read() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     for (kind, guid, version) in [

@@ -7,8 +7,8 @@ use cadmpeg_ir::products::Occurrence;
 
 use crate::design::components::paths::{carriers_by_record, follow_chain};
 use crate::design::components::LocalComponentSources;
-use crate::ids::native_stream;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 pub(crate) fn mark(
     references: &mut [XrefReference],

@@ -5,11 +5,12 @@ use super::rectangular_pattern_direction_frame;
 use crate::test_support::push_marked_reference;
 
 fn with_record_length(
-    mut axis: crate::records::feature::patterns::DesignCircularPatternAxis,
+    mut axis: cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis,
     length: u32,
-) -> crate::records::feature::patterns::DesignCircularPatternAxis {
-    let crate::records::feature::patterns::DesignCircularPatternAxis::Inline {
-        record_length, ..
+) -> cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis {
+    let cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis::Inline {
+        record_length,
+        ..
     } = &mut axis
     else {
         panic!("inline axis expected")
