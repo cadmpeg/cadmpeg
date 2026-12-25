@@ -308,6 +308,34 @@ fn sheet_features_with_a_solid_operation_state_it() {
     assert!(assumed(&result));
 
     let result = user(
+        feature("CATSmCutOut")
+            .one("CATSmCutOutProfile", SKETCH)
+            .one("CATSmCutOutStartLimit", 31)
+            .one("CATSmCutOutEndLimit", 34),
+        vec![
+            sketch(),
+            NamedEntity::new(31, "Limit")
+                .one("Type", 32)
+                .one("Length", 33),
+            NamedEntity::new(32, "PrismLimitType").stores(Stored::Integer(6)),
+            length(33, "Depth", 4.0),
+            NamedEntity::new(34, "Limit")
+                .one("Type", 35)
+                .one("Length", 36),
+            NamedEntity::new(35, "PrismLimitType").stores(Stored::Integer(2)),
+            length(36, "Depth", 8.0),
+        ],
+    );
+    let cut = operation(result.ir(), USER);
+    assert_eq!(cut["span"]["start"]["kind"], "next");
+    assert_eq!(cut["span"]["end"]["kind"], "next");
+    assert_eq!(
+        cut["native_options"]["catia:CATSmCutOutStartLimitType"]["value"]["value"].as_i64(),
+        Some(6)
+    );
+    assert!(cut["native_options"]["catia:CATSmCutOutEndLimitType"].is_null());
+
+    let result = user(
         feature("CATSHM_Mirror")
             .one("MirroringPlane", PLANE)
             .one("ObjectToMirror", 31),

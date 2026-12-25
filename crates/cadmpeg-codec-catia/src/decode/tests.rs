@@ -538,3 +538,30 @@ fn preview_refused_by_budget_is_charged_and_omitted() {
         losses[0].message
     );
 }
+
+#[test]
+fn author_with_control_character_is_stripped_and_charged() {
+    use crate::test_support::test_container::{outer_package_catpart, property_sets_stream};
+
+    let props = property_sets_stream(
+        false,
+        &[(
+            "CATSummaryInformation",
+            &[("Author", 14, b"Author\x07Name")],
+        )],
+    );
+    let bytes = outer_package_catpart(&[("CATPropertySets", &props)]);
+    let decoded = CatiaCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode container with control character in author");
+    let source = decoded.ir().source.as_ref().expect("source metadata");
+    let author_key = cadmpeg_core::nonblank_literal!("author");
+    assert_eq!(source.attributes[&author_key], "AuthorName");
+    let losses: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|note| note.code == crate::loss::CatiaLossCode::HeaderControlsOmitted.kind())
+        .collect();
+    assert_eq!(losses.len(), 1, "{:?}", decoded.report().losses);
+}

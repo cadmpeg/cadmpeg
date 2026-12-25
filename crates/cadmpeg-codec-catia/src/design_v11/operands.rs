@@ -1139,7 +1139,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     /// Keep limit kind 6 (up through next) as a native option, because kinds
     /// 2 and 6 both transfer as `Limit::Next`.
-    fn keep_through_next(
+    pub(super) fn keep_through_next(
         &self,
         limit: &NamedRecord<'a>,
         role: &str,

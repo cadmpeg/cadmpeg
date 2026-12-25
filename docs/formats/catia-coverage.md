@@ -190,7 +190,9 @@ current levels require those matrices and representative fixtures.
   bytes. Summary metadata exposes `LastSaveVersion` (with optional `<HotFix>`
   or untagged text), `FirstStreamed`, `MinimalVersionToRead`, `CATBuildLevel`,
   `OMBDocument_0001` (save time in Unix seconds), and `Author` when present.
-  `CATUserProperties` text entries also transfer as source attributes.
+  `CATUserProperties` text entries also transfer as source attributes. Text
+  source attributes omit control characters and charge
+  `metadata.header-controls-omitted`.
 - A `CATStorageProperty` block whose tail is `3b 10` and sixteen zero bytes is the
   document's own save-time name. Exactly one nonempty name becomes the root definition's
   `source_name` and the source attribute `document_name`. An external-document
