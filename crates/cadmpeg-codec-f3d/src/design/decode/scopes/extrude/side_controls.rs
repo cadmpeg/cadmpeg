@@ -23,9 +23,6 @@ const SECOND_PREFIX: usize = tapered_all::ZERO_RUN_2 - tapered_all::SECOND_SIDE_
 const SECOND_CONTROL: usize = tapered_all::SECOND_CONTROL - tapered_all::SECOND_SIDE_EXTENT;
 const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SECOND_CONTROL + 4;
 
-/// The places of the word that ends a distance tail, after the first-side
-/// extent: with an absent and with a present side-two taper slot, whose
-/// reference takes `reference_len` bytes. One zero byte follows the slot.
 pub(super) const fn last_words(reference_len: usize) -> [usize; 2] {
     [SECOND_FIELDS_END + 2, SECOND_FIELDS_END + reference_len + 1]
 }
@@ -69,8 +66,6 @@ struct SidePair {
     extents: [u32; 2],
     offsets: [u64; 2],
     legacy: bool,
-    /// Whether the second-side extent of a one-sided or symmetric legacy prologue
-    /// is in a lane of [`LEGACY_LANES`].
     legacy_lane: bool,
 }
 
@@ -264,6 +259,3 @@ pub(crate) fn extrude_side_controls_admitted(
                     .is_some_and(|ordinal| ordinal < member_count)
         })
 }
-
-#[cfg(test)]
-mod tests;

@@ -317,9 +317,7 @@ pub(crate) fn resolve_targets(
 }
 
 enum Standing {
-    /// The document's, by the path to the occurrence from there.
     Document(Option<OccurrencePath>),
-    /// Those of the container of a link, where the container stands elsewhere.
     Container(OccurrenceId),
 }
 
@@ -355,9 +353,6 @@ impl Containers<'_> {
     }
 }
 
-/// Whether a view or an annotation names, as a name that stays unresolved, an
-/// object that the design projection reads as a feature. A depth without the
-/// design class does not hold it.
 pub(crate) fn targets_feature(
     ir: &CadIr,
     objects: &[ObjectRecord],
@@ -390,8 +385,6 @@ struct Placement {
     rotation: Option<Angle>,
 }
 
-/// The stored position and rotation of `record`. A projection group does not
-/// turn on its page.
 fn placement(record: &DrawingRecord, owned: &[&PropertyRecord]) -> Result<Placement, CodecError> {
     let position = match (scalar_property(owned, "X")?, scalar_property(owned, "Y")?) {
         (Some(x), Some(y)) => Some(FiniteVector::from([x, y])),
@@ -443,18 +436,11 @@ fn scale_from(
 }
 
 struct Graph<'a> {
-    /// The objects a page, a group, or a clip lists.
     listed: BTreeSet<&'a str>,
-    /// The records a group or a clip lists, which a page that lists them too
-    /// does not place.
     inside: BTreeSet<DrawingId>,
-    /// The anchor of the group that lists each record.
     anchors: BTreeMap<DrawingId, Option<DrawingId>>,
-    /// The group that lists each record.
     groups: BTreeMap<DrawingId, DrawingId>,
-    /// The stored scale of each record, and where the record takes it from.
     scales: BTreeMap<DrawingId, (Option<PositiveReal>, Option<ScaleFrom>)>,
-    /// The scale of the page that each record is on.
     pages: BTreeMap<DrawingId, Option<PositiveReal>>,
 }
 
@@ -565,7 +551,6 @@ fn one_link(
 struct Reader<'a, 'ctx> {
     record: &'a DrawingRecord,
     facts: Facts<'a, 'ctx>,
-    /// A list or a link of the record names more than the record states.
     members_left_out: bool,
 }
 

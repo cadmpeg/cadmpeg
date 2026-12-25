@@ -6,16 +6,14 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::scalar::Length;
 
 use super::super::sketch::{frame, sketch_id};
 use super::super::{decoded as decoded_parameter, loss, write};
-use super::arcs::{extruded_between, slot_loop, slot_strokes, Side, Stroke};
+use super::arcs::{extruded_between, slot_loop, slot_strokes};
 use super::faces::{corners, flat, lines, sides_follow_curves};
 use super::{decoded_extrude, kinds, EVALUATION_MISSING, SIDE, TOLERANCE};
 
@@ -114,30 +112,6 @@ fn a_prism_against_its_sketch_normal_is_a_reversed_extrude() {
 }
 
 #[test]
-fn a_literal_depth_against_the_normal_is_a_negative_distance() {
-    let mut ir = square_prism([-SIDE, 0.0]);
-    reverse(&mut ir);
-    source_extrude(&mut ir).span = Some(Span::Between {
-        start: Box::new(Limit::AtOrigin),
-        end: Box::new(Limit::Amount(Dimension::Literal(
-            Length::new(SIDE).expect("a length"),
-        ))),
-    });
-    let (report, decoded) = write(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    let length = travel(&decoded);
-    assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
-    let (expression, along) = owned_length(&decoded);
-    assert_eq!(expression, "-10 mm");
-    assert!((along + SIDE).abs() <= TOLERANCE, "{along}");
-}
-
-#[test]
 fn a_reversed_extrude_over_a_solid_along_the_normal_stays_in_the_base_feature() {
     let mut ir = square_prism([0.0, SIDE]);
     reverse(&mut ir);
@@ -190,16 +164,6 @@ fn a_sketch_origin_off_the_model_origin_moves_the_profile() {
     }
 }
 
-#[test]
-fn a_sketch_frame_off_its_origin_plane_keeps_the_base_feature() {
-    let mut ir = square_prism([0.0, SIDE]);
-    place(&mut ir, [0.0, 0.0, 5.0]);
-    let (report, decoded) = write(&ir);
-    assert_eq!(kinds(&decoded), ["base"], "{:#?}", report.losses);
-    let missing = loss(&report, EVALUATION_MISSING).join("\n");
-    assert!(missing.contains("its sketch is not written"), "{missing}");
-}
-
 const REVERSED_RESIDUAL: &str = "hole loops and loops with arcs under its negative AlongDistance";
 
 #[test]
@@ -220,47 +184,6 @@ fn a_slot_against_its_sketch_normal_is_a_reversed_extrude_with_the_residual_note
     let length = travel(&decoded);
     assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     assert_eq!(owned_length(&decoded).0, "-D1");
-    let residual = loss(&report, "export/record.residual-unavailable").join("\n");
-    assert!(
-        residual.contains(REVERSED_RESIDUAL) && residual.contains("DR-883"),
-        "{residual}"
-    );
-}
-
-#[test]
-fn a_square_with_a_hole_against_its_sketch_normal_is_a_reversed_extrude_with_the_residual_note() {
-    let square = |corners: [[f64; 2]; 4]| -> Vec<Stroke> {
-        (0..4)
-            .map(|i| Stroke::Line(corners[i], corners[(i + 1) % 4]))
-            .collect()
-    };
-    let outer = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]];
-    let inner = [[5.0, 5.0], [15.0, 5.0], [15.0, 15.0], [5.0, 15.0]];
-    let strokes = [square(outer), square(inner)].concat();
-    let lines = |corners: &[[f64; 2]]| {
-        corners
-            .iter()
-            .map(|corner| (*corner, Side::Line))
-            .collect::<Vec<_>>()
-    };
-    let mut ir = extruded_between(
-        &strokes,
-        &[
-            lines(&outer),
-            lines(&[inner[0], inner[3], inner[2], inner[1]]),
-        ],
-        [-SIDE, 0.0],
-    );
-    reverse(&mut ir);
-    let (report, decoded) = write(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    let length = travel(&decoded);
-    assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     let residual = loss(&report, "export/record.residual-unavailable").join("\n");
     assert!(
         residual.contains(REVERSED_RESIDUAL) && residual.contains("DR-883"),

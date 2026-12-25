@@ -37,8 +37,6 @@ pub(super) struct Plan<'a> {
     sets: Vec<(&'a Drawing, &'a DrawingSet)>,
     sheets: Vec<PlannedSheet<'a>>,
     views: BTreeMap<&'a str, PlannedView<'a>>,
-    /// The frame of each sheet, view, group and clip. `None` is a frame that is
-    /// at more than one place or at none.
     frames: BTreeMap<&'a str, Option<Frame<'a>>>,
     charges: Charges<'a>,
 }
@@ -55,7 +53,6 @@ struct PlannedView<'a> {
     drawing: &'a Drawing,
     view: &'a View,
     scale: Option<PositiveReal>,
-    /// What the group that lists the view shows.
     group: &'a [InstanceTarget<PmiTarget>],
 }
 
@@ -415,22 +412,17 @@ fn states(ir: &CadIr) -> HashMap<&str, &[BodyId]> {
 
 struct Writer<'b, 'a> {
     b: &'b mut Builder<'a>,
-    /// The context of the model, and that of the sheets and the views.
     model: Ref,
     flat: Ref,
     charges: Charges<'a>,
     contexts: PmiContexts<'a>,
     by_id: BTreeMap<&'a str, &'a Drawing>,
     areas: HashMap<&'a str, Ref>,
-    /// The cameras of each shape representation.
     cameras: BTreeMap<u64, Vec<Ref>>,
     extents: Extents<'a>,
     root: Option<&'a ProductDefinition>,
-    /// The definition that lists each body, or `None` where an instance does.
     owners: HashMap<&'a str, Option<&'a str>>,
-    /// The bodies that result from each feature.
     states: HashMap<&'a str, &'a [BodyId]>,
-    /// The shape representations of some bodies of a product.
     parts: HashMap<Vec<u64>, Ref>,
     hidden: Vec<Ref>,
 }

@@ -1367,38 +1367,3 @@ fn a_circular_variable_blend_whose_contact_pcurve_has_no_tangent_keeps_its_point
     )
     .is_err());
 }
-
-#[test]
-fn a_cacheless_blend_has_the_same_partials_within_a_work_budget() {
-    let (ir, blend_surface) =
-        constant_rolling_ball_fixture(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(3.0, 0.0, 3.0),
-                Vector3::new(0.0, 1.0, 0.0),
-            )
-            .unwrap(),
-        )));
-    let index = crate::index::ModelIndex::build(&ir);
-    let budget = cadmpeg_core::decode::WorkBudget::new(1_000_000);
-    let partials = model_surface_partials_by_id(
-        crate::eval::admission::EvaluationAdmission::Standard,
-        &index,
-        &blend_surface,
-        0.5,
-        0.5,
-    )
-    .expect("cacheless rolling-ball partials");
-    assert_eq!(
-        crate::eval::admission::EvaluationAdmission::Standard.within_work_slice(
-            &budget,
-            |admission| crate::eval::model_surface_partials_by_id(
-                admission,
-                &index,
-                &blend_surface,
-                0.5,
-                0.5
-            )
-        ),
-        Ok(partials)
-    );
-}

@@ -16,20 +16,12 @@ use super::stored::{StoredParameter, StoredValue};
 use super::{design_identity_text, feature_id, is_feature_object, property};
 use crate::native::{ObjectRecord, PropertyRecord};
 
-/// The value of a property, or of one component of it.
 struct Component<'a> {
     source: &'a PropertyRecord,
     value: StoredValue,
-    /// The value as a formula states it.
     text: String,
 }
 
-/// The component of the properties `owned` that `path` names, from the
-/// property on: an `App::PropertyBool`, `Base.x`, `.y`, and `.z` of
-/// `Placement` and `AttachmentOffset` as lengths, and `Rotation.Yaw`,
-/// `.Pitch`, `.Roll`, and `.Angle` of `AttachmentOffset` as angles. `FreeCAD`
-/// evaluates a rotation expression in degrees and stores the axis and angle of
-/// the rotation (`PropertyGeo.cpp`).
 fn component<'a>(owned: &[&'a PropertyRecord], path: &[&str]) -> Option<Component<'a>> {
     let source = property(owned, path.first()?)?;
     let matrix = || Some(crate::placement::placement_matrix_unreported(source)?.rows());
@@ -67,15 +59,12 @@ fn component<'a>(owned: &[&'a PropertyRecord], path: &[&str]) -> Option<Componen
     })
 }
 
-/// The path of a component below its object, with the `ExpressionEngine`
-/// property and the expression that bind it, if any.
 struct Need<'a> {
     object: &'a ObjectRecord,
     path: Vec<String>,
     binding: Option<(&'a str, &'a str)>,
 }
 
-/// What expressions bind and formulas name, in the order of the document.
 #[derive(Default)]
 struct Wanted<'a> {
     needs: Vec<Need<'a>>,
@@ -106,8 +95,6 @@ impl<'a> Wanted<'a> {
         }
     }
 
-    /// Add what each path of the formula `text` of `owner` names. A path to the
-    /// `Value` of a quantity names the quantity too.
     fn add_references(
         &mut self,
         owner: &'a ObjectRecord,
@@ -138,14 +125,6 @@ impl<'a> Wanted<'a> {
     }
 }
 
-/// One parameter for each [`component`] of a feature object that its
-/// `ExpressionEngine` binds, or that an expression or a cell of a feature object
-/// names, unless `reads` holds it already. It is named by the path below the
-/// object (`AttachmentOffset.Base.x`), owned by the object's feature, and holds
-/// the stored value and the expression, which is the stored value where no
-/// expression binds it.
-///
-/// Its place is that of its property. The model states no place for a component.
 pub(super) fn append<'a>(
     reads: &mut Vec<StoredParameter>,
     objects: &'a [ObjectRecord],

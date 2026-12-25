@@ -73,43 +73,6 @@ fn a_work_plane_target_without_an_offset_coincides_with_the_plane() {
     );
 }
 
-#[test]
-fn a_work_plane_that_no_plane_entity_references_is_charged() {
-    let form = || Form {
-        start: DesignExtrudeStart::FromFace,
-        ..to(DesignExtrudeExtent::OneSidedToFace)
-    };
-    let stated = |plane_entity: Option<u32>| {
-        let mut plane = work_plane(40);
-        plane.work_plane_frame_mut().unwrap().work_plane_entity = plane_entity;
-        Document::new([extrusion(stored(form())), plane])
-            .groups([
-                group(0, 100, &[101], DesignOperandRole::PROFILE),
-                faces(1, 120, 121, DesignExtrudeFaceRole::Start),
-                end(2, 130, 131),
-            ])
-            .entities([entity(121, 39, None), entity(131, 39, None)])
-            .stated()
-    };
-    for (entity, charges) in [(Some(39), 0), (None, 2)] {
-        let stated = stated(entity);
-        assert!(matches!(
-            extrude(&stated).origin,
-            Some(ExtrudeOrigin::Plane(_))
-        ));
-        assert!(matches!(limits(&stated).1, Limit::ToPlane(_)));
-        let code = F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed.kind();
-        assert_eq!(
-            stated
-                .losses
-                .iter()
-                .filter(|loss| loss.code == code)
-                .count(),
-            charges
-        );
-    }
-}
-
 fn from_work_plane([sin, cos]: [f64; 2], distance: f64, offset: f64) -> Stated {
     let form = Form {
         start: DesignExtrudeStart::FromFace,

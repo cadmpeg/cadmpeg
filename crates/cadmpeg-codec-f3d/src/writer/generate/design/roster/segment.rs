@@ -154,7 +154,6 @@ impl TypeTable {
             })
     }
 
-    /// The class tag of the row of `guid`: `256` plus its position.
     pub(super) fn class(&self, guid: &str) -> Result<DesignClassTag, CodecError> {
         let position = self.position(guid).ok_or_else(|| {
             CodecError::malformed(format_args!("the type table lists no row {guid}"))

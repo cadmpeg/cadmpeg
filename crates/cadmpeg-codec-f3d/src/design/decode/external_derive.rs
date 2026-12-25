@@ -21,7 +21,6 @@ const EXTERNAL_DERIVE_VERSION: u32 = 4;
 const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
 const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 const KIND: &str = "ExternalDerived";
-/// UTF-16 code units of [`KIND`].
 const KIND_UNITS: u32 = 15;
 
 const HEADER_LEN: usize = 11;

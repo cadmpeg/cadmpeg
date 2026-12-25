@@ -17,7 +17,6 @@ use cadmpeg_test_support::zip_fixture::{archive, RawEntry, DEFLATE};
 pub(crate) const OBSERVED_VERSION: &str = "19.10";
 pub(crate) const SOLIDWORKS_VERSION: &str = "18.00";
 pub(crate) const DEFAULT_BOUNDS: [f32; 6] = [-0.5, 0.0, -0.25, 0.5, 1.0, 0.25];
-/// Largest payload of one stored DEFLATE block.
 const STORED_BLOCK_MAX: usize = 65_535;
 /// Modulus of the Adler-32 sums.
 const ADLER_MODULUS: u32 = 65_521;
@@ -41,7 +40,6 @@ fn adler32(bytes: &[u8]) -> u32 {
     (high << 16) | low
 }
 
-/// `plain` as one zlib stream made of stored DEFLATE blocks.
 pub(crate) fn zlib_stored(plain: &[u8]) -> Vec<u8> {
     let mut stream = ZLIB_HEADER.to_vec();
     let mut blocks = plain.chunks(STORED_BLOCK_MAX).peekable();

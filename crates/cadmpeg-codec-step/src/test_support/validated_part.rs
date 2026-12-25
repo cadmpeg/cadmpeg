@@ -98,13 +98,9 @@ pub(crate) fn part(bodies: &[PartBody]) -> Part {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Item {
-    /// A `MEASURE_REPRESENTATION_ITEM` with an `AREA_MEASURE`.
     Area(&'static str, f64),
-    /// A `MEASURE_REPRESENTATION_ITEM` with a `VOLUME_MEASURE`.
     Volume(&'static str, f64),
-    /// A `MEASURE_REPRESENTATION_ITEM` with a `LENGTH_MEASURE`.
     Length(&'static str, f64),
-    /// A `CARTESIAN_POINT`.
     Point(&'static str, [f64; 3]),
 }
 

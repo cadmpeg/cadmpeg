@@ -713,7 +713,6 @@ pub(super) fn resolve_slot_marker_arcs(
 struct EndpointCurves<'a> {
     lines: HashMap<&'a str, Vec<usize>>,
     witnesses: Vec<CircularArcWitness<'a>>,
-    /// Positions in `witnesses`.
     witnesses_by_endpoint: HashMap<&'a str, Vec<usize>>,
 }
 

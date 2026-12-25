@@ -199,9 +199,7 @@ impl Rows for Vec<Row> {
 
 #[derive(Default)]
 struct Verdict {
-    /// A row compares a numeric quantity.
     comparable: bool,
-    /// A row disagrees.
     disagrees: bool,
 }
 

@@ -475,10 +475,7 @@ enum Task<'a, R = ParameterRef> {
     Unary(UnaryOp),
     Binary(Pair, &'a Node<R>),
     Call(Function, usize),
-    /// Tests the ladder's first condition, or takes `otherwise` where no
-    /// case is left.
     Ladder(&'a [(Node<R>, Node<R>)], &'a Node<R>),
-    /// Takes the value of the condition just tested, or tests the rest.
     Branch(&'a Node<R>, &'a [(Node<R>, Node<R>)], &'a Node<R>),
 }
 
@@ -588,13 +585,9 @@ pub fn evaluate<R>(
 /// The type of an expression node (§5.13).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Type {
-    /// A number of a quantity.
     Number(Quantity),
-    /// A Boolean.
     Boolean,
-    /// A text.
     Text,
-    /// A reference to a parameter of a document that was not read.
     Unknown,
 }
 
@@ -803,19 +796,13 @@ enum Check<'a, R = ParameterRef> {
     Unary(UnaryOp),
     Binary(Pair, &'a Node<R>),
     Call(Function, usize),
-    /// A ladder of this many cases, its conditions, values, and `otherwise`
-    /// on the type stack.
     If(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExpressionSite {
-    /// A parameter's expression, an override's, or a program's: no law path
-    /// and no bend is in scope.
     Parameter,
-    /// An `AngleRange.value`: the bend variables are in scope.
     BendAllowance,
-    /// A `Law::Expression`: the law parameter, dimensionless, is in scope.
     Law,
 }
 
@@ -934,11 +921,6 @@ pub(crate) fn check_types<R>(
     Ok(pop(&mut types)?)
 }
 
-/// Whether a type is a value of the declared kind; an unknown type may be.
-///
-/// # Errors
-///
-/// Returns the difference where it is not.
 pub(crate) fn kind_type(kind: &ValueKind, found: Type) -> Result<(), String> {
     match (kind, found) {
         (ValueKind::Native(name), _) => Err(format!("the kind {name} has no neutral value")),

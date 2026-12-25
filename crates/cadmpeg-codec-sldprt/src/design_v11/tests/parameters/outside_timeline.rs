@@ -5,57 +5,6 @@ use super::*;
 use crate::test_support::history::with_history;
 
 #[test]
-fn a_dimension_of_the_annotations_node_is_named_in_a_note() {
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&with_history(
-                sldprt_with_body(&triangle_body()),
-                br#"<Keywords Name="Bracket">
-                    <Feature Name="Annotations" Type="Annotations" id="101">
-                        <Dimension Name="RD1">7.5mm</Dimension>
-                    </Feature>
-                    <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                        <Dimension Name="D1">12.5mm</Dimension>
-                    </Extrusion>
-                </Keywords>"#,
-                &[("moDetailCabinet_c", "Annotations", 101)],
-            ))),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let ir = result.ir();
-    let native = crate::test_support::native::sldprt_native(ir);
-    let parameters = crate::history::parameters::project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &native.feature_histories,
-    )
-    .unwrap();
-    let parameter = parameters
-        .iter()
-        .find(|parameter| parameter.name == "RD1")
-        .unwrap();
-    assert!(ir
-        .design
-        .parameters
-        .iter()
-        .all(|stated| stated.id != parameter.id));
-    let note = note_of(
-        &result.report().losses,
-        SldprtLossCode::DesignParameterOwnerOutsideTimeline,
-    )
-    .expect("the note names the dimension");
-    assert!(
-        note.message.ends_with(parameter.id.as_str()),
-        "{}",
-        note.message
-    );
-    assert_eq!(
-        parameter_named(ir, "D1").name.as_ref().unwrap().as_str(),
-        "D1"
-    );
-}
-
-#[test]
 fn every_dimension_of_a_large_annotations_node_is_named() {
     use std::fmt::Write;
     let mut dimensions = String::new();

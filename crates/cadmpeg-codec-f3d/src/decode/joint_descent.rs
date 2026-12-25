@@ -16,11 +16,7 @@ use crate::tree::operand_keys::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JointRebind {
-    /// Every joint: complete scopes by their full occurrence path, others by
-    /// their leading descent keys.
     All,
-    /// Only joints of complete scopes, which bind after decode. A standalone
-    /// document has no merged members, so other joints keep their operands.
     CompleteScopes,
 }
 

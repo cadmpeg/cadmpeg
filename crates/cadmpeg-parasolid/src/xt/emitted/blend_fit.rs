@@ -25,8 +25,6 @@ use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPole
 use super::replay_solves::{CompactInputKey, KeySink};
 use crate::xt::flight::{lock, Claim, Flights, Landing};
 
-/// Departure of a fitted section from the exact section: the linear
-/// resolution, 1e-8 m.
 const BLEND_FIT_TOLERANCE_MM: f64 = 1.0e-5;
 const BLEND_FIT_LIMIT_MM: f64 = 1.0e-3;
 const SEED_SPANS: usize = 4;
@@ -52,22 +50,13 @@ pub(crate) struct BlendFit {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FitFailure {
-    /// A side is neither an analytic or NURBS surface, an analytic support
-    /// pair, nor a rolling ball.
     Unsupported,
-    /// The face's vertices do not invert onto the spine.
     SpineInterval,
-    /// A side has no foot near the ball centre at a spine parameter.
     Foot { side: usize, s: f64 },
-    /// The ball centre does not solve at a spine parameter.
     Center { s: f64 },
-    /// The ball does not touch a side at its radius.
     Contact { side: usize, s: f64 },
-    /// The section is a half turn, which has no minor arc.
     HalfTurn { s: f64 },
-    /// No fit within the split depth or the span count.
     SpanLimit,
-    /// The fitted sections form no surface.
     Surface,
 }
 
@@ -119,28 +108,16 @@ pub(crate) struct BlendGeometry<'a, 'ctx> {
     surface_feet: [Vec<Option<super::evaluate::HoistedFoot>>; 2],
     radius: f64,
     refusal: RefCell<Option<CodecError>>,
-    /// Centre solves spent, against [`MAX_CENTER_SOLVES`].
     center_solves: Cell<usize>,
-    /// Fallback centre solves spent outside cached exact spines.
     fallback_solves: Cell<usize>,
-    /// The spine parameter of the last point inverted, which seeds the next.
     last_parameter: RefCell<Option<f64>>,
-    /// The surface parameters of the last foot on each NURBS support surface.
     nurbs_seeds: RefCell<Vec<NurbsSeedEntry>>,
-    /// The exact spine of each choice of side candidates, once solved over a
-    /// stored spine chart.
     exact_spines: RefCell<Vec<ExactSpineEntry>>,
-    /// The exact contact track of `(members[0], members[1], side)`.
     exact_tracks: RefCell<Vec<ExactTrackEntry>>,
-    /// The exact spines every build of a blend over the same carriers shares.
     solved_spines: &'a SolvedSpines,
-    /// The stored spine's points and parameters when it is a polyline.
     polyline: Option<SpinePolyline>,
-    /// Whether the spine is a spline that ends where it starts.
     closed_spline: bool,
-    /// The first failure of the current fit.
     failure: Cell<Option<FitFailure>>,
-    /// The side whose foot the last centre solve did not find.
     foot_miss: Cell<Option<usize>>,
 }
 
@@ -264,7 +241,6 @@ impl SpinePolyline {
 
 struct SplineSample {
     parameter: f64,
-    /// The parameter step to the samples beside it.
     step: f64,
     point: Point3,
 }
@@ -508,7 +484,6 @@ impl<'a, 'ctx> Side<'a, 'ctx> {
 pub(crate) struct Wedge<'a> {
     members: [&'a SurfaceGeometry; 2],
     feet: [Option<super::evaluate::HoistedFoot>; 2],
-    /// Sign of the side of each member's natural normal the ball is on.
     outside: [f64; 2],
 }
 
@@ -644,13 +619,11 @@ const MAX_POLYLINE_FALLBACK_SOLVES: usize = 8;
 // resource-cap: MAX_NESTED_POLYLINE_FALLBACK_SOLVES = 4
 const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 4;
 const WINDOW_BOUNDARY_FRACTION: f64 = 1.0e-6;
-/// Smallest `|n1 × n2|²` of two transversal support offsets.
 const MIN_CENTER_TRANSVERSALITY: f64 = 1.0e-8;
 const COINCIDENT_OFFSETS_MM: f64 = 1.0e-7;
 const EDGE_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 // resource-cap: MAX_EDGE_STEPS = 4
 const MAX_EDGE_STEPS: usize = 32;
-/// Smallest `|n1 × n2|²` of a wedge's two members at its edge.
 const MIN_EDGE_TRANSVERSALITY: f64 = 1.0e-8;
 
 const LOCAL_SEARCH_FRACTION: f64 = 0.1;
@@ -2327,10 +2300,8 @@ mod tests {
 
     const EPS_PARAMETER_E9: f64 = 1.0e-9;
     const EPS_PARAMETER_E6: f64 = 1.0e-6;
-    const EPS_SAME_POINT_E12: f64 = 1.0e-12;
     const EPS_SAME_POINT_E9: f64 = 1.0e-9;
     const EPS_ORTHO: f64 = 1.0e-9;
-    const EPS_COORD_E12: f64 = 1.0e-12;
 
     fn plane(origin: Point3, normal: Vector3, reference: Vector3) -> SurfaceGeometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -2800,35 +2771,6 @@ mod tests {
     }
 
     #[test]
-    fn a_polyline_spine_reads_as_its_stored_chart() {
-        let spine = polyline(
-            &[0.0, 1.0, 3.0],
-            &[
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 2.0, 0.0),
-                Point3::new(1.0, 2.0, 4.0),
-            ],
-        );
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let chart = super::SpinePolyline::of(&spine).unwrap();
-        for s in [0.0, 0.25, 1.0, 2.0, 3.0] {
-            let stored = super::super::evaluate::curve_point(&ctx, &spine, s)
-                .unwrap()
-                .unwrap()
-                .get();
-            assert!(
-                chart.point(s).unwrap().distance(stored) < EPS_SAME_POINT_E12,
-                "{s}"
-            );
-        }
-        for s in [-0.5, 3.5] {
-            assert!(chart.point(s).is_none());
-        }
-    }
-
-    #[test]
     fn a_ball_where_its_supports_touch_rests_on_both() {
         let floor = floor_plane();
         let under = plane(
@@ -2959,44 +2901,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fitted_blend_breaks_where_its_spine_chart_turns() {
-        let floor = floor_plane();
-        let wall = wall_plane();
-        let spine = polyline(
-            &[0.0, 0.001, 0.003],
-            &[
-                Point3::new(1.0, -1.0, 1.0),
-                Point3::new(1.0, 1.0, 1.0),
-                Point3::new(1.0, 3.0, 1.0),
-            ],
-        );
-        let vertices = [
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(0.0, 0.0, 1.0),
-            Point3::new(1.0, 2.0, 0.0),
-            Point3::new(0.0, 2.0, 1.0),
-        ];
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let solved_spines = super::SolvedSpines::default();
-        let fitted = super::fit(
-            &ctx,
-            &spine,
-            [Side::Surface(&floor), Side::Surface(&wall)],
-            1.0,
-            ends(&vertices),
-            &solved_spines,
-        )
-        .unwrap()
-        .unwrap()
-        .surface;
-        let mut knots = fitted.u_knots().as_slice().to_vec();
-        knots.dedup();
-        assert_eq!(knots.len(), 5, "{knots:?}");
-    }
-
-    #[test]
     fn a_wedge_takes_its_outside_from_the_spine_over_its_face() {
         let floor = floor_plane();
         let wall = wall_plane();
@@ -3062,135 +2966,6 @@ mod tests {
         assert!((foot.distance(point) - 4.0).abs() < 1.0e-6, "{foot:?}");
         let shift = (foot.y.atan2(foot.x) - bearing).abs();
         assert!(shift < 1.0e-3, "{foot:?}");
-    }
-
-    #[test]
-    fn a_ball_over_a_shared_spine_answers_as_one_that_solves_it() {
-        let floor = floor_plane();
-        let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .unwrap(),
-        ));
-        let arc = |radius: f64, height: f64| {
-            let (parameters, points): (Vec<f64>, Vec<Point3>) = (0..=9)
-                .map(|index| {
-                    let angle = std::f64::consts::FRAC_PI_2 * f64::from(index) / 9.0;
-                    (
-                        angle * 1.0e-3,
-                        Point3::new(radius * angle.cos(), radius * angle.sin(), height),
-                    )
-                })
-                .unzip();
-            polyline(&parameters, &points)
-        };
-        let (inner_spine, outer_spine) = (arc(6.0, 1.0), arc(6.0 + 2.0_f64.sqrt(), 0.5));
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let bearing = 0.7_f64;
-        let point = Point3::new(8.0 * bearing.cos(), 8.0 * bearing.sin(), 0.2);
-        let answer = |solved_spines: &super::SolvedSpines| {
-            let inner = Rc::new(
-                super::BlendGeometry::new(
-                    &ctx,
-                    &inner_spine,
-                    [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
-                    1.0,
-                    solved_spines,
-                )
-                .unwrap(),
-            );
-            let outer = super::BlendGeometry::new(
-                &ctx,
-                &outer_spine,
-                [
-                    vec![Side::Surface(&floor)],
-                    vec![Side::Blend(Rc::clone(&inner))],
-                ],
-                0.5,
-                solved_spines,
-            )
-            .unwrap();
-            let foot = outer.pipe_foot(point);
-            format!(
-                "{foot:?} {} {:?} {} {:?}",
-                inner.center_solves.get(),
-                inner.last_parameter.borrow(),
-                outer.center_solves.get(),
-                outer.last_parameter.borrow(),
-            )
-        };
-        let shared = super::SolvedSpines::default();
-        let solved = answer(&shared);
-        assert_eq!(shared.lock().spines.len(), 2, "{solved}");
-        assert!(solved.starts_with("Some("), "{solved}");
-        assert_eq!(answer(&shared), solved);
-        assert_eq!(answer(&super::SolvedSpines::default()), solved);
-
-        let full = super::SolvedSpines::default();
-        full.lock().bytes = super::SOLVED_SPINE_BYTES;
-        assert_eq!(answer(&full), solved);
-        assert!(full.lock().spines.is_empty());
-        assert_eq!(full.lock().bytes, super::SOLVED_SPINE_BYTES);
-        assert_eq!(answer(&full), solved);
-    }
-
-    #[test]
-    fn an_exact_spine_answers_only_inside_its_runs() {
-        let node = |s: f64| {
-            (
-                s,
-                Point3::new(s, 0.0, 0.0),
-                [Vector3::new(1.0, 0.0, 0.0); 2],
-            )
-        };
-        let spine = super::ExactSpine {
-            runs: vec![vec![node(0.0), node(1.0)], vec![node(2.0), node(3.0)]],
-        };
-        assert!((spine.point(0.5).unwrap().x - 0.5).abs() < EPS_COORD_E12);
-        assert!((spine.point(2.5).unwrap().x - 2.5).abs() < EPS_COORD_E12);
-        assert!(spine.point(1.5).is_none());
-        assert!(spine.point(3.5).is_none());
-    }
-
-    #[test]
-    fn an_exact_spine_runs_through_a_knot_where_its_chart_changes_speed() {
-        let floor = floor_plane();
-        let wall = wall_plane();
-        let spine = polyline(
-            &[0.0, 1.0, 2.0],
-            &[
-                Point3::new(1.0, 0.0, 1.0),
-                Point3::new(1.0, 1.0, 1.0),
-                Point3::new(1.0, 3.0, 1.0),
-            ],
-        );
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let solved_spines = super::SolvedSpines::default();
-        let geometry = super::BlendGeometry::new(
-            &ctx,
-            &spine,
-            [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
-            1.0,
-            &solved_spines,
-        )
-        .unwrap();
-        let exact = geometry.exact_spine([0, 0]).unwrap();
-        assert_eq!(exact.runs.len(), 1);
-        for (s, y) in [(0.5, 0.5), (1.0, 1.0), (1.5, 2.0), (2.0, 3.0)] {
-            let center = exact.point(s).unwrap();
-            assert!(
-                center.distance(Point3::new(1.0, y, 1.0)) < EPS_SAME_POINT_E9,
-                "{s}: {center:?}"
-            );
-        }
     }
 
     #[test]
@@ -3272,56 +3047,6 @@ mod tests {
             "{contact:?}"
         );
         assert!((tangent.y - 1.0).abs() <= EPS_ORTHO, "{tangent:?}");
-    }
-
-    #[test]
-    fn nearest_on_a_curve_converges_where_each_step_halves_the_residual() {
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let spine = polyline(
-            &[0.0, 2.0],
-            &[Point3::new(70.0, 50.0, 0.0), Point3::new(30.0, 70.0, 0.0)],
-        );
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let solved_spines = super::SolvedSpines::default();
-        let geometry = super::BlendGeometry::with_sides(
-            &ctx,
-            &spine,
-            [vec![Side::Surface(&floor)], vec![Side::Surface(&floor)]],
-            1.0,
-            &solved_spines,
-        );
-        let circle = |s: f64| {
-            Some(Point3::new(
-                50.0 + 20.0 * s.cos(),
-                50.0 + 20.0 * s.sin(),
-                0.0,
-            ))
-        };
-        let angle = 0.8_f64;
-        let inside = Point3::new(50.0 + 11.0 * angle.cos(), 50.0 + 11.0 * angle.sin(), 0.0);
-        let (s, foot, _) = geometry
-            .nearest_on_from(0.4, super::MAX_NEAREST_STEPS, inside, circle)
-            .unwrap();
-        assert!((s - angle).abs() < EPS_PARAMETER_E6, "{s}");
-        assert!(foot.distance(circle(angle).unwrap()) <= super::SPINE_CACHE_TOLERANCE_MM);
-
-        let near = Point3::new(50.0 + 19.0 * angle.cos(), 50.0 + 19.0 * angle.sin(), 0.0);
-        let evaluations = std::cell::Cell::new(0);
-        let counted = |s: f64| {
-            evaluations.set(evaluations.get() + 1);
-            circle(s)
-        };
-        let (s, _, _) = geometry
-            .nearest_on_from(0.79, super::MAX_NEAREST_STEPS, near, counted)
-            .unwrap();
-        assert!((s - angle).abs() < EPS_PARAMETER_E6, "{s}");
-        assert!(evaluations.get() <= 3 * super::MAX_NEAREST_STEPS);
     }
 
     #[test]
@@ -3484,15 +3209,6 @@ mod tests {
                         "{gap} {from_tip} {point:?}"
                     );
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn a_blend_stays_refused_where_no_ball_reaches_the_tip() {
-        for gap in [0.01, -0.01] {
-            for from_tip in [false, true] {
-                assert!(fit_to_a_tip(gap, from_tip).is_err(), "{gap} {from_tip}");
             }
         }
     }

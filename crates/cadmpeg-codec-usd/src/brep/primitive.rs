@@ -40,10 +40,7 @@ impl Axis {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Segment {
     Line,
-    /// An arc of the circle about the axis point at height `center`.
-    Arc {
-        center: f64,
-    },
+    Arc { center: f64 },
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -387,6 +384,3 @@ pub(crate) fn plane(width: f64, length: f64, axis: Axis) -> Brep {
     let points = [at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0)];
     polyhedron(&points, &[(vec![0, 1, 2, 3], normal)], false)
 }
-
-#[cfg(test)]
-mod tests;

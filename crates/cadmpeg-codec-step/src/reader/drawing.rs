@@ -92,7 +92,6 @@ pub(super) struct Outcome {
 struct Related {
     id: u64,
     view: u64,
-    /// Whether the relationship has a name or a description.
     states_more: bool,
 }
 
@@ -101,20 +100,14 @@ struct Reader<'a> {
     geometry: &'a GeometryData,
     products: &'a BTreeMap<u64, ProductDefinitionId>,
     ctx: &'a DecodeContext<'a>,
-    /// The annotations whose presentations state the drawing they are on.
     annotations: &'a BTreeSet<u64>,
     claims: HashSet<u64>,
     outcome: Outcome,
     losses: Vec<LossNote>,
-    /// The products that each shape representation is the shape of.
     shapes: BTreeMap<u64, BTreeSet<ProductDefinitionId>>,
     hidden: BTreeSet<u64>,
-    /// Each `PRESENTATION_SIZE` of a sheet revision or view and the box it
-    /// names.
     sizes: BTreeMap<u64, Vec<(u64, Option<u64>)>>,
-    /// The mapping origins of each representation.
     origins: BTreeSet<(u64, u64)>,
-    /// The relationships of each sheet revision to a view.
     related: BTreeMap<u64, Vec<Related>>,
 }
 
@@ -942,8 +935,6 @@ struct Camera {
 struct Projection {
     model: u64,
     system: u64,
-    /// Whether the name of the camera says that its writer made up the model
-    /// point at the origin of the view.
     origin_assumed: bool,
     central: bool,
     eye: Option<u64>,
@@ -1062,7 +1053,6 @@ impl PlanarBox {
     }
 }
 
-/// Whether a unit direction is the first axis of its frame, up to rounding.
 fn is_first_axis([along, off]: [f64; 2]) -> bool {
     const TOLERANCE: f64 = 1.0e-9;
     along > 0.0 && off.abs() <= TOLERANCE

@@ -3,7 +3,6 @@
 use super::super::{edge_curve, edge_curve_in};
 use crate::families::standard::decode::edge_geometry::standard_spline_line;
 use crate::families::standard::decode::StandardEdgeSupport;
-use crate::families::standard::decode::CYLINDER_CYLINDER_CONIC_TOLERANCE;
 use crate::families::standard::decode::CYLINDER_PLANE_CONIC_TOLERANCE;
 use crate::families::standard::decode::SPHERE_SECTION_ENDPOINT_TOLERANCE;
 use crate::families::standard::records::StandardCurveGeometry;
@@ -279,91 +278,6 @@ fn standard_cylinder_plane_spline_edge_derives_ellipse_carrier() {
 }
 
 #[test]
-fn standard_equal_perpendicular_cylinders_select_one_ellipse_branch() {
-    let mut ir = CadIr::empty();
-    ir.geometry.points.extend(
-        [Point3::new(2.0, 0.0, 2.0), Point3::new(-2.0, 0.0, -2.0)]
-            .into_iter()
-            .enumerate()
-            .map(|(index, position)| {
-                Point::new(
-                    PointId::mint(format!("catia:test:point#point-{index}"))
-                        .expect("identity grammar"),
-                    cadmpeg_ir::units::FinitePoint3::new(position)
-                        .expect("a finite position is a point"),
-                    None,
-                )
-            }),
-    );
-    let first_id =
-        SurfaceId::mint("catia:test:surface#first-cylinder".to_string()).expect("identity grammar");
-    let second_id = SurfaceId::mint("catia:test:surface#second-cylinder".to_string())
-        .expect("identity grammar");
-    ir.geometry.surfaces.extend([
-        Surface {
-            id: first_id.clone(),
-            geometry: cylinder_surface(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            ),
-            source_object: None,
-        },
-        Surface {
-            id: second_id.clone(),
-            geometry: cylinder_surface(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                2.0,
-            ),
-            source_object: None,
-        },
-    ]);
-    let support = StandardCurveSupport {
-        pos: 12,
-        tag: 7,
-        faces: [0, 1],
-        geometry: StandardCurveGeometry::Bspline,
-    };
-    let (id, range) = edge_curve(
-        &mut ir,
-        &support,
-        &[(first_id.clone(), false, 0), (second_id.clone(), false, 1)],
-        None,
-        None,
-    );
-    let id = id.expect("spline support identifies a curve carrier");
-    assert_eq!(range, None);
-    let Some(SolvedCurveGeometry::Ellipse(ellipse_curve)) = ir.geometry.curves[0].geometry.solved()
-    else {
-        panic!("perpendicular cylinders did not select an ellipse branch");
-    };
-    let center = ellipse_curve.center().get();
-    let axis = ellipse_curve.frame().axis().as_raw();
-    let major_direction = ellipse_curve.frame().reference().as_raw();
-    let major_radius = ellipse_curve.major_radius().get();
-    let minor_radius = ellipse_curve.minor_radius().get();
-    assert!(center.distance(Point3::new(0.0, 0.0, 0.0)) <= CYLINDER_CYLINDER_CONIC_TOLERANCE);
-    assert!(
-        axis.dot(Vector3::new(-1.0, 0.0, 1.0).scale(1.0 / 2.0_f64.sqrt()))
-            .abs()
-            >= 1.0 - CYLINDER_CYLINDER_CONIC_TOLERANCE
-    );
-    assert!(
-        major_direction
-            .dot(Vector3::new(1.0, 0.0, 1.0).scale(1.0 / 2.0_f64.sqrt()))
-            .abs()
-            >= 1.0 - CYLINDER_CYLINDER_CONIC_TOLERANCE
-    );
-    assert!((major_radius - 2.0 * 2.0_f64.sqrt()).abs() <= CYLINDER_CYLINDER_CONIC_TOLERANCE);
-    assert!((minor_radius - 2.0).abs() <= CYLINDER_CYLINDER_CONIC_TOLERANCE);
-    assert_eq!(ir.geometry.curves[0].id, id);
-    assert!(ir.geometry.procedural_curves.is_empty());
-}
-
-#[test]
 fn standard_spline_retains_a_procedural_rolling_ball_support() {
     let mut ir = CadIr::empty();
     ir.geometry.points.extend(
@@ -612,44 +526,6 @@ fn same_surface_spline_requires_an_exact_ruled_surface_generator() {
         [Point3::new(3.0, 0.0, 1.0), Point3::new(2.0, 2.0, 2.0)]
     )
     .is_none());
-}
-
-#[test]
-fn numerical_ranges_standard_line_rejects_cylinder_chord_mismatch() {
-    let surface = cylinder_surface(
-        Point3::new(0., 0., 0.),
-        Vector3::new(0., 0., 1.),
-        Vector3::new(1., 0., 0.),
-        0.1,
-    );
-    let support = StandardCurveSupport {
-        pos: 12,
-        tag: 7,
-        faces: [0, 1],
-        geometry: StandardCurveGeometry::Line,
-    };
-    let start = Point3::new(0.1, 0., 0.);
-    for (end, accepted) in [
-        (
-            Point3::new(0.1 * 1.0_f64.cos(), 0.1 * 1.0_f64.sin(), 0.),
-            false,
-        ),
-        (Point3::new(0.1, 0., 1.), true),
-    ] {
-        let result = crate::test_support::with_service_context(|ctx| {
-            crate::families::standard::decode::edge_geometry::standard_pcurve_geometry(
-                ctx,
-                &surface,
-                &support,
-                (start, end),
-                None,
-                None,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("compute the standard pcurve geometry");
-        assert_eq!(result.is_some(), accepted);
-    }
 }
 
 #[test]

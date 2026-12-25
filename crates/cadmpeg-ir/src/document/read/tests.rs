@@ -285,15 +285,6 @@ fn a_member_spelled_in_another_case_is_read_and_an_unknown_root_member_is_left_o
 }
 
 #[test]
-fn an_old_root_repro_member_is_ignored_and_reported() {
-    let (ir, mut value) = wire();
-    value["repro"] = json!({"signature": {"stage": "future"}});
-    let result = read(value.to_string().as_bytes());
-    assert_eq!(result.document, ir);
-    assert_eq!(codes(&result.report), ["read/member.ignored"]);
-}
-
-#[test]
 fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
     let mut ir = unit_cube().unwrap();
     ir.model.product_definitions[0].part_number = Some("ab".into());

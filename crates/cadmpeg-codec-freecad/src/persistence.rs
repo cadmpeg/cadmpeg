@@ -17,8 +17,6 @@ const MAX_OBJECTS: usize = 1_000_000;
 // resource-cap: MAX_PROPERTY_VALUE_XML_BYTES = 2
 const MAX_PROPERTY_VALUE_XML_BYTES: usize = 16 * 1024 * 1024;
 
-/// Persistence vocabulary follows the numeric schema value, independently of
-/// whether its source spelling matches a catalog discriminant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Vocabulary {
     Features,
@@ -528,9 +526,6 @@ fn parse_properties(
         .children()
         .filter(|node| node.has_tag_name("_Property"))
         .collect::<Vec<_>>();
-    // `FreeCAD` restores the `_Property` elements, then the `Property`
-    // elements, each into the property of its name, so the element of a
-    // name it restores last sets that property.
     let mut last = HashMap::new();
     for (index, node) in transient_property_nodes
         .iter()
@@ -832,7 +827,6 @@ fn link_grammar(type_name: &str) -> Option<LinkGrammar> {
     Some(grammar)
 }
 
-/// The element that `node` holds, where it holds one.
 pub(crate) fn sole_element<'a, 'input>(
     node: roxmltree::Node<'a, 'input>,
 ) -> Option<roxmltree::Node<'a, 'input>> {

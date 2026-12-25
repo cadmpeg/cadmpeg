@@ -140,13 +140,9 @@ pub(super) fn state(
 }
 
 struct LevelGroup {
-    /// The properties, in Directory order, by index into the property list.
     members: Vec<usize>,
-    /// The levels the value names that have a layer, in increasing order.
     levels: Vec<i64>,
-    /// Why the members describe no layer of some level the value names.
     reason: Option<String>,
-    /// The first member whose description differs from that of the first.
     differing: Option<usize>,
 }
 

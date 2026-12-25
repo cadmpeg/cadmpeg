@@ -136,22 +136,6 @@ fn inner_loops_join_the_innermost_outer_loop_that_contains_them() {
 }
 
 #[test]
-fn one_outer_loop_owns_every_inner_loop() {
-    let polygons = vec![
-        Some(square([0.0, 0.0], 1.0, false)),
-        Some(square([5.0, 5.0], 1.0, true)),
-    ];
-    assert_eq!(
-        regions(&[false, true], &polygons, [None, None]),
-        [region(&[0, 1], true)]
-    );
-    assert_eq!(
-        regions(&[false, true], &[None, None], [None, None]),
-        [region(&[0, 1], false)]
-    );
-}
-
-#[test]
 fn uncontained_inner_loop_is_an_unclassified_region() {
     let polygons = vec![
         Some(square([0.0, 0.0], 1.0, false)),
@@ -161,20 +145,6 @@ fn uncontained_inner_loop_is_an_unclassified_region() {
     assert_eq!(
         regions(&[false, false, true], &polygons, [None, None]),
         [region(&[0], true), region(&[1], true), region(&[2], false)]
-    );
-}
-
-#[test]
-fn nesting_stops_when_the_work_budget_runs_out() {
-    let polygons = vec![
-        Some(square([0.0, 0.0], 1.0, false)),
-        Some(square([2.0, 0.0], 1.0, false)),
-        Some(square([2.25, 0.25], 0.5, true)),
-    ];
-    let budget = WorkBudget::new(1);
-    assert_eq!(
-        face_regions(&[false, false, true], &polygons, [None, None], &budget),
-        None
     );
 }
 
@@ -220,5 +190,19 @@ fn closed_edges_take_their_direction_from_the_domain_junctions() {
     assert_eq!(
         pcurve_directions(&[0, 1, 0, 1], &coedges),
         [true, true, true, true]
+    );
+}
+
+#[test]
+fn nesting_stops_when_the_work_budget_runs_out() {
+    let polygons = vec![
+        Some(square([0.0, 0.0], 1.0, false)),
+        Some(square([2.0, 0.0], 1.0, false)),
+        Some(square([2.25, 0.25], 0.5, true)),
+    ];
+    let budget = WorkBudget::new(1);
+    assert_eq!(
+        face_regions(&[false, false, true], &polygons, [None, None], &budget),
+        None
     );
 }

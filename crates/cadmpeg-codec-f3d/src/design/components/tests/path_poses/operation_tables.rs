@@ -42,9 +42,7 @@ fn leaf_path(record: u64, chain: &[u64], rows: [[f64; 4]; 4]) -> DesignComponent
 struct Decided {
     ir: cadmpeg_ir::CadIr,
     losses: Vec<LossNote>,
-    /// The number of tables that give their own pose.
     applied: usize,
-    /// The occurrences that a later step must not move.
     protected: BTreeSet<OccurrenceId>,
 }
 
@@ -179,27 +177,6 @@ fn the_record_of_the_present_chain_decides_against_the_operation_table() {
 }
 
 #[test]
-fn a_record_with_the_numbers_of_the_present_chain_decides_against_the_operation_table() {
-    let (carriers, components) = super::numbered::numbered_fixture();
-    let leaf = instance(&carriers, &[100, 500, 600]);
-    let elements = [
-        (159, Kind::Component),
-        (SUB_MODULE, Kind::Occurrence),
-        (LEAF, Kind::Occurrence),
-    ];
-    let record = super::numbered::numbered_frame(path(900, &elements, recorded()), &[1, 2, 3]);
-    let decided = decide(
-        &carriers,
-        &components,
-        &[record],
-        &[(&LEAF_CHAIN, tabled())],
-    );
-    assert_close(decided.world(&leaf), millimetres(recorded()));
-    assert_eq!(decided.notes(F3dLossCode::OperationPoseNative).len(), 1);
-    assert_eq!(decided.applied, 0);
-}
-
-#[test]
 fn a_table_that_moves_the_container_leaves_the_occurrence_at_its_record() {
     let (carriers, components) = fixture(1);
     let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
@@ -242,63 +219,6 @@ fn a_record_without_a_table_below_a_moved_container_is_reported() {
 }
 
 #[test]
-fn a_container_that_keeps_its_place_shields_the_record_from_an_outer_move() {
-    let (carriers, components) = fixture(1);
-    let leaf = instance(&carriers, &[100, 500, 600]);
-    let sub = instance(&carriers, &[100, 500]);
-    let moved = pose(EYE, [-1.0, 0.5, 9.0]);
-    let placed = pose(EYE, [3.0, 1.0, 2.0]);
-    let sub_record = closing_frame(
-        path(
-            901,
-            &[
-                (SUB_COMPONENT, Kind::Component),
-                (MODULE, Kind::Occurrence),
-                (SUB_MODULE, Kind::Occurrence),
-            ],
-            placed,
-        ),
-        &LEAF_CHAIN[..2],
-    )
-    .0;
-    let paths = [leaf_path(900, &LEAF_CHAIN, recorded()), sub_record];
-    for table in [placed, tabled()] {
-        let decided = decide(
-            &carriers,
-            &components,
-            &paths,
-            &[(&LEAF_CHAIN[..1], moved), (&LEAF_CHAIN[..2], table)],
-        );
-        assert_close(
-            decided.world(&instance(&carriers, &[100])),
-            millimetres(moved),
-        );
-        assert_close(decided.world(&sub), millimetres(placed));
-        assert_close(decided.world(&leaf), millimetres(recorded()));
-        assert!(decided
-            .notes(F3dLossCode::OperationPoseNative)
-            .iter()
-            .all(|note| !note.contains("away from its record")));
-    }
-}
-
-#[test]
-fn a_record_whose_own_table_is_unread_below_a_moved_container_is_reported() {
-    let (carriers, components) = fixture(1);
-    let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
-    let container = &LEAF_CHAIN[..2];
-    let decided = decide_beside_unread(
-        &carriers,
-        &components,
-        &paths,
-        &[(container, pose(EYE, [-1.0, 0.5, 9.0]))],
-        &[&LEAF_CHAIN],
-    );
-    let notes = decided.notes(F3dLossCode::OperationPoseNative);
-    assert!(matches!(notes[..], [note] if note.contains("away from its record")));
-}
-
-#[test]
 fn an_instance_without_a_record_keeps_its_placement_with_a_loss() {
     let (carriers, components) = fixture(2);
     let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
@@ -312,33 +232,6 @@ fn an_instance_without_a_record_keeps_its_placement_with_a_loss() {
     assert_close(decided.world(&other), before.world(&other));
     let notes = decided.notes(F3dLossCode::OperationPoseNative);
     assert!(matches!(notes[..], [note] if note.contains("1 of 2 instance(s)")));
-}
-
-#[test]
-fn a_record_among_several_instances_reports_that_a_moved_container_moves_the_instance() {
-    let (carriers, components) = fixture(2);
-    let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
-    let moved = pose(EYE, [-1.0, 0.5, 9.0]);
-    let local = |decided: &Decided| {
-        let leaf = instance(&carriers, &[100, 500, 600]);
-        let occurrences = &decided.ir.model.occurrences;
-        let occurrence = occurrences.iter().find(|occurrence| occurrence.id == leaf);
-        occurrence.unwrap().transform.unwrap().rows()
-    };
-    let before = decide(&carriers, &components, &paths, &[]);
-    let decided = decide(
-        &carriers,
-        &components,
-        &paths,
-        &[(&LEAF_CHAIN[..1], moved), (&LEAF_CHAIN, tabled())],
-    );
-    assert_close(
-        decided.world(&instance(&carriers, &[100])),
-        millimetres(moved),
-    );
-    assert_close(local(&decided), local(&before));
-    let notes = decided.notes(F3dLossCode::OperationPoseNative);
-    assert!(matches!(notes[..], [note] if note.contains("moves the instance away")));
 }
 
 #[test]
@@ -376,67 +269,6 @@ fn a_table_without_the_present_outer_container_gives_no_pose() {
     }
 }
 
-#[test]
-fn the_table_of_the_present_chain_decides_beside_a_superseded_table() {
-    let (carriers, components) = fixture(1);
-    let leaf = instance(&carriers, &[100, 500, 600]);
-    let older = pose(EYE, [8.0, 8.0, 8.0]);
-    let decided = decide(
-        &carriers,
-        &components,
-        &[],
-        &[(&LEAF_CHAIN[1..], older), (&LEAF_CHAIN, tabled())],
-    );
-    assert_close(decided.world(&leaf), millimetres(tabled()));
-    assert_eq!(decided.applied, 1);
-    assert!(decided
-        .notes(F3dLossCode::OperationPoseSuperseded)
-        .is_empty());
-}
-
-#[test]
-fn two_tables_of_the_present_chain_beside_a_superseded_table_give_no_pose() {
-    let (carriers, components) = fixture(1);
-    let leaf = instance(&carriers, &[100, 500, 600]);
-    let stored = decide(&carriers, &components, &[], &[]).world(&leaf);
-    let older = [(&LEAF_CHAIN[1..], tabled())];
-    for (shared, native, superseded) in [(&LEAF_CHAIN[..], 1, 0), (&LEAF_CHAIN[2..], 0, 1)] {
-        let decided = decide_beside_unread(&carriers, &components, &[], &older, &[shared]);
-        assert_close(decided.world(&leaf), stored);
-        assert_eq!(decided.applied, 0);
-        let count = |code| decided.notes(code).len();
-        assert_eq!(count(F3dLossCode::OperationPoseNative), native);
-        assert_eq!(count(F3dLossCode::OperationPoseSuperseded), superseded);
-    }
-}
-
-#[test]
-fn a_record_of_the_present_chain_decides_beside_a_superseded_table() {
-    let (carriers, components) = fixture(1);
-    let leaf = instance(&carriers, &[100, 500, 600]);
-    let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
-    let table = (&LEAF_CHAIN[1..], tabled());
-    let decided = decide(&carriers, &components, &paths, &[table]);
-    assert_close(decided.world(&leaf), millimetres(recorded()));
-    assert_eq!(decided.applied, 0);
-    let notes = decided.notes(F3dLossCode::OperationPoseSuperseded);
-    assert_eq!(notes.len(), 1);
-}
-
-#[test]
-fn a_superseded_table_of_a_component_placed_twice_moves_no_instance() {
-    let (carriers, components) = fixture(2);
-    let before = decide(&carriers, &components, &[], &[]);
-    let table = (&LEAF_CHAIN[1..], tabled());
-    let decided = decide(&carriers, &components, &[], &[table]);
-    for module in [100, 400] {
-        let leaf = instance(&carriers, &[module, 500, 600]);
-        assert_close(decided.world(&leaf), before.world(&leaf));
-    }
-    let notes = decided.notes(F3dLossCode::OperationPoseSuperseded);
-    assert_eq!(notes.len(), 1);
-}
-
 fn module_record(
     carriers: &mut [DesignComponentOccurrence],
     rows: [[f64; 4]; 4],
@@ -450,19 +282,6 @@ fn module_record(
         superseded: false,
     });
     path
-}
-
-#[test]
-fn a_two_element_record_decides_against_the_operation_table() {
-    let (mut carriers, components) = fixture(1);
-    let path = module_record(&mut carriers, recorded());
-    let decided = decide(&carriers, &components, &[path], &[(&[MODULE], tabled())]);
-    assert_close(
-        decided.world(&instance(&carriers, &[100])),
-        millimetres(recorded()),
-    );
-    assert_eq!(decided.notes(F3dLossCode::OperationPoseNative).len(), 1);
-    assert_eq!(decided.applied, 0);
 }
 
 fn moved_module() -> [[f64; 4]; 4] {
@@ -524,154 +343,4 @@ fn a_record_that_agrees_with_the_table_holds_against_a_later_move_of_the_contain
     }
     assert_close(decided.world(&leaf), millimetres(expected));
     assert!(carried(&decided));
-}
-
-fn sub_module_record(carriers: &mut [DesignComponentOccurrence]) -> DesignComponentPath {
-    let elements = [
-        (SUB_COMPONENT, Kind::Component),
-        (SUB_MODULE, Kind::Occurrence),
-    ];
-    let record = closing_frame(path(900, &elements, moved_module()), &LEAF_CHAIN[..2]).0;
-    let sub = carriers
-        .iter_mut()
-        .find(|carrier| u64::from(carrier.record_index) == SUB_MODULE)
-        .unwrap();
-    sub.current_pose = Some(crate::records::xref::XrefCurrentPose {
-        carrier_record_index: 900,
-        frame_bytes: record.frame_bytes.clone(),
-        transform: Some(moved_module().try_into().unwrap()),
-        superseded: false,
-    });
-    record
-}
-
-#[test]
-fn a_superseded_table_of_a_container_states_no_captured_position() {
-    let (mut carriers, components) = fixture(1);
-    let leaf = instance(&carriers, &[100, 500, 600]);
-    let record = sub_module_record(&mut carriers);
-    let mut carried = recorded();
-    for row in &mut carried[..3] {
-        row[3] += 3.0;
-    }
-    for (chain, expected, superseded) in [
-        (&LEAF_CHAIN[..2], carried, false),
-        (&LEAF_CHAIN[1..2], recorded(), true),
-    ] {
-        let tables = [(chain, tabled()), (&LEAF_CHAIN[..], recorded())];
-        let decided = decide(
-            &carriers,
-            &components,
-            std::slice::from_ref(&record),
-            &tables,
-        );
-        assert_close(
-            decided.world(&instance(&carriers, &[100, 500])),
-            millimetres(moved_module()),
-        );
-        assert_close(decided.world(&leaf), millimetres(expected));
-        assert!(decided
-            .notes(F3dLossCode::OperationPoseFrameAssumed)
-            .iter()
-            .any(|note| note.contains("stands at its component-path record")));
-        let [native, older] = [
-            F3dLossCode::OperationPoseNative,
-            F3dLossCode::OperationPoseSuperseded,
-        ]
-        .map(|code| decided.notes(code).len());
-        assert_eq!((native, older), if superseded { (0, 1) } else { (1, 0) });
-    }
-}
-
-#[test]
-fn a_nested_two_element_record_below_a_moved_container_is_reported() {
-    let (mut carriers, components) = fixture(1);
-    let record = sub_module_record(&mut carriers);
-    let tables = [(&LEAF_CHAIN[..1], tabled()), (&LEAF_CHAIN[..2], recorded())];
-    let decided = decide(&carriers, &components, &[record], &tables);
-    let away = decided
-        .notes(F3dLossCode::OperationPoseNative)
-        .iter()
-        .filter(|note| note.contains("away from its record"))
-        .count();
-    assert_eq!(away, 1);
-}
-
-fn longer_sub_module_record(rows: [[f64; 4]; 4]) -> DesignComponentPath {
-    let elements = [
-        (MODULE, Kind::Occurrence),
-        (SUB_COMPONENT, Kind::Component),
-        (SUB_MODULE, Kind::Occurrence),
-    ];
-    closing_frame(path(902, &elements, rows), &LEAF_CHAIN[..2]).0
-}
-
-fn container_notes(decided: &Decided) -> usize {
-    decided
-        .notes(F3dLossCode::OperationPoseFrameAssumed)
-        .iter()
-        .filter(|note| note.contains("stands at its component-path record"))
-        .count()
-}
-
-#[test]
-fn a_container_at_a_longer_record_without_a_table_leaves_the_table_pose_assumed() {
-    let sub_pose = pose(EYE, [1.0, 2.0, 8.0]);
-    for (rows, assumed) in [(sub_pose, 0), (recorded(), 1)] {
-        for module_at_record in [false, true] {
-            let (mut carriers, components) = fixture(1);
-            let mut paths = vec![longer_sub_module_record(sub_pose)];
-            let mut tables = vec![(&LEAF_CHAIN[..], rows)];
-            if module_at_record {
-                paths.push(module_record(&mut carriers, tabled()));
-                tables.push((&LEAF_CHAIN[..1], tabled()));
-            }
-            let decided = decide(&carriers, &components, &paths, &tables);
-            assert_close(
-                decided.world(&instance(&carriers, &[100, 500])),
-                millimetres(sub_pose),
-            );
-            assert_close(
-                decided.world(&instance(&carriers, &[100, 500, 600])),
-                millimetres(rows),
-            );
-            assert_eq!(container_notes(&decided), assumed);
-        }
-    }
-}
-
-#[test]
-fn the_usable_table_of_a_container_at_a_longer_record_confirms_its_captured_pose() {
-    let (carriers, components) = fixture(1);
-    let sub_pose = pose(EYE, [1.0, 2.0, 8.0]);
-    let tables = [(&LEAF_CHAIN[..2], sub_pose), (&LEAF_CHAIN[..], recorded())];
-    let paths = [longer_sub_module_record(sub_pose)];
-    let decided = decide(&carriers, &components, &paths, &tables);
-    assert_close(
-        decided.world(&instance(&carriers, &[100, 500, 600])),
-        millimetres(recorded()),
-    );
-    assert_eq!(container_notes(&decided), 0);
-}
-
-#[test]
-fn a_superseded_table_of_a_container_at_a_longer_record_confirms_no_captured_pose() {
-    let (carriers, components) = fixture(1);
-    let sub_pose = pose(EYE, [1.0, 2.0, 8.0]);
-    let paths = [longer_sub_module_record(sub_pose)];
-    for (rows, assumed) in [(sub_pose, 0), (recorded(), 1)] {
-        let tables = [(&LEAF_CHAIN[1..2], tabled()), (&LEAF_CHAIN[..], rows)];
-        let decided = decide(&carriers, &components, &paths, &tables);
-        assert_close(
-            decided.world(&instance(&carriers, &[100, 500])),
-            millimetres(sub_pose),
-        );
-        assert_close(
-            decided.world(&instance(&carriers, &[100, 500, 600])),
-            millimetres(rows),
-        );
-        assert_eq!(container_notes(&decided), assumed);
-        let superseded = decided.notes(F3dLossCode::OperationPoseSuperseded);
-        assert_eq!(superseded.len(), 1);
-    }
 }

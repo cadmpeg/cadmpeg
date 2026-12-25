@@ -34,14 +34,11 @@ use crate::loss::FreecadLossCode;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReadOperation {
-    /// An object whose operation is not read, and its scalar properties.
     Native(BTreeMap<NonBlankString, String>),
     Sketch(SketchId),
     Spreadsheet,
     Body(ReadBody),
-    /// An object whose only content is its shape.
     Stored,
-    /// The copy of a feature of another body.
     FeatureBase(FeatureId),
     Import(ReadImport),
     Refine(ReadSelection),
@@ -57,16 +54,13 @@ pub(crate) enum ReadOperation {
     Hole(ReadHole),
     Fillet(ReadFillet),
     Chamfer(ReadChamfer),
-    /// A fillet whose edges differ in radius.
     SizedFillet(ReadEdgeSizes),
-    /// A chamfer whose edges differ in size.
     SizedChamfer(ReadEdgeSizes),
     Thickness(ReadThickness),
     Draft(ReadDraft),
     Combine(ReadCombine),
     Compound(ReadSelection),
     Binder(ReadBinder),
-    /// A `Draft` clone.
     Clone(ReadClone),
     Pattern(ReadPattern),
     Mirror(ReadMirror),
@@ -78,19 +72,14 @@ pub(crate) enum ReadOperation {
     Helix(ReadHelix),
     Section(ReadSection),
     Projection(ReadProjection),
-    /// A sheet-metal wall.
     BendWall(ReadBendWall),
     BaseWall(ReadBaseWall),
     Fold(ReadFold),
-    /// A relief at a corner of two sheet-metal bends.
     CornerRelief(ReadCornerRelief),
-    /// The flat pattern of a sheet-metal part.
     Unfold(ReadUnfold),
 }
 
 impl ReadOperation {
-    /// The edges of each chamfer whose two sizes differ, and where the side of
-    /// the first size goes.
     pub(super) fn uneven_edges(&mut self) -> Vec<(&ReadEdges, &mut Option<Vec<bool>>)> {
         match self {
             Self::Chamfer(read) if !matches!(read.size, ReadChamferSize::Distance(_)) => {
@@ -106,7 +95,6 @@ impl ReadOperation {
         }
     }
 
-    /// The scalar properties of an object whose operation is not read or stays native.
     pub(super) fn native_parameters(&self) -> Option<&BTreeMap<NonBlankString, String>> {
         match self {
             Self::Native(parameters) => Some(parameters),

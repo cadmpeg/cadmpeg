@@ -30,8 +30,6 @@ fn selected_archive(selector: u8) -> ArchiveVersion {
     ARCHIVES[usize::from(selector) % ARCHIVES.len()]
 }
 
-/// Runs `probe` with a service-profile context over `data`, if the context
-/// admits the input.
 fn with_service_context(data: &[u8], probe: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>)) {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     if let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(

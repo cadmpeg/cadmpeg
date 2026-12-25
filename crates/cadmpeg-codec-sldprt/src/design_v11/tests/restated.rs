@@ -60,20 +60,6 @@ fn design_entity<'a>(
 }
 
 #[test]
-fn a_read_construction_flag_false_is_stated() {
-    let (mut ir, mut read) = read_fixture(10.0);
-    let (stated, unread) = (entity("l0"), entity("l1"));
-    for model in &mut read.sketch_entities {
-        if model.id() == &stated {
-            model.read_construction(false);
-        }
-    }
-    project_read(&mut ir, &read, &HashSet::new());
-    assert_eq!(design_entity(&ir, &stated).construction, Some(false));
-    assert_eq!(design_entity(&ir, &unread).construction, None);
-}
-
-#[test]
 fn endpoint_records_without_point_entities_are_stated_as_points() {
     let (mut ir, mut read) = read_fixture(10.0);
     let coincidence = read

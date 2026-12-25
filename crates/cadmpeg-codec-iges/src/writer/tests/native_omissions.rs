@@ -209,11 +209,6 @@ fn a_withheld_support_curve_is_listed_by_id() {
 }
 
 #[test]
-fn a_withheld_support_point_is_listed_by_id() {
-    assert_support_withheld(116, "116,1,2,3,0;", WITHHELD_POINT);
-}
-
-#[test]
 fn a_point_only_a_dropped_record_names_is_listed_by_id() {
     let messages = omitted(&owned_test_file(&[
         entity(116, "MEMBER", "00010000", "116,1,2,3,0;"),

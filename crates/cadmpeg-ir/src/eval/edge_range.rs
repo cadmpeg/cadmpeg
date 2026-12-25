@@ -207,9 +207,6 @@ pub fn sampled_arc_runs_forward(
         let mut previous = 0.0;
         for &sample in samples {
             let mut current = offset(sample);
-            // A sample at the start angle is at the start before the row
-            // leaves it. After that it is one turn on, where the arc goes
-            // that far and the sample is no step back within `slack`.
             if previous <= slack && TAU - current <= slack {
                 current = 0.0;
             } else if current <= slack && previous - current > slack && sweep + slack >= TAU {
@@ -231,8 +228,6 @@ pub fn sampled_arc_runs_forward(
     }
 }
 
-/// A circle or an ellipse as `center + cos t * axes[0] * radii[0] + sin t *
-/// axes[1] * radii[1]`.
 struct Conic {
     center: Point3,
     axes: [Vector3; 2],
@@ -365,11 +360,6 @@ pub fn whole_range(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
         .map(IncreasingParameterInterval::endpoints)
 }
 
-/// The domain whose start and end seed the inversion of the two ends of an
-/// edge on `curve`: the parameters of a trimmed curve, the [`bounded_domain`],
-/// the interval that a helix or a parametric surface curve states, or the
-/// parameters of a polyline. A replica and a spatial offset have the domain of
-/// their source.
 pub(crate) fn seed_domain(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
     let mut curve = curve;
     let mut visited = HashSet::new();

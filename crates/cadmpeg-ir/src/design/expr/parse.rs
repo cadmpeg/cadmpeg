@@ -480,25 +480,16 @@ impl Link {
 }
 
 enum Frame<N> {
-    /// A chain, with the operands read so far and the operator that follows
-    /// them.
     Chain {
         spine: Spine,
         left: Option<(N, Link)>,
     },
-    /// `not` before its operand.
     Not,
-    /// A comparison, with its left operand and operator once read.
     Cmp(Option<(N, BinaryOp)>),
-    /// `-` before its operand.
     Neg,
-    /// A power, with its base once read.
     Pow(Option<N>),
-    /// `(` before its `expr`.
     Paren,
-    /// An `if`, with the parts read so far.
     If(Vec<N>),
-    /// A call, with the arguments read so far.
     Call(Function, Vec<N>),
 }
 
@@ -509,9 +500,7 @@ impl<N> Frame<N> {
 }
 
 enum Next<N> {
-    /// The frame's rule ends with this node.
     Node(N),
-    /// The frame waits again for a node of this rule.
     Read(Rule),
 }
 

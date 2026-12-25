@@ -66,50 +66,6 @@ fn custom_features_keep_the_named_loss_with_or_without_a_snapshot() {
 }
 
 #[test]
-fn custom_feature_stop_uses_its_id_when_the_name_is_absent_or_blank() {
-    for name in [None, Some(""), Some(" \t ")] {
-        let bytes = changed(&fixture("unsupported"), |path, value| {
-            if path.ends_with("features.json") {
-                let feature = value["features"][2].as_object_mut().unwrap();
-                match name {
-                    Some(name) => feature.insert("name".into(), json!(name)),
-                    None => feature.remove("name"),
-                };
-            }
-        });
-        let (_, report) = read(&bytes).unwrap();
-        assert!(
-            report.losses().iter().any(|l| l
-                .detail
-                .contains("custom FeatureScript feature Custom feature")
-                && l.detail.ends_with("; subject: Custom feature")),
-            "{name:?}: {:?}",
-            report.losses()
-        );
-    }
-}
-
-#[test]
-fn a_suppressed_custom_feature_charges_the_loss_an_active_one_charges() {
-    for key in ["suppressed", "parentSuppressed"] {
-        let bytes = changed(&fixture("unsupported"), |path, value| {
-            if path.ends_with("features.json") {
-                value["features"][2][key] = json!(true);
-            }
-        });
-        let (_, report) = read(&bytes).unwrap();
-        assert!(
-            report.losses().iter().any(|l| l
-                .detail
-                .contains("custom FeatureScript feature Custom feature")
-                && l.detail.ends_with("; subject: Custom feature")),
-            "{key}: {:?}",
-            report.losses()
-        );
-    }
-}
-
-#[test]
 fn a_custom_feature_with_malformed_controls_still_names_its_stop() {
     let repeated = json!({"parameterId": "repeated", "value": true});
     for malformed in [

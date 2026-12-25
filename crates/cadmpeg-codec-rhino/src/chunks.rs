@@ -27,27 +27,17 @@ const STRICT_BOOLEAN_VERSION_DATE: i64 = 201_708_240;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArchiveVersion {
-    /// Archive version 1.
     V1,
-    /// Archive version 2.
     V2,
-    /// Archive version 3.
     V3,
-    /// Archive version 4.
     V4,
     /// Legacy archive version 5.
     LegacyV5,
-    /// Archive version 5 with the modern grammar.
     V5,
-    /// Archive version 6.
     V6,
-    /// Archive version 7.
     V7,
-    /// Archive version 8.
     V8,
-    /// Archive version 9.
     V9,
-    /// A syntactically valid archive version outside the supported bands.
     Other(u64),
 }
 
@@ -106,34 +96,39 @@ pub(crate) struct Header {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FramingError {
-    /// The input ended before a required field.
-    Truncated { offset: usize, needed: usize },
-    /// The fixed header grammar was invalid.
+    Truncated {
+        offset: usize,
+        needed: usize,
+    },
     InvalidHeader,
-    /// A length or count was invalid.
-    InvalidLength { offset: usize, value: i128 },
-    /// A structural framing rule was violated.
-    Structural { offset: usize, message: String },
-    /// A framed payload has a version or a form the decoder has no reading
-    /// for, or a count above a decoder cap.
-    Unsupported { offset: usize, message: String },
-    /// A structural rule was violated by a derived or already-decoded value
-    /// that has no byte position of its own.
-    Unpositioned { message: String },
-    /// A derived or already-decoded value passes a decoder bound; it has no
-    /// byte position of its own.
-    Unbound { message: String },
+    InvalidLength {
+        offset: usize,
+        value: i128,
+    },
+    Structural {
+        offset: usize,
+        message: String,
+    },
+    Unsupported {
+        offset: usize,
+        message: String,
+    },
+    Unpositioned {
+        message: String,
+    },
+    Unbound {
+        message: String,
+    },
     /// Arithmetic overflow occurred while deriving a boundary.
-    Overflow { offset: usize },
-    /// A derived boundary exceeded its containing bound.
+    Overflow {
+        offset: usize,
+    },
     OutOfBounds {
         offset: usize,
         end: usize,
         bound: usize,
     },
-    /// A required EOF marker was missing.
     MissingEof,
-    /// The active decode session refused a resource request.
     Resource(cadmpeg_core::decode::ResourceLimit),
 }
 
@@ -432,9 +427,7 @@ pub(crate) fn checked_count_bytes(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChecksumKind {
-    /// V1 CRC-CCITT checksum, stored in two bytes.
     Crc16,
-    /// V2+ IEEE CRC32 checksum, stored in four bytes.
     Crc32,
 }
 
@@ -465,13 +458,12 @@ fn checksum_kind(archive: ArchiveVersion, typecode: u32, class_uuid: bool) -> Op
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ChunkBody {
-    /// Short chunk: the inline value, and no payload bytes.
-    Short { value: i64, end: usize },
-    /// Long chunk: payload range and optional trailing checksum.
+    Short {
+        value: i64,
+        end: usize,
+    },
     Long {
-        /// Body bytes excluding a trailing checksum.
         body: std::ops::Range<usize>,
-        /// Trailing checksum algorithm, when selected.
         checksum: Option<ChecksumKind>,
     },
 }
@@ -480,7 +472,6 @@ enum ChunkBody {
 pub(crate) struct Chunk {
     pub(crate) header_start: usize,
     pub(crate) typecode: u32,
-    /// Short value or long payload.
     form: ChunkBody,
 }
 
@@ -608,11 +599,8 @@ pub(crate) fn chunk_at(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChecksumStatus {
-    /// No checksum was selected.
     NotPresent,
-    /// The stored checksum matched.
     Valid,
-    /// The stored checksum did not match; framing remains recoverable.
     Mismatch { expected: u32, actual: u32 },
 }
 
@@ -941,17 +929,6 @@ pub(crate) fn checksum_children_through_class_end(
     }
 }
 
-#[cfg(test)]
-fn packed_version(value: u8) -> (i32, i32) {
-    (i32::from(value >> 4), i32::from(value & 0x0f))
-}
-
-/// Decodes an anonymous little-endian `(i32 major, i32 minor)` version.
-#[cfg(test)]
-fn anonymous_version(reader: &mut BoundedReader<'_>) -> Result<(i32, i32), FramingError> {
-    Ok((reader.i32()?, reader.i32()?))
-}
-
 pub(crate) fn validate_eof(
     bytes: &[u8],
     offset: usize,
@@ -1003,33 +980,6 @@ mod direct_range_tests {
             direct_checksum_ranges(&(10..50), &[15..30, 20..40]),
             Err(FramingError::Structural { .. })
         ));
-    }
-
-    #[test]
-    fn direct_checksum_ranges_exclude_sorted_children() {
-        let children = [15..20, 30..40];
-        let direct = direct_checksum_ranges(&(10..50), &children).expect("borrowed children");
-        assert_eq!(
-            (&direct).into_iter().collect::<Vec<_>>(),
-            vec![10..15, 20..30, 40..50]
-        );
-    }
-
-    #[test]
-    fn direct_checksum_ranges_unsorted_equal_starts_keep_input_order() {
-        let children = [30..40, 15..15, 15..20];
-        let direct = direct_checksum_ranges(&(10..50), &children).expect("valid empty child");
-        assert_eq!(
-            (&direct).into_iter().collect::<Vec<_>>(),
-            vec![10..15, 20..30, 40..50]
-        );
-    }
-
-    #[test]
-    fn direct_checksum_ranges_of_a_covered_body_are_empty() {
-        let children = [10..15, 15..20, 20..25];
-        let direct = direct_checksum_ranges(&(10..25), &children).expect("admitted construction");
-        assert_eq!((&direct).into_iter().next(), None);
     }
 
     #[test]

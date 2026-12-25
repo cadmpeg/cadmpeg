@@ -37,40 +37,30 @@ fn located(owner: [[f64; 4]; 3], source: [[f64; 4]; 3], assumed: bool) -> Design
     }
 }
 
-/// The frame of a direction of a component with a quarter turn about Y, for a
-/// feature of a component with a quarter turn about X.
 pub(crate) fn located_direction() -> DesignDirectionFrame {
     located(ABOUT_X, ABOUT_Y, false)
 }
 
-/// The frame of [`located_direction`], read from an assumed form.
 pub(crate) fn assumed_direction() -> DesignDirectionFrame {
     located(ABOUT_X, ABOUT_Y, true)
 }
 
-/// The frame of a direction of the root component, for a feature of a component
-/// with a quarter turn about X.
 pub(crate) fn root_direction() -> DesignDirectionFrame {
     located(ABOUT_X, UPRIGHT, false)
 }
 
-/// The frame of a direction of the component of the feature, which has an
-/// oblique pose, read from an assumed form.
 pub(crate) fn own_direction() -> DesignDirectionFrame {
     located(OBLIQUE, OBLIQUE, true)
 }
 
-/// The operand-path locator of a component.
 #[derive(Clone, Copy)]
 pub(crate) struct Locator {
     /// The u32 at offset 39 of the wide form. The version-3 form has none.
     pub(crate) prefix: Option<u32>,
     pub(crate) table: Option<u64>,
-    /// The stored matrix. A locator without one has the identity flag.
     pub(crate) pose: Option<[[f64; 4]; 4]>,
 }
 
-/// Append `locator` as the record `record`, which names the record `scope`.
 pub(crate) fn push_locator(bytes: &mut Vec<u8>, record: u32, scope: u64, locator: Locator) {
     indexed_header(bytes, *b"329", record);
     if let Some(prefix) = locator.prefix {

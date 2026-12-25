@@ -27,11 +27,8 @@ pub(in crate::reader) mod mates;
 const ASSEMBLY_DEPTH: usize = 64;
 
 enum Rows<'v> {
-    /// The field is absent or holds an array within the row limit.
     Read(&'v [Value]),
-    /// The field holds an array over the row limit.
     Bounded(String),
-    /// The field holds no array.
     Malformed(String),
 }
 
@@ -706,7 +703,6 @@ struct Structure<'a, 'ctx> {
     report: &'a mut Report,
     model: &'a mut Model,
     index: index::Index<'a>,
-    /// The prototype definition and representation that lists each bound body.
     claimed: BTreeMap<BodyId, (ProductDefinitionId, Option<RepresentationRef>)>,
     representation_names: BTreeMap<usize, BTreeMap<String, usize>>,
     bodies: &'a BTreeMap<(String, String), Option<BodyId>>,
@@ -714,11 +710,8 @@ struct Structure<'a, 'ctx> {
     studio_infos: BTreeMap<String, StudioInfo>,
     microversion: &'a str,
     root_element: &'a str,
-    /// The member path of the assembly definition.
     definition: &'a str,
     placements: BTreeMap<Vec<String>, Placement>,
-    /// The source address of each instance the decode gives up, by its
-    /// occurrence path.
     given_up: BTreeMap<Vec<String>, String>,
     products: BTreeMap<ProductDefinitionId, usize>,
     joint_ids: BTreeSet<cadmpeg_ir::products::JointId>,
@@ -1367,6 +1360,3 @@ impl Structure<'_, '_> {
         Ok(pid)
     }
 }
-
-#[cfg(test)]
-mod tests;

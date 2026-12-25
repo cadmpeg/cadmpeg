@@ -107,32 +107,22 @@ pub(crate) struct FeatureChoice {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FeatureFieldValue {
-    /// No payload bytes follow the field header.
     Empty,
-    /// One compact integer occupying the complete field payload.
     CompactInt(u32),
     /// An `f8` count followed by exactly that many compact integers.
     CompactIntArray(Vec<u32>),
     /// One canonical `f7` entity reference, optionally followed by `fb`.
     EntityReference {
-        /// Walker-order entity identifier.
         entity_id: u32,
         /// Whether an `fb` terminator follows the identifier.
         terminated: bool,
     },
-    /// An `f9 <dimensions> <count>` scalar-array wrapper and its undecoded body.
     ScalarArray {
-        /// Scalar tuple dimensionality from the wrapper.
         dimensions: u32,
-        /// Number of scalar tuples from the wrapper.
         count: u32,
-        /// Exact scalar-body bytes after the wrapper header.
         body: Vec<u8>,
-        /// Values when exactly `dimensions × count` defined scalar tokens
-        /// consume the complete body.
         decoded_values: Option<Vec<f64>>,
     },
-    /// Bytes whose enclosing field is known but whose wrapper is not.
     Raw(Vec<u8>),
 }
 
@@ -148,17 +138,11 @@ pub(crate) struct FeatureChoiceField {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FeatureGeometryTableKind {
-    /// `edg_id_tab_ptr` edge identifiers.
     EdgeIds,
-    /// `lo_id_tab_ptr` loop identifiers.
     LoopIds,
-    /// `bnd_type` boundary records.
     Boundaries,
-    /// `used_bodies` body references.
     UsedBodies,
-    /// `geom_lists` geometry-list references.
     GeometryLists,
-    /// `dtm_id_tab` datum identifiers, absent when the body is incomplete.
     DatumIds(Option<Vec<u32>>),
 }
 
@@ -182,17 +166,11 @@ pub(crate) struct FeatureGeometryTable {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum AffectedIdKind {
-    /// `geoms_affected` geometry identifiers.
     Geometry,
-    /// `edgs_affected` edge identifiers.
     Edges,
-    /// `strong_parents` parent-feature identifiers.
     StrongParents,
-    /// `parent_table` regeneration-parent feature identifiers.
     Parents,
-    /// `contours` contour identifiers.
     Contours,
-    /// `qlts_affected` quilt-entity identifiers.
     Quilts,
 }
 
@@ -206,7 +184,6 @@ pub(crate) struct FeatureAffectedIds {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReplayExtentSource {
-    /// An `f8 <count>` opener occurs at this position.
     Explicit,
     /// The position omits `f8` and reuses the preceding extent in this schema
     /// stream.
@@ -237,9 +214,7 @@ pub(crate) struct FeatureSurfaceMergeAffectedIds {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoopRestoreDirectionLane {
-    /// `direction`.
     Primary,
-    /// `direction2`.
     Secondary,
 }
 
@@ -287,14 +262,9 @@ pub(crate) fn dummy_loop_history_entry() -> FeatureLoopHistoryEntry {
 pub(crate) enum FeatureLoopHistoryBoundary {
     /// Bare `e3` terminator.
     CompoundClose,
-    /// `f1 f7 <reference> e3` terminator.
     ReferenceContinue(u32),
-    /// `f2 f7 <reference> e3` terminator.
     ReferenceFinal(u32),
-    /// `f2 f7 <reference>` table separator directly before the next array
-    /// header bounds the final row.
     TableSeparator(u32),
-    /// The next named-record header bounds the final row.
     NamedRecord,
 }
 

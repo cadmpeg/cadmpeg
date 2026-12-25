@@ -34,37 +34,23 @@ struct Blend {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Found {
-    /// Two supports of the blend share the edge.
     Shared,
-    /// The sole shared edge whose span intersects the cylinder blend extent.
     Overlapping,
-    /// Supports of the blend share several edges along its axis; `shared`
-    /// lists those within the blend extent in slot order, and the edge is the one that covers the
-    /// blend's axial extent.
     Covering { shared: Vec<SharedEdge> },
-    /// The supports share no edge along the axis; `candidates` are the
-    /// candidates of `BlendRows::rounded_edge` in rank order, and the edge is
-    /// the best-ranked deleted one.
     Inferred { candidates: Vec<Candidate> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Candidate {
     edge: i64,
-    /// Whether the edge has two owner faces and its other owner is a removed
-    /// face that `BlendRows::reaches` another support.
     linked: bool,
-    /// Whether the transition deletes the edge.
     deleted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SharedEdge {
     edge: i64,
-    /// Whether the span of the edge between its end points covers the axial
-    /// extent of the blend's boundary.
     covers: bool,
-    /// Whether the transition deletes the edge.
     deleted: bool,
 }
 
@@ -626,15 +612,9 @@ pub(super) fn bind_fillet_groups(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GroupBinding {
-    /// No group binds.
     Unbound,
-    /// A group binds, and no blend of the transition takes the covering
-    /// reading.
     Bound,
-    /// A group binds, and a blend of the transition takes the covering
-    /// reading.
     BoundCovering,
-    /// A group binds through one intersecting edge without a covering edge.
     BoundOverlapping,
 }
 

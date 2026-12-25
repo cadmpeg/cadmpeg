@@ -26,18 +26,9 @@ pub(crate) const MAX_STEP_EFFECT_WORK: usize = 1 << 22;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepEffect {
-    /// Every record the step inserted or deleted is an attribute record, and
-    /// every record it updated is an attribute record or equals its earlier
-    /// revision in name and all payload fields but the attribute reference.
     AttributesOnly,
-    /// The step inserted or deleted the `body` record of a part solid.
     MakesOrRemovesPartSolid,
-    /// No record the step made, changed, or deleted belongs to the records a
-    /// part solid reaches.
     NoPartSolidTouched,
-    /// The step touched the records of a part solid in any other way. The
-    /// reader does not separate a step that only divides faces from a step
-    /// that changes the shape.
     ChangesSolid,
 }
 

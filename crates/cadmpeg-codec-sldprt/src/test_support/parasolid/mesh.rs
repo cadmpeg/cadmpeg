@@ -2,6 +2,8 @@
 //! Synthetic mesh-support ownership graphs.
 
 use cadmpeg_parasolid::test_support::sequence::{node_with_program, sequence_of, F, NULL_REAL};
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 pub(crate) fn mesh_body_sequence(body_count: u16, faces_per_body: u16) -> Vec<u8> {
     use F::{B, C, I, P, R};
@@ -189,7 +191,7 @@ pub(crate) fn decoded_mesh_tetrahedron_stream() -> Vec<u8> {
         })
         .collect();
     let tessellation = Tessellation::new(
-        TessellationId::mint("test:model:tessellation#tetrahedron").expect("tessellation id"),
+        mint::<TessellationId>("test:model:tessellation#tetrahedron"),
         TessellationMesh::ShadedList {
             vertices: shaded_vertices,
             triangles,
@@ -261,9 +263,7 @@ pub(crate) fn received_mesh_tetrahedron_pair() -> (Vec<u8>, Vec<u8>) {
     mesh_file.extend_from_slice(&201_u16.to_be_bytes());
     mesh_file.extend_from_slice(&0_u32.to_be_bytes());
     let block = max_index + 1;
-    mesh_file.extend_from_slice(&74_u16.to_be_bytes());
-    mesh_file.push(0xff);
-    mesh_file.extend_from_slice(&1_u32.to_be_bytes());
+    push_fields(&mut mesh_file, "u16be:74 ff u32be:1");
     cadmpeg_parasolid::pointer::write(&mut mesh_file, block).expect("block index fits");
     mesh_file.extend_from_slice(&1_u32.to_be_bytes());
     cadmpeg_parasolid::pointer::write(&mut mesh_file, 1).expect("null pointer");
