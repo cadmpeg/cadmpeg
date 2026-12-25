@@ -109,8 +109,6 @@ cadmpeg_ir::loss_codes! {
     WriterOpenShellUnjoined => "writer.open-shell-unjoined",
     WriterSolidUnjoined => "writer.solid-unjoined",
     WriterShellSplit => "writer.shell-split",
-    /// A body without faces was written as one independent curve for each of
-    /// its edges.
     WriterWireBodyUnjoined => "writer.wire-body-unjoined",
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
