@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{guid_bytes, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{PresetId, ToolId};
 use cadmpeg_ir::design::units::{AngularSpeed, Feed, Quantity};
@@ -91,15 +91,12 @@ pub(super) fn read_controller<'a>(
     Ok(())
 }
 
-/// Whether the bit is of 1.1, which outputs the bit's direction. Before 1.1 a
-/// bit can hold a direction, and the controller's is output.
 fn states_spindle(graph: &Graph<'_>, bit: &ObjectRecord) -> bool {
     ["ShapeType", "ToolBitID"]
         .iter()
         .any(|name| graph.names.property(bit, name).is_some())
 }
 
-/// The direction in which a bit of 1.1 turns. A probe does not turn.
 fn bit_direction<'a>(
     fields: &mut Fields<'_, 'a>,
     bit: &'a ObjectRecord,
@@ -120,8 +117,6 @@ fn turning(option: &str) -> Option<SpindleDirection> {
     }
 }
 
-/// The class of a tool's shape, which 1.1 names by its shape type and 1.0 by
-/// its shape file.
 fn class(shape: &str) -> ToolClass {
     match shape
         .to_ascii_lowercase()
@@ -219,8 +214,8 @@ pub(super) fn read_bit<'a>(
     let mut library = None;
     for name in ["ToolBitID", "File"] {
         if let Some(text) = fields.text(name) {
-            library = uuid(text)
-                .map(LibraryRef::Guid)
+            library = guid_bytes(text)
+                .map(|bytes| LibraryRef::Guid(Uuid(bytes)))
                 .or_else(|| NonBlankString::new(text).map(LibraryRef::Uri));
             fields.take(name);
             break;
@@ -253,23 +248,6 @@ pub(super) fn read_bit<'a>(
         native_ref: native_record_id(bit.id().clone()),
     });
     Ok(())
-}
-
-fn uuid(text: &str) -> Option<Uuid> {
-    let groups = text.split('-').map(str::len).collect::<Vec<_>>();
-    if groups != [8, 4, 4, 4, 12] {
-        return None;
-    }
-    let digits = text
-        .chars()
-        .filter(|digit| *digit != '-')
-        .map(|digit| u8::try_from(digit.to_digit(16)?).ok())
-        .collect::<Option<Vec<_>>>()?;
-    let mut bytes = [0; 16];
-    for (byte, pair) in bytes.iter_mut().zip(digits.chunks_exact(2)) {
-        *byte = pair[0] << 4 | pair[1];
-    }
-    Some(Uuid(bytes))
 }
 
 pub(super) fn positive(millimetres: f64) -> Option<Length> {

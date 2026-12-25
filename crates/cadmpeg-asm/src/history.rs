@@ -139,9 +139,7 @@ pub fn materialize_record_table<'a>(
     Some(records)
 }
 
-/// Name of the record that closes the history section.
 const HISTORY_SECTION_END: &str = "End-of-ASM-History-Section";
-/// Name of the record that closes the active record stream.
 const ACTIVE_DATA_END: &str = "End-of-ASM-data";
 
 /// One record of a `delta_state`, as the history walks read it.
@@ -613,7 +611,6 @@ impl<'a> EntityVersionWalker<'a> {
     }
 }
 
-/// The sorted archived revision identifiers of a history.
 struct ArchivedIds<'a> {
     ids: &'a [i64],
     /// First and last identifier, where the identifiers form one run.
@@ -638,9 +635,6 @@ impl<'a> ArchivedIds<'a> {
         }
     }
 
-    /// Undo `changes` on `versions` in stream order. Returns false at the
-    /// first change that contradicts the map or names an old revision that is
-    /// not archived.
     fn rewind(&self, versions: &mut impl VersionMap, changes: &[EntityChange]) -> bool {
         changes.iter().all(|&change| match change {
             EntityChange::Update { old, new } => {
@@ -718,8 +712,6 @@ pub struct RecordArchiveFrames {
     pub archived: HashMap<i64, Record>,
 }
 
-/// The refusal of a framing failure that must propagate; other failures mean
-/// the stream does not agree with the states.
 fn propagated_error(failure: StreamFailure) -> Option<CodecError> {
     match failure {
         StreamFailure::Resource(error) => Some(error.into()),
@@ -1033,7 +1025,7 @@ fn resolve_revisions(
         true
     };
     let ok = if parallel {
-        let workers = cadmpeg_core::parallelism().min(8);
+        let workers = cadmpeg_core::parallelism().min(12);
         let chunk_len = records.len().div_ceil(workers);
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
@@ -1141,7 +1133,6 @@ pub fn historical_record_archive(
 /// 11-byte class name.
 const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
 
-/// Tags of the integers of a `delta_state` header, in stream order.
 const HEADER_TAGS: [u8; 8] = [0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c];
 
 /// Byte offsets of every `delta_state` marker of a history stream, in stream order.
@@ -1187,9 +1178,6 @@ impl DeltaStateHeader {
         (self.next >= 0).then_some(self.next)
     }
 
-    /// Read the header of the `delta_state` record whose marker is at
-    /// `offset`. `None` where the record states no state: its marker ends the
-    /// stream, or no state body follows the header.
     fn read(bytes: &[u8], offset: usize, width: RefWidth) -> Result<Option<Self>, DeltaStateFault> {
         let mut position = offset + DELTA_STATE_MARKER.len();
         if position >= bytes.len() {

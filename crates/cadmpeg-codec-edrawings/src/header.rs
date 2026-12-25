@@ -27,69 +27,45 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::attribute_text_checked;
 
-/// Opcode that opens the application block.
 const BLOCK_OPEN: u8 = b'[';
-/// Byte that closes the application block.
 const BLOCK_CLOSE: u8 = b']';
-/// Private tag byte identifying an eDrawings application block.
 const APP_TAG: u8 = 0xbe;
-/// Size of the `[` opcode plus the `u32` declared length.
 const BLOCK_PREFIX_BYTES: usize = 5;
-/// Upper bound accepted for the declared block length.
 // resource-cap: MAX_DECLARED_LEN = 2
 const MAX_DECLARED_LEN: u32 = 4090;
-/// Size of the 4x4 float matrix inside the application block.
 const MATRIX_BYTES: usize = 64;
-/// Size of the opaque word block after `flag_1`.
 const OPAQUE_WORDS_BYTES: usize = 16;
-/// Size of the two flag bytes before the revision history string.
 const HISTORY_FLAG_BYTES: usize = 2;
-/// Lowest revision with the verified 48-byte tail layout.
 const MIN_TAIL_REVISION: u32 = 44;
-/// Size of the fixed tail in revisions 44 and later.
 const REVISION_TAIL_BYTES: usize = 48;
-/// Maximum shortfall allowed between the declared length and the closing `]`.
 // resource-cap: MAX_DECLARED_SHORTFALL = 2
 const MAX_DECLARED_SHORTFALL: usize = 3;
-/// Placeholder emitted by add-in writers for an unset text field.
 const UNSET_TEXT: &str = "<none>";
 
-/// Metadata extracted from the leading application block of the model stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ApplicationHeader {
-    /// Writer release string (for example `2020-01.00`), when stated.
     pub(crate) writer: Option<String>,
-    /// Writer build string (for example `SWeModels-28.2.0.0064-2020062`), when stated.
     pub(crate) build: Option<String>,
-    /// Integer revision carried in the block.
     pub(crate) revision: u32,
-    /// Active configuration name, when stated.
     pub(crate) configuration: Option<String>,
 }
 
-/// A parsed leading `[` application block and its framing span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedHeader<'a> {
     /// Extracted metadata, or `None` when the block is not a verified `0xbe`
     /// application header or failed a field check.
     pub(crate) header: Option<ApplicationHeader>,
-    /// Integer revision carried in the block (`0` when not read).
     pub(crate) revision: u32,
     pub(crate) include_path: &'a [u8],
     pub(crate) declared_length: u32,
     pub(crate) payload: &'a [u8],
-    /// Total bytes consumed from `[` through the closing `]`, inclusive.
     pub(crate) consumed: usize,
     /// True when a header text field fell back from invalid UTF-8 to Latin-1.
     pub(crate) encoding_assumed: bool,
-    /// Number of control characters stripped from header text fields.
     pub(crate) removed_control_chars: usize,
-    /// True when a revision `>= 44` block fell back after tail framing failed
-    /// and kept only writer, build, and revision metadata.
     pub(crate) tail_unverified: bool,
 }
 
-/// Why the leading `[` application block could not be framed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeaderError {
     Undecoded {
@@ -117,7 +93,6 @@ fn undecoded_flag(flag: u32, reason: &'static str) -> HeaderError {
     HeaderError::Undecoded { flag, reason }
 }
 
-/// Parses the leading `[` application block at the front of `stream`.
 pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
     let mut cursor = stream;
     let open = cursor
@@ -220,10 +195,6 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
     })
 }
 
-/// Parses the revision-44+ fields through the closing `]`. When a tail field
-/// check fails while the prefix is valid, writer, build, and revision are kept
-/// and `tail_unverified` is set. When `prefix_valid` is false, header metadata
-/// is dropped and `tail_unverified` is set.
 fn parse_tail<'a>(
     stream: View<'a>,
     mut cursor: View<'a>,
@@ -292,10 +263,6 @@ fn parse_tail<'a>(
     })
 }
 
-/// Frames an application block using the general bracket rule
-/// (`declared_length` plus 0 to 3 payload bytes followed by `]` and a known
-/// HSF opcode, or exact end of stream when the shortfall is zero), returning
-/// `(payload, consumed)` or `Ok(None)` when no closing `]` matches.
 fn frame_general_bracket(
     stream: View<'_>,
     declared_length: u32,
@@ -646,8 +613,6 @@ mod tests {
             assert_eq!(parsed.consumed, block.len(), "{name} framing length");
         }
 
-        // Dropped configuration encoding flags must not leak when tail fails,
-        // while prefix encoding flags remain reported.
         let mixed = build_block(&BlockSpec {
             writer: b"2026-\xe9\x07.00",
             config: b"Cfg-\xe9\x08\x09",
@@ -659,7 +624,6 @@ mod tests {
         assert!(parsed_mixed.encoding_assumed);
         assert_eq!(parsed_mixed.removed_control_chars, 1);
 
-        // Prefix validation failures drop metadata and still set tail_unverified.
         for (name, spec) in [
             (
                 "flag_0",
@@ -684,14 +648,12 @@ mod tests {
             assert_eq!(parsed.consumed, block.len(), "{name} framing length");
         }
 
-        // Truncated 0xbe prefix framed by general bracket rule sets tail_unverified.
         let short_be = b"[\x03\x00\x00\x00\xbe\x05a]";
         let parsed_short = parse(View::over_retained(short_be)).unwrap();
         assert!(parsed_short.tail_unverified);
         assert!(parsed_short.header.is_none());
         assert_eq!(parsed_short.consumed, short_be.len());
 
-        // Non-0xbe block framed by general bracket rule succeeds with no header or loss flag.
         let other = parse(View::over_retained(b"[\x03\x00\x00\x00\x00\x00\x00]")).unwrap();
         assert!(other.header.is_none());
         assert!(!other.tail_unverified);
@@ -713,7 +675,6 @@ mod tests {
         payload.push(0);
         payload.extend_from_slice(&[0_u8; 64]);
         payload.extend_from_slice(&99_u32.to_le_bytes());
-        // Changed layout: shorter tail that fails `parse_tail`.
         payload.extend_from_slice(&[0xaa_u8; 10]);
         let declared = u32::try_from(payload.len() - 2).unwrap();
         let mut stream = vec![b'['];
@@ -739,7 +700,6 @@ mod tests {
             })
         );
 
-        // Non-UTF-8 writer bytes and control characters set loss flags.
         let mut latin = build_block(&BlockSpec {
             writer: b"2026-\xe9\x07.00",
             flag_0: 0,
@@ -753,7 +713,6 @@ mod tests {
         assert_eq!(parsed_latin.removed_control_chars, 1);
         assert!(!parsed_latin.tail_unverified);
 
-        // A bracket at a positive delta followed by an unknown opcode is rejected.
         let mut bad_follower = stream;
         *bad_follower.last_mut().unwrap() = 0x99;
         assert!(matches!(

@@ -43,7 +43,6 @@ fn edge(start: f64, end: f64) -> ProfileEdge {
     }
 }
 
-/// The free ends of an open path.
 fn path_endpoints(edges: &[ProfileEdge]) -> Option<[Point3; 2]> {
     let run = open_run(edges)?;
     Some([run.first()?[0], run.last()?[1]])
@@ -229,26 +228,21 @@ mod whole_curve {
         let long = line(&id, "long", (0.0, 0.0), (30.0, 0.0));
         let edge = path_edge((0.0, 0.0, 0.0), (30.0, 0.0, 0.0));
         assert!(run(std::slice::from_ref(&long), &edge).is_some());
-        // The edge covers only part of the curve.
         assert!(run(
             std::slice::from_ref(&long),
             &path_edge((0.0, 0.0, 0.0), (20.0, 0.0, 0.0))
         )
         .is_none());
-        // Two curves with the same extent leave the selection ambiguous.
         let twin = line(&id, "twin", (30.0, 0.0), (0.0, 0.0));
         assert!(run(&[long.clone(), twin], &edge).is_none());
-        // A construction curve is not a path member.
         let mut construction = long.clone();
         construction.construction = true;
         assert!(run(&[construction], &edge).is_none());
-        // An edge off the sketch plane has no sketch coordinates.
         assert!(run(
             std::slice::from_ref(&long),
             &path_edge((0.0, 0.0, 5.0), (30.0, 0.0, 5.0))
         )
         .is_none());
-        // A curve of another sketch is ignored.
         let other = SketchId::mint("test:design:sketch#other").expect("id");
         assert!(run(&[line(&other, "far", (0.0, 0.0), (30.0, 0.0))], &edge).is_none());
     }
@@ -268,9 +262,6 @@ mod selected_path {
         line_entity(sketch, name, Point2::new(0.0, 0.0), Point2::new(30.0, 0.0))
     }
 
-    /// Resolves a one-edge path wire against the line `named` and, when
-    /// `twin` holds, a coincident line `unnamed`. The edge name joins to
-    /// `named` when `join_names` holds.
     fn resolve(join_names: bool, twin: bool) -> Option<SelectedPath> {
         resolve_with_tail(join_names, twin, None)
     }
@@ -371,8 +362,6 @@ mod selected_path {
             assert_eq!(path.names, [5, 6]);
             assert_eq!(path.endpoints, [Point3::new(0.0, 0.0, 0.0), end]);
             assert!(path.curves.is_empty());
-            // A native path has no spans, so only a circular new body is typed
-            // along it.
             assert!(path.spans.is_empty());
             assert!(!path.tangent);
         }
@@ -383,14 +372,11 @@ mod selected_path {
         let path = resolve(false, false).expect("path");
         let named = SketchEntityId::mint("test:design:sketch-entity#named").expect("id");
         assert_eq!(selected(&path), Some([named].as_slice()));
-        // Two curves with the extent of the edge leave the join without a
-        // unique curve.
         let ambiguous = resolve(false, true).expect("path");
         assert!(selected(&ambiguous).is_none());
         assert!(ambiguous.curves.is_empty());
     }
 
-    /// A named sketch line from its start to its end.
     type Segment<'a> = (&'a str, (f64, f64), (f64, f64));
 
     fn segment(name: &str, sketch: &SketchId, start: (f64, f64), end: (f64, f64)) -> ReadEntity {
@@ -415,9 +401,6 @@ mod selected_path {
         }
     }
 
-    /// Resolves an offset construction wire whose named edges `5` and `6`
-    /// run along the sketch lines `floor` and `wall`, with an unnamed edge
-    /// between them, against the sketch curves `curves`.
     fn open_path(edges: Vec<ProfileEdge>, curves: &[Segment<'_>]) -> Option<Vec<SketchEntityId>> {
         let id = SketchId::mint("test:design:sketch#open").expect("id");
         let sketch = plane_sketch(&id);
@@ -470,8 +453,6 @@ mod selected_path {
             })
             .collect();
         assert_eq!(ids, expected);
-        // An unnamed first or last edge, or curves that do not chain, select
-        // no path.
         let mut unnamed_end = offset_wire();
         unnamed_end.push(edge(None, (48.0, 30.0), (48.0, 31.0)));
         assert!(open_path(unnamed_end, &l_shape).is_none());
@@ -487,8 +468,6 @@ mod selected_path {
         assert!(open_path(offset_wire(), &closed).is_none());
     }
 
-    /// The edge count of the wire whose edges carry `names` of the given
-    /// naming type.
     fn numbered(names: &[i64], naming_type: i64) -> Option<usize> {
         let edges = names
             .iter()
@@ -526,11 +505,9 @@ mod selected_path {
         let face_loop = |names: &[i64]| numbered(names, naming);
         assert_eq!(face_loop(&[1, 2, 3]), Some(3));
         assert_eq!(face_loop(&[3, 1, 2]), Some(3));
-        // Missing, repeated, or offset names are not the loop form.
         assert_eq!(face_loop(&[1, 2, 4]), None);
         assert_eq!(face_loop(&[1, 1, 2]), None);
         assert_eq!(face_loop(&[2, 3]), None);
-        // Names of another naming type are not the numbering of the link.
         assert_eq!(numbered(&[1, 2, 3], naming + 1), None);
     }
 
@@ -596,7 +573,6 @@ mod selected_path {
             Some(vec![entities[0].id.clone(), entities[1].id.clone()])
         );
 
-        // Partial edges are refused.
         let mut partial_body = ProfileBody {
             segment_token: cadmpeg_ir::identity_key!("segment"),
             record_ordinal: BODY_ORDINAL,
@@ -612,7 +588,6 @@ mod selected_path {
             .named_wire_curves(TOKEN, SKETCH_ORDINAL, &sketch, &[LINK_ORDINAL])
             .is_none());
 
-        // Full circles split across two edges deduplicate to one entity id.
         partial_body.wires[0].edges = vec![
             edge(Some(8), (13.0, 5.0), (7.0, 5.0)),
             edge(Some(8), (7.0, 5.0), (13.0, 5.0)),
@@ -625,7 +600,6 @@ mod selected_path {
             Some(vec![entities[3].id.clone()])
         );
 
-        // Incomplete sketches and construction curves are refused.
         circle_index
             .incomplete_sketches
             .insert((TOKEN, SKETCH_ORDINAL), Vec::new());
@@ -652,8 +626,6 @@ fn line_edge(start: [f64; 3], end: [f64; 3]) -> (ProfileEdge, SweepCurve) {
     )
 }
 
-/// A quarter circle of radius 10 about the origin of the XY plane, from the
-/// point (10, 0, 0) to the point (0, 10, 0).
 fn quarter_arc() -> (ProfileEdge, SweepCurve) {
     let half = 10.0 * std::f64::consts::FRAC_1_SQRT_2;
     (
@@ -674,8 +646,6 @@ fn quarter_arc() -> (ProfileEdge, SweepCurve) {
 
 #[test]
 fn a_line_tangent_to_the_end_of_an_arc_continues_the_path() {
-    // The tangent of the quarter circle at (0, 10, 0) is the -x direction, so
-    // a line from there toward -x continues it, in either edge direction.
     let (arc, arc_curve) = quarter_arc();
     for (from, to) in [
         ([0.0, 10.0, 0.0], [-5.0, 10.0, 0.0]),
@@ -692,13 +662,11 @@ fn a_line_tangent_to_the_end_of_an_arc_continues_the_path() {
 #[test]
 fn a_corner_a_cusp_and_an_arc_without_a_middle_do_not_continue_the_path() {
     let (arc, arc_curve) = quarter_arc();
-    // A line from (0, 10, 0) along +y leaves the arc at a right angle.
     let (corner, corner_curve) = line_edge([0.0, 10.0, 0.0], [0.0, 15.0, 0.0]);
     assert!(!tangent_continuous(
         &[arc.clone(), corner],
         &[arc_curve, corner_curve]
     ));
-    // A line from (0, 10, 0) along +x doubles back over the arc tangent.
     let (cusp, cusp_curve) = line_edge([0.0, 10.0, 0.0], [5.0, 10.0, 0.0]);
     assert!(!tangent_continuous(
         &[arc.clone(), cusp],
@@ -708,7 +676,6 @@ fn a_corner_a_cusp_and_an_arc_without_a_middle_do_not_continue_the_path() {
     let mut open = arc;
     open.middle = None;
     assert!(!tangent_continuous(&[open, line], &[arc_curve, line_curve]));
-    // Edges that share no point are not a chain.
     let (apart, apart_curve) = line_edge([1.0, 1.0, 1.0], [2.0, 2.0, 2.0]);
     let (first, first_curve) = line_edge([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
     assert!(!tangent_continuous(

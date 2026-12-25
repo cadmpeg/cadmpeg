@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::test_lookups::{first_loop, loop_role};
-use crate::test_support::test_neutral_topology::{add_curve, add_edge, x_axis_line};
 use crate::test_support::{assert_lossless, assert_resolution_bracket, assert_valid_model, decode};
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -9,8 +8,7 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
-use cadmpeg_ir::ids::{CoedgeId, CurveId, LoopId, VertexId};
+use cadmpeg_ir::ids::{CoedgeId, LoopId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::CadIr;
@@ -23,98 +21,11 @@ use crate::test_support::test_solids_and_structure::{
     explicit_non_manifold_open_shell_file, explicit_open_shell_file,
     explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_with_options,
     explicit_tetrahedron_solid_file_with_transform, explicit_vertex_loop_file,
-    explicit_vertex_loop_file_with_outer_flag,
+    explicit_vertex_loop_file_with_outer_flag, two_solids_of_one_shell_file,
 };
 use crate::IgesCodec;
 
 const EPS_EDGE_ENDPOINT_MATCH: f64 = 1.0e-9;
-
-#[test]
-fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
-    let curve_id = CurveId::mint("test:model:curve#curve").expect("identity grammar");
-    let mut ir = CadIr::empty();
-    add_curve(&mut ir, &curve_id, x_axis_line());
-    add_edge(
-        &mut ir,
-        "wrong-occurrence",
-        &curve_id,
-        [10.0, 11.0],
-        ["wrong-start", "wrong-end"],
-    );
-    add_edge(
-        &mut ir,
-        "matching-occurrence",
-        &curve_id,
-        [0.0, 2.0],
-        ["matching-start", "matching-end"],
-    );
-
-    let source_edge = crate::test_support::with_service_context(&[], |ctx| {
-        super::source_edge_for_vertices(
-            ctx,
-            &ir,
-            &[0, 1],
-            &ir.geometry.curves[0].geometry,
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-            EPS_EDGE_ENDPOINT_MATCH,
-        )
-    })
-    .expect("matching edge occurrence");
-    assert_eq!(
-        source_edge.id.as_str(),
-        "test:model:edge#matching-occurrence"
-    );
-}
-
-#[test]
-fn source_edge_selection_rejects_multiple_matching_occurrences() {
-    let curve_id = CurveId::mint("test:model:curve#curve").expect("identity grammar");
-    let mut ir = CadIr::empty();
-    add_curve(
-        &mut ir,
-        &curve_id,
-        SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .unwrap(),
-        ),
-    );
-    add_edge(
-        &mut ir,
-        "first-occurrence",
-        &curve_id,
-        [0.0, std::f64::consts::TAU],
-        ["first-start", "first-end"],
-    );
-    add_edge(
-        &mut ir,
-        "second-occurrence",
-        &curve_id,
-        [std::f64::consts::TAU, 2.0 * std::f64::consts::TAU],
-        ["second-start", "second-end"],
-    );
-
-    let result = crate::test_support::with_service_context(&[], |ctx| {
-        super::source_edge_for_vertices(
-            ctx,
-            &ir,
-            &[0, 1],
-            &ir.geometry.curves[0].geometry,
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            EPS_EDGE_ENDPOINT_MATCH,
-        )
-    });
-    assert!(matches!(
-        result,
-        Err(super::SourceEdgeSelectionError::Ambiguous)
-    ));
-}
 
 #[test]
 fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
@@ -371,6 +282,27 @@ fn decode_builds_a_connected_manifold_tetrahedron() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
+/// The edges of the first solid lie on the curves over the ranges that the
+/// second solid takes.
+#[test]
+fn two_solids_on_the_same_edge_curves_both_decode() {
+    let result = decode(two_solids_of_one_shell_file());
+    assert!(
+        result.report().losses.is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
+    for solid in ["D55", "D57"] {
+        let prefix = format!("iges:model:edge#{solid}:");
+        let edges = result.ir().geometry.edges.iter();
+        let ranges = edges
+            .filter(|edge| edge.id.as_str().starts_with(&prefix))
+            .filter_map(cadmpeg_ir::topology::Edge::param_range)
+            .count();
+        assert_eq!(ranges, 6, "{solid}");
+    }
+}
+
 #[test]
 fn topology_that_needs_a_quarantined_edge_list_is_dropped_with_its_part() {
     let mut bytes = explicit_tetrahedron_solid_file();
@@ -424,8 +356,6 @@ fn topology_that_needs_a_quarantined_edge_list_is_dropped_with_its_part() {
         .unwrap()
         .split(", ")
         .collect::<Vec<_>>();
-    // The loop, face and shell entities mint no single id; the body names
-    // the solid.
     assert_eq!(dropped, bodies, "{}", edges.message);
     for record in &native.arenas()["entities"] {
         assert!(!dropped.contains(&record.id()), "{}", edges.message);
@@ -561,9 +491,6 @@ fn brep_projected_pcurve_use_adds_one_model_pcurve() {
     assert_eq!(candidate.geometry().pcurves.len(), 1);
 }
 
-/// An open shell whose loop repeats one edge `uses` times, each use naming
-/// the same composite pcurve: a degree-1, 64-span child joined to a
-/// single-span degree-127 child.
 fn shared_composite_pcurve_loop_file(uses: usize) -> Vec<u8> {
     use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
@@ -608,8 +535,6 @@ fn shared_composite_pcurve_loop_file(uses: usize) -> Vec<u8> {
 
 #[test]
 fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
-    // Raising 64 spans to degree 127 needs 2^20 blends; resolving the
-    // composite per edge use would cost that once for each use.
     let decode = |uses| decode(shared_composite_pcurve_loop_file(uses));
     let use_pcurves = |result: &cadmpeg_ir::codec::DecodeResult| {
         let geometry = &result.ir().geometry;
@@ -817,9 +742,6 @@ fn pole_use_follows_the_next_edge_use_of_a_reversed_face() {
     );
 }
 
-/// A face used through a false `OF` traverses its loop backward, so the two
-/// parameter curves of its first edge use are listed from the coedge's start
-/// to its end, each on the reversed interval of its parameter curve.
 #[test]
 fn reversed_face_use_lists_parameter_curves_in_traversal_order() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -914,11 +836,6 @@ fn reversed_face_use_lists_parameter_curves_in_traversal_order() {
 
 #[test]
 fn a_brep_input_read_only_by_a_dropped_loop_is_lost_with_its_give_up() {
-    // The second edge use of the loop D17 names the parameter curve D15,
-    // whose Parameter Data is quarantined. The loop and the face D19 that
-    // uses it are dropped with D15, and so are the edge list D11 and the
-    // vertex list D9 that only the loop reads: the give-up of D15 is the one
-    // entry for the lost face.
     let source = include_bytes!("../../../tests/golden/fixtures/explicit_cylinder_seam.igs");
     let result = IgesCodec
         .decode(&mut Cursor::new(source.to_vec()), &DecodeOptions::default())
@@ -1206,7 +1123,6 @@ fn type186_parallel_bodies_match_serial_and_refuse_deterministically() {
         result.report().losses
     );
 
-    // Trigger entity-limit refusal during the second Type 186 body.
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 175;
     let err = IgesCodec

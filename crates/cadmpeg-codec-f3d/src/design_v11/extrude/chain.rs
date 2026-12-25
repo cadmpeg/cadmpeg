@@ -10,14 +10,10 @@ use cadmpeg_ir::math::planar::segment::{counterclockwise_sweep, PlanarSegment};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-/// The distance in sketch units within which two solved curve ends join.
 const JOIN_TOLERANCE: f64 = 1e-9;
 
-/// The signed area, relative to the squared chain length, at or below which
-/// a chain closed by its chord bounds no area.
 const ZERO_AREA_TOLERANCE: f64 = 1e-12;
 
-/// One curve of a chain in its own sense.
 struct Piece {
     start: Point2,
     end: Point2,

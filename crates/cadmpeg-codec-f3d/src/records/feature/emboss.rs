@@ -214,6 +214,3 @@ impl DesignEmbossConstruction {
         true
     }
 }
-
-rewrite_native_scalar!(DesignEmbossControlWords);
-rewrite_native_record!(DesignEmbossConstruction, []; {control_words, native_pair, additional_native_pairs, depth_owner, auxiliary_group, horizontal_owner, rotation_owner, face_group, vertical_owner, profile_group, sketch_profile});

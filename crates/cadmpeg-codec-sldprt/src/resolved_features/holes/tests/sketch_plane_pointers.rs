@@ -15,10 +15,8 @@ use std::collections::HashMap;
 
 type Frame = (Point3, Vector3, Vector3);
 
-/// The declared `moCompRefPlane_c` record of the helper payload.
 const DECLARED_RECORD: std::ops::Range<usize> = 27..27 + 67;
 
-/// A datum plane's feature number and frame, distinct from Front.
 const DATUM: u32 = 9;
 
 fn datum_frame() -> Frame {
@@ -29,9 +27,6 @@ fn datum_frame() -> Frame {
     )
 }
 
-/// Plane objects, then a profile object that holds no plane record:
-/// `[A: declared Front][B: declared datum][profile]`. Returns the payload and
-/// the extents of A, B and the profile.
 fn lane() -> (Vec<u8>, [(usize, usize); 3]) {
     let mut payload = super::profile_reference_plane_payload(false);
     let front_end = payload.len();
@@ -93,9 +88,6 @@ fn bind(
     .map(|support| (support.frame, support.binding))
 }
 
-/// A back-reference in the profile's `sgSketch` to a plane object read
-/// earlier binds the profile to that object's plane, not to the plane of the
-/// preceding object.
 #[test]
 fn back_referenced_plane_object_binds_the_profile() {
     let (payload, [front, datum, (start, end)]) = lane();
@@ -126,7 +118,6 @@ fn back_referenced_plane_object_binds_the_profile() {
         ),
         Some((datum_frame(), PlaneBinding::Stored))
     );
-    // Every pointer of the profile naming the same object binds it.
     assert_eq!(
         bind(
             &payload,
@@ -141,8 +132,6 @@ fn back_referenced_plane_object_binds_the_profile() {
     );
 }
 
-/// Pointers that do not name one plane object of the profile leave the
-/// assumed binding in place.
 #[test]
 fn unsettled_plane_pointers_keep_the_assumed_binding() {
     let (payload, [front, datum, (start, end)]) = lane();
@@ -150,17 +139,13 @@ fn unsettled_plane_pointers_keep_the_assumed_binding() {
     let interval = [datum.0, start, end];
     let assumed = Some((datum_frame(), PlaneBinding::Borrowed { own_records: false }));
     for pointers in [
-        // Read outside the profile object.
         vec![pointer(start - 1, Some(front)), pointer(end, Some(front))],
-        // A null pointer, or one naming an object the walk did not read.
         vec![pointer(start + 8, None)],
         vec![pointer(start + 8, Some(front)), pointer(start + 16, None)],
-        // Two objects.
         vec![
             pointer(start + 8, Some(front)),
             pointer(start + 16, Some(datum)),
         ],
-        // An object whose own bytes hold no plane record.
         vec![pointer(start + 8, Some((start, end)))],
     ] {
         assert_eq!(
@@ -171,10 +156,6 @@ fn unsettled_plane_pointers_keep_the_assumed_binding() {
     }
 }
 
-/// A plane object without a declared record names no inherited plane: the
-/// frame its own plane data stores binds the profile, where the lane default
-/// would otherwise be assumed. This is the in-place plane (feature number
-/// `-1`) of a Hole Wizard profile sketch.
 #[test]
 fn in_place_plane_frame_binds_the_profile_over_the_lane_default() {
     let mut payload = super::profile_reference_plane_payload(false);
@@ -223,8 +204,6 @@ fn in_place_plane_frame_binds_the_profile_over_the_lane_default() {
     );
 }
 
-/// A profile whose own object settles its plane keeps it whatever its
-/// pointer names.
 #[test]
 fn own_plane_record_decides_over_the_pointer() {
     let (payload, [front, datum, _]) = lane();
@@ -240,9 +219,6 @@ fn own_plane_record_decides_over_the_pointer() {
     );
 }
 
-/// The feature number that the named plane object stores names the plane
-/// where no record of the object is read: a lane whose plane objects hold no
-/// record that the byte scan of the lane admits.
 #[test]
 fn feature_number_of_the_named_object_names_the_plane() {
     let (payload, [front, datum, (start, end)]) = lane();
@@ -264,13 +240,11 @@ fn feature_number_of_the_named_object_names_the_plane() {
             PlaneBinding::Stored
         ))
     );
-    // A feature number no plane of the lane has, or none.
     assert_eq!(
         bind(&payload, &frames, &[named(Some(77))], interval),
         borrowed
     );
     assert_eq!(bind(&payload, &frames, &[named(None)], interval), borrowed);
-    // A record the object holds decides over its feature number.
     let pointer = SketchPlanePointer {
         site: start + 8,
         plane: Some(PlaneObject {
@@ -288,9 +262,6 @@ fn feature_number_of_the_named_object_names_the_plane() {
     );
 }
 
-/// A component frame record of the profile object without a feature number
-/// binds the profile over the preceding object's plane, and the plane object
-/// that the profile's pointer names decides over the record.
 #[test]
 fn plane_pointer_decides_over_an_own_component_frame() {
     let (mut payload, [front, datum, (start, _)]) = lane();

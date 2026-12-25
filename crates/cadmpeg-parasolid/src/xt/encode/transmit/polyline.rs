@@ -15,14 +15,10 @@ use super::super::EmitterProfile;
 use super::declaration::{declare, pointer, value, Descriptor};
 use super::{metres_vec, node, node_with_count, Sink};
 
-/// The polyline curve node type.
 const POLYLINE: u16 = 200;
-/// The polyline data node type.
 const POLYLINE_DATA: u16 = 185;
-/// The point-values node type that holds the positions.
 const POINT_VALUES: u16 = 85;
 
-/// The highest node type a stream with polyline records states.
 pub(super) const MAXIMUM_NODE_TYPE: u16 = POLYLINE;
 
 const POLYLINE_FIELDS: [Descriptor; 8] = [
@@ -43,7 +39,6 @@ const POLYLINE_DATA_FIELDS: [Descriptor; 4] = [
     pointer("pvec", 85),
 ];
 
-/// The first-use declaration of a polyline node type.
 pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
     let (name, description, fields): (&str, &str, &[Descriptor]) = match kind {
         POLYLINE => ("POLYLINE", "Polyline", &POLYLINE_FIELDS),
@@ -53,14 +48,12 @@ pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
     declare(name, description, fields)
 }
 
-/// The XMT identities of the records one POLYLINE record names.
 #[derive(Clone)]
 pub(super) struct PolylinePlan {
     pub(super) data: u32,
     pub(super) values: u32,
 }
 
-/// The base parameter of `polyline` when its parameters step by one from it.
 pub(super) fn base_parameter(polyline: &PolylineCurve) -> Result<f64, CodecError> {
     let refused = || {
         CodecError::NotImplemented(
@@ -80,7 +73,6 @@ pub(super) fn base_parameter(polyline: &PolylineCurve) -> Result<f64, CodecError
     Ok(base)
 }
 
-/// Write the POLYLINE record of one polyline curve and its data records.
 pub(super) fn write(
     out: &mut Sink,
     profile: &EmitterProfile<'_>,

@@ -98,7 +98,6 @@ pub(crate) struct DesignMirrorConstruction {
 /// Type GUID and version of the settings record of a Mirror scope.
 pub(crate) const MIRROR_SETTINGS_TYPE: (&str, u32) = ("C444E6AD-33DC-4877-B037-A3A5518856B1", 1);
 
-/// Stitch tolerance that a parameter owner of the Mirror scope carries.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignMirrorStitchTolerance {
     /// Model-space tolerance in source centimetres.
@@ -338,5 +337,3 @@ impl From<DesignMirrorConstruction> for DesignMirrorConstructionWire {
         }
     }
 }
-
-mod identity_rewrite;

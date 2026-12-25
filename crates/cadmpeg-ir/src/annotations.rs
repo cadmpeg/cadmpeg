@@ -568,25 +568,21 @@ impl AnnotationBuilder<TransactionStorage> {
     }
 }
 
-/// Incrementally constructs document provenance and exactness annotations.
 #[derive(Debug, Default, Clone)]
 struct AnnotationState {
     annotations: Annotations,
 }
 
 impl AnnotationState {
-    /// Continue building an existing annotation set.
     fn resume(annotations: Annotations) -> Self {
         Self { annotations }
     }
 
-    /// Borrow the annotations accumulated so far.
     #[must_use]
     fn annotations(&self) -> &Annotations {
         &self.annotations
     }
 
-    /// Record provenance and entity exactness for one stream offset.
     fn annotate(
         &mut self,
         key: AnnotationKey,
@@ -604,7 +600,6 @@ impl AnnotationState {
         Ok(())
     }
 
-    /// Replace the provenance of `key`.
     fn insert_provenance(
         &mut self,
         key: AnnotationKey,
@@ -629,7 +624,6 @@ impl AnnotationState {
                 }
             }
             if remove {
-                // Removal performs its own key comparisons. Refuse before changing fields.
                 self.annotations.exactness.remove(&key);
             } else {
                 note.fields_mut().retain(|_, value| *value != exactness);
@@ -698,7 +692,6 @@ impl AnnotationState {
         }
     }
 
-    /// Finish building and return the annotation tables.
     fn build(self) -> Annotations {
         self.annotations
     }
@@ -773,8 +766,6 @@ impl Annotations {
         for id in ids {
             mapped.insert(id, map(id)?);
         }
-        // Walk the keys of both tables as one ordered set; a key in both
-        // tables is one key.
         let mut provenance_targets = Vec::with_capacity(self.provenance.len());
         let mut exactness_targets = Vec::with_capacity(self.exactness.len());
         let mut targets = HashSet::with_capacity_and_hasher(
@@ -832,8 +823,6 @@ impl Annotations {
         self.copy_annotations(from.as_ref().as_str(), to);
     }
 
-    /// Annotate `to` as the record whose annotation key reads `from` is
-    /// annotated, replacing the annotations of `to`.
     pub(crate) fn copy_annotations(&mut self, from: &str, to: AnnotationKey) {
         match self.provenance.get(from).cloned() {
             Some(provenance) => self.provenance.insert(to.clone(), provenance),
@@ -889,7 +878,6 @@ pub(crate) fn merge_disjoint<K: Ord, V>(target: &mut BTreeMap<K, V>, other: &mut
     }
 }
 
-/// The target-to-appended size ratio above which a merge inserts entries.
 const MERGE_REBUILD_RATIO: usize = 8;
 
 #[cfg(test)]

@@ -485,6 +485,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-shapr3d"
+version = "0.7.16"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "cadmpeg-codec-sldprt"
 version = "0.7.16"
 dependencies = [
@@ -727,6 +740,7 @@ dependencies = [
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-sat",
+ "cadmpeg-codec-shapr3d",
  "cadmpeg-codec-sldprt",
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",

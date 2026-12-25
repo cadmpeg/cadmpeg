@@ -11,7 +11,6 @@ use super::{
 
 const THREAD_TEXT: &str = "<QTYNOTE><THDCD> - <THRC> \\F2;x\\F1; <THRD>";
 
-/// The fields of one thread hole value record.
 struct Thread<'a> {
     size: Vec<u16>,
     designation: Vec<u16>,
@@ -41,9 +40,6 @@ fn push_units(bytes: &mut Vec<u8>, units: &[u16]) {
     }
 }
 
-/// A thread hole value record: the size and designation texts before its
-/// hole parameters, then three bytes, the tap-drill and class texts, a byte,
-/// a u32, its text, and a tolerance block with the slots `±0.025`.
 fn thread_value(note: &Thread<'_>) -> Vec<u8> {
     let mut bytes = value_record(1, 0, note.display, 0.0, 0.0);
     for word in &note.before {
@@ -78,8 +74,6 @@ fn thread_fixture(note: &Thread<'_>) -> Fixture {
     fixture
 }
 
-/// The nominal and tolerance of the one dimension that `note` gives, with
-/// the thread loss and no other.
 fn read(fixture: &Fixture) -> (f64, Option<DimensionTolerance>) {
     let (annotations, outcome) = run(fixture, OWNER_AT);
     let dimension = dimension_of(&annotations[0]);
@@ -177,8 +171,6 @@ fn a_thread_note_whose_text_shows_no_thread_designation_stays_native() {
     });
 }
 
-/// The four units `2, 0, 'M', '3'` also end in the two units `M3` that the
-/// u32 `2` before them counts.
 #[test]
 fn a_thread_text_that_two_counts_frame_stays_native() {
     let mut note = thread("3", "M3x0.5");

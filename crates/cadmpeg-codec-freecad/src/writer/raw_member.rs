@@ -11,18 +11,12 @@ use std::io::{Cursor, Read, Seek, Write};
 use cadmpeg_core::CodecError;
 use zip::{ZipArchive, ZipWriter};
 
-/// `version made by` of the image's member: UNIX, ZIP 2.0, as `zip` writes a
-/// member it compresses itself.
 const MADE_BY: u16 = 0x0314;
 /// `version needed to extract` a DEFLATE member.
 const NEEDED: u16 = 20;
 const DEFLATE: u16 = 8;
-/// 1980-01-01 00:00, the MS-DOS date of `zip`'s default modification time.
 const DOS_DATE: u16 = (1 << 5) | 1;
-/// A regular file with mode 0644, as `zip` writes a member it compresses
-/// itself.
 const EXTERNAL_ATTRIBUTES: u32 = 0o100_644 << 16;
-/// General-purpose flag: the name is UTF-8.
 const UTF8_NAME: u16 = 1 << 11;
 
 /// Write `stream`, which expands to `byte_len` bytes with CRC-32 `crc32`, to
@@ -104,7 +98,6 @@ fn put32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Three byte slices read as one seekable stream.
 struct Image<'a> {
     parts: [&'a [u8]; 3],
     len: u64,

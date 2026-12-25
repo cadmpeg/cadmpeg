@@ -10,8 +10,6 @@ pub(crate) struct DesignBoundaryFillScope {
     pub(crate) named_tail: Option<super::scope::DesignNamedScopeReferences>,
 }
 
-rewrite_native_record!(DesignBoundaryFillScope, []; { prefix, named_tail });
-
 type LocalReferences = Vec<Option<NonZeroU32>>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,5 +85,3 @@ pub(crate) struct DesignBoundaryFillRemoval {
 
 cadmpeg_core::named_optional_field!(deserialize_operands, DesignBoundaryFillOperands, "operands");
 cadmpeg_core::named_optional_field!(deserialize_removal, DesignBoundaryFillRemoval, "removal");
-
-rewrite_native_scalar!(DesignBoundaryFill);

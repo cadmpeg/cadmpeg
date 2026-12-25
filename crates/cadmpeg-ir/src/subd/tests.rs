@@ -348,7 +348,6 @@ fn cage_admission_requires_valid_sector_arity() {
     assert!(json::from_value::<super::SubdCage>(wire).is_err());
 }
 
-/// A vertex with no secondary grips has one form: an absent layout.
 #[test]
 fn an_empty_grip_layout_reads_and_constructs_as_absent() {
     let mut wire = json::to_value(triangle_cage()).unwrap();

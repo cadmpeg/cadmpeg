@@ -74,7 +74,6 @@ pub(in crate::native) fn validate_four_reference_edges(
 }
 
 impl CatiaNative {
-    /// Decode CATIA-native records directly from a synthesized record source.
     #[must_use]
     pub(crate) fn decode(bytes: &[u8]) -> Self {
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -100,7 +99,6 @@ impl CatiaNative {
         .expect("decode the records")
     }
 
-    /// Load the typed CATIA namespace from generic native arenas.
     pub(crate) fn load(
         namespace: &cadmpeg_ir::NativeNamespace,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
@@ -737,7 +735,6 @@ impl CatiaNative {
         })
     }
 
-    /// Store the typed CATIA namespace into generic native arenas.
     pub(crate) fn store(
         &self,
         namespace: &mut cadmpeg_ir::NativeNamespace,

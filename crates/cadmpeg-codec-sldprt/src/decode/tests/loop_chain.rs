@@ -49,7 +49,6 @@ fn has_loop(ir: &CadIr, suffix: &str) -> bool {
         .any(|loop_| loop_.id.as_str().ends_with(suffix))
 }
 
-/// The coedges of `loop_suffix` meet end to start, and the last meets the first.
 fn assert_ring_closes(ir: &CadIr, loop_suffix: &str) {
     let loop_ = ir
         .geometry
@@ -98,16 +97,12 @@ fn set_field(nodes: &mut [Node], kind: u16, index: u16, field: usize, value: F) 
     node.2[field] = value;
 }
 
-/// FACE 5 with its closed ring LOOP 6, followed by LOOP 11 with field `field`
-/// set to `value`: LOOP 11's attributes, FIN, FACE, and next LOOP in order.
 fn ring_then_loop(field: usize, value: F) -> Vec<Node> {
     let mut nodes = two_loop_face_nodes(true);
     set_field(&mut nodes, 15, 11, field, value);
     nodes
 }
 
-/// [`ring_then_loop`] with LOOP 11 last in the stream, so that the records the
-/// ring of LOOP 6 needs precede it.
 fn ring_then_loop_last(field: usize, value: F) -> Vec<Node> {
     let mut nodes = ring_then_loop(field, value);
     let at = nodes
@@ -119,7 +114,6 @@ fn ring_then_loop_last(field: usize, value: F) -> Vec<Node> {
     nodes
 }
 
-/// FACE 5 keeps the ring `kept` as a loop of coedges.
 fn assert_ring_stated(ir: &CadIr, kept: &str) {
     let loop_ = ir
         .geometry
@@ -130,8 +124,6 @@ fn assert_ring_stated(ir: &CadIr, kept: &str) {
     assert!(!loop_.coedges().is_empty(), "{kept}");
 }
 
-/// FACE 5 keeps no loop, and its chain carries `topology.not-transferred`
-/// rather than the cut loss.
 fn assert_chain_unresolved(ir: &CadIr, losses: &[LossNote]) {
     let face = face(ir, "face#5");
     assert!(face.loops.is_partial());
@@ -146,7 +138,6 @@ fn assert_chain_unresolved(ir: &CadIr, losses: &[LossNote]) {
         .any(|loss| loss.code == SldprtLossCode::TopologyNotTransferred.kind()));
 }
 
-/// The one `topology.loop-chain-cut` note.
 fn cut_note(losses: &[LossNote]) -> &LossNote {
     losses
         .iter()
@@ -292,8 +283,6 @@ fn a_loop_another_give_up_already_holds_cuts_the_chain_too() {
         "{stated:?} {losses:#?}"
     );
     assert!(!has_loop(&ir, "loop#40"));
-    // The FACE loses the loops after the cut LOOP although another give-up
-    // already holds that LOOP, so the cut stays charged beside it.
     assert_eq!(loss_count(&losses, SldprtLossCode::TopologyLoopChainCut), 1);
 }
 

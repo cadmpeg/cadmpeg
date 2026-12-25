@@ -2,47 +2,35 @@
 //! Dimension rows from the binary `FullMData` and `BasFullData` `dim_array`
 //! and the round design-radius join shared with the legacy ASCII graph.
 
-use crate::psb::complete_compact;
-use crate::psb::framing;
+use crate::psb::{array_header, complete_compact, expect, framing};
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::PositiveReal;
 
-/// `dim_type` of a round's radius dimension.
 const ROUND_DIMENSION_KIND: u32 = 3;
-/// `dim_type` of a chamfer's distance dimension.
 const CHAMFER_DISTANCE_DIMENSION_KIND: u32 = 9;
 const SHELL_WALL_DIMENSION_KIND: u32 = 209;
-/// `dim_type` of an angular dimension. Its value is in degrees.
 pub(crate) const ANGULAR_DIMENSION_TYPE: u32 = 21;
 
 const DIM_ARRAY_FIELD: &[u8] = b"\xe0\x00dim_array\x00";
-/// Label and opener of the `dtl_named_item` compound.
 const NAMED_ITEM_LABEL: &[u8] = b"\xe0\x00dtl_named_item\x00\xe2";
-/// Label and opener of the `dtl_item` compound and the `name` label.
 const ITEM_LABELS: &[u8] = b"\xe0\x00dtl_item\x00\xe2\xe0\x0aname\x00";
 const TYPE_LABEL: &[u8] = b"\xe0\x01type\x00";
-/// Unlabeled `dtl_named_item` and `dtl_item` openers and the null `name`.
 const NAMED_ITEM_FIELDS: &[u8] = b"\xe2\xe2\xe1";
 const NULL_ELEMENT: u8 = 0xe1;
 const NULL_NAME: u8 = 0xe1;
-/// Opener of an element and of its `dim_dat_ptr` record.
 const COMPOUND_OPEN: u8 = 0xe3;
 const CLASS_REFERENCE: u8 = 0xf7;
 const DIMENSION_TYPE: u8 = 0x08;
-/// Null `feat_id`: the dimension has no owning feature.
 const NULL_FEATURE: u8 = 0xf6;
 const ATTRIBUTE_PREFIX: u8 = 0xf5;
-/// Opener of a later element's unlabeled `symbol` compound.
 const SYMBOL_OPEN: u8 = 0xe2;
 const SYMBOL_LABEL: &[u8] = b"\xe0\x00symbol\x00";
 const SYMBOL_TOKEN: &[u8] = b"\xf4\x04";
 const SYMBOL_TYPE_LABEL: &[u8] = b"\xe2\xe0\x01type\x00";
 const SYMBOL_INDEX_LABEL: &[u8] = b"\xe0\x01text(i_val)\x00";
-/// Closer of the prototype's labeled `symbol` compound.
 const PROTOTYPE_SYMBOL_CLOSE: u8 = 0xf2;
 
-/// Whether the elements of one `dim_array` store the `dtl_named_item` fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ElementForm {
     /// Each element stores the `dtl_named_item` and `dtl_item` compounds and
@@ -52,7 +40,6 @@ enum ElementForm {
     Bare,
 }
 
-/// The state of a round's design-radius dimension join.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum RoundDimensionRadius {
     /// The complete dimension table has no radius row for this feature.
@@ -65,8 +52,6 @@ pub(crate) enum RoundDimensionRadius {
 }
 
 impl RoundDimensionRadius {
-    /// Fold the values of every matching radius row; `None` is a row whose
-    /// value does not decode.
     pub(crate) fn from_values(values: impl IntoIterator<Item = Option<f64>>) -> Self {
         let mut state = Self::NotPresent;
         for value in values {
@@ -85,41 +70,27 @@ impl RoundDimensionRadius {
     }
 }
 
-/// One dimension (`type` 8) element of the `dim_array`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ModelDimension {
-    /// Byte offset of the element.
     pub(crate) offset: usize,
-    /// Stored `dim_type`.
     pub(crate) dim_type: u32,
-    /// Owning feature, or `None` for the null `feat_id`.
     pub(crate) feature_id: Option<u32>,
-    /// `dim_dat_ptr.value` in the frame-slot scalar lane, or `None` when its
-    /// token is outside that lane.
     pub(crate) value: Option<f64>,
 }
 
-/// The byte extent of one present `dim_array` element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ElementSpan {
-    /// Zero-based slot index, the dimension identifier.
     pub(crate) slot: usize,
-    /// Offset of the element's `e3` opener.
     pub(crate) start: usize,
-    /// Offset of the element's `symbol` field.
     pub(crate) end: usize,
 }
 
-/// Read every dimension element of the unique `dim_array` in `payload`. An
-/// array whose slots do not all read supplies no rows.
 pub(crate) fn dimensions(payload: &[u8]) -> Vec<ModelDimension> {
     array_elements(payload)
         .map(|elements| elements.into_iter().filter_map(|(_, row)| row).collect())
         .unwrap_or_default()
 }
 
-/// The extent of every present element of the unique `dim_array` in
-/// `payload`, or `None` when a slot does not read.
 pub(crate) fn element_spans(payload: &[u8]) -> Option<Vec<ElementSpan>> {
     array_elements(payload).map(|elements| elements.into_iter().map(|(span, _)| span).collect())
 }
@@ -132,7 +103,6 @@ fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimens
     slots(payload, field)
 }
 
-/// The design radius that the dimension rows state for round `feature_id`.
 pub(crate) fn round_radius(dimensions: &[ModelDimension], feature_id: u32) -> RoundDimensionRadius {
     RoundDimensionRadius::from_values(
         dimensions
@@ -144,10 +114,6 @@ pub(crate) fn round_radius(dimensions: &[ModelDimension], feature_id: u32) -> Ro
     )
 }
 
-/// The setback that the dimension rows state for chamfer `feature_id`: the
-/// value of its only dimension row, when that row is a distance row with a
-/// positive value. A feature with another row kind or with several rows
-/// states none.
 pub(crate) fn chamfer_distance(
     dimensions: &[ModelDimension],
     feature_id: u32,
@@ -155,7 +121,6 @@ pub(crate) fn chamfer_distance(
     sole_owned_dimension(dimensions, feature_id, CHAMFER_DISTANCE_DIMENSION_KIND)
 }
 
-/// Read the unique feature-owned shell wall dimension of kind 209.
 pub(crate) fn shell_thickness(
     dimensions: &[ModelDimension],
     feature_id: u32,
@@ -163,7 +128,6 @@ pub(crate) fn shell_thickness(
     sole_owned_dimension(dimensions, feature_id, SHELL_WALL_DIMENSION_KIND)
 }
 
-/// The value of a feature's only dimension, when that dimension has `kind`.
 fn sole_owned_dimension(
     dimensions: &[ModelDimension],
     feature_id: u32,
@@ -179,19 +143,11 @@ fn sole_owned_dimension(
     PositiveReal::new(row.value?)
 }
 
-/// The rows of the `<count>` slots after
-/// `dim_array\0 [f1 | f3 | f4 04] f8 <count> f7 <class> fb`.
 fn slots(payload: &[u8], field: usize) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
     let mut view = View::over_retained(payload);
     view.seek(field.checked_add(DIM_ARRAY_FIELD.len())?)?;
     optional_token(&mut view)?;
-    expect(&mut view, &[0xf8])?;
-    let count = view
-        .counted(u64::from(complete_compact(&mut view)?), 1)?
-        .get();
-    expect(&mut view, &[CLASS_REFERENCE])?;
-    complete_compact(&mut view)?;
-    expect(&mut view, &[0xfb])?;
+    let count = array_header(&mut view, complete_compact)?.count;
     let mut elements = Vec::new();
     let mut layout = None;
     for slot in 0..count {
@@ -222,17 +178,12 @@ fn slots(payload: &[u8], field: usize) -> Option<Vec<(ElementSpan, Option<ModelD
     Some(elements)
 }
 
-/// The field form and `attr_arr` length that the prototype states for every
-/// element of its array.
 #[derive(Debug, Clone, Copy)]
 struct Layout {
     form: ElementForm,
     attributes: usize,
 }
 
-/// The labeled first element at `slot`, read up to its `symbol` field
-/// `e0 00 symbol\0 [f4 04] e2 e0 01 type\0 <type> e0 01 text(i_val)\0 <slot> f2`.
-/// The view ends after the `f2`.
 fn prototype(
     payload: &[u8],
     view: &mut View<'_>,
@@ -302,8 +253,6 @@ fn prototype_fields(view: &mut View<'_>) -> Option<(ModelDimension, Layout)> {
     Some((row, Layout { form, attributes }))
 }
 
-/// The fields of the later element at `slot`, which ends with its `symbol`
-/// field `e2 <type> <slot>`. The view ends after the symbol.
 fn later_element<'a>(
     payload: &'a [u8],
     view: &mut View<'_>,
@@ -318,9 +267,6 @@ fn later_element<'a>(
     Some(fields)
 }
 
-/// The offset and end of the first `e2 <type> <i_val>` at or after `from`
-/// whose `i_val` is `slot` and, unless `slot` is the last slot, which a slot
-/// opener `e1`, `e3`, or `f7` follows.
 fn later_symbol(payload: &[u8], from: usize, slot: usize, last: bool) -> Option<(usize, usize)> {
     let rest = payload.get(from..)?;
     find_iter(rest, &[SYMBOL_OPEN]).find_map(|relative| {
@@ -339,9 +285,6 @@ fn later_symbol(payload: &[u8], from: usize, slot: usize, last: bool) -> Option<
     })
 }
 
-/// `e3`, an optional `f7 <class>`, and the prototype fields without labels,
-/// framing bytes, or the `attr_arr` count. A dimension whose fields do not
-/// read yields no row.
 fn positional_fields(view: &mut View<'_>, layout: Layout) -> Option<ModelDimension> {
     expect(view, &[COMPOUND_OPEN])?;
     if view.unread().first() == Some(&CLASS_REFERENCE) {
@@ -390,7 +333,6 @@ fn attribute_values(view: &mut View<'_>, count: usize) -> Option<()> {
     Some(())
 }
 
-/// Skip the optional `f1`, `f3`, or `f4 04` token.
 fn optional_token(view: &mut View<'_>) -> Option<()> {
     match view.unread() {
         [0xf1 | 0xf3, ..] => view.skip(1),
@@ -404,7 +346,6 @@ fn value(view: &mut View<'_>) -> Option<f64> {
     crate::assembly::frame_scalar(head, view)
 }
 
-/// Consume the null `feat_id` when it comes next.
 fn null_feature(view: &mut View<'_>) -> Option<bool> {
     let null = view.unread().first() == Some(&NULL_FEATURE);
     if null {
@@ -416,10 +357,6 @@ fn null_feature(view: &mut View<'_>) -> Option<bool> {
 fn labeled_byte(view: &mut View<'_>, byte: u8) -> Option<()> {
     framing(view)?;
     expect(view, &[byte])
-}
-
-fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
 }
 
 #[cfg(test)]

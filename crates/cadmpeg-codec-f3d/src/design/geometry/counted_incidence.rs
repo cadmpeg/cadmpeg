@@ -19,22 +19,15 @@ use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
-/// Members of a ring, each with the piece numbers that it counts.
 type CountedMembers = Vec<(SketchEntityUse, [u32; 2])>;
 
 /// Angular tolerance in radians for treating an arc span as a full circle.
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
 
-/// Minimum curve parameter span below which an interval is treated as
-/// degenerate in coincident-overlap matching.
 const MIN_PARAMETER_SPAN_TOLERANCE: f64 = 1.0e-9;
 
-/// Minimum fractional overlap relative to a piece's parameter span so
-/// endpoint-only contacts are not treated as coincident overlaps.
 const MIN_OVERLAP_FRACTION_TOLERANCE: f64 = 1.0e-6;
 
-/// Normalized `[0, 1]` coverage gap tolerance when checking that fragments and
-/// counted members mutually cover each other.
 pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
 /// Whether each member `(use, [k, n])` names a distinct fragment of `ring`
@@ -219,6 +212,25 @@ fn ring_holds_with_seams(
                 return Ok(false);
             };
             pieces = with_seams;
+        }
+        if usize::try_from(*count).ok() != Some(pieces.ranges.len()) {
+            let crossings = cuts.len();
+            for (other_index, other) in entries.iter().enumerate() {
+                if let (
+                    true,
+                    ArrangementCurveKind::Analytic(left),
+                    ArrangementCurveKind::Analytic(right),
+                ) = (other_index != curve_index, &entries[curve_index], other)
+                {
+                    collect_touching_ends(left, right, tolerance, &mut cuts);
+                }
+            }
+            if cuts.len() > crossings {
+                let Some(with_ends) = CurvePieces::of(curves[curve_index], &cuts, tolerance) else {
+                    return Ok(false);
+                };
+                pieces = with_ends;
+            }
         }
         let Some(piece) = pieces.numbered(*ordinal, *count) else {
             return Ok(false);
@@ -459,7 +471,6 @@ fn same_curve_param(
     Ok(false)
 }
 
-/// Collect the points where `right` crosses or touches `left`.
 fn collect_crossing_cuts(
     left: &PlanarSegment,
     right: &PlanarSegment,
@@ -468,6 +479,37 @@ fn collect_crossing_cuts(
 ) {
     let right = ArrangementCurveKind::Analytic(*right);
     ArrangementCurveKind::Analytic(*left).meet(&right, tolerance, cuts);
+}
+
+/// Collect the ends of `right` that lie on `left` within `tolerance`, where no
+/// crossing of the two is found. The end of an arc that touches a line can miss
+/// the line by the rounding of its center and radius.
+fn collect_touching_ends(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    if let PlanarSegment::Arc {
+        start_angle,
+        end_angle,
+        ..
+    } = right
+    {
+        if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+            return;
+        }
+    }
+    let mut crossings = Vec::new();
+    collect_crossing_cuts(left, right, tolerance, &mut crossings);
+    if crossings.is_empty() {
+        let (start, end) = right.ends();
+        cuts.extend(
+            [start, end]
+                .into_iter()
+                .filter(|point| left.distance(*point) <= tolerance),
+        );
+    }
 }
 
 /// The whole line, arc, or circle of `entity`. `None` for any other curve.

@@ -43,7 +43,8 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::ops::swept::{
-    Extrude, ExtrudeDirection, ExtrudeOrigin, Primitive, PrimitiveShape, Revolve,
+    DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft, Primitive,
+    PrimitiveShape, Revolve,
 };
 use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
@@ -52,12 +53,13 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
@@ -68,10 +70,8 @@ use constraints::DimensionParameter;
 use expr::{Kind, Scope};
 use sketch::{Frame, V3};
 
-/// What decoding the history gave.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
-    /// The losses of the history.
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -79,7 +79,6 @@ fn malformed(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("solidcraft history record: {error}"))
 }
 
-/// Counts of the history's untransferred content.
 #[derive(Default)]
 struct Tally {
     native: BTreeMap<String, usize>,
@@ -92,7 +91,6 @@ struct Tally {
     omitted: Vec<Omitted>,
 }
 
-/// The fields of one native record that no option states.
 #[derive(Debug)]
 struct Omitted {
     /// The record, as the loss names it.
@@ -100,7 +98,6 @@ struct Omitted {
     fields: Vec<String>,
 }
 
-/// A sketch the later features can use: its frame, points, and record.
 struct SketchUse {
     frame: Frame,
     points: Vec<Option<sketch::SketchPoint>>,
@@ -109,7 +106,6 @@ struct SketchUse {
     entities: BTreeSet<String>,
 }
 
-/// The state of one walk over the feature records.
 struct Walk<'w, 'c> {
     ctx: &'w DecodeContext<'c>,
     scope: Scope,
@@ -137,9 +133,6 @@ struct Walk<'w, 'c> {
     replays: BTreeMap<u64, crate::seed_replay::SeedReplay>,
 }
 
-/// Decodes the feature history of `document` into `ir`. `outputs` maps a
-/// feature id to the bodies of the final state that it made, and
-/// `components` a component id to the bodies it owns.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     document: &Map<String, Value>,
@@ -181,7 +174,6 @@ pub(crate) fn decode(
         replays: BTreeMap::new(),
         annotations,
     };
-    // Below design depth the document gives its product structure alone.
     if !designs {
         let assembled = walk.assembly(document, components)?;
         outcome.losses.extend(assembled.losses);
@@ -267,13 +259,10 @@ impl Tally {
     }
 }
 
-/// A revolve profile within this distance of its axis, in millimetres, is on it.
 pub(crate) const PROFILE_ON_AXIS_MM: f64 = 1.0e-9;
 
-/// How far past a full turn a revolve angle may round and still be one.
 const FULL_TURN_ROUNDING: f64 = 1.0e-12;
 
-/// The operation kinds this decoder gives neutral semantics.
 const TYPED: &[&str] = &[
     "sketch",
     "extrude",
@@ -424,8 +413,6 @@ impl Walk<'_, '_> {
         let frame = record
             .get("plane")
             .and_then(|plane| sketch::plane(plane, &self.scope, &self.planes, 0));
-        // A frame the upgrade of an earlier format wrote is derived from the
-        // format's own rule, so its placement says so.
         let upgraded = record
             .get("plane")
             .and_then(|plane| plane.get("migrated"))
@@ -470,7 +457,6 @@ impl Walk<'_, '_> {
             loops: Vec::new(),
             id: sketch_id.clone(),
             owner: make::feature_id(key),
-            // The owning feature has the name.
             name: None,
             plane: SketchPlane::Placed(Box::new(placed)),
             origin: None,
@@ -486,10 +472,12 @@ impl Walk<'_, '_> {
             self.annotations
                 .field_exactness(sketch_id.as_ref(), "plane", Exactness::Derived)?;
         }
-        let mut loci = constraints::Loci::default();
+        let mut loci = constraints::Loci::new(key);
         let mut typed = BTreeSet::new();
-        // The roles each point has on the curves that are neutral entities.
         let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();
+        // The points that place each infinite line. The line has no ends, so
+        // they hold no role on it.
+        let mut placing = Vec::new();
         for (index, curve) in (0_u64..).zip(curves) {
             let entity = curve
                 .get("id")
@@ -507,7 +495,17 @@ impl Walk<'_, '_> {
                     role,
                 });
             }
+            if sketch::infinite_line(curve) {
+                loci.endless.insert(index);
+                placing.extend(
+                    ["a", "b"]
+                        .iter()
+                        .filter_map(|field| Some((index, curve.get(*field)?.as_u64()?))),
+                );
+            }
             loci.curves.insert(index, entity_id.clone());
+            loci.classes
+                .insert(entity_id.clone(), EntityClass::from(&geometry));
             typed.insert(curve_id.to_owned());
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
@@ -518,7 +516,6 @@ impl Walk<'_, '_> {
                 flag("centerline").then_some(true),
             ));
         }
-        // A midpoint names its point as an entity, so the origin needs one.
         let origin_named = body
             .get("constraints")
             .and_then(Value::as_array)
@@ -528,12 +525,34 @@ impl Walk<'_, '_> {
                         && constraint.get("p").and_then(Value::as_u64) == Some(0)
                 })
             });
+        let constrained = constraints::point_operands(body);
+        let on_endless = constraints::points_on(body, &loci.endless);
+        let mut placed_lines = BTreeMap::new();
+        for &(_, point) in &placing {
+            *placed_lines.entry(point).or_insert(0_usize) += 1;
+        }
+        // A point of two infinite lines holds them together.
+        let only_placing: BTreeSet<u64> = placed_lines
+            .iter()
+            .filter(|&(point, lines)| {
+                *lines == 1 && !roles.contains_key(point) && !constrained.contains(point)
+            })
+            .map(|(&point, _)| point)
+            .collect();
+        let has_origin = points
+            .first()
+            .and_then(Option::as_ref)
+            .is_some_and(|point| point.id == "origin");
+        placing.retain(|(_, point)| !only_placing.contains(point) || (*point == 0 && has_origin));
         let mut origin = None;
         for (index, point) in (0_u64..).zip(&points) {
             let Some(point) = point else {
                 continue;
             };
             let is_origin = point.id == "origin";
+            if !is_origin && only_placing.contains(&index) {
+                continue;
+            }
             let held = roles.remove(&index).unwrap_or_default();
             if is_origin && held.is_empty() && !origin_named {
                 continue;
@@ -544,15 +563,26 @@ impl Walk<'_, '_> {
             };
             let entity_id = make::entity_id(&format!("{key}:{}", point.id));
             loci.points.insert(index, entity_id.clone());
+            for EntityRole { of, role } in &held {
+                let point = CurvePoint::ALL
+                    .into_iter()
+                    .find(|point| point.role() == *role);
+                if let Some(point) = point {
+                    loci.roles.insert((of.clone(), point), entity_id.clone());
+                }
+            }
             if is_origin {
                 origin = Some(entity_id.clone());
             }
+            let helper = is_origin
+                || (held.is_empty()
+                    && (placed_lines.contains_key(&index) || on_endless.contains(&index)));
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
                 &sketch_id,
                 PlanarCurve::Point(position),
                 held,
-                is_origin.then_some(true),
+                helper.then_some(true),
                 None,
             ));
         }
@@ -562,7 +592,7 @@ impl Walk<'_, '_> {
             loci: &loci,
             scope: &self.scope,
         }
-        .relations(body, origin.as_ref());
+        .relations(body, origin.as_ref(), &placing);
         self.ir
             .design
             .sketch_constraints
@@ -599,7 +629,6 @@ impl Walk<'_, '_> {
     }
 }
 
-/// The roles the points of a curve record have on it.
 fn curve_roles(curve: &Value) -> Vec<(u64, DefiningRole)> {
     let index = |field: &str| curve.get(field).and_then(Value::as_u64);
     let ends = |start: Option<u64>, end: Option<u64>| {
@@ -613,6 +642,7 @@ fn curve_roles(curve: &Value) -> Vec<(u64, DefiningRole)> {
     };
     let centre = || index("c").map(|point| (point, DefiningRole::Center));
     match curve.get("type").and_then(Value::as_str) {
+        Some("line") if sketch::infinite_line(curve) => Vec::new(),
         Some("line" | "conic") => ends(index("a"), index("b")),
         Some("arc") => ends(index("a"), index("b"))
             .into_iter()
@@ -652,7 +682,6 @@ fn entity_record(
     }
 }
 
-/// The canonical unit of a quantity, or the unit the record declares.
 fn unit_of(kind: Kind, declared: Option<&str>) -> Option<Unit> {
     let default = match kind {
         Kind::Length => UnitSymbol::Mm,
@@ -671,7 +700,6 @@ fn value_kind(kind: Kind) -> ValueKind {
     })
 }
 
-/// The source text `text`, which reads the parameters `references`.
 fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
     let reference = |name: &str| ParameterRef {
         target: RefTarget::Parameter(make::parameter_id(name)),
@@ -697,8 +725,6 @@ fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
 }
 
 impl Walk<'_, '_> {
-    /// Records `feature_id` as the owner of each model parameter that a
-    /// field of its record names as its whole expression.
     fn claim(&mut self, value: &Value, feature_id: u64) {
         match value {
             Value::String(text) => {
@@ -720,9 +746,6 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Adds the design parameters: the document's `params` records, then
-    /// the parameters of dimensions without one. A model parameter that a
-    /// feature names is owned by that feature.
     fn parameters(
         &mut self,
         params: &[Value],
@@ -874,9 +897,6 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// States the design scope of the root definition: its timeline of
-    /// features, its group of joints, the bodies each feature made, and the
-    /// parameters.
     fn design(
         &mut self,
         params: &[Value],
@@ -910,7 +930,6 @@ impl Walk<'_, '_> {
         let mut features = Vec::new();
         for (record, component, mut feature) in std::mem::take(&mut self.features) {
             let made = outputs.get(&record).map_or(&[][..], Vec::as_slice);
-            // A component owns the feature when it owns all that it made.
             let definition = make::product_id(&component.to_string());
             let owns = ownership.get(&component);
             if spanned
@@ -1002,7 +1021,6 @@ impl Walk<'_, '_> {
     }
 }
 
-/// The length link of `expr` when it is the parameter whose value is `stored`.
 fn linked_length(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Length>> {
     bind::length_link(scope, expr, stored).or_else(|| make::length(stored))
 }
@@ -1092,9 +1110,6 @@ fn extrude(
             Some(first) => {
                 let end_abs = first.abs();
                 let start_abs = second.abs();
-                // Direction fixes the sides, and a sign only turns its own
-                // side over; the second side follows the first across the
-                // sketch plane only for a design that says so.
                 let negative = extent.get("direction").and_then(Value::as_str) == Some("negative");
                 let first = if negative { -first } else { first };
                 let follows =
@@ -1110,7 +1125,6 @@ fn extrude(
                 } else {
                     -second
                 };
-                // The first side is along the direction, the second against.
                 if other < 0.0 && first > 0.0 {
                     reversed = false;
                 } else if other > 0.0 && first < 0.0 {
@@ -1131,6 +1145,7 @@ fn extrude(
     } else {
         Span::one_side(termination()?)
     };
+    let (draft, native_options) = extrude_draft(extent, scope, &span)?;
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile: operations::profile(record, sketch)?,
         loops: operations::loop_nesting(record),
@@ -1139,20 +1154,71 @@ fn extrude(
         }),
         origin: Some(start(record, scope, reversed)?),
         span: Some(span),
-        draft: None,
+        draft,
         fit: None,
         outside: None,
         sheet_cut: None,
         output: make::output(record, bodies),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     })))
 }
 
+/// The draft of an extrude, and the options of it that have no neutral form.
+/// A stored taper that is positive widens the profile, and a neutral one
+/// narrows it. The second side takes the first taper where it states none. A
+/// taper of zero is no draft.
+fn extrude_draft(
+    extent: &Value,
+    scope: &Scope,
+    span: &Span<Length>,
+) -> Option<(Option<ExtrudeDraft>, NativeOptions)> {
+    let taper = |field: &str| match extent.get(field).filter(|taper| !taper.is_null()) {
+        Some(taper) => Some(Some(
+            bind::signed_angle(scope, taper)?.opposite(Angle::negated),
+        )),
+        None => Some(None),
+    };
+    let mut options = NativeOptions::new();
+    let mut keep = |field: &str| {
+        if let Some((name, option)) =
+            make::codec_name(field).zip(extent.get(field).and_then(make::option))
+        {
+            options.insert(name, option);
+        }
+    };
+    let end = taper("taper")?;
+    let two_sided =
+        matches!(span, Span::Between { start, .. } if !matches!(**start, Limit::AtOrigin));
+    let start = if two_sided {
+        taper("taper2")?.or_else(|| end.clone())
+    } else {
+        keep("taper2");
+        None
+    };
+    let drafted = [&end, &start]
+        .into_iter()
+        .flatten()
+        .any(|angle| !matches!(angle, Dimension::Literal(angle) if angle.get() == 0.0));
+    if !drafted {
+        return Some((None, options));
+    }
+    keep("corner");
+    Some((
+        Some(ExtrudeDraft {
+            end,
+            start,
+            neutral: Some(DraftNeutral::Origin),
+            holes: Some(HoleDraft::WithRegion),
+        }),
+        options,
+    ))
+}
+
 /// The start of an extrude: its profile plane, or that plane at its start
 /// offset. A From Object start, or an offset that does not resolve, has no
-/// neutral start. A reversed extrude stores the evaluated offset: the writer
-/// negates a bound name, and that would apply the sign twice.
+/// neutral start. The stored offset is along the sketch normal, and the neutral
+/// one along the extrude, so a reversed extrude turns its sign round.
 fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin> {
     let extent = record.get("extent")?;
     if extent.get("from").is_some_and(|from| !from.is_null()) {
@@ -1161,18 +1227,16 @@ fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin>
     Some(match extent.get("start_offset") {
         None | Some(Value::Null) => ExtrudeOrigin::ProfilePlane,
         Some(offset) => {
-            let distance = if reversed {
-                make::length(scope.eval_json(offset, Kind::Length)?)?
+            let along_normal = bind::signed_length(scope, offset)?;
+            ExtrudeOrigin::Offset(if reversed {
+                along_normal.opposite(Length::negated)
             } else {
-                bind::signed_length(scope, offset)
-                    .or_else(|| make::length(scope.eval_json(offset, Kind::Length)?))?
-            };
-            ExtrudeOrigin::Offset(distance)
+                along_normal
+            })
         }
     })
 }
 
-/// The model-space axis of a revolve.
 fn revolve_axis(
     axis: &Value,
     frame: &Frame,
@@ -1281,17 +1345,10 @@ fn revolve(
     })))
 }
 
-/// Whether a positive turn about an axis moves the centre of a profile against
-/// the normal of its sketch, where `ranges` holds the least and the greatest
-/// value of [`LinearForm::toward_normal`] on each curve that bounds the
-/// profile. The sum of these values has the sign of the side of the centre. A
-/// centre on the axis turns toward the normal.
 pub(crate) fn turns_from_normal(ranges: &[[f64; 2]]) -> bool {
     ranges.iter().flatten().sum::<f64>() < -PROFILE_ON_AXIS_MM
 }
 
-/// The least and the greatest value that `form` has on each curve that bounds
-/// the profiles of a revolve. `None` where no curve has them.
 fn profile_ranges(
     record: &Value,
     sketch: &Value,
@@ -1334,7 +1391,6 @@ fn profile_ranges(
     (!ranges.is_empty()).then_some(ranges)
 }
 
-/// A placement whose z axis is `axis` and whose origin is `origin`.
 fn placement(origin: V3, axis: V3) -> Option<FrameValue> {
     let z = make::unit3(axis)?;
     FrameValue::from_axes(
@@ -1355,10 +1411,7 @@ fn primitive(
             .eval_json(record.get(key)?, Kind::Length)
             .filter(|value| *value > 0.0)
     };
-    let positive = |key: &str| {
-        let value = length(key)?;
-        bind::length_link(scope, record.get(key)?, value).or_else(|| make::positive(value))
-    };
+    let positive = |key: &str| bind::positive_length(scope, record.get(key)?);
     let radius = |key: &str| positive(key).map(RadialDimension::Radius);
     let full = || make::angle(TAU);
     let upright =
@@ -1379,7 +1432,6 @@ fn primitive(
                     corner[1] - w / 2.0,
                     corner[2] - h / 2.0,
                 ];
-                // A size link would not move the corner frame of a centred box.
                 [make::positive(l)?, make::positive(w)?, make::positive(h)?]
             } else {
                 [positive("length")?, positive("width")?, positive("height")?]
@@ -1404,16 +1456,18 @@ fn primitive(
             axial()?,
         ),
         "cone" => {
-            let top = scope
-                .eval_json(record.get("top_radius")?, Kind::Length)
-                .and_then(make::non_negative)?;
+            let bounded = |key: &str, value: f64| {
+                let literal = make::non_negative(value)?;
+                Some(RadialDimension::Radius(
+                    bind::length_link(scope, record.get(key)?, value).unwrap_or(literal),
+                ))
+            };
+            let top = scope.eval_json(record.get("top_radius")?, Kind::Length)?;
             (
                 PrimitiveShape::Cone {
                     radii: [
-                        Some(RadialDimension::Radius(
-                            length("radius").and_then(make::non_negative)?,
-                        )),
-                        Some(RadialDimension::Radius(top)),
+                        Some(bounded("radius", length("radius")?)?),
+                        Some(bounded("top_radius", top)?),
                     ],
                     height: Some(positive("height")?),
                     angle: Some(full()?),
@@ -1444,7 +1498,6 @@ fn primitive(
     };
     Some(FeatureOperation::Primitive(Box::new(Primitive {
         shape,
-        // The identity placement is absent.
         placement: (!frame.is_identity()).then(|| make::frame(frame)),
         output: make::output(record, bodies),
         native_options: NativeOptions::new(),

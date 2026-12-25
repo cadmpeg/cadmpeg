@@ -64,6 +64,7 @@ fn a_sketch_is_typed_and_its_unread_entities_mark_the_feature() {
         curves: Vec::new(),
         splines: Vec::new(),
         projections: Vec::new(),
+        line_ends: Vec::new(),
         unstated_constraints: false,
         unread_entities: true,
     })));
@@ -80,9 +81,6 @@ fn an_origin_plane_is_fully_stated() {
     assert!(stated.unstated.is_none());
 }
 
-/// A class that establishes the kind is typed, its selections are unread
-/// and anchored at the state that enters the feature, and the feature is
-/// marked.
 #[test]
 fn a_class_that_establishes_the_kind_is_typed_and_marked() {
     for (class, family) in [
@@ -165,8 +163,6 @@ fn a_class_whose_form_is_stored_and_not_read_stays_unresolved_and_is_marked() {
     }
 }
 
-/// A solid feature of a body combines with that body, the first that adds
-/// material makes it, and a feature outside a body has unread targets.
 #[test]
 fn a_solid_feature_combines_with_the_body_that_lists_it() {
     let output = |class: &str, container: Option<&ContainerId>, first: bool| {
@@ -267,8 +263,6 @@ fn a_class_with_no_family_is_native_and_an_unread_member_is_a_marked_placeholder
     }
 }
 
-/// A feature's parents are an option. A pick names a feature that the
-/// container orders before it, and a design object elsewhere.
 #[test]
 fn parents_name_the_features_that_precede_and_the_objects_that_do_not() {
     let earlier = record("earlier", Operation::Plane);

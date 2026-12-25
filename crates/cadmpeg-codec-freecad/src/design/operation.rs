@@ -32,7 +32,6 @@ use super::surface::{ReadFace, ReadRuled};
 use super::unfold::ReadUnfold;
 use crate::loss::FreecadLossCode;
 
-/// The operation of one design object, with its operands in their roles.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReadOperation {
     /// An object whose operation is not read, and its scalar properties.
@@ -121,8 +120,6 @@ impl ReadOperation {
         }
     }
 
-    /// The loss code, the name, and the reason of a sheet-metal object that
-    /// stays native.
     pub(super) fn refusal(&self) -> Option<(FreecadLossCode, &'static str, &'static str)> {
         Some(match self {
             Self::BendWall(read) => (
@@ -144,8 +141,6 @@ impl ReadOperation {
         })
     }
 
-    /// The feature whose result a flat pattern unfolds. `None` for each other
-    /// operation.
     pub(super) fn unfolded(&self) -> Option<&FeatureId> {
         match self {
             Self::Unfold(read) => read.flat.as_ref().ok()?.folded(),
@@ -153,7 +148,6 @@ impl ReadOperation {
         }
     }
 
-    /// The selections that the current model can hold.
     pub(super) fn selections(&mut self) -> Vec<Resolvable<'_>> {
         match self {
             Self::Fillet(read) => vec![Resolvable::Edges(&mut read.edges)],
@@ -177,7 +171,6 @@ impl ReadOperation {
         }
     }
 
-    /// Whether the operation removes material from the body it changes.
     pub(super) fn removes(&self) -> bool {
         let boolean = match self {
             Self::Extrude(read) => Some(read.boolean),

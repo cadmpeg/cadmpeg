@@ -11,15 +11,12 @@ use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Planar, RadialMeasure};
 use cadmpeg_ir::design::stated_relation::{Place, SketchLocus, StatedRelation, StoredOperand};
 use cadmpeg_ir::scalar::PositiveAngle;
 
-/// A relation or a dimension of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchConstraint {
     pub(crate) id: SketchConstraintId,
     pub(crate) sketch: SketchId,
     pub(crate) definition: SketchConstraintDefinition,
-    /// Whether a dimension drives the geometry it measures.
     pub(crate) driving: Option<bool>,
-    /// The id of the record that states the relation.
     pub(crate) native_ref: Option<String>,
 }
 
@@ -29,12 +26,10 @@ pub(crate) enum SketchCoordinateAxis {
     V,
 }
 
-/// An operand of a relation that states its native kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchNativeOperand {
     pub(crate) native_kind: NonBlankString,
     pub(crate) object_index: Option<u32>,
-    /// The id of the record the operand names.
     pub(crate) native_ref: Option<String>,
 }
 
@@ -50,7 +45,6 @@ impl<'a> From<&'a SketchNativeOperand> for StoredOperand<'a> {
     }
 }
 
-/// Two distinct loci with one coordinate in common.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchSameCoordinate {
     first: SketchLocus,
@@ -87,7 +81,6 @@ impl SketchSameCoordinate {
     }
 }
 
-/// What a relation says of its operands.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchConstraintDefinitionInput {
     CoincidentLoci {
@@ -211,7 +204,6 @@ pub(crate) enum SketchConstraintDefinitionInput {
 }
 
 impl SketchConstraintDefinitionInput {
-    /// The decoded name of the relation, and what it states.
     pub(crate) fn stated(&self) -> (&str, StatedRelation<'_, Planar>) {
         use StatedRelation as Stated;
         fn entities(ids: &[SketchEntityId]) -> Vec<Place<'_, SketchEntityId>> {
@@ -231,6 +223,7 @@ impl SketchConstraintDefinitionInput {
                 between,
                 along,
                 doubled: false,
+                signed: false,
             }
         }
         fn radial<'a>(
@@ -340,7 +333,6 @@ impl SketchConstraintDefinitionInput {
         }
     }
 
-    /// The parameter of a dimension.
     pub(crate) fn parameter(&self) -> Option<&ParameterId> {
         match self {
             Self::Distance { parameter, .. }
@@ -358,7 +350,6 @@ impl SketchConstraintDefinitionInput {
     }
 }
 
-/// A definition that names as many distinct operands as its form needs.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchConstraintDefinition(SketchConstraintDefinitionInput);
 

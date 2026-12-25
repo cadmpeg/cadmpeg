@@ -41,13 +41,9 @@ mod sketches;
 pub(super) mod states;
 mod unread;
 
-/// The root definition of an NX part that states no assembly root.
 pub(super) const PART_ROOT: &str = "nx:document:product-definition#root";
 const TIMELINE: &str = "nx:feature-history:timeline#root";
 
-/// States `history` and the expressions of the part as the design of
-/// `definition`. A design that cannot be stated is given up as one part: `ir`
-/// keeps the design it holds, and one loss names the layer.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -213,8 +209,6 @@ fn state(
     Ok(())
 }
 
-/// Segment-backed bodies with no retained operation that names them as a
-/// result or a resolved operand. Such bodies stand outside the timeline.
 fn initial_unproduced(
     token: NativeToken,
     ir: &CadIr,
@@ -270,9 +264,6 @@ fn initial_unproduced(
         .collect())
 }
 
-/// States the exactness of each design record of `ir` that `history` and the
-/// expressions state. The decoder composes a feature and an empty sketch from
-/// several records; of an expression and an arrangement it reads the name.
 pub(super) fn exactness(
     ir: &CadIr,
     history: &History,
@@ -341,9 +332,6 @@ pub(super) fn exactness(
     Ok(())
 }
 
-/// The root definition of the document: the one the placement attachment
-/// states for an assembly, else a part definition stored in the root file
-/// that owns every current body. The flag is true where this states it.
 pub(super) fn root_definition(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,

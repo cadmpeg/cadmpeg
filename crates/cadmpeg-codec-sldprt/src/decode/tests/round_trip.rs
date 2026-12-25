@@ -27,7 +27,6 @@ fn decode_encode_is_equivariant_under_rigid_motion() {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::transform::Transform;
 
-    /// An affine motion and the point map it must induce.
     struct Motion {
         rows: [[f64; 4]; 3],
         apply: fn(Point3) -> Point3,
@@ -52,8 +51,6 @@ fn decode_encode_is_equivariant_under_rigid_motion() {
         },
     ];
 
-    // The `.sldprt` semantic writer refuses a body or face name without a
-    // material, so strip the labels the round trip does not exercise here.
     let prepare = |ir: &mut cadmpeg_ir::document::CadIr| {
         ir.geometry.bodies[0].name = None;
         ir.geometry
@@ -176,10 +173,6 @@ fn decode_encode_decode_reaches_fixpoint() {
     );
 }
 
-/// Metamorphic property: a rigid translation of the input produces the same
-/// rigid translation of the decoded output (equivariance), and topology is
-/// invariant. Reader and writer cannot silently drop or reorient geometry
-/// without breaking one of these relations.
 #[test]
 fn decode_is_equivariant_under_rigid_translation() {
     let base = source_less_cube();
@@ -191,7 +184,6 @@ fn decode_is_equivariant_under_rigid_translation() {
     let base_out = encode_decode(&base);
     let moved_out = encode_decode(&moved);
 
-    // Topology is invariant under a rigid motion.
     assert_eq!(
         base_out.geometry.faces.len(),
         moved_out.geometry.faces.len()
@@ -205,7 +197,6 @@ fn decode_is_equivariant_under_rigid_translation() {
         moved_out.geometry.vertices.len()
     );
 
-    // Point positions of the moved decode equal the base decode shifted by t.
     let base_positions = sorted_point_positions(&base_out);
     let moved_positions = sorted_point_positions(&moved_out);
     assert_eq!(base_positions.len(), moved_positions.len());
@@ -219,10 +210,6 @@ fn decode_is_equivariant_under_rigid_translation() {
     }
 }
 
-/// Decode → encode → decode fixpoint: once through the writer, a source-less
-/// model reaches a fixed point whose semantic hash and topology no longer
-/// change. Paired with the value golden below so a shared reader/writer
-/// misconception cannot hide behind a self-consistent round trip.
 #[test]
 fn authored_with_retained_native_envelope_cube_reaches_encode_decode_fixpoint() {
     let first = EditableDecodeResult::from(encode_decode_result(&source_less_cube()));
@@ -239,7 +226,6 @@ fn authored_with_retained_native_envelope_cube_reaches_encode_decode_fixpoint() 
     let second_hash = crate::test_support::document_local_sha256(&second).unwrap();
     assert_eq!(first_hash, second_hash, "round trip is not a fixed point");
 
-    // Value golden: the cube's record families and counts, asserted directly.
     assert_eq!(first.ir().geometry.bodies.len(), 1);
     assert_eq!(first.ir().geometry.faces.len(), 6);
     assert_eq!(first.ir().geometry.edges.len(), 12);

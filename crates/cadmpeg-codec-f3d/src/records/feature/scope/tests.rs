@@ -367,11 +367,6 @@ fn sketch_entity_wire_refuses_a_null_key() {
     assert!(absent.entity.is_none());
 }
 
-/// Every flattened scope reader names the key it refuses.
-///
-/// Serde buffers a flattened field's keys into its own content map before the
-/// reader runs, so no path a surrounding deserializer tracks reaches inside
-/// one. The key reaches the refusal because the reading declaration states it.
 #[test]
 fn a_flattened_scope_reader_names_the_null_key_it_refuses() {
     use cadmpeg_test_support::refusal::refusal;
@@ -452,7 +447,7 @@ fn a_flattened_scope_reader_names_the_null_key_it_refuses() {
 }
 
 #[test]
-fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
+fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
     use crate::records::feature::work_geometry::{
         DesignVertexRecipe, DesignWorkPlaneConstruction, DesignWorkPointConstruction,
         DesignWorkPointInput, DesignWorkPointInputCarrier, DesignWorkPointRule,
@@ -542,6 +537,15 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
         entities: Vec::new(),
     }];
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let renamed = |record: &cadmpeg_ir::NativeRecord| {
+        crate::f3z::native_ids::rescope_record(&ctx, record, "design_parameter_scopes", &|id| {
+            id.strip_prefix("f3d:model:")
+                .map(|local| format!("f3d:occurrence:{local}"))
+        })
+        .unwrap()
+        .fields()
+        .unwrap()
+    };
     for profile in [
         cadmpeg_core::json!({"kind": "sketch", "value": "f3d:model:sketch#one"}),
         cadmpeg_core::json!({"kind": "regions", "value": regions}),
@@ -562,11 +566,7 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
             )
             .unwrap();
         let record = &native.arenas()["design_parameter_scopes"][0];
-        let fields = record
-            .rewrite_fields::<super::DesignParameterScope, _>(&ctx, |id| {
-                Ok(id.replace("f3d:model:", "f3d:occurrence:"))
-            })
-            .unwrap();
+        let fields = renamed(record);
         for name in [
             "placed_occurrences",
             "swept_selection",
@@ -590,27 +590,16 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
         )
         .unwrap();
     let record = &native.arenas()["design_parameter_scopes"][0];
-    let remap = |id: &str| {
-        Ok(format!(
-            "f3d:occurrence:{}",
-            id.strip_prefix("f3d:model:").unwrap()
-        ))
-    };
-    let expected = cadmpeg_ir::schema::rewrite::identities(&ctx, scope.clone(), remap).unwrap();
-    let mut expected = json::to_value(expected)
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .clone();
-    expected.remove("id");
-    let fields = record
-        .rewrite_fields::<super::DesignParameterScope, _>(&ctx, remap)
-        .unwrap();
-    assert_eq!(fields, expected);
+    let fields = renamed(record);
     assert_eq!(
         fields["work_point_construction"]["rule"]["input"]["carrier"]["recipe"]
             ["recipe_references"][0]["token"],
         "f3d:model:face#one"
+    );
+    assert_eq!(
+        fields["work_point_construction"]["rule"]["input"]["carrier"]["recipe"]
+            ["recipe_references"][0]["candidate_faces"][0],
+        "f3d:occurrence:face#one"
     );
     native
         .set_arena(
@@ -620,17 +609,7 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
         )
         .unwrap();
     let record = &native.arenas()["design_parameter_scopes"][0];
-    let expected = cadmpeg_ir::schema::rewrite::identities(&ctx, plane_scope, remap).unwrap();
-    let mut expected = json::to_value(expected)
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .clone();
-    expected.remove("id");
-    let fields = record
-        .rewrite_fields::<super::DesignParameterScope, _>(&ctx, remap)
-        .unwrap();
-    assert_eq!(fields, expected);
+    let fields = renamed(record);
     for input in fields["work_plane_construction"]["inputs"]
         .as_array()
         .unwrap()
@@ -818,6 +797,48 @@ fn occurrence_transfer_intent_wire_accepts_absence_and_partial_value_but_refuses
     wire["occurrence_transfer_intent"] = serde_json::Value::Null;
     let error = json::from_value::<super::DesignParameterScope>(wire).unwrap_err();
     assert!(error.to_string().contains("occurrence_transfer_intent"));
+}
+
+#[test]
+fn a_component_pattern_wire_holds_one_copy_of_each_seed_at_distinct_keys() {
+    let seed = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0";
+    let copy = |step: u32| {
+        cadmpeg_core::json!({
+            "step_record_index": step,
+            "occurrence_guid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1"
+        })
+    };
+    let wire = |payload: super::DesignScopePayload, instances: serde_json::Value| {
+        let mut wire = json::to_value(super::DesignParameterScope::empty(
+            "f3d:scope#1",
+            payload,
+            1,
+        ))
+        .unwrap();
+        assert!(wire.get("component_pattern").is_none());
+        wire["component_pattern"] =
+            cadmpeg_core::json!({ "seeds": [seed], "instances": instances });
+        wire
+    };
+    let circular = || super::DesignScopePayload::CPattern(None);
+    let whole = cadmpeg_core::json!([{ "key": 2, "copies": [copy(5)] }]);
+    let stored = wire(circular(), whole.clone());
+    let loaded: super::DesignParameterScope = json::from_value(stored.clone()).unwrap();
+    assert_eq!(json::to_value(loaded).unwrap(), stored);
+    for refused in [
+        wire(super::DesignScopePayload::CopyPaste(None), whole),
+        wire(
+            circular(),
+            cadmpeg_core::json!([{ "key": 1, "copies": [copy(5)] }]),
+        ),
+        wire(
+            circular(),
+            cadmpeg_core::json!([{ "key": 2, "copies": [copy(5), copy(6)] }]),
+        ),
+    ] {
+        let error = json::from_value::<super::DesignParameterScope>(refused).unwrap_err();
+        assert!(error.to_string().contains("component_pattern"));
+    }
 }
 
 #[test]

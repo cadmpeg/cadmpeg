@@ -417,8 +417,6 @@ fn off_axis_first_directions_refuse_an_orthogonal_attachment_frame() {
     }
 }
 
-/// The plate of `fixture` whose direction slots 2, 33 and 34 hold
-/// `plate_slot`, `first` and `second`.
 fn plate_with_directions(
     fixture: &Fixture,
     plate_slot: cadmpeg_ir::units::UnitVector3,
@@ -445,7 +443,6 @@ fn plate_with_directions(
 fn second_direction_is_antiparallel_to_v_only_with_a_reversed_first_direction() {
     use cadmpeg_ir::units::UnitVector3;
     let fixture = Fixture::new();
-    // Normal Z and U axis X give V = Y.
     let run = |plate_slot: UnitVector3, first: UnitVector3, second: UnitVector3| {
         plate_with_directions(&fixture, plate_slot, first, Some(second))
     };
@@ -469,7 +466,6 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::units::UnitVector3;
     let fixture = Fixture::new();
-    // Normal Z and U axis X give V = Y.
     let run = |first: UnitVector3, second: Vector3| {
         plate_with_directions(
             &fixture,
@@ -498,8 +494,6 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
 fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction() {
     use cadmpeg_ir::{math::Vector3, units::UnitVector3};
     let fixture = Fixture::new();
-    // Normal Z and U axis X give V = Y. With first along -Y, normal x (-Y) = +X;
-    // with first along +Y, normal x (+Y) = -X.
     let run = |first: UnitVector3, second: Vector3| {
         plate_with_directions(
             &fixture,
@@ -643,17 +637,14 @@ fn body_form_reads_the_same_dimensions_as_the_collection_form() {
 fn body_form_requires_a_surface_body_and_null_reserved_slots() {
     let fixture = Fixture::body();
     for (slots, refusal) in [
-        // Slot 6 null.
         (
             [1, 2, 3, 4, 5, 0, 0, 6, 7, 8, 9, 10, 11, 12, 0],
             PlateRefusal::ResultBody,
         ),
-        // Slot 6 names a Boolean instead of a surface body.
         (
             [1, 2, 3, 4, 5, 0, 20, 6, 7, 8, 9, 10, 11, 12, 0],
             PlateRefusal::ResultBody,
         ),
-        // Slot 5 and slot 14 are reserved.
         (
             [1, 2, 3, 4, 5, 20, 46, 6, 7, 8, 9, 10, 11, 12, 0],
             PlateRefusal::ReservedSlot,
@@ -690,20 +681,16 @@ fn the_nine_property_bend_pins_the_shared_body_and_scalar() {
         bend(&fixture.plate, &source, |r| fixture.property(r))
     };
     assert!(with(&[6, 25, 4, 5, 9, 46, 7, 10, 47]));
-    // The result body differs from the plate slot 6.
     assert!(!with(&[6, 25, 4, 5, 9, 0, 7, 10, 47]));
     assert!(!with(&[6, 25, 4, 5, 9, 20, 7, 10, 47]));
-    // The scalar is the 17-property form's value, or a missing property.
     assert!(!with(&[6, 25, 4, 5, 9, 46, 7, 10, 44]));
     assert!(!with(&[6, 25, 4, 5, 9, 46, 7, 10, 0]));
-    // Another property count belongs to the other form.
     assert!(!with(&[6, 25, 4, 5, 9, 0, 7, 10, 44, 13, 45]));
     for slot in [0, 2, 3, 4, 7] {
         let mut slots = [6, 25, 4, 5, 9, 46, 7, 10, 47];
         slots[slot] = 999;
         assert!(!with(&slots), "slot {slot}");
     }
-    // The 17-property plate takes only the 11-property bend.
     let collection = Fixture::new();
     let nine = crate::test_support::sheet_metal::feature(200, &[6, 25, 4, 5, 9, 46, 7, 10, 47]);
     assert!(!bend(&collection.plate, &nine, |r| collection.property(r)));
@@ -901,8 +888,6 @@ fn a_bend_with_another_operand_or_a_stored_attachment_has_no_unattached_plate() 
     use crate::test_support::sheet_metal::feature;
     assert_eq!(shared_attachment(&Fixture::new()), None);
     for plate in [
-        // A joined edge, a slot-6 reference, a selection list, and a relief of
-        // the plate.
         [1, 2, 3, 4, 5, 6, 0, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14],
         [1, 2, 3, 4, 5, 0, 46, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14],
         [1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 0, 0, 11, 0, 0, 13, 14],
@@ -913,7 +898,6 @@ fn a_bend_with_another_operand_or_a_stored_attachment_has_no_unattached_plate() 
         assert_eq!(shared_attachment(&fixture), None, "{plate:?}");
     }
     for bend in [
-        // The edge collection, radius, thickness, attachment, and result.
         [7, 25, 4, 5, 9, 0, 7, 10, 44, 13, 45],
         [6, 26, 4, 5, 9, 0, 7, 10, 44, 13, 45],
         [6, 25, 25, 5, 9, 0, 7, 10, 44, 13, 45],

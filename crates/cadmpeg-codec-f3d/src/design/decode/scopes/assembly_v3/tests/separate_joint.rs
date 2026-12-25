@@ -40,14 +40,12 @@ const TRANSLATE_Z: u32 = 8;
 const SLIDER: JointMotion = JointMotion::Slider { axis: FrameAxis::Z };
 const MAXIMUM: f64 = 5.08;
 
-/// The occurrences of the design: the second is in the component of the first.
 const OCCURRENCES: [(u32, &str); 3] = [
     (300, "aaaaaaaa-1111-4111-8111-111111111111"),
     (301, "aaaaaaaa-2222-4222-8222-222222222222"),
     (302, "bbbbbbbb-1111-4111-8111-111111111111"),
 ];
 
-/// What the joint record stores, and which other scope claims it.
 #[derive(Clone)]
 struct Stored {
     /// The occurrences of each connector's path, or none for a root path.
@@ -56,6 +54,9 @@ struct Stored {
     lists: [Vec<u32>; 2],
     joint_version: u32,
     parents: Vec<u32>,
+    /// Whether the joint record has one parent instead, whose reference carries
+    /// a context token.
+    context_parent: bool,
     /// The count of the property block, or no block.
     properties: Option<u32>,
     /// The code in the last freedom slot.
@@ -78,6 +79,7 @@ fn stored() -> Stored {
         lists: [vec![300, 301], vec![302]],
         joint_version: 5,
         parents: vec![300, 302],
+        context_parent: false,
         properties: Some(0),
         freedom: Some(TRANSLATE_Z),
         motion_record: true,
@@ -160,6 +162,22 @@ fn append_path(
     }
 }
 
+/// The parent run of a joint record with one parent, whose reference carries a
+/// context token.
+fn append_context_parent(bytes: &mut Vec<u8>) {
+    bytes.extend([0; 8]);
+    bytes.push(1);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(300_u64.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(9_u64.to_le_bytes());
+    bytes.push(0);
+    crate::test_support::lp_ascii(bytes, MOTION_TYPE_GUID);
+    bytes.push(0);
+    bytes.extend(4_u32.to_le_bytes());
+}
+
 /// The parent run of a joint or motion record.
 fn append_parents(bytes: &mut Vec<u8>, parents: &[u32]) {
     bytes.extend([0; 8]);
@@ -175,7 +193,11 @@ fn append_parents(bytes: &mut Vec<u8>, parents: &[u32]) {
 
 fn append_joint(bytes: &mut Vec<u8>, joint: u32, stored: &Stored) {
     indexed_header(bytes, *b"331", joint);
-    append_parents(bytes, &stored.parents);
+    if stored.context_parent {
+        append_context_parent(bytes);
+    } else {
+        append_parents(bytes, &stored.parents);
+    }
     bytes.push(u8::from(stored.properties.is_some()));
     if let Some(count) = stored.properties {
         bytes.extend(count.to_le_bytes());
@@ -214,7 +236,6 @@ fn append_joint(bytes: &mut Vec<u8>, joint: u32, stored: &Stored) {
 fn append_motion(bytes: &mut Vec<u8>, freedom: Option<u32>) {
     indexed_header(bytes, *b"368", MOTION);
     append_parents(bytes, &[JOINT]);
-    // No property and no child record.
     bytes.extend([0; 9]);
     bytes.extend([0; 20]);
     bytes.extend(u32::from(freedom.is_some()).to_le_bytes());
@@ -231,7 +252,6 @@ fn append_motion(bytes: &mut Vec<u8>, freedom: Option<u32>) {
     bytes.extend([0; 16]);
 }
 
-/// The type rows of `types`, with the scope type in the row of tag `257`.
 fn type_rows(types: &StreamTypes<'static>) -> Vec<SegmentType> {
     let mut rows = std::collections::BTreeMap::<_, Vec<u64>>::new();
     for (entity, row) in types {
@@ -256,7 +276,6 @@ fn type_rows(types: &StreamTypes<'static>) -> Vec<SegmentType> {
         .collect()
 }
 
-/// A decoded design: the joint scope, its motions and its occurrences.
 struct Design {
     scope: DesignParameterScope,
     motions: Vec<DesignJointMotion>,
@@ -315,7 +334,6 @@ fn decode(stored: &Stored, carriers: Vec<DesignComponentOccurrence>) -> Design {
     decode_base(base, stored, carriers)
 }
 
-/// Decode a scope of 633 bytes, a span that also selects a fixed layout.
 fn decode_fixed_span(stored: &Stored) -> Design {
     let base = fixed_span(false, true, false);
     assert_eq!(base.scope.frame_length(), 633);
@@ -361,7 +379,6 @@ fn decode_base(base: Fixture, stored: &Stored, carriers: Vec<DesignComponentOccu
     }
     indexed_header(&mut bytes, *b"494", 200);
     let stream = crate::ids::native_scope(BULK);
-    // A slider has no angle.
     let owners = owners
         .iter()
         .map(|owner| {
@@ -412,8 +429,6 @@ fn occurrence_id(record: u32) -> OccurrenceId {
     OccurrenceId::mint(format!("f3d:model:occurrence#{}", key(record))).unwrap()
 }
 
-/// Project the joints of `design` with the occurrences `projected`, and return
-/// the scope as the projection leaves it.
 fn project(design: &Design, projected: &[u32]) -> (AssemblyJointProjection, DesignParameterScope) {
     let mut definitions = Vec::new();
     let mut occurrences = Vec::new();
@@ -477,8 +492,6 @@ fn joint_reference(scope: &DesignParameterScope) -> Option<u32> {
     joint.map(|joint| joint.value)
 }
 
-/// The joint keeps its frames, names no occurrence, and is fixed with the
-/// losses of an assumed binding.
 fn assert_unbound(projection: &AssemblyJointProjection, scope: &DesignParameterScope, what: &str) {
     assert_eq!(joint_reference(scope), None, "{what}");
     assert!(
@@ -604,6 +617,10 @@ fn the_optional_members_of_the_joint_record_do_not_change_the_binding() {
             ..base.clone()
         },
         Stored {
+            context_parent: true,
+            ..base.clone()
+        },
+        Stored {
             properties: None,
             ..base.clone()
         },
@@ -611,7 +628,6 @@ fn the_optional_members_of_the_joint_record_do_not_change_the_binding() {
             identity_frame: true,
             ..base.clone()
         },
-        // Another joint scope that does not name the joint record.
         Stored {
             claim: Some((OTHER_SCOPE, TYPE_GUID, false)),
             ..base
@@ -761,13 +777,11 @@ fn a_joint_record_that_another_scope_claims_does_not_bind() {
 
 #[test]
 fn a_path_with_an_unknown_occurrence_does_not_bind() {
-    // No local occurrence record holds the key.
     let mut partial = carriers();
     partial.remove(1);
     let (projection, scope) = project(&decode(&stored(), partial), &ALL);
     assert_unbound(&projection, &scope, "no occurrence record");
 
-    // The record is decoded, and the occurrence is not projected.
     let design = decode(&stored(), carriers());
     for projected in [&[300, 302][..], &[300, 301], &[302]] {
         let (projection, scope) = project(&design, projected);
@@ -785,7 +799,6 @@ fn a_withheld_scope_keeps_the_freedom_of_the_joint_record_before_it() {
         },
         carriers(),
     );
-    // The bound scope takes the fixed joint of the record that it states.
     let (projection, scope) = project(&design, &ALL);
     assert_eq!(joint_reference(&scope), Some(JOINT));
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);

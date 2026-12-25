@@ -258,8 +258,6 @@ fn position_retains_repeated_row_targets() {
 
 #[test]
 fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() {
-    use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-
     let (mut bytes, mut scope, mut types) = fixture(&vec![None; 1024]);
     for ordinal in 0..1024 {
         let at = 33 + ordinal * 13 + 2;
@@ -315,16 +313,6 @@ fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() 
         invalid["captured_positions"]["rows"][1]["path_index"] = index;
         assert!(json::from_value::<DesignParameterScope>(invalid).is_err());
     }
-    let mut rewritten = wire.clone();
-    let mut identities = IdentityMap::new(|id: &str| Ok(id.to_owned()));
-    DesignParameterScope::rewrite_native_value(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut rewritten,
-        &mut identities,
-    )
-    .unwrap();
-    identities.finish().unwrap();
-    assert_eq!(rewritten, wire);
 }
 
 const MOVED: [[f64; 4]; 4] = [
@@ -348,7 +336,6 @@ fn admit(bytes: &[u8]) -> Option<DesignParameterScope> {
 
 #[test]
 fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version() {
-    // A first joint reference that names a record of a different document.
     let mut external = vec![1];
     external.extend_from_slice(&800_u64.to_le_bytes());
     external.push(1);
@@ -399,7 +386,6 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
                 let assumed = assumptions(&bytes, &scope, &types, &positions);
                 let assumed = assumed.map_or(String::new(), |note| note.message);
                 let row_flag = rows.iter().any(|(flag, ..)| *flag != 0);
-                // The type table registers no record of another document.
                 let external = !typed && joint_count != 0;
                 for (text, named) in [
                     (
@@ -548,7 +534,6 @@ fn position_refuses_a_joint_list_that_does_not_end_at_its_rows() {
         let types = StreamTypes::from_iter([(500, (TYPE_GUID, version))]);
         let scope = admit(&bytes).unwrap();
         assert!(read(&bytes, &scope, &types).is_some());
-        // The other version orders the joint fields differently.
         let other = StreamTypes::from_iter([(500, (TYPE_GUID, 9 - version))]);
         assert!(read(&bytes, &scope, &other).is_none());
         for (at, value) in [
@@ -578,7 +563,6 @@ fn an_empty_reference_table_needs_the_position_suffix() {
     let (bytes, _) = record.bytes();
     let scope = admit(&bytes).unwrap();
     let count_at = usize::try_from(scope.reference_count_offset()).unwrap();
-    // The GUID length, one GUID unit, and the zero run before the count.
     for at in [count_at - 79, count_at - 75, count_at - 1] {
         let mut changed = bytes.clone();
         changed[at] ^= 1;
@@ -759,7 +743,6 @@ fn version_four_row_keeps_its_fixed_place_after_a_prefix_that_is_not_a_joint_lis
 
     let mut nonfinite = bytes.clone();
     nonfinite[86..94].copy_from_slice(&f64::NAN.to_le_bytes());
-    // A joint count of zero and a row count of one, before bytes that are no row.
     let mut no_row = bytes.clone();
     no_row[joint_count_at..95].fill(0);
     no_row[joint_count_at + 4] = 1;
@@ -945,7 +928,6 @@ fn a_version_four_position_keeps_its_fixed_row_when_a_budget_refuses_its_joint_l
             }));
         });
     }
-    // A larger budget never reads less.
     readings.dedup();
     assert_eq!(readings, [None, Some(false), Some(true)]);
 }
@@ -1001,7 +983,6 @@ fn version_four_position_reads_the_path_of_a_typed_version_two_locator() {
         bytes.extend(reference(702, true));
         bytes.extend_from_slice(&2_u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 2]);
-        // The wrapper ends with its path reference; one header follows it.
         let end = path.len() - indexed_design_record_header::LEN;
         bytes.extend_from_slice(&path[..end - 11]);
         bytes.extend(reference(701, true));

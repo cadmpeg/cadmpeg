@@ -193,6 +193,8 @@ mod tests {
             "usd",
             "solidcraft",
             "sc",
+            "shapr3d",
+            "shapr",
         ] {
             assert!(
                 Format::is_known_name(name).expect("embedded registry loads"),

@@ -4,10 +4,11 @@ use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 use crate::test_support::test_prt::prt_with_partition;
 use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::test_support::emitted_records::field_descriptor;
 use cadmpeg_parasolid::test_support::encoded_xmt;
 use cadmpeg_parasolid::test_support::fixed_record::put_ref;
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
-use cadmpeg_parasolid::test_support::transmit::counted_node;
+use cadmpeg_parasolid::test_support::transmit::{counted_node, declared_node, transmit_header_of};
 
 use crate::parasolid::Stream;
 
@@ -119,9 +120,7 @@ fn attribute_value_uses_are_assigned_to_compatible_declared_fields() {
             type_id: std::num::NonZeroU32::new(8000).unwrap(),
             action_codes: [AttributeAction::Code0; 8],
             field_names_xmt: None,
-            legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::Sixteen(
-                [false; 16],
-            ),
+            legal_owner_flags: vec![false; 16],
 
             field_codes: vec![
                 AttributeField::Integer,
@@ -344,9 +343,7 @@ fn structured_value_families_match_only_their_declared_field_codes() {
             type_id: std::num::NonZeroU32::new(8000).unwrap(),
             action_codes: [AttributeAction::Code0; 8],
             field_names_xmt: None,
-            legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::Sixteen(
-                [false; 16],
-            ),
+            legal_owner_flags: vec![false; 16],
 
             field_codes: vec![
                 AttributeField::Point,
@@ -479,6 +476,37 @@ fn a_definition_before_a_node_that_is_no_attribute_keeps_its_row_and_its_field_n
         "parasolid_entity_62_unicode_records",
     );
     assert_eq!(relation.fields[1].value_record, unicode[0].id);
+}
+
+#[test]
+fn a_definition_with_seventeen_owner_flags_has_a_row() {
+    let mut program = vec![7, b'C', b'C', b'C', b'C', b'C', b'D', b'I'];
+    program.extend(field_descriptor("legal_owners", 17, b'l'));
+    program.extend(*b"CZ");
+    let mut fixed = encoded_xmt(1);
+    fixed.extend(encoded_xmt(60));
+    fixed.extend(8000_u32.to_be_bytes());
+    fixed.extend([0; 8]);
+    fixed.extend(encoded_xmt(1));
+    fixed.extend([1; 17]);
+    fixed.extend([3, 10]);
+    let mut bytes = transmit_header_of(
+        b": TRANSMIT FILE (partition) attributes",
+        b"SCH_999_999_13006",
+        Some(250),
+    );
+    bytes.extend(declared_node(79, &[255], 5, 60, b"CLASS"));
+    bytes.extend(declared_node(80, &program, 2, 50, &fixed));
+    bytes.extend([0, 1, 0, 1]);
+
+    let result = decode_prt(prt_with_partition(&bytes));
+    let definitions =
+        nx_arena::<ParasolidAttributeDefinition>(result.ir(), "parasolid_attribute_definitions");
+    let [definition] = definitions.as_slice() else {
+        panic!("one definition row");
+    };
+    assert_eq!(definition.name.as_str(), "CLASS");
+    assert_eq!(definition.legal_owner_flags, [true; 17]);
 }
 
 #[test]
@@ -628,7 +656,7 @@ fn topology_attribute_class_uses_resolve_type_80_definitions_by_xmt() {
         type_id: std::num::NonZeroU32::new(9000).unwrap(),
         action_codes: [AttributeAction::Code0; 8],
         field_names_xmt: None,
-        legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::Sixteen([false; 16]),
+        legal_owner_flags: vec![false; 16],
 
         field_codes: vec![AttributeField::Integer],
         inflated_offset: 100,
@@ -712,7 +740,7 @@ fn topology_attribute_class_uses_follow_type_81_owner_references() {
         type_id: std::num::NonZeroU32::new(8000).unwrap(),
         action_codes: [AttributeAction::Code0; 8],
         field_names_xmt: None,
-        legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::Sixteen([false; 16]),
+        legal_owner_flags: vec![false; 16],
 
         field_codes: vec![AttributeField::Integer],
         inflated_offset: 20,

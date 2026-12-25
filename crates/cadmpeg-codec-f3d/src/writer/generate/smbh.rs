@@ -8,17 +8,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::native::F3dNative;
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::{
     pcurve::{PcurveGeometry, PcurveMetadata},
     CurveGeometry, SolvedCurveGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ShellId, VertexId};
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Sense;
 
 use super::{
@@ -49,7 +45,6 @@ pub(super) fn encode_smbh(
     target: &CadIr,
     native: &F3dNative,
     attributes: &AttributeIndex<'_>,
-    ctx: &DecodeContext<'_>,
 ) -> Result<Vec<u8>, CodecError> {
     let topology = NativeGenerationIndex::new(native);
     let geometry = &target.geometry;
@@ -71,12 +66,11 @@ pub(super) fn encode_smbh(
             shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some()
         })
     {
-        return encode_wire_body_smbh(target, native, attributes, &topology, &owners, ctx);
+        return encode_wire_body_smbh(target, native, attributes, &topology, &owners);
     }
-    encode_face_topology_smbh(target, native, attributes, &topology, &owners, ctx)
+    encode_face_topology_smbh(target, native, attributes, &topology, &owners)
 }
 
-/// The position of each id in `ids`. A repeated id keeps its first position.
 fn first_positions<'a, K: Eq + Hash + 'a>(
     ids: impl Iterator<Item = &'a K>,
 ) -> HashMap<&'a K, usize> {
@@ -191,8 +185,6 @@ impl<'a> NativeRecordPlan<'a> {
     }
 }
 
-/// Whether the use of each pcurve runs down its parameter, for the pcurves
-/// whose use states an interval.
 fn descending_uses(
     geometry: &cadmpeg_ir::document::Topology,
 ) -> HashMap<&cadmpeg_ir::ids::PcurveId, bool> {
@@ -206,12 +198,6 @@ fn descending_uses(
     descending
 }
 
-/// The native form the writer gives `pcurve`. A general pcurve without an
-/// inline wrapper is a reference whose companion record `companion_ref`
-/// allocates.
-///
-/// A native pcurve runs with its coedge. `reversed` states whether the use runs
-/// down the parameter of `pcurve`; without it the stored wrapper stands.
 fn native_pcurve_form(
     pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
     reversed: Option<bool>,
@@ -249,8 +235,6 @@ fn native_pcurve_form(
     })
 }
 
-/// Each pcurve the writer cannot encode, with the reason: no support surface,
-/// no native form for its family, or a coedge that holds more than one.
 pub(super) fn unwritable_pcurves(
     geometry: &cadmpeg_ir::document::Topology,
 ) -> Vec<(cadmpeg_ir::ids::PcurveId, CodecError)> {
@@ -414,7 +398,6 @@ fn encode_wire_body_smbh(
     attributes: &AttributeIndex<'_>,
     topology: &NativeGenerationIndex<'_>,
     owners: &ProceduralOwners<'_>,
-    ctx: &DecodeContext<'_>,
 ) -> Result<Vec<u8>, CodecError> {
     let geometry = &target.geometry;
     if geometry.bodies.is_empty()
@@ -616,7 +599,6 @@ fn encode_wire_body_smbh(
             edges: &wire_edge_owners,
             free_vertices: &free_vertex_owners,
         },
-        ctx,
     )?;
     for body in &geometry.bodies {
         if let Some(transform) = body.transform {
@@ -676,9 +658,6 @@ fn retained_sense(
         .map_or(Sense::Forward, |metadata| metadata.sense)
 }
 
-/// Whether the B-rep stream has no form for `surface`: the carriers the face
-/// encoder's surface loop refuses. An error encoding a cacheless construction
-/// is the encoder's to report, not a missing form.
 pub(super) fn surface_has_no_form(
     target: &CadIr,
     owners: &ProceduralOwners<'_>,
@@ -705,9 +684,6 @@ pub(super) fn surface_has_no_form(
     }
 }
 
-/// Whether the B-rep stream has no form for `curve`: the carriers
-/// [`encode_source_less_curves`] refuses, with the error rule of
-/// [`surface_has_no_form`].
 pub(super) fn curve_has_no_form(
     owners: &ProceduralOwners<'_>,
     curve: &cadmpeg_ir::geometry::Curve,
@@ -865,7 +841,6 @@ fn encode_face_topology_smbh(
     attributes: &AttributeIndex<'_>,
     topology: &NativeGenerationIndex<'_>,
     owners: &ProceduralOwners<'_>,
-    ctx: &DecodeContext<'_>,
 ) -> Result<Vec<u8>, CodecError> {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -1582,7 +1557,6 @@ fn encode_face_topology_smbh(
             edges: &wire_edge_owners,
             free_vertices: &free_vertex_owners,
         },
-        ctx,
     )?;
     for body in &geometry.bodies {
         if let Some(transform) = body.transform {
@@ -1611,63 +1585,6 @@ fn encode_face_topology_smbh(
     Ok(bytes)
 }
 
-/// Relative allowance of a closed edge vertex against its carrier's
-/// evaluated traversal ends, per unit of the larger coordinate magnitude
-/// and 1.
-const EPS_CLOSED_EDGE_VERTEX: f64 = 1.0e-8;
-
-/// The interval that a closed edge with no stored range traverses: the
-/// carrier's closed traversal, when the edge vertex lies at both of its
-/// ends. Any other edge states no traversal and is refused.
-fn closed_edge_traversal(
-    edge: &cadmpeg_ir::topology::Edge,
-    carrier: &CurveGeometry,
-    vertex: Point3,
-    tolerance: f64,
-    ctx: &DecodeContext<'_>,
-) -> Result<[f64; 2], CodecError> {
-    let no_traversal = || {
-        CodecError::NotImplemented(format!(
-            "source-less F3D edge generation requires a parameter range for edge {}",
-            edge.id
-        ))
-    };
-    let geometry = carrier
-        .solved()
-        .filter(|_| edge.start() == edge.end())
-        .ok_or_else(no_traversal)?;
-    let range = geometry
-        .closed_traversal_range()
-        .ok_or_else(no_traversal)?
-        .endpoints();
-    for parameter in range {
-        let end = match cadmpeg_ir::eval::decode::curve_point_solved(
-            EvaluationAdmission::Write(ctx),
-            geometry,
-            parameter,
-        ) {
-            Ok(end) => end.get(),
-            Err(EvaluationFailure::ResourceLimit(limit)) => {
-                return Err(CodecError::ResourceLimit(limit));
-            }
-            Err(
-                EvaluationFailure::NoValue
-                | EvaluationFailure::NonFinite(_)
-                | EvaluationFailure::WorkExhausted,
-            ) => return Err(no_traversal()),
-        };
-        let pairs = [(vertex.x, end.x), (vertex.y, end.y), (vertex.z, end.z)];
-        let scale = pairs
-            .iter()
-            .fold(1.0_f64, |scale, (a, b)| scale.max(a.abs()).max(b.abs()));
-        let allowed = (scale * EPS_CLOSED_EDGE_VERTEX).max(tolerance);
-        if pairs.iter().any(|(a, b)| (a - b).abs() > allowed) {
-            return Err(no_traversal());
-        }
-    }
-    Ok(range)
-}
-
 /// Base record indices for the source-less stream sections that
 /// `encode_source_less_edges_vertices_points` cross-references.
 #[derive(Clone, Copy)]
@@ -1679,7 +1596,6 @@ struct SourceLessRecordStarts {
     attribute: i64,
 }
 
-/// The native owner record of each written edge and free vertex.
 #[derive(Clone, Copy)]
 struct SourceLessOwners<'o> {
     edges: &'o BTreeMap<cadmpeg_ir::ids::EdgeId, i64>,
@@ -1693,7 +1609,6 @@ fn encode_source_less_edges_vertices_points(
     topology: &NativeGenerationIndex<'_>,
     starts: SourceLessRecordStarts,
     owners: SourceLessOwners<'_>,
-    ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     let SourceLessOwners {
         edges: edge_owners,
@@ -1772,35 +1687,11 @@ fn encode_source_less_edges_vertices_points(
             .unwrap_or(-1);
         let mut range = match edge.param_range() {
             Some(range) => range.get(),
-            None if ends.start == ends.end => {
-                let vertex = &geometry.vertices[start];
-                let position = point_ordinals
-                    .get(&vertex.point)
-                    .map(|ordinal| geometry.points[*ordinal].position().get())
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "vertex {} has an unresolved carrier",
-                            vertex.id
-                        ))
-                    })?;
-                let tolerance = [edge.tolerance, vertex.tolerance]
-                    .into_iter()
-                    .flatten()
-                    .map(cadmpeg_ir::scalar::PositiveLength::get)
-                    .fold(0.0, f64::max);
-                edge.curve()
-                    .and_then(|curve_id| curve_ordinals.get(curve_id))
-                    .map(|ordinal| {
-                        closed_edge_traversal(
-                            edge,
-                            &geometry.curves[*ordinal].geometry,
-                            position,
-                            tolerance,
-                            ctx,
-                        )
-                    })
-                    .transpose()?
-                    .unwrap_or([0.0, 1.0])
+            None if ends.start == ends.end && edge.curve().is_some() => {
+                return Err(CodecError::NotImplemented(format!(
+                    "source-less F3D edge generation requires a parameter range for edge {}",
+                    edge.id
+                )));
             }
             None => [0.0, 1.0],
         };
@@ -1975,10 +1866,6 @@ fn native_face_sidedness(
     }
 }
 
-/// The native sense of `face` on the carrier the writer writes. The writer
-/// writes every carrier with its outward normal except a negative-minor torus.
-/// A torus with a reversed parameter frame is written in the standard frame,
-/// which reverses its normal once more.
 fn native_face_sense(face: &cadmpeg_ir::topology::Face, surface: &SurfaceGeometry) -> Sense {
     let carrier_flipped = matches!(
         surface.solved(),
@@ -2022,13 +1909,9 @@ fn native_tolerant_vertex_tail(
     vertex: &cadmpeg_ir::topology::Vertex,
 ) {
     let stored = topology.tolerant_vertices.get(vertex.id.as_str()).copied();
-    // The unset evaluated slot has no neutral tolerance; the native tail
-    // carries the fact and the sentinel is written back.
     let tolerance = match (vertex.tolerance, stored.map(|tail| tail.evaluated_slot)) {
         (Some(tolerance), _) => Some(tolerance.get()),
         (None, Some(EvaluatedToleranceSlot::Unset { .. })) => Some(-1.0),
-        // The source record ended before the evaluated slot; only the
-        // leading slots are written back.
         (
             None,
             Some(EvaluatedToleranceSlot::Absent {} | EvaluatedToleranceSlot::Evaluated { .. }),
@@ -2089,8 +1972,6 @@ fn native_tolerant_edge_tail(
     }
 }
 
-/// The native sense and continuity token of `edge`. An edge on a curve that a
-/// forward edge also uses runs forward on that curve.
 fn edge_record_metadata<'a>(
     topology: &NativeGenerationIndex<'a>,
     edge: &cadmpeg_ir::topology::Edge,
@@ -2171,8 +2052,6 @@ mod tests {
     use crate::test_support::zip_fixture::f3d_with_smbh;
     use crate::writer::generate::write_new;
 
-    mod closed_edge_range;
-
     /// `asm.md` states that the native sense on a negative-minor torus is
     /// relative to its inward normal. A face with no native metadata states
     /// the neutral sense, so only the negative-minor carrier writes its reverse.
@@ -2216,9 +2095,6 @@ mod tests {
         }
     }
 
-    /// A torus with a reversed parameter frame is written in the standard
-    /// frame, whose normal opposes the stated one, so its native sense turns
-    /// once more than on the standard-frame torus of the same radii.
     #[test]
     fn source_less_face_on_a_reversed_frame_torus_writes_the_native_sense() {
         use super::native_face_sense;
@@ -2262,8 +2138,6 @@ mod tests {
         }
     }
 
-    /// The writer writes each carrier with its outward normal, so a face whose
-    /// source carrier was reversed reads back with the sense of the neutral face.
     #[test]
     fn a_face_from_a_reversed_source_carrier_reads_back_with_its_sense() {
         use crate::test_support::native_fixture::f3d_native_mut;

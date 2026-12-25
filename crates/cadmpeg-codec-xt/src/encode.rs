@@ -32,19 +32,15 @@ use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
 
 use crate::loss::XtLossCode;
 
-/// The output dialects this writer emits.
 pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     id: crate::dialect::registry_ids::XT_TRANSMIT_BINARY,
     aliases: &[],
 }];
 
-/// BODY and ASSEMBLY `res_size`.
 const BODY_RESOLUTION_SIZE: f64 = 1000.0;
 
-/// BODY and ASSEMBLY `res_linear`.
 const BODY_LINEAR_RESOLUTION: f64 = 1.0e-8;
 
-/// The emitter profile of the transmit stream: metre lengths.
 fn emitter_profile() -> EmitterProfile<'static> {
     EmitterProfile {
         schema: SchemaDiscriminant::SchSw33103,
@@ -63,7 +59,6 @@ fn emitter_profile() -> EmitterProfile<'static> {
     }
 }
 
-/// The arenas a transmit file carries.
 const COVERAGE: ArenaDispositions = {
     use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
@@ -106,8 +101,6 @@ const COVERAGE: ArenaDispositions = {
     }
 };
 
-/// `ir` with every coedge keeping only its first parameter-space curve use,
-/// because a FIN states one curve reference, and the kinds of the others.
 fn without_extra_pcurve_uses(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<String>) {
     if ir
         .geometry
@@ -139,8 +132,6 @@ fn without_extra_pcurve_uses(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<String>
     (Cow::Owned(owned), omitted)
 }
 
-/// `ir` without its bodies that hold no region, and those bodies' identities.
-/// Product definitions no longer name the omitted bodies.
 fn without_region_free_bodies(ir: &CadIr) -> (Cow<'_, CadIr>, Vec<String>) {
     let region_owners: BTreeSet<&BodyId> = ir
         .geometry
@@ -172,7 +163,6 @@ fn without_region_free_bodies(ir: &CadIr) -> (Cow<'_, CadIr>, Vec<String>) {
     )
 }
 
-/// Whether the model states B-Rep topology the transmit stream carries.
 fn has_brep_topology(ir: &CadIr) -> bool {
     !ir.geometry.bodies.is_empty()
         && (!ir.geometry.faces.is_empty()
@@ -181,12 +171,6 @@ fn has_brep_topology(ir: &CadIr) -> bool {
             }))
 }
 
-/// Writes one `xt:transmit-binary` file.
-///
-/// # Errors
-///
-/// Returns [`CodecError::NotImplemented`] when the model holds bodies and no
-/// B-Rep topology, or a carrier family has no transmit writer.
 pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let source = input.ir;
     let absent = Presence::new(source).absent_parts().bodies;
@@ -194,7 +178,12 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         Cow::Borrowed(source)
     } else {
         let absent = absent.iter().map(|body| body.as_str()).collect();
-        Cow::Owned(without_faces_and_bodies(source, &BTreeSet::new(), &absent)?)
+        Cow::Owned(without_faces_and_bodies(
+            source,
+            &BTreeSet::new(),
+            &absent,
+            &mut None,
+        )?)
     };
     let MeshBodies {
         ir: meshed,
@@ -379,8 +368,6 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     Ok(body)
 }
 
-/// The losses of the faces omitted and the edges stated with no curve because
-/// they rest on an opaque carrier, with the bodies that the omission restates.
 fn opaque_losses(opaque: &OpaqueOmission) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let template = format!(
@@ -418,8 +405,6 @@ fn opaque_losses(opaque: &OpaqueOmission) -> Vec<LossNote> {
     losses
 }
 
-/// The losses of the tessellations that no MESH record states, and of the
-/// tessellation properties that a MESH record does not state.
 fn tessellation_losses(
     ir: &CadIr,
     stated: &BTreeSet<TessellationId>,
@@ -452,8 +437,6 @@ fn tessellation_losses(
     losses
 }
 
-/// The losses of the mesh bodies stated with the kind their faces give a
-/// reader, and of the open meshes stated as loopless faces.
 fn mesh_body_losses(open: &[TessellationId], restated: &[RestatedBodyKind]) -> Vec<LossNote> {
     let mut losses = Vec::new();
     losses.extend(counted_loss(
@@ -474,8 +457,6 @@ fn mesh_body_losses(open: &[TessellationId], restated: &[RestatedBodyKind]) -> V
     losses
 }
 
-/// The text preamble with `FORMAT=binary`. `SCH` repeats the stream schema
-/// token.
 fn preamble(stream: &[u8]) -> Result<Vec<u8>, CodecError> {
     let schema = read_transmit_header(stream, TransmitForm::Transmit)
         .and_then(|header| header.schema)
@@ -510,8 +491,6 @@ fn preamble(stream: &[u8]) -> Result<Vec<u8>, CodecError> {
     Ok(file::write(&entries))
 }
 
-/// One loss that counts `items` by kind, or `None` when there is none.
-/// `template` takes the total and the `count kind` list.
 fn counted_loss(
     code: XtLossCode,
     items: impl Iterator<Item = String>,
@@ -539,11 +518,6 @@ fn counted_loss(
     )
 }
 
-/// The losses of the occurrences the part records omit or state under an
-/// assumption.
-///
-/// Each cause charges one loss that counts its occurrences and names the
-/// first of them.
 fn occurrence_losses(parts: &PartStructure) -> Vec<LossNote> {
     let mut omissions: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     for omitted in &parts.omitted {
@@ -610,7 +584,6 @@ fn occurrence_losses(parts: &PartStructure) -> Vec<LossNote> {
     losses
 }
 
-/// The loss for the names and visibilities the stream does not state.
 fn names_loss(ir: &CadIr) -> Option<LossNote> {
     let model = &ir.geometry;
     let occurrences = ir

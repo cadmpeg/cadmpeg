@@ -2,7 +2,7 @@
 //! Optional archive recovery and required-member admission boundaries.
 
 use crate::test_support::assembly_fixture::{
-    f3d_with_text_brep_stream, f3d_without_brep, f3z_archive, XREF_ROLE,
+    f3d_without_brep, f3z_archive, f3z_with_shared_failing_member, XREF_ROLE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
@@ -383,28 +383,7 @@ fn a_model_root_part_keeps_its_bytes_when_the_root_source_image_is_replaced() {
 
 #[test]
 fn failed_member_placed_by_two_parents_is_given_up_once() {
-    // An invalid text BREP stream passes the archive scan and fails inside
-    // member decode.
-    let component = f3d_with_text_brep_stream(
-        &["FusionAssetName[Active]/Breps.BlobParts/BREP0.sat"],
-        b"invalid SAT stream",
-    );
-    let root = f3d_without_brep(
-        "assembly-design",
-        "root.f3d",
-        &[("first.f3d", XREF_ROLE), ("second.f3d", XREF_ROLE)],
-    );
-    let first = f3d_without_brep("design", "first.f3d", &[("component.f3d", XREF_ROLE)]);
-    let second = f3d_without_brep("design", "second.f3d", &[("component.f3d", XREF_ROLE)]);
-    let archive = f3z_archive(
-        "root.f3d",
-        &[
-            ("root.f3d", &root),
-            ("first.f3d", &first),
-            ("second.f3d", &second),
-            ("component.f3d", &component),
-        ],
-    );
+    let archive = f3z_with_shared_failing_member();
     let decoded = F3dCodec
         .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
         .unwrap();
@@ -430,8 +409,6 @@ fn failed_member_placed_by_two_parents_is_given_up_once() {
     assert_eq!(unreadable, 1);
 }
 
-/// The losses of an archive that say that a document places designs outside
-/// it. `members` gives each member after the root, with the member it places.
 fn external_components(root: &[&str], members: &[(&str, Option<&str>)]) -> Vec<String> {
     let references = root
         .iter()
@@ -488,11 +465,8 @@ fn a_document_with_an_unresolved_reference_keeps_its_external_components() {
     let part = ("part.f3d", None);
     let middle = ("middle.f3d", Some("part.f3d"));
     for (root, members, document) in [
-        // The root places a member that is absent beside one that is merged.
         (&["part.f3d", "gone.f3d"][..], &[part][..], ROOT),
-        // The merged member places a member that is absent.
         (&["middle.f3d"], &[middle], MEMBER),
-        // The merged member places the root.
         (&["middle.f3d"], &[("middle.f3d", Some("root.f3d"))], MEMBER),
     ] {
         let losses = external_components(root, members);

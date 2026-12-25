@@ -18,6 +18,7 @@ use crate::families::b5::tests::test_loop_metadata;
 use crate::families::b5::transfer::edges::b5_supports_agree;
 use crate::families::b5::transfer::{transfer, SurfacePlan};
 use crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges;
+use crate::test_support::test_geometry::{self, line_pcurve};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
@@ -198,7 +199,6 @@ fn occurrence_interval_orders_and_bounds_native_stations() {
         Some(crate::test_support::test_b5::finite_pair([8.0, 2.0]))
     );
 
-    // Distinct stations that clamp to one end of the domain.
     assert!(bounded_occurrence_range(
         crate::test_support::test_b5::finite_pair([10.0 + 1.0e-11, 10.0 + 2.0e-11]),
         crate::test_support::test_b5::finite_pair([0.0, 10.0])
@@ -295,8 +295,6 @@ fn edge_parameters_follow_ordered_edge_refs_for_a_closed_vertex() {
     );
 }
 
-/// Missing geometry cannot turn a closed source population into a recovered
-/// sheet by discarding one of the two face occurrences on each shared edge.
 #[test]
 fn incomplete_graph_does_not_publish_a_partial_face_body() {
     let bytes = crate::test_support::test_b5::b5_closed_triangle_stream_with_native_vertex_chain();
@@ -347,8 +345,6 @@ fn incomplete_graph_does_not_publish_a_partial_face_body() {
     assert_eq!(ir, CadIr::empty());
 }
 
-/// A closed walk of the edges 30, 31, 32 along the line pcurve 20: to the
-/// middle, on to the end, and back to the start.
 fn walk_along_one_pcurve() -> B5Graph {
     let mut graph = B5Graph {
         complete: true,
@@ -572,7 +568,6 @@ fn a_pcurve_without_a_span_loses_only_its_own_use() {
     let mut graph = walk_along_one_pcurve();
     let mut unspanned = graph.pcurves[&20].clone();
     unspanned.object_id = 21;
-    // Both ends pass the last knot and clamp to it.
     unspanned.parameter_range = Some(crate::test_support::test_b5::finite_pair([
         1.0 + 1.0e-12,
         1.0 + 2.0e-12,
@@ -615,20 +610,8 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
             SurfaceId::mint("catia:test:surface#surface-11".to_string()).expect("identity grammar"),
         ),
     ]);
-    let pcurve_20 = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-        )
-        .expect("valid LinePcurve fixture"),
-    );
-    let pcurve_21 = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 1.0),
-            Point2::new(1.0, 0.0),
-        )
-        .expect("valid LinePcurve fixture"),
-    );
+    let pcurve_20 = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
+    let pcurve_21 = line_pcurve(Point2::new(0.0, 1.0), Point2::new(1.0, 0.0));
     let pcurves = BTreeMap::from([
         (
             20,
@@ -750,14 +733,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
 #[test]
 fn procedural_support_requires_physical_edge_endpoint_agreement() {
     let plane = || SurfacePlan {
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         procedure: None,
     };
     let surfaces = BTreeMap::from([(10, plane()), (11, plane())]);
@@ -765,13 +741,7 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
         (
             20,
             (
-                PcurveGeometry::Line(
-                    cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        Point2::new(0.0, 0.0),
-                        Point2::new(1.0, 0.0),
-                    )
-                    .expect("valid LinePcurve fixture"),
-                ),
+                line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
                 false,
                 crate::test_support::test_b5::finite_pair([0.0, 1.0]),
             ),
@@ -779,13 +749,7 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
         (
             21,
             (
-                PcurveGeometry::Line(
-                    cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        Point2::new(1.0, 0.0),
-                        Point2::new(-1.0, 0.0),
-                    )
-                    .expect("valid LinePcurve fixture"),
-                ),
+                line_pcurve(Point2::new(1.0, 0.0), Point2::new(-1.0, 0.0)),
                 false,
                 crate::test_support::test_b5::finite_pair([0.0, 1.0]),
             ),
@@ -1309,14 +1273,7 @@ fn lifted_support_ends_set_the_endpoint_gate_residual() {
     let surfaces = BTreeMap::from([(
         4,
         SurfacePlan {
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             procedure: None,
         },
     )]);
@@ -1334,8 +1291,6 @@ fn lifted_support_ends_set_the_endpoint_gate_residual() {
     assert!(!tolerances.contains_key(&1));
 }
 
-/// Two equal supports on `surface` whose pcurve runs from the origin to u = MAX
-/// agree.
 #[track_caller]
 fn assert_overflowing_supports_agree(surface: SurfaceGeometry) {
     let surfaces = BTreeMap::from([(
@@ -1348,13 +1303,7 @@ fn assert_overflowing_supports_agree(surface: SurfaceGeometry) {
     let pcurves = BTreeMap::from([(
         20,
         (
-            PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    Point2::new(0.0, 0.0),
-                    Point2::new(f64::MAX, 0.0),
-                )
-                .expect("valid LinePcurve fixture"),
-            ),
+            line_pcurve(Point2::new(0.0, 0.0), Point2::new(f64::MAX, 0.0)),
             false,
             crate::test_support::test_b5::finite_pair([-1.0, 1.0]),
         ),
@@ -1375,9 +1324,6 @@ fn assert_overflowing_supports_agree(surface: SurfaceGeometry) {
 
 #[test]
 fn b5_supports_with_an_overflowing_endpoint_agree_on_their_finite_endpoints() {
-    // The plane's origin is the largest finite x coordinate, so the pcurve
-    // start u = MAX lifts to a point without a finite x and the end u = -MAX
-    // lifts to the origin of the model.
     assert_overflowing_supports_agree(crate::test_support::test_geometry::xy_plane(Point3::new(
         f64::MAX,
         0.0,
@@ -1387,9 +1333,6 @@ fn b5_supports_with_an_overflowing_endpoint_agree_on_their_finite_endpoints() {
 
 #[test]
 fn b5_supports_with_an_overflowing_placed_endpoint_agree_on_their_finite_endpoints() {
-    // The placement adds the largest finite x coordinate, so the pcurve start
-    // u = MAX lifts to a point without a finite x and the end u = -MAX lifts
-    // to the origin of the model.
     assert_overflowing_supports_agree(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
         cadmpeg_ir::geometry::PlacedSurface::try_new(
             Box::new(SolvedSurfaceGeometry::Plane(

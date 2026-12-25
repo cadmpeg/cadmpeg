@@ -41,40 +41,30 @@ use crate::patterns::sketch_layout;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members};
 
-/// The class of an assembly pattern.
 const PATTERN_CLASS: &str = "CLSID_JAsmPattern";
-/// The class of one copy of an assembly pattern.
 const COPY_CLASS: &str = "CLSID_JAsmPatternOcc";
 /// The text that ends before the parameters of an assembly layout's
 /// pattern-2d object (§9.14).
 const PARAMETER_ANCHOR: &[u8] = b"JPattern2dGeomsFunction\0";
 /// Bytes from the end of [`PARAMETER_ANCHOR`] to the offset `E` of §8.1.
 const PARAMETER_BASE_AFTER_ANCHOR: usize = 84;
-/// The class of the pattern parameters of a layout sketch.
 const PATTERN_2D_CLASS: &str = "CLSID_JPattern2d";
-/// The classes of a layout sketch's profile.
 const PROFILE_CLASS: &str = "CLSID_JProfile";
 /// Bytes of one item of a pattern's copy list (§9.14) besides the identifier's
 /// decimal digits: the identifier, the byte `0x10` and a zero byte.
 const LIST_ITEM_FIXED: usize = 6;
-/// Bytes after the copy list.
 const LIST_TRAILER_LEN: usize = 12;
-/// Bytes between the list count and the first item.
 const LIST_GAP_LEN: usize = 1;
-/// The byte after each identifier in a copy list.
 const LIST_ITEM_MARK: u8 = 0x10;
 
 fn note(message: String) -> LossNote {
     SolidEdgeLossCode::AssemblyPatternUnread.note(message)
 }
 
-/// The items of the copy list that starts with the count at `at`, when they
-/// end where the trailer begins.
 fn copy_list_at(bytes: &[u8], at: usize) -> Option<Vec<u32>> {
     let items = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let end = bytes.len().checked_sub(LIST_TRAILER_LEN)?;
     let mut next = at.checked_add(4)?.checked_add(LIST_GAP_LEN)?;
-    // An item takes at least 7 bytes.
     if items == 0 || items > end.checked_sub(next)? / (LIST_ITEM_FIXED + 1) {
         return None;
     }
@@ -97,8 +87,6 @@ fn copy_list_at(bytes: &[u8], at: usize) -> Option<Vec<u32>> {
     (next == end).then_some(ids)
 }
 
-/// The identifiers of the copies a pattern object lists, in stored order. The
-/// count is the one position from which the items run to the trailer.
 fn copy_list(bytes: &[u8]) -> Option<Vec<u32>> {
     let last = bytes
         .len()
@@ -137,7 +125,6 @@ fn seed_selection(seed: &OccurrenceId) -> Result<OrderedSelection, String> {
     })
 }
 
-/// The profile of the layout sketch that holds the pattern-2d object `id`.
 fn layout_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32> {
     cluster
         .objects()
@@ -148,7 +135,6 @@ fn layout_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u
         })
 }
 
-/// The offset `E` of the parameters of a layout's pattern-2d object.
 fn parameter_base(object: &Object<'_>) -> Result<usize, String> {
     object
         .bytes
@@ -205,8 +191,6 @@ struct ListedCopy {
     instance: bool,
 }
 
-/// The copies that `pattern` lists, in stored order. A circular pattern
-/// indexes its copies by the first index alone.
 fn listed_copies(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -238,8 +222,6 @@ fn read_copy(
     Ok((reference, [first, if circular { 0 } else { second }]))
 }
 
-/// The coordinates of the instance index `[first, second]` in a pattern of one
-/// or two runs.
 fn coordinates([first, second]: [u32; 2], two_runs: bool) -> Result<Vec<i32>, String> {
     let mut coordinates =
         vec![i32::try_from(first).map_err(|_| "the first index is too large".to_owned())?];
@@ -252,7 +234,6 @@ fn coordinates([first, second]: [u32; 2], two_runs: bool) -> Result<Vec<i32>, St
     Ok(coordinates)
 }
 
-/// The component pattern of the pattern object `object`.
 fn read_pattern(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -361,15 +342,11 @@ const COPY_ROLE: u8 = 0x40;
 pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
     let mut live = BTreeSet::new();
     let mut repeated = BTreeSet::new();
-    // False once a layout, a copy list or a listed copy does not read: a
-    // reference that no read copy names can then still be a copy's.
     let mut complete = true;
     for pattern in cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(PATTERN_CLASS))
     {
-        // The layout states what the indices count, so without it no index
-        // repeats another.
         let layout = pattern_layout(cluster, types, &pattern).ok();
         complete &= layout.is_some();
         let circular = matches!(layout, Some(PatternLayout::Circular(_)));
@@ -402,8 +379,6 @@ pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTre
         .collect()
 }
 
-/// State the patterns of the assembly on `root`. `occurrences` maps the
-/// object of each stated occurrence to its identity.
 pub(super) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

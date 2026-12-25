@@ -9,21 +9,16 @@ use crate::feature::operation::{
 };
 use crate::test_support::sketch_curves::closed_spline_profile;
 
-/// A face-surface form the decoder does not read: not the plane form 25
-/// nor the parametric forms 29 and 73.
 const UNREAD_SURFACE_FORM: u32 = 27;
 
 const EPS_SAME_COORDINATE: f64 = 1e-12;
 
-/// A caller slot `(23, NULL_REPEATED_PATCH)` leaves slot 23 null.
 const NULL_REPEATED_PATCH: u32 = u32::MAX;
 
 fn reals(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
     values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture value"))
 }
 
-/// Assert a to-plane termination: origin in millimetres, normal, in-plane
-/// axis, and native record.
 fn assert_to_plane(
     termination: &Termination,
     origin: [f64; 3],
@@ -69,16 +64,12 @@ fn work_plane(ordinal: u32) -> PmDcWorkPlane {
     )
 }
 
-/// [`work_plane`] at `origin`, in centimetres, with +x as its u axis and +y as
-/// its v axis.
 fn work_plane_at(ordinal: u32, origin: [f64; 3]) -> PmDcWorkPlane {
     let mut plane = work_plane(ordinal);
     plane.edit(|payload| payload.origin = reals(origin));
     plane
 }
 
-/// [`work_plane`] whose normal tilts from +z by 45 degrees, so the plane is
-/// not perpendicular to a +z travel.
 fn work_plane_tilted(ordinal: u32) -> PmDcWorkPlane {
     let mut plane = work_plane(ordinal);
     let s = std::f64::consts::FRAC_1_SQRT_2;
@@ -94,8 +85,6 @@ fn work_plane_with_v_axis(ordinal: u32, origin: [f64; 3], v_axis: [f64; 3]) -> P
     plane
 }
 
-/// Extrusion fixture with a kernel-entity profile link, a configurable
-/// extent value and symmetric Boolean, and additional slots.
 fn extent_extrusion(
     extent: u16,
     symmetric: bool,
@@ -136,9 +125,6 @@ fn configured_extent_extrusion(
     )
 }
 
-/// An extent fixture whose consumed sketch is placed by `matrix`, in
-/// centimetres. The sketch direction record and the feature direction record
-/// are the sketch normal, +z for the identity, unless the slots say otherwise.
 fn placed_extent_extrusion(
     extent: u16,
     symmetric: bool,
@@ -172,8 +158,6 @@ fn placed_extent_extrusion(
     )
 }
 
-/// The body kind, part operation, extent, and symmetric Boolean of an extent
-/// fixture.
 #[derive(Clone, Copy)]
 struct ExtentCase {
     output: Output,
@@ -191,8 +175,6 @@ struct ExtentCase {
     closed_spline: bool,
 }
 
-/// Where the solid extrusion that stores the slot-14 wrapper stands in the
-/// history relative to the extrusion under test.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SolidInput {
     None,
@@ -200,8 +182,6 @@ enum SolidInput {
     Later,
 }
 
-/// History positions of the extrusion under test and of the solid extrusion
-/// that precedes or follows it.
 fn test_positions<'a>(
     feature: &'a PmDcFeature,
     prior: Option<&'a PmDcFeature>,
@@ -221,8 +201,6 @@ fn test_positions<'a>(
     positions
 }
 
-/// The extent fixture of either body kind. A surface extrusion has the
-/// surface part operation, its result in slot 16, and a null slot 26.
 fn build_extent_extrusion(
     case: ExtentCase,
     slots: &[(usize, u32)],
@@ -322,8 +300,6 @@ fn build_extent_extrusion(
             entity_flags: 0,
             parameter: cadmpeg_ir::scalar::FiniteReal::ZERO,
             extension: None,
-            // The sketch normal: the third column of the placement matrix, +z
-            // for the identity.
             direction: reals([matrix[0][2], matrix[1][2], matrix[2][2]]),
         },
         crate::record_identity::RecordTypeId::try_from(
@@ -515,8 +491,6 @@ fn build_extent_extrusion(
         },
         &[51],
     );
-    // An earlier new-body solid extrusion whose result collection holds the
-    // slot-14 wrapper.
     let wrapper = all_slots
         .iter()
         .find_map(|(slot, ordinal)| (*slot == 14).then_some(*ordinal));
@@ -633,7 +607,6 @@ fn build_extent_extrusion(
             .expect("operation")
             .clone()
     });
-    // The decoder charges a face item that did not join after all the joins.
     if projected.is_some() {
         losses.extend(crate::feature::face_selection::native_losses(
             &index.operations.borrow(),
@@ -649,7 +622,6 @@ fn build_extent_extrusion(
             if ordinal == 0 {
                 return None;
             }
-            // The feature fixture stores a slot as the property ordinal plus one.
             properties
                 .iter()
                 .find(|property| property.identity.record_ordinal.saturating_add(1) == ordinal)
@@ -662,9 +634,6 @@ fn build_extent_extrusion(
             matches!(kind(item), Some(PmDcFeaturePropertyKind::FaceItem { .. }))
         })
     };
-    // A form-25 plane is the stated extent. A parametric surface or a face
-    // item still has no body-face identity.
-    // Only a solid extrusion charges a parametric surface target.
     let solid = output == Output::Solid;
     let face_targets = if projected.is_some() && matches!(extent, 6 | 7 | 12) {
         usize::from(unresolved_face(13, solid.then_some(18), Some(12)))
@@ -918,7 +887,6 @@ fn extrusion_extent_branches_project_exactly() {
     .is_none());
 }
 
-/// The profile-normal sense an extrusion states.
 fn push_f64s(bytes: &mut Vec<u8>, values: &[f64]) {
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
@@ -1009,7 +977,6 @@ fn parses_kernel_entity_link_work_plane_termination_flag_and_surface() {
     .is_none());
 }
 
-/// Whether the operand records state `definition`.
 fn operands_state(
     index: &crate::feature::ProjectionIndex<'_>,
     source: &PmDcFeature,
@@ -1644,7 +1611,6 @@ fn parses_plane_surface_extension_from_segment_version_22() {
         assert_eq!(surface_form, crate::feature::PLANE_SURFACE_FORM);
         assert_eq!(origin[0].get(), 1.5);
 
-        // The same bytes with a form the decoder does not read are not a plane.
         let mut cylinder = crate::test_support::test_fixtures::content_at(12, version, stamps);
         cylinder.extend_from_slice(&[0; 12]);
         if extended {
@@ -1687,7 +1653,6 @@ fn work_point_with(
     point
 }
 
-/// The slot of a work point in the point fixtures: record 24.
 const POINT_SLOTS: [(usize, u32); 1] = [(25, 24)];
 
 fn point_extrusion(point: PmDcFeatureProperty, slots: &[(usize, u32)]) -> Option<Operation> {
@@ -1698,7 +1663,6 @@ fn point_extrusion(point: PmDcFeatureProperty, slots: &[(usize, u32)]) -> Option
 
 #[test]
 fn work_point_extent_ends_at_a_resolved_plane() {
-    // The point lies 2.5 cm ahead of the profile plane along +z.
     let point = work_point(24, [0.0, 0.0, 2.5]);
     let native = point.id();
     let feature = configured_extent_extrusion(
@@ -1734,10 +1698,8 @@ fn work_point_extent_ends_at_a_resolved_plane() {
 #[test]
 fn work_point_extent_requires_a_point_ahead_of_the_profile_plane() {
     assert!(point_extrusion(work_point(24, [0.0, 0.0, 2.5]), &[]).is_some());
-    // On the profile plane and behind it.
     assert!(point_extrusion(work_point(24, [1.0, 2.0, 0.0]), &[]).is_none());
     assert!(point_extrusion(work_point(24, [0.0, 0.0, -2.5]), &[]).is_none());
-    // A true reverse Boolean turns the travel direction toward -z.
     let reverse = || {
         vec![test_property(
             20,
@@ -1757,9 +1719,7 @@ fn work_point_extent_requires_a_point_ahead_of_the_profile_plane() {
             "reverse travel and point z {z}"
         );
     }
-    // A travel direction that is not perpendicular to the profile plane.
     assert!(point_extrusion(work_point(24, [2.5, 0.0, 0.0]), &[(2, 62)]).is_none());
-    // A sketch placed with a normal that disagrees with its direction record.
     assert!(placed_extent_extrusion(
         7,
         false,
@@ -1775,7 +1735,6 @@ fn work_point_extent_requires_a_point_ahead_of_the_profile_plane() {
         |_, _, _, _| {},
     )
     .is_none());
-    // The profile plane sits at z 1 cm, so the point at z 0.5 cm is behind it.
     let raised = |z: f64| {
         placed_extent_extrusion(
             7,
@@ -1798,7 +1757,6 @@ fn work_point_extent_requires_a_point_ahead_of_the_profile_plane() {
 
 #[test]
 fn work_point_extent_pins_every_slot_it_reads() {
-    // Exactly one target form is present.
     for slot in [11, 13, 18] {
         assert!(point_extrusion(work_point(24, [0.0, 0.0, 2.5]), &[(slot, 40)]).is_none());
     }
@@ -1813,7 +1771,6 @@ fn work_point_extent_pins_every_slot_it_reads() {
         ],
     )
     .is_none());
-    // A plane or face target with a point slot is the mixed form.
     assert!(extent_extrusion(
         7,
         false,
@@ -1821,7 +1778,6 @@ fn work_point_extent_pins_every_slot_it_reads() {
         vec![work_point(24, [0.0, 0.0, 2.5])]
     )
     .is_none());
-    // The point record: zero flags, zero values, empty lists, plain record type.
     assert!(point_extrusion(
         work_point_with(24, 8192, vec![0, 0], [0.0, 0.0, 2.5], [&[], &[]]),
         &[]
@@ -1843,9 +1799,7 @@ fn work_point_extent_pins_every_slot_it_reads() {
     )
     .is_none());
     assert!(point_extrusion(plane_surface(24), &[]).is_none());
-    // A null point slot with a point record present is a missing target.
     assert!(extent_extrusion(7, false, &[], vec![work_point(24, [0.0, 0.0, 2.5])]).is_none());
-    // The from-to extent has no point form.
     assert!(extent_extrusion(
         6,
         false,

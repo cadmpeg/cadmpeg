@@ -33,7 +33,6 @@ fn native() -> crate::native::F3dNative {
     }
 }
 
-/// Each tail form accepts its own paired offset and reports the next one.
 #[track_caller]
 fn assert_v3_paired_offsets(
     slots: [Option<u64>; 9],
@@ -79,6 +78,25 @@ fn settings_native_links_require_the_retained_v3_tail_width() {
             (V3RuleReferenceTail::OneZeroPair, 91),
         ],
     );
+}
+
+/// A second row can also register the settings record, whose class tag selects
+/// its row, and the rule and presentation records, for which one row of the
+/// expected type is enough.
+#[test]
+fn settings_native_links_accept_a_second_registration() {
+    let mut native = native();
+    native.design_types[3].set_entities(crate::records::identity::ReferenceRun::unlocated(vec![
+        50, 51, 52, 53,
+    ]));
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::CadIr::empty();
+        let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+        let ctx = crate::validate::Ctx::new(&ir, &native, decode, token);
+        let mut findings = Vec::new();
+        super::validate(&ctx, &mut findings);
+        assert_eq!(findings.len(), 0);
+    });
 }
 
 #[test]
@@ -127,7 +145,7 @@ fn settings_native_links_size_each_present_reference() {
 
 #[test]
 fn settings_native_links_reject_missing_references_wrong_types_and_duplicate_carriers() {
-    for case in 0..10 {
+    for case in 0..9 {
         let mut native = native();
         match case {
             0 => {}
@@ -148,7 +166,6 @@ fn settings_native_links_reject_missing_references_wrong_types_and_duplicate_car
             6 => native.design_sheet_metal_settings[0].paired_byte_offset = 21,
             7 => native.design_record_headers[0].class_tag = "257".to_owned().try_into().unwrap(),
             8 => native.design_types.reverse(),
-            9 => native.design_types.push(native.design_types[0].clone()),
             _ => panic!("unexpected branch"),
         }
         crate::test_support::with_decode_context(|decode| {

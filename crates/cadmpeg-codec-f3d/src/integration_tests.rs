@@ -46,6 +46,7 @@ mod fusion_combine_patterns;
 mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_component_mirrors;
+mod fusion_component_patterns;
 mod fusion_component_reedit;
 mod fusion_copy_paste;
 mod fusion_cut_paste_rolled_back;
@@ -89,6 +90,7 @@ mod fusion_pipes;
 mod fusion_profile_regions;
 mod fusion_removed_component_body;
 mod fusion_reverse_normal;
+mod fusion_revolve_root_sketch;
 mod fusion_rib_web_curves;
 mod fusion_rigid_as_built;
 mod fusion_section_edges;
@@ -245,7 +247,6 @@ fn f3d_pipeline_aligns_detection_inspection_container_roles_and_decode() {
     assert_valid(&result);
 }
 
-/// A single-document archive names its own row, not the F3Z one.
 #[test]
 fn a_document_archive_reports_the_manifest_row_at_inspect_and_decode() {
     let document = f3d_with_smbh(&synthetic_geometry_smbh());
@@ -363,8 +364,6 @@ fn design_pipeline_correlates_protein_properties_history_sketches_and_configurat
     assert_valid(&configured);
 }
 
-/// A `delta_state` header whose integer is mistagged leaves every state of
-/// the history unread, so the history partition is given up over its bytes.
 #[test]
 fn a_mistagged_delta_state_header_gives_up_the_history_partition() {
     let mut smbh = synthetic_geometry_with_history_smbh();
@@ -505,11 +504,6 @@ fn f3z_pipeline_recursively_merges_occurrences_and_reports_reference_cycles() {
         .any(|loss| loss.message.contains("reference cycle")));
 }
 
-/// A geometry request stops a geometry document, an assembly, and an F3Z
-/// archive whose root stops before design intent. A bodyless document that is
-/// not an assembly classifies itself by what design intent projects, so it
-/// decodes its design, and an archive with that root decodes the design of
-/// every member. Each agrees with its full decode.
 #[test]
 fn geometry_depth_cuts_only_documents_that_agree_without_design_intent() {
     let component = f3d_with_smbh(&synthetic_geometry_smbh());
@@ -563,8 +557,6 @@ fn geometry_depth_cuts_only_documents_that_agree_without_design_intent() {
     assert_eq!(summary.cut, 3, "{summary:?}");
 }
 
-/// Every committed F3Z archive stops before design intent at geometry depth
-/// and agrees with its full decode.
 #[test]
 fn committed_archives_cut_to_geometry_depth() {
     let inputs = [
@@ -624,11 +616,6 @@ fn container_only_pipeline_retains_native_sections_without_semantic_projection()
 
 #[test]
 fn a_version_only_manifest_drift_decodes_as_unverified_and_charges_the_recovery() {
-    // The archive differs from the known-version archive in the manifest
-    // version field alone, so the whole decode runs the same code the known
-    // version runs. What changes is the identity claim: the row is the
-    // recovery row, the admission names the strategy applied, and the report
-    // charges the dialect-unverified loss.
     let known = decode(f3d_with_smbh(&synthetic_geometry_smbh()));
     let drifted = decode(f3d_with_smbh_and_manifest_version(
         &synthetic_geometry_smbh(),
@@ -677,11 +664,6 @@ fn a_version_only_manifest_drift_decodes_as_unverified_and_charges_the_recovery(
     );
 }
 
-// --------------------------------------------------------------------------
-// Resolution of a write request against the source and target-report honesty
-// on every write path.
-// --------------------------------------------------------------------------
-
 fn plan(
     result: &EditableDecodeResult,
     fidelity: bool,
@@ -703,7 +685,6 @@ fn named_target(plan: &cadmpeg_ir::codec::write::ExportPlan) -> String {
     .to_string()
 }
 
-/// `plan` names `target` and writes `source` back byte for byte.
 #[track_caller]
 fn assert_replays(
     plan: cadmpeg_ir::codec::write::ExportPlan,
@@ -724,13 +705,6 @@ fn assert_replays(
     assert_eq!(written, source, "{case}");
 }
 
-/// The flagship case: `convert in.f3d -o out.f3d` on an archive that is not the
-/// catalog row keeps the archive it was handed, and says so.
-///
-/// The command line names no target for a same-format conversion, so the
-/// request inherits, the resolved dialect is the source's by construction,
-/// and the replay law admits preservation. Before resolution the report named no dialect at all,
-/// so the bytes went out with the claim unstated.
 #[test]
 fn inherit_replays_an_off_catalog_dialect_and_names_it() {
     let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
@@ -740,10 +714,6 @@ fn inherit_replays_an_off_catalog_dialect_and_names_it() {
     assert_replays(plan, "f3d:unknown", &source, "off-catalog source");
 }
 
-/// A dialect this codec reads but cannot generate is written as the catalog
-/// default under a request that names no target once its retained image is
-/// gone. The report names the default as the target and charges the
-/// displacement of the source's dialect.
 #[test]
 fn inherit_writes_an_off_catalog_source_dialect_with_no_retained_image_as_the_default() {
     let result = decode(f3d_with_smbh_and_manifest_version(
@@ -780,9 +750,6 @@ fn inherit_writes_an_off_catalog_source_dialect_with_no_retained_image_as_the_de
     );
 }
 
-/// The replay law's compare, not the presence of an image: an explicit catalog
-/// row over a retained archive of a different dialect regenerates rather than
-/// replaying bytes it would then have to misname.
 #[test]
 fn an_explicit_catalog_row_does_not_replay_a_different_dialect() {
     let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
@@ -804,9 +771,6 @@ fn an_explicit_catalog_row_does_not_replay_a_different_dialect() {
     assert_ne!(written, source, "the source archive must not be replayed");
 }
 
-/// A same-dialect `Inherit` still replays, and an explicit id naming the very
-/// dialect the source is still replays: the resolution gates preservation on
-/// the dialect compare and on nothing else.
 #[test]
 fn a_same_dialect_request_replays_under_both_spellings() {
     let source = f3d_with_smbh(&synthetic_geometry_smbh());
@@ -826,9 +790,6 @@ fn a_same_dialect_request_replays_under_both_spellings() {
     }
 }
 
-/// The patch path names a dialect too, and it is the source's: patching
-/// rewrites members inside the retained archive and never its `Manifest.dat`,
-/// so the output is still whatever the source was.
 #[test]
 fn the_patch_path_names_the_preserved_dialect() {
     let result = decode(f3d_with_smbh_and_manifest_version(

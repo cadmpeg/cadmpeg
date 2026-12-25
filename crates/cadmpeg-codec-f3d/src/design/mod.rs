@@ -90,7 +90,6 @@ pub(crate) enum DesignFeatureFamily {
     SheetMetalRefold,
 }
 
-/// Return the canonical operation family for a selected feature kind.
 pub(crate) fn design_feature_family(
     kind: &crate::records::feature::scope::DesignFeatureKind,
 ) -> Option<DesignFeatureFamily> {
@@ -180,7 +179,6 @@ pub(crate) fn design_feature_family(
     }
 }
 
-/// Whether a feature of `kind` makes a box, a cylinder, a sphere, or a torus.
 pub(crate) const fn is_solid_primitive(
     kind: &crate::records::feature::scope::DesignFeatureKind,
 ) -> bool {

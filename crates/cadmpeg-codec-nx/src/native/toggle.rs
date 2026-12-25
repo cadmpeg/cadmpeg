@@ -229,7 +229,6 @@ impl Serialize for SavedToggleStream {
 }
 
 impl SavedToggleStream {
-    /// Native identity of the saved-toggle stream.
     pub(super) const fn id() -> &'static str {
         "nx:saved-toggle:stream#0"
     }
@@ -307,12 +306,10 @@ impl SavedToggleState {
 }
 
 impl SavedToggleEntry {
-    /// Native identity derived from the member ordinal.
     pub(super) fn id(&self) -> &str {
         &self.id
     }
 
-    /// Absolute file offset of the member-length word.
     pub(super) fn source_offset(&self) -> u64 {
         self.source_offset
     }
@@ -324,7 +321,6 @@ struct ParsedToggleStream {
     entries: Vec<SavedToggleEntry>,
 }
 
-/// Decode the unique complete saved toggle-information stream.
 pub(super) fn saved_toggle_records(
     container: &Container,
 ) -> (Vec<SavedToggleStream>, Vec<SavedToggleEntry>) {
@@ -350,7 +346,6 @@ fn saved_toggle_bytes<'a>(container: &'a Container<'_>) -> Option<(&'a [u8], u64
     Some((payload, source_offset))
 }
 
-/// Whether the canonical saved-toggle entry has a complete admitted grammar.
 pub(crate) fn has_complete_saved_toggle_stream(container: &Container) -> bool {
     saved_toggle_bytes(container)
         .and_then(|(bytes, _)| validate_saved_toggle_stream(bytes))
@@ -689,5 +684,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");

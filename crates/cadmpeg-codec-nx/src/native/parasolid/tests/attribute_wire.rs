@@ -41,6 +41,31 @@ fn attribute_definition_wire_preserves_codes_and_rejects_invalid_domains() {
 
     let wire = r#"{"id":"definition","stream_ordinal":0,"xmt":2,"next_definition_xmt":1,"identifier_xmt":3,"identifier_inflated_offset":4,"name":"CLASS","type_id":8000,"action_codes":[0,1,2,3,4,5,6,0],"field_names_xmt":1,"legal_owner_flags":"00000000000000000000000000000000","field_count":2,"field_codes":[0,10],"inflated_offset":8}"#;
     assert_borrowed_wire::<ParasolidAttributeDefinition, ParasolidAttributeDefinitionWire>(wire);
+    let sixteen = "\"legal_owner_flags\":\"00000000000000000000000000000000\"";
+    let flags = |bytes: &str, count: usize| {
+        wire.replace(
+            sixteen,
+            &format!("\"legal_owner_flags\":\"{bytes}\",\"legal_owner_flag_count\":{count}"),
+        )
+    };
+    for (bytes, count) in [
+        ("01000000000000000000000000010000", 14),
+        ("0100000000000000000000000000000001", 17),
+    ] {
+        assert_borrowed_wire::<ParasolidAttributeDefinition, ParasolidAttributeDefinitionWire>(
+            &flags(bytes, count),
+        );
+    }
+    for (bytes, count) in [
+        ("00000000000000000000000000000001", 14),
+        ("0000000000000000000000000000", 14),
+        ("00000000000000000000000000000000", 17),
+        ("0000000000000000000000000000000000", 16),
+    ] {
+        assert!(
+            serde_json::from_str::<ParasolidAttributeDefinition>(&flags(bytes, count)).is_err()
+        );
+    }
     for target in [0, 1, 2, u32::MAX] {
         let wire = wire
             .replace(
@@ -108,7 +133,6 @@ fn attribute_class_use_retained_limit_refuses_borrowed_serialization() {
         attribute_definition: "definition".into(),
         inflated_offset: 8,
     };
-    // The stored record text is the arena's only retained charge.
     let mut stored = NativeNamespace::default();
     crate::test_support::with_decode_context(|service| {
         stored

@@ -15,8 +15,6 @@ use cadmpeg_ir::CadIr;
 pub(crate) mod constraints;
 pub(crate) mod features;
 
-/// The occurrences of the model by numeric occurrence id, each as `value` of
-/// it. An id that two occurrences state maps to `None`.
 fn occurrence_index<T>(ir: &CadIr, value: impl Fn(&Occurrence) -> T) -> HashMap<u32, Option<T>> {
     let mut index = HashMap::new();
     for occurrence in &ir.model.occurrences {
@@ -58,9 +56,6 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Project an assembly history of sketches and work-geometry datums. A history
-/// with other feature kinds needs assembly participants before its operations
-/// can be stated, so it remains for a later projection.
 pub(crate) fn stateless_history(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -156,9 +151,6 @@ pub(crate) fn stateless_history(
     Ok(true)
 }
 
-/// State the root assembly's user parameters. A reference to a feature-owned
-/// parameter without a projected feature remains in the source expression and
-/// is reported as an unresolved dependency.
 pub(crate) fn parameters(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -281,7 +273,6 @@ mod tests {
         (ir, id)
     }
 
-    /// Adds a solid with no shell to the model and gives its id.
     fn solid(ir: &mut CadIr, key: &str) -> BodyId {
         let id = BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
         ir.geometry.bodies.push(
@@ -332,7 +323,12 @@ mod tests {
         };
         let mut constraint = crate::sketch::read::design_constraint(
             &crate::sketch::read::PendingConstraint {
-                decision: crate::sketch::read::RelationDecision::Horizontal(entity.clone()),
+                decision: crate::sketch::read::RelationDecision::Typed(
+                    cadmpeg_ir::design::ops::sketch::SketchRelation::Horizontal {
+                        a: cadmpeg_ir::design::ops::sketch::Operand::Entity(entity.clone()),
+                        b: None,
+                    },
+                ),
                 orientation: None,
                 id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
                     "inventor:design:sketch-constraint#horizontal",

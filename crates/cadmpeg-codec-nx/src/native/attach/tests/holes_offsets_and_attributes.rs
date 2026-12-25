@@ -2,10 +2,8 @@
 
 use cadmpeg_test_support::edit;
 
-use crate::native::attach::feature_projection::blind_hole_axis_placements_for_operations;
 use crate::native::attach::feature_projection::blind_hole_body_projection;
 use crate::native::attach::feature_projection::blind_hole_operations;
-use crate::native::attach::feature_projection::counterbore_axis_placements_for_operations;
 use crate::native::attach::feature_projection::counterbore_body_projection;
 use crate::native::attach::feature_projection::counterbore_cylinders;
 use crate::native::attach::feature_projection::counterbore_operations;
@@ -252,11 +250,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             )])
         );
         assert_eq!(
-            blind_hole_axis_placements_for_operations(
-                &HoleGeometry::new(&ir),
-                std::slice::from_ref(&operation),
-                &outputs
-            ),
+            projection.placements,
             BTreeMap::from([(
                 operation.clone(),
                 HolePosition::Directed {
@@ -624,13 +618,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
         assert_eq!(inferred.outputs, outputs);
         assert_eq!(inferred.counterbores, projection.counterbores);
         assert_eq!(
-            counterbore_axis_placements_for_operations(
-                default_ctx,
-                &HoleGeometry::new(&ir),
-                &operations,
-                &outputs
-            )
-            .unwrap(),
+            projection.placements,
             BTreeMap::from([(
                 operation.clone(),
                 HolePosition::Axis {
@@ -1068,9 +1056,6 @@ fn solid_body_index_matches_the_first_owner_scan_over_many_bodies() {
     let mut ir = cube.clone();
     let name =
         |kind: &str, copy: usize, part: usize| format!("test:model:entity#{kind}-{copy}-{part}");
-    // By copy % 5: plain solid (every tenth shadowed by a later sheet record
-    // with the same id), sheet, missing face, two regions, and a repeated face
-    // record carrying another surface.
     for copy in 0..512 {
         let body_id = BodyId::mint(name("body", copy, 0)).unwrap();
         let region_ids = (0..=usize::from(copy % 5 == 3))
@@ -1266,7 +1251,6 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
     assert!(owned > 100);
 }
 
-/// The loop-edge comparison the edge-set test replaced.
 fn pairwise_same_loop_edges(
     ir: &cadmpeg_ir::document::CadIr,
     first: &cadmpeg_ir::ids::LoopId,
@@ -1312,9 +1296,6 @@ fn carrier_index_matches_the_last_carrier_scans_over_many_copies() {
     let name =
         |kind: &str, copy: usize, part: usize| format!("test:model:entity#{kind}-{copy}-{part}");
     let mut ir = cube.clone();
-    // By copy % 4: a twin loop over the same edges; every surface and curve
-    // repeated with another geometry; every edge repeated without a curve; and
-    // every other coedge moved to the next loop.
     for copy in 0..16 {
         for (part, surface) in template.surfaces.iter().enumerate() {
             let mut surface = surface.clone();

@@ -141,8 +141,6 @@ enum GripVertexMarker {
     Secondary(Option<usize>),
 }
 
-/// Whether an archive entry is a `.tsm` cage entry under
-/// `TSplines.BlobParts` of the Design asset folder.
 pub(crate) fn is_cage_entry(folder: &str, name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
@@ -152,11 +150,6 @@ pub(crate) fn is_cage_entry(folder: &str, name: &str) -> bool {
             .is_some_and(|relative| relative.starts_with(ENTRY_MARKER))
 }
 
-/// Decode every active-asset T-spline control cage in archive order.
-///
-/// A cage that the decoder does not read is given up as an undecoded part;
-/// its entry bytes remain retained in the container, and the
-/// serializer-backed Form join leaves the affected Form on native retention.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -255,7 +248,6 @@ fn parse_direction(name: &str, value: Option<&str>) -> Result<SubdGripDirection,
     }
 }
 
-/// Map each program slot to its IR index, or `None` for a deleted slot.
 fn compact(live: impl Iterator<Item = bool>) -> Result<Vec<Option<u32>>, CodecError> {
     let mut next = 0u32;
     let mut compacted = Vec::new();
@@ -907,10 +899,6 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         return Err(malformed(name, "unsupported header"));
     }
 
-    // Every topology token occupies a slot in its own record order, and a bare
-    // token is a deleted slot that occupies its index without defining an
-    // element. Indices inside the program address slots, so slots are retained
-    // through validation and compacted only when the IR cage is built.
     let mut face_roots: Vec<Option<usize>> = Vec::new();
     let mut edge_roots: Vec<Option<usize>> = Vec::new();
     let mut edge_knot_intervals: Vec<Option<PositiveReal>> = Vec::new();
@@ -1521,7 +1509,6 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         }
     }
 
-    // Slot indices address the program; IR indices address only populated slots.
     let vertex_ir = compact(vertex_live.iter().copied())?;
     let edge_ir = compact(edge_roots.iter().map(Option::is_some))?;
     let face_ir = compact(face_roots.iter().map(Option::is_some))?;
@@ -2407,8 +2394,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         );
     }
 
-    /// A bare topology token is a deleted slot: it consumes an index and
-    /// defines no element. Appending one of each leaves the cage unchanged.
     #[test]
     fn deleted_slots_consume_an_index_without_defining_an_element() {
         let source = format!(
@@ -2420,8 +2405,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         assert_quad(&cage.surface);
     }
 
-    /// Deleted slots renumber the IR: a leading deleted vertex and edge slot
-    /// shift every program index by one without changing the emitted cage.
     #[test]
     fn deleted_slots_renumber_the_cage() {
         let shifted = QUAD_TOPOLOGY
@@ -2448,7 +2431,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         assert_quad(&cage.surface);
     }
 
-    /// A populated half-edge may not name a deleted slot.
     #[test]
     fn a_half_edge_naming_a_deleted_slot_is_rejected() {
         let source = format!(

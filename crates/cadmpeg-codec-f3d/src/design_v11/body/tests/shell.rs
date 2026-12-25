@@ -151,8 +151,6 @@ fn a_shell_with_several_removed_face_groups_leaves_its_removed_faces_unread() {
     }
 }
 
-/// A body shell with an inside and an outside wall, whose reference table holds
-/// `records`.
 fn two_wall_body_shell(records: &[u32]) -> Document {
     let mut document = body_shell();
     let scope = &mut document.records.design_parameter_scopes[0];
@@ -195,8 +193,6 @@ fn a_shell_names_the_table_references_outside_its_groups_and_walls() {
     assert!(picks(&shell.removed).is_empty());
 }
 
-/// `document` with the group `named` in the frame of its shell and with the
-/// groups `unclosed` that do not close.
 fn framed(mut document: Document, named: Option<u32>, unclosed: &[u32]) -> Document {
     let scope = &mut document.records.design_parameter_scopes[0];
     scope.unclosed_construction_operand_groups = unclosed.to_vec();
@@ -335,7 +331,6 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
     assert!(document
         .stated()
         .noted(F3dLossCode::FeatureShellGroupRolesAssumed));
-    // The source does not store which of the faces of a chain are its seeds.
     chained(&mut document);
     let Picks::Rule {
         terms,
@@ -349,8 +344,6 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
     assert_eq!(resolved.as_slice().len(), 2);
 }
 
-/// A shell that stores an inside wall of 0.25 cm and an outside wall of
-/// 0.5 cm states both offsets, in millimetres, and sharp corners.
 #[test]
 fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
     let mut scope = scope(DesignFeatureKind::Shell);

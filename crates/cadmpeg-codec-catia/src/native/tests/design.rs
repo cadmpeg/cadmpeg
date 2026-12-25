@@ -18,7 +18,6 @@ use crate::test_support::test_object_graph::{
 };
 use crate::CatiaCodec;
 
-/// A bare `V5_CFV2` container that holds `stream`.
 fn inner_container(stream: &[u8]) -> Vec<u8> {
     [b"V5_CFV2\0".as_slice(), &[0; 8], stream].concat()
 }
@@ -53,12 +52,7 @@ fn design_parallel_table_retained_limit_refuses_json_record() {
         id: "catia:test:parallel-table#0",
         value: &table,
     };
-    let arena_name = "parallel_tables";
-    let json_len = json::to_vec(&record).expect("table JSON").len();
-    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-    crate::test_support::with_service_context(|ctx| {
-        crate::test_support::store_record(ctx, arena_name, &record);
-    });
+    crate::test_support::assert_retained_limit_is_json_length("parallel_tables", &record);
 }
 
 fn design_reference_cell() -> crate::native::CatiaDesignReferenceCell {
@@ -92,12 +86,7 @@ fn design_reference_cell_retained_limit_refuses_json_record() {
         id: "catia:test:reference-cell#0",
         value: &cell,
     };
-    let arena_name = "design_reference_cells";
-    let json_len = json::to_vec(&record).expect("cell JSON").len();
-    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-    crate::test_support::with_service_context(|ctx| {
-        crate::test_support::store_record(ctx, arena_name, &record);
-    });
+    crate::test_support::assert_retained_limit_is_json_length("design_reference_cells", &record);
 }
 
 #[test]

@@ -6,6 +6,7 @@ use std::fmt::Debug;
 use cadmpeg_core::text::NonBlankString;
 
 use super::*;
+use crate::design::container::{OrderedKind, Rollback};
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -418,6 +419,51 @@ fn a_usable_state_is_current_through_its_whole_chain() {
 }
 
 #[test]
+fn a_current_state_shows_a_result_as_its_container_states_the_rollback() {
+    let after = |key| Position::After(Member::Feature(id("feature", key)));
+    let container = |rollback| Container::Ordered {
+        id: id("container", 1),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: vec![
+            Member::Feature(id("feature", 1)),
+            Member::Feature(id("feature", 2)),
+        ],
+        folders: Vec::new(),
+        rollback,
+        placement: None,
+    };
+    let mut ir = current_document();
+    ir.design.containers = vec![container(Some(Rollback::End))];
+    ir.design.scopes[0].current[0].at = after(2);
+    let results = |ir: &CadIr, positions: &[Position]| {
+        ir.current_results_at(&ir.design.scopes[0], positions)
+            .map(|result| matches!(result, CurrentResult::Stated(_)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(results(&ir, &[after(2)]), [true]);
+    assert_eq!(results(&ir, &[after(1), after(2)]), [true]);
+    assert!(results(&ir, &[after(1)]).is_empty());
+
+    ir.design.containers = vec![container(None)];
+    ir.design.scopes[0].current[0].at = Position::After(Member::Container(id("container", 1)));
+    assert_eq!(results(&ir, &[after(2)]), [false]);
+    assert!(results(&ir, &[after(3)]).is_empty());
+
+    let mut outer = container(None);
+    let mut inner = container(Some(Rollback::End));
+    if let Container::Ordered { members, .. } = &mut outer {
+        *members = vec![Member::Container(id("container", 2))];
+    }
+    if let Container::Ordered { id: inner, .. } = &mut inner {
+        *inner = id("container", 2);
+    }
+    ir.design.containers = vec![outer, inner];
+    assert_eq!(results(&ir, &[after(2)]), [false]);
+    assert!(results(&ir, &[after(3)]).is_empty());
+}
+
+#[test]
 fn current_state_resolves_scope_owned_bodies_and_listed_occurrences() {
     let mut ir = current_document();
     ir.model.product_definitions[0].bodies.clear();
@@ -472,8 +518,6 @@ fn evaluation_fallback_uses_its_scope_and_preserves_explicit_entries() {
 fn each_wanted_evaluation_resolves_once_after_its_base() {
     let of = |key| StateBase::Evaluation(id("evaluation", key));
     let mut ir = current_document();
-    // The base of the first chain comes last, 4 and 5 name each other, and
-    // the document holds no base of 6.
     ir.design.evaluations = vec![
         evaluation(3, of(2)),
         evaluation(2, of(1)),

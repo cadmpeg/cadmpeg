@@ -15,13 +15,14 @@ use crate::records::feature::assembly_features::{
     DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
 };
 use crate::records::feature::patterns::{
-    DesignRectangularPatternConstruction, DesignRectangularPatternInstances,
+    DesignComponentPatternRun, DesignRectangularPatternConstruction,
+    DesignRectangularPatternInstances,
 };
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use crate::records::mesh::DesignOccurrenceKey;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::xref::{XrefPlacementTransform, XrefReference};
 
-/// The records and projected occurrences that the joins read.
 pub(crate) struct Sources<'a> {
     pub(crate) references: &'a [XrefReference],
     pub(crate) paths: &'a LocalOccurrencePaths,
@@ -37,7 +38,6 @@ impl Sources<'_> {
     }
 }
 
-/// Join the occurrences that each scope of `timeline_scopes` places.
 pub(crate) fn read(
     scopes: &mut [DesignParameterScope],
     timeline_scopes: &HashSet<String>,
@@ -49,6 +49,10 @@ pub(crate) fn read(
             continue;
         }
         let placed = match scope.payload() {
+            _ if scope.component_pattern.is_some() => scope
+                .component_pattern
+                .as_ref()
+                .and_then(|run| repeated(scope, run, sources)),
             DesignScopePayload::ComponentInsert(_) => inserted(scope, sources, &mut losses),
             DesignScopePayload::DerivedInstance(stored) => {
                 Some(derived(scope, stored.as_ref(), sources, &mut losses))
@@ -68,8 +72,6 @@ pub(crate) fn read(
     losses
 }
 
-/// The occurrence of a Component Insert: the one that its container reference
-/// expands to, else the one that its own placement projects.
 fn inserted(
     scope: &DesignParameterScope,
     sources: &Sources<'_>,
@@ -106,7 +108,6 @@ fn inserted(
     })
 }
 
-/// The occurrences of the sources of a derived instance.
 fn derived(
     scope: &DesignParameterScope,
     stored: Option<&DesignDerivedInstanceConstruction>,
@@ -160,7 +161,6 @@ fn derived(
     placed
 }
 
-/// The copy that a paste of a local component names.
 fn copied(
     scope: &DesignParameterScope,
     operation: &DesignCopyPasteComponentOperation,
@@ -180,9 +180,6 @@ fn copied(
     occurrence.map(DesignPlacedOccurrences::joined)
 }
 
-/// The copy that the relation of a paste names: a local occurrence, or the
-/// placement of another document. A loss names a paste whose placement is not
-/// known to be the one that the occurrence stores.
 fn pasted(
     scope: &DesignParameterScope,
     sources: &Sources<'_>,
@@ -255,6 +252,42 @@ fn pasted(
         )));
     }
     Some(DesignPlacedOccurrences::joined(occurrence.id.clone()))
+}
+
+/// The seeds of a component pattern, and then the copies of each instance in
+/// the order of the run. The seeds stand alone where a copy joins no
+/// projected occurrence.
+fn repeated(
+    scope: &DesignParameterScope,
+    run: &DesignComponentPatternRun,
+    sources: &Sources<'_>,
+) -> Option<DesignPlacedOccurrences> {
+    let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+    let joined = |key: &DesignOccurrenceKey| {
+        let named = crate::record_ids::neutral_component_occurrence_id(key);
+        sources
+            .paths
+            .expanded(stream, &named)
+            .filter(|id| sources.projected(id))
+    };
+    let mut placed = DesignPlacedOccurrences::default();
+    placed
+        .occurrences
+        .extend(run.seeds.iter().map(joined).collect::<Option<Vec<_>>>()?);
+    let copies = || run.instances.iter().flat_map(|instance| &instance.copies);
+    match copies()
+        .map(|copy| joined(&copy.occurrence_guid))
+        .collect::<Option<Vec<_>>>()
+    {
+        Some(occurrences) => placed.occurrences.extend(occurrences),
+        None => placed
+            .unjoined
+            .extend(copies().map(|copy| u64::from(copy.step_record_index))),
+    }
+    placed
+        .unjoined
+        .extend(run.unlisted_steps.iter().map(|step| u64::from(*step)));
+    Some(placed)
 }
 
 /// The seed and then the generated instances of a component pattern.

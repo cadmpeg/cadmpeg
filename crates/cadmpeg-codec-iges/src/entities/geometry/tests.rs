@@ -22,7 +22,6 @@ use super::{
     DeclaredTransformFrameError, PlanarPairBudget,
 };
 
-/// The circle carrier of the first curve of `result`.
 #[track_caller]
 fn first_circle(
     result: &cadmpeg_ir::codec::DecodeResult,
@@ -1096,8 +1095,6 @@ fn decode_accepts_rounded_transformed_circular_arc_frame() {
 
 #[test]
 fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded() {
-    // IGES states no receiver tolerance for orthonormality, so the decoder's
-    // interval admission is its own bound: a pinned decode accepts the file.
     let mut pinned = DecodeOptions::default();
     pinned.strictness.pinned = true;
     let result = IgesCodec
@@ -1121,9 +1118,12 @@ fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded
 
 #[test]
 fn decode_applies_declared_double_precision_to_transform_coefficients() {
-    let result = decode(transformed_circular_arc_file(
+    // An unspecified maximum coordinate leaves only the declared precision.
+    let result = decode(transformed_circular_arc_file_with_global(
+        0,
         b"124,.8D0,-.6000001D0,0,0,.6D0,.8D0,0,0,0,0,1,0;",
         b"100,0,0,0,1,0,0,1;",
+        &matrix_resolution::global("0.001", "0.0"),
     ));
 
     assert!(result.ir().geometry.curves.is_empty());
@@ -1302,10 +1302,14 @@ fn transform_translation_overflow_after_inch_scaling_is_rejected() {
             1,
             &BTreeMap::from([(1, &entry)]),
             &BTreeMap::from([(1, &record)]),
-            25.4,
-            crate::global::RealPrecision {
-                single_significance: 6,
-                double_significance: 15,
+            crate::global::MatrixContext {
+                length_factor_mm: 25.4,
+                precision: crate::global::RealPrecision {
+                    single_significance: 6,
+                    double_significance: 15,
+                },
+                minimum_resolution_mm: 0.0,
+                maximum_coordinate_mm: None,
             },
             &mut BTreeSet::new(),
             decode_ctx,
@@ -1326,7 +1330,7 @@ fn transform_failures_render_original_diagnostics_without_allocating_early() {
         (TransformFailure::MissingParameters(7), "transformation D7 parameters are missing"),
         (TransformFailure::NonNumericCoefficient { sequence: 7, index: 12 }, "transformation D7 coefficient 12 is not numeric"),
         (TransformFailure::NonFiniteCoefficient(7), "transformation D7 has a non-finite coefficient"),
-        (TransformFailure::NotOrthonormal(7), "transformation D7 linear part is not orthonormal within its declared numeric precision"),
+        (TransformFailure::NotOrthonormal(7), "transformation D7 linear part is not orthonormal within its declared numeric precision or the minimum resolution"),
         (TransformFailure::WrongDeterminant { sequence: 7, form: 1 }, "transformation D7 determinant disagrees with form 1 within its declared numeric precision"),
         (TransformFailure::FirstAxis(7), "transformation D7 first axis cannot be normalized"),
         (TransformFailure::SecondAxis(7), "transformation D7 second axis cannot be normalized"),
@@ -1369,6 +1373,8 @@ fn decode_reports_transform_translation_overflow_after_inch_scaling() {
 mod ownership;
 
 mod lexical_recovery;
+mod matrix_resolution;
+mod spline_claims;
 
 #[test]
 fn decode_wraps_a_free_line_in_one_body_region_and_shell() {
@@ -1465,8 +1471,6 @@ fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
     assert_eq!(result.ir().geometry.edges.len(), 72);
     assert_lossless(&result);
 
-    // Hit max_entities inside the parallel Type 126 pass (past chunk 0 of 32 curves).
-    // Directory parse charges 72 entities; each Type 126 curve charges 6 entities.
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 72 + 40 * 6 + 3;
     let err = IgesCodec

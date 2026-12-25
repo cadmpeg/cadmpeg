@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use crate::index::FastBuildHasher;
 
 mod cache;
-pub mod native_fields;
+pub(crate) mod native_fields;
 
 pub use cache::TextReplacements;
 
@@ -17,18 +17,6 @@ pub use cache::TextReplacements;
 pub trait RewriteIdentities: Sized {
     /// False only when identity and text replacement cannot change this value.
     const HAS_IDENTITY_FIELDS: bool = true;
-
-    /// Rewrite identity markers in an existing native wire value.
-    /// Owners without a declared native wire layout refuse this operation.
-    fn rewrite_native_value(
-        _ctx: &DecodeContext<'_>,
-        _value: &mut serde_json::Value,
-        _map: &mut IdentityMap<'_>,
-    ) -> Result<(), CodecError> {
-        Err(CodecError::malformed(
-            "typed owner has no native identity layout",
-        ))
-    }
 
     /// Visit borrowed typed references without projecting a value tree.
     /// Scalar owners expose no references. Each record and enum level of
@@ -60,12 +48,8 @@ pub trait RewriteIdentities: Sized {
     ) -> Result<Self, CodecError>;
 }
 
-/// The caller's identity mapping. A trait object, so that all callers share
-/// one instance of the typed rewrite walk.
 type MapFn<'ctx> = dyn FnMut(&str) -> Result<String, CodecError> + 'ctx;
 
-/// A validated prefix insertion that is injective on identities starting with
-/// `format_prefix`.
 struct BijectivePrefix {
     format_prefix: String,
     target_prefix: String,
@@ -114,8 +98,6 @@ impl BijectivePrefix {
     }
 }
 
-/// A mapping whose form makes it injective, so that it needs no collision
-/// tables.
 enum Bijection {
     /// Inserts text after the format of each identity of one format.
     Prefix(BijectivePrefix),
@@ -375,20 +357,6 @@ impl<'ctx> IdentityMap<'ctx> {
 }
 
 impl RewriteIdentities for crate::ids::Identity {
-    fn rewrite_native_value(
-        ctx: &DecodeContext<'_>,
-        value: &mut serde_json::Value,
-        map: &mut IdentityMap<'_>,
-    ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("rewrite native identity")?;
-
-        let serde_json::Value::String(source) = value else {
-            return Err(CodecError::malformed("native identity must be text"));
-        };
-        *source = map.identity(source)?;
-        Ok(())
-    }
-
     fn visit_identity_references(
         &self,
         _ctx: &DecodeContext<'_>,
@@ -409,10 +377,6 @@ macro_rules! rewrite_scalars {
     ($($type:ty),* $(,)?) => {$(
         impl RewriteIdentities for $type {
             const HAS_IDENTITY_FIELDS: bool = false;
-    fn rewrite_native_value(_ctx: &DecodeContext<'_>, _value: &mut serde_json::Value, _map: &mut IdentityMap<'_>) -> Result<(), CodecError> {
-        Ok(())
-    }
-
             fn visit_identity_references(&self, _ctx: &DecodeContext<'_>, _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
                 Ok(())
             }
@@ -441,14 +405,6 @@ rewrite_scalars!(
 );
 
 impl RewriteIdentities for String {
-    fn rewrite_native_value(
-        _ctx: &DecodeContext<'_>,
-        _value: &mut serde_json::Value,
-        _map: &mut IdentityMap<'_>,
-    ) -> Result<(), CodecError> {
-        Ok(())
-    }
-
     fn visit_identity_references(
         &self,
         _ctx: &DecodeContext<'_>,
@@ -467,19 +423,6 @@ impl RewriteIdentities for String {
 
 impl<T: RewriteIdentities> RewriteIdentities for Option<T> {
     const HAS_IDENTITY_FIELDS: bool = T::HAS_IDENTITY_FIELDS;
-    fn rewrite_native_value(
-        ctx: &DecodeContext<'_>,
-        value: &mut serde_json::Value,
-        map: &mut IdentityMap<'_>,
-    ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk native identity collection")?;
-
-        if !value.is_null() {
-            T::rewrite_native_value(ctx, value, map)?;
-        }
-        Ok(())
-    }
-
     fn visit_identity_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -514,21 +457,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Option<T> {
 
 impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
     const HAS_IDENTITY_FIELDS: bool = T::HAS_IDENTITY_FIELDS;
-    fn rewrite_native_value(
-        ctx: &DecodeContext<'_>,
-        value: &mut serde_json::Value,
-        map: &mut IdentityMap<'_>,
-    ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk native identity collection")?;
-
-        if let serde_json::Value::Array(values) = value {
-            for value in values {
-                T::rewrite_native_value(ctx, value, map)?;
-            }
-        }
-        Ok(())
-    }
-
     fn visit_identity_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -559,8 +487,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
         }
         let _depth = ctx.enter_nested("identity rewrite sequence")?;
 
-        // The consuming, same-type map keeps Vec's allocation through the
-        // standard library's in-place collection path, including fallible walks.
         self.into_iter()
             .map(|value| value.rewrite_identities(ctx, map))
             .collect()
@@ -569,14 +495,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
 
 impl<T: RewriteIdentities, const N: usize> RewriteIdentities for [T; N] {
     const HAS_IDENTITY_FIELDS: bool = T::HAS_IDENTITY_FIELDS;
-    fn rewrite_native_value(
-        ctx: &DecodeContext<'_>,
-        value: &mut serde_json::Value,
-        map: &mut IdentityMap<'_>,
-    ) -> Result<(), CodecError> {
-        Vec::<T>::rewrite_native_value(ctx, value, map)
-    }
-
     fn visit_identity_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -658,14 +576,6 @@ impl<K: RewriteIdentities + Ord, V: RewriteIdentities> RewriteIdentities for BTr
 mod tests;
 
 impl RewriteIdentities for cadmpeg_core::text::NonBlankString {
-    fn rewrite_native_value(
-        _ctx: &DecodeContext<'_>,
-        _value: &mut serde_json::Value,
-        _map: &mut IdentityMap<'_>,
-    ) -> Result<(), CodecError> {
-        Ok(())
-    }
-
     fn visit_identity_references(
         &self,
         _ctx: &DecodeContext<'_>,
@@ -687,17 +597,6 @@ rewrite_scalars!(std::num::NonZeroI64, std::num::NonZeroU32);
 
 impl<T: RewriteIdentities> RewriteIdentities for Box<T> {
     const HAS_IDENTITY_FIELDS: bool = T::HAS_IDENTITY_FIELDS;
-    fn rewrite_native_value(
-        ctx: &DecodeContext<'_>,
-        value: &mut serde_json::Value,
-        map: &mut IdentityMap<'_>,
-    ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk native identity collection")?;
-
-        T::rewrite_native_value(ctx, value, map)?;
-        Ok(())
-    }
-
     fn visit_identity_references(
         &self,
         ctx: &DecodeContext<'_>,

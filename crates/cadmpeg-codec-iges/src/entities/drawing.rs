@@ -122,8 +122,6 @@ fn clipping_plane_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bo
         }
 }
 
-/// Checks each view, drawing, and view relationship, and returns in
-/// `pending` the view and sheet records of those that it admits.
 pub(super) fn project(
     directory: &[DirectoryEntry],
     parameters: &[ParameterRecord],
@@ -262,14 +260,7 @@ pub(super) fn project(
                         .is_some_and(|target| target.entity_type == 124 && target.form == 0)
                 });
                 if target_valid {
-                    match entry_transform(
-                        entry,
-                        &entries,
-                        &records,
-                        global.length_factor_mm(),
-                        global.real_precision(),
-                        ctx,
-                    ) {
+                    match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
                         Ok(transform) => {
                             view_transforms.insert(entry.sequence, transform);
                             true
@@ -580,13 +571,10 @@ pub(super) fn project(
     Ok(ProjectionOutcome { decoded, losses })
 }
 
-/// The id of the neutral drawing record of the entity of Directory sequence
-/// `sequence`.
 fn drawing_id(sequence: u32) -> DrawingId {
     crate::ids::drawing(&crate::ids::Stem::directory(sequence))
 }
 
-/// The view frame of a Type 410 Form 0 view in model space.
 struct ViewFrame {
     /// The view frame's z axis.
     direction: NonzeroVector<3>,
@@ -596,9 +584,6 @@ struct ViewFrame {
     origin: FinitePoint3,
 }
 
-/// The view frame of the model-to-view transformation `model_to_view`. The
-/// rows of its rotation are the view frame's x, y, and z axes in model space,
-/// and the z axis points toward the viewer.
 fn view_frame(model_to_view: Transform) -> Result<ViewFrame, &'static str> {
     const NO_FRAME: &str = "the model-to-view transformation gives no view frame";
     let [x_row, y_row, z_row] = model_to_view.affine_rows();
@@ -622,18 +607,12 @@ fn view_frame(model_to_view: Transform) -> Result<ViewFrame, &'static str> {
     })
 }
 
-/// A view or sheet record that waits for the entity budget that every other
-/// record leaves.
 pub(crate) struct PendingDrawing {
     drawing: Drawing,
     /// Where the source states the record.
     provenance: cadmpeg_ir::SourceProvenance,
 }
 
-/// States each record of `pending` that the entity budget left by every other
-/// record admits, in order. Each record takes one entity and a refused one
-/// takes none, so once a view is refused every later record is refused too,
-/// and no stated sheet places a view whose record is not stated.
 pub(crate) fn admit(
     ir: &mut CadIr,
     pending: Vec<PendingDrawing>,
@@ -666,8 +645,6 @@ pub(crate) fn admit(
     }
 }
 
-/// The millimetre length of the drawing-space unit of each decoded Type 404
-/// drawing, by Directory sequence, or `None` where it does not resolve.
 fn drawing_units(
     directory: &[DirectoryEntry],
     drawings: &Drawings<'_>,
@@ -688,8 +665,6 @@ fn drawing_units(
         .collect()
 }
 
-/// The drawing unit of a view: the millimetre length of the one unit of the
-/// decoded drawings that place it.
 #[derive(Clone, Copy)]
 enum ViewUnit {
     Placed(f64),
@@ -697,8 +672,6 @@ enum ViewUnit {
     Unresolved,
 }
 
-/// The drawing unit of each decoded Type 410 view, from the decoded Type 404
-/// drawings that place it and their units `units`.
 fn view_units(
     directory: &[DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
@@ -740,7 +713,6 @@ fn view_units(
         .collect()
 }
 
-/// What a Type 410 view reads besides its own record.
 struct Views<'a> {
     decoded: &'a BTreeSet<u32>,
     transforms: &'a BTreeMap<u32, Transform>,
@@ -839,8 +811,6 @@ fn project_views(
     views
 }
 
-/// The scale of the view `entry`, whose stored scale is `stored` drawing
-/// units over model units, as sheet millimetres over view-frame millimetres.
 fn view_scale(
     entry: &DirectoryEntry,
     stored: f64,
@@ -892,7 +862,6 @@ fn view_scale(
     scale
 }
 
-/// What a Type 404 drawing reads besides its own record.
 struct Drawings<'a> {
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
     entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
@@ -900,8 +869,6 @@ struct Drawings<'a> {
 }
 
 impl Drawings<'_> {
-    /// The property sequences that `record` names, or `None` where its
-    /// property pointers do not read.
     fn properties(&self, record: &ParameterRecord) -> Option<&[u32]> {
         match self
             .trailing_pointer_analysis
@@ -921,8 +888,6 @@ impl Drawings<'_> {
         }
     }
 
-    /// What the drawing properties of form `form` that `record` names state, or
-    /// `None` where its property pointers do not read.
     fn property(&self, record: &ParameterRecord, form: i64) -> Option<PropertyRead<'_>> {
         let properties = self.properties(record)?;
         Some(attached_property(
@@ -933,8 +898,6 @@ impl Drawings<'_> {
         ))
     }
 
-    /// The millimetre length of the drawing-space unit of `record`: that of
-    /// its drawing-units property, or the model unit when it names none.
     fn unit_mm(
         &self,
         entry: &DirectoryEntry,
@@ -978,8 +941,6 @@ impl Drawings<'_> {
     }
 }
 
-/// Builds the sheet record of each decoded Type 404 drawing, whose drawing
-/// unit `units` gives, into `pending`.
 fn project_sheets(
     directory: &[DirectoryEntry],
     drawings: &Drawings<'_>,

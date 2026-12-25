@@ -213,7 +213,6 @@ impl<'a> OmLinkIndex<'a> {
     }
 }
 
-/// Decode internally pointed record areas from linked OM sections.
 pub(super) fn om_record_areas(
     index: &OmLinkIndex<'_>,
 ) -> Result<Vec<OmRecordArea>, cadmpeg_core::CodecError> {
@@ -254,12 +253,10 @@ pub(super) fn om_record_areas(
     Ok(areas)
 }
 
-/// Build an identity with two ten-digit minimum ordinals.
 fn om_padded_state_id(prefix: &str, section_ordinal: usize, ordinal: u32) -> String {
     format!("{prefix}{section_ordinal:010}-{ordinal:010}")
 }
 
-/// Decode complete rows from audit-trail record areas.
 pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> {
     let mut out = Vec::new();
     for (section_ordinal, link) in index
@@ -309,7 +306,6 @@ pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> 
     out
 }
 
-/// Decode exact object state-counter rows from canonical feature-history areas.
 pub(super) fn operation_state_counters(index: &OmLinkIndex<'_>) -> Vec<OmOperationStateCounter> {
     let mut out = Vec::new();
     for (section_ordinal, link) in index.history.iter().enumerate() {
@@ -344,7 +340,6 @@ pub(super) fn operation_state_counters(index: &OmLinkIndex<'_>) -> Vec<OmOperati
     out
 }
 
-/// Decode anchored state-journal groups from canonical feature-history areas.
 pub(super) fn operation_state_journal_groups(
     index: &OmLinkIndex<'_>,
 ) -> Vec<OmOperationStateJournalGroup> {
@@ -381,7 +376,6 @@ pub(super) fn operation_state_journal_groups(
     out
 }
 
-/// Decode field-declared roll-forward groups from canonical feature-history areas.
 pub(super) fn operation_state_groups(
     ctx: &DecodeContext<'_>,
     index: &OmLinkIndex<'_>,
@@ -416,7 +410,6 @@ pub(super) fn operation_state_groups(
     Ok(output)
 }
 
-/// Decode standalone operation-state messages from canonical feature-history areas.
 pub(super) fn operation_state_messages(
     ctx: &DecodeContext<'_>,
     index: &OmLinkIndex<'_>,
@@ -456,7 +449,6 @@ pub(super) fn operation_state_messages(
     Ok(output)
 }
 
-/// Decode exact per-object operation-state status rows from feature-history areas.
 pub(super) fn operation_state_status_rows(
     ctx: &DecodeContext<'_>,
     index: &OmLinkIndex<'_>,
@@ -579,10 +571,6 @@ pub(super) fn expression_length_in_millimeters(unit: &ExpressionUnit, value: f64
     }
 }
 
-/// The place, from 0, of each expression of `namespace` in the record order
-/// of its expression table: by stored offset, ties by id. Empty where the
-/// expressions come from more than one table, since then no one list holds
-/// them all.
 pub(crate) fn expression_places(
     namespace: &cadmpeg_ir::native::NativeNamespace,
 ) -> Result<BTreeMap<String, u32>, cadmpeg_ir::native::NativeConvertError> {
@@ -603,24 +591,16 @@ pub(crate) fn expression_places(
         .collect())
 }
 
-/// One expression record in the form the design layer states.
 pub(crate) struct StatedExpression {
-    /// Expression-record identity, the parameter's `native_ref`.
     pub(crate) id: String,
-    /// Record the expression names as its owner, when the source bounds one.
     pub(crate) owner_record: Option<String>,
-    /// NX parameter name.
     pub(crate) name: String,
-    /// Unit token the expression header stores (`property_name`).
     pub(crate) unit: String,
-    /// Exact formula text.
     pub(crate) text: String,
-    /// Expression table that holds the record.
     pub(crate) table: String,
     pub(crate) cached_value: Option<FiniteReal>,
 }
 
-/// The expression records of `namespace`, in arena order.
 pub(crate) fn stated_expressions(
     namespace: &cadmpeg_ir::native::NativeNamespace,
 ) -> Result<Vec<StatedExpression>, cadmpeg_ir::native::NativeConvertError> {
@@ -1333,8 +1313,6 @@ impl Serialize for ObjectRecord {
     }
 }
 
-// The identity and its offset are stated together, so the refusal names which
-// half the document left unstated.
 cadmpeg_core::named_optional_field!(
     deserialize_object_id_source_offset,
     u64,
@@ -1423,11 +1401,6 @@ impl TryFrom<ObjectRecordWire> for ObjectRecord {
     }
 }
 
-/// Return a content-backed identity for one indexed OM object record.
-///
-/// The source entry scopes the exact bytes. Callers must only admit the value
-/// when this key is unique in that scope; equal records have no stable
-/// position-independent identity without another serialized owner.
 fn stable_object_record_identity(source_entry: &str, bytes: &[u8]) -> String {
     let mut digest = Sha256::new();
     digest.update(b"nx:om:object-record\0");
@@ -1493,14 +1466,9 @@ fn stable_object_record_identities(
     (identities, bounded)
 }
 
-/// Canonicalization work shared by one indexed section's object records.
 // resource-cap: MAX_STABLE_GRAPH_WORK = 4
 pub(super) const MAX_STABLE_GRAPH_WORK: usize = 8 * 1024 * 1024;
 
-/// Remaining graph-identity work for one section.
-///
-/// A refused charge keeps the remainder for later, smaller graphs and marks
-/// the record being canonicalized as skipped at the cap.
 struct StableGraphWork {
     remaining: usize,
     refused: bool,
@@ -1517,8 +1485,6 @@ impl StableGraphWork {
     }
 }
 
-/// Indexed OM records in one section left without a stable identity at the
-/// section's graph work bound.
 pub(super) struct IdentityBoundedSection {
     source_entry: String,
     work_bound: usize,
@@ -1526,7 +1492,6 @@ pub(super) struct IdentityBoundedSection {
 }
 
 impl IdentityBoundedSection {
-    /// Loss for the records kept without a stable identity.
     pub(super) fn loss(&self) -> LossNote {
         NxLossCode::ObjectRecordIdentityBounded.note(format!(
             "The identity graph of indexed OM entry {} reached its work bound of {} bytes; \
@@ -1549,7 +1514,6 @@ fn append_stable_object_graph_node(
 
 const STABLE_GRAPH_NODE_START: u8 = 0xf0;
 
-/// Encode one rooted object-record graph without depending on local ordinals.
 fn stable_object_record_graph_identity(
     source_entry: &str,
     records: &[&[u8]],
@@ -1727,7 +1691,6 @@ pub(super) struct DataBlock {
     pub(super) source_offset: u64,
 }
 
-/// Admitted complete grammar selected for one offset-store control block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DataBlockControlFormKind {
     ZeroPrefixed {
@@ -1997,7 +1960,6 @@ impl Serialize for DataBlockControlClassReference {
     }
 }
 
-/// Retained class-definition identity and registered name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DataBlockControlClassRef {
     definition: String,
@@ -2267,7 +2229,6 @@ impl Serialize for StoreHeader {
     }
 }
 
-/// Product/version header in an ID-bounded store record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) struct FixedStoreHeader {
     /// Persistent object identity.
@@ -2345,11 +2306,6 @@ pub(super) enum DataBlockRole {
     Column,
 }
 
-/// Return a content-backed identity for one offset-store block.
-///
-/// The source entry and block role scope the exact bytes. Callers must only
-/// admit the value when this key is unique in that scope; equal bytes at two
-/// positions are not distinguishable without an additional serialized owner.
 fn data_block_digest(source_entry: &str, role: DataBlockRole, bytes: &[u8]) -> [u8; 32] {
     let mut digest = Sha256::new();
     digest.update(b"nx:om:data-block\0");
@@ -2720,7 +2676,6 @@ pub(super) struct MaterialTextureCatalogEntry {
     pub(super) source_offset: u64,
 }
 
-/// Join QAF material paths to embedded TIFF streams by exact stored path.
 pub(super) fn material_texture_catalog_entries(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -2840,7 +2795,6 @@ fn parse_material_texture_catalog(
     Ok(Some(catalog))
 }
 
-/// Decode end-anchored external child-part string tables.
 pub(super) fn external_references(
     container: &Container,
 ) -> Result<Vec<ExternalReference>, cadmpeg_core::CodecError> {
@@ -2871,7 +2825,6 @@ pub(super) fn external_references(
     Ok(references)
 }
 
-/// Decode exact indexed external-reference record prefixes.
 pub(super) fn external_reference_records(
     container: &Container,
 ) -> Result<Vec<ExternalReferenceRecord>, cadmpeg_core::CodecError> {
@@ -2902,7 +2855,6 @@ pub(super) fn external_reference_records(
     Ok(output)
 }
 
-/// Retain all indexed records and link uniquely decoded handle-set records.
 pub(super) fn external_reference_indexed_records(
     container: &Container,
     decoded: &[ExternalReferenceRecord],
@@ -2953,7 +2905,6 @@ pub(super) fn external_reference_indexed_records(
     output
 }
 
-/// Decode every exact six- or seven-byte empty indexed record.
 pub(super) fn external_reference_empty_records(
     container: &Container,
     indexed: &[ExternalReferenceIndexedRecord],
@@ -2981,14 +2932,11 @@ pub(super) fn external_reference_empty_records(
     output
 }
 
-/// The record key that string-use and tail-pair identities share: the
-/// record identity without its family prefix, which names its stream.
 fn external_reference_record_key(id: &str) -> &str {
     id.strip_prefix("nx:external-reference-record:")
         .unwrap_or(id)
 }
 
-/// Decode exact adjacent reference pairs from bounded handle-set tails.
 pub(super) fn external_reference_tail_reference_pairs(
     container: &Container,
     records: &[ExternalReferenceRecord],
@@ -3037,7 +2985,6 @@ pub(super) fn external_reference_tail_reference_pairs(
     Ok(out)
 }
 
-/// Resolve complete four-slot record lanes through same-stream string tables.
 pub(super) fn external_reference_record_string_uses(
     records: &[ExternalReferenceRecord],
     references: &[ExternalReference],
@@ -3099,7 +3046,6 @@ pub(super) fn external_reference_record_string_uses(
     Ok(output)
 }
 
-/// Bind complete record lanes to their slot-zero name and slot-two directory.
 pub(super) fn external_reference_record_children(
     records: &[ExternalReferenceRecord],
     references: &[ExternalReference],
@@ -3182,72 +3128,68 @@ pub(super) fn external_reference_record_children(
     output
 }
 
-/// Decode the explicit NX arrangement table.
+/// Directory entry of the arrangement table.
+pub(super) const ARRANGEMENTS_ENTRY: &str = "/Root/part/arrangements";
+
+/// The arrangement table of a part in its stored order, or the rule that a
+/// table without a reading breaks.
 pub(super) fn configurations(
     ctx: &DecodeContext<'_>,
     container: &Container,
-) -> Result<Vec<Configuration>, CodecError> {
+) -> Result<Result<Vec<Configuration>, &'static str>, CodecError> {
     let mut matches = container
         .entries
         .iter()
         .enumerate()
-        .filter(|(_, entry)| entry.name == "/Root/part/arrangements");
+        .filter(|(_, entry)| entry.name == ARRANGEMENTS_ENTRY);
     let Some((entry_index, entry)) = matches.next() else {
-        return Ok(Vec::new());
+        return Ok(Ok(Vec::new()));
     };
     if matches.next().is_some() {
-        return Ok(Vec::new());
+        return Ok(Err("the path of the table occurs more than once"));
     }
     let Some((offset, payload)) = entry.payload_in(&container.data) else {
-        return Ok(Vec::new());
+        return Ok(Err("the file does not hold the bytes of the table"));
     };
     let Some(xml) = xml_stream_text(payload) else {
-        return Ok(Vec::new());
+        return Ok(Err(
+            "the table is not one UTF-8 document with at most one final null byte",
+        ));
     };
     let document = match ctx.parse_xml(xml, "decode XML tree") {
         Ok(tree) => tree,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(Vec::new());
-        }
+        Err(_) => return Ok(Err("the table is not a well-formed XML document")),
     };
     let root = document.root_element();
     if root.tag_name().name() != "Arrangements" {
-        return Ok(Vec::new());
+        return Ok(Err("the root element is not Arrangements"));
     }
-    let node_count = root.children().filter(roxmltree::Node::is_element).count();
     let mut names = BTreeSet::new();
-    let mut active_count = 0usize;
-    for node in root.children().filter(roxmltree::Node::is_element) {
-        if node.tag_name().name() != "Arrangement" {
-            return Ok(Vec::new());
-        }
-        let Some(name) = node.attribute("Name") else {
-            return Ok(Vec::new());
-        };
-        if name.is_empty() || !names.insert(name) {
-            return Ok(Vec::new());
-        }
-        let is_default = match node.attribute("Default") {
-            Some("YES") => true,
-            Some("NO") => false,
-            _ => return Ok(Vec::new()),
-        };
-        active_count += usize::from(is_default);
-    }
-    if node_count == 0 || active_count > 1 {
-        return Ok(Vec::new());
-    }
+    let mut has_default = false;
     let mut output = Vec::new();
     for (ordinal, node) in root
         .children()
         .filter(roxmltree::Node::is_element)
         .enumerate()
     {
-        let Some(name) = node.attribute("Name") else {
-            return Ok(Vec::new());
+        if node.tag_name().name() != "Arrangement" {
+            return Ok(Err("a child element is not an Arrangement"));
+        }
+        let Some(name) = node.attribute("Name").filter(|name| !name.is_empty()) else {
+            return Ok(Err("an arrangement has no name"));
         };
-        let is_default = node.attribute("Default") == Some("YES");
+        if !names.insert(name) {
+            return Ok(Err("two arrangements have one name"));
+        }
+        let is_default = match node.attribute("Default") {
+            Some("YES") => true,
+            Some("NO") => false,
+            _ => return Ok(Err("the Default value of an arrangement is not YES or NO")),
+        };
+        if is_default && std::mem::replace(&mut has_default, true) {
+            return Ok(Err("two arrangements are the default"));
+        }
         let source_offset = offset
             .checked_add(cadmpeg_core::decode::u64_from_index(
                 document.source_range(node.range()).start,
@@ -3261,10 +3203,9 @@ pub(super) fn configurations(
             source_offset,
         });
     }
-    Ok(output)
+    Ok(Ok(output))
 }
 
-/// Join the two independently framed active-arrangement declarations.
 pub(super) fn configuration_attribute_uses(
     configurations: &[Configuration],
     attributes: &[PartAttribute],
@@ -3299,7 +3240,6 @@ pub(super) fn configuration_attribute_uses(
     }]
 }
 
-/// Decode the typed part-attribute XML stream atomically.
 pub(super) fn part_attributes(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3409,10 +3349,6 @@ fn parse_part_attributes(
     Ok(Some(output))
 }
 
-/// Return the exact XML document carried by an NX XML stream.
-///
-/// NX permits one C-string terminator after the document. A terminator inside
-/// the document or more than one trailing terminator rejects the whole stream.
 fn xml_stream_text(payload: &[u8]) -> Option<&str> {
     let document = if let Some(document) = payload.strip_suffix(&[0]) {
         (!document.ends_with(&[0])).then_some(document)?
@@ -3440,7 +3376,6 @@ struct RegistryDefinition {
     source_offset: u64,
 }
 
-/// Merge both section forms with framed definitions taking precedence.
 fn registry_definitions<T>(
     container: &Container,
     kind: RegistryKind,
@@ -3521,7 +3456,6 @@ fn registry_definitions<T>(
     Ok(definitions.into_values().collect())
 }
 
-/// Decode class definitions from every framed OM section.
 pub(super) fn class_definitions(container: &Container) -> Result<Vec<ClassDefinition>, CodecError> {
     let mut classes = registry_definitions(container, RegistryKind::Class, |d| ClassDefinition {
         id: d.id,
@@ -3538,7 +3472,6 @@ pub(super) fn class_definitions(container: &Container) -> Result<Vec<ClassDefini
     Ok(classes)
 }
 
-/// Decode member definitions from every framed OM section.
 pub(super) fn field_definitions(container: &Container) -> Result<Vec<FieldDefinition>, CodecError> {
     registry_definitions(container, RegistryKind::Field, |d| FieldDefinition {
         id: d.id,
@@ -3552,7 +3485,6 @@ pub(super) fn field_definitions(container: &Container) -> Result<Vec<FieldDefini
     })
 }
 
-/// Insert one distinct graph relation.
 fn add_object_record_relation(
     relations: &mut BTreeMap<usize, Vec<usize>>,
     source: usize,
@@ -3575,8 +3507,6 @@ fn object_record_relation_ids(
         .collect()
 }
 
-/// Catalog every externally bounded NX OM entity record, with the sections
-/// whose identity graph work reached `identity_work_bound`.
 pub(super) fn object_records(
     container: &Container,
     identity_work_bound: usize,
@@ -3685,7 +3615,6 @@ pub(super) fn object_records(
     Ok((output, bounded_sections))
 }
 
-/// Retain the complete counted `RMFastLoad` active-object membership table.
 pub(super) fn rmfastload_object_id_table(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3757,7 +3686,6 @@ pub(super) fn rmfastload_object_id_table(
     Ok(Some((native_table, object_ids)))
 }
 
-/// Give a value-backed identity only to a unique member of its table.
 fn assign_rmfastload_object_id_identities(
     entries: &mut [RmFastLoadObjectId],
     counts: &HashMap<u32, usize>,
@@ -3768,7 +3696,6 @@ fn assign_rmfastload_object_id_identities(
     }
 }
 
-/// Catalog every externally bounded block in offset-only NX OM storage.
 pub(super) fn data_blocks(
     container: &Container,
 ) -> Result<Vec<DataBlock>, cadmpeg_core::CodecError> {
@@ -3831,7 +3758,6 @@ pub(super) fn data_blocks(
     Ok(output)
 }
 
-/// Classify every admitted complete offset-only store control lane.
 pub(super) fn data_block_control_forms(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3900,7 +3826,6 @@ pub(super) fn data_block_control_forms(
     Ok(forms)
 }
 
-/// Decode complete zero-prefixed control arrays from offset-only OM stores.
 pub(super) fn data_block_control_values(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3948,7 +3873,6 @@ pub(super) fn data_block_control_values(
     Ok(rows)
 }
 
-/// Resolve each atomic leading control lane through its store-local class registry.
 pub(super) fn data_block_control_class_references(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -4018,7 +3942,6 @@ pub(super) fn data_block_control_class_references(
     Ok(rows)
 }
 
-/// Decode aligned index arrays preceding a unique control-lane product anchor.
 pub(super) fn data_block_control_index_values(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -4096,7 +4019,6 @@ fn column_storage_block_at(
     records: &[crate::om::EntityRecord<'_>],
     offset: usize,
 ) -> Option<(usize, u32)> {
-    // Offset-only records are adjacent spans; equal starts denote empty spans.
     let ordinal = records.partition_point(|record| record.offset <= offset);
     let record = records.get(ordinal.checked_sub(1)?)?;
     let block_offset = offset.checked_sub(record.offset)?;
@@ -4104,7 +4026,6 @@ fn column_storage_block_at(
     Some((ordinal, u32::try_from(block_offset).ok()?))
 }
 
-/// Decode persistent-handle and tagged-28 occurrences in bounded control blocks.
 pub(super) fn data_block_control_references(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -4148,8 +4069,6 @@ pub(super) fn data_block_control_references(
     Ok(output)
 }
 
-/// Order one owner's handle references by source offset and return the runs of
-/// exactly two adjacent five-byte references.
 fn adjacent_handle_pairs<'h, 'r, R>(
     handles: &'h mut [(&'r R, u32)],
     source_offset: fn(&R) -> u64,
@@ -4165,7 +4084,6 @@ fn adjacent_handle_pairs<'h, 'r, R>(
         })
 }
 
-/// Join maximal two-token adjacent persistent-handle runs atomically.
 pub(super) fn data_block_control_handle_pairs(
     ctx: &DecodeContext<'_>,
     references: &[DataBlockControlReference],
@@ -4208,7 +4126,6 @@ pub(super) fn data_block_control_handle_pairs(
     Ok(pairs)
 }
 
-/// Decode framed object references from offset-only OM data blocks.
 pub(super) fn data_block_references(
     container: &Container,
     object_records: &[ObjectRecord],
@@ -4276,7 +4193,6 @@ pub(super) fn data_block_references(
     Ok(output)
 }
 
-/// Decode complete part-local color tables from class-declaring offset stores.
 pub(super) fn part_color_tables(
     container: &Container,
 ) -> Result<(Vec<PartColorTable>, Vec<PartColorDefinition>), CodecError> {
@@ -4377,7 +4293,6 @@ fn rmfastload_target_object_id(object_ids: &[RmFastLoadObjectId], target: u32) -
     Some(object_id.id.clone())
 }
 
-/// Resolve complete composite column-index tables atomically by section.
 pub(super) fn data_block_column_index_tables(
     linked_rows: &[DataBlockLinkedIndexRow],
     target_rows: &[DataBlockTargetIndexRow],
@@ -4473,7 +4388,6 @@ pub(super) fn data_block_column_index_tables(
     output
 }
 
-/// Decode one product/version header from each indexed NX OM store.
 pub(super) fn store_headers(
     container: &Container,
 ) -> Result<Vec<StoreHeader>, cadmpeg_core::CodecError> {
@@ -4528,7 +4442,6 @@ pub(super) fn store_headers(
     Ok(output)
 }
 
-/// Decode self-framed printable values from bounded NX OM records.
 pub(super) fn string_values(
     container: &Container,
 ) -> Result<Vec<StringValue>, cadmpeg_core::CodecError> {
@@ -4573,7 +4486,6 @@ pub(super) fn string_values(
     Ok(output)
 }
 
-/// Decode ordered tagged references from bounded NX OM records.
 pub(super) fn object_references(
     container: &Container,
 ) -> Result<Vec<ObjectReference>, cadmpeg_core::CodecError> {
@@ -4629,7 +4541,6 @@ pub(super) fn object_references(
     Ok(output)
 }
 
-/// Join maximal two-token adjacent persistent-handle runs within object records.
 pub(super) fn object_record_handle_pairs(
     references: &[ObjectReference],
 ) -> Vec<ObjectRecordHandlePair> {
@@ -4665,7 +4576,6 @@ pub(super) fn object_record_handle_pairs(
     pairs
 }
 
-/// Group persistent-handle occurrences into cross-record identities.
 pub(super) fn persistent_handles(
     references: &[ObjectReference],
     control_references: &[DataBlockControlReference],
@@ -4758,7 +4668,6 @@ pub(super) fn persistent_handles(
     Ok(handles)
 }
 
-/// Decode named parameter declarations from expression-class OM records.
 pub(super) fn expression_declarations(
     container: &Container,
 ) -> Result<Vec<ExpressionDeclaration>, CodecError> {
@@ -4810,7 +4719,6 @@ pub(super) fn expression_declarations(
     Ok(declarations)
 }
 
-/// Decode explicit numeric expressions from all indexed OM sections.
 pub(super) fn expressions(
     container: &Container,
     declarations: &[ExpressionDeclaration],
@@ -4993,10 +4901,6 @@ pub(super) fn expressions(
     Ok(expressions)
 }
 
-/// States for each expression the value of its formula in its declared unit.
-/// A name in a formula is the one expression that has the name in the table
-/// and the unit of the formula. An expression whose name is repeated there
-/// has no value.
 fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
     let bound = unique_index(expressions.iter().enumerate().map(|(index, expression)| {
         let scope = (expression.source_table.as_str(), &expression.unit);
@@ -5093,9 +4997,6 @@ mod object_record_identity_tests {
 
     #[test]
     fn graph_identity_charges_the_complete_canonical_preimage() {
-        // Two nodes, one new link, one back link and four raw spans:
-        // domain(26) + entry length(8) + entry(6) + nodes(18)
-        // + links(18) + raw lengths/markers(36) + raw bytes(6) + ends(2).
         const PREIMAGE_BYTES: usize = 120;
         let records: [&[u8]; 2] = [
             &[0x01, 0x02, 0x90, 0x00, 0x01, 0xa0],
@@ -5114,7 +5015,6 @@ mod object_record_identity_tests {
                 0,
                 &mut work,
             );
-            // SHA-256 of the independently assembled canonical traversal.
             assert_eq!(
                 identity.as_deref(),
                 Some(
@@ -5169,9 +5069,6 @@ mod object_record_identity_tests {
 
     #[test]
     fn graph_identity_work_bound_skips_records_and_keeps_the_remainder() {
-        // Two records that reference each other carry tails longer than half
-        // the section's graph work, so neither graph fits. The small pair after
-        // them still fits in what the refused charges left.
         const WORK_BOUND: usize = 4096;
         let tail = vec![0xa0; WORK_BOUND / 2 + 1];
         let mut first = vec![0x01, 0x02, 0x90, 0x00, 0x01];
@@ -5215,7 +5112,6 @@ mod object_record_identity_tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_qualifier, String, "qualifier");
 cadmpeg_core::named_optional_field!(deserialize_literal, String, "literal");
 cadmpeg_core::named_optional_field!(deserialize_declaration, String, "declaration");

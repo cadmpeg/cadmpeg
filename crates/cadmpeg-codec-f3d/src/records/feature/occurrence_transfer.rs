@@ -320,11 +320,5 @@ impl DesignOccurrenceTransfer {
     }
 }
 
-rewrite_native_record!(DesignPasteOwner, []; {collection, context, component});
-rewrite_native_scalar!(DesignOccurrenceTransferMode);
-rewrite_native_record!(DesignOccurrenceTransferIntent, []; {mode, relation_record_index, occurrence_record_index, component_record_index, source_owner_component_record_index, target_owner_collection_record_index, target_owner_component_record_index, source_transform, target_transform});
-rewrite_native_record!(DesignOccurrenceTransfer, []; {relation_record_index, occurrence_record_index, component_record_index, target_owner, target_transform, target_transform_offset, source});
-rewrite_native_enum!(DesignOccurrenceTransferSource, []; {Cut {removal_record_index, source_relation_record_index, source_owner, occurrence_key}, Copy {source_transform, source_transform_offset}});
-
 #[cfg(test)]
 mod tests;
