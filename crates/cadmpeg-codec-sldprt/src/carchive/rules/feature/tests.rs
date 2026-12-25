@@ -2,6 +2,7 @@
 
 mod bend_table;
 mod plane_geometry;
+mod point_references;
 mod shell;
 mod surface_extension;
 

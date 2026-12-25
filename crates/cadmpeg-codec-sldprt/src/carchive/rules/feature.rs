@@ -1199,8 +1199,8 @@ mod tests;
 
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, MeshSource, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
-    TurnReference, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
+    ThreadValues, TurnReference, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -8706,7 +8706,9 @@ fn combine_end(r: &mut Reader<'_>) -> bool {
 /// `moCircleRef_w`) and u32 `0`, or the edge's handle block and values up to the next named
 /// object.
 pub(crate) fn edgecentrepoint(r: &mut Reader<'_>) -> Res<V> {
+    let start = r.p;
     let circle = r.ptr(None)?;
+    r.note_point_reference(start..r.p, PointPlace::EdgeCenter);
     if let Some(next) = r
         .find(&M12345, r.p, r.p + EDGE_CENTRE_HANDLE_REACH)
         .and_then(|run| next_named_object(r, run, EDGE_CENTRE_VALUES_REACH).transpose())
@@ -8730,14 +8732,16 @@ const EDGE_CENTRE_VALUES_REACH: usize = 512;
 
 const ALONG_CURVE_BLOB_REACH: usize = 512;
 /// The zero bytes after an along-curve point's eight `ff` bytes.
-const ALONG_CURVE_ZEROS: usize = 12;
+const ALONG_CURVE_ZEROS: usize = 6;
 
-/// `moAlongCurveRefPointData_c`: the curve reference (`moGeneralCurveRef_w`),
-/// its handle block ending with the curve's parameter range (two f64), a
-/// byte `1` and a compressed body, eight `ff` bytes, twelve zero bytes, a
-/// u16, the f64 distance along the curve, u32 `0` and a u32.
+/// `moAlongCurveRefPointData_c`: the curve reference (`moGeneralCurveRef_w`), its handle block
+/// ending with the curve's parameter range (two f64), a byte `1` and a compressed body, eight `ff`
+/// bytes, six zero bytes, the f64 percentage of the curve, the f64 distance along it, a u32 mode
+/// (`0`: the distance) and a u32 number of points.
 pub(crate) fn alongcurvepoint(r: &mut Reader<'_>) -> Res<V> {
+    let start = r.p;
     let curve = r.ptr(None)?;
+    let curve_end = r.p;
     let Some(at) = (r.p..r.p + ALONG_CURVE_BLOB_REACH)
         .find(|&q| r.eq(q, &[1]) && isblob(r, q + 1).unwrap_or(false) && r.eq(q + 11, &BLOB_MARK))
     else {
@@ -8748,16 +8752,20 @@ pub(crate) fn alongcurvepoint(r: &mut Reader<'_>) -> Res<V> {
     super::sketch::blob(r)?;
     r.expect_bytes(&[0xff; 8], "along-curve point -1")?;
     r.expect_zeros(ALONG_CURVE_ZEROS, "along-curve point zero bytes")?;
-    let word = r.u16()?;
+    let percentage = r.f64()?;
     let distance = r.f64()?;
-    r.expect_zeros(4, "along-curve point u32 0")?;
-    let flag = r.u32()?;
+    let mode = r.u32()?;
+    let count = r.u32()?;
+    if (mode, count) == (0, 1) {
+        r.note_point_reference(start..curve_end, PointPlace::AlongCurve(distance));
+    }
     Ok(V::map([
         ("curve", V::from(curve)),
         ("range", V::List(range)),
-        ("word", V::from(word)),
+        ("percentage", V::from(percentage)),
         ("distance", V::from(distance)),
-        ("flag", V::from(flag)),
+        ("mode", V::from(mode)),
+        ("count", V::from(count)),
     ]))
 }
 

@@ -173,6 +173,8 @@ pub(crate) struct ExactProfiles {
     plane_references: HashMap<String, Vec<crate::carchive::reader::WalkedPlane>>,
     /// The turn words of the helices that the walk of each lane read.
     helices: HashMap<String, Vec<crate::carchive::reader::HelixWords>>,
+    /// The references of points that the walk of each lane read.
+    point_references: HashMap<String, Vec<crate::carchive::reader::WalkedPoint>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
@@ -763,6 +765,24 @@ impl ExactProfiles {
         let planes = self.plane_references.get(lane)?.iter();
         let plane = sole::sole(planes.filter(|plane| plane.name == name))?;
         Some(&plane.references)
+    }
+
+    pub(crate) fn insert_point_references(
+        &mut self,
+        lane: &str,
+        points: Vec<crate::carchive::reader::WalkedPoint>,
+    ) {
+        self.point_references.insert(lane.to_owned(), points);
+    }
+
+    /// The one point reference that ends in `span` of the lane `lane`.
+    pub(crate) fn point_reference(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::reader::WalkedPoint> {
+        let points = self.point_references.get(lane)?.iter();
+        sole::sole(points.filter(|point| span.contains(&point.end)))
     }
 
     pub(crate) fn insert_mirrors(

@@ -121,6 +121,8 @@ pub(crate) struct Walk {
     pub(crate) plane_references: Vec<reader::WalkedPlane>,
     /// The turn words of each helix read, in stream order.
     pub(crate) helices: Vec<reader::HelixWords>,
+    /// The references of points, in stream order.
+    pub(crate) point_references: Vec<reader::WalkedPoint>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
@@ -494,6 +496,7 @@ fn finish(
         drafts: r.drafts,
         plane_references: r.plane_references,
         helices: r.helices,
+        point_references: r.point_references,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,
