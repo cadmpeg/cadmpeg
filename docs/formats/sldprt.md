@@ -3938,6 +3938,7 @@ name of the wrapped list:
 | 59 | `moMirPatternSurfIdRep_c` | none | `moMirrorPattern_c` | `Instance` `[1]` of *n* |
 | 62 | `moPLineSurfIdRep_c` | one word | any | `Generated`, role `Other("sldprt:62")`, with the generator *n* and the word as `index` |
 | 65 | `moShellSurfIdRep_c` | none | `moShell_c` | `Generated` with the generator *n*, no role |
+| 109 | `moDerivedSurfIdRep2_c` | one word | any | `Generated`, role `Other("sldprt:109")`, with the generator *n* and the word as `index` |
 | 124 | `moCirPatternSurfIdRep2_c` | *k*, *m* | `moCirPattern_c` | `Instance` `[k]` of *n*, or `[-m]` where *k* is zero |
 | 132 | `moMirPatternSurfIdRep2_c` | one word | any | `Generated`, role `Other("sldprt:132")`, with the generator *n* and the word as `index` |
 
