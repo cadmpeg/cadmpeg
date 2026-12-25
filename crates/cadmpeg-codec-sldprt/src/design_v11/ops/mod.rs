@@ -309,7 +309,8 @@ impl Out {
             notes.push(
                 SldprtLossCode::DesignFilletDistanceSideAssumed.note(format!(
                     "{} fillets have two distances and do not tell which face each lies on: {}. \
-                 Assumed: the first distance lies on the face whose loop runs with the edge.",
+                 Assumed: the first distance lies on the face whose loop runs with the edge, or on \
+                 the first faces of a face fillet.",
                     self.fillet_distances.len(),
                     NamedCount::of(&self.fillet_distances),
                 )),
