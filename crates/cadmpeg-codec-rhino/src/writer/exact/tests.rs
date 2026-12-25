@@ -18,8 +18,6 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Transform2;
 
-use super::{analytic_patch, conic_arcs, pcurve_spline, RationalArc};
-
 use super::{
     analytic_patch, composed_pcurve, conic_arcs, pcurve_geometry, pcurve_spline, HomogeneousSpline,
     ParameterMap, RationalArc,

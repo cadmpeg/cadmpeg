@@ -14,7 +14,7 @@ use crate::test_support::test_dump::anonymous_chunk;
 use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const EPS_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -754,13 +754,10 @@ fn revolution_refuses_an_axis_without_a_unit_direction() {
 fn a_sum_construction_lies_on_its_solved_surface() {
     let bytes = valid_sum_payload();
     let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("payload range");
-    let decoded = read_sum(
-        &bytes,
-        &mut reader,
-        crate::test_support::millimeter_scale(25.4),
-        ArchiveVersion::V5,
-        0,
-    )
+    let scale = crate::test_support::millimeter_scale(25.4);
+    let decoded = with_test_context(|ctx| {
+        super::read_sum(ctx, &bytes, &mut reader, scale, ArchiveVersion::V5, 0)
+    })
     .expect("sum surface");
     let super::DecodedSurface::Procedural {
         geometry,
