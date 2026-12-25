@@ -35,11 +35,12 @@ fn body_recipe_history_fixture() -> (
 ) {
     use cadmpeg_ir::ids::FaceId;
 
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         crate::records::feature::scope::DesignFeatureKind::Extrude,
         10,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -224,11 +225,12 @@ fn scope_of_state(
     record_index: u32,
     state_id: i64,
 ) -> crate::records::feature::scope::DesignParameterScope {
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
         kind,
         record_index,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(state_id);
@@ -494,11 +496,12 @@ fn identity_slots(
             "f3d:Design/BulkStream.dat:design-body-recipe-operand#23",
         ),
     ];
-    let mut unplaced = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut unplaced = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#12",
         DesignFeatureKind::RemoveBody,
         12,
-    );
+    )
+    .unwrap();
     if shared_pair {
         unplaced
             .try_edit(|draft| {
@@ -927,7 +930,7 @@ fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
         DesignFeatureKind::RemoveBody,
         DesignFeatureKind::Extrude,
     ] {
-        let mut scope = DesignParameterScope::empty(&fixture_scope.id, kind, 10);
+        let mut scope = DesignParameterScope::try_empty(&fixture_scope.id, kind, 10).unwrap();
         scope
             .try_edit(|draft| draft.history_state_id = Some(2))
             .unwrap();

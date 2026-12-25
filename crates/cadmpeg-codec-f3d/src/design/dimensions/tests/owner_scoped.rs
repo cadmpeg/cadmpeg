@@ -427,7 +427,7 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
             coordinate_offset: 0,
             companion: crate::records::sketch_geometry::SketchPointCompanion { incident_curves },
             record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                u64::from(record_index),
+                std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
                 crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
                 None,
                 0.0,

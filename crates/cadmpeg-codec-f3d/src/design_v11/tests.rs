@@ -50,11 +50,12 @@ fn record_type(guid: &str, entities: Vec<u64>) -> SegmentType {
 }
 
 fn scope(stream: &str, kind: DesignFeatureKind, record: u32) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#{record}"),
         kind,
         record,
     )
+    .unwrap()
 }
 
 fn documents(
@@ -455,11 +456,12 @@ fn a_component_insert_in_a_spanned_component_keeps_none_with_one_loss() {
             let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
             ir.design.features[index].native_ref =
                 Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &id,
                 DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
                 100 + u32::try_from(index).unwrap(),
             )
+            .unwrap()
         })
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
@@ -524,7 +526,8 @@ fn a_base_feature_names_its_owner_whatever_component_holds_its_body() {
         let id = format!("{STREAM}:design-parameter-scope#100");
         ir.design.features[0].native_ref =
             Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
-        let mut record = DesignParameterScope::empty(&id, DesignFeatureKind::BaseFeature, 100);
+        let mut record =
+            DesignParameterScope::try_empty(&id, DesignFeatureKind::BaseFeature, 100).unwrap();
         record.product_owner = Some(DesignScopeOwner::Component(
             ProductDefinitionId::mint(&owner).unwrap(),
         ));

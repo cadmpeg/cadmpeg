@@ -7,7 +7,6 @@ use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData, DESIGN_MODULE
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::{Located, ReferenceRun};
 use crate::records::references::DesignClassTag;
-use cadmpeg_core::serde_erase::json;
 use std::collections::HashSet;
 
 fn source_frame() -> Vec<u8> {
@@ -77,11 +76,12 @@ fn a_body_run_reads_plain_and_typed_references_together() {
 
 #[test]
 fn mirror_derived_base_owner_requires_registered_reciprocal_references() {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#6",
         DesignFeatureKind::native("Derived Base Feature"),
         6,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(3);
@@ -158,8 +158,9 @@ fn mirror_derived_base_owner_requires_registered_reciprocal_references() {
     assert_eq!(result.offset, 40);
     let mut bound_scope = scope.clone();
     bound_scope.derived_base_owner = Some(binding);
-    let wire = json::to_value(&bound_scope).unwrap();
-    let decoded: DesignParameterScope = json::from_value(wire).unwrap();
+    let wire = crate::native::parameter_scope_to_json_value(&bound_scope).unwrap();
+    let decoded: DesignParameterScope =
+        crate::native::parameter_scope_from_json_value(wire).unwrap();
     assert_eq!(decoded.derived_base_owner, Some(binding));
     let mut missing_result = bytes;
     missing_result[39] = 0;

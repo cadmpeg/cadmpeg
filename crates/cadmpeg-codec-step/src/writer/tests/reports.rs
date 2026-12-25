@@ -1267,17 +1267,7 @@ fn transformed_surface_report(
 }
 
 fn transformed_cone_basis(ratio: f64, half_angle: f64) -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-            ratio,
-            half_angle,
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::z_cone(2.0, ratio, half_angle)
 }
 
 #[test]

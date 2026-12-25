@@ -18,7 +18,8 @@ fn transfer_scope(
     intent: crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent,
 ) -> DesignParameterScope {
     let mut scope =
-        DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#348"), kind, 348);
+        DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#348"), kind, 348)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![346]);

@@ -170,11 +170,12 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
         })),
     )
     .unwrap();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::WorkPoint,
         10,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::WorkPoint(slot) = scope.payload_mut() {
         *slot = Some(DesignWorkPointConstruction {
             point_record_index: 41,

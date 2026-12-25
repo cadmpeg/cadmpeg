@@ -218,12 +218,7 @@ fn edited(
 }
 
 fn dropped(report: &cadmpeg_ir::report::export::ExportReport) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "export/edit.dropped")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged(&report.losses, "export/edit.dropped")
 }
 
 #[test]

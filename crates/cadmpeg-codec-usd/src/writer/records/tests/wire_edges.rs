@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, ParabolaCurve};
+use cadmpeg_ir::geometry::analytic::{LineCurve, ParabolaCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -89,15 +89,7 @@ fn square(knots: [f64; 7], periodic: bool) -> SolvedCurveGeometry {
 }
 
 fn unit_circle() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("circle"),
-    )
+    cadmpeg_test_support::model::xy_circle(1.0)
 }
 
 #[test]
@@ -138,12 +130,7 @@ fn a_spline_edge_with_no_range_runs_between_its_vertices() {
 }
 
 fn lift() -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 5.0],
-    ])
-    .expect("transform")
+    cadmpeg_test_support::model::translate(0.0, 0.0, 5.0)
 }
 
 #[test]

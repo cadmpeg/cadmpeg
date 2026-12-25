@@ -492,6 +492,9 @@ pub(crate) enum SldprtLossCode {
     DesignPatternAxisFromCopies,
     DesignPlanarBoundaryDefiningPaths,
     DesignExtensionMethodAssumed,
+    /// Fillets of two distances whose sides the decoder takes from the order of
+    /// the distances.
+    DesignFilletDistanceSideAssumed,
     DesignScaleCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
@@ -967,6 +970,7 @@ impl SldprtLossCode {
             Self::DesignPatternAxisFromCopies => "design.pattern-axis-from-copies",
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
+            Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1353,6 +1357,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignExtensionMethodAssumed
+            | Self::DesignFilletDistanceSideAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1592,6 +1597,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignExtensionMethodAssumed
+            | Self::DesignFilletDistanceSideAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2258,6 +2264,7 @@ mod tests {
                 "design.pattern-axis-from-copies",
                 "design.planar-boundary-defining-paths",
                 "design.extension-method-assumed",
+                "design.fillet-distance-side-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

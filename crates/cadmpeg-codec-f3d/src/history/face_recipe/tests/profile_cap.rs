@@ -122,7 +122,8 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
     assert_eq!(transition.topology.faces.deleted, [42]);
     assert_eq!(transition.topology.faces.updated, [9]);
     let mut scope =
-        DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(47);
