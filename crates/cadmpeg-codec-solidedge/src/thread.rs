@@ -93,7 +93,9 @@ fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
     None
 }
 
-fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+/// The counted printable ASCII text at `at`, two bytes a character, and the
+/// offset after it.
+pub(crate) fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     let units = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let start = at.checked_add(4)?;
     let byte_len = units.checked_mul(2)?;

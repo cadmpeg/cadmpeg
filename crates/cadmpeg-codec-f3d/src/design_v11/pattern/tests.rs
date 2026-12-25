@@ -292,6 +292,8 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         axis_separator_flag_offset: None,
         symmetric: None,
         suppressed: None,
+        compute_option: None,
+        seed_kind: None,
     });
     let feature_id = FeatureId::mint("f3d:model:feature#circular").unwrap();
     let stream = crate::ids::native_stream(&scope.id).unwrap();
@@ -814,9 +816,19 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
     use super::super::body::tests::circular_with;
     let held = ["seed", "a", "b"];
     let mut listed = circular_with(3, std::f64::consts::TAU, Some((false, vec![])), false);
+    let construction = listed.circular_pattern_construction_mut().unwrap();
+    construction.compute_option = Some(crate::records::identity::Located {
+        value: 1,
+        offset: 0,
+    });
     list_components(&mut listed, 1, &[2, 3], &held);
     let stated = Document::new([listed]).occurrences(&held).stated();
     assert!(stated.complete());
+    let FeatureOperation::ComponentPattern(pattern) = &stated.operation else {
+        panic!("component pattern");
+    };
+    let option = cadmpeg_ir::codec_name!("f3d:compute_option");
+    assert!(pattern.native_options.contains_key(&option));
     assert_eq!(
         component_instances_of(&stated.operation),
         [

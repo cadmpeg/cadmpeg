@@ -7,6 +7,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::display_mesh::TopologyIndex;
@@ -14,7 +15,8 @@ use crate::display_mesh::TopologyIndex;
 const SPAN_SECTIONS: usize = 16;
 const REFINED_MINIMA: usize = 4;
 const TRAVEL_BOUND: f64 = 2.0;
-const REFINEMENT_STEPS: usize = 48;
+/// Golden-section steps of one refinement.
+const REFINEMENT_STEPS: u32 = 48;
 
 pub(crate) struct SweptCarrier<'a> {
     sweep: Sweep<'a>,
@@ -150,9 +152,9 @@ impl<'a> SweptCarrier<'a> {
             .iter()
             .map(|(_, section)| self.sweep.distance(section, point))
             .collect::<Vec<_>>();
-        let found = |nearest: f64| allowance.is_some_and(|allowance| nearest <= allowance);
+        let enough = allowance.unwrap_or(f64::NEG_INFINITY);
         let mut nearest = distances.iter().copied().fold(f64::INFINITY, f64::min);
-        if found(nearest) {
+        if nearest <= enough {
             return Ok(nearest);
         }
         for index in self.refined_minima(&distances, allowance) {
@@ -161,26 +163,22 @@ impl<'a> SweptCarrier<'a> {
                     .unwrap_or(&self.sections[index])
                     .0
             };
-            let mut low = parameter(index.checked_sub(1));
-            let mut high = parameter(index.checked_add(1));
-            for _ in 0..REFINEMENT_STEPS {
-                let third = (high - low) / 3.0;
-                let inner = [low + third, high - third];
-                let mut near = [f64::INFINITY; 2];
-                for (near, parameter) in near.iter_mut().zip(inner) {
-                    if let Some(section) = self.sweep.section(ctx, parameter)? {
-                        *near = self.sweep.distance(&section, point);
-                    }
-                }
-                nearest = nearest.min(near[0]).min(near[1]);
-                if found(nearest) {
-                    return Ok(nearest);
-                }
-                if near[0] <= near[1] {
-                    high = inner[1];
-                } else {
-                    low = inner[0];
-                }
+            let from = Minimum {
+                parameter: parameter(Some(index)),
+                value: distances[index],
+            };
+            let bracket = [index.checked_sub(1), index.checked_add(1)].map(parameter);
+            let least = narrowed(bracket, from, REFINEMENT_STEPS, enough, |parameter| {
+                Ok(self
+                    .sweep
+                    .section(ctx, parameter)?
+                    .map_or(f64::INFINITY, |section| {
+                        self.sweep.distance(&section, point)
+                    }))
+            })?;
+            nearest = nearest.min(least.value);
+            if nearest <= enough {
+                break;
             }
         }
         Ok(nearest)

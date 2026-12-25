@@ -296,6 +296,7 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
             (&points, &[], &[]),
             &relations,
             &entities,
+            1.0e-6,
         )
     })
     .unwrap();

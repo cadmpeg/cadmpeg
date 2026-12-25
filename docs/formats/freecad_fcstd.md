@@ -1850,9 +1850,9 @@ sketch's or another datum's shape inside a Body, a binder's copy, a suppressed m
 dress-up's or a pattern's `AddSubShape`) stays in the side entry of its shape property. An appearance
 binding that the GUI document states on a body, face,
 edge, or vertex of a shape held as a state names that record in the state: the target carries the
-state's `StateRef` and the record's id in that state. A binding on any other intermediate record
-stays in the GUI document, and the decoder charges `appearance.state-not-transferred` with the
-count. A decode below `DecodeDepth::Design` keeps the current geometry
+state's `StateRef` and the record's id in that state, and so does a triangulation of the shape. A
+binding on any other intermediate record stays in the GUI document and a triangulation of it in the
+side entry, and the decoder charges `appearance.state-not-transferred` with the count. A decode below `DecodeDepth::Design` keeps the current geometry
 only: it neither parses the payload of an intermediate shape that no product definition lists
 nor builds topology or an appearance asset for it, and reports the appearance state of those
 shapes as not transferred. A
@@ -3683,14 +3683,19 @@ lines or circles, consistent construction geometry, and supported planar constra
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
 solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
-outside these admission limits and the document has bodies, topology synthesis writes the
-bodies, and `fcstd/writer.history-omitted` states that the file holds no history and why. An
-edited input with a retained archive graph does not take this fallback.
+outside these admission limits, topology synthesis writes the bodies and the product
+structure, and `fcstd/writer.history-omitted` states that the file holds no history and why.
+An edited input with a retained archive graph does not take this fallback.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
-written. The write is refused where topology synthesis can write no body, and where the
-history is malformed, also when it is outside the admission limits: a repeated identity or
-container member, or a member, owner, sketch or parameter that a record names and the document
-does not hold. For a
+written. Topology synthesis leaves out each face whose surface, boundary, or edge curve
+has no B-rep text form, each wire edge, free vertex, and subdivision cage of a shell, and
+each body of which no face remains. `fcstd/writer.record-omitted` names the record and the
+reason. The region of an omitted face is written as a compound of shells, not as a solid;
+`export:face.partial` and `export:solid.partial` name partial topology, which is written in
+the same form. A document written with no body charges `export:output.empty`. The write is
+refused where the history is malformed, also when it is outside the admission limits: a
+repeated identity or container member, or a member, owner, sketch or parameter that a record
+names and the document does not hold. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
 `fcstd/writer.plane-assumed`. An infinite sketch line becomes a construction line segment
