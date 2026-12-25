@@ -5481,6 +5481,7 @@ Each of these codes records recovery from input that breaks the format, with the
 | Code | Kept output |
 |---|---|
 | `f3d/sketch.owner-conflict` | The sketch record remains with no resolved owner. |
+| `f3d/container.directory-recovered` | The central directory of the document ZIP or of a `.protein` ZIP does not read. The decoder reads the members from their local headers. |
 | `f3d/design.intent-unreadable` | The document retains its geometry, topology, and product structure. All design-intent records are omitted, and the native `design_intent_failures` arena records the failure. |
 
 ### Given-up records
