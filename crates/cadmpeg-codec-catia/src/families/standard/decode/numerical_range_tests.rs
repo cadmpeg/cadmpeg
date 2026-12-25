@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::test_geometry::xy_plane;
 use cadmpeg_test_support::model::bilinear_surface;
 
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
@@ -92,14 +93,7 @@ fn limit_curve_binding_keeps_a_finite_midpoint_on_large_same_sign_domains() {
         let surface_id = SurfaceId::mint("catia:test:surface#wide-binding").expect("id");
         ir.geometry.surfaces.push(Surface {
             id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("plane"),
-            )),
+            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: None,
         });
         let mut knots = vec![domain[0]; 6];
