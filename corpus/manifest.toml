@@ -256,6 +256,18 @@ sha256 = "801ee5685ef80fa9329e0e21c7f12c6bf917f48942c1a961132b3cdc9451e1d2"
 notes = "Second original TechDraw dimension configuration: 42 mm box length, 11 mm cylinder radius and an asymmetric reference with a stored Y-down cache; no installed template or third-party model."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/techdraw-cosmetic.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_techdraw_cosmetic_fixture.py"
+license = "CC0-1.0"
+sha256 = "df6cc15513da380ac3101db0f4a9ceca371941fe63e63dbf83ca30e8283dc3ef"
+notes = "Original L-shaped plate and page border; one view at scale 2 with a cosmetic line, circle, and two arcs, and eleven center lines whose shift, rotation, extension, and flip are set independently. The generator compares each drawn center line with its stated position."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/part_edge_sizes.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -2115,6 +2127,54 @@ sha256 = "eff0d3f93379294dee1569b3d813419d989aef02c39e7c3bc7bc10d7abff8024"
 notes = "CC0 Fusion API save. Rectangular pattern of a cut, 4 x 5, Extent 20 mm; both directions Symmetric on."
 
 [[file]]
+filename = "f3d/split_face_origin_axis.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "3c6e5263640817c4057bf2e3271e1b4e0a7d58ffce36d3813e13dc9b254b09ca"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block; a Split Face of its top face with a Sketch circle of r5 mm on a plane 20 mm above XY, projected along the Z origin axis."
+
+[[file]]
+filename = "f3d/split_face_direction_sibling_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "84669d28e9ecb8c9ef4bb6fd49c93ec44f44aa550d7a43c55aeb4f337610f963"
+notes = "CC0 Fusion API save. Component B, turned 90 degrees about X and moved to (50, 0, 0) mm, and component C, turned 90 degrees about Y and moved to (100, 0, 0) mm; in B a Split Face of a 20 mm cube with a Sketch circle of r5 mm, projected along the edge of the box of C on the X axis of C. Fusion reports a reference failure for the split."
+
+[[file]]
+filename = "f3d/ruled_direction_sibling_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "363087a3e1e7670fd5104545ca4cb0f7aa8bcd387ece226e2fdff975add6c4d2"
+notes = "CC0 Fusion API save. Component B, turned 90 degrees about X and moved to (50, 0, 0) mm, and component C, turned 90 degrees about Y and moved to (100, 0, 0) mm; in B a Ruled Surface of 10 mm along the 12 mm edge of the box of C on the Z axis of C."
+
+[[file]]
+filename = "f3d/ruled_origin_axis.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "8f9546ccdf104b8f50a7ca3eb3eac9be447c13415311a11b95dcda99f2e290d1"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ and a Ruled Surface of 5 mm along the Y origin axis on its free top edge."
+
+[[file]]
 filename = "f3d/boundary_fill_solids.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -2631,6 +2691,30 @@ acquisition_date = "2026-11-21"
 license = "CC0-1.0"
 sha256 = "a0969cd2a534a15afb9a91063a5e2eac104e108c54c70f633dc10403339b9738"
 notes = "CC0 Fusion API save. A suppressed Fillet and a computed Combine after the timeline marker."
+
+[[file]]
+filename = "f3d/torus_join_face.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "5c0df43b604d4e7c5a9cbd89d56abc1b1f0ed69bed6fbd1e11f8405860236b40"
+notes = "CC0 Fusion save. Torus placed in the UI: top face of a 40 x 30 x 10 mm block, centre (20, 15) mm, diameters 20 and 4 mm, position On Center, join; one body z 0..12 mm, 12394.7842 mm3."
+
+[[file]]
+filename = "f3d/torus_outside.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "af9986e4087ab3bba03790f2ac10669fcd96fbdbf2831b58b0e88fcf1aca7c3c"
+notes = "CC0 Fusion save. Torus placed in the UI: root XY plane, centre at the origin, diameters 20 and 4 mm, position Outside, new body; extents x and y -14..14, z -2..2 mm, 947.482 mm3."
 
 [[file]]
 filename = "f3d/timeline_combine_suppressed.f3d"
@@ -5721,6 +5805,18 @@ acquisition_date = "2026-12-16"
 license = "CC0-1.0"
 sha256 = "822584ee8db911e68d9c8d886e97feab21c34c4b2730d5c19e1eebc8cfa9c9b5"
 notes = "CC0 Fusion API save. 40 x 30 x 20 mm box shelled 2 mm inside with the top and bottom faces removed and tangent chaining off."
+
+[[file]]
+filename = "f3d/silhouette_split_turned_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c782a2dff9f9ddeccc6dd26fbaa80cbab8f6172e2a04023feafcf0922ecb0713"
+notes = "CC0 Fusion API save. Component A, turned 180 degrees about X and moved to (50, 0, 0) mm, with a sphere of r8 mm; a Silhouette Split of the sphere, operation Solid Body, along the Z origin axis of A."
 
 [[file]]
 filename = "f3d/trim_circle_inside.f3d"

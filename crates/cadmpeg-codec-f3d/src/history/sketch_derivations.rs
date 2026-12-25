@@ -140,108 +140,130 @@ pub(crate) struct SourceResolutionInputs<'a> {
 /// Derivations whose owning sketch is unordered, has no preceding
 /// history-bearing feature (for B-rep sources), or uses an unsupported selection
 /// record type stay untouched.
-pub(crate) fn resolve_sketch_derivation_sources(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
-    derivations: &mut [SketchDerivation],
-    inputs: &SourceResolutionInputs<'_>,
-) -> Result<(), CodecError> {
-    enum JobKind<'r> {
-        Body {
-            creator_bound: Option<&'r str>,
-            creator_state: i64,
-        },
-        Recipe {
-            bytes: &'r [u8],
-            offsets: Arc<IndexedRecordOffsets>,
-            stream: &'r str,
-            scope: &'r DesignParameterScope,
-            group_record_index: u32,
-            member_header: &'r DesignRecordHeader,
-            member_end: u64,
-            first_kind: ConstructionRecipeKind,
-        },
-    }
-    struct PreparedJob<'r> {
-        derivation_index: usize,
-        member_index: u32,
-        primary: Option<(usize, usize)>,
-        /// The history of the last scope before the sketch, where `primary`
-        /// is in another one.
-        entering: Option<usize>,
-        /// The state of the body that a recipe selection names, as a history
-        /// index and a state index.
-        body_state: Option<(usize, usize)>,
-        /// The flag byte of a recipe selection.
-        flag: bool,
-        /// The sketch and the stored results of a derivation with the flag
-        /// byte, where the records store all of them.
-        stored: Option<(SketchAxes, Vec<ResultGeometry<'r>>)>,
-        siblings: Vec<(usize, usize)>,
-        /// Whether each history gives one entering state.
-        states_known: bool,
-        compact_occurrence_records: Option<Vec<u32>>,
-        kind: JobKind<'r>,
-        results: Option<SolvedResults>,
-    }
-    fn eval_job<'a>(
-        local_ctx: &DecodeContext<'_>,
-        (history_index, history): (usize, &AsmHistory),
-        state_id: i64,
-        topology: &'a AsmHistoricalTopology,
-        job: &PreparedJob<'_>,
-        recipes: &[ConstructionRecipe],
-        caches: &mut SketchDerivationCaches<'a>,
-    ) -> EvalOutcome {
-        let hit = |(entity_kind, slot)| SourceHit {
-            history_index,
-            entity_kind,
-            state_id,
-            slot,
-        };
-        match &job.kind {
-            JobKind::Body {
-                creator_bound,
-                creator_state,
-            } => Ok(
-                resolve_body_slot_in_state(*creator_bound, *creator_state, history, topology)
-                    .map(|slot| Finding::Stated(hit((SketchDerivationEntityKind::Body, slot)))),
-            ),
-            JobKind::Recipe {
+enum DerivationJobKind<'r> {
+    Body {
+        creator_bound: Option<&'r str>,
+        creator_state: i64,
+    },
+    Recipe {
+        bytes: &'r [u8],
+        offsets: Arc<IndexedRecordOffsets>,
+        stream: &'r str,
+        scope: &'r DesignParameterScope,
+        group_record_index: u32,
+        member_header: &'r DesignRecordHeader,
+        member_end: u64,
+        first_kind: ConstructionRecipeKind,
+    },
+}
+
+struct PreparedDerivationJob<'r> {
+    derivation_index: usize,
+    member_index: u32,
+    primary: Option<(usize, usize)>,
+    /// The history of the last scope before the sketch, where `primary`
+    /// is in another one.
+    entering: Option<usize>,
+    /// The state of the body that a recipe selection names, as a history
+    /// index and a state index.
+    body_state: Option<(usize, usize)>,
+    /// The flag byte of a recipe selection.
+    flag: bool,
+    /// The sketch and the stored results of a derivation with the flag
+    /// byte, where the records store all of them.
+    stored: Option<(SketchAxes, Vec<ResultGeometry<'r>>)>,
+    siblings: Vec<(usize, usize)>,
+    /// Whether each history gives one entering state.
+    states_known: bool,
+    compact_occurrence_records: Option<Vec<u32>>,
+    kind: DerivationJobKind<'r>,
+    results: Option<SolvedResults>,
+}
+
+fn eval_derivation_job<'a>(
+    local_ctx: &DecodeContext<'_>,
+    (history_index, history): (usize, &AsmHistory),
+    state_id: i64,
+    topology: &'a AsmHistoricalTopology,
+    job: &PreparedDerivationJob<'_>,
+    recipes: &[ConstructionRecipe],
+    caches: &mut SketchDerivationCaches<'a>,
+) -> EvalOutcome {
+    let hit = |(entity_kind, slot)| SourceHit {
+        history_index,
+        entity_kind,
+        state_id,
+        slot,
+    };
+    match &job.kind {
+        DerivationJobKind::Body {
+            creator_bound,
+            creator_state,
+        } => Ok(
+            resolve_body_slot_in_state(*creator_bound, *creator_state, history, topology)
+                .map(|slot| Finding::Stated(hit((SketchDerivationEntityKind::Body, slot)))),
+        ),
+        DerivationJobKind::Recipe {
+            bytes,
+            offsets,
+            stream,
+            scope,
+            group_record_index,
+            member_header,
+            member_end,
+            first_kind,
+        } => {
+            let recipe_member = RecipeMember {
                 bytes,
                 offsets,
                 stream,
                 scope,
-                group_record_index,
+                group_record_index: *group_record_index,
                 member_header,
-                member_end,
-                first_kind,
-            } => {
-                let recipe_member = RecipeMember {
-                    bytes,
-                    offsets,
-                    stream,
-                    scope,
-                    group_record_index: *group_record_index,
-                    member_header,
-                    member_end: *member_end,
-                    first_kind: *first_kind,
-                    recipes,
-                };
-                resolve_recipe_member(
-                    local_ctx,
-                    recipe_member,
-                    job.results.as_ref(),
-                    topology,
-                    caches,
-                )
-                .map(|found| found.map(|found| found.map(hit)))
-            }
+                member_end: *member_end,
+                first_kind: *first_kind,
+                recipes,
+            };
+            resolve_recipe_member(
+                local_ctx,
+                recipe_member,
+                job.results.as_ref(),
+                topology,
+                caches,
+            )
+            .map(|found| found.map(|found| found.map(hit)))
         }
     }
+}
 
+pub(super) struct SketchDerivationPrimaryJob {
+    pub(super) job_idx: usize,
+}
+
+pub(super) struct SketchDerivationPrimaryOutcome {
+    job_idx: usize,
+    outcome: EvalOutcome,
+    projected: bool,
+}
+
+pub(super) struct SketchDerivationPlan<'r> {
+    jobs: Vec<PreparedDerivationJob<'r>>,
+    recipes: &'r [ConstructionRecipe],
+    histories: &'r [AsmHistory],
+}
+
+pub(super) struct PreparedSketchDerivations<'r> {
+    pub(super) plan: SketchDerivationPlan<'r>,
+    pub(super) requests: Vec<(usize, usize, SketchDerivationPrimaryJob)>,
+}
+
+pub(super) fn prepare_sketch_derivation_sources<'r>(
+    scan: &'r ContainerScan<'r>,
+    derivations: &mut [SketchDerivation],
+    inputs: &'r SourceResolutionInputs<'r>,
+) -> Result<Option<PreparedSketchDerivations<'r>>, CodecError> {
     if derivations.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let headers_by_key: HashMap<(&str, u32), &DesignRecordHeader> = inputs
         .headers
@@ -315,21 +337,6 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 .iter()
                 .any(|state| state.state_id == state_id)
     };
-    // Whether the source of a recipe is a match outside the state of the body
-    // that its selection names, or the selection sets its flag byte and the
-    // stored results are not the projection of the match. A single history
-    // leaves no choice.
-    let history_assumed =
-        |job: &PreparedJob<'_>, history_index: usize, state_id: i64, projected: bool| -> bool {
-            let named = job.body_state.is_some_and(|(body_history, body_state)| {
-                body_history == history_index
-                    && inputs.histories[body_history].states()[body_state].state_id == state_id
-            });
-            matches!(job.kind, JobKind::Recipe { .. })
-                && inputs.histories.len() > 1
-                && (!named || (job.flag && !projected))
-        };
-
     let results = ResultRecords::new(inputs);
     let mut recipes_by_stream: HashMap<&str, Vec<&ConstructionRecipe>> = HashMap::new();
     for recipe in inputs.recipes {
@@ -410,7 +417,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
     let mut primary_by_key_cache: HashMap<&str, HashMap<u32, String>> = HashMap::new();
     let mut meta_types_cache: HashMap<&str, Option<Vec<(String, u32)>>> = HashMap::new();
     let mut body_nodes_cache: HashMap<&str, HashMap<u64, SelectionNodes>> = HashMap::new();
-    let mut jobs: Vec<PreparedJob<'_>> = Vec::new();
+    let mut jobs: Vec<PreparedDerivationJob<'r>> = Vec::new();
 
     for (derivation_index, derivation) in derivations.iter_mut().enumerate() {
         derivation.resolved_source = None;
@@ -628,7 +635,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             };
             let compact_occurrence_records =
                 compact_occurrence_records.map(|locators| locators.occurrences);
-            jobs.push(PreparedJob {
+            jobs.push(PreparedDerivationJob {
                 derivation_index,
                 member_index,
                 primary,
@@ -639,7 +646,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 siblings,
                 states_known,
                 compact_occurrence_records,
-                kind: JobKind::Body {
+                kind: DerivationJobKind::Body {
                     creator_bound,
                     creator_state,
                 },
@@ -691,7 +698,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         };
         let results = placed_results(results, locators.as_ref());
         let compact_occurrence_records = locators.map(|locators| locators.occurrences);
-        jobs.push(PreparedJob {
+        jobs.push(PreparedDerivationJob {
             derivation_index,
             member_index,
             primary,
@@ -704,7 +711,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             siblings,
             states_known,
             compact_occurrence_records,
-            kind: JobKind::Recipe {
+            kind: DerivationJobKind::Recipe {
                 bytes,
                 offsets,
                 stream,
@@ -719,65 +726,91 @@ pub(crate) fn resolve_sketch_derivation_sources(
     }
 
     if jobs.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
 
-    let primary_requests: Vec<(usize, usize, usize)> = jobs
+    let primary_requests: Vec<(usize, usize, SketchDerivationPrimaryJob)> = jobs
         .iter()
         .enumerate()
         .filter_map(|(job_idx, job)| {
             let (history_index, state_index) = job.primary?;
-            Some((history_index, state_index, job_idx))
+            Some((
+                history_index,
+                state_index,
+                SketchDerivationPrimaryJob { job_idx },
+            ))
         })
         .collect();
-    let primary_batches = super::binding_histories::visit_histories_with_topology_ctx(
-        ctx,
-        inputs.histories,
-        primary_requests,
-        true,
-        |local_ctx,
-         all,
-         history_index,
-         state_index,
-         topology,
-         group,
-         out: &mut Vec<(usize, EvalOutcome, bool)>| {
-            let history = &all[history_index];
-            let state_id = history.states()[state_index].state_id;
-            let mut caches = SketchDerivationCaches::default();
-            for &&job_idx in group {
-                let outcome = eval_job(
-                    local_ctx,
-                    (history_index, history),
-                    state_id,
-                    topology,
-                    &jobs[job_idx],
-                    inputs.recipes,
-                    &mut caches,
-                );
-                let projected = match (&outcome, &jobs[job_idx].stored) {
-                    (Ok(Some(Finding::Stated(hit))), Some((axes, results))) => {
-                        hit.entity_kind == SketchDerivationEntityKind::Edge
-                            && results_are_projection(topology, hit.slot, axes, results)
-                    }
-                    _ => false,
-                };
-                out.push((job_idx, outcome, projected));
-            }
+    Ok(Some(PreparedSketchDerivations {
+        plan: SketchDerivationPlan {
+            jobs,
+            recipes: inputs.recipes,
+            histories: inputs.histories,
         },
-    );
+        requests: primary_requests,
+    }))
+}
+
+pub(super) fn visit_sketch_derivation_primary_group(
+    (local_ctx, all): (&DecodeContext<'_>, &[AsmHistory]),
+    (history_index, state_index): (usize, usize),
+    topology: &AsmHistoricalTopology,
+    plan: &SketchDerivationPlan<'_>,
+    group: &[&SketchDerivationPrimaryJob],
+    out: &mut Vec<SketchDerivationPrimaryOutcome>,
+) {
+    let history = &all[history_index];
+    let state_id = history.states()[state_index].state_id;
+    let mut caches = SketchDerivationCaches::default();
+    for job in group {
+        let job_idx = job.job_idx;
+        let outcome = eval_derivation_job(
+            local_ctx,
+            (history_index, history),
+            state_id,
+            topology,
+            &plan.jobs[job_idx],
+            plan.recipes,
+            &mut caches,
+        );
+        let projected = match (&outcome, &plan.jobs[job_idx].stored) {
+            (Ok(Some(Finding::Stated(hit))), Some((axes, results))) => {
+                hit.entity_kind == SketchDerivationEntityKind::Edge
+                    && results_are_projection(topology, hit.slot, axes, results)
+            }
+            _ => false,
+        };
+        out.push(SketchDerivationPrimaryOutcome {
+            job_idx,
+            outcome,
+            projected,
+        });
+    }
+}
+
+pub(super) fn finish_sketch_derivation_sources(
+    ctx: &DecodeContext<'_>,
+    plan: SketchDerivationPlan<'_>,
+    primary_outcomes_in: impl IntoIterator<Item = SketchDerivationPrimaryOutcome>,
+    derivations: &mut [SketchDerivation],
+) -> Result<(), CodecError> {
+    let SketchDerivationPlan {
+        jobs,
+        recipes,
+        histories,
+    } = plan;
     let mut primary_outcomes: Vec<Option<EvalOutcome>> = (0..jobs.len()).map(|_| None).collect();
     let mut projected_jobs = vec![false; jobs.len()];
-    for (job_idx, outcome, projected) in primary_batches.into_iter().flatten() {
-        primary_outcomes[job_idx] = Some(outcome);
-        projected_jobs[job_idx] = projected;
+    for item in primary_outcomes_in {
+        primary_outcomes[item.job_idx] = Some(item.outcome);
+        projected_jobs[item.job_idx] = item.projected;
     }
     let first_primary_error = primary_outcomes
         .iter()
         .position(|outcome| matches!(outcome, Some(Err(_))));
 
     let mut sibling_outcomes: HashMap<usize, Vec<(usize, EvalOutcome)>> = HashMap::new();
-    if inputs.histories.len() > 1 {
+    if histories.len() > 1 {
         let sibling_requests: Vec<(usize, usize, (usize, usize))> = jobs
             .iter()
             .enumerate()
@@ -796,7 +829,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         if !sibling_requests.is_empty() {
             let sibling_batches = super::binding_histories::visit_histories_with_topology_ctx(
                 ctx,
-                inputs.histories,
+                histories,
                 sibling_requests,
                 true,
                 |local_ctx,
@@ -810,13 +843,13 @@ pub(crate) fn resolve_sketch_derivation_sources(
                     let state_id = history.states()[state_index].state_id;
                     let mut caches = SketchDerivationCaches::default();
                     for &&(job_idx, sib_rank) in group {
-                        let outcome = eval_job(
+                        let outcome = eval_derivation_job(
                             local_ctx,
                             (history_index, history),
                             state_id,
                             topology,
                             &jobs[job_idx],
-                            inputs.recipes,
+                            recipes,
                             &mut caches,
                         );
                         out.push((job_idx, sib_rank, outcome));
@@ -832,6 +865,21 @@ pub(crate) fn resolve_sketch_derivation_sources(
         }
     }
 
+    // Whether the source of a recipe is a match outside the state of the body
+    // that its selection names, or the selection sets its flag byte and the
+    // stored results are not the projection of the match. A single history
+    // leaves no choice.
+    let history_assumed =
+        |job: &PreparedDerivationJob<'_>, history_index: usize, state_id: i64, projected: bool| {
+            let named = job.body_state.is_some_and(|(body_history, body_state)| {
+                body_history == history_index
+                    && histories[body_history].states()[body_state].state_id == state_id
+            });
+            matches!(job.kind, DerivationJobKind::Recipe { .. })
+                && histories.len() > 1
+                && (!named || (job.flag && !projected))
+        };
+
     for (job_idx, (job, primary_outcome)) in jobs.iter().zip(primary_outcomes).enumerate() {
         let mut read = Vec::new();
         read.extend(primary_outcome.transpose()?);
@@ -846,7 +894,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         let source = |hit: SourceHit, projected: bool| SketchDerivationResolvedSource {
             member_record_index: job.member_index,
             state_id: hit.state_id,
-            brep_source: historical_brep_source(&inputs.histories[hit.history_index].id)
+            brep_source: historical_brep_source(&histories[hit.history_index].id)
                 .map(str::to_owned),
             entity_kind: hit.entity_kind,
             slot: hit.slot,
@@ -874,6 +922,43 @@ pub(crate) fn resolve_sketch_derivation_sources(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_sketch_derivation_sources(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    derivations: &mut [SketchDerivation],
+    inputs: &SourceResolutionInputs<'_>,
+) -> Result<(), CodecError> {
+    let Some(PreparedSketchDerivations { plan, requests }) =
+        prepare_sketch_derivation_sources(scan, derivations, inputs)?
+    else {
+        return Ok(());
+    };
+    let primary_batches = super::binding_histories::visit_histories_with_topology_ctx(
+        ctx,
+        inputs.histories,
+        requests,
+        true,
+        |local_ctx, all, history_index, state_index, topology, group, out| {
+            let refs: Vec<&SketchDerivationPrimaryJob> = group.to_vec();
+            visit_sketch_derivation_primary_group(
+                (local_ctx, all),
+                (history_index, state_index),
+                topology,
+                &plan,
+                &refs,
+                out,
+            );
+        },
+    );
+    finish_sketch_derivation_sources(
+        ctx,
+        plan,
+        primary_batches.into_iter().flatten(),
+        derivations,
+    )
 }
 
 type EvalOutcome = Result<Option<Finding<SourceHit>>, CodecError>;
