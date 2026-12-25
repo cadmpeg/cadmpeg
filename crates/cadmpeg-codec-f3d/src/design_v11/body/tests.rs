@@ -44,6 +44,7 @@ mod path_patterns;
 mod pipe;
 mod shell;
 mod split_compact_selection;
+mod split_direction;
 mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
