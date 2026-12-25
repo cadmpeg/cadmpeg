@@ -2492,18 +2492,6 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Note.** The decoder retains independently admitted dimensions, parameter expressions and extent metadata on a neutral Hole. A readable entry-type word selects the active form; unmatched treatment parameters remain attached. An unresolved extent, entry-type or parameter association reports `feature.hole-parameters-independent-assumed`; an incomplete or conflicting shape reports `feature.design-operand-omitted`. The four sizing names remain source properties. A sizing block that gives no clearance specification reports `feature.hole-standard-sizing-assumed`. When face candidates miss the input state, the decoder reads the placement plane with `feature.hole-start-face-assumed`.
 
-### DR-471. Hole drilling direction with an unavailable control
-
-**Question.** Which drilling direction applies when a Hole retains its carrier and entry points while its direction control is unavailable?
-
-**Known.** The carrier stores a model-space normal, and its admitted point forms give the entry positions. Direction controls `0` and `1` orient the drill against and along that normal respectively. Legacy extent forms can retain these placements while omitting the direction control.
-
-**Need.** Controlled legacy Holes with opposite drill directions at the same entry points and support plane.
-
-**Conflict.** None.
-
-**Note.** The decoder retains each entry position and carrier normal as an unoriented Hole axis and reports `feature.design-operand-omitted`.
-
 ### DR-124. Partial-curve operands in profile selections
 
 **Question.** What does the traversal flag of the entries of a group's first region that is the union of its further regions select, what does the kind `0` or `2` of a typed entry and the kind `0`, `2`, or `3` of a counted profile member select, how do the piece ordinal and piece count of the entries of other typed profile loops and the two nonzero incidence words of a counted profile member select a partial curve, which curve's direction sets the direction flag of the members of a coincident edge, and what sets the flag of a line entry that runs against its ring?
