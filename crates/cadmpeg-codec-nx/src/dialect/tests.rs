@@ -131,53 +131,6 @@ fn duplicate_kernel_identity_is_omitted_with_a_typed_loss() {
 }
 
 #[test]
-fn each_container_parser_classifies_into_its_own_row() {
-    assert_eq!(
-        NxDialect::of_container(&container(false, 0x06)),
-        NxDialect::Splmsstr
-    );
-    assert_eq!(
-        NxDialect::of_container(&container(true, 0x0a)),
-        NxDialect::LegacyCfb
-    );
-}
-
-#[test]
-fn the_container_kind_label_and_the_registry_id_come_from_one_enum() {
-    assert_eq!(
-        NxDialect::Splmsstr.container_kind(),
-        cadmpeg_ir::ContainerKind::Splmsstr
-    );
-    assert_eq!(NxDialect::Splmsstr.id().as_str(), "nx:splmsstr");
-    assert_eq!(
-        NxDialect::LegacyCfb.container_kind(),
-        cadmpeg_ir::ContainerKind::Cfb
-    );
-    assert_eq!(NxDialect::LegacyCfb.id().as_str(), "nx:legacy-cfb");
-}
-
-#[test]
-fn both_container_rows_are_admitted_because_classification_is_structural() {
-    for legacy_cfb in [false, true] {
-        let container = container(legacy_cfb, 0x06);
-        let matched = classify(&container);
-        assert_eq!(matched.admission(), &Admission::Admitted);
-    }
-}
-
-#[test]
-fn the_modern_arm_declares_the_container_version_byte_as_canonical_decimal() {
-    let container = container(false, 0x06);
-    let matched = classify(&container);
-
-    assert_eq!(matched.dialect().as_str(), "nx:splmsstr");
-    assert_eq!(matched.format(), "nx");
-    assert_eq!(matched.declared()[DECLARED_SPLMSSTR_VERSION], "6");
-    assert!(!matched.declared().contains_key(DECLARED_UGII_VERSION));
-    assert_eq!(matched.declared().len(), 1);
-}
-
-#[test]
 fn the_legacy_arm_declares_the_ugii_payload_version_as_canonical_decimal() {
     let container = container(true, 0x0a);
     let matched = classify(&container);

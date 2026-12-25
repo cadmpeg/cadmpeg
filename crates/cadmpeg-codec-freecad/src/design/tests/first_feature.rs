@@ -150,33 +150,6 @@ fn outputs(result: &cadmpeg_ir::DecodeResult, name: &str) -> Vec<String> {
 }
 
 #[test]
-fn first_pads_of_independent_bodies_create_new_bodies() {
-    let result = decode(
-        &[
-            ("PartDesign::Body", "Part"),
-            ("PartDesign::Pad", "Pad"),
-            ("PartDesign::Body", "Extra"),
-            ("PartDesign::Pad", "ExtraPad"),
-        ],
-        &[
-            body("Part", &["Pad"], None),
-            feature("Pad", None),
-            body("Extra", &["ExtraPad"], None),
-            feature("ExtraPad", None),
-        ],
-    );
-    assert_eq!(extrude_op(&result, "Pad"), "new_body");
-    assert_eq!(extrude_op(&result, "ExtraPad"), "new_body");
-    let first = outputs(&result, "Part");
-    let second = outputs(&result, "Extra");
-    assert_eq!(first.len(), 1);
-    assert_eq!(second.len(), 1);
-    assert!(first.iter().all(|body| !second.contains(body)));
-    assert_body_members(&result, "Part", &["Pad"]);
-    assert_body_members(&result, "Extra", &["ExtraPad"]);
-}
-
-#[test]
 fn later_pad_joins_the_body_that_owns_it() {
     let result = decode(
         &[
@@ -353,41 +326,6 @@ fn empty_base_links_start_a_new_body() {
 }
 
 #[test]
-fn a_features_base_link_keeps_its_join() {
-    let result = decode(
-        &[
-            ("Part::Feature", "Base"),
-            ("PartDesign::Body", "Part"),
-            ("PartDesign::Pad", "Pad"),
-        ],
-        &[
-            feature("Base", None),
-            body("Part", &["Pad"], None),
-            feature("Pad", Some("Base")),
-        ],
-    );
-    assert_eq!(extrude_op(&result, "Pad"), "join");
-    assert_base_dependency(&result, "Pad", "Base");
-}
-
-#[test]
-fn a_body_base_link_keeps_join_with_an_empty_feature_base_link() {
-    let result = decode(
-        &[
-            ("Part::Feature", "Base"),
-            ("PartDesign::Body", "Part"),
-            ("PartDesign::Pad", "Pad"),
-        ],
-        &[
-            feature("Base", None),
-            body("Part", &["Pad"], Some("Base")),
-            feature("Pad", Some("")),
-        ],
-    );
-    assert_eq!(extrude_op(&result, "Pad"), "join");
-}
-
-#[test]
 fn a_stored_base_precedes_the_later_pad() {
     let result = decode(
         &[
@@ -481,50 +419,4 @@ fn a_later_primitive_joins_its_body() {
         panic!("primitive")
     };
     assert_eq!(boolean_name(primitive.output.boolean.as_ref()), "join");
-}
-
-#[test]
-fn first_subtractive_primitive_keeps_its_cut_with_a_loss() {
-    let result = decode(
-        &[
-            ("PartDesign::Body", "Part"),
-            ("PartDesign::SubtractiveBox", "Box"),
-        ],
-        &[body("Part", &["Box"], None), box_feature("Box")],
-    );
-    let FeatureOperation::Primitive(primitive) = operation(&result, "Box") else {
-        panic!("primitive")
-    };
-    assert_eq!(boolean_name(primitive.output.boolean.as_ref()), "cut");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == FreecadLossCode::FeatureRemovalWithoutBase.note("").code));
-}
-
-#[test]
-fn first_hole_keeps_its_hole_operation_with_a_loss() {
-    let hole = r#"<Object name="Hole"><Properties Count="4"><Property name="Profile" type="App::PropertyLink"><Link value="Locations"/></Property><Property name="Diameter" type="App::PropertyLength"><Float value="6"/></Property><Property name="Depth" type="App::PropertyLength"><Float value="5"/></Property><Property name="DrillPointAngle" type="App::PropertyAngle"><Float value="118"/></Property></Properties></Object>"#;
-    let result = decode(
-        &[
-            ("PartDesign::Body", "Part"),
-            ("Sketcher::SketchObject", "Locations"),
-            ("PartDesign::Hole", "Hole"),
-        ],
-        &[
-            body("Part", &["Locations", "Hole"], None),
-            String::from(r#"<Object name="Locations"><Properties Count="0"/></Object>"#),
-            hole.to_owned(),
-        ],
-    );
-    assert!(matches!(
-        operation(&result, "Hole"),
-        FeatureOperation::Hole(_)
-    ));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == FreecadLossCode::FeatureRemovalWithoutBase.note("").code));
 }

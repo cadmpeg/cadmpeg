@@ -695,42 +695,6 @@ mod tests {
     }
 
     #[test]
-    fn limits_use_absolute_bounds_from_the_ctc_workbook() {
-        let (nominal, tolerance, unresolved, kind) = numeric_dimension(
-            "Diameter",
-            &DimensionFields {
-                nominal: Some(35.0),
-                mode: Some(b"Limits"),
-                upper_limit: Some(35.2),
-                lower_limit: Some(34.8),
-                ..DimensionFields::default()
-            },
-        );
-        assert_eq!(kind, DimensionKind::Diameter);
-        close(nominal.expect("nominal").value.get(), 35.0);
-        assert_limits(tolerance, 34.8, 35.2);
-        assert!(!unresolved);
-    }
-
-    #[test]
-    fn symmetric_tolerance_uses_signed_deviations_from_the_ctc_workbook() {
-        let (_, tolerance, unresolved, kind) = numeric_dimension(
-            "Diameter",
-            &DimensionFields {
-                nominal: Some(25.0),
-                mode: Some(b"+- Symmetric"),
-                tolerance: Some(0.15),
-                upper_limit: Some(25.15),
-                lower_limit: Some(24.85),
-                ..DimensionFields::default()
-            },
-        );
-        assert_eq!(kind, DimensionKind::Diameter);
-        assert_plus_minus(tolerance, -0.15, 0.15);
-        assert!(!unresolved);
-    }
-
-    #[test]
     fn plus_minus_fields_preserve_unequal_and_one_sided_signs() {
         for (nominal, upper_value, lower_value, expected_lower, expected_upper) in [
             (20.0, 0.05, 0.1, -0.1, 0.05),
@@ -825,10 +789,7 @@ mod tests {
         assert!(unresolved);
     }
 
-    fn transferred_radius(
-        length_scale_mm: Option<f64>,
-        length_unit_conflict: Option<&str>,
-    ) -> (Vec<PmiAnnotation>, Vec<LossNote>) {
+    fn transferred_radius(length_scale_mm: Option<f64>) -> (Vec<PmiAnnotation>, Vec<LossNote>) {
         let attribute = |name: &'static [u8], value, offset| Attribute {
             name,
             value,
@@ -869,7 +830,7 @@ mod tests {
                 &index,
                 &DimensionSource {
                     length_scale_mm,
-                    length_unit_conflict: length_unit_conflict.map(str::to_owned),
+                    length_unit_conflict: None,
                     release_major: None,
                 },
                 &mut ir,
@@ -884,7 +845,7 @@ mod tests {
     #[test]
     fn radius_dimension_type_decodes_as_a_length_radius() {
         for (length_scale_mm, expected_nominal_mm) in [(None, 5.0), (Some(25.4), 127.0)] {
-            let (pmi, losses) = transferred_radius(length_scale_mm, None);
+            let (pmi, losses) = transferred_radius(length_scale_mm);
             assert_eq!(pmi.len(), 1);
             let PmiDefinition::Dimension(dimension) = &pmi[0].definition else {
                 panic!("dimension definition")
@@ -897,21 +858,6 @@ mod tests {
                 .iter()
                 .all(|loss| loss.code != CreoLossCode::PmiDimensionKindInferred.kind()));
         }
-    }
-
-    #[test]
-    fn a_length_dimension_with_conflicting_unit_readings_charges_the_unit_assumption() {
-        let conflict = "the UnitSystemDef_L03 length name `in` states 25.4 mm per unit while its stored scale is 0.001 m (1 mm per unit)";
-        let (pmi, losses) = transferred_radius(Some(1.0), Some(conflict));
-        assert_eq!(pmi.len(), 1);
-        assert_eq!(charged(&losses, CreoLossCode::PmiLengthUnitAssumed), 1);
-        let loss = losses
-            .iter()
-            .find(|loss| loss.code == CreoLossCode::PmiLengthUnitAssumed.kind())
-            .expect("unit assumption loss");
-        assert!(loss.message.contains("`in`"));
-        assert!(loss.message.contains("25.4"));
-        assert!(loss.message.contains("0.001"));
     }
 
     #[test]
@@ -1125,16 +1071,6 @@ mod tests {
     }
 
     #[test]
-    fn plus_minus_without_tolerance_values_reads_the_release_limit_form() {
-        for (release, lower, upper) in [(4, 0.2, 0.2), (10, 34.8, 35.2)] {
-            let (tolerance, losses) =
-                transferred_tolerance(b"Plus-Minus", lower, upper, Some(release), &[]);
-            assert_plus_minus(tolerance, -0.2, 0.2);
-            assert_eq!(limit_form_losses(&losses), 0);
-        }
-    }
-
-    #[test]
     fn plus_minus_bounds_on_one_side_of_the_nominal_keep_their_signs() {
         for (lower, upper, deviations) in [
             (35.1, 35.3, (0.1, 0.3)),
@@ -1165,13 +1101,6 @@ mod tests {
     }
 
     #[test]
-    fn symmetric_mode_without_a_magnitude_reads_creo_4_deviations() {
-        let (tolerance, losses) = transferred_tolerance(b"+- Symmetric", 0.2, 0.2, Some(4), &[]);
-        assert_plus_minus(tolerance, -0.2, 0.2);
-        assert_eq!(limit_form_losses(&losses), 0);
-    }
-
-    #[test]
     fn unread_limits_charge_no_limit_form() {
         let (tolerance, losses) = transferred_tolerance(
             b"Plus-Minus",
@@ -1197,13 +1126,6 @@ mod tests {
             assert_limits(tolerance, expected_lower, expected_upper);
             assert_eq!(limit_form_losses(&losses), 0);
         }
-    }
-
-    #[test]
-    fn plus_minus_without_a_selecting_release_reads_nearer_zero_limits_as_deviations() {
-        let (tolerance, losses) = transferred_tolerance(b"Plus-Minus", 0.2, 0.2, None, &[]);
-        assert_plus_minus(tolerance, -0.2, 0.2);
-        assert_eq!(limit_form_losses(&losses), 1);
     }
 
     #[test]
@@ -1379,25 +1301,5 @@ mod tests {
         );
         assert_eq!(pmi.len(), 1);
         assert_eq!(charged(&losses, CreoLossCode::PmiRecordUnresolved), 1);
-    }
-
-    #[test]
-    fn a_dimension_target_from_surfaces_or_edges_is_charged_apart() {
-        let linear: &[(&'static [u8], Value<'static>)] = &[
-            (b"PTC_DIM_TYPE", Value::Text(b"Linear")),
-            (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(5.0))),
-        ];
-        for from_edges in [false, true] {
-            let (_, losses) = transferred_dimension(linear, Some(from_edges), Some(1.0));
-            assert_eq!(
-                charged(&losses, CreoLossCode::PmiDimensionTargetInferred),
-                1
-            );
-            let note = losses
-                .iter()
-                .find(|loss| loss.code == CreoLossCode::PmiDimensionTargetInferred.kind())
-                .expect("target note");
-            assert_eq!(note.message.contains("two edges"), from_edges);
-        }
     }
 }

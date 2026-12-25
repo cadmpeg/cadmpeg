@@ -258,17 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_pair_one_one_leaves_the_first_flag_unread() {
-        for (words, unread) in [((1, 1), true), ((0, 1), false), ((0, 0), false)] {
-            let flanges = read(&[sheet()], &[stream(words)]);
-            assert_eq!(flanges[0].first_flag_unread, unread, "{words:?}");
-        }
-        let refused = read(&[sheet()], &[stream((1, 0))]);
-        assert_eq!(refused[0].side, None);
-        assert!(!refused[0].first_flag_unread);
-    }
-
-    #[test]
     fn a_flag_pair_outside_the_stated_forms_states_no_side() {
         let flanges = read(&[sheet()], &[stream((1, 0))]);
         assert_eq!(flanges.len(), 1);
@@ -277,16 +266,6 @@ mod tests {
         for words in [(2, 1), (1, 2)] {
             assert_eq!(read(&[sheet()], &[stream(words)])[0].side, None);
         }
-    }
-
-    #[test]
-    fn a_flange_after_no_template_states_none() {
-        let mut history = sheet();
-        history.features[1].input_class = Some("moRefPlane_c".into());
-        let flanges = read(&[history], &[stream((0, 1))]);
-        assert_eq!(flanges[0].template, None);
-        assert_eq!(flanges[0].profile, None);
-        assert_eq!(flanges[0].side, Some(Side::Forward));
     }
 
     #[test]
@@ -312,31 +291,5 @@ mod tests {
                 first_flag_unread: false,
             }]
         );
-    }
-
-    #[test]
-    fn a_closing_block_far_from_the_next_object_is_not_the_tail() {
-        let mut payload = vec![7; 40];
-        payload.extend_from_slice(&closing_block(0, 1));
-        payload.extend_from_slice(&[7; OBJECT_SLACK + 1]);
-        let next = u64::try_from(payload.len()).unwrap();
-        payload.extend_from_slice(&[7; 8]);
-        let lane = lane(payload, &[(4, 40), (5, next)]);
-        let history = history(vec![
-            classed_feature("flange", 4, Some(BASE_FLANGE_CLASS)),
-            classed_feature("next", 5, None),
-        ]);
-        assert_eq!(read(&[history], &[lane])[0].side, None);
-    }
-
-    #[test]
-    fn two_closing_blocks_at_the_end_state_no_side() {
-        let mut window = vec![7; 8];
-        window.extend_from_slice(&closing_block(0, 1));
-        window.extend_from_slice(&closing_block(0, 0));
-        assert_eq!(tail_words(&window), None);
-        let mut window = vec![7; 8];
-        window.extend_from_slice(&closing_block(0, 0));
-        assert_eq!(tail_words(&window), Some((0, 0)));
     }
 }

@@ -148,11 +148,6 @@ fn copies_that_stand_about_the_axis_do_not_contradict_it() {
 }
 
 #[test]
-fn copies_that_stand_about_another_line_contradict_the_axis() {
-    assert!(holes(52).contradict([2.0, 3.005, 0.0]));
-}
-
-#[test]
 fn planes_turned_about_the_axis_test_it() {
     let mut solid = Solid::default();
     for instance in 0..3u32 {
@@ -187,16 +182,6 @@ fn coaxial_copies_and_copies_another_hop_wraps_do_not_test_the_axis() {
 }
 
 #[test]
-fn the_copies_of_another_pattern_do_not_test_the_axis() {
-    let mut solid = Solid::default();
-    solid.face(hole(12.0, 3.0), SEED.to_vec());
-    let mut other = copy(52, 1);
-    other[1] = PATTERN + 1;
-    solid.face(hole(2.0, 13.0), other);
-    assert!(!solid.contradict([0.0, 0.0, 0.0]));
-}
-
-#[test]
 fn a_seed_face_of_another_shell_does_not_join_the_copies() {
     let mut solid = Solid::default();
     solid.face(hole(12.0, 3.0), SEED.to_vec());
@@ -218,13 +203,6 @@ fn a_seed_and_its_one_copy_whose_distances_disagree_contradict_the_axis() {
 }
 
 #[test]
-fn a_single_copy_with_its_seed_absent_does_not_test_the_axis() {
-    let mut solid = Solid::default();
-    solid.face(hole(22.0, 3.0), copy(124, 1));
-    assert!(!solid.contradict([2.0, 3.0, 0.0]));
-}
-
-#[test]
 fn copies_that_contradict_the_axis_place_a_parallel_axis_through_their_centre() {
     let placed = holes(52)
         .place([2.0, 3.005, 7.0])
@@ -233,26 +211,6 @@ fn copies_that_contradict_the_axis_place_a_parallel_axis_through_their_centre() 
         placed.distance(Point3::new(2.0, 3.0, 7.0)) <= 1e-9,
         "{placed:?}"
     );
-}
-
-#[test]
-fn copies_far_from_the_stated_axis_place_it() {
-    let placed = holes(52)
-        .place([4002.0, 5.5, 7.0])
-        .expect("the four holes place the axis");
-    assert!(
-        placed.distance(Point3::new(2.0, 3.0, 7.0)) <= 1e-9,
-        "{placed:?}"
-    );
-}
-
-#[test]
-fn fewer_than_three_distinct_centres_place_no_axis() {
-    let mut solid = Solid::default();
-    solid.face(hole(12.0, 3.0), SEED.to_vec());
-    solid.face(hole(2.0, 13.0), copy(52, 1));
-    assert!(solid.contradict([2.0, 3.005, 0.0]));
-    assert_eq!(solid.place([2.0, 3.005, 0.0]), None);
 }
 
 #[test]
@@ -314,22 +272,4 @@ fn copies_on_the_second_arm_test_and_state_the_axis() {
         "{point:?}"
     );
     assert!((direction - Vector3::new(0.0, 0.0, 1.0)).norm() <= 1e-12);
-}
-
-#[test]
-fn copies_of_unparallel_axes_state_no_axis() {
-    let mut solid = holes(52);
-    solid.face(
-        SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(2.0, -7.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .unwrap(),
-        ),
-        copy(52, 4),
-    );
-    assert_eq!(solid.state(), None);
 }

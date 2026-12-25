@@ -157,13 +157,6 @@ pub(crate) struct ConsolidatedEdgeDefinition {
     pub(crate) class: ConsolidatedEdgeDefinitionClass,
 }
 
-#[cfg(test)]
-impl ConsolidatedEdgeDefinition {
-    fn data(&self) -> Option<ConsolidatedEdgeDefinitionData> {
-        consolidated_edge_definition_data(self.class.into(), &self.frame.payload)
-    }
-}
-
 /// The two serialized local-slot orders of a class-23 parameter map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "[u32; 2]", into = "[u32; 2]")]
@@ -341,7 +334,8 @@ fn class23_affine_map_payload(payload: &[u8]) -> Option<ConsolidatedEdgeDefiniti
 #[derive(Debug, Clone)]
 #[cfg(test)]
 struct ConsolidatedNativeEdgeGraph {
-    pub(super) vertex_identities: Vec<u32>,
+    /// Edge runs in serialization order, with endpoints indexing
+    /// the first-incidence vertex table built during construction.
     pub(super) edges: Vec<ConsolidatedNativeGraphEdge>,
     pub(super) components: Vec<Vec<usize>>,
 }
@@ -715,16 +709,6 @@ pub(crate) fn consolidated_analytic_circle_edge_runs_from_records(
     Ok(runs)
 }
 
-/// Decode adjacent `18,25,06,06,5e` edge runs whose descriptor and definition
-/// both close under their typed grammars.
-#[must_use]
-#[cfg(test)]
-fn consolidated_class25_edge_runs(data: &[u8]) -> Vec<ConsolidatedClass25EdgeRun> {
-    let records = consolidated_records(data);
-    consolidated_class25_edge_runs_from_records(data, &records)
-        .expect("decode the consolidated class 25 edge runs")
-}
-
 pub(crate) fn consolidated_class25_edge_runs_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -780,14 +764,6 @@ pub(crate) fn consolidated_class25_edge_runs_from_records(
         });
     }
     Ok(runs)
-}
-
-#[must_use]
-#[cfg(test)]
-fn consolidated_edge_use_runs(data: &[u8]) -> Vec<ConsolidatedEdgeUseRun> {
-    let records = consolidated_records(data);
-    consolidated_edge_use_runs_from_records(data, &records)
-        .expect("decode the consolidated edge use runs")
 }
 
 pub(crate) fn consolidated_edge_use_runs_from_records(
@@ -1520,11 +1496,7 @@ fn consolidated_native_edge_graph(data: &[u8]) -> Option<ConsolidatedNativeEdgeG
         component.sort_unstable();
         components.push(component);
     }
-    Some(ConsolidatedNativeEdgeGraph {
-        vertex_identities,
-        edges,
-        components,
-    })
+    Some(ConsolidatedNativeEdgeGraph { edges, components })
 }
 
 #[cfg(test)]
@@ -2484,54 +2456,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn pcurve_on_its_cylinder_resolves_and_lifts_to_the_same_points() {
-        let pcurve_bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let pcurve_records = crate::wire::records::consolidated_records(&pcurve_bytes);
-        let pcurves = crate::wire::records::family_pcurves_from_records(
-            &pcurve_bytes,
-            &pcurve_records,
-            crate::wire::records::ConsolidatedFamily::A,
-        );
-        let pcurve = &pcurves[0];
-        let cylinder_bytes = crate::test_support::test_b2::b2_cylinder_stream();
-        let cylinder_records = crate::wire::records::consolidated_records(&cylinder_bytes);
-        let cylinders: Vec<_> = crate::families::b2::records::b2_cylinders_from_records(
-            &cylinder_bytes,
-            &cylinder_records,
-        )
-        .collect();
-        let carriers = super::ConsolidatedCarriers::new(&cylinders, &[], &[], &[], &[], &[], &[]);
-        let cylinder = &cylinders[0];
-        let points: Vec<_> = pcurve
-            .sites
-            .iter()
-            .map(|site| {
-                let point = super::b2_cylinder_point(cylinder, site.point.get())
-                    .expect("finite cylinder site");
-                cadmpeg_ir::units::FinitePoint3::new(point).expect("finite point")
-            })
-            .collect();
-        let point_grid = super::PointGrid::of(
-            super::LIFT_TOLERANCE,
-            points.iter().map(|point| point.get()),
-        );
-        let binding = crate::test_support::with_service_context(|ctx| {
-            super::resolve_side_support(ctx, pcurve, &point_grid, &carriers)
-        })
-        .expect("resolve the side support")
-        .expect("unique cylinder");
-        let lifted = crate::test_support::with_service_context(|ctx| {
-            super::support_points(ctx, &binding, pcurve, &carriers)
-        })
-        .expect("evaluate the support points")
-        .expect("lifted cylinder sites");
-        assert_eq!(
-            lifted,
-            points.iter().map(|point| point.get()).collect::<Vec<_>>()
-        );
-    }
-
+    /// The pair search that lifts both pcurves in full on every carrier.
     fn exhaustive_nurbs_pair(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         block: &super::ConsolidatedEdgeBlock,

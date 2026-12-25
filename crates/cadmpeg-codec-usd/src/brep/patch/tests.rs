@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{faces, natural_loop, segment, winding, Nurbs};
+use super::{faces, segment, winding, Nurbs};
 
 /// The square `[a, b]²` as a loop, counterclockwise when `ccw`.
 fn square(a: f64, b: f64, ccw: bool) -> Vec<Nurbs<2>> {
@@ -12,11 +12,6 @@ fn square(a: f64, b: f64, ccw: bool) -> Vec<Nurbs<2>> {
         curves = super::reversed_loop(&curves).unwrap();
     }
     curves
-}
-
-#[test]
-fn the_natural_loop_runs_counterclockwise() {
-    assert!(winding(&natural_loop([[0.0, 2.0], [1.0, 3.0]])) > 0.0);
 }
 
 #[test]

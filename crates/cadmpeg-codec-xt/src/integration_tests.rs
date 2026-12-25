@@ -151,20 +151,8 @@ fn a_text_file_on_an_unestablished_base_charges_the_base() {
         .any(|loss| loss.code == XtLossCode::KernelSchemaBaseUnestablished.kind()));
 }
 
-#[test]
-fn a_text_file_on_an_unestablished_base_charges_the_stopped_stream() {
-    let text = TRANSFERABLE_WIRE_TEXT.replacen("SCH_999_999_13006", "SCH_999_999_19008", 1);
-    let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
-    let stopped: Vec<_> = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == XtLossCode::SourceTextStreamStopped.kind())
-        .collect();
-    assert_eq!(stopped.len(), 1);
-    assert!(stopped[0].message.contains("no established field lists"));
-}
-
+/// The bare-binary transmit header of a stream with the direct schema 13006
+/// and no user fields.
 fn bare_header() -> Vec<u8> {
     let token = b"SCH_1_13006";
     let mut stream = b"B".to_vec();

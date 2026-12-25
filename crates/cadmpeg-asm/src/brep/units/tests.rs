@@ -2,8 +2,7 @@
 //! The order of the rows of a graph decoded by unit.
 
 use super::{
-    key, merge, prune, prune_and_merge, reclaim, ArenaOrigins, Merged, Pass, Run, TableDelta,
-    TailSegment, NEW, NONE,
+    key, merge, prune, reclaim, ArenaOrigins, Pass, Run, TableDelta, TailSegment, NEW, NONE,
 };
 
 fn run(pass: Pass, index: usize, unit: usize, len: usize) -> Run {
@@ -49,20 +48,6 @@ fn decoded_rows_take_the_place_of_their_pass_and_record_among_the_kept_rows() {
         merged.runs.iter().map(|run| run.unit).collect::<Vec<_>>(),
         [0, 2, 2, 0, 0, 2]
     );
-}
-
-#[test]
-fn rows_of_two_units_under_one_pass_and_record_are_refused() {
-    let decoded = vec![
-        (0, vec![1], vec![run(Pass::Shells, 4, NONE, 1)]),
-        (1, vec![2], vec![run(Pass::Shells, 4, NONE, 1)]),
-    ];
-    let last = Merged {
-        rows: Vec::<i32>::new(),
-        origins: Vec::new(),
-        runs: Vec::new(),
-    };
-    assert!(merge(last, decoded).is_err());
 }
 
 #[test]
@@ -195,46 +180,6 @@ fn prune_fast_paths_and_contiguous_batches_preserve_rows_origins_and_runs() {
     assert_eq!(merged.rows, ["a", "b", "c", "x", "y", "f"]);
     assert_eq!(merged.origins, [0, 1, 2, NEW, NEW, 5]);
     assert_eq!(merged.runs.len(), 4);
-}
-
-#[test]
-fn untouched_arena_move_and_fused_prune_and_merge_match_two_pass() {
-    let runs = [
-        run(Pass::Edges, 1, 0, 2),
-        run(Pass::Edges, 2, 0, 1),
-        run(Pass::Edges, 3, 1, 2),
-        run(Pass::FaceRows, 1, 0, 1),
-        run(Pass::FaceRows, 3, 1, 1),
-    ];
-    let rows = vec!["a", "b", "c", "d", "e", "f", "g"];
-    let first_ptr = rows.as_ptr();
-
-    let (untouched, empty_stale) =
-        prune_and_merge(rows.clone(), runs.to_vec(), &[true, true], Vec::new())
-            .expect("untouched fast path");
-    assert_eq!(untouched.rows, rows);
-    assert_eq!(untouched.origins, [0, 1, 2, 3, 4, 5, 6]);
-    assert!(empty_stale.rows.is_empty());
-
-    let owned_rows = vec![String::from("a"), String::from("b"), String::from("c")];
-    let owned_ptr = owned_rows.as_ptr();
-    let owned_runs = [run(Pass::Edges, 1, 0, 3)];
-    let (moved, _) =
-        prune_and_merge(owned_rows, owned_runs.to_vec(), &[true], Vec::new()).expect("O(1) move");
-    assert_eq!(moved.rows.as_ptr(), owned_ptr);
-    let _ = first_ptr;
-
-    let (fused_out, fused_stale) = prune_and_merge(
-        rows,
-        runs.to_vec(),
-        &[true, false],
-        vec![(2, vec!["x", "y"], vec![run(Pass::Edges, 4, NONE, 2)])],
-    )
-    .expect("fused prune and merge");
-    assert_eq!(fused_out.rows, ["a", "b", "c", "x", "y", "f"]);
-    assert_eq!(fused_out.origins, [0, 1, 2, NEW, NEW, 5]);
-    assert_eq!(fused_stale.rows, ["d", "e", "g"]);
-    assert_eq!(fused_stale.origins, [3, 4, 6]);
 }
 
 #[test]

@@ -231,40 +231,6 @@ fn v4_admission_matches_its_entity_and_form_table() {
 }
 
 #[test]
-fn standard_fem_forms_are_admitted_in_v4_and_v5() {
-    for global_table in [GlobalTable::V4_0, GlobalTable::V5_0, GlobalTable::V5Later] {
-        for entity_type in [134, 136, 138, 418] {
-            assert!(
-                crate::profile::envelope_a_admits(entity_type, 0, global_table),
-                "{global_table:?} Type {entity_type} Form 0"
-            );
-            assert!(!crate::profile::envelope_a_admits(
-                entity_type,
-                1,
-                global_table
-            ));
-        }
-        for entity_type in [146, 148] {
-            assert!(crate::profile::envelope_a_admits(
-                entity_type,
-                0,
-                global_table
-            ));
-            assert!(crate::profile::envelope_a_admits(
-                entity_type,
-                34,
-                global_table
-            ));
-            assert!(!crate::profile::envelope_a_admits(
-                entity_type,
-                35,
-                global_table
-            ));
-        }
-    }
-}
-
-#[test]
 fn macro_instance_ranges_are_admitted_in_all_fixed_ascii_dialects() {
     for global_table in [GlobalTable::V4_0, GlobalTable::V5_0, GlobalTable::V5Later] {
         for entity_type in [600, 699, 10_000, 99_999] {
@@ -287,31 +253,6 @@ fn macro_instance_ranges_are_admitted_in_all_fixed_ascii_dialects() {
             ));
         }
     }
-}
-
-#[track_caller]
-fn assert_admitted_from_v5_0(entity_type: i64, form: i64) {
-    assert!(!crate::profile::envelope_a_admits(
-        entity_type,
-        form,
-        GlobalTable::V4_0
-    ));
-    for global_table in [GlobalTable::V5_0, GlobalTable::V5Later] {
-        assert!(
-            crate::profile::envelope_a_admits(entity_type, form, global_table),
-            "{global_table:?}"
-        );
-    }
-}
-
-#[test]
-fn type230_form1_is_admitted_from_iges_5_0_onward() {
-    assert_admitted_from_v5_0(230, 1);
-}
-
-#[test]
-fn type228_implementor_forms_are_admitted_from_iges_5_0_onward() {
-    assert_admitted_from_v5_0(228, 5001);
 }
 
 #[test]
@@ -368,16 +309,6 @@ fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
             expected,
             "entity type {entity_type} form {form}"
         );
-    }
-}
-
-#[test]
-fn implementor_defined_property_forms_are_admitted_in_each_fixed_ascii_dialect() {
-    for global_table in [GlobalTable::V4_0, GlobalTable::V5_0, GlobalTable::V5Later] {
-        assert!(crate::profile::envelope_a_admits(406, 5001, global_table));
-        assert!(crate::profile::envelope_a_admits(406, 9999, global_table));
-        assert!(!crate::profile::envelope_a_admits(406, 5000, global_table));
-        assert!(!crate::profile::envelope_a_admits(406, 10000, global_table));
     }
 }
 

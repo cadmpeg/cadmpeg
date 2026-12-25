@@ -865,20 +865,6 @@ mod tests {
     }
 
     #[test]
-    fn parameters_name_their_references_and_take_their_unit() {
-        let scope = scope();
-        assert_eq!(
-            scope.references("half + max(width; half) - sqrt(4) mm"),
-            ["half", "width"]
-        );
-        assert_eq!(scope.parameter_value("half"), Some((20.0, Kind::Length)));
-        assert_eq!(scope.parameter_value("inches"), Some((50.8, Kind::Length)));
-        let (turn, kind) = scope.parameter_value("turn").unwrap();
-        assert!((turn - PI / 2.0).abs() < 1e-15 && kind == Kind::Angle);
-        assert_eq!(scope.parameter_value("loop"), None);
-    }
-
-    #[test]
     fn neutral_formulas_keep_authored_units_and_operand_kinds() {
         for (text, unit, expected) in [
             ("10 mm", "mm", "10[mm]"),

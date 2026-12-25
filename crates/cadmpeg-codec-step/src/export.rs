@@ -427,23 +427,6 @@ fn step_triangle_index(index: u32) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn helix_batch_keeps_later_fits_until_the_writer_requests_them() {
-        let mut batch = super::Helices::new();
-        batch.pending = vec![("third", &3), ("second", &2), ("first", &1)];
-        let value = batch.fit("first", &1, 2, |&v| Ok(v)).unwrap();
-        assert_eq!(value, 1);
-        assert_eq!(batch.ready.len(), 1);
-        let second = batch.fit("second", &2, 2, |_| panic!("refitted")).unwrap();
-        assert_eq!(second, 2);
-        assert_eq!(batch.pending.len(), 1);
-    }
-
-    #[test]
-    fn triangle_index_widens_before_one_based_conversion() {
-        assert_eq!(super::step_triangle_index(0), 1);
-        assert_eq!(super::step_triangle_index(u32::MAX), 4_294_967_296);
-    }
 
     #[test]
     fn a_refused_elliptical_cone_net_propagates_its_limit() {

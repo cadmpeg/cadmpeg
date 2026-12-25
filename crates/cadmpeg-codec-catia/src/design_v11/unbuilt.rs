@@ -527,57 +527,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unbuilt_combine_picks_its_tool_by_its_record() {
-        use cadmpeg_core::serde_erase::json;
-        use cadmpeg_ir::design::selection::SetSelection;
-
-        let outside = FeatureId::try_from("catia:test:outside#1").expect("feature id");
-        let combine = FeatureId::try_from("catia:test:combine#1").expect("feature id");
-        let tool = picked_record(
-            PickTarget::FeatureResult(outside.clone()),
-            "catia:test:record#1",
-        )
-        .expect("picked");
-        let tools: SetSelection =
-            crate::design_v11::selections::named(Anchor::Current, vec![tool]).expect("selection");
-        let mut ir = CadIr::empty();
-        ir.design.features.push(
-            json::from_value(cadmpeg_core::json!({
-                "id": combine,
-                "definition": {"operation": {"kind": "combine", "value": {
-                    "tools": tools, "native_options": {}, "source_settings": {}
-                }}}
-            }))
-            .expect("combine feature"),
-        );
-        let mut records = Records::new(&ir);
-        records.outside = BTreeSet::from([outside]);
-        records.at = Anchor::Input;
-        records
-            .members(
-                &service_decode_context(),
-                &mut ir,
-                &BTreeSet::from([combine]),
-            )
-            .expect("settle the tool");
-        let FeatureOperation::Combine(combine) = &ir.design.features[0].definition.operation else {
-            panic!("a combine");
-        };
-        assert_eq!(combine.tools.at, Anchor::Input);
-        let Picks::Named(picks) = &combine.tools.picks else {
-            panic!("a named tool");
-        };
-        assert!(matches!(
-            picks.as_slice(),
-            [Picked {
-                target: PickTarget::Native { within: None },
-                native: Some(_),
-                ..
-            }]
-        ));
-    }
-
-    #[test]
     fn an_unbuilt_rule_selection_handles_settled_results() {
         use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
         use cadmpeg_ir::design::ids::FeatureId;

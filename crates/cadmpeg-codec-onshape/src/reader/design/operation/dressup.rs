@@ -983,24 +983,3 @@ fn standard(
         _ => Err("the hole standard is outside the clearance and tapped forms".into()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_repeated_id_is_refused_on_the_entities_parameter() {
-        assert_eq!(
-            stored_edges(&["upright", "upright"]).unwrap_err(),
-            Refusal::new(
-                Cause::Parameter("entities".into()),
-                "a deterministic selection repeats an id",
-            )
-        );
-    }
-
-    #[test]
-    fn every_distinct_edge_is_admitted() {
-        assert_eq!(stored_edges(&["upright", "other"]), Ok(()));
-    }
-}

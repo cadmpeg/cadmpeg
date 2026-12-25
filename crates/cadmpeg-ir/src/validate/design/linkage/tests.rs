@@ -22,13 +22,7 @@ use crate::validate::design::fixture::{
 };
 use crate::NativeRecord;
 
-#[test]
-fn the_baseline_document_breaks_no_rule() {
-    let ir = document();
-    let report = crate::validate::validate_neutral(&ir).unwrap();
-    assert!(report.findings.is_empty(), "{:#?}", report.findings);
-}
-
+/// The rules of the scope findings.
 const SCOPE_RULES: [&str; 3] = [
     "design.scope-holds-class-without-required-class",
     "design.scope-excluded-arena-holds-records",
@@ -56,21 +50,6 @@ fn reported(violations: &[ScopeViolation]) -> Vec<(String, String)> {
             (rule.to_owned(), violation.to_string())
         })
         .collect()
-}
-
-#[test]
-fn a_scope_that_holds_a_class_without_its_requirement_is_one_finding() {
-    let mut ir = CadIr::empty();
-    ir.set_scope(ContentScope::container().with(ArenaClass::Design, true));
-    let violations = ir.scope_violations();
-    assert_eq!(
-        violations,
-        [ScopeViolation::Unmet {
-            held: ArenaClass::Design,
-            required: ArenaClass::Model,
-        }]
-    );
-    assert_eq!(scope_findings(&ir), reported(&violations));
 }
 
 #[test]

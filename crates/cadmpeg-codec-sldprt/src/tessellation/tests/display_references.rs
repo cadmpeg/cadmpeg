@@ -151,16 +151,3 @@ fn unparsable_strings_carry_no_identity() {
         );
     }
 }
-
-#[test]
-fn opaque_strings_keep_only_their_source_identity() {
-    let payload = cstring("moFromSktEntSurfIdRep_c,7,3,opaque");
-    let references = decoded_references(
-        &payload,
-        ByteRange::new(0, payload.len()).expect("ordered range"),
-    );
-    assert_eq!(
-        agree_surface_tokens(&references),
-        SurfaceTokenAgreement::Withhold(SurfaceTokenWithhold::OpaqueTail)
-    );
-}

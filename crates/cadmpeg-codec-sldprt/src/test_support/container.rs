@@ -274,37 +274,7 @@ pub(crate) fn native_envelope_fixture(source: &[u8]) -> Vec<u8> {
     output
 }
 
-pub(crate) fn native_padding_fixture(root_only: &[u8], fill: u8) -> Vec<u8> {
-    use cadmpeg_core::decode::View;
-    let root = root_only.len() - 22;
-    let count = View::u16_le_at(root_only, root + 8).unwrap();
-    let mut output = root_only[..root].to_vec();
-    output.extend([fill; 2]);
-    let base = output.len();
-    output.extend([fill; 9]);
-    output.extend(MARKER);
-    output.extend(0u32.to_le_bytes());
-    for value in [1890u32, 472, 945] {
-        output.extend(value.to_le_bytes());
-    }
-    push_fields(&mut output, "u16:1 u16:0 00*14");
-    output.push(b'X'.rotate_left(4));
-    output.resize(base + 105, fill);
-    output.truncate(output.len() - 2);
-    let new_root = output.len();
-    output.extend(&root_only[root..]);
-    let size = View::u32_le_at(&output, new_root + 12).unwrap();
-    output[new_root + 12..new_root + 16].copy_from_slice(&(size + 105).to_le_bytes());
-    let footer = output.len();
-    output.extend([fill; 5]);
-    output.extend([0u8; 4]);
-    output.extend(count.to_le_bytes());
-    output.extend(count.to_le_bytes());
-    push_fields(&mut output, "u32:105 u32:1050 u16:0");
-    output.resize(footer + 42, fill);
-    output
-}
-
+/// The sector size of the shared CFB fixture.
 pub(crate) const CFB_SECTOR: usize = 512;
 
 pub(crate) fn cfb_sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {

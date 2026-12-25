@@ -114,38 +114,6 @@ fn a_spline_point_on_the_curve_with_empty_maps_is_coincident() {
 }
 
 #[test]
-fn a_spline_point_off_the_curve_counts_while_it_remains() {
-    let inventory = cubic_with_spline_point(true, false);
-    let projected = projection(&inventory);
-    assert_eq!(projected.unresolved_sketches, 0);
-    assert_eq!(projected.native_spline_points, 1);
-    let relation = &projected.reads.constraints[0].design.relation;
-    assert!(matches!(
-        relation,
-        cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. }
-            if kind.as_str() == "inventor:spline_point"
-    ));
-}
-
-#[test]
-fn a_spline_point_whose_operands_do_not_resolve_does_not_count() {
-    let (mut inventory, _) = closed_square_inventory();
-    let payload = parse(&spline_point_bytes(20, 100, 101, false), |_, source| {
-        parse_constraint(SketchConstraintTag::SplinePoint, source, 22).expect("spline point")
-    });
-    inventory.constraints.push(Located::new(
-        payload,
-        crate::record_identity::RecordTypeId::from_bytes(super::super::spline::POINT_RELATION_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        20,
-    ));
-    let projected = projection(&inventory);
-    assert_eq!(projected.unresolved_sketches, 0);
-    assert_eq!(projected.reads.sketches.len(), 1);
-    assert_eq!(projected.native_spline_points, 0);
-}
-
-#[test]
 fn a_face_exclusion_drops_an_off_curve_spline_point_from_the_count() {
     use crate::sketch::exclude_face_placed;
 

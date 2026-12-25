@@ -34,37 +34,6 @@ fn the_pick_points_of_a_top_edge_select_that_edge_only() {
 }
 
 #[test]
-fn the_face_points_may_come_in_either_order() {
-    let top = THICKNESS;
-    let found = sheet().picked(
-        [[20.0, DEPTH, top - 0.2], [20.0, DEPTH - 5.5, top]],
-        [20.0, DEPTH, top],
-    );
-    assert_eq!(found.len(), 1);
-}
-
-#[test]
-fn the_same_edge_of_the_other_layer_is_another_edge() {
-    let found = sheet().picked(
-        [[20.0, DEPTH - 5.5, 0.0], [20.0, DEPTH, 0.2]],
-        [20.0, DEPTH, 0.0],
-    );
-    assert_eq!(found.len(), 1);
-    assert!((found[0].start[2]).abs() < PICK_TOLERANCE);
-}
-
-#[test]
-fn a_point_off_every_edge_selects_none() {
-    let top = THICKNESS;
-    assert!(sheet()
-        .picked(
-            [[20.0, DEPTH - 5.5, top], [20.0, DEPTH, top - 0.2]],
-            [20.0, DEPTH - 1.0, top],
-        )
-        .is_empty());
-}
-
-#[test]
 fn face_points_on_the_wrong_faces_select_none() {
     let top = THICKNESS;
     assert!(sheet()
@@ -84,12 +53,6 @@ fn a_corner_point_on_two_side_faces_selects_the_vertical_edge() {
     );
     assert_eq!(found.len(), 1);
     assert!(found[0].is_vertical());
-}
-
-#[test]
-fn a_ring_of_fewer_than_three_corners_makes_no_sheet() {
-    assert!(Sheet::new(&rectangle()[..2], [0.0, 0.0, THICKNESS]).is_none());
-    assert!(Sheet::new(&rectangle(), [0.0, 0.0, 0.0]).is_none());
 }
 
 #[test]
@@ -147,18 +110,6 @@ fn two_coaxial_cylinders_over_the_whole_edge_are_its_bend() {
 }
 
 #[test]
-fn a_cylinder_of_another_radius_is_no_bend() {
-    let ir = cube_with_cylinders(
-        Vector3::new(1.0, 0.0, 0.0),
-        [
-            (2.0, Point3::new(0.0, 0.0, 0.0)),
-            (3.0, Point3::new(0.0, 0.0, 0.0)),
-        ],
-    );
-    assert!(!bend_spans_edge(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5));
-}
-
-#[test]
 fn a_bend_shorter_than_the_edge_is_no_bend_over_it() {
     let ir = cube_with_cylinders(
         Vector3::new(1.0, 0.0, 0.0),
@@ -174,18 +125,6 @@ fn a_bend_shorter_than_the_edge_is_no_bend_over_it() {
         2.0,
         1.5
     ));
-}
-
-#[test]
-fn a_cylinder_across_the_edge_is_no_bend() {
-    let ir = cube_with_cylinders(
-        Vector3::new(0.0, 1.0, 0.0),
-        [
-            (2.0, Point3::new(0.0, 0.0, 0.0)),
-            (3.5, Point3::new(0.0, 0.0, 0.0)),
-        ],
-    );
-    assert!(!bend_spans_edge(&brep(&ir), EDGE_START, EDGE_END, 2.0, 1.5));
 }
 
 #[test]

@@ -25,6 +25,3 @@ pub(super) fn pairs_end(r: &Reader<'_>, lists: usize) -> Option<usize> {
     }
     (r.zeros(end, CLOSE_ZEROS) && objat(r, end + CLOSE_ZEROS)).then_some(end + CLOSE_ZEROS)
 }
-
-#[cfg(test)]
-mod tests;

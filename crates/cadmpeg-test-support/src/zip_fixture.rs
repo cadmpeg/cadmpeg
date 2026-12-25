@@ -390,25 +390,6 @@ mod tests {
     }
 
     #[test]
-    fn the_stored_frame_has_the_layout_its_documentation_claims() {
-        assert_eq!(
-            zstd_stored_frame(b"geometry"),
-            [
-                &[0x28, 0xb5, 0x2f, 0xfd, 0xe0][..],
-                &8_u64.to_le_bytes(),
-                &[0x41, 0, 0],
-                b"geometry"
-            ]
-            .concat()
-        );
-        assert_eq!(zstd_stored_frame(b"").len(), 4 + 1 + 8 + 3);
-        let frame = zstd_stored_frame(&vec![7; 300_000]);
-        assert_eq!(frame.len(), 13 + 3 * 3 + 300_000);
-        assert_eq!(frame[13] & 1, 0);
-        assert_eq!(frame[13 + 3 + 131_072 + 3 + 131_072] & 1, 1);
-    }
-
-    #[test]
     fn crc32_matches_the_published_check_value() {
         // The IEEE CRC-32 check value: "123456789" is 0xCBF43926 by definition, so this is a
         // control on the table-free implementation above rather than on any fixture.

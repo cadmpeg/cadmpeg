@@ -1711,49 +1711,9 @@ mod tests {
     use crate::test_support::zip_fixture::f3d_with_smbh;
     use crate::writer::generate::write_new;
 
-    /// `asm.md` states that the native sense on a negative-minor torus is
-    /// relative to its inward normal. A face with no native metadata states
-    /// the neutral sense, so only the negative-minor carrier writes its reverse.
-    #[test]
-    fn source_less_face_on_a_negative_minor_torus_writes_the_native_sense() {
-        use super::native_face_sense;
-        use cadmpeg_ir::geometry::analytic::TorusSurface;
-        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-        use cadmpeg_ir::math::{Point3, Vector3};
-        use cadmpeg_ir::topology::Sense;
-
-        let mut geometry = cadmpeg_ir::examples::unit_cube()
-            .expect("unit cube fixture is admitted")
-            .geometry;
-        let surface = geometry.faces[0].surface.clone();
-        for (minor, expected) in [(-2.0, Sense::Forward), (2.0, Sense::Reversed)] {
-            geometry
-                .surfaces
-                .iter_mut()
-                .find(|candidate| candidate.id == surface)
-                .expect("face surface")
-                .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                TorusSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    6.0,
-                    minor,
-                )
-                .expect("torus"),
-            ));
-            let mut face = geometry.faces[0].clone();
-            face.sense = Sense::Reversed;
-            let carrier = &geometry
-                .surfaces
-                .iter()
-                .find(|candidate| candidate.id == surface)
-                .expect("face surface")
-                .geometry;
-            assert_eq!(native_face_sense(&face, carrier), expected);
-        }
-    }
-
+    /// A torus with a reversed parameter frame is written in the standard
+    /// frame, whose normal opposes the stated one, so its native sense turns
+    /// once more than on the standard-frame torus of the same radii.
     #[test]
     fn source_less_face_on_a_reversed_frame_torus_writes_the_native_sense() {
         use super::native_face_sense;

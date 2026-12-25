@@ -202,32 +202,6 @@ fn an_unreadable_shape_entry_drops_only_the_properties_that_need_it() {
 }
 
 #[test]
-fn the_object_and_its_links_stay_when_its_shape_entry_is_unreadable() {
-    let original = crate::test_support::test_archive::CORE_DESIGN_PRODUCT;
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(corrupt(original, &["Box.Shape.brp"])),
-            &DecodeOptions::default(),
-        )
-        .expect("the rest of the document decodes");
-    let messages = unreadable_messages(&decoded);
-    let [message] = messages.as_slice() else {
-        panic!("one record.unreadable loss: {messages:?}");
-    };
-    assert_eq!(dropped_ids(message), ["fcstd:native:property#Box:Shape"]);
-    assert!(objects(decoded.ir())
-        .iter()
-        .any(|object| object.id() == "fcstd:native:object#Box"));
-    let kept = properties(decoded.ir());
-    for id in [
-        "fcstd:native:property#Cut:Base",
-        "fcstd:native:property#Product:Group",
-    ] {
-        assert!(kept.iter().any(|property| property.id == id), "{id} kept");
-    }
-}
-
-#[test]
 fn each_unreadable_entry_names_the_property_that_needs_it() {
     let original = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

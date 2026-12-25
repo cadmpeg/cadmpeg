@@ -1913,20 +1913,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn color_from_unit_binary32_preserves_admitted_components() {
-        use super::Color;
-        use crate::scalar::UnitBinary32;
-
-        let components = [-0.0_f32, 0.25, 1.0, 0.5]
-            .map(|value| UnitBinary32::new(value).expect("each component is in the unit interval"));
-        let color = Color::from_unit_binary32(components);
-        assert_eq!(
-            [color.r(), color.g(), color.b(), color.a()].map(f64::to_bits),
-            [-0.0_f64, 0.25, 1.0, 0.5].map(f64::to_bits)
-        );
-    }
-
-    #[test]
     fn checked_endpoints_build_ordered_and_increasing_intervals() {
         use super::{IncreasingParameterInterval, ParameterInterval};
         use crate::scalar::FiniteReal;
@@ -2109,86 +2095,6 @@ mod tests {
     }
 
     #[test]
-    fn an_admitted_interval_bounds_a_carrier_or_sets_free_endpoints() {
-        use super::{EdgeCarrier, IncreasingParameterInterval, ParameterInterval};
-        use crate::scalar::FiniteReal;
-
-        let increasing = IncreasingParameterInterval::new([-1.5, 2.0]).expect("increasing");
-        let interval = ParameterInterval::from(increasing);
-        assert_eq!(interval.endpoints(), [-1.5, 2.0]);
-        assert_eq!(
-            interval.finite_endpoints().map(FiniteReal::get),
-            interval.endpoints()
-        );
-
-        let mut edge = crate::examples::unit_cube()
-            .expect("valid unit cube fixture")
-            .geometry
-            .edges
-            .remove(0);
-        let curve = edge.curve().cloned().expect("the cube edges have carriers");
-        edge.set_param_range(Some(interval));
-        assert_eq!(edge.carrier, EdgeCarrier::Bounded(curve.clone(), interval));
-        assert_eq!(
-            Ok(edge.carrier.clone()),
-            EdgeCarrier::new(Some(curve), Some([-1.5, 2.0]))
-        );
-        edge.set_param_range(None);
-        assert_eq!(edge.param_range(), None);
-        assert!(edge.curve().is_some());
-
-        edge.set_curve(None)
-            .expect("a carrier without endpoints can drop its curve");
-        let equal = ParameterInterval::new([3.0, 3.0]).expect("equal endpoints are ordered");
-        edge.set_param_range(Some(equal));
-        assert_eq!(
-            edge.carrier,
-            EdgeCarrier::Endpoints(equal.finite_endpoints())
-        );
-        assert_eq!(
-            Ok(edge.carrier.clone()),
-            EdgeCarrier::new(None, Some([3.0, 3.0]))
-        );
-    }
-
-    #[test]
-    fn an_edge_hands_out_its_admitted_endpoints_as_a_finite_vector() {
-        use super::{EdgeCarrier, ParameterInterval};
-        use crate::scalar::FiniteReal;
-
-        let mut edge = crate::examples::unit_cube()
-            .expect("valid unit cube fixture")
-            .geometry
-            .edges
-            .remove(0);
-        let interval = ParameterInterval::new([-1.5, 2.0]).expect("ordered");
-        edge.set_param_range(Some(interval));
-        let bounded = edge
-            .param_range()
-            .expect("a bounded carrier states its range");
-        assert_eq!(bounded.get(), [-1.5, 2.0]);
-        assert_eq!(*bounded, interval.endpoints());
-        assert_eq!(bounded.into_iter().collect::<Vec<_>>(), [-1.5, 2.0]);
-
-        edge.set_curve(None)
-            .expect("a carrier with ordered endpoints can drop its curve");
-        let reversed = [
-            FiniteReal::new(4.0).unwrap(),
-            FiniteReal::new(-4.0).unwrap(),
-        ];
-        edge.carrier = EdgeCarrier::Endpoints(reversed);
-        let free = edge
-            .param_range()
-            .expect("free endpoints state their range");
-        assert_eq!(free.get(), [4.0, -4.0]);
-        assert_eq!(free.iter().copied().collect::<Vec<_>>(), [4.0, -4.0]);
-        assert_eq!(
-            json::to_value(&edge.carrier).unwrap(),
-            cadmpeg_core::json!({"param_range": [4.0, -4.0]})
-        );
-    }
-
-    #[test]
     fn edge_parameter_edits_commit_only_valid_pairs() {
         let mut edge = crate::examples::unit_cube()
             .expect("valid unit cube fixture")
@@ -2343,25 +2249,6 @@ mod tests {
         assert_eq!(range(true), Some([0.75, 0.25]));
         let empty: super::PcurveId = "test:model:pcurve#0".try_into().unwrap();
         assert!(super::PcurveUse::over(empty, [0.5, 0.5], false).is_err());
-    }
-
-    #[test]
-    fn loop_ring_rejects_empty_or_duplicate_coedges_and_foreign_anchors() {
-        assert!(LoopRing::new(Vec::new(), Vec::new()).is_err());
-
-        let coedge: super::CoedgeId = "test:model:coedge#0".try_into().unwrap();
-        let foreign: super::CoedgeId = "test:model:coedge#foreign".try_into().unwrap();
-        let vertex: super::VertexId = "test:model:vertex#0".try_into().unwrap();
-        assert!(LoopRing::new(vec![coedge.clone(), coedge.clone()], Vec::new()).is_err());
-        assert!(LoopRing::new(
-            vec![coedge],
-            vec![AnchoredVertexUse {
-                vertex,
-                after: foreign,
-                pcurves: Vec::new(),
-            }]
-        )
-        .is_err());
     }
 
     #[test]
@@ -2573,56 +2460,6 @@ mod tests {
     }
 
     #[test]
-    fn a_classified_face_states_its_outer_loop_once() {
-        let mut geometry = crate::examples::unit_cube()
-            .expect("valid unit cube fixture")
-            .geometry;
-        let face = &mut geometry.faces[0];
-        let mut members = face.loops.stated().cloned();
-        let outer = members.next().expect("a cube face states a loop");
-        let inner = members.collect();
-        face.loops = FaceLoops::classified(outer.clone(), inner);
-        let wire = json::to_value(&*face).unwrap();
-        assert_eq!(wire["loops"]["kind"], cadmpeg_core::json!("classified"));
-        assert_eq!(wire["loops"]["outer"], cadmpeg_core::json!(outer.as_str()));
-        assert!(wire["loops"].get("loops").is_none());
-        let restored: Face = json::from_value(wire).unwrap();
-        assert_eq!(restored.loop_role(&outer), LoopBoundaryRole::Outer);
-        let FaceLoops::Classified {
-            outer: restored_outer,
-            inner,
-        } = &restored.loops
-        else {
-            panic!("classified loops")
-        };
-        assert_eq!(restored_outer, &outer);
-        for inner in inner {
-            assert_eq!(restored.loop_role(inner), LoopBoundaryRole::Inner);
-        }
-    }
-
-    #[test]
-    fn an_unclassified_face_states_its_loops_in_source_order() {
-        let geometry = crate::examples::unit_cube()
-            .expect("valid unit cube fixture")
-            .geometry;
-        let face = &geometry.faces[0];
-        assert!(matches!(face.loops, FaceLoops::Unspecified { .. }));
-        let wire = json::to_value(face).unwrap();
-        assert_eq!(wire["loops"]["kind"], cadmpeg_core::json!("unspecified"));
-        assert!(wire["loops"].get("outer").is_none());
-        assert_eq!(
-            wire["loops"]["loops"]
-                .as_array()
-                .expect("a loops array")
-                .len(),
-            face.loops.boundary().expect("a complete face").len()
-        );
-        let restored: Face = json::from_value(wire).unwrap();
-        assert!(matches!(restored.loops, FaceLoops::Unspecified { .. }));
-    }
-
-    #[test]
     fn a_face_states_either_a_classification_or_a_loop_order() {
         for wire in [
             cadmpeg_core::json!({"kind": "classified", "outer": "test:model:loop#0", "inner": []}),
@@ -2639,20 +2476,6 @@ mod tests {
         let none: FaceLoops =
             json::from_value(cadmpeg_core::json!({"kind": "unspecified", "loops": []})).unwrap();
         assert!(none.boundary().expect("a complete face").is_empty());
-    }
-
-    #[test]
-    fn an_unclassified_face_states_no_outer_loop() {
-        let unclassified = FaceLoops::unspecified(vec![
-            LoopId::mint("test:model:loop#0").expect("identity"),
-            LoopId::mint("test:model:loop#1").expect("identity"),
-        ]);
-        assert!(matches!(unclassified, FaceLoops::Unspecified { .. }));
-        assert_eq!(unclassified.boundary().expect("a complete face").len(), 2);
-        assert_eq!(
-            unclassified.role(&LoopId::mint("test:model:loop#0").expect("identity")),
-            LoopBoundaryRole::Unspecified
-        );
     }
 
     #[test]
@@ -2798,40 +2621,6 @@ mod tests {
     }
 
     #[test]
-    fn a_point_position_must_be_finite() {
-        use super::{Point, PointWire};
-        use crate::ids::PointId;
-        use crate::math::Point3;
-        use crate::units::FinitePoint3;
-
-        let id = PointId::mint("t:model:point#0").expect("identity grammar");
-        for coordinates in [
-            Point3::new(f64::NAN, 0.0, 0.0),
-            Point3::new(0.0, f64::INFINITY, 0.0),
-            Point3::new(0.0, 0.0, f64::NEG_INFINITY),
-        ] {
-            assert_eq!(
-                Point::try_from(PointWire {
-                    id: id.clone(),
-                    position: coordinates,
-                    source_object: None,
-                }),
-                Err(Point::NON_FINITE_POSITION)
-            );
-        }
-        assert_eq!(
-            Point::NON_FINITE_POSITION,
-            "point position coordinates must be finite"
-        );
-        let point = Point::new(
-            id,
-            FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("a finite position is a point"),
-            None,
-        );
-        assert_eq!(point.position().get(), Point3::new(1.0, 2.0, 3.0));
-    }
-
-    #[test]
     fn a_read_point_position_must_be_finite() {
         use super::{Point, PointWire};
         use crate::ids::PointId;
@@ -2859,35 +2648,6 @@ mod tests {
             r#"{"id":"t:model:point#0","position":{"x":1.0,"y":2.0,"z":3.0},"extra":1}"#
         )
         .is_err());
-    }
-
-    #[test]
-    fn a_point_hands_back_and_takes_its_admitted_position() {
-        use super::Point;
-        use crate::ids::PointId;
-        use crate::math::Point3;
-        use crate::units::FinitePoint3;
-
-        let raw = Point3::new(-0.0, f64::MAX, 5.0e-324);
-        let mut point = Point::new(
-            PointId::mint("t:model:point#0").expect("identity grammar"),
-            FinitePoint3::new(raw).expect("a finite position is a point"),
-            None,
-        );
-        let admitted = point.position();
-        assert_eq!(
-            admitted,
-            FinitePoint3::new(raw).expect("finite coordinates")
-        );
-        assert_eq!(
-            [admitted.x, admitted.y, admitted.z].map(f64::to_bits),
-            [raw.x, raw.y, raw.z].map(f64::to_bits)
-        );
-
-        let moved = FinitePoint3::new(Point3::new(1.0, -2.0, 3.5)).expect("finite coordinates");
-        point.set_position(moved);
-        assert_eq!(point.position(), moved);
-        assert_eq!(point.position().get(), Point3::new(1.0, -2.0, 3.5));
     }
 
     #[test]

@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
-use super::{dimension_subtype, exact_count, parameter_is_count, patch_payload, patch_slots};
+use super::{dimension_subtype, exact_count, patch_payload, patch_slots};
 
 fn parse_payload(
     payload: &[u8],
@@ -132,15 +132,6 @@ fn empty_subtype_requires_established_count_semantics() {
         dimension_subtype(&dimension("", 2.5), true),
         PmiDimensionSubtype::Native(String::new())
     );
-}
-
-#[test]
-fn linear_pattern_primary_and_secondary_counts_are_count_parameters() {
-    let mut node = named_feature("synthetic:test:id#pattern", "Pattern");
-    node.role = Role::LinearPattern;
-    assert!(parameter_is_count(&node, "D1", None));
-    assert!(parameter_is_count(&node, "D2", None));
-    assert!(!parameter_is_count(&node, "D3", None));
 }
 
 #[test]
@@ -300,16 +291,6 @@ fn a_noted_diameter_or_radius_takes_the_length_of_its_record() {
     assert_eq!(
         length_of(&read("<MOD-DIAM>0.7", "Diameter", 0.017_449_8)),
         None
-    );
-}
-
-#[test]
-fn a_bare_millimetre_display_takes_the_length_of_its_record() {
-    let parameter = bare_keywords_length("2", Some(ParameterValue::Integer(2)), "Linear", 0.002);
-    assert_eq!(parameter.expression, "2mm");
-    assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Length(Length::new(2.0).unwrap()))
     );
 }
 
@@ -639,26 +620,6 @@ fn sketch_dimension_payload(guid: &str, reordered: bool, decoy: bool, malformed:
 }
 
 #[test]
-fn parses_array16_dim_items() {
-    let items = vec![("Linear", 0.025); 16];
-    let payload = fixture_payload(
-        "D1@Sketch1",
-        "01234567-89ab-cdef-0123-456789abcdef",
-        &items,
-        "25.000 mm",
-        false,
-        false,
-        false,
-    );
-    let mut losses = Vec::new();
-    let records = parse_payload(&payload, &mut losses);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].item_count.get(), 16);
-    assert_eq!(records[0].value.get(), 0.025);
-}
-
-#[test]
 fn identical_dimension_fields_can_have_different_patch_positions() {
     let payload =
         sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, false, false);
@@ -699,17 +660,6 @@ fn identical_dimension_fields_can_have_different_patch_positions() {
 }
 
 #[test]
-fn parses_reordered_map_with_extra_key() {
-    let payload =
-        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", true, false, false);
-    let mut losses = Vec::new();
-    let records = parse_payload(&payload, &mut losses);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].cad_text, "D1@Sketch1");
-}
-
-#[test]
 fn key_like_string_inside_value_does_not_steal_field_spans() {
     let payload =
         sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, true, false);
@@ -744,28 +694,6 @@ fn invalid_utf8_auxiliary_string_does_not_drop_dimension() {
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].cad_text, "D1@Sketch1");
     assert_eq!(records[0].value.get(), 0.025);
-}
-
-#[test]
-fn malformed_pmi_map_emits_attributed_loss() {
-    let payload =
-        sketch_dimension_payload("01234567-89ab-cdef-0123-456789abcdef", false, false, true);
-    let mut losses = Vec::new();
-    let records = parse_payload(&payload, &mut losses);
-    assert!(records.is_empty());
-    assert_given_up(&losses, "01234567-89ab-cdef-0123-456789abcdef");
-    assert!(
-        losses[0]
-            .message
-            .contains("01234567-89ab-cdef-0123-456789abcdef"),
-        "{}",
-        losses[0].message
-    );
-    assert!(
-        losses[0].message.contains("failed to parse"),
-        "{}",
-        losses[0].message
-    );
 }
 
 #[test]

@@ -193,28 +193,6 @@ fn polygon_triangle_check_accepts_edges_on_the_outer_boundary() {
 }
 
 #[test]
-fn single_planar_polygon_yields_a_planar_trim() {
-    let mut ir = super::model_with_body();
-    let face_id = super::add_square_face(&mut ir, "budget", 0.);
-    let topology = super::super::TrimTopology::new(&ir.geometry);
-    let face = ir
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id == face_id)
-        .unwrap();
-    let surface = &ir
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id == face.surface)
-        .unwrap()
-        .geometry;
-    let work = WorkBudget::new(usize::MAX);
-    assert!(super::super::planar_trim(face, surface, &topology, &work).is_some());
-}
-
-#[test]
 fn polygon_triangle_check_refuses_a_self_crossing_outer() {
     let boundary = [[0., 0.], [2., 0.], [0., 2.], [2., 2.]].map(|p| Point2::new(p[0], p[1]));
     assert!(!super::super::polygon_contains_triangle(

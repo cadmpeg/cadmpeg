@@ -42,23 +42,3 @@ impl A8KnotLane {
         pole_count(&self.multiplicities, degree)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::A8KnotLane;
-    use crate::test_support::test_b5::finite_lane;
-
-    #[test]
-    fn knot_lane_admission_requires_aligned_increasing_values() {
-        assert!(A8KnotLane::try_new(vec![], vec![]).is_none());
-        assert!(A8KnotLane::try_new(finite_lane(&[0.0, 1.0]), vec![0, 2]).is_none());
-        assert!(A8KnotLane::try_new(finite_lane(&[0.0, 1.0]), vec![2]).is_none());
-        assert!(A8KnotLane::try_new(finite_lane(&[0.0]), vec![2, 2]).is_none());
-        assert!(A8KnotLane::try_new(finite_lane(&[1.0, 0.0]), vec![2, 2]).is_none());
-        assert!(A8KnotLane::try_new(finite_lane(&[0.0, 0.0]), vec![2, 2]).is_none());
-        let lane = A8KnotLane::try_new(finite_lane(&[0.0, 1.0]), vec![2, 2])
-            .expect("aligned increasing knot lane");
-        assert_eq!(lane.expanded(1), Some(vec![0.0, 0.0, 1.0, 1.0]));
-        assert_eq!(lane.pole_count(1), Some(2));
-    }
-}

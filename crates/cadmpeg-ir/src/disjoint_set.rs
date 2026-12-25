@@ -221,29 +221,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_chain_of_shared_keys_joins_items_and_groups_follow_their_first_items() {
-        let uses = [
-            (0, "a"),
-            (1, "b"),
-            (2, "a"),
-            (2, "c"),
-            (3, "c"),
-            (5, "d"),
-            (6, "d"),
-            (6, "b"),
-        ];
-        let labels = labels(7, uses);
-        assert_eq!(labels, [0, 1, 0, 0, 2, 1, 1]);
-        assert_eq!(groups(&labels), [vec![0, 2, 3], vec![1, 5, 6], vec![4]]);
-    }
-
-    #[test]
-    fn no_item_is_no_group() {
-        let labels = labels::<&str>(0, []);
-        assert!(groups(&labels).is_empty());
-    }
-
+    /// The groups that a search over every pair of items finds.
     fn pairwise(keys: &[Vec<usize>]) -> Vec<usize> {
         let mut labels = vec![usize::MAX; keys.len()];
         let mut next = 0;

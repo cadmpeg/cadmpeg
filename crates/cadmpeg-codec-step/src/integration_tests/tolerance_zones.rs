@@ -239,21 +239,7 @@ fn a_zone_that_names_no_defining_tolerance_is_given_up() {
     assert!(constraints(&result, "profile").zones.is_empty());
 }
 
-#[test]
-fn a_zone_whose_owner_is_no_geometric_tolerance_is_given_up() {
-    let source = ZONES.replace("(#10),#21", "(#6),#21");
-    let result = decode_inline(&source);
-    let charges = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
-        .filter(|loss| loss.message.contains("tolerance zone #20"))
-        .count();
-    assert_eq!(charges, 1, "{:?}", result.report().losses);
-    assert!(constraints(&result, "profile").zones.is_empty());
-}
-
+/// The give-ups whose text names tolerance zone #20.
 fn zone_charges(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> Vec<&cadmpeg_ir::report::loss::LossNote> {

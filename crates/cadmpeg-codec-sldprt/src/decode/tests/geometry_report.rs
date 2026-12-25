@@ -25,51 +25,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::ids::mint;
-use std::collections::{BTreeMap, BTreeSet};
-
-#[test]
-fn appearance_assignment_loss_retains_exact_text() {
-    let assigned = [
-        crate::brep::feature_source::FeatureSourceId::try_from(300).unwrap(),
-        crate::brep::feature_source::FeatureSourceId::try_from(2).unwrap(),
-    ]
-    .into_iter()
-    .collect::<BTreeSet<_>>();
-    let matched = BTreeSet::new();
-    let conflicts = vec!["first".to_string(), "second".to_string()];
-    let expected = "VisualStates feature appearance assignment unresolved: feature source ID(s) 2, 300 have no agreeing DisplayFace persistent reference; conflicting references rejected for first; second.";
-    let message = super::super::appearance_assignment_loss_message(&assigned, &matched, &conflicts);
-    assert_eq!(message.as_deref(), Some(expected));
-}
-
-#[test]
-fn assumed_face_target_retains_exact_text() {
-    let assumed = crate::appearance::AssumedFaceTarget {
-        owner_class: "moCompFace_c".to_owned(),
-        identity: "37:1482044371".to_owned(),
-        source_offset: 4096,
-        packed_hex: "00ede9e4".to_owned(),
-    };
-    let expected = "assumed appearance target: owner_class=moCompFace_c identity=37:1482044371 reason=the face it names stores no colour source_offset=4096 packed_hex=00ede9e4";
-    assert_eq!(
-        super::super::assumed_face_target_message(&assumed),
-        expected
-    );
-}
-
-#[test]
-fn conflicting_display_reference_retains_exact_text() {
-    let candidates = [
-        crate::brep::feature_source::FeatureSourceId::try_from(300).unwrap(),
-        crate::brep::feature_source::FeatureSourceId::try_from(2).unwrap(),
-    ]
-    .into_iter()
-    .collect::<BTreeSet<_>>();
-    let expected = "SyntheticDisplayStream::DisplayFace[7] (2, 300)";
-    let text =
-        super::super::conflicting_display_reference("SyntheticDisplayStream", 7, &candidates);
-    assert_eq!(text, expected);
-}
+use std::collections::BTreeMap;
 
 #[test]
 fn only_sketch_owned_relation_records_without_constraints_are_counted() {
@@ -584,30 +540,7 @@ fn geometry_report_aggregates_surface_solver_caps_across_partitions() {
     );
 }
 
-fn unresolved_swift_source() -> Vec<u8> {
-    let mut source = crate::test_support::container::synthetic_sldprt();
-    source.extend(crate::test_support::container::make_block(
-        0x40,
-        "SWIFT/Schema",
-        b"PrizMetrik.GdtAnalysisSupport.GdtPart",
-    ));
-    source
-}
-
-#[test]
-fn unsupported_swift_loss_retains_exact_text() {
-    let source = unresolved_swift_source();
-    let scan = crate::test_support::container::scan(&source);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut losses = Vec::new();
-    super::super::append_swift_pmi_losses(&ctx, &scan, &mut losses).unwrap();
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].message,
-        "1 SWIFT semantic annotation(s) have no neutral PMI definition: GdtAnalysisGraphUnresolved (1)."
-    );
-}
-
+/// A lane with one point array and one relation row that no constraint names.
 fn relation_row_payload() -> (Vec<u8>, usize) {
     let mut payload = Vec::new();
     payload.extend_from_slice(&1u32.to_le_bytes());

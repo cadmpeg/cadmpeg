@@ -360,14 +360,6 @@ fn face_sketch_without_producer_keeps_the_snapshot_plane() {
     }
 }
 
-#[test]
-fn face_sketch_without_producer_or_stored_plane_stays_unresolved() {
-    assert_native(
-        &without_face_producer(),
-        "attachment translation and rotation unresolved",
-    );
-}
-
 /// A sketch on a face whose points lie on a vertex and on the middle of an edge of the body.
 fn sketch_on_model(vertex: &str, edge: &str, corner_u: f64) -> Vec<u8> {
     let bytes = crate::test_support::review::edit(

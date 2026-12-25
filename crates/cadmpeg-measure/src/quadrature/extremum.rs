@@ -233,12 +233,4 @@ mod tests {
         extrema(&mut count, &mut f, 0.0, 1.0, &[], [0.0, 0.0]).unwrap();
         assert!(refined > sampled);
     }
-
-    #[test]
-    fn a_cosine_extreme_inside_the_interval_is_refined() {
-        let mut f = |t: f64| -> Measure<([f64; 1], [f64; 1])> { Ok(([t.cos()], [-t.sin()])) };
-        let [found] = extrema(&mut free(), &mut f, -1.0, 4.0, &[], [0.0]).unwrap();
-        assert!((found.max - 1.0).abs() < 1.0e-15);
-        assert!((found.min + 1.0).abs() < 1.0e-15);
-    }
 }

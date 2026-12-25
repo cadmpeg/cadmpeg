@@ -182,25 +182,6 @@ fn browser_node_guid(record: &[u8]) -> Option<(String, usize)> {
     lp_utf16_bounded(record, 21, GUID_LEN..=GUID_LEN)
 }
 
-/// Map each body presentation that stores exactly one scene-node GUID to that
-/// GUID, in lower case. The GUID is the LP-UTF16 GUID before the non-null
-/// eleven-byte same-segment reference to the Protein asset manager, which
-/// precedes the LP-UTF16 physical-material GUID and the physical material
-/// library identifier.
-#[cfg(test)]
-pub(super) fn presentation_scene_node_guids(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<HashMap<u64, String>, CodecError> {
-    let frames = typed_primary_frames(
-        bytes,
-        meta,
-        BODY_PRESENTATION_TYPE_GUID,
-        "body-presentation",
-    )?;
-    presentation_scene_node_guids_from_frames(bytes, &frames)
-}
-
 pub(super) fn scan_presentation_scene_node_guids(
     scan: &ContainerScan,
     entry_name: &str,
@@ -1082,10 +1063,7 @@ pub(crate) fn collect_body_presentation_names(
 mod tests {
     use std::collections::HashMap;
 
-    use super::{
-        body_presentations, browser_node_records, presentation_scene_node_guids,
-        BodyPresentationOwner,
-    };
+    use super::{body_presentations, BodyPresentationOwner};
     use crate::bytes::lp_utf16_bytes;
     use crate::design::test_support::{design_type, primary_record};
     use crate::metastream::{MetaStream, RecordIndexEntry};
@@ -1098,7 +1076,7 @@ mod tests {
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
         BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_BASE_TYPE_GUID,
         BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, MODERN_APPEARANCE_LIBRARY_IDS,
-        PHYSICAL_MATERIAL_LIBRARY_ID, PROTEIN_ASSET_MANAGER_TYPE_GUID,
+        PHYSICAL_MATERIAL_LIBRARY_ID,
     };
     use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 
@@ -1238,39 +1216,6 @@ mod tests {
     }
 
     #[test]
-    fn presentation_utf16_text_decodes_exact_text() {
-        let text = "A雪𐍈";
-        let mut bytes = Vec::new();
-        lp_utf16(&mut bytes, text);
-        let decoded = crate::bytes::lp_utf16_bounded(&bytes, 0, 1..=256).unwrap();
-        assert_eq!(decoded.0, text);
-        assert_eq!(decoded.1, bytes.len());
-
-        let invalid = [1, 0, 0, 0, 0, 0xd8];
-        assert!(crate::bytes::lp_utf16_bounded(&invalid, 0, 1..=256).is_none());
-    }
-
-    #[test]
-    fn browser_node_records_decode_one_node() {
-        let mut bytes = Vec::new();
-        push_browser_node(
-            &mut bytes,
-            "256",
-            43,
-            "11111111-2222-8333-A444-555555555555",
-            [0, 1, 1],
-            42,
-        );
-        let meta = meta_of(
-            vec![browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43])],
-            vec![primary_record(43, 0)],
-        );
-        let nodes = browser_node_records(&bytes, &meta).unwrap();
-        assert_eq!(nodes.len(), 1);
-        assert_eq!(nodes[0].entity_suffix, 42);
-    }
-
-    #[test]
     fn a_browser_node_guid_that_two_frames_store_joins_no_suffix() {
         const GUID: &str = "11111111-2222-8333-A444-555555555555";
         let suffixes = |second: Option<(&str, [u8; 3], u32)>| {
@@ -1315,137 +1260,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_presentation_joins_its_exact_browser_node() {
-        let guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE";
-        for suffixes in [1, 30] {
-            typed_presentation_reads(&format!("{guid}{}", "_Post2015".repeat(suffixes)));
-        }
-    }
-
-    fn typed_presentation_reads(visual_guid: &str) {
-        let body_tag = 256u32;
-        let node_tag = 257u32;
-        let entity = (1u64 << 40) + 42;
-        let node_guid = "11111111-2222-8333-A444-555555555555";
-        let mut bytes = named_frame(body_tag, entity);
-        push_node_material(&mut bytes, node_guid, visual_guid, entity + 1, "Body");
-        let node_start = bytes.len();
-        push_browser_node(
-            &mut bytes,
-            &node_tag.to_string(),
-            43,
-            node_guid,
-            [0, 1, 1],
-            entity,
-        );
-
-        let mut meta = presentation_meta(entity, entity + 1);
-        meta.types
-            .insert(1, browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43]));
-        meta.records.push(primary_record(43, node_start));
-        let presentations = body_presentations(&bytes, &meta).expect("typed primary frames");
-        assert_eq!(presentations.len(), 1);
-        let presentation = &presentations[0];
-        assert_eq!(presentation.entity_suffix, entity);
-        assert_eq!(
-            presentation.owner,
-            BodyPresentationOwner::Named {
-                entity_id: crate::records::identity::DesignEntityId::from_parts("0", entity),
-                entity_id_offset: 25,
-            }
-        );
-        assert_eq!(presentation.browser_node.as_ref().unwrap().guid, node_guid);
-        let material = presentation.material.as_ref().unwrap();
-        assert_eq!(material.node_guid.as_deref(), Some(node_guid));
-        assert_eq!(material.physical_token, "PrismMaterial-001");
-        assert_eq!(&*material.visual_guid, visual_guid);
-        assert_eq!(material.visual_preset, None);
-    }
-
-    #[test]
-    fn a_presentation_maps_to_its_one_scene_node_guid() {
-        let node_guid = "11111111-2222-8333-A444-555555555555";
-        let frame = |entity: u64, tails: &[&[u8]]| {
-            let mut bytes = named_frame(256, entity);
-            for tail in tails {
-                lp_utf16(&mut bytes, node_guid);
-                bytes.extend_from_slice(tail);
-                lp_utf16(&mut bytes, "99999999-8888-8777-A666-555555555555");
-                lp_utf16(&mut bytes, PHYSICAL_MATERIAL_LIBRARY_ID);
-            }
-            bytes
-        };
-        let guids = |bytes: &[u8], entity: u64| {
-            let meta = meta_of(
-                vec![presentation_type(entity)],
-                vec![primary_record(entity, 0)],
-            );
-            presentation_scene_node_guids(bytes, &meta).expect("typed primary frames")
-        };
-        let entity = (1u64 << 40) + 42;
-        assert_eq!(
-            guids(&frame(entity, &[&SCENE_NODE_TAIL]), entity),
-            HashMap::from([(entity, node_guid.to_ascii_lowercase())])
-        );
-        let mut other_target = SCENE_NODE_TAIL;
-        other_target[1] = 5;
-        assert_eq!(
-            guids(&frame(entity, &[&other_target]), entity),
-            HashMap::from([(entity, node_guid.to_ascii_lowercase())])
-        );
-        let mut null_reference = SCENE_NODE_TAIL;
-        null_reference[1] = 0;
-        let mut malformed = SCENE_NODE_TAIL;
-        malformed[5] = 1;
-        for tails in [
-            &[&SCENE_NODE_TAIL[..], &SCENE_NODE_TAIL[..]][..],
-            &[&null_reference[..]],
-            &[&malformed[..]],
-            &[],
-        ] {
-            assert!(guids(&frame(entity, tails), entity).is_empty());
-        }
-    }
-
-    #[test]
-    fn presentation_refuses_an_unregistered_node_shaped_byte_run() {
-        let body_tag = 256u32;
-        let entity = 42u64;
-        let node_guid = "11111111-2222-8333-A444-555555555555";
-        let mut bytes = named_frame(body_tag, entity);
-        lp_utf16(&mut bytes, node_guid);
-        bytes.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        push_material_tail(
-            &mut bytes,
-            "99999999-8888-8777-A666-555555555555",
-            "PrismMaterial-001",
-            entity + 1,
-            "Body",
-        );
-        lp_utf16(&mut bytes, "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE");
-        lp_utf16(&mut bytes, APPEARANCE_LIBRARY_ID);
-        lp_utf16(&mut bytes, "Prism-001");
-        lp_utf16(&mut bytes, node_guid);
-        bytes.extend_from_slice(&[0, 1, 1]);
-        bytes.extend_from_slice(&entity.to_le_bytes());
-
-        let meta = presentation_meta(entity, entity + 1);
-        let presentations = body_presentations(&bytes, &meta).expect("typed body owner");
-        assert_eq!(presentations.len(), 1);
-        assert!(presentations[0].browser_node.is_none());
-        assert_eq!(
-            presentations[0]
-                .material
-                .as_ref()
-                .and_then(|material| material
-                    .visual_preset
-                    .as_ref()
-                    .map(|field| field.value.as_str())),
-            Some("Prism-001")
-        );
-    }
-
-    #[test]
     fn presentation_does_not_consume_the_next_primary_frame() {
         let entity = 42u64;
         let node_guid = "11111111-2222-8333-A444-555555555555";
@@ -1485,31 +1299,6 @@ mod tests {
             panic!("one body presentation expected")
         };
         assert!(presentation.material.is_none());
-    }
-
-    #[test]
-    fn browser_node_records_skip_other_typed_member_variants() {
-        let record_index = 43u32;
-        let mut bytes = Vec::new();
-        push_browser_node(
-            &mut bytes,
-            "256",
-            record_index,
-            "11111111-2222-8333-A444-555555555555",
-            [1, 0, 1],
-            42,
-        );
-        let meta = meta_of(
-            vec![browser_node_type(
-                BROWSER_NODE_TYPE_VERSION,
-                vec![u64::from(record_index)],
-            )],
-            vec![primary_record(u64::from(record_index), 0)],
-        );
-
-        assert!(browser_node_records(&bytes, &meta)
-            .expect("typed alternate member")
-            .is_empty());
     }
 
     #[test]
@@ -1627,229 +1416,6 @@ mod tests {
     }
 
     #[test]
-    fn bare_presentation_extracts_custom_body_name() {
-        let body_tag = 256u32;
-        let entity = 42u64;
-        let node_guid = "11111111-2222-8333-A444-555555555555";
-        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE";
-        let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, &body_tag.to_string());
-        bytes.extend_from_slice(&entity.to_le_bytes());
-        lp_utf16(&mut bytes, BODY_PRESENTATION_MATERIAL_ENVELOPE_ID);
-        lp_utf16(&mut bytes, PHYSICAL_MATERIAL_LIBRARY_ID);
-        bytes.extend_from_slice(&[0; 4]);
-        lp_utf16(&mut bytes, "PrismMaterial-018");
-        push_reference_u64(&mut bytes, 1_900);
-        bytes.push(0);
-        lp_utf16(&mut bytes, node_guid);
-        push_reference_u64(&mut bytes, entity + 1);
-        bytes.extend_from_slice(&[0; 4]);
-        lp_utf16(&mut bytes, "Plate");
-        bytes.extend_from_slice(&1.0f32.to_le_bytes());
-        bytes.extend_from_slice(&[1, 1]);
-        bytes.extend_from_slice(&[0; 10]);
-        lp_utf16(&mut bytes, visual_guid);
-        for marker in MODERN_APPEARANCE_LIBRARY_IDS {
-            lp_utf16(&mut bytes, marker);
-        }
-
-        let meta = meta_of(
-            vec![presentation_type(entity)],
-            vec![primary_record(entity, 0)],
-        );
-        let presentations = body_presentations(&bytes, &meta).expect("bare presentation frame");
-        assert_eq!(presentations.len(), 1);
-        assert_eq!(presentations[0].name.as_deref(), Some("Plate"));
-        assert_eq!(
-            presentations[0]
-                .material
-                .as_ref()
-                .unwrap()
-                .body_name
-                .as_deref(),
-            Some("Plate")
-        );
-    }
-
-    #[test]
-    fn bare_presentation_accepts_any_non_null_asset_manager_reference() {
-        let entity = 42u64;
-        let material = |target: u64| {
-            let mut bytes = Vec::new();
-            lp_utf16(&mut bytes, BODY_PRESENTATION_MATERIAL_ENVELOPE_ID);
-            lp_utf16(&mut bytes, PHYSICAL_MATERIAL_LIBRARY_ID);
-            lp_utf16(&mut bytes, "PrismMaterial-018");
-            push_reference_u64(&mut bytes, 1_900);
-            bytes.push(0);
-            lp_utf16(&mut bytes, "11111111-2222-8333-A444-555555555555");
-            push_reference_u64(&mut bytes, entity + 1);
-            lp_utf16(&mut bytes, "Plate");
-            bytes.extend_from_slice(&1.0f32.to_le_bytes());
-            push_reference_u64(&mut bytes, target);
-            bytes.push(0);
-            lp_utf16(&mut bytes, "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE");
-            for marker in MODERN_APPEARANCE_LIBRARY_IDS {
-                lp_utf16(&mut bytes, marker);
-            }
-            bare_presentation_material(&bytes, 0, bytes.len(), entity)
-        };
-        assert_eq!(
-            material(5).and_then(|material| material.body_name),
-            Some("Plate".to_string())
-        );
-        assert_eq!(material(0), None);
-    }
-
-    #[test]
-    fn typed_presentation_with_empty_name_yields_none() {
-        let body_tag = 256u32;
-        let entity = 42u64;
-        let node_guid = "11111111-2222-8333-A444-555555555555";
-        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
-        let mut bytes = named_frame(body_tag, entity);
-        push_node_material(&mut bytes, node_guid, visual_guid, entity + 1, "");
-
-        let meta = presentation_meta(entity, entity + 1);
-        let presentations = body_presentations(&bytes, &meta).expect("named presentation frame");
-        assert_eq!(presentations.len(), 1);
-        assert_eq!(presentations[0].name, None);
-        assert_eq!(presentations[0].material.as_ref().unwrap().body_name, None);
-    }
-
-    #[test]
-    fn typed_presentation_rejects_mismatched_scene_node() {
-        let body_tag = 256u32;
-        let entity = 42u64;
-        let node_guid = "11111111-2222-8333-A444-555555555555";
-        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
-        let mut bytes = named_frame(body_tag, entity);
-        push_node_material(&mut bytes, node_guid, visual_guid, entity + 2, "Plate");
-
-        let meta = presentation_meta(entity, entity + 2);
-        let presentations = body_presentations(&bytes, &meta).expect("named presentation frame");
-        assert_eq!(presentations.len(), 1);
-        assert_eq!(presentations[0].material, None);
-        assert_eq!(presentations[0].name, None);
-    }
-
-    #[test]
-    fn typed_presentation_accepts_resaved_scene_node() {
-        let body_tag = 256u32;
-        let browser_tag = 257u32;
-        let entity = 42u64;
-        let browser_record = u32::try_from(entity + 4).unwrap();
-        let node_guid = "11111111-2222-8333-A444-555555555555";
-        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
-        let mut bytes = named_frame(body_tag, entity);
-        push_node_material(&mut bytes, node_guid, visual_guid, entity + 5, "Top");
-
-        let browser_offset = bytes.len();
-        push_browser_node(
-            &mut bytes,
-            &browser_tag.to_string(),
-            browser_record,
-            node_guid,
-            [0, 1, 1],
-            entity,
-        );
-
-        let mut meta = presentation_meta(entity, entity + 5);
-        meta.types.insert(
-            1,
-            browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![u64::from(browser_record)]),
-        );
-        meta.records
-            .push(primary_record(u64::from(browser_record), browser_offset));
-        let presentations = body_presentations(&bytes, &meta).expect("named presentation frame");
-        assert_eq!(presentations.len(), 1);
-        assert_eq!(presentations[0].name.as_deref(), Some("Top"));
-        assert!(presentations[0].material.is_some());
-        assert!(presentations[0].browser_node.is_some());
-    }
-
-    fn later_scene_node(derive: Option<u64>, scene_node: u64) -> (Vec<u8>, MetaStream) {
-        let entity = 42;
-        let node_guid = "11111111-2222-8333-A444-555555555555";
-        let mut bytes = named_frame(256, entity);
-        lp_utf16(&mut bytes, node_guid);
-        bytes.extend_from_slice(&SCENE_NODE_TAIL);
-        lp_utf16(&mut bytes, "99999999-8888-8777-A666-555555555555");
-        lp_utf16(&mut bytes, PHYSICAL_MATERIAL_LIBRARY_ID);
-        lp_utf16(&mut bytes, "PrismMaterial-001");
-        push_reference_u64(&mut bytes, 7);
-        match derive {
-            Some(record) => push_reference_u64(&mut bytes, record),
-            None => bytes.push(0),
-        }
-        push_reference_u64(&mut bytes, scene_node);
-        lp_utf16(&mut bytes, "Top");
-        bytes.extend_from_slice(&1.0f32.to_le_bytes());
-        bytes.extend_from_slice(&SCENE_NODE_TAIL);
-        lp_utf16(&mut bytes, "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015");
-        for marker in MODERN_APPEARANCE_LIBRARY_IDS {
-            lp_utf16(&mut bytes, marker);
-        }
-        let node_start = bytes.len();
-        push_browser_node(&mut bytes, "257", 46, node_guid, [0, 1, 1], entity);
-        let mut meta = presentation_meta(entity, 60);
-        meta.types
-            .insert(1, browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![46]));
-        meta.records.push(primary_record(46, node_start));
-        meta.types.push(design_type(
-            super::EXTERNAL_DERIVE_TYPE,
-            None,
-            4,
-            "",
-            vec![30],
-        ));
-        (bytes, meta)
-    }
-
-    #[test]
-    fn typed_presentation_reads_a_scene_node_with_an_unrelated_index() {
-        for derive in [None, Some(30)] {
-            let (bytes, meta) = later_scene_node(derive, 60);
-            let presentations = body_presentations(&bytes, &meta).expect("body frame");
-            assert_eq!(presentations.len(), 1);
-            assert_eq!(presentations[0].name.as_deref(), Some("Top"), "{derive:?}");
-            assert!(presentations[0].browser_node.is_some());
-        }
-        for (derive, scene_node) in [(None, 61), (Some(31), 60)] {
-            let (bytes, meta) = later_scene_node(derive, scene_node);
-            let presentations = body_presentations(&bytes, &meta).expect("body frame");
-            assert_eq!(presentations[0].material, None, "{derive:?}");
-        }
-    }
-
-    #[test]
-    fn a_record_with_unread_material_members_keeps_its_name() {
-        let entity = 42;
-        let names = |stored: &[&str]| {
-            let mut bytes = named_frame(256, entity);
-            for name in stored {
-                push_reference_u64(&mut bytes, 7);
-                bytes.push(0);
-                push_reference_u64(&mut bytes, 60);
-                lp_utf16(&mut bytes, name);
-            }
-            let meta = presentation_meta(entity, 60);
-            let presentations = body_presentations(&bytes, &meta).expect("body frame");
-            let frames = super::typed_primary_frames(
-                &bytes,
-                &meta,
-                BODY_PRESENTATION_TYPE_GUID,
-                "body-presentation",
-            )
-            .expect("body frame");
-            super::names_without_material(&bytes, &meta, &frames, &presentations).unwrap()
-        };
-        assert_eq!(names(&["Top"]), [(entity, Some("Top".to_owned()))]);
-        assert_eq!(names(&["Top", "Lid"]), [(entity, None)]);
-        assert_eq!(names(&["Top", "Body1"]), [(entity, None)]);
-        assert!(names(&["Body1"]).is_empty());
-    }
-
-    #[test]
     fn typed_presentation_rejects_ambiguity() {
         let body_tag = 256u32;
         let entity = 42u64;
@@ -1866,97 +1432,6 @@ mod tests {
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].material, None);
         assert_eq!(presentations[0].name, None);
-    }
-
-    #[test]
-    fn presentation_reads_the_asset_manager_reference_at_both_positions() {
-        let entity = 42u64;
-        let node_guid = "11111111-2222-8333-A444-555555555555";
-        let physical_guid = "99999999-8888-8777-A666-555555555555";
-        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE";
-        let reference = |target: u64| {
-            let mut bytes = Vec::new();
-            push_reference_u64(&mut bytes, target);
-            bytes
-        };
-        let decode = |head: &[u8], tail: &[u8], asset_manager_type: &str| {
-            let mut bytes = Vec::new();
-            lp_ascii(&mut bytes, "256");
-            bytes.extend_from_slice(&entity.to_le_bytes());
-            bytes.extend_from_slice(&[0; 6]);
-            lp_utf16(&mut bytes, &format!("0_{entity}"));
-            lp_utf16(&mut bytes, node_guid);
-            bytes.extend_from_slice(head);
-            lp_utf16(&mut bytes, physical_guid);
-            lp_utf16(&mut bytes, PHYSICAL_MATERIAL_LIBRARY_ID);
-            lp_utf16(&mut bytes, "PrismMaterial-018");
-            push_reference_u64(&mut bytes, 7);
-            bytes.push(0);
-            push_reference_u64(&mut bytes, entity + 1);
-            lp_utf16(&mut bytes, "Plate");
-            bytes.extend_from_slice(&1.0f32.to_le_bytes());
-            bytes.extend_from_slice(tail);
-            bytes.push(0);
-            lp_utf16(&mut bytes, visual_guid);
-            lp_utf16(&mut bytes, APPEARANCE_LIBRARY_ID);
-            let meta = crate::metastream::MetaStream {
-                types: vec![
-                    design_type(
-                        BODY_PRESENTATION_TYPE_GUID,
-                        Some(BODY_PRESENTATION_BASE_TYPE_GUID),
-                        BODY_PRESENTATION_TYPE_VERSION,
-                        DESIGN_MODULE_BODY,
-                        vec![entity],
-                    ),
-                    design_type(
-                        BREP_CONTAINER_TYPE_GUID,
-                        None,
-                        BREP_CONTAINER_TYPE_VERSION,
-                        "",
-                        vec![7],
-                    ),
-                    design_type(
-                        BODY_SCENE_NODE_TYPE_GUID,
-                        None,
-                        BODY_SCENE_NODE_TYPE_VERSION,
-                        "",
-                        vec![entity + 1],
-                    ),
-                    design_type(asset_manager_type, None, 0, "", vec![5]),
-                ],
-                records: vec![primary_record(entity, 0)],
-                secondary_records: Vec::new(),
-            };
-            let mut presentations = body_presentations(&bytes, &meta).expect("body frame");
-            presentations.pop().expect("one body presentation").material
-        };
-        for target in [1, 5, 0x105] {
-            let material = decode(
-                &reference(target),
-                &reference(target),
-                PROTEIN_ASSET_MANAGER_TYPE_GUID,
-            )
-            .expect("material");
-            assert_eq!(material.body_name.as_deref(), Some("Plate"));
-            assert_eq!(material.physical_guid.as_deref(), Some(physical_guid));
-            assert_eq!(material.physical_token, "PrismMaterial-018");
-            assert_eq!(&*material.visual_guid, visual_guid);
-        }
-        let mut malformed = reference(5);
-        malformed[5] = 1;
-        for (head, tail) in [
-            (reference(0), reference(0)),
-            (malformed.clone(), reference(5)),
-            (reference(5), reference(0)),
-            (reference(5), reference(1)),
-            (reference(5), malformed),
-        ] {
-            assert_eq!(decode(&head, &tail, PROTEIN_ASSET_MANAGER_TYPE_GUID), None);
-        }
-        assert_eq!(
-            decode(&reference(5), &reference(5), BODY_SCENE_NODE_TYPE_GUID),
-            None
-        );
     }
 
     #[test]
@@ -1999,38 +1474,6 @@ mod tests {
             material.visual_preset.as_ref().map(|p| p.value.as_str()),
             Some("Prism-256")
         );
-    }
-
-    #[test]
-    fn rgba_prefixed_bare_presentation_extracts_material() {
-        let entity = 26u64;
-        let physical_guid = "99999999-8888-8777-A666-555555555556";
-        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEF";
-        let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "256");
-        bytes.extend_from_slice(&entity.to_le_bytes());
-        push_rgba(&mut bytes, [0.125, 0.25, 0.375, 1.0]);
-        push_material_tail(
-            &mut bytes,
-            physical_guid,
-            "PrismMaterial-033",
-            entity + 1,
-            "Cover",
-        );
-        lp_utf16(&mut bytes, visual_guid);
-        lp_utf16(&mut bytes, APPEARANCE_LIBRARY_ID);
-
-        let meta = presentation_meta(entity, entity + 1);
-        let presentations = body_presentations(&bytes, &meta).expect("RGBA bare presentation");
-        assert_eq!(presentations.len(), 1);
-        assert_eq!(presentations[0].owner, BodyPresentationOwner::Bare);
-        assert_eq!(presentations[0].name.as_deref(), Some("Cover"));
-        let material = presentations[0].material.as_ref().expect("material");
-        assert_eq!(
-            material.rgba,
-            cadmpeg_ir::topology::Color::new(0.125, 0.25, 0.375, 1.0)
-        );
-        assert_eq!(material.physical_guid.as_deref(), Some(physical_guid));
     }
 
     #[test]

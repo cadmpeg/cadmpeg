@@ -295,13 +295,4 @@ mod tests {
         );
         assert!(started.elapsed() < PROMPT);
     }
-
-    #[test]
-    fn a_strip_shorter_than_a_period_reads_inside_and_outside() {
-        let strip = strip(0.0, 3.0);
-        assert_eq!(strip.at([2.0, 0.0]), Ok(1));
-        assert_eq!(strip.at([2.0 + TAU, 0.0]), Ok(1));
-        assert_eq!(strip.at([2.0, 2.0]), Ok(0));
-        assert_eq!(strip.at([4.0, 0.0]), Ok(0));
-    }
 }

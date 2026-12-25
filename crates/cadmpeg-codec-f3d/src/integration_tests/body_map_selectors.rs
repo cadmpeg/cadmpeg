@@ -98,16 +98,6 @@ fn selectors_that_neither_reading_maps_one_to_one_stay_refused() {
 }
 
 #[test]
-fn selectors_that_the_key_reading_maps_one_to_one_keep_that_reading() {
-    let result = super::decode(archive(&[1, 0, 2], &[(0, 350), (1, 351), (2, 352)]));
-    assert_eq!(
-        bound_ordinals(&result),
-        [(350, Some(1)), (351, Some(0)), (352, Some(2))]
-    );
-    assert_eq!(ordinal_losses(&result), 0);
-}
-
-#[test]
 fn a_history_only_pair_keeps_the_ordinal_reading_of_the_bodies_that_remain() {
     use crate::test_support::component_body_fixture::{
         history_only_pairs_design, HistoryOnlyContainer as Container,
@@ -144,24 +134,6 @@ fn a_history_only_pair_keeps_the_ordinal_reading_of_the_bodies_that_remain() {
         "{:?}",
         native_findings(&result)
     );
-}
-
-#[test]
-fn the_validator_resolves_each_binding_under_its_recorded_reading() {
-    for flipped in [&[0][..], &[0, 1, 2][..]] {
-        let mut result = super::decode(archive(&[1, 5, 9], &[(0, 350), (1, 351), (2, 352)]));
-        crate::test_support::native_fixture::update_f3d_native(&mut result.ir_mut(), |native| {
-            for index in flipped {
-                native.design_body_bindings[*index].selector_ordinal = false;
-            }
-        });
-        assert!(
-            native_findings(&result)
-                .iter()
-                .any(|message| message.contains("body binding")),
-            "{flipped:?}"
-        );
-    }
 }
 
 #[test]

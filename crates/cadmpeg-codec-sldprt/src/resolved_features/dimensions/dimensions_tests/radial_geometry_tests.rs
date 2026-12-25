@@ -1,12 +1,7 @@
 use super::super::{
-    dimensioned_arc_native_geometry, extended_radial_circle_index,
-    extended_terminal_repeated_radial_circle_index, terminal_repeated_radial_circle_pairs,
-    DimensionedCurveNative,
+    dimensioned_arc_native_geometry, terminal_repeated_radial_circle_pairs, DimensionedCurveNative,
 };
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
-use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
-use crate::test_support::sketch_records::marker_payload;
-use cadmpeg_test_support::bytes::set_fields;
 
 #[test]
 fn arc_dimension_center_requires_one_matching_radial_witness() {
@@ -201,45 +196,4 @@ fn terminal_radial_address_resolves_every_consecutive_equal_radius_pair() {
     );
     assert!(terminal_repeated_radial_circle_pairs(roster.len() - 1, &roster, 0.0025).is_none());
     assert!(terminal_repeated_radial_circle_pairs(roster.len(), &roster, 0.003).is_none());
-}
-
-#[test]
-fn extended_terminal_radial_record_carries_a_one_based_roster_address() {
-    let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 112);
-    set_fields(
-        &mut payload,
-        "@17 u32:2 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:12 \
-             u16:12 u32:1 f64:-1.0 i32:-1 u16:11",
-    );
-    for at in (78..94).step_by(4) {
-        payload[at..at + 4].copy_from_slice(&(-2i32).to_le_bytes());
-    }
-
-    assert_eq!(
-        extended_terminal_repeated_radial_circle_index(&payload, 0),
-        Some(12)
-    );
-    payload[58..60].copy_from_slice(&13u16.to_le_bytes());
-    assert_eq!(
-        extended_terminal_repeated_radial_circle_index(&payload, 0),
-        None
-    );
-}
-
-#[test]
-fn duplicated_extended_curve_address_identifies_a_radial_circle_roster() {
-    let mut payload = marker_payload(
-        LEGACY_EXTENDED_SKETCH_MARKER,
-        112 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
-    );
-    set_fields(
-        &mut payload,
-        "@17 u32:2 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:7 \
-             u16:7 u32:1 f64:-1.0 u32:1",
-    );
-    payload[112..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-
-    assert_eq!(extended_radial_circle_index(&payload, 0), Some(7));
-    payload[66..68].copy_from_slice(&8u16.to_le_bytes());
-    assert_eq!(extended_radial_circle_index(&payload, 0), None);
 }

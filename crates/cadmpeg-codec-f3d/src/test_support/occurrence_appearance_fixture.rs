@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-appearance records, and a generated design that stores them.
 
-use std::io::{Cursor, Write};
-
-use super::assembly_fixture::{f3d_with_xref_placements_and_records, XREF_ROLE};
 use super::body_map_fixture::f3d_with_breps_design_and_assets;
 use super::component_design::{nested_local_component_design_with, ExtraRecord};
 use super::protein_fixture::generated_instance_properties_for;
 use super::smbh_geometry_fixture::synthetic_geometry_smbh;
 use super::zip_fixture::protein_asset;
-use super::{indexed_header, lp_utf16, push_reference_u64};
-use crate::records::body_ownership::COMPONENT_GUID;
+use super::{lp_utf16, push_reference_u64};
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 
 const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
@@ -104,42 +100,7 @@ impl Record {
     }
 }
 
-pub(crate) const EXTERNAL_OCCURRENCE: u64 = 10;
-
-pub(crate) fn f3d_without_body_with_occurrence_appearance(record: &Record, asset: bool) -> Vec<u8> {
-    let mut records = Vec::new();
-    indexed_header(&mut records, *b"257", record.component);
-    records.extend_from_slice(&[0; 8]);
-    let appearance = u64::try_from(records.len()).expect("record offset");
-    indexed_header(&mut records, *b"258", 600);
-    records.extend(record.payload());
-    let archive = f3d_with_xref_placements_and_records(
-        "assembly-design",
-        "root.f3d",
-        &[("part.f3d", XREF_ROLE, crate::xref::IDENTITY_ROWS)],
-        None,
-        &records,
-        &[
-            (COMPONENT_GUID, u64::from(record.component), 0),
-            (TYPE_GUID, 600, appearance),
-        ],
-    );
-    if !asset {
-        return archive;
-    }
-    let mut zip = zip::ZipWriter::new_append(Cursor::new(archive)).expect("the archive");
-    zip.start_file(
-        "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
-        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
-    )
-    .expect("the asset entry");
-    zip.write_all(&protein_asset(&generated_instance_properties_for(
-        record.visual,
-    )))
-    .expect("the asset");
-    zip.finish().expect("the archive").into_inner()
-}
-
+/// The strings of the body-presentation record of the generated body.
 #[derive(Clone, Copy)]
 pub(crate) struct BodyRecord {
     pub(crate) material: &'static str,

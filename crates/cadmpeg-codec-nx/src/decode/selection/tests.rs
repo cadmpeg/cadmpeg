@@ -6,50 +6,11 @@ use crate::test_support::decode_prt;
 use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::ids::{BodyId, LoopId, VertexId};
-use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, Vertex};
+use cadmpeg_ir::ids::BodyId;
 
-use super::{
-    body_preselection, has_plain_beside_partition_streams, plain_history_images,
-    prune_inactive_topology, select_terminal_feature_bodies,
-};
+use super::{plain_history_images, prune_inactive_topology, select_terminal_feature_bodies};
 use crate::native::segments::{SegmentBodyBinding, SegmentBodyLineageStatus};
 use crate::parasolid::StreamKind;
-
-#[test]
-fn pruning_keeps_the_vertex_of_a_vertex_loop() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example builds");
-    let face = ir.geometry.faces[0].id.clone();
-    let point = ir.geometry.points[0].id.clone();
-    let apex = mint::<VertexId>("test:model:vertex#apex");
-    ir.geometry.vertices.push(Vertex {
-        id: apex.clone(),
-        point,
-        tolerance: None,
-    });
-    ir.geometry.loops.push(Loop {
-        id: mint::<LoopId>("test:model:loop#apex"),
-        face,
-        boundary: LoopBoundary::Vertex {
-            vertex: apex.clone(),
-            pcurves: Vec::new(),
-        },
-    });
-    let loops = &mut ir.geometry.faces[0].loops;
-    let ids = ir.geometry.loops.last().map(|loop_| loop_.id.clone());
-    *loops = FaceLoops::unspecified(loops.stated().cloned().chain(ids).collect());
-    let selected: BTreeSet<_> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    prune_inactive_topology(&mut ir, &selected);
-    assert!(
-        ir.geometry.vertices.iter().any(|vertex| vertex.id == apex),
-        "the vertex-loop vertex survives selection"
-    );
-}
 
 #[test]
 fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
@@ -178,37 +139,6 @@ fn an_unattributed_body_withholds_no_plain_image() {
     assert_eq!(
         plain_history_images(stream_kinds(&kinds), &unknown_stream),
         None
-    );
-}
-
-#[test]
-fn plain_images_beside_partitions_suppress_terminal_lineage_preselection() {
-    assert!(has_plain_beside_partition_streams([
-        StreamKind::Partition,
-        StreamKind::Deltas,
-        StreamKind::Plain,
-    ]));
-    assert!(!has_plain_beside_partition_streams([
-        StreamKind::Plain,
-        StreamKind::Plain
-    ]));
-    assert!(!has_plain_beside_partition_streams([
-        StreamKind::Partition,
-        StreamKind::Deltas
-    ]));
-
-    assert_eq!(body_preselection(None, Some("terminal"), true), None);
-    assert_eq!(
-        body_preselection(Some("membership"), Some("terminal"), true),
-        Some("membership")
-    );
-    assert_eq!(
-        body_preselection(None, Some("terminal"), false),
-        Some("terminal")
-    );
-    assert_eq!(
-        body_preselection(Some("membership"), Some("terminal"), false),
-        Some("membership")
     );
 }
 

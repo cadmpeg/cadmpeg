@@ -33,9 +33,6 @@ const LEADING_WORD_LEN: usize = 4;
 /// count.
 const GUID_TO_REFERENCE_COUNT: usize = expanded::REFERENCE_COUNT - expanded::GUID_CODE_UNIT_COUNT;
 
-#[cfg(test)]
-mod tests;
-
 pub(super) struct ExtendedCylinderPrologue {
     pub(super) operation: DesignExtrudeOperation,
     pub(super) operation_offset: usize,

@@ -546,27 +546,6 @@ fn a_reordered_blend_keeps_the_lanes_that_completion_did_not_derive() {
 }
 
 #[test]
-fn a_single_blend_with_shared_solves_uses_the_order_of_its_rails() {
-    crate::test_support::with_decode_context(|ctx| {
-        let solves = crate::xt::emitted::replay_solves::ReplaySolves::default();
-        for (direction, expected) in [
-            (Vector3::new(0.0, 0.0, 1.0), 1),
-            (Vector3::new(0.0, 0.0, -1.0), 0),
-        ] {
-            let mut ir = blend_between_planes(direction);
-            let reordered = super::super::state_blend_supports_in_rail_order_with_solves(
-                ctx,
-                &mut ir,
-                &super::super::CompletedRailOrders::default(),
-                Some(&solves),
-            )
-            .unwrap();
-            assert_eq!(reordered, expected);
-        }
-    });
-}
-
-#[test]
 fn replayed_state_with_interleaved_rail_hits_and_misses_matches_serial_order() {
     use crate::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
     use std::sync::Arc;

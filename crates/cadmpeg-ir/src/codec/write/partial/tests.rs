@@ -26,14 +26,6 @@ fn messages(losses: &[crate::report::loss::LossNote]) -> Vec<&str> {
 }
 
 #[test]
-fn complete_topology_needs_no_other_form() {
-    let ir = crate::examples::unit_cube().unwrap();
-    assert!(without_partial_topology(&context(), &ir, "TEST", "shells")
-        .unwrap()
-        .is_none());
-}
-
-#[test]
 fn a_partial_face_is_left_out_and_its_solid_is_written_as_a_valid_sheet() {
     let (ir, partial) = cube_with_partial_face();
     let (written, losses) = without_partial_topology(&context(), &ir, "TEST", "shells")

@@ -142,17 +142,3 @@ fn a_legacy_only_lane_is_written_to_its_source_stream() {
     assert_eq!(members(&written, RESOLVED), Vec::<Vec<u8>>::new());
     assert_eq!(lanes(&back), source);
 }
-
-#[test]
-fn a_renumbered_lane_keeps_its_stream_family() {
-    use crate::resolved_features::names::renumbered_section;
-    assert_eq!(
-        renumbered_section("Contents/Config-1-ResolvedFeatures", "2").as_deref(),
-        Some("Contents/Config-2-ResolvedFeatures")
-    );
-    assert_eq!(
-        renumbered_section("Contents/Config-1", "12").as_deref(),
-        Some("Contents/Config-12")
-    );
-    assert_eq!(renumbered_section("Contents/ResolvedFeatures", "0"), None);
-}

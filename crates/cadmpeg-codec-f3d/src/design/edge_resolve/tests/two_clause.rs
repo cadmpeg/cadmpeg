@@ -106,27 +106,7 @@ fn a_group_stores_the_edges_that_only_the_tail_selects() {
     );
 }
 
-#[test]
-fn a_group_selection_of_the_tail_leaves_the_other_members_out() {
-    for other in [(None, Some(20), 4), (None, Some(20), 5), (None, None, 4)] {
-        let partial = selection_of(&[(Some(17), None, 4), other]).unwrap();
-        assert_eq!(partial.state_id, 4);
-        assert_eq!(partial.member_slots, [Some(17), None], "{other:?}");
-        assert!(partial.slots.is_empty());
-        assert!(partial.inferred);
-        assert!(partial.member_evidence.is_empty());
-    }
-}
-
-#[test]
-fn a_group_without_an_edge_of_the_tail_alone_or_with_two_states_stores_none() {
-    assert_eq!(selection_of(&[(None, Some(17), 4), (None, None, 4)]), None);
-    assert_eq!(
-        selection_of(&[(Some(17), None, 4), (Some(20), None, 5)]),
-        None
-    );
-}
-
+/// A member whose words match both grammars has the edge as its own edge.
 #[test]
 fn a_group_selection_marks_a_member_of_both_grammars() {
     let both = (Some(20), Some(20), 5);

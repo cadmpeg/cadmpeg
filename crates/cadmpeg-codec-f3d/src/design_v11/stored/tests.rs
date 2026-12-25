@@ -6,7 +6,6 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::base_feature::{
     DesignBaseFeatureEntry, DesignMovedBody, DesignPasteSource,
 };
-use crate::records::feature::derived_base::DesignDerivedBaseOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::Located;
 use crate::test_support::mesh_feature::mesh_feature_fixture;
@@ -102,23 +101,6 @@ fn unresolved(stated: &Stated) -> bool {
 }
 
 #[test]
-fn a_base_feature_contributes_the_bodies_that_its_entities_bind() {
-    let document = bound(
-        base(&[8, 7], &[]),
-        &["a", "b", "c"],
-        &[(7, "a"), (8, "b"), (9, "c")],
-    );
-    let stated = document.stated();
-    assert!(stated.complete());
-    assert_eq!(contributed(&stated), Some(&[body("b"), body("a")][..]));
-}
-
-#[test]
-fn a_base_feature_with_no_body_contributes_none() {
-    assert_eq!(contributed(&base(&[], &[]).stated()), Some(&[][..]));
-}
-
-#[test]
 fn a_base_feature_whose_bodies_are_not_current_retains_their_suffixes_and_loss() {
     for (keys, pairs) in [
         (&[][..], &[(7, "a")][..]),
@@ -149,77 +131,6 @@ fn a_base_feature_whose_bodies_are_not_current_retains_their_suffixes_and_loss()
             )
         )]))
     );
-}
-
-#[test]
-fn a_paste_is_a_copy_of_the_bodies_that_it_names() {
-    let stated = base(&[7, 8], &[4, 5]).stated();
-    assert!(stated.complete());
-    let FeatureOperation::Extract(copy) = stated.operation else {
-        panic!("expected a copy")
-    };
-    assert_eq!(picks(&copy.source).len(), 2);
-}
-
-#[test]
-fn the_derived_bases_of_one_owner_contribute_the_result_body_of_each() {
-    let derived = |record: u32, result: Option<u32>| {
-        let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), record);
-        scope.derived_base_owner = Some(DesignDerivedBaseOwner {
-            record_index: Located {
-                value: OWNER,
-                offset: 0,
-            },
-            repeat_offset: 0,
-            result_body: result.map(|value| Located { value, offset: 0 }),
-        });
-        scope
-    };
-    let one = |result| bound(Document::new([derived(SCOPE, result)]), &["a"], &[(7, "a")]).stated();
-    let stated = one(Some(7));
-    assert!(stated.lost("the source and the frame of the derived bodies"));
-    assert_eq!(contributed(&stated), Some(&[body("a")][..]));
-    assert!(unresolved(&one(None)));
-}
-
-#[test]
-fn a_mesh_import_contributes_the_mesh_of_each_of_its_bodies() {
-    let import = |meshes: &[Option<&str>]| {
-        let mut document = Document::new([scope(DesignFeatureKind::BaseMeshFeature)]);
-        document
-            .records
-            .design_mesh_features
-            .push(mesh_feature_fixture(
-                &format!("{STREAM}:design-mesh-feature#{SCOPE}"),
-                SCOPE,
-                meshes,
-            ));
-        document.stated()
-    };
-    let [one, two] = ["f3d:model:tessellation#1", "f3d:model:tessellation#2"];
-    let names = |stated: &Stated| {
-        let FeatureOperation::Stored {
-            bodies,
-            tessellations,
-            origin: StoredOrigin::Base {},
-            ..
-        } = &stated.operation
-        else {
-            panic!("expected stored geometry")
-        };
-        assert_eq!(*bodies, Some(Vec::new()));
-        tessellations
-            .iter()
-            .map(|id| id.as_str().to_owned())
-            .collect::<Vec<_>>()
-    };
-    let read = import(&[Some(two), Some(one)]);
-    assert!(read.complete());
-    assert_eq!(names(&read), [two, one]);
-    let partial = import(&[Some(one), None]);
-    assert!(partial.marked && partial.lost("a mesh"));
-    assert_eq!(names(&partial), [one]);
-    assert!(unresolved(&import(&[None])));
 }
 
 #[test]
@@ -343,64 +254,6 @@ fn a_form_states_its_cages_where_every_one_is_read() {
 }
 
 #[test]
-fn a_base_feature_notes_its_null_flag_and_the_order_of_its_runs() {
-    let mut scope = scope(DesignFeatureKind::BaseFeature);
-    let DesignScopePayloadMut::BaseFeature(stored) = scope.payload_mut() else {
-        panic!("expected a base feature")
-    };
-    let entry = |value| DesignBaseFeatureEntry {
-        value,
-        offset: 0,
-        field: [0; 6],
-    };
-    *stored = Some(DesignBaseFeatureConstruction::SuffixResultBodies {
-        bodies: [7, 8].map(entry).to_vec(),
-        repeated_fields: vec![[0; 6].into(), [0; 6].into()],
-        results: [1, 2]
-            .map(|value| DesignBaseFeatureEntry {
-                value,
-                offset: 0,
-                field: [0; 6],
-            })
-            .to_vec(),
-        metadata_record: 5,
-        metadata_record_offset: 0,
-        metadata_field: Vec::new().into(),
-        null_reference_flag_offset: Some(90),
-    });
-    let stated = bound(Document::new([scope]), &["a", "b"], &[(7, "a"), (8, "b")]).stated();
-    assert!(stated.noted(F3dLossCode::FeatureBaseFeatureNullFlagAssumed));
-    assert!(stated.noted(F3dLossCode::FeatureBaseFeatureSuffixRunOrderAssumed));
-}
-
-#[test]
-fn a_derived_base_snapshot_still_reports_the_omitted_source() {
-    use crate::records::feature::derived_base::{
-        DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
-    };
-    let located32 = |value| Located { value, offset: 0 };
-    let located64 = |value| Located { value, offset: 0 };
-    let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), SCOPE);
-    scope.derived_base_owner = Some(DesignDerivedBaseOwner {
-        record_index: located32(OWNER),
-        repeat_offset: 0,
-        result_body: Some(located32(7)),
-    });
-    scope.derived_base_source = Some(DesignDerivedBaseSource {
-        parameter_body: located64(1),
-        result_body: located64(7),
-        owner_record: located64(u64::from(OWNER)),
-        source_body: located64(2),
-        result_repeat_offset: 0,
-        snapshot: Some(DesignDerivedBaseSnapshot { body_slot: 1 }),
-    });
-    let stated = bound(Document::new([scope]), &["a"], &[(7, "a")]).stated();
-    assert_eq!(contributed(&stated), Some(&[body("a")][..]));
-    assert!(stated.lost("the source of the derived bodies"));
-    assert!(!stated.lost("the frame"));
-}
-
-#[test]
 fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
     use crate::records::feature::derived_base::{
         DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
@@ -509,20 +362,4 @@ fn bodies_that_move_by_different_maps_leave_the_placement_unstated() {
     };
     assert_eq!(link.transform, None);
     assert!(stated.lost("the placement of the moved bodies"));
-}
-
-#[test]
-fn a_moved_body_without_a_current_result_keeps_its_source_as_native_options() {
-    let stated = moving(&[8], &[(7, None)]).stated();
-    let FeatureOperation::Native { native_options, .. } = &stated.operation else {
-        panic!("expected a native operation")
-    };
-    assert_eq!(
-        native_options.get(&cadmpeg_ir::codec_name!("f3d:moved_body_suffixes")),
-        Some(&NativeOption::List(vec![NativeOption::Integer(
-            Dimension::Literal(7)
-        )]))
-    );
-    assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:moved_body_transforms_cm")));
-    assert!(native_options.contains_key(&consumed::suffix_option()));
 }

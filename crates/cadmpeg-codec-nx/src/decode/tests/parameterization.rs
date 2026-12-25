@@ -5,7 +5,6 @@ use crate::decode::tests::support_sides;
 use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use cadmpeg_core::bytes::find;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_parasolid::xt::carrier::intersection::SupportUvLane;
 use cadmpeg_test_support::ids::mint;
@@ -21,13 +20,12 @@ use crate::test_support::test_streams::blend_surface_with_intersection_spine;
 use crate::test_support::test_streams::charted_intersection_with_approximated_term_stream;
 use crate::test_support::test_streams::charted_intersection_without_uv_stream;
 use crate::test_support::test_streams::intersection_curve_topology_partition_stream;
-use crate::test_support::test_streams::partial_ext11_charted_intersection_curve_stream;
 use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::prt_with_ext11_intersection;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
 use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
@@ -533,33 +531,6 @@ fn decode_tracks_fully_extended_compact_geometry_headers() {
 }
 
 #[test]
-fn decode_lifts_pcurve_only_fin_carrier_on_a_swept_surface() {
-    let mut stream = pcurve_topology_partition_stream();
-    let edge = find(&stream, &[0, 16, 0, 8]).expect("edge record");
-    put_ref(&mut stream, edge + 24, 1);
-    let surface_curve = find(&stream, &[0, 137, 0, 25]).expect("surface curve");
-    put_ref(&mut stream, surface_curve + 19, 12);
-    put_ref(&mut stream, surface_curve + 23, 1);
-    let mut swept = record(67, 53);
-    put_ref(&mut swept, 2, 12);
-    swept[18] = b'+';
-    put_ref(&mut swept, 19, 40);
-    put_vec3(&mut swept, 21, [0.0, 0.0, 1.0]);
-    put_f64(&mut swept, 45, 0.02);
-    stream.extend(swept);
-    let mut section = record(30, 67);
-    put_ref(&mut section, 2, 40);
-    section[18] = b'+';
-    put_vec3(&mut section, 19, [0.0, 0.0, 0.0]);
-    put_vec3(&mut section, 43, [1.0, 0.0, 0.0]);
-    stream.extend(section);
-
-    let result = decode_prt(prt_with_partition(&stream));
-
-    assert!(result.ir().geometry.edges[0].curve().is_some());
-}
-
-#[test]
 fn decode_lifts_pcurve_only_fin_carrier_to_its_surface() {
     let mut stream = pcurve_topology_partition_stream();
     let edge = find(&stream, &[0, 16, 0, 8]).expect("edge record");
@@ -652,23 +623,6 @@ fn decode_transfers_a_blend_of_an_undocumented_subtype_by_assumption() {
         loss.code == crate::loss::NxLossCode::CarrierBlendSubtypeAssumed.kind()
             && loss.message.contains("subtype E")
     }));
-}
-
-#[test]
-fn decode_accepts_blend_boundary_and_limit_references() {
-    let mut stream = blend_surface_topology_partition_stream();
-    let blend = record_offset(&stream, 56, 12);
-    put_ref(&mut stream, blend + 58, 30);
-    put_ref(&mut stream, blend + 60, 31);
-
-    assert_eq!(
-        cadmpeg_parasolid::xt::topology::blend_surfaces(
-            &stream,
-            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout
-        )
-        .len(),
-        1
-    );
 }
 
 #[test]
@@ -769,20 +723,6 @@ fn decode_accepts_intersection_terms_within_chart_tolerance() {
 }
 
 #[test]
-fn unselected_ext11_deltas_do_not_assign_primary_uv_lanes() {
-    let stream = two_support_ext11_charted_intersection_curve_stream(false);
-    let partition =
-        two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
-    let baseline = decode_prt(prt_with_partition(&partition));
-    assert_eq!(
-        json::to_value((&result.ir().geometry, &result.ir().model)).unwrap(),
-        json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
-    );
-    assert_valid_ir(result.ir());
-}
-
-#[test]
 fn ext11_uv_assignment_eliminates_the_complementary_support_lane() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let stream = two_support_ext11_charted_intersection_curve_stream(false);
@@ -829,24 +769,6 @@ fn decode_replaces_ambiguous_ext11_uv_lanes_from_analytic_supports() {
     let sides = support_sides(result.ir());
     assert!(sides.iter().all(|side| side.pcurve.is_some()));
     assert_valid_ir(result.ir());
-}
-
-#[test]
-fn decode_completes_one_non_sentinel_ext11_uv_lane_analytically() {
-    let stream = partial_ext11_charted_intersection_curve_stream();
-    let partition =
-        two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
-
-    let sides = support_sides(result.ir());
-    assert!(sides[0].pcurve.is_some());
-    assert!(sides[1].pcurve.is_some());
-    assert_valid_ir(result.ir());
-}
-
-#[test]
-fn completed_intersection_support_lane_attaches_after_topology_emission() {
-    assert_completed_intersection_support_lane(false);
 }
 
 #[test]

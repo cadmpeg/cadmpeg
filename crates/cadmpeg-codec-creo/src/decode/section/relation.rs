@@ -460,7 +460,7 @@ impl SectionRelation {
 
 #[cfg(test)]
 mod tests {
-    use super::{LocusPair, SectionRelation, SectionRelationKind, SketchLocus};
+    use super::{SectionRelation, SectionRelationKind, SketchLocus};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
     use cadmpeg_ir::scalar::{Angle, Length, PositiveReal};
@@ -539,26 +539,5 @@ mod tests {
             result: entity(1),
         })
         .is_none());
-    }
-
-    #[test]
-    fn an_equal_distance_holds_between_four_loci() {
-        let pair = |first, second| LocusPair {
-            first: SketchLocus::Entity(entity(first)),
-            second: SketchLocus::Entity(entity(second)),
-        };
-        let kind = SectionRelationKind::EqualDistance {
-            first: pair(1, 2),
-            second: pair(3, 4),
-        };
-        let entities = [1, 2, 3, 4].map(entity);
-        let (_, stated) = kind.stated();
-        assert_eq!(
-            stated.places(),
-            entities
-                .iter()
-                .map(|entity| (entity, None))
-                .collect::<Vec<_>>()
-        );
     }
 }

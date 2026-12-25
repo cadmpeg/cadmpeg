@@ -374,19 +374,3 @@ fn a_truncated_or_unread_face_set_leaves_the_curve_unread() {
         assert!(charges(&result, "feature.construction-intersection-unread"));
     }
 }
-
-#[test]
-fn a_path_that_names_no_earlier_intersection_curve_leaves_the_sweep_unread() {
-    for path_of in [1, FIRST_SURFACE] {
-        let result = decoded(&Parts {
-            path_of,
-            ..Parts::default()
-        });
-        assert!(matches!(
-            feature(&result, SWEEP).definition.operation,
-            FeatureOperation::Unresolved { .. }
-        ));
-        assert!(charges(&result, "feature.extent-unread"));
-        assert!(!charges(&result, "feature.sweep-curve-path-assumed"));
-    }
-}

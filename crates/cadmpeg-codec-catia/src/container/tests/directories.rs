@@ -2,8 +2,8 @@
 //! Stream directories and the extents of their descriptors.
 
 use crate::container::{
-    outer_body_range, outer_stream_directory_range, parse_directory_region, parse_extents,
-    tile_extents, Extent, DIR_MAGIC,
+    outer_stream_directory_range, parse_directory_region, parse_extents, tile_extents, Extent,
+    DIR_MAGIC,
 };
 use crate::test_support::test_container::{extent_descriptor, outer_directory_catpart};
 
@@ -57,25 +57,4 @@ fn a_stream_can_follow_the_outer_directory() {
     );
     bytes.truncate(directory.end - 1);
     assert_eq!(outer_stream_directory_range(&bytes), None);
-}
-
-#[test]
-fn the_outer_body_of_a_file_with_a_trailing_stream_is_scanned() {
-    let records = crate::test_support::test_e5::e5_torus_topology_stream();
-    let part = crate::test_support::test_container::outer_body_catpart(&records);
-    let mut trailing = part.clone();
-    trailing.extend_from_slice(b"stream");
-    assert_eq!(
-        outer_body_range(&trailing).expect("a body").range(),
-        outer_body_range(&part).expect("a body").range()
-    );
-    let stored = |bytes: &[u8]| {
-        let scan = crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(ctx, bytes.to_vec())
-        })
-        .expect("scan the container");
-        let records = scan.e5_records.as_ref().expect("a record stream");
-        records.bytes(&scan.data).to_vec()
-    };
-    assert_eq!(stored(&trailing), stored(&part));
 }

@@ -232,7 +232,6 @@ pub(crate) enum Stored {
 #[derive(Clone)]
 pub(crate) enum Property {
     Integer(u8),
-    MinusOne,
     Integers(Vec<u8>),
     Reals(Vec<f64>),
     Octets(Vec<u8>),
@@ -392,10 +391,6 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
             value.extend([names.token(name), 0x81, 0xe8]);
             match property {
                 Property::Integer(stored) => value.extend([0x00, 0x1c, empty, 0x81 + stored]),
-                Property::MinusOne => {
-                    value.extend([0x00, 0x1c, empty]);
-                    value.extend(escaped(u32::MAX));
-                }
                 Property::Integers(stored) => {
                     let count = 0x81 + u8::try_from(stored.len()).expect("integer count");
                     value.extend([0x20, 0x1c, empty, count, 0x81]);
@@ -514,7 +509,6 @@ const MM_ALIAS: u8 = 0x45;
 pub(crate) const VP_GLOBAL: u8 = 0x46;
 pub(crate) const VP_MESH: u8 = 0x47;
 pub(crate) const VP_LINE: u8 = 0x48;
-pub(crate) const VP_ASM: u8 = 0x50;
 pub(crate) const VP_EDGE: u8 = 0x51;
 const MATERIAL_LITERAL: u8 = 0x49;
 const STRING: u8 = 0x4a;

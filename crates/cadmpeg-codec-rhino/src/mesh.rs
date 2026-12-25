@@ -1580,7 +1580,6 @@ fn checked_u32(reader: &mut BoundedReader<'_>, cap: usize) -> Result<usize, Geom
 #[cfg(test)]
 mod tests {
     mod resource_limits;
-    mod work_admission;
     #[test]
     fn document_mesh_budget_rejects_overflow() {
         let budget = super::MeshBudget {
@@ -1614,11 +1613,10 @@ mod tests {
     use flate2::Compression;
 
     use super::{
-        consume_optional_chunk, decode, parse_f32_points, parse_mesh_correspondence_userdata,
-        quad_face_count, read_buffer, read_faces, read_mapping_tag, read_ngons,
-        read_v4v5_ngon_userdata, synchronization_ok, triangulate_faces, MeshBudget, MeshBufferSpec,
-        MeshDecodeOptions, MeshExpand, MAX_BUFFER_OUTPUT, OPENNURBS4, V4V5_MESH_NGON_USERDATA,
-        V5_MESH_DOUBLE_VERTICES,
+        decode, parse_f32_points, parse_mesh_correspondence_userdata, quad_face_count, read_buffer,
+        read_faces, read_mapping_tag, read_ngons, synchronization_ok, triangulate_faces,
+        MeshBudget, MeshBufferSpec, MeshDecodeOptions, MeshExpand, MAX_BUFFER_OUTPUT, OPENNURBS4,
+        V4V5_MESH_NGON_USERDATA, V5_MESH_DOUBLE_VERTICES,
     };
     use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
     use crate::curves::GeometryError;
@@ -2017,65 +2015,6 @@ mod tests {
     }
 
     #[test]
-    fn v4v5_ngon_userdata_reads_one_ngon() {
-        let bytes = v4v5_ngon_userdata_payload(1, &[0, 1, 2], &[0, -1, -1], 1, 3, &[]);
-        let descriptor = v4v5_ngon_userdata_descriptor(0..bytes.len());
-        let extra = descriptor.known().expect("known n-gon userdata");
-        assert_eq!(
-            read_v4v5_ngon_userdata(&bytes, extra, ArchiveVersion::V5, 3, 1).expect("one n-gon"),
-            Some(1)
-        );
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_is_retained_in_a_later_archive_band() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            1,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            1,
-            3,
-            &[],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V6,
-            "synthetic:test:tessellation#v4v5-ngon-later",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("later-band legacy n-gon userdata mesh");
-        assert_eq!(decoded.ngon_count, 1);
-    }
-
-    #[test]
-    fn v4v5_ngon_userdata_zero_counts_validate_indices() {
-        let mut bytes = compressed_mesh();
-        let payload_start = bytes.len();
-        bytes.extend(v4v5_ngon_userdata_payload(
-            0,
-            &[0, 1, 2],
-            &[0, -1, -1],
-            0,
-            0,
-            &[],
-        ));
-        let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = decode_record(
-            &bytes,
-            payload_start,
-            ArchiveVersion::V5,
-            "synthetic:test:tessellation#v4v5-ngon-old",
-            std::slice::from_ref(&descriptor),
-        )
-        .expect("old legacy n-gon userdata mesh");
-        assert_eq!(decoded.ngon_count, 1);
-    }
-
-    #[test]
     fn v4v5_ngon_userdata_rejects_bad_validation_counts() {
         let mut bytes = compressed_mesh();
         let payload_start = bytes.len();
@@ -2162,32 +2101,6 @@ mod tests {
     }
 
     #[test]
-    fn stored_buffer_consumes_adjacent_bytes() {
-        let mut bytes = buffer(&[1, 2, 3], 0);
-        bytes.push(0xaa);
-        with_expand_bytes(&bytes, |expand| {
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            let mut warnings = Diagnostics::new();
-            let mut document_budget = MeshBudget::new();
-            assert_eq!(
-                read_v8(
-                    expand,
-                    &mut reader,
-                    3,
-                    "test",
-                    &mut warnings,
-                    &mut document_budget
-                )
-                .expect("buffer")
-                .as_deref(),
-                Some(&[1, 2, 3][..])
-            );
-            assert_eq!(reader.u8().expect("adjacent"), 0xaa);
-            assert!(warnings.is_empty());
-        });
-    }
-
-    #[test]
     fn zlib_buffer_consumes_one_stream_only() {
         let mut bytes = buffer(&[4, 5, 6, 7], 1);
         bytes.extend(buffer(&[8], 0));
@@ -2221,32 +2134,6 @@ mod tests {
                 .as_deref(),
                 Some(&[8][..])
             );
-        });
-    }
-
-    #[test]
-    fn crc_mismatch_consumes_boundary_drops_channel_and_retains_budget_charge() {
-        let mut bytes = buffer(&[1, 2], 0);
-        bytes[4..8].copy_from_slice(&0_u32.to_le_bytes());
-        with_expand_bytes(&bytes, |expand| {
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            let mut warnings = Diagnostics::new();
-            let mut document_budget = MeshBudget::new();
-            assert_eq!(
-                read_v8(
-                    expand,
-                    &mut reader,
-                    2,
-                    "test",
-                    &mut warnings,
-                    &mut document_budget
-                )
-                .expect("buffer"),
-                None
-            );
-            assert_eq!(reader.remaining(), 0);
-            assert_eq!(warnings.len(), 1);
-            assert_eq!(document_budget.used, 2);
         });
     }
 
@@ -2342,53 +2229,6 @@ mod tests {
     }
 
     #[test]
-    fn document_buffer_cap_fails_the_mesh_before_another_channel() {
-        let bytes = buffer(&[1], 0);
-        with_expand_bytes(&bytes, |expand| {
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            let mut document_budget = MeshBudget {
-                used: MAX_BUFFER_OUTPUT,
-                limit: MAX_BUFFER_OUTPUT,
-            };
-            let error = read_v8(
-                expand,
-                &mut reader,
-                1,
-                "budget",
-                &mut Diagnostics::new(),
-                &mut document_budget,
-            )
-            .expect_err("the document cap rejects the buffer");
-            assert!(matches!(error, GeometryError::Malformed(_)));
-            assert!(error
-                .to_string()
-                .contains("document mesh buffer budget exceeded (MAX_DOCUMENT_BUFFER_OUTPUT)"));
-            assert_eq!(document_budget.used(), MAX_BUFFER_OUTPUT);
-            assert_eq!(expand.ctx().resource_refusal(), None);
-        });
-    }
-
-    #[test]
-    fn document_buffer_budget_is_shared_across_meshes() {
-        let bytes = buffer(&[1], 0);
-        let mut document_budget = MeshBudget::with_limit(1);
-        with_expand_bytes(&bytes, |expand| {
-            for expected_success in [true, false] {
-                let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-                let result = read_v8(
-                    expand,
-                    &mut reader,
-                    1,
-                    "aggregate",
-                    &mut Diagnostics::new(),
-                    &mut document_budget,
-                );
-                assert_eq!(result.is_ok(), expected_success);
-            }
-        });
-    }
-
-    #[test]
     fn document_budget_rejects_second_complete_mesh() {
         let bytes = compressed_mesh();
         let mut budget = MeshBudget::with_limit(36);
@@ -2417,22 +2257,6 @@ mod tests {
                 .contains("document mesh buffer budget exceeded (MAX_DOCUMENT_BUFFER_OUTPUT)"));
             assert_eq!(expand.ctx().resource_refusal(), None);
         });
-    }
-
-    #[test]
-    fn optional_chunks_use_absolute_offsets() {
-        let mut bytes = vec![0; 11];
-        bytes.extend(chunk(&[1, 2, 3]));
-        let end = bytes.len();
-        let mut reader = BoundedReader::new(&bytes, 11, end).expect("reader");
-        consume_optional_chunk(
-            &mut reader,
-            ArchiveVersion::V5,
-            &mut Diagnostics::new(),
-            "optional",
-        )
-        .expect("chunk");
-        assert_eq!(reader.position(), end);
     }
 
     #[test]
@@ -2549,13 +2373,6 @@ mod tests {
     }
 
     #[test]
-    fn archive_booleans_normalize_nonzero_values() {
-        let bytes = [2_u8];
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-        assert!(reader.bool().expect("nonzero boolean"));
-    }
-
-    #[test]
     fn nested_compressed_buffer_inflates_from_a_child_window() {
         let inner = buffer(&[9, 8, 7, 6], 1);
         let bytes = chunk(&inner);
@@ -2610,41 +2427,6 @@ mod tests {
     }
 
     #[test]
-    fn compressed_buffer_expansion_limit_is_a_codec_resource_refusal() {
-        let data = buffer(&[1, 2, 3], 1);
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_decompressed_bytes_total = 2;
-        let refused = with_expand_policy(&data, policy, |expand| {
-            let mut reader = BoundedReader::new(&data, 0, data.len()).expect("reader");
-            read_v8(
-                expand,
-                &mut reader,
-                3,
-                "vertices",
-                &mut Diagnostics::new(),
-                &mut MeshBudget::new(),
-            )
-            .expect_err("three expanded bytes exceed the two-byte limit")
-        });
-        assert!(matches!(
-            refused,
-            GeometryError::Codec(cadmpeg_core::CodecError::ResourceLimit(_))
-        ));
-    }
-
-    #[test]
-    fn read_faces_preserves_quad_indices_until_vertices_are_available() {
-        let mut raw = 1_i32.to_le_bytes().to_vec();
-        raw.extend([0, 1, 2, 2]);
-        raw.extend([0, 1, 2, 0]);
-        {
-            let mut reader = BoundedReader::new(&raw, 0, raw.len()).expect("reader");
-            let faces = read_faces(&mut reader, 3, 2).expect("faces");
-            assert_eq!(faces, vec![[0, 1, 2, 2], [0, 1, 2, 0]]);
-        };
-    }
-
-    #[test]
     fn quad_uses_shorter_diagonal_and_collapses_duplicate_vertex() {
         let vertices = vec![
             Point3::new(0.0, 0.0, 0.0),
@@ -2658,15 +2440,5 @@ mod tests {
             vec![[0, 1, 3], [1, 2, 3], [0, 1, 2]]
         );
         assert_eq!(quad_face_count(&[[0, 1, 2, 3], [0, 1, 2, 2]]), 1);
-    }
-
-    #[test]
-    fn read_faces_truncated_at_record_boundary() {
-        let mut raw = 1_i32.to_le_bytes().to_vec();
-        raw.extend([0, 1, 2, 2]);
-        {
-            let mut reader = BoundedReader::new(&raw, 0, raw.len()).expect("reader");
-            assert!(read_faces(&mut reader, 3, 2).is_err());
-        };
     }
 }

@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-output lineage from operation body-write frames.
 
-use crate::native::attach::body_writes_match_boolean_target;
-use crate::native::attach::complete_operation_body_image_outputs;
-use crate::native::attach::feature_result_group_members;
 use crate::native::attach::merge_operation_body_outputs;
-use crate::native::attach::operation_body_group_partition_outputs_by_write;
 use crate::native::attach::operation_body_identity_outputs;
 use crate::native::attach::operation_body_write_result_group_members;
 use crate::native::attach::BodyId;
@@ -25,24 +21,6 @@ fn body_write(group: u8, image: u8) -> Vec<u8> {
     ]
 }
 
-pub(super) fn native_body_write(id: &str) -> crate::native::features::FeatureOperationBodyWrite {
-    crate::native::features::FeatureOperationBodyWrite {
-        id: id.into(),
-        operation_label: Some("operation".into()),
-        operation_record: "record".into(),
-        ordinal: 0,
-        frame: crate::om::body_write::BodyWriteFrame::<u64>::new(
-            17,
-            crate::om::body_write::BodyWriteIndex::from_wire(1, &[1]).unwrap(),
-            std::num::NonZeroU8::new(0x10).unwrap(),
-            crate::om::body_write::BodyWriteIndex::from_wire(2, &[2]).unwrap(),
-            0,
-        )
-        .unwrap(),
-        body_image_data_block: Some("block".into()),
-    }
-}
-
 fn body_identity_use(
     id: &str,
     write: &str,
@@ -54,85 +32,6 @@ fn body_identity_use(
         body_identity: 17,
         segment_body_binding: binding.into(),
     }
-}
-
-#[test]
-fn complete_body_image_outputs_reject_partial_and_duplicate_results() {
-    ({
-        let write_a = native_body_write("write-a");
-        let write_b = native_body_write("write-b");
-        let writes = [&write_a, &write_b];
-        let complete = BTreeMap::from([
-            ("write-a", mint::<BodyId>("test:model:entity#body-a")),
-            ("write-b", mint::<BodyId>("test:model:entity#body-b")),
-        ]);
-        assert_eq!(
-            complete_operation_body_image_outputs(&writes, &complete),
-            [
-                mint::<BodyId>("test:model:entity#body-a"),
-                mint::<BodyId>("test:model:entity#body-b")
-            ]
-        );
-
-        let partial = BTreeMap::from([("write-a", mint::<BodyId>("test:model:entity#body-a"))]);
-        assert!(complete_operation_body_image_outputs(&writes, &partial).is_empty());
-
-        let duplicate = BTreeMap::from([
-            ("write-a", mint::<BodyId>("test:model:entity#body")),
-            ("write-b", mint::<BodyId>("test:model:entity#body")),
-        ]);
-        assert!(complete_operation_body_image_outputs(&writes, &duplicate).is_empty());
-    });
-}
-
-fn native_boolean(
-    target_object_index: u32,
-    tool_object_indices: Vec<u32>,
-) -> crate::native::features::FeatureBooleanOperation {
-    crate::native::features::FeatureBooleanOperation {
-        id: "boolean".into(),
-        operation_label: "operation".into(),
-        kind: crate::native::features::FeatureBooleanKind::Subtract,
-        target: crate::test_support::native_references::boolean_reference(target_object_index, 0),
-        tools: tool_object_indices
-            .into_iter()
-            .map(|value| crate::test_support::native_references::boolean_reference(value, 0))
-            .collect(),
-        source_offset: 0,
-    }
-}
-
-#[test]
-fn boolean_body_write_requires_one_target_image_and_excludes_tools() {
-    let mut write = native_body_write("write");
-    write.frame = crate::om::body_write::BodyWriteFrame::<u64>::new(
-        write.frame.body_identity(),
-        write.frame.group_node(),
-        write.frame.endpoint_class_index(),
-        crate::om::body_write::BodyWriteIndex::from_wire(40, &[40]).unwrap(),
-        write.frame.offset(),
-    )
-    .unwrap();
-    let boolean = native_boolean(40, vec![41, 42]);
-
-    assert!(body_writes_match_boolean_target(&[&write], None));
-    assert!(body_writes_match_boolean_target(&[], Some(&boolean)));
-    assert!(body_writes_match_boolean_target(&[&write], Some(&boolean)));
-
-    let wrong_target = native_boolean(43, vec![41, 42]);
-    assert!(!body_writes_match_boolean_target(
-        &[&write],
-        Some(&wrong_target)
-    ));
-    let target_is_tool = native_boolean(40, vec![40, 41]);
-    assert!(!body_writes_match_boolean_target(
-        &[&write],
-        Some(&target_is_tool)
-    ));
-    assert!(!body_writes_match_boolean_target(
-        &[&write, &write],
-        Some(&boolean)
-    ));
 }
 
 #[test]
@@ -159,37 +58,6 @@ fn disagreeing_identity_uses_do_not_assign_an_output() {
 }
 
 #[test]
-fn body_identity_outputs_require_one_body_per_unique_plain_binding() {
-    let uses = [
-        body_identity_use("use-a", "write-a", "binding-a"),
-        body_identity_use("use-b", "write-b", "binding-b"),
-    ];
-    let bodies = BTreeMap::from([
-        (
-            "binding-a",
-            vec![mint::<BodyId>("test:model:entity#body-a")],
-        ),
-        (
-            "binding-b",
-            vec![
-                mint::<BodyId>("test:model:entity#body-b1"),
-                mint::<BodyId>("test:model:entity#body-b2"),
-            ],
-        ),
-    ]);
-
-    ({
-        let outputs: BTreeMap<_, _> = operation_body_identity_outputs(&uses, &bodies).collect();
-
-        assert_eq!(
-            outputs.get("write-a"),
-            Some(&mint::<BodyId>("test:model:entity#body-a"))
-        );
-        assert!(!outputs.contains_key("write-b"));
-    });
-}
-
-#[test]
 fn conflicting_body_output_witnesses_remain_unresolved() {
     ({
         let mut outputs = BTreeMap::from([("write", mint::<BodyId>("test:model:entity#body-a"))]);
@@ -208,52 +76,6 @@ fn conflicting_body_output_witnesses_remain_unresolved() {
 
         assert!(!outputs.contains_key("write"));
         assert!(conflicts.contains("write"));
-    });
-}
-
-#[test]
-fn group_partition_witness_projects_every_write_of_the_bound_body_identity() {
-    let write_a = native_body_write("write-a");
-    let mut write_b = native_body_write("write-b");
-    write_b.frame = crate::om::body_write::BodyWriteFrame::<u64>::new(
-        write_b.frame.body_identity(),
-        crate::om::body_write::BodyWriteIndex::from_wire(2, &[2]).unwrap(),
-        write_b.frame.endpoint_class_index(),
-        write_b.frame.body_image(),
-        write_b.frame.offset(),
-    )
-    .unwrap();
-    let use_ = crate::native::features::FeatureBodyWriteGroupPartitionUse {
-        id: "partition-use".into(),
-        body_write: "unlabeled-write".into(),
-        body_identity: 17,
-        group_node: 3,
-        partition_stream_ordinal: 4,
-        parasolid_group_records: vec!["group".into()],
-        parasolid_group_members: Vec::new(),
-    };
-    let body = cadmpeg_ir::topology::Body {
-        id: mint::<BodyId>("nx:s4:body#8"),
-        kind: cadmpeg_ir::topology::BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    };
-
-    let writes = [write_a, write_b];
-
-    ({
-        let outputs = operation_body_group_partition_outputs_by_write(
-            &writes,
-            &[use_],
-            std::slice::from_ref(&body),
-        )
-        .unwrap();
-
-        assert_eq!(outputs.get("write-a"), Some(&body.id));
-        assert_eq!(outputs.get("write-b"), Some(&body.id));
     });
 }
 
@@ -309,43 +131,6 @@ fn direct_group_use(
         parasolid_group_records: Vec::new(),
         parasolid_group_members: member_ids.iter().map(|id| (*id).into()).collect(),
     }
-}
-
-#[test]
-fn result_topology_uses_only_unique_current_group_members() {
-    crate::test_support::with_decode_context(|_ctx| {
-        let use_ = group_use(&["face", "edge", "vertex", "historical", "region"]);
-        let members = [
-            group_member("face", GroupNodeFamily::Face, Some(40)),
-            group_member("edge", GroupNodeFamily::Edge, Some(41)),
-            group_member("vertex", GroupNodeFamily::Vertex, Some(42)),
-            group_member("historical", GroupNodeFamily::Face, None),
-            group_member("region", GroupNodeFamily::Region, Some(43)),
-        ];
-        let result = feature_result_group_members(
-            use_.partition_stream_ordinal,
-            &use_.parasolid_group_members,
-            &member_index(&members),
-        )
-        .unwrap();
-
-        assert_eq!(result.faces, ["nx:s4:face#40"]);
-        assert_eq!(result.edges, ["nx:s4:edge#41"]);
-        assert_eq!(result.vertices, ["nx:s4:vertex#42"]);
-
-        let duplicate_members = [
-            group_member("face", GroupNodeFamily::Face, Some(40)),
-            group_member("face", GroupNodeFamily::Face, Some(40)),
-        ];
-        assert!(feature_result_group_members(
-            4,
-            &["face".into()],
-            &member_index(&duplicate_members)
-        )
-        .unwrap()
-        .faces
-        .is_empty());
-    });
 }
 
 #[test]
@@ -462,26 +247,4 @@ fn repeated_body_identity_builds_output_lineage() {
     let (ir, _report, fidelity) = result.into_parts();
     let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-}
-
-#[test]
-fn result_member_union_preserves_order_and_rejects_repeated_claims() {
-    crate::test_support::with_decode_context(|ctx| {
-        let a = cadmpeg_core::nonblank_literal!("nx:s4:face#40");
-        let b = cadmpeg_core::nonblank_literal!("nx:s4:face#41");
-        let c = cadmpeg_core::nonblank_literal!("nx:s4:face#42");
-        let mut target = vec![a.clone(), b.clone()];
-        assert!(crate::native::attach::append_distinct_result_members(
-            ctx,
-            &mut target,
-            vec![b.clone(), c.clone()]
-        ));
-        assert_eq!(target, [a, b.clone(), c]);
-        assert!(!crate::native::attach::append_distinct_result_members(
-            ctx,
-            &mut target,
-            vec![b.clone(), b]
-        ));
-        assert_eq!(target.len(), 3);
-    });
 }

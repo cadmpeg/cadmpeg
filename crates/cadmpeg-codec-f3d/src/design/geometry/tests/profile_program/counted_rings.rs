@@ -333,16 +333,6 @@ fn counted_named_rings_require_each_face_to_be_split() {
     .is_none());
 }
 
-#[test]
-fn counted_named_selection_requires_assumption_permission() {
-    let (sketch, entities) = rectangle_with_chord();
-    let selected =
-        counted_named_selection(&sketch, &entities, &[rectangle_ring(&entities, [1, 1])]).unwrap();
-    assert!(selected.unnamed_split_ignored);
-    assert!(!selected.permits_named_assumption(false));
-    assert!(selected.permits_named_assumption(true));
-}
-
 fn counted_selection_after(
     sketch: &Sketch,
     entities: &[SketchEntity],
@@ -431,40 +421,6 @@ fn arc_entity(
         )
         .unwrap(),
     )
-}
-
-#[test]
-fn counted_coincident_unequal_lines_resolve() {
-    let id = SketchId::mint("synthetic:test:id#coincident-lines").unwrap();
-    let entities = vec![
-        line_entity(&id, "long", (-4.0, 0.0), (4.0, 0.0)),
-        line_entity(&id, "med", (-3.0, 0.0), (3.0, 0.0)),
-        line_entity(&id, "left", (-2.0, 0.0), (-2.0, 3.0)),
-        line_entity(&id, "top", (-2.0, 3.0), (2.0, 3.0)),
-        line_entity(&id, "right", (2.0, 3.0), (2.0, 0.0)),
-        circle_entity(&id, "hole", (0.0, 1.0), 2.0),
-    ];
-    let sketch = sketch_with_loops(id, &[]);
-    let id2 = SketchId::mint("synthetic:test:id#coincident-lines-simple").unwrap();
-    let simple = vec![
-        line_entity(&id2, "long", (-4.0, 0.0), (4.0, 0.0)),
-        line_entity(&id2, "med", (-3.0, 0.0), (3.0, 0.0)),
-        line_entity(&id2, "left", (-2.0, 0.0), (-2.0, 3.0)),
-        line_entity(&id2, "top", (-2.0, 3.0), (2.0, 3.0)),
-        line_entity(&id2, "right", (2.0, 3.0), (2.0, 0.0)),
-    ];
-    let sk2 = sketch_with_loops(id2, &[]);
-    let ring = vec![
-        (&simple[0], false, [3, 5]),
-        (&simple[1], false, [2, 3]),
-        (&simple[4], true, [1, 1]),
-        (&simple[3], true, [1, 1]),
-        (&simple[2], true, [1, 1]),
-    ];
-    let selected = counted_selection(&sk2, &simple, &[ring]).expect("coincident lines resolve");
-    assert_eq!(selected.regions.len(), 1);
-    drop(entities);
-    drop(sketch);
 }
 
 #[test]

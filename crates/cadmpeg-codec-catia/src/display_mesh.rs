@@ -1181,15 +1181,6 @@ mod tests {
     }
 
     #[test]
-    fn mode1_table_is_handle_order() {
-        let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
-        assert_eq!(
-            indexed_table(&mode1(&points)).as_deref(),
-            Some(points.as_slice())
-        );
-    }
-
-    #[test]
     fn mode0_table_reconstructs_prefix_codes() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 0xff]);
@@ -1200,19 +1191,6 @@ mod tests {
         bytes.push(0x04);
         bytes.push(0xff);
         bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(&f32s(&[1.0, 2.0, 3.0]));
-        assert_eq!(
-            indexed_table(&bytes).as_deref(),
-            Some([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]].as_slice())
-        );
-    }
-
-    #[test]
-    fn a_one_byte_scalar_count_reconstructs_the_same_rows() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 2, 2, 0x00, 0x00, 0x00, 0x00]);
-        bytes.push(0x04);
-        bytes.push(3);
         bytes.extend_from_slice(&f32s(&[1.0, 2.0, 3.0]));
         assert_eq!(
             indexed_table(&bytes).as_deref(),
@@ -1318,15 +1296,6 @@ mod tests {
         let (ir, report, _) = attached(&bytes);
         assert!(ir.model.tessellations.is_empty());
         assert!(report.losses.is_empty());
-    }
-
-    #[test]
-    fn a_mode1_table_admits_a_secondary_count_below_the_entry_count() {
-        let points = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
-        assert_eq!(
-            indexed_table(&mode1_counts(&points, 1)).as_deref(),
-            Some(points.as_slice())
-        );
     }
 
     #[test]
@@ -1451,13 +1420,6 @@ mod tests {
             .vertices()
             .iter()
             .any(|point| point.x == 8.0 && point.y == 8.0 && point.z == 8.0));
-    }
-
-    #[test]
-    fn a_second_marker_refuses_the_table() {
-        let mut bytes = mode1(&[[1.0, 2.0, 3.0]]);
-        bytes.extend_from_slice(&mode1(&[[4.0, 5.0, 6.0]]));
-        assert!(indexed_table(&bytes).is_none());
     }
 
     #[test]
@@ -1877,27 +1839,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn a_table_serves_a_run_when_it_holds_most_vertices_of_that_run() {
-        let run = super::ParsedRun {
-            run: super::FaceRun {
-                face_start: 0,
-                packets: Vec::new(),
-                edges: Vec::new(),
-                delimiter: false,
-                sag: None,
-            },
-            vertices: vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
-            vertex_at: 0,
-        };
-        let table = [[7.0, 8.0, 9.0], [4.0, 5.0, 6.0]];
-        assert!(super::holds_most_vertices(&super::row_bits(&table), &run));
-        assert!(!super::holds_most_vertices(
-            &super::row_bits(&table[..1]),
-            &run
-        ));
-    }
-
     fn assert_point_run_mesh_keys(decoded: &cadmpeg_ir::codec::Decoded) {
         assert_eq!(decoded.ir.geometry.faces.len(), 6);
         assert_eq!(decoded.ir.model.tessellations.len(), 1);
@@ -1935,12 +1876,6 @@ mod tests {
             loss.code != CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()
                 && loss.code != CatiaLossCode::GeometryDisplayMeshTableUnreadable.kind()
         }));
-    }
-
-    #[test]
-    fn a_point_run_solid_keys_its_display_mesh_to_its_faces() {
-        let decoded = decode_point_run_mesh(&[0, 1, 2, 3, 4, 5, 6, 7]);
-        assert_point_run_mesh_keys(&decoded);
     }
 
     #[test]

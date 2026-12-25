@@ -28,12 +28,7 @@ pub(crate) fn plane_row(meta_stream: &str, identity: u64) -> SegmentType {
     )
 }
 
-pub(crate) fn plane_entity_row(meta_stream: &str, identity: u64) -> SegmentType {
-    let mut row = plane_row(meta_stream, identity);
-    row.set_version(1);
-    row
-}
-
+/// One row of a type other than the origin types that lists only `identity`.
 pub(crate) fn other_type_row(meta_stream: &str, identity: u64) -> SegmentType {
     type_row(
         meta_stream,

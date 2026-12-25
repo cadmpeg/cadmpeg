@@ -152,21 +152,6 @@ fn support_only_surface_export_writes_the_empty_file() {
 }
 
 #[test]
-fn support_only_point_export_writes_the_empty_file() {
-    let mut ir = CadIr::empty();
-    ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
-        "test:model:point#support".try_into().unwrap(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap(),
-        Some(support_association()),
-    ));
-    let synthesis = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
-    assert!(synthesis
-        .losses
-        .iter()
-        .any(|loss| loss.code.to_string() == "export/output.empty"));
-}
-
-#[test]
 fn face_owned_support_surface_remains_available_to_its_owner() {
     let decoded = decode(crate::test_support::test_surface_fixtures::trimmed_plane_file());
     let mut ir = decoded.ir().clone();

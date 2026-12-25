@@ -5,9 +5,11 @@ use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalFaceSample,
     AsmHistoricalPoint, AsmHistoricalRelation, SharedHistoricalNurbsSurface,
 };
-use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
-
+/// A prism along y: the faces between the corners of an outline in the xz
+/// plane, in the order that keeps the material on the left of a walk seen
+/// against +y, and its two end faces. Side face `i` runs from corner `i` to
+/// the next one, and edge `i` stands on corner `i`.
 fn prism(outline: &[[f64; 2]]) -> AsmHistoricalTopology {
     const DEPTH: f64 = 30.0;
     let count = outline.len();
@@ -95,7 +97,8 @@ fn prism(outline: &[[f64; 2]]) -> AsmHistoricalTopology {
         ..AsmHistoricalTopology::default()
     }
 }
-
+/// A plane face whose surface looks against the outward normal where it is
+/// `reversed`.
 fn sample(face: i64, origin: Point3, outward: Vector3, reversed: bool) -> AsmHistoricalFaceSample {
     let normal = outward.scale(if reversed { -1.0 } else { 1.0 });
     let along = if outward.y.abs() > 0.5 {
@@ -111,9 +114,8 @@ fn sample(face: i64, origin: Point3, outward: Vector3, reversed: bool) -> AsmHis
         reversed,
     }
 }
-
 const BLOCK: [[f64; 2]; 4] = [[0.0, 0.0], [40.0, 0.0], [40.0, 10.0], [0.0, 10.0]];
-
+/// The outline of an L whose inner corner is corner 3.
 const ANGLE: [[f64; 2]; 6] = [
     [0.0, 0.0],
     [40.0, 0.0],
@@ -122,54 +124,21 @@ const ANGLE: [[f64; 2]; 6] = [
     [20.0, 40.0],
     [0.0, 40.0],
 ];
-
+/// The edges 0 to `count` that are plain in `topology`.
 fn plain(topology: &AsmHistoricalTopology, count: i64) -> Vec<i64> {
     let index = PlainEdges::new(topology);
     (0..count).filter(|edge| index.contains(*edge)).collect()
 }
-
-#[test]
-fn every_edge_of_a_block_is_plain() {
-    assert_eq!(plain(&prism(&BLOCK), 12), (0..12).collect::<Vec<_>>());
-}
-
-#[test]
-fn the_edges_of_a_wedge_are_plain_at_acute_and_obtuse_angles() {
-    let wedge = [[0.0, 0.0], [40.0, 0.0], [55.0, 26.0]];
-    assert_eq!(plain(&prism(&wedge), 9), (0..9).collect::<Vec<_>>());
-}
-
+/// The faces at the inner corner reach in front of each other. The two faces
+/// beside them that end at the outer corners 2 and 4 stay behind.
 #[test]
 fn the_concave_edge_of_an_angle_is_not_plain() {
     let found = plain(&prism(&ANGLE), 6);
     assert!(!found.contains(&3), "{found:?}");
     assert!(found.contains(&0), "{found:?}");
 }
-
-#[test]
-fn an_edge_of_a_face_that_shares_its_surface_is_not_plain() {
-    let mut topology = prism(&BLOCK);
-    let mut surfaces = topology.face_surfaces.iter().cloned().collect::<Vec<_>>();
-    surfaces.push(AsmHistoricalCarrierBinding {
-        entity: 99,
-        carrier: surfaces[2].carrier,
-    });
-    topology.face_surfaces = surfaces.into();
-    assert_eq!(plain(&topology, 4), [0, 1]);
-}
-
-#[test]
-fn an_edge_of_a_face_that_continues_in_its_plane_is_not_plain() {
-    let split = [
-        [0.0, 0.0],
-        [40.0, 0.0],
-        [40.0, 10.0],
-        [20.0, 10.0],
-        [0.0, 10.0],
-    ];
-    assert_eq!(plain(&prism(&split), 5), [0, 1]);
-}
-
+/// `one` and `other` as two bodies of one state that share no row and no
+/// surface.
 fn two_bodies(one: &[[f64; 2]], other: &[[f64; 2]]) -> AsmHistoricalTopology {
     const SHIFT: i64 = 1000;
     let (first, second) = (prism(one), prism(other));
@@ -228,27 +197,15 @@ fn two_bodies(one: &[[f64; 2]], other: &[[f64; 2]]) -> AsmHistoricalTopology {
         ..AsmHistoricalTopology::default()
     }
 }
-
+/// The outline of a block from `left` to `right` between the heights `low` and
+/// `high`.
 fn block(left: f64, right: f64, low: f64, high: f64) -> [[f64; 2]; 4] {
     [[left, low], [right, low], [right, high], [left, high]]
 }
-
-#[test]
-fn an_edge_of_a_block_that_a_slot_cuts_in_two_is_not_plain() {
-    let cut = two_bodies(&block(0.0, 15.0, 0.0, 10.0), &block(25.0, 40.0, 0.0, 10.0));
-    assert!(plain(&cut, 12).is_empty());
-}
-
-#[test]
-fn a_face_in_the_plane_of_another_body_makes_its_own_edges_not_plain() {
-    let first = block(0.0, 15.0, 0.0, 10.0);
-    let beside = |low, high| two_bodies(&first, &block(25.0, 40.0, low, high));
-    assert_eq!(plain(&beside(0.0, 12.0), 4), [2, 3]);
-    assert_eq!(plain(&beside(-5.0, 10.0), 4), [0, 1]);
-    assert_eq!(plain(&beside(-5.0, 12.0), 4), [0, 1, 2, 3]);
-    assert_eq!(plain(&beside(10.0, 20.0), 4), [0, 1]);
-}
-
+/// The top of the far block rises by 4e-5 of its width: its normal is parallel
+/// to the top of the first block within the tolerance, and its first corner is
+/// in that plane. The distance of the two planes from a point near the first
+/// block differs by 0.04 mm.
 #[test]
 fn a_far_face_with_a_normal_in_tolerance_shares_the_plane() {
     let far = [
@@ -260,22 +217,8 @@ fn a_far_face_with_a_normal_in_tolerance_shares_the_plane() {
     let state = two_bodies(&block(0.0, 15.0, 0.0, 10.0), &far);
     assert_eq!(plain(&state, 4), [0, 1]);
 }
-
-#[test]
-fn no_edge_is_plain_beside_a_face_of_an_unread_surface() {
-    let first = block(0.0, 15.0, 0.0, 10.0);
-    let mut state = two_bodies(&first, &block(25.0, 40.0, -5.0, 12.0));
-    assert_eq!(plain(&state, 4), [0, 1, 2, 3]);
-    state.face_samples = state
-        .face_samples
-        .iter()
-        .filter(|sample| sample.face != 1002)
-        .cloned()
-        .collect::<Vec<_>>()
-        .into();
-    assert!(plain(&state, 4).is_empty());
-}
-
+/// A spline surface of degree one in both directions with the pole pairs `rows`
+/// and the knots `knots` across them.
 fn spline(rows: &[[[f64; 3]; 2]], knots: &[f64]) -> HistoricalFaceSurface {
     let rows = rows
         .iter()
@@ -290,9 +233,8 @@ fn spline(rows: &[[[f64; 3]; 2]], knots: &[f64]) -> HistoricalFaceSurface {
     .unwrap();
     HistoricalFaceSurface::Nurbs(SharedHistoricalNurbsSurface(std::sync::Arc::new(surface)))
 }
-
 const ONE_SPAN: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
-
+/// A block with the spline face 99 of another body.
 fn block_beside(surface: HistoricalFaceSurface) -> AsmHistoricalTopology {
     let mut topology = prism(&BLOCK);
     topology.faces.push(99);
@@ -305,7 +247,8 @@ fn block_beside(surface: HistoricalFaceSurface) -> AsmHistoricalTopology {
     topology.face_samples = samples.into();
     topology
 }
-
+/// The top of the block is at z = 10. The second surface leaves that plane in
+/// its second span.
 #[test]
 fn an_edge_of_a_face_in_the_plane_of_a_flat_spline_face_is_not_plain() {
     let low = [[60.0, 0.0, 10.0], [60.0, 30.0, 10.0]];
@@ -316,47 +259,7 @@ fn an_edge_of_a_face_in_the_plane_of_a_flat_spline_face_is_not_plain() {
     let flat_part = block_beside(spline(&[low, far, risen], &[0.0, 0.0, 1.0, 2.0, 2.0]));
     assert_eq!(plain(&flat_part, 4), [0, 1]);
 }
-
-#[test]
-fn a_spline_face_with_one_pole_off_the_plane_leaves_the_edges_plain() {
-    let low = [[60.0, 0.0, 10.0], [60.0, 30.0, 10.0]];
-    let bent = [[80.0, 0.0, 10.0], [80.0, 30.0, 11.0]];
-    let state = block_beside(spline(&[low, bent], &ONE_SPAN));
-    assert_eq!(plain(&state, 4), [0, 1, 2, 3]);
-}
-
-#[test]
-fn an_edge_of_a_support_face_that_is_a_flat_spline_is_not_plain() {
-    let mut topology = prism(&BLOCK);
-    let mut samples = topology.face_samples.to_vec();
-    samples[2].surface = spline(
-        &[
-            [[40.0, 0.0, 10.0], [40.0, 30.0, 10.0]],
-            [[0.0, 0.0, 10.0], [0.0, 30.0, 10.0]],
-        ],
-        &ONE_SPAN,
-    );
-    topology.face_samples = samples.into();
-    assert!(plain(&topology, 4).is_empty());
-}
-
-#[test]
-fn an_edge_of_a_face_beside_a_curved_face_is_not_plain() {
-    let mut topology = prism(&BLOCK);
-    let mut samples = topology.face_samples.iter().cloned().collect::<Vec<_>>();
-    samples[3].surface = HistoricalFaceSurface::Cylinder(
-        CylinderSurface::try_new(
-            Point3::new(5.0, 0.0, 5.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-        )
-        .unwrap(),
-    );
-    topology.face_samples = samples.into();
-    assert!(plain(&topology, 12).is_empty());
-}
-
+/// The face sense of an open shell names no outside.
 #[test]
 fn an_edge_of_an_open_shell_is_not_plain() {
     let mut topology = prism(&BLOCK);

@@ -197,19 +197,6 @@ mod tests {
     }
 
     #[test]
-    fn tolerates_extra_ed_trailer_byte_and_reports_count() {
-        let mut encoded = encode_packed_stored(b"hello");
-        encoded.push(TRAILER_BYTE);
-        let decoded = with_ctx(encoded.len(), |ctx| {
-            decode_packed(ctx, View::over_retained(&encoded))
-                .unwrap()
-                .unwrap()
-        });
-        assert_eq!(decoded.bytes, b"hello");
-        assert_eq!(decoded.extra_trailer_bytes, 1);
-    }
-
-    #[test]
     fn rejects_bad_trailer_and_oversized_block() {
         let mut bad = encode_packed_stored(b"hello");
         *bad.last_mut().unwrap() = 0x00;

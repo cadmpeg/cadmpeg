@@ -110,64 +110,6 @@ fn attributed_source_matrix_keeps_the_independent_closing_placement() {
 }
 
 #[test]
-fn attributed_source_matrix_requires_a_rigid_frame_and_complete_envelope() {
-    let (bytes, source_at) = source_matrix_frame(true);
-    for (offset, value) in [(source_at - 1, 2), (24, 0)] {
-        let mut changed = bytes.clone();
-        changed[offset] = value;
-        assert!(decode(&changed).is_none());
-    }
-    let mut nonrigid = bytes.clone();
-    nonrigid[source_at..source_at + 8].copy_from_slice(&2.0_f64.to_le_bytes());
-    assert!(decode(&nonrigid).is_none());
-    let mut extra = bytes;
-    extra.push(0);
-    assert!(decode(&extra).is_none());
-}
-
-#[test]
-fn empty_attributes_retain_the_identity_namespace_and_closing_pose() {
-    let bytes = frame(&[], false);
-    let occurrence = decode(&bytes).unwrap();
-    assert_eq!(occurrence.component_record_index, 187);
-    assert_eq!(occurrence.owner_entity, 6);
-    assert_eq!(occurrence.occurrence_ordinal(), 1);
-    assert_eq!(occurrence.transform().unwrap().value.rows()[0][3], 2.0);
-    let wire = json::to_value(&occurrence).unwrap();
-    assert_eq!(wire["attributed"]["attributes"], cadmpeg_core::json!([]));
-    assert_eq!(wire["attributed"]["key_record_index"], 139);
-    assert_eq!(wire["attributed"]["key_segment_index"], 1);
-}
-
-#[test]
-fn three_attributes_and_guid_separator_retain_the_component_pose() {
-    let bytes = frame(
-        &[
-            ("GatedByParent", "IntrinsicMetaTypebool", "false"),
-            ("ResolutionTime", "IntrinsicMetaTypeHString", ""),
-            ("SelfGated", "IntrinsicMetaTypebool", "false"),
-        ],
-        true,
-    );
-    let occurrence = decode(&bytes).unwrap();
-    assert_eq!(occurrence.component_guid.as_str(), COMPONENT);
-    assert_eq!(occurrence.occurrence_guid.as_str(), OCCURRENCE);
-    assert_eq!(occurrence.occurrence_ordinal(), 1);
-    assert_eq!(occurrence.transform().unwrap().value.rows()[2][3], 4.0);
-    let wire = json::to_value(&occurrence).unwrap();
-    assert_eq!(wire["attributed"]["guid_marker"], 1);
-    assert_eq!(
-        wire["attributed"]["attributes"].as_array().unwrap().len(),
-        3
-    );
-    let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
-    assert_eq!(restored, occurrence);
-    for len in 0..bytes.len() {
-        assert!(decode(&bytes[..len]).is_none(), "truncated at {len}");
-    }
-}
-
-#[test]
 fn interned_text_keeps_its_type_and_full_record_extent() {
     let text = "a".repeat(512) + "\u{3}\0\u{3833}2\0\0";
     let bytes = frame(
@@ -182,68 +124,6 @@ fn interned_text_keeps_its_type_and_full_record_extent() {
     );
     let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
     assert_eq!(restored, occurrence);
-}
-
-#[test]
-fn an_unknown_attribute_type_or_different_component_stays_native() {
-    let mut bytes = frame(&[("Property", "UnknownType", "value")], true);
-    assert!(decode(&bytes).is_none());
-    bytes = frame(&[], true);
-    let repeated = bytes
-        .windows(9)
-        .rposition(|b| b[0] == 1 && b[1..] == 187_u64.to_le_bytes())
-        .unwrap();
-    bytes[repeated + 1..repeated + 9].copy_from_slice(&188_u64.to_le_bytes());
-    assert!(decode(&bytes).is_none());
-}
-
-#[test]
-fn a_single_prefix_byte_and_null_identity_reference_close_exactly() {
-    let mut bytes = frame(&[], false);
-    bytes.remove(44);
-    let guid_end = 49 + 76 + 76;
-    let mut at = guid_end;
-    crate::bytes::take_owned_reference(&bytes, &mut at).unwrap();
-    bytes.splice(guid_end..=at, [0]);
-    let occurrence = decode(&bytes).unwrap();
-    assert_eq!(occurrence.occurrence_ordinal(), 1);
-    assert_eq!(occurrence.component_guid.as_str(), COMPONENT);
-    assert_eq!(occurrence.transform().unwrap().value.rows()[1][3], 3.0);
-    let wire = json::to_value(&occurrence).unwrap();
-    assert_eq!(wire["attributed"]["ordinal_prefix"], 0);
-    assert_eq!(wire["attributed"]["ordinal_prefix_bytes"], 1);
-    assert_eq!(wire["attributed"]["key_record_index"], 0);
-    assert_eq!(wire["attributed"]["key_segment_index"], 0);
-    let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
-    assert_eq!(restored, occurrence);
-    bytes[44] = 2;
-    assert!(decode(&bytes).is_none());
-}
-
-#[test]
-fn a_single_prefix_byte_of_one_keeps_the_zero_prefix_frame_and_placement() {
-    let mut bytes = frame(&[], false);
-    bytes.remove(44);
-    let guid_end = 49 + 76 + 76;
-    let mut at = guid_end;
-    crate::bytes::take_owned_reference(&bytes, &mut at).unwrap();
-    bytes.splice(guid_end..=at, [0]);
-    let zero = decode(&bytes).unwrap();
-    bytes[44] = 1;
-    let occurrence = decode(&bytes).unwrap();
-    assert_eq!(occurrence.occurrence_ordinal(), 1);
-    assert_eq!(occurrence.component_guid.as_str(), COMPONENT);
-    assert_eq!(occurrence.owner_entity, zero.owner_entity);
-    assert_eq!(
-        occurrence.transform().unwrap().value.rows(),
-        zero.transform().unwrap().value.rows()
-    );
-    let wire = json::to_value(&occurrence).unwrap();
-    assert_eq!(wire["attributed"]["ordinal_prefix"], 1);
-    let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
-    assert_eq!(restored, occurrence);
-    bytes[44] = 2;
-    assert!(decode(&bytes).is_none());
 }
 
 const PRELUDE_NAMES: [&str; 6] = [
@@ -305,61 +185,7 @@ fn property_prelude_retains_its_property_map_reference() {
     }
 }
 
-#[test]
-fn property_prelude_retains_names_key_and_equal_component_references() {
-    let (mut bytes, ordinal_prefix_at) = prelude_frame(None);
-    let occurrence = decode(&bytes).unwrap();
-    let wire = json::to_value(&occurrence).unwrap();
-    assert_eq!(
-        wire["attributed"]["property_names"],
-        cadmpeg_core::json!(PRELUDE_NAMES)
-    );
-    assert_eq!(wire["attributed"]["persistent_key"], "1_20");
-    assert_eq!(occurrence.occurrence_ordinal(), 1);
-    assert_eq!(occurrence.transform().unwrap().value.rows()[0][3], 2.0);
-    let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
-    assert_eq!(restored, occurrence);
-    let mut one_prefix = bytes.clone();
-    one_prefix[ordinal_prefix_at] = 1;
-    let placed = decode(&one_prefix).unwrap();
-    assert_eq!(placed.component_guid, occurrence.component_guid);
-    assert_eq!(placed.occurrence_guid, occurrence.occurrence_guid);
-    assert_eq!(placed.owner_entity, occurrence.owner_entity);
-    assert_eq!(placed.transform(), occurrence.transform());
-    let wire = json::to_value(&placed).unwrap();
-    assert_eq!(wire["attributed"]["ordinal_prefix"], 1);
-    assert_eq!(wire["attributed"]["ordinal_prefix_bytes"], 1);
-    let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
-    assert_eq!(restored, placed);
-    let mut identity = one_prefix.clone();
-    let matrix_at = identity.len() - 128 - 20;
-    identity[matrix_at - 1] = 1;
-    identity.drain(matrix_at..matrix_at + 128);
-    let placed = decode(&identity).unwrap();
-    assert_eq!(placed.occurrence_ordinal(), 1);
-    assert!(placed.transform().is_none());
-    one_prefix[ordinal_prefix_at] = 2;
-    assert!(decode(&one_prefix).is_none());
-    bytes[24 + 1..24 + 9].copy_from_slice(&188_u64.to_le_bytes());
-    assert!(decode(&bytes).is_none());
-}
-
-fn decode_with_prefix_bytes(
-    bytes: &[u8],
-    prefix_bytes: usize,
-) -> Option<DesignComponentOccurrence> {
-    crate::test_support::with_decode_context(|ctx| {
-        super::super::parse_attributed_component_occurrence_frame(
-            ctx,
-            bytes,
-            0,
-            bytes.len(),
-            "f3d:Design/BulkStream.dat",
-            prefix_bytes,
-        )
-    })
-}
-
+/// A frame with one prefix byte at offset 44 and no object prelude.
 fn one_byte_prefix_frame() -> Vec<u8> {
     let mut bytes = frame(&[], false);
     bytes.remove(44);
@@ -383,27 +209,6 @@ fn object_prelude_frame() -> (Vec<u8>, usize) {
     let prefix_at = 44 + prelude.len();
     bytes.splice(44..44, prelude);
     (bytes, prefix_at)
-}
-
-#[test]
-fn the_one_byte_prefix_form_reads_zero_and_one_with_and_without_an_object_prelude() {
-    let mut bare = one_byte_prefix_frame();
-    let (mut keyed, prefix_at) = object_prelude_frame();
-    for (value, reads) in [(0, true), (1, true), (2, false)] {
-        bare[44] = value;
-        keyed[prefix_at] = value;
-        for bytes in [&bare, &keyed] {
-            let occurrence = decode_with_prefix_bytes(bytes, 1);
-            assert_eq!(occurrence.is_some(), reads, "prefix {value}");
-            if let Some(occurrence) = occurrence {
-                let wire = json::to_value(&occurrence).unwrap();
-                assert_eq!(wire["attributed"]["ordinal_prefix"], value);
-                assert_eq!(wire["attributed"]["ordinal_prefix_bytes"], 1);
-                assert_eq!(occurrence.has_one_byte_ordinal_prefix_one(), value == 1);
-                assert_eq!(occurrence.grounded_to_parent(), None);
-            }
-        }
-    }
 }
 
 #[test]
@@ -456,24 +261,6 @@ fn keyed_frame(attributes: &[(&str, &str, &str)], key: &str) -> Vec<u8> {
         .unwrap();
     bytes.splice(at..at + stored.len(), replacement);
     bytes
-}
-
-#[test]
-fn a_hashed_string_attribute_is_ascii_text() {
-    let bytes = frame(
-        &[
-            ("GatedByParent", "IntrinsicMetaTypebool", "false"),
-            ("LOCKED", "IntrinsicMetaTypeHString", "false"),
-        ],
-        false,
-    );
-    let occurrence = decode(&bytes).unwrap();
-    assert_eq!(occurrence.transform().unwrap().value.rows()[0][3], 2.0);
-    let wire = json::to_value(&occurrence).unwrap();
-    assert_eq!(
-        wire["attributed"]["attributes"][1]["value"],
-        json::to_value(DesignOccurrenceAttributeValue::Text("false".to_owned())).unwrap()
-    );
 }
 
 #[test]

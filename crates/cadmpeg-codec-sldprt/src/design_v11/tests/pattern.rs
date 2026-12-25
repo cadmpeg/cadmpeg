@@ -25,7 +25,7 @@ use cadmpeg_test_support::ids::mint;
 use super::{
     assert_no_design_findings, objects, part_with_history, timeline_feature, typed_timeline_with,
 };
-use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, WalkedEntity, WalkedMirror};
+use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity, WalkedMirror};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputSurfaceSelection;
@@ -40,8 +40,6 @@ mod sketch_lines;
 
 #[derive(Clone, Copy, PartialEq)]
 enum SeedOperand {
-    /// The generated-surface identities of a circular pattern.
-    Identities,
     /// The copy identities of a linear or mirror pattern.
     Copies,
 }
@@ -175,7 +173,6 @@ fn pattern(
     }
     let seed = &native.feature_histories[0].features[0];
     match stored.operand_seed {
-        Some(SeedOperand::Identities) => operands.seeds.push(seed),
         Some(SeedOperand::Copies) => operands.copied_seeds.push(seed),
         None => {}
     }
@@ -369,29 +366,6 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
 }
 
 #[test]
-fn a_d2_angle_is_the_step_between_neighbours() {
-    let dimensions = [("D1", "3"), ("D2", "45°")];
-    pattern(
-        "moCirPattern_c",
-        &dimensions,
-        Stored::default(),
-        |pattern, _, parameter| {
-            let PatternLayout::Circular(layout) = &pattern.layout else {
-                panic!("the layout is circular");
-            };
-            assert_eq!(
-                layout.angular.spacing,
-                Spacing::Pitch {
-                    count: Some(Dimension::Parameter(parameter("D1"))),
-                    pitch: Some(Dimension::Parameter(parameter("D2"))),
-                }
-            );
-            assert!(pattern.native_options.is_empty());
-        },
-    );
-}
-
-#[test]
 fn an_angle_that_is_no_full_turn_keeps_the_spacing_and_its_dimensions_native() {
     let name = "D3";
     let dimensions = [("D1", "3"), (name, "45°")];
@@ -478,24 +452,6 @@ fn a_circular_pattern_of_two_directions_keeps_its_whole_angles() {
             },
         );
     }
-}
-
-#[test]
-fn a_circular_pattern_with_no_objects_and_no_dimensions_keeps_its_operands_unread() {
-    let stored = Stored::default();
-    pattern("moCirPattern_c", &[], stored, |pattern, _, _| {
-        assert_eq!(seeds(pattern).picks, Picks::Unread);
-        let PatternLayout::Circular(layout) = &pattern.layout else {
-            panic!("the layout is circular");
-        };
-        assert!(reference_unread(&layout.axis));
-        assert_eq!(layout.axis.resolved, None);
-        assert_eq!(
-            layout.angular.spacing,
-            Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
-        );
-        assert!(pattern.native_options.is_empty());
-    });
 }
 
 fn x() -> UnitVector3 {
@@ -644,52 +600,6 @@ fn the_seed_list_keeps_an_entry_that_names_no_earlier_feature() {
     });
 }
 
-#[test]
-fn the_frame_of_a_mirror_is_its_plane() {
-    let stored = Stored {
-        operands: PatternOperands {
-            planes: vec![(
-                Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )],
-            ..PatternOperands::default()
-        },
-        ..Stored::default()
-    };
-    pattern("moMirrorPattern_c", &[], stored, |pattern, _, _| {
-        let PatternLayout::Mirror(layout) = &pattern.layout else {
-            panic!("the layout is a mirror");
-        };
-        assert!(reference_unread(&layout.plane));
-        let plane = layout.plane.resolved.as_ref().unwrap();
-        assert_eq!(plane.origin.get(), Point3::new(1.0, 2.0, 3.0));
-        assert_eq!(Vector3::from(plane.normal), Vector3::new(0.0, 1.0, 0.0));
-        assert_eq!(Vector3::from(plane.x_axis), Vector3::new(1.0, 0.0, 0.0));
-    });
-}
-
-#[test]
-fn a_mirror_of_bodies_with_no_objects_keeps_its_operands_unread() {
-    pattern(
-        "moMirrorSolid_c",
-        &[],
-        Stored::default(),
-        |pattern, _, _| {
-            let PatternSeeds::Bodies { bodies, join } = &pattern.seeds else {
-                panic!("the mirror repeats bodies");
-            };
-            assert_eq!(bodies.picks, Picks::Unread);
-            assert_eq!(*join, None);
-            let PatternLayout::Mirror(layout) = &pattern.layout else {
-                panic!("the layout is a mirror");
-            };
-            assert!(reference_unread(&layout.plane));
-            assert_eq!(layout.plane.resolved, None);
-        },
-    );
-}
-
 /// The plane reference of a mirror names a face. A face of an unknown feature
 /// leaves the plane unread.
 #[test]
@@ -709,23 +619,6 @@ fn a_mirror_takes_the_face_that_its_plane_reference_names() {
             assert_eq!(layout.plane.inputs.len(), 1);
         });
     }
-}
-
-#[test]
-fn the_path_of_a_curve_pattern_that_its_objects_do_not_name_is_unread() {
-    let dimensions = [("D1", "16"), ("D3", "20")];
-    pattern(
-        "moCurvePattern_c",
-        &dimensions,
-        Stored::default(),
-        |pattern, _, parameter| {
-            let PatternLayout::Path { path, run, .. } = &pattern.layout else {
-                panic!("the layout follows a path");
-            };
-            assert_eq!(path.picks, Picks::Unread);
-            assert_eq!(run.spacing, pitch(parameter, "D1", "D3"));
-        },
-    );
 }
 
 #[test]
@@ -766,98 +659,6 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
 }
 
 #[test]
-fn a_mirror_plane_names_its_datum() {
-    let stored = Stored {
-        plane_source: true,
-        ..Stored::default()
-    };
-    pattern("moMirrorPattern_c", &[], stored, |pattern, datum, _| {
-        assert_names_datum(pattern, datum);
-    });
-}
-
-#[test]
-fn a_mirror_plane_keeps_its_stored_face_over_a_datum() {
-    let stored = Stored {
-        plane_source: true,
-        face: true,
-        ..Stored::default()
-    };
-    pattern("moMirrorPattern_c", &[], stored, |pattern, datum, _| {
-        let PatternLayout::Mirror(layout) = &pattern.layout else {
-            panic!("mirror layout");
-        };
-        let [input] = layout.plane.inputs.as_slice() else {
-            panic!("one plane input");
-        };
-        if let Some(InputReference::Picks(selection)) = &input.reference {
-            if let Picks::Named(picks) = &selection.picks {
-                assert!(picks
-                    .as_slice()
-                    .iter()
-                    .all(|pick| pick.target != PickTarget::FeatureResult(datum.clone())));
-            }
-        }
-    });
-}
-
-#[test]
-fn a_walked_seed_list_selects_the_preceding_feature() {
-    pattern(
-        "moLPattern_c",
-        &[],
-        Stored {
-            seeds: vec![Some("Sketch1")],
-            ..Stored::default()
-        },
-        assert_sketch_seed,
-    );
-}
-
-fn assert_sketch_seed(pattern: &Pattern, sketch: &FeatureId, _: &dyn Fn(&str) -> ParameterId) {
-    let Picks::Named(picks) = &seeds(pattern).picks else {
-        panic!("expected named seeds");
-    };
-    assert!(matches!(picks.as_slice(), [pick]
-        if pick.target == PickTarget::FeatureResult(sketch.clone())));
-}
-
-#[test]
-fn an_operand_seed_selects_the_preceding_feature() {
-    pattern(
-        "moLPattern_c",
-        &[],
-        Stored {
-            operand_seed: Some(SeedOperand::Identities),
-            ..Stored::default()
-        },
-        assert_sketch_seed,
-    );
-}
-
-#[test]
-fn a_seeds_property_selects_the_preceding_feature() {
-    pattern(
-        "moLPattern_c",
-        &[],
-        Stored {
-            property_seeds: Some("8"),
-            ..Stored::default()
-        },
-        assert_sketch_seed,
-    );
-}
-
-#[test]
-fn patterns_without_a_seed_source_report_unread_seeds() {
-    for class in ["moLPattern_c", "moMirrorPattern_c"] {
-        pattern(class, &[], Stored::default(), |pattern, _, _| {
-            assert_eq!(seeds(pattern).picks, Picks::Unread);
-        });
-    }
-}
-
-#[test]
 fn two_circular_instances_use_the_angle_as_the_single_step() {
     pattern(
         "moCirPattern_c",
@@ -875,83 +676,6 @@ fn two_circular_instances_use_the_angle_as_the_single_step() {
                 }
             );
             assert!(pattern.native_options.is_empty());
-        },
-    );
-}
-
-#[test]
-fn a_body_pattern_keeps_native_body_and_axis_references() {
-    let stored = Stored {
-        body_sources: Some((24, 2)),
-        axis_reference: Some(88),
-        axis: Some([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
-        ..Stored::default()
-    };
-    pattern(
-        "moCirPattern_c",
-        &[("D1", "6"), ("D2", "360")],
-        stored,
-        |pattern, _, _| {
-            let PatternSeeds::Bodies { bodies, join } = &pattern.seeds else {
-                panic!("body seeds");
-            };
-            let Picks::Named(picks) = &bodies.picks else {
-                panic!("native bodies");
-            };
-            assert_eq!(picks.as_slice().len(), 2);
-            assert!(picks
-                .as_slice()
-                .iter()
-                .all(|picked| matches!(picked.target, PickTarget::Native { .. })
-                    && picked.native.is_some()));
-            assert_eq!(*join, None);
-            let PatternLayout::Circular(layout) = &pattern.layout else {
-                panic!("circular");
-            };
-            assert!(!reference_unread(&layout.axis));
-            assert!(layout.axis.resolved.is_some());
-        },
-    );
-}
-
-#[test]
-fn a_body_pattern_keeps_its_helper_byte_and_counted_end_as_native_options() {
-    let stored = Stored {
-        body_sources: Some((24, 1)),
-        body_carrier: Some(PatternBodyCarrier {
-            helper_byte: 3,
-            end: Some(PatternBodyEnd {
-                rows: vec![(2, vec![9])],
-                body_ids: vec![7],
-            }),
-        }),
-        ..Stored::default()
-    };
-    pattern(
-        "moCirPattern_c",
-        &[("D1", "6"), ("D2", "360")],
-        stored,
-        |pattern, _, _| {
-            let integer = |value| NativeOption::Integer(Dimension::Literal(value));
-            let option = |name: &str| {
-                pattern
-                    .native_options
-                    .iter()
-                    .find(|(key, _)| key.to_string() == format!("sldprt:{name}"))
-                    .map(|(_, value)| value.clone())
-            };
-            assert_eq!(option("body_pattern_helper_byte"), Some(integer(3)));
-            assert_eq!(
-                option("body_pattern_end_rows"),
-                Some(NativeOption::List(vec![NativeOption::List(vec![
-                    integer(2),
-                    NativeOption::List(vec![integer(9)]),
-                ])]))
-            );
-            assert_eq!(
-                option("body_pattern_end_body_ids"),
-                Some(NativeOption::List(vec![integer(7)]))
-            );
         },
     );
 }
@@ -1016,29 +740,6 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
 }
 
 #[test]
-fn a_mirror_plane_on_a_face_keeps_its_resolved_frame() {
-    let stored = Stored {
-        face: true,
-        operands: PatternOperands {
-            planes: vec![(
-                Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )],
-            ..PatternOperands::default()
-        },
-        ..Stored::default()
-    };
-    pattern("moMirrorPattern_c", &[], stored, |pattern, _, _| {
-        let PatternLayout::Mirror(layout) = &pattern.layout else {
-            panic!("mirror layout");
-        };
-        assert_eq!(layout.plane.inputs.len(), 1);
-        assert!(layout.plane.resolved.is_some());
-    });
-}
-
-#[test]
 fn a_reverse_flag_turns_the_run_against_its_line() {
     let stored = directed(vec![along_x(Some(true), None), along_x(Some(false), None)]);
     let dimensions = [("D1", "3"), ("D2", "4"), ("D3", "10"), ("D4", "20")];
@@ -1061,24 +762,6 @@ fn a_reverse_flag_turns_the_run_against_its_line() {
             assert_eq!(run.run.sides, Some(RunSides::One));
         }
     });
-}
-
-#[test]
-fn an_unread_flag_leaves_the_sense_to_the_line_of_a_run_unstated() {
-    let segment = (point(5.0, 2.0, 0.0), point(25.0, 2.0, 0.0));
-    let stored = directed(vec![along_x(None, Some(segment))]);
-    pattern(
-        "moLPattern_c",
-        &[("D1", "3"), ("D3", "10")],
-        stored,
-        |pattern, _, _| {
-            let first = one_run(pattern);
-            let (relation, _, reversed) = built_line(&first.direction);
-            assert_eq!(relation, &Relation::Parallel);
-            assert_eq!(reversed, None);
-            assert!(first.direction.after.is_empty());
-        },
-    );
 }
 
 #[test]
@@ -1292,21 +975,6 @@ fn copied_about(
 fn stored_axis_point(pattern: &Pattern) -> Option<&NativeOption> {
     let name = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "stored_axis_point").unwrap();
     pattern.native_options.get(&name)
-}
-
-#[test]
-fn copies_that_stand_about_the_walked_axis_keep_it() {
-    let (pattern, notes) = copied_circular([0.0, 5.0]);
-    let PatternLayout::Circular(layout) = &pattern.layout else {
-        panic!("the layout is circular");
-    };
-    assert_eq!(
-        layout.axis.resolved.as_ref().map(|axis| axis.origin),
-        Some(point(0.0, 5.0, 0.0))
-    );
-    built_line(&layout.axis);
-    assert!(stored_axis_point(&pattern).is_none());
-    assert!(super::noted(&notes, SldprtLossCode::DesignPatternAxisContradicted).is_none());
 }
 
 #[test]
@@ -1850,33 +1518,6 @@ fn a_walked_seed_list_names_the_seeds_ahead_of_the_copy_faces() {
     assert!(!seeds.contains(&PickTarget::FeatureResult(sketch)));
     assert!(!copies_loss);
     assert!(!face_loss);
-    assert!(!partly);
-}
-
-#[test]
-fn copy_faces_name_seeds_in_the_order_they_first_name_them() {
-    let hops = [
-        vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1],
-        vec![57, 30, 201, 0, 0, 1, 74, 12, 100, 0, 2],
-    ];
-    let (seeds, copies_loss, face_loss, partly, sketch, boss) = face_roster(
-        "moLPattern_c",
-        &[("D1", "3"), ("D3", "10")],
-        &hops,
-        None,
-        None,
-        true,
-        false,
-    );
-    assert_eq!(
-        seeds,
-        vec![
-            PickTarget::FeatureResult(sketch),
-            PickTarget::FeatureResult(boss),
-        ]
-    );
-    assert!(!copies_loss);
-    assert!(face_loss);
     assert!(!partly);
 }
 

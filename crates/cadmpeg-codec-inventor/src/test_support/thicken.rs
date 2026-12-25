@@ -132,10 +132,6 @@ pub(crate) fn offset_fixture_with_controls(
     build_fixture(slot_two, slot_sixteen, operation, true, 19)
 }
 
-pub(crate) fn offset_fixture_at_version(version: u8) -> Vec<u8> {
-    build_fixture(false, true, 3, true, version)
-}
-
 fn build_fixture(
     slot_two: bool,
     slot_sixteen: bool,
