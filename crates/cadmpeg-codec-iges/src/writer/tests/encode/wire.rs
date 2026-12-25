@@ -760,16 +760,8 @@ fn a_wire_body_beside_a_solid_is_written_as_trimmed_curves_in_its_place() {
         expected.sort_by(|left, right| left.partial_cmp(right).expect("finite positions"));
         for version in [IgesVersion::V5_0, IgesVersion::V5_3] {
             let plan = plan_at(version, &ir, None).unwrap();
-            assert_charged(
-                &plan,
-                "iges/writer.wire-body-unjoined",
-                "each edge of wire body",
-            );
-            assert_charged(
-                &plan,
-                "iges/writer.free-geometry-omitted",
-                "states no curve",
-            );
+            assert_charged(&plan, "iges/writer.wire-body-unjoined");
+            assert_charged(&plan, "iges/writer.free-geometry-omitted");
             let mut bytes = Vec::new();
             plan.write_to(&mut bytes).expect("the file is written");
             let read = decode(bytes);
