@@ -1344,14 +1344,20 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
         let [(angle, angle_record_index, angle_offset)] = angle_candidates.as_slice() else {
             return None;
         };
-        let (symmetric, suppressed) = exact_circular_pattern_symmetric(
+        let payload = exact_circular_pattern_payload(
             bytes,
             records,
             scope,
             [*count_record_index, *angle_record_index, axis_record_index],
             *count,
-        )
-        .unzip();
+        );
+        let [compute_option, seed_kind] = [
+            payload.as_ref().map(|payload| payload.compute_option),
+            payload.as_ref().map(|payload| payload.seed_kind),
+        ];
+        let (symmetric, suppressed) = payload
+            .map(|payload| (payload.symmetric, payload.suppressed))
+            .unzip();
         let axis_entity = matches!(axis, patterns::DesignCircularPatternAxis::Inline { .. })
             .then(|| exact_axis_entity(bytes, records, selection_record_index))
             .flatten();
@@ -1359,6 +1365,8 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
             axis_entity,
             symmetric,
             suppressed,
+            compute_option,
+            seed_kind,
             count: std::num::NonZeroU32::new(*count)?,
             count_record_index: *count_record_index,
             count_offset: *count_offset,
@@ -1778,9 +1786,17 @@ fn exact_extended_circular_pattern_axis(
     )
 }
 
-/// Where the entries of the circular distribution block at `at` start, and
-/// their count. The older form has no zero run and no sentinel.
-fn circular_distribution_entries(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+/// Fixed fields of a circular distribution block and the place of its entries.
+struct CircularDistribution {
+    compute_option: Located<u32>,
+    seed_kind: Located<u32>,
+    entries: usize,
+    entries_at: usize,
+}
+
+/// The circular distribution block at `at`. The older form has no zero run and
+/// no sentinel.
+fn circular_distribution(bytes: &[u8], at: usize) -> Option<CircularDistribution> {
     use crate::layout::circular_pattern_older_payload_distribution as older;
     use crate::layout::circular_pattern_payload_distribution as current;
     /// Largest Compute option: `0` Optimized, `1` Identical, `2` Adjust.
@@ -1791,36 +1807,60 @@ fn circular_distribution_entries(bytes: &[u8], at: usize) -> Option<(usize, usiz
             .is_some_and(|option| option <= LAST_COMPUTE_OPTION)
             && bytes.get(at + fixed_one) == Some(&1)
     };
-    let (entry_count, len) = if bytes.get(at + current::ZERO_RUN..at + current::COMPUTE_OPTION)
-        == Some(&[0; 8])
-        && View::u32_le_at(bytes, at + current::SENTINEL) == Some(u32::MAX)
-        && controls(current::COMPUTE_OPTION, current::FIXED_ONE)
-    {
-        (current::ENTRY_COUNT, current::LEN)
-    } else if controls(older::COMPUTE_OPTION, older::FIXED_ONE) {
-        (older::ENTRY_COUNT, older::LEN)
-    } else {
-        return None;
+    let [compute_option, seed_kind, entry_count, len] =
+        if bytes.get(at + current::ZERO_RUN..at + current::COMPUTE_OPTION) == Some(&[0; 8])
+            && View::u32_le_at(bytes, at + current::SENTINEL) == Some(u32::MAX)
+            && controls(current::COMPUTE_OPTION, current::FIXED_ONE)
+        {
+            [
+                current::COMPUTE_OPTION,
+                current::SEED_KIND,
+                current::ENTRY_COUNT,
+                current::LEN,
+            ]
+        } else if controls(older::COMPUTE_OPTION, older::FIXED_ONE) {
+            [
+                older::COMPUTE_OPTION,
+                older::SEED_KIND,
+                older::ENTRY_COUNT,
+                older::LEN,
+            ]
+        } else {
+            return None;
+        };
+    let word = |field: usize| {
+        Some(Located {
+            value: View::u32_le_at(bytes, at + field)?,
+            offset: u64::try_from(at + field).ok()?,
+        })
     };
-    let entries = usize::try_from(View::u32_le_at(bytes, at + entry_count)?).ok()?;
-    Some((at + len, entries))
+    Some(CircularDistribution {
+        compute_option: word(compute_option)?,
+        seed_kind: word(seed_kind)?,
+        entries: usize::try_from(View::u32_le_at(bytes, at + entry_count)?).ok()?,
+        entries_at: at + len,
+    })
 }
 
-/// The symmetric byte and the suppressed-instance keys of the one pattern
-/// payload that names the count owner, the total-angle owner, and the axis
+/// The controls of a circular-pattern payload.
+struct CircularPatternPayload {
+    symmetric: Located<bool>,
+    suppressed: Located<Vec<u32>>,
+    compute_option: Located<u32>,
+    seed_kind: Located<u32>,
+}
+
+/// The controls of the one pattern payload that names the count owner, the total-angle owner, and the axis
 /// record of `scope`. The payload reads only when its reference, entry, and
 /// instance runs end at the suffix, and each key is distinct and names an
 /// instance other than the seed.
-fn exact_circular_pattern_symmetric(
+fn exact_circular_pattern_payload(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     [count_owner, angle_owner, axis]: [u32; 3],
     count: u32,
-) -> Option<(
-    crate::records::identity::Located<bool>,
-    crate::records::identity::Located<Vec<u32>>,
-)> {
+) -> Option<CircularPatternPayload> {
     use crate::layout::circular_pattern_payload_prefix as prefix;
     use crate::layout::rectangular_pattern_payload_suffix as suffix;
     const ENTRY_LEN: usize = 16;
@@ -1858,8 +1898,11 @@ fn exact_circular_pattern_symmetric(
                 let at = references
                     .checked_mul(reference_len)?
                     .checked_add(prefix_end + 4)?;
-                let (entries_at, entries) = circular_distribution_entries(bytes, at)?;
-                let instance_count_at = entries.checked_mul(ENTRY_LEN)?.checked_add(entries_at)?;
+                let block = circular_distribution(bytes, at)?;
+                let instance_count_at = block
+                    .entries
+                    .checked_mul(ENTRY_LEN)?
+                    .checked_add(block.entries_at)?;
                 if View::u32_le_at(bytes, instance_count_at) != Some(count) {
                     return None;
                 }
@@ -1893,21 +1936,22 @@ fn exact_circular_pattern_symmetric(
                         .values()
                         .any(|index| *index == seed_group)
                     && next_indexed_record_offset(bytes, prefix_end) == Some(end))
-                .then_some(crate::records::identity::Located {
-                    value: suppressed,
-                    offset: u64::try_from(suppressed_at).ok()?,
+                .then_some(CircularPatternPayload {
+                    symmetric: Located {
+                        value: symmetric,
+                        offset: u64::try_from(start + prefix::SYMMETRIC).ok()?,
+                    },
+                    suppressed: Located {
+                        value: suppressed,
+                        offset: u64::try_from(suppressed_at).ok()?,
+                    },
+                    compute_option: block.compute_option,
+                    seed_kind: block.seed_kind,
                 })
             })();
-            let Some(suppressed) = parsed else {
+            let Some(candidate) = parsed else {
                 continue;
             };
-            let candidate = (
-                crate::records::identity::Located {
-                    value: symmetric,
-                    offset: u64::try_from(start + prefix::SYMMETRIC).ok()?,
-                },
-                suppressed,
-            );
             if found.replace(candidate).is_some() {
                 return None;
             }

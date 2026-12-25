@@ -293,6 +293,8 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         axis_separator_flag_offset: None,
         symmetric: None,
         suppressed: None,
+        compute_option: None,
+        seed_kind: None,
     });
     let feature_id = FeatureId::mint("f3d:model:feature#circular").unwrap();
     let stream = crate::ids::native_stream(&scope.id).unwrap();

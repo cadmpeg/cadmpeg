@@ -235,14 +235,14 @@ fn older_circular_payload(symmetric: u8, keys: &[u32]) -> Vec<u8> {
 fn circular_pattern_payload_reads_the_older_distribution_block() {
     let scope = payload_scope();
     let parse = |bytes: &[u8], count: u32| {
-        super::super::exact_circular_pattern_symmetric(
+        super::super::exact_circular_pattern_payload(
             bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(bytes),
             &scope,
             [50, 52, 20],
             count,
         )
-        .map(|(symmetric, suppressed)| (symmetric.value, suppressed.value))
+        .map(|payload| (payload.symmetric.value, payload.suppressed.value))
     };
     assert_eq!(
         parse(&older_circular_payload(0, &[]), 3),
@@ -278,19 +278,33 @@ fn circular_pattern_payload_reads_the_older_distribution_block() {
 fn circular_pattern_payload_supplies_the_symmetric_byte() {
     let scope = payload_scope();
     let parse = |bytes: &[u8], owners: [u32; 3], count: u32| {
-        super::super::exact_circular_pattern_symmetric(
+        super::super::exact_circular_pattern_payload(
             bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(bytes),
             &scope,
             owners,
             count,
         )
-        .map(|(symmetric, _)| symmetric)
+        .map(|payload| payload.symmetric)
     };
     let one_sided = parse(&circular_payload(0, 0), [50, 52, 20], 3).expect("one-sided payload");
     assert_eq!((one_sided.value, one_sided.offset), (false, 21));
     let symmetric = parse(&circular_payload(1, 1), [50, 52, 20], 3).expect("symmetric payload");
     assert_eq!((symmetric.value, symmetric.offset), (true, 21));
+    let bytes = circular_payload(0, 0);
+    let payload = super::super::exact_circular_pattern_payload(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        &scope,
+        [50, 52, 20],
+        3,
+    )
+    .expect("payload");
+    let words = [payload.compute_option, payload.seed_kind];
+    assert_eq!(
+        words.map(|word| (word.value, word.offset)),
+        [(2, 56), (2, 60)]
+    );
 
     let bytes = circular_payload(0, 0);
     assert!(parse(&bytes, [51, 52, 20], 3).is_none());
@@ -335,14 +349,14 @@ fn circular_pattern_payload_supplies_the_symmetric_byte() {
 fn circular_pattern_payload_reads_its_suppressed_instance_keys() {
     let scope = payload_scope();
     let parse = |bytes: &[u8]| {
-        super::super::exact_circular_pattern_symmetric(
+        super::super::exact_circular_pattern_payload(
             bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(bytes),
             &scope,
             [50, 52, 20],
             3,
         )
-        .map(|(_, suppressed)| suppressed)
+        .map(|payload| payload.suppressed)
     };
     let none = parse(&circular_payload(0, 0)).expect("no suppressed instance");
     assert!(none.value.is_empty());
@@ -476,14 +490,14 @@ fn a_typed_solved_axis_record_states_the_axis_of_its_plain_form() {
 fn circular_pattern_payload_reads_its_typed_reference_spelling() {
     let scope = payload_scope();
     let parse = |bytes: &[u8]| {
-        super::super::exact_circular_pattern_symmetric(
+        super::super::exact_circular_pattern_payload(
             bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(bytes),
             &scope,
             [50, 52, 20],
             3,
         )
-        .map(|(symmetric, suppressed)| (symmetric.value, suppressed.value))
+        .map(|payload| (payload.symmetric.value, payload.suppressed.value))
     };
     // The older block with one reference before it. The references are the
     // total-angle owner, the axis record, that reference, the three instances,

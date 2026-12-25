@@ -275,12 +275,7 @@ pub(super) fn rectangular(
     let mut source_settings = NativeOptions::new();
     match stored.distribution() {
         Some(distribution) => {
-            let kind = match &seeds {
-                PatternSeeds::Faces(_) => Some(FACE_SEED),
-                PatternSeeds::Features { .. } => Some(FEATURE_SEED),
-                PatternSeeds::Bodies { .. } => Some(BODY_SEED),
-            };
-            if let Some(conflicts) = payload_conflicts(distribution, kind) {
+            if let Some(conflicts) = payload_conflicts(distribution, Some(seed_kind(&seeds))) {
                 source.assume(
                     F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
                     format_args!(
@@ -312,6 +307,15 @@ pub(super) fn rectangular(
         pattern.source_settings = source_settings;
     }
     Some(operation)
+}
+
+/// The seed kind that a pattern payload stores for `seeds`.
+pub(super) fn seed_kind(seeds: &PatternSeeds) -> u32 {
+    match seeds {
+        PatternSeeds::Faces(_) => FACE_SEED,
+        PatternSeeds::Features { .. } => FEATURE_SEED,
+        PatternSeeds::Bodies { .. } => BODY_SEED,
+    }
 }
 
 /// State a stored Compute option as the method of feature seeds. For face seeds

@@ -26,8 +26,9 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::body::{input, Source, MM_PER_CM};
-use super::pattern::state_compute_option;
+use super::pattern::{seed_kind, state_compute_option};
 use super::read;
+use crate::design::feature_project::pattern_seeds::seed_kind_conflicts;
 use crate::history_records::same_axis_line_within;
 use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
@@ -195,8 +196,34 @@ pub(super) fn circular(
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let mut instances = Vec::new();
+    let mut native_options = NativeOptions::new();
+    let mut source_settings = NativeOptions::new();
     let (seeds, layout) = match stored {
-        Some(stored) => (seeds(source), circle(stored, &mut instances, source)),
+        Some(stored) => {
+            let mut seeds = seeds(source);
+            let conflicts = stored
+                .seed_kind
+                .map(|stored| seed_kind_conflicts(stored, Some(seed_kind(&seeds))))
+                .filter(|conflicts| !conflicts.is_empty());
+            if let Some(conflicts) = conflicts {
+                source.assume(
+                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+                    format_args!(
+                        "the seeds are those of the operand groups, and the pattern payload {}",
+                        conflicts.join(", and ")
+                    ),
+                );
+            }
+            if let Some(option) = stored.compute_option {
+                state_compute_option(
+                    option.value,
+                    &mut seeds,
+                    [&mut native_options, &mut source_settings],
+                    source,
+                );
+            }
+            (seeds, circle(stored, &mut instances, source))
+        }
         None => {
             let seeds = read_seeds(source)?;
             let axis = source.unread("the axis");
@@ -218,12 +245,16 @@ pub(super) fn circular(
             )
         }
     };
-    Some(pattern(
+    let mut operation = pattern(
         seeds,
         PatternLayout::Circular(layout),
         instances,
-        NativeOptions::new(),
-    ))
+        native_options,
+    );
+    if let FeatureOperation::Pattern(pattern) = &mut operation {
+        pattern.source_settings = source_settings;
+    }
+    Some(operation)
 }
 
 pub(super) fn mirror(

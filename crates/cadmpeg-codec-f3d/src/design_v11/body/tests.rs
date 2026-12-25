@@ -36,6 +36,7 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
+mod circular_controls;
 mod circular_spacing;
 mod mirror_origin_plane;
 mod mirror_plane_placement;
@@ -1048,6 +1049,8 @@ pub(super) fn circular_with(
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
+        compute_option: None,
+        seed_kind: None,
         count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,
         count_offset: 0,
