@@ -172,6 +172,24 @@ fn similarity_orientation(transform: cadmpeg_ir::transform::Transform) -> Option
     Some(if similarity.mirrored { -1.0 } else { 1.0 })
 }
 
+/// The revolution axis `(origin, direction)` under a similarity placement of
+/// the given orientation, or why the placement states none.
+fn placed_revolution_axis(
+    transform: cadmpeg_ir::transform::Transform,
+    (origin, direction): (FinitePoint3, UnitVector3),
+    orientation: f64,
+) -> Result<(FinitePoint3, UnitVector3), &'static str> {
+    let origin = transform
+        .apply_point(origin.get())
+        .ok_or("placement produces a non-finite revolution origin")?;
+    let direction = transform
+        .apply_vector(*direction.as_raw())
+        .and_then(|direction| unit_vector(direction.get()))
+        .and_then(|direction| UnitVector3::new(direction.scale(orientation)))
+        .ok_or("placement collapses the revolution axis")?;
+    Ok((origin, direction))
+}
+
 fn constant_speed_curve(geometry: &CurveGeometry) -> bool {
     match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => true,
@@ -1447,17 +1465,20 @@ fn stage_type128_entry(
         for v in 0..v_count {
             let native_index = v * u_count + u;
             let point = &native_poles[native_index * 3..native_index * 3 + 3];
-            control_points.push(
-                transform
-                    .apply_point(Point3::new(
-                        point[0].get() * factor,
-                        point[1].get() * factor,
-                        point[2].get() * factor,
-                    ))
-                    .ok_or_else(|| {
-                        CodecError::malformed("placement produces a non-finite surface pole")
-                    })?,
-            );
+            let Some(pole) = transform.apply_point(Point3::new(
+                point[0].get() * factor,
+                point[1].get() * factor,
+                point[2].get() * factor,
+            )) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("length unit or placement produces a non-finite surface pole"),
+                );
+                return Ok((losses, None));
+            };
+            control_points.push(pole);
             if let Some(weights) = &mut weights {
                 weights.push(NonZeroReal::from(native_weights[native_index]));
             }
@@ -1743,9 +1764,15 @@ pub(super) fn project(
             );
             continue;
         };
-        let origin = transform
-            .apply_point(local_origin)
-            .ok_or_else(|| CodecError::malformed("plane placement produces a non-finite origin"))?;
+        let Some(origin) = transform.apply_point(local_origin) else {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("plane placement produces a non-finite origin"),
+            );
+            continue;
+        };
         let frame = OrthonormalFrame3::from_units(normal, u_axis).ok_or_else(|| {
             CodecError::malformed("PlaneSurface.normal/u_axis must form an orthonormal frame")
         })?;
@@ -2488,7 +2515,6 @@ pub(super) fn project(
         };
         let admitted_axis = (line_curve.origin(), line_curve.direction());
         let axis_origin = admitted_axis.0.get();
-        let axis_direction = *admitted_axis.1.as_raw();
         let Some(generatrix_id) = curve_carrier_id(generatrix_sequence, &entries, &records) else {
             super::push_geometry_loss_needing(
                 &mut losses,
@@ -2556,6 +2582,19 @@ pub(super) fn project(
                     );
                     continue;
                 };
+                procedural_axis =
+                    match placed_revolution_axis(transform, admitted_axis, orientation) {
+                        Ok(axis) => axis,
+                        Err(message) => {
+                            super::push_geometry_loss(
+                                &mut losses,
+                                entry,
+                                Cause::Undecoded,
+                                format_args!("{message}"),
+                            );
+                            continue;
+                        }
+                    };
                 procedural_directrix = crate::ids::curve(
                     &crate::ids::Stem::directory(entry.sequence)
                         .tail(crate::ids::Word::PlacedGeneratrix),
@@ -2575,28 +2614,6 @@ pub(super) fn project(
                     )),
                     source_object: Some(source_object(entry)?),
                 });
-                let placed_origin =
-                    transform
-                        .apply_point(admitted_axis.0.get())
-                        .ok_or_else(|| {
-                            CodecError::malformed(
-                                "placement produces a non-finite revolution origin",
-                            )
-                        })?;
-                let Some(placed_direction) = transform
-                    .apply_vector(axis_direction)
-                    .and_then(|direction| unit_vector(direction.get()))
-                    .and_then(|direction| UnitVector3::new(direction.scale(orientation)))
-                else {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!("placement collapses the revolution axis"),
-                    );
-                    continue;
-                };
-                procedural_axis = (placed_origin, placed_direction);
             }
             let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
             let procedural_id =
@@ -2693,11 +2710,18 @@ pub(super) fn project(
             ),
         );
         if let (Ok(surface), true) = (&mut construction, entry.transform != 0) {
-            surface.try_map_control_points(|_, point| {
-                transform.apply_point(point.get()).ok_or_else(|| {
-                    CodecError::malformed("placement produces a non-finite revolution pole")
-                })
-            })?;
+            if surface
+                .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
+                .is_err()
+            {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("placement produces a non-finite revolution pole"),
+                );
+                continue;
+            }
         }
         let surface = match construction {
             Ok(nurbs) => nurbs,
@@ -2713,6 +2737,36 @@ pub(super) fn project(
                 continue;
             }
         };
+        // A placement that is no similarity keeps the poles and states no
+        // construction.
+        let placed = if entry.transform == 0 {
+            Ok(Some((admitted_axis, None)))
+        } else if let Some(orientation) = similarity_orientation(transform) {
+            placed_revolution_axis(transform, admitted_axis, orientation).and_then(|axis| {
+                let mut placed_generatrix = generatrix;
+                placed_generatrix
+                    .try_map_control_points(|_, point| {
+                        transform
+                            .apply_point(point.get())
+                            .ok_or("placement produces non-finite generatrix poles")
+                    })
+                    .map(|()| Some((axis, Some(placed_generatrix))))
+            })
+        } else {
+            Ok(None)
+        };
+        let placed = match placed {
+            Ok(placed) => placed,
+            Err(message) => {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("{message}"),
+                );
+                continue;
+            }
+        };
         sequences.record_surface(&surface_id, entry.sequence);
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
@@ -2721,63 +2775,25 @@ pub(super) fn project(
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
         });
-        let mut procedural_directrix =
-            crate::ids::curve(&crate::ids::Stem::directory(generatrix_sequence));
-        let mut procedural_axis = admitted_axis;
-        let procedural_is_exact = if entry.transform == 0 {
-            true
-        } else if let Some(orientation) = similarity_orientation(transform) {
-            // This arm is the transformed route, so the generatrix is placed
-            // here rather than carried past the untransformed one.
-            let mut placed_generatrix = generatrix;
-            let Ok(()) = placed_generatrix
-                .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
-            else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("placement produces non-finite generatrix poles"),
+        if let Some((procedural_axis, placed_generatrix)) = placed {
+            let procedural_directrix = if let Some(placed_generatrix) = placed_generatrix {
+                let placed_id = crate::ids::curve(
+                    &crate::ids::Stem::directory(entry.sequence)
+                        .tail(crate::ids::Word::PlacedGeneratrix),
                 );
-                continue;
-            };
-            procedural_directrix = crate::ids::curve(
-                &crate::ids::Stem::directory(entry.sequence)
-                    .tail(crate::ids::Word::PlacedGeneratrix),
-            );
-            sequences.record_curve(&procedural_directrix, entry.sequence);
+                sequences.record_curve(&placed_id, entry.sequence);
 
-            ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: procedural_directrix.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_generatrix)),
-                source_object: Some(source_object(entry)?),
-            });
-            let placed_origin = transform
-                .apply_point(admitted_axis.0.get())
-                .ok_or_else(|| {
-                    CodecError::malformed("placement produces a non-finite revolution origin")
-                })?;
-            let Some(placed_direction) = transform
-                .apply_vector(axis_direction)
-                .and_then(|direction| unit_vector(direction.get()))
-                .and_then(|direction| UnitVector3::new(direction.scale(orientation)))
-            else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("placement collapses the revolution axis"),
-                );
-                continue;
+                ctx.charge_entities(1, "iges_geometry_surfaces")?;
+                ir.geometry.curves.push(Curve {
+                    parameter_range: None,
+                    id: placed_id.clone(),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_generatrix)),
+                    source_object: Some(source_object(entry)?),
+                });
+                placed_id
+            } else {
+                crate::ids::curve(&crate::ids::Stem::directory(generatrix_sequence))
             };
-            procedural_axis = (placed_origin, placed_direction);
-            true
-        } else {
-            false
-        };
-        if procedural_is_exact {
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
             let (admitted_payload, bounds) =
                 cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
