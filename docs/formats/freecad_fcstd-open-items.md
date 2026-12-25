@@ -303,6 +303,16 @@ that identify the side of the travel.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
 
+## EX-4065D. Bound axis of an attachment offset
+
+**Question.** Which rotation does FreeCAD store where expressions bind components of `AttachmentOffset.Rotation.Axis`, and where they bind an axis component, or a yaw, pitch, or roll, together with `Rotation.Angle`?
+
+**Known.** `F13b` binds `AttachmentOffset.Rotation.Angle` alone and stores the axis X. `turned_offsets.FCStd` binds the angle alone about Z, -Z, -X, and (1, 2, 3), and each offset keeps that axis. CADIR §5.9 states a rotation with bound axis components as `AxisRotate`. The decoder keeps such bindings native, states the stored rotation as numbers, and emits `fcstd/design.sketch-offset-unbound` for a sketch or `fcstd/feature.operand-not-transferred` for another object.
+
+**Need.** Saved sketches whose offset binds one axis component, two axis components of a length other than 1, and an axis component with the angle, each with the stored `AttachmentOffset`.
+
+**Conflict.** None.
+
 ## PT-01. The extent that a pattern in Spacing mode stores
 
 **Question.** Does `Length` or `Angle` of a pattern in Spacing mode follow from `Offset` and
