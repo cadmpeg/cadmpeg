@@ -175,6 +175,28 @@ fn two_wrapping_loops_bound_the_strip_through_a_periodic_seam() {
 }
 
 #[test]
+fn two_wrapping_loops_at_one_height_bound_the_whole_period() {
+    let frame = Frame {
+        periods: [Some(TAU), Some(TAU)],
+        domain: Some([[0.0, TAU], [0.0, TAU]]),
+        poles: Vec::new(),
+        narrow: 0.0,
+    };
+    for rise in [0.0, 1e-12, -1e-12] {
+        for rising_first in [true, false] {
+            let mut rings = vec![circle(1.0, true), circle(1.0 + rise, false)];
+            if !rising_first {
+                rings.reverse();
+            }
+            let found = regions(rings, &frame).unwrap();
+            assert_eq!(found.len(), 1);
+            let outer: Vec<_> = found[0].outer.iter().map(|node| node.uv).collect();
+            assert!((signed_area(&outer) / 2.0 - TAU * TAU).abs() < 1e-9);
+        }
+    }
+}
+
+#[test]
 fn a_hole_two_periods_from_its_strip_lies_in_the_strip() {
     // The strip starts at the rising ring's first sample, `u = 5`, and spans
     // one period; the hole's samples lie two periods below its place there.

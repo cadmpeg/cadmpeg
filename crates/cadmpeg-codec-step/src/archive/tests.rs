@@ -2,7 +2,7 @@
 #![allow(clippy::default_trait_access)]
 use cadmpeg_test_support::EditableDecodeResult;
 
-use super::{resolve_uri, root_reference_notes, ReferenceTarget, ROOT_NAME};
+use super::{resolve_uri, root_references, ReferenceTarget, ROOT_NAME};
 
 #[test]
 fn resolves_archive_relative_uris_and_fragments() {
@@ -52,6 +52,7 @@ fn rejects_archive_relative_traversal() {
 
 use std::io::{Cursor, Read as _};
 
+use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_test_support::zip_fixture::{self, RawEntry};
@@ -249,22 +250,20 @@ fn zip_root_detection_uses_structured_entry_names() {
         ("preview.bin", marker_payload, CompressionMethod::Stored),
         (ROOT_NAME, root, CompressionMethod::Stored),
     ]);
-    assert!(super::has_root_marker(
-        &ctx,
-        cadmpeg_core::decode::View::over_retained(&root_after_payload)
-    )
-    .expect("admitted ZIP detection"));
+    assert!(
+        ArchiveSnapshot::footer_lists(&ctx, &root_after_payload, super::is_root_name)
+            .expect("admitted ZIP detection")
+    );
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &root_after_payload),
         Confidence::Medium
     );
 
     let marker_in_payload = step_zip(&[("preview.bin", marker_payload, CompressionMethod::Stored)]);
-    assert!(!super::has_root_marker(
-        &ctx,
-        cadmpeg_core::decode::View::over_retained(&marker_in_payload)
-    )
-    .expect("admitted ZIP detection"));
+    assert!(
+        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_payload, super::is_root_name)
+            .expect("admitted ZIP detection")
+    );
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &marker_in_payload),
         Confidence::Low
@@ -275,11 +274,10 @@ fn zip_root_detection_uses_structured_entry_names() {
         b"ancillary",
         CompressionMethod::Stored,
     )]);
-    assert!(!super::has_root_marker(
-        &ctx,
-        cadmpeg_core::decode::View::over_retained(&marker_in_filename)
-    )
-    .expect("admitted ZIP detection"));
+    assert!(
+        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_filename, super::is_root_name)
+            .expect("admitted ZIP detection")
+    );
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &marker_in_filename),
         Confidence::Low
@@ -289,11 +287,10 @@ fn zip_root_detection_uses_structured_entry_names() {
         &[("preview.bin", b"ancillary", CompressionMethod::Stored)],
         ROOT_NAME,
     );
-    assert!(!super::has_root_marker(
-        &ctx,
-        cadmpeg_core::decode::View::over_retained(&marker_in_comment)
-    )
-    .expect("admitted ZIP detection"));
+    assert!(
+        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_comment, super::is_root_name)
+            .expect("admitted ZIP detection")
+    );
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &marker_in_comment),
         Confidence::Low
@@ -351,6 +348,17 @@ fn codec_decodes_step_zip_root_and_reports_archive_members() {
 }
 
 #[test]
+fn members_recovered_from_local_headers_are_charged() {
+    let root = include_bytes!("../../tests/fixtures/ap242_minimal.p21");
+    let bytes = step_zip(&[(ROOT_NAME, root, CompressionMethod::Deflated)]);
+    let decoded = decode_source(cadmpeg_test_support::zip_fixture::local_members(&bytes));
+    assert_eq!(decoded.ir().geometry, decode_source(root).ir().geometry);
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::StepLossCode::ContainerDirectoryRecovered.kind()
+    }));
+}
+
+#[test]
 fn codec_resolves_root_references_relative_to_the_archive_directory() {
     let root = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('zip references'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;#10=<parts/child.p21?query=../outside#target>;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let bytes = step_zip(&[
@@ -367,17 +375,71 @@ fn codec_resolves_root_references_relative_to_the_archive_directory() {
         .any(|note| note == "internal resource #10 -> parts/child.p21?query=../outside#target"));
 
     let missing = step_zip(&[("ISO-10303.p21", root, CompressionMethod::Stored)]);
-    assert!(matches!(
-        codec.inspect(&mut Cursor::new(missing), &InspectOptions::default()),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert_root_decodes_past_the_reference(&missing, "the archive has no such member");
 
     let escaping = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('zip references'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;#10=<../outside.p21#target>;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let escaping = step_zip(&[("ISO-10303.p21", escaping, CompressionMethod::Stored)]);
-    assert!(matches!(
-        codec.inspect(&mut Cursor::new(escaping), &InspectOptions::default()),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert_root_decodes_past_the_reference(&escaping, "its path leaves the archive root");
+}
+
+/// Reads an archive whose reference `#10` has the Part 21 result `$`: the root
+/// decodes, and one loss names the reference and `reason`.
+fn assert_root_decodes_past_the_reference(bytes: &[u8], reason: &str) {
+    let codec = StepCodec::default();
+    let inspected = codec
+        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
+        .expect("inspect the root");
+    let decoded = codec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the root");
+    for losses in [&inspected.losses, &decoded.report().losses] {
+        let unresolved: Vec<_> = losses
+            .iter()
+            .filter(|loss| {
+                loss.code == crate::loss::StepLossCode::ContainerReferenceUnresolved.kind()
+            })
+            .collect();
+        assert_eq!(unresolved.len(), 1);
+        assert!(unresolved[0].message.contains("#10"));
+        assert!(unresolved[0].message.ends_with(reason));
+    }
+}
+
+#[test]
+fn a_reference_to_an_absent_member_keeps_the_geometry_of_the_root() {
+    const DATA: &str = "\nDATA;";
+    let root = include_str!("../writer/tests/data/periodic_two_rims.p21");
+    let referencing = root.replacen(
+        DATA,
+        "\nREFERENCE;\n#900000=<parts/absent.p21#shape>;\nENDSEC;\nDATA;",
+        1,
+    );
+    assert_ne!(referencing, root);
+    let bytes = step_zip(&[(ROOT_NAME, referencing.as_bytes(), CompressionMethod::Stored)]);
+    let decoded = decode_source(&bytes);
+    let alone = decode_source(root.as_bytes());
+    assert!(!alone.ir().geometry.bodies.is_empty());
+    assert_eq!(decoded.ir().geometry, alone.ir().geometry);
+}
+
+#[test]
+fn a_percent_escape_in_a_reference_names_the_character_of_the_member_name() {
+    let root = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('zip references'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;#10=<my%20part.stp#x>;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
+    let bytes = step_zip(&[
+        (ROOT_NAME, root, CompressionMethod::Stored),
+        ("my part.stp", b"child", CompressionMethod::Stored),
+    ]);
+    let summary = StepCodec::default()
+        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
+        .expect("inspect the root");
+    assert!(summary
+        .notes
+        .iter()
+        .any(|note| note == "internal resource #10 -> my part.stp#x"));
+    assert!(summary
+        .losses
+        .iter()
+        .all(|loss| loss.code != crate::loss::StepLossCode::ContainerReferenceUnresolved.kind()));
 }
 
 #[test]
@@ -402,10 +464,7 @@ fn codec_checks_forwarded_root_references_without_decoding_the_subsidiary() {
         .any(|note| note == "internal resource #10 -> parts/child.p21#target"));
 
     let missing = step_zip(&[("ISO-10303.p21", root, CompressionMethod::Stored)]);
-    assert!(matches!(
-        codec.inspect(&mut Cursor::new(missing), &InspectOptions::default()),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert_root_decodes_past_the_reference(&missing, "the archive has no such member");
 
     let result = codec
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
@@ -418,7 +477,7 @@ fn codec_checks_forwarded_root_references_without_decoding_the_subsidiary() {
 }
 
 #[test]
-fn root_reference_notes_use_the_contextually_parsed_exchange() {
+fn root_references_use_the_contextually_parsed_exchange() {
     let root = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('zip references'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;#10=<parts/child.p21#target>;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let bytes = step_zip(&[
         (ROOT_NAME, root, CompressionMethod::Stored),
@@ -432,7 +491,7 @@ fn root_reference_notes_use_the_contextually_parsed_exchange() {
     let (exchange, _) = crate::parse::parse(opened.view.window(), &ctx)
         .expect("parse root under the active context");
     assert_eq!(
-        root_reference_notes(&opened.archive, &exchange).expect("resolve parsed references"),
+        root_references(&opened.archive, &exchange).notes,
         vec!["internal resource #10 -> parts/child.p21#target"]
     );
 }
@@ -915,10 +974,7 @@ fn valid_forwarded_root_anchor_keeps_archive_target_resource_qualified() {
         .contains(&"external reference #10 -> #target".into()));
 
     let missing = step_zip(&[(ROOT_NAME, root, CompressionMethod::Stored)]);
-    assert!(matches!(
-        codec.inspect(&mut Cursor::new(missing), &InspectOptions::default()),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert_root_decodes_past_the_reference(&missing, "the archive has no such member");
 }
 
 #[test]
@@ -1126,9 +1182,7 @@ fn repeated_root_anchor_forwarding_reaches_the_actual_member() {
         .iter()
         .any(|note| note == "internal resource #10 -> parts/child.p21#shape"));
     let missing = step_zip(&[("ISO-10303.p21", root, CompressionMethod::Stored)]);
-    assert!(StepCodec::default()
-        .inspect(&mut Cursor::new(missing), &InspectOptions::default())
-        .is_err());
+    assert_root_decodes_past_the_reference(&missing, "the archive has no such member");
 }
 
 #[test]

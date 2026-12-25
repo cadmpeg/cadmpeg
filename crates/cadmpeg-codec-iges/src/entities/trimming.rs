@@ -2,6 +2,7 @@
 //! Face-local trimmed-surface projection.
 
 use super::composite::{bounded_nurbs_for_curve_with_tolerance, CompositeIndex};
+use super::curve_uses::range_ends_at;
 use super::geometry::{
     curve_is_line, linear_nurbs_parameters, linear_nurbs_points,
     planar_polyline_has_self_intersection, planar_polylines_intersect, plane_coordinates,
@@ -9,7 +10,7 @@ use super::geometry::{
     DeclaredInterval, ProjectionOutcome,
 };
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
-use super::{affine_parameter_map, point_position, pointer};
+use super::{affine_parameter_map, directrix_file_interval, point_position, pointer};
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
@@ -706,13 +707,11 @@ fn procedural_pcurve_parameter_map(
     let mut v_map = (1.0, 0.0);
     match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
-            let parameter_interval = definition_payload.parameter_interval();
-            {
-                if directrix_is_line {
-                    u_map = affine_parameter_map([0.0, 1.0], carrier_interval)?;
-                } else if let Some(parameter_interval) = parameter_interval {
-                    u_map = affine_parameter_map(parameter_interval.get(), carrier_interval)?;
-                }
+            let stated = definition_payload
+                .parameter_interval()
+                .map(cadmpeg_ir::units::FiniteVector::get);
+            if let Some(interval) = directrix_file_interval(directrix_is_line, stated) {
+                u_map = affine_parameter_map(interval, carrier_interval)?;
             }
         }
         ProceduralSurfaceDefinition::Revolution(definition_payload) => {
@@ -725,13 +724,11 @@ fn procedural_pcurve_parameter_map(
                 .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
             let transposed = definition_payload.transposed();
             {
-                let directrix_map = if directrix_is_line {
-                    affine_parameter_map([0.0, 1.0], carrier_interval)?
-                } else if let Some(parameter_interval) = parameter_interval {
-                    affine_parameter_map(parameter_interval, carrier_interval)?
-                } else {
-                    (1.0, 0.0)
-                };
+                let directrix_map =
+                    match directrix_file_interval(directrix_is_line, parameter_interval) {
+                        Some(interval) => affine_parameter_map(interval, carrier_interval)?,
+                        None => (1.0, 0.0),
+                    };
                 let angular_map = match angular_parameter_interval {
                     Some(parameter_interval) => {
                         affine_parameter_map(parameter_interval, angular_interval)?
@@ -1759,43 +1756,20 @@ pub(super) fn surface_parameter_bounds(
 }
 
 fn edge_range_matches_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     edge: &Edge,
     carrier_index: &ModelIndex<'_>,
-    start: Point3,
-    end: Point3,
+    points: [Point3; 2],
     tolerance: f64,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    let Some(curve_id) = edge.curve() else {
-        return Ok(false);
-    };
-    let Some(curve) = carrier_index.curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex)
-    else {
-        return Ok(false);
-    };
-    let Some(range) = edge.param_range() else {
-        return Ok(false);
-    };
-    if !range.iter().all(|parameter| parameter.is_finite()) {
-        return Ok(false);
+    let geometry = edge
+        .curve()
+        .and_then(|curve| carrier_index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex))
+        .and_then(|curve| curve.geometry.solved());
+    match geometry.zip(edge.param_range()) {
+        Some((geometry, range)) => range_ends_at(ctx, geometry, range, points, tolerance),
+        None => Ok(false),
     }
-    let geometry = &curve.geometry;
-    let Some(evaluated_start) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, geometry, range[0]),
-    )?)?
-    else {
-        return Ok(false);
-    };
-    let Some(evaluated_end) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, geometry, range[1]),
-    )?)?
-    else {
-        return Ok(false);
-    };
-    Ok(
-        close(evaluated_start.get(), start, tolerance)
-            && close(evaluated_end.get(), end, tolerance),
-    )
 }
 
 #[derive(Clone, Copy)]
@@ -1846,10 +1820,15 @@ fn select_boundary_edge_from_resolved(
         parameter_curves_authoritative,
     } = boundary;
     let candidates_with_endpoints = resolved.len();
-    let mut matched = Vec::new();
+    let mut matched = Vec::<(&Edge, FinitePoint3, FinitePoint3)>::new();
     for (edge, start, end) in resolved {
-        if edge_range_matches_curve(ctx, edge, carrier_index, start.get(), end.get(), tolerance)
+        let points = [start.get(), end.get()];
+        if edge_range_matches_curve(ctx, edge, carrier_index, points, tolerance)
             .map_err(|limit| BoundaryEdgeSelectionError::Resource(limit.into()))?
+            // The candidates lie on one curve, so one range is one answer.
+            && !matched
+                .iter()
+                .any(|(kept, ..)| kept.param_range() == edge.param_range())
         {
             matched.push((edge, start, end));
         }

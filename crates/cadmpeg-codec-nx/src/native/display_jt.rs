@@ -31,7 +31,7 @@ use packet_role::{TopologyContext, TopologyPacketRole};
 use version::JtVersionField;
 
 use crate::loss::NxLossCode;
-use cadmpeg_container::compression::inflate_zlib_member_owned;
+use cadmpeg_container::compression::inflate_zlib_exact_owned;
 use cadmpeg_core::bytes::{assemble_f32_le, assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_ir::math::Point3;
@@ -99,17 +99,13 @@ fn inflate_display_jt<'a>(
         entry => entry,
     };
     let (result, charges) = ctx.record_trace(|| {
-        inflate_zlib_member_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
+        inflate_zlib_exact_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
     });
-    let (buffer, consumed) = match result {
+    let buffer = match result {
         Ok(output) => output,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(None),
     };
-    if consumed != member.window().len() {
-        return Ok(None);
-    }
-
     Ok(Some(entry.or_insert(DisplayJtInflation {
         bytes: buffer,
         charges,
