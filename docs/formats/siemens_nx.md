@@ -2344,19 +2344,20 @@ blank:u8  color:token  disposition:token  body_name:token
 Each token is a non-null registry token (§3.3). `body_name` is the segment ID
 plus one.
 
-`body_kind` is 2 for a solid, 3 for a sheet, and 4 for a body without faces. A
-part exports a body when `blank` is `00`, `disposition` is a one-byte token,
-and `body_kind` is 2 or 3. It does not export a body when `blank` is `04`, when
-`disposition` is `81 0f`, or when `body_kind` is 4. A body image that no record
-names is a historical or tool body.
+`body_kind` is 2 for a solid and 3 for a sheet. A part exports a body when
+`blank` is `00` and `disposition` is the direct token `02`. It does not export
+a body when `disposition` is the compact token `81 0f`. The token form is
+significant: a wider token of an equal value is not one of these values.
 
 The records are decisive only as a complete set. Each record names a body
 segment, no two records name the same segment, every field has one of the
-values above, and at least one body is exported. The bodies of a shared stream
-project as the regions of one body, so the set is also not decisive when the
-part exports only some of them. A decisive set selects the current bodies, and
-`RMFastLoad` membership and feature lineage are not considered. Without a
-decisive set, the rules below select them.
+values above or a value with an assumed reading (OM-66), and at least one body
+is exported. The bodies of a shared stream project as the regions of one body,
+so the set is also not decisive when the part exports only some of them. A
+decisive set selects the current bodies, and `RMFastLoad` membership and
+feature lineage are not considered. A selection that uses an assumed reading
+charges `history.body-record-state-assumed`. Without a decisive set, the rules
+below select the bodies.
 
 `/Root/part/attrs` is a versioned XML attribute table. Each `Attr` element
 contains its owner token, UTF-8 title and value, schema type, PDM-ownership flag,

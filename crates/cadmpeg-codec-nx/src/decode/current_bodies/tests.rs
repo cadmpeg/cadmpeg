@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the body records of the model section.
 
-use super::{exported_streams, INDEX_END, INDEX_HEADER_LEN, INDEX_ROW_LEN};
+use super::{exported_streams, table_end, table_header, table_row, RecordSelection};
 use std::collections::BTreeSet;
 
 const SOLID: u8 = 2;
@@ -38,7 +38,7 @@ fn guest(kind: u32, owner: u32) -> Vec<u8> {
 /// segments. Returns it with one stream for each wrapper that owns one.
 fn part(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> (Vec<u8>, Vec<(usize, usize)>) {
     let count = images.len() + 1;
-    let mut offset = INDEX_HEADER_LEN + count * INDEX_ROW_LEN + INDEX_END.len();
+    let mut offset = table_header::LEN + count * table_row::LEN + table_end::LEN;
     let mut index = Vec::new();
     for value in [2, u32::try_from(count).unwrap(), 9999] {
         index.extend_from_slice(&u32::to_le_bytes(value));
@@ -58,14 +58,18 @@ fn part(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> (Vec<u8>, Vec<(u
         blocks.extend_from_slice(b"stream");
         offset += bytes.len() + 6;
     }
-    index.extend_from_slice(INDEX_END);
+    index.extend_from_slice(&table_end::MAGIC_VALUE);
     index.extend(blocks);
     (index, streams)
 }
 
-fn select(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> Option<Vec<usize>> {
+fn selection(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> Option<RecordSelection> {
     let (payload, streams) = part(records, images);
-    exported_streams(&payload, &streams).map(|streams| streams.into_iter().collect())
+    exported_streams(&payload, &streams)
+}
+
+fn select(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> Option<Vec<usize>> {
+    selection(records, images).map(|selection| selection.streams.into_iter().collect())
 }
 
 fn three_images() -> [(u32, u32, Vec<u8>); 3] {
@@ -107,6 +111,53 @@ fn a_named_body_that_the_part_does_not_export_is_left_out() {
     ] {
         let records = [record(0, EXPORTED, &[12], SOLID), left_out];
         assert_eq!(select(&records, &three_images()), Some(vec![0]));
+    }
+}
+
+#[test]
+fn a_selection_counts_the_states_that_it_assumes() {
+    let images = [(11, 16, owner()), (13, 14, owner())];
+    let solid = record(0, EXPORTED, &[12], SOLID);
+    for (second, streams, assumed_records) in [
+        (record(0, NOT_EXPORTED, &[14], SHEET), vec![0], 0),
+        (record(0, EXPORTED, &[14], SHEET), vec![0, 1], 0),
+        (record(4, EXPORTED, &[14], SHEET), vec![0], 1),
+        (record(0, EXPORTED, &[14], FACELESS), vec![0], 1),
+        (record(0, &[0x03], &[14], SHEET), vec![0, 1], 1),
+    ] {
+        assert_eq!(
+            selection(&[solid.clone(), second], &images),
+            Some(RecordSelection {
+                streams: streams.into_iter().collect(),
+                assumed_records,
+                unnamed_images: 0,
+            })
+        );
+    }
+    assert_eq!(
+        selection(&[solid], &images),
+        Some(RecordSelection {
+            streams: BTreeSet::from([0]),
+            assumed_records: 0,
+            unnamed_images: 1,
+        })
+    );
+}
+
+#[test]
+fn a_disposition_has_a_reading_only_in_its_own_token_form() {
+    let good = record(0, EXPORTED, &[12], SOLID);
+    for disposition in [
+        // The value of the direct token `02`.
+        &[0x80, 0x01][..],
+        &[0x90, 0x00, 0x01],
+        &[0xa0, 0x00, 0x01],
+        // The value of the compact token `81 0f`.
+        &[0x90, 0x01, 0x0f],
+        &[0xa0, 0x01, 0x0f],
+    ] {
+        let wide = record(0, disposition, &[14], SHEET);
+        assert_eq!(select(&[good.clone(), wide], &three_images()), None);
     }
 }
 
@@ -157,7 +208,7 @@ fn an_index_that_does_not_validate_selects_nothing() {
     // A cut payload states nothing or the same streams, and never fails.
     for len in 0..payload.len() {
         let cut = exported_streams(&payload[..len], &streams);
-        assert!(cut.is_none() || cut == Some(BTreeSet::from([0])));
+        assert!(cut.is_none_or(|cut| cut.streams == BTreeSet::from([0])));
     }
 }
 

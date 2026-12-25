@@ -11,12 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 
-use crate::om::registry::registry_token_at;
+use crate::layout::segment_shared_wrapper as shared;
+use crate::layout::segment_table_end as table_end;
+use crate::layout::segment_table_header as table_header;
+use crate::layout::segment_table_row as table_row;
+use crate::om::registry::{registry_token_at, RegistryToken};
 
-const INDEX_VERSION: u32 = 2;
-const INDEX_HEADER_LEN: usize = 12;
-const INDEX_ROW_LEN: usize = 20;
-const INDEX_END: &[u8] = &[0xc0, 0xd1, 0xf1, 0xed];
 const MODEL_SEGMENT: u32 = 1;
 const PARTITION_SEGMENT: u32 = 16;
 
@@ -25,13 +25,11 @@ const RECORD_CLASS: &[u8] = &[0x01, 0x93, 0x8e];
 /// The bytes that can hold a blank byte, three tokens of up to five bytes, and
 /// the class.
 const RECORD_WINDOW: usize = 1 + 3 * 5 + RECORD_CLASS.len();
-/// The value of the token `81 0f`, which marks a body that NX does not export.
+/// The direct token that marks a body that the part exports.
+const EXPORTED: u32 = 2;
+/// The value of the compact token `81 0f`, which marks a body that the part
+/// does not export.
 const NOT_EXPORTED: u32 = 0x110;
-
-/// Marker word of a wrapper whose body lies in the stream of another segment.
-const SHARED_WRAPPER: u32 = 0x4000_0000;
-const SHARED_KIND: usize = 24;
-const SHARED_OWNER: usize = 29;
 
 fn word(bytes: &[u8], offset: usize) -> Option<u32> {
     View::u32_le_at(bytes, offset)
@@ -48,42 +46,46 @@ struct Segment {
 
 /// The rows of the segment index, keyed by segment identity.
 fn segments(payload: &[u8]) -> Option<BTreeMap<u32, Segment>> {
-    if word(payload, 0)? != INDEX_VERSION {
+    if word(payload, table_header::VERSION)? != table_header::VERSION_VALUE {
         return None;
     }
-    let count = usize::try_from(word(payload, 4)?).ok()?;
+    let count = usize::try_from(word(payload, table_header::ROW_COUNT)?).ok()?;
     let end = count
-        .checked_mul(INDEX_ROW_LEN)?
-        .checked_add(INDEX_HEADER_LEN)?;
-    if payload.get(end..end.checked_add(INDEX_END.len())?)? != INDEX_END {
+        .checked_mul(table_row::LEN)?
+        .checked_add(table_header::LEN)?;
+    if !payload.get(end..)?.starts_with(&table_end::MAGIC_VALUE) {
         return None;
     }
     let mut segments = BTreeMap::new();
     for row in payload
-        .get(INDEX_HEADER_LEN..end)?
-        .chunks_exact(INDEX_ROW_LEN)
+        .get(table_header::LEN..end)?
+        .chunks_exact(table_row::LEN)
     {
-        let offset = usize::try_from(View::u64_le_at(row, 8)?).ok()?;
+        let offset = usize::try_from(View::u64_le_at(row, table_row::OFFSET)?).ok()?;
         let segment = Segment {
-            kind: word(row, 4)?,
+            kind: word(row, table_row::SEGMENT_TYPE)?,
             offset,
         };
-        if offset >= payload.len() || segments.insert(word(row, 0)?, segment).is_some() {
+        if offset >= payload.len()
+            || segments
+                .insert(word(row, table_row::SEGMENT_ID)?, segment)
+                .is_some()
+        {
             return None;
         }
     }
     Some(segments)
 }
 
-/// The value of the registry token that starts `bytes`, and the bytes after it.
-fn token(bytes: &[u8]) -> Option<(u32, &[u8])> {
+/// The registry token that starts `bytes`, and the bytes after it.
+fn token(bytes: &[u8]) -> Option<(RegistryToken, &[u8])> {
     let token = registry_token_at(bytes, 0)?;
-    Some((token.value(), bytes.get(token.width()..)?))
+    Some((token, bytes.get(token.width()..)?))
 }
 
 struct BodyRecord {
     blank: u8,
-    disposition: u32,
+    disposition: RegistryToken,
     segment: u32,
     kind: u8,
 }
@@ -99,7 +101,7 @@ fn body_record(bytes: &[u8]) -> Option<BodyRecord> {
     Some(BodyRecord {
         blank,
         disposition,
-        segment: name.checked_sub(1)?,
+        segment: name.value().checked_sub(1)?,
         kind,
     })
 }
@@ -111,34 +113,47 @@ fn unread_body_record(bytes: &[u8]) -> bool {
     memchr::memmem::find(window, RECORD_CLASS).is_some()
 }
 
-/// Whether the part exports the body, or `None` for a state outside the known
-/// ones.
-fn exported(record: &BodyRecord) -> Option<bool> {
-    let shown = match record.blank {
-        0 => true,
-        4 => false,
+/// What a body record states about its body.
+#[derive(Clone, Copy)]
+struct BodyState {
+    exported: bool,
+    /// The reading rests on a value whose meaning is an assumption.
+    assumed: bool,
+}
+
+/// The state that a record gives its body, or `None` for a value without a
+/// reading.
+fn body_state(record: &BodyRecord) -> Option<BodyState> {
+    let (shown, shown_assumed) = match record.blank {
+        0 => (true, false),
+        4 => (false, true),
         _ => return None,
     };
-    let kept = match record.disposition {
-        0..=0x7f => true,
-        NOT_EXPORTED => false,
+    // The token form is significant: a wider token of an equal value has no
+    // reading.
+    let (kept, kept_assumed) = match (record.disposition.width(), record.disposition.value()) {
+        (1, value) => (true, value != EXPORTED),
+        (2, NOT_EXPORTED) => (false, false),
         _ => return None,
     };
     // Two is a solid and three a sheet. Four has no faces.
-    let faces = match record.kind {
-        2 | 3 => true,
-        4 => false,
+    let (faces, faces_assumed) = match record.kind {
+        2 | 3 => (true, false),
+        4 => (false, true),
         _ => return None,
     };
-    Some(shown && kept && faces)
+    Some(BodyState {
+        exported: shown && kept && faces,
+        assumed: shown_assumed || kept_assumed || faces_assumed,
+    })
 }
 
-/// The identity of each segment that a body record names, and whether the part
-/// exports it.
+/// The identity of each segment that a body record names, and the state of its
+/// body.
 fn named_segments(
     payload: &[u8],
     segments: &BTreeMap<u32, Segment>,
-) -> Option<BTreeMap<u32, bool>> {
+) -> Option<BTreeMap<u32, BodyState>> {
     let mut models = segments
         .values()
         .filter(|segment| segment.kind == MODEL_SEGMENT);
@@ -164,7 +179,7 @@ fn named_segments(
         if !segments
             .get(&record.segment)
             .is_some_and(|segment| body_segment(segment.kind))
-            || named.insert(record.segment, exported(&record)?).is_some()
+            || named.insert(record.segment, body_state(&record)?).is_some()
         {
             return None;
         }
@@ -175,16 +190,28 @@ fn named_segments(
 /// The segment that owns the stream of a body segment.
 fn stream_owner(payload: &[u8], id: u32, segment: &Segment) -> Option<u32> {
     let wrapper = payload.get(segment.offset..)?;
-    if word(wrapper, 0)? != SHARED_WRAPPER {
+    if word(wrapper, shared::MARKER)? != shared::MARKER_VALUE {
         return Some(id);
     }
     // Kind one shares a plain stream, kind two a partition.
-    matches!(word(wrapper, SHARED_KIND)?, 1 | 2)
-        .then(|| word(wrapper, SHARED_OWNER))
+    matches!(word(wrapper, shared::SHARE_KIND)?, 1 | 2)
+        .then(|| word(wrapper, shared::OWNER_SEGMENT_ID))
         .flatten()
 }
 
-/// The ordinals of the streams whose bodies the part exports. `streams` gives
+/// The bodies that the records of the model section select.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct RecordSelection {
+    /// The ordinals of the streams whose bodies the part exports.
+    pub(super) streams: BTreeSet<usize>,
+    /// The number of records with a value whose reading is an assumption.
+    pub(super) assumed_records: usize,
+    /// The number of body images that no record names. They are taken as
+    /// historical or tool bodies.
+    pub(super) unnamed_images: usize,
+}
+
+/// The selection of the bodies that the part exports. `streams` gives
 /// the ordinal and the payload-relative offset of each body stream. Returns
 /// `None` when the records do not state a complete selection, also when a part
 /// exports only some bodies of one stream: the bodies of a shared stream
@@ -192,15 +219,17 @@ fn stream_owner(payload: &[u8], id: u32, segment: &Segment) -> Option<u32> {
 pub(super) fn exported_streams(
     payload: &[u8],
     streams: &[(usize, usize)],
-) -> Option<BTreeSet<usize>> {
+) -> Option<RecordSelection> {
     let segments = segments(payload)?;
     let named = named_segments(payload, &segments)?;
     let mut owners = BTreeMap::<u32, bool>::new();
+    let mut unnamed_images = 0;
     for (id, segment) in &segments {
         if !body_segment(segment.kind) {
             continue;
         }
-        let exported = named.get(id).copied().unwrap_or(false);
+        let exported = named.get(id).is_some_and(|state| state.exported);
+        unnamed_images += usize::from(!named.contains_key(id));
         let owner = stream_owner(payload, *id, segment)?;
         if *owners.entry(owner).or_insert(exported) != exported {
             return None;
@@ -220,7 +249,11 @@ pub(super) fn exported_streams(
             .find(|(_, offset)| (start..end).contains(offset))?;
         selected.insert(*stream);
     }
-    (!selected.is_empty()).then_some(selected)
+    (!selected.is_empty()).then(|| RecordSelection {
+        streams: selected,
+        assumed_records: named.values().filter(|state| state.assumed).count(),
+        unnamed_images,
+    })
 }
 
 #[cfg(test)]

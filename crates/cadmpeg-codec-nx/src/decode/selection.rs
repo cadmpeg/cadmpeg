@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_parasolid::xt::identity::XtIdScope;
 
-use super::current_bodies::exported_streams;
+use super::current_bodies::{exported_streams, RecordSelection};
 use super::xt_host::NX_PROFILES;
 use crate::container::Container;
 use crate::parasolid::{Stream, StreamKind};
@@ -45,12 +45,11 @@ pub(super) fn rmfastload_allows_terminal_lineage(
 
 pub(super) const MODEL_BODY_RECORD_SELECTOR: &str = "model_body_records";
 
-/// The streams whose bodies the body records of the model section state as
-/// exported, or `None` when the part states no complete selection.
+/// The bodies that the body records of the model section state as exported, or `None` when the part states no complete selection.
 pub(super) fn model_record_streams(
     container: &Container<'_>,
     streams: &[Stream],
-) -> Option<BTreeSet<usize>> {
+) -> Option<RecordSelection> {
     let (entry, _) = container.segment_index()?;
     let (start, _) = entry.file_span()?;
     let payload = container.bounded_entry_tail(start)?;

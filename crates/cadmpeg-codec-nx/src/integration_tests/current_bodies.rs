@@ -54,6 +54,11 @@ fn ctc_03_exports_the_solid_that_its_body_records_name() {
         .losses
         .iter()
         .any(|loss| loss.code == NxLossCode::SubBodyCompositionUnresolved.kind()));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == NxLossCode::BodyRecordStateAssumed.kind()));
     assert_eq!(geometry.bodies.len(), 1);
     assert_eq!(geometry.bodies[0].kind, BodyKind::Solid);
     assert_eq!(geometry.faces.len(), CTC_03_FACE_COUNT);
@@ -72,6 +77,34 @@ fn ctc_03_exports_the_solid_that_its_body_records_name() {
             (high[axis] - CTC_03_VERTEX_BOX_MM[1][axis]).abs() < CTC_03_VERTEX_BOX_TOLERANCE_MM
         );
     }
+}
+
+#[test]
+fn ctc_03_reports_a_selection_that_rests_on_an_assumed_disposition() {
+    let mut bytes = CTC_03.to_vec();
+    // The record of the partition solid: blank, color, disposition `02`.
+    let record = [
+        0x47, 0x01, 0x04, 0x01, 0xc0, 0x44, 0x04, 0x00, 0x80, 0x81, 0x02,
+    ];
+    let starts = memchr::memmem::find_iter(CTC_03, &record).collect::<Vec<_>>();
+    assert!(!starts.is_empty());
+    for start in starts {
+        bytes[start + record.len() - 1] = 0x03;
+    }
+    let result = decode_prt(bytes);
+
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.bodies.len(), 1);
+    assert_eq!(geometry.faces.len(), CTC_03_FACE_COUNT);
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == NxLossCode::BodyRecordStateAssumed.kind())
+            .count(),
+        1
+    );
 }
 
 #[test]

@@ -67,6 +67,9 @@ cadmpeg_ir::loss_codes! {
     GeometryAdaptiveWorkBounded => ("geometry.adaptive-work-bounded", Warning, ObjectRecordsUntransferred),
     DeltasSelectionUnresolved => ("deltas.selection-unresolved", Warning, DecodeDiagnostic),
     SubBodyCompositionUnresolved => ("history.sub-body-composition-unresolved", Warning, FeatureHistoryRetained),
+    /// The body records select the current bodies, and the reading of a record
+    /// value or of an image without a record is an assumption.
+    BodyRecordStateAssumed => ("history.body-record-state-assumed", Warning, FeatureHistoryRetained),
     PlainHistoryImagesWithheld => ("history.plain-images-withheld", Warning, FeatureHistoryRetained),
     AttributeValueUnresolved => ("attribute.value-unresolved", Warning, AttributesNotTransferred),
     AttributeListUnresolved => ("attribute.list-unresolved", Warning, AttributesNotTransferred),
@@ -329,6 +332,7 @@ mod tests {
                 "geometry.adaptive-work-bounded",
                 "deltas.selection-unresolved",
                 "history.sub-body-composition-unresolved",
+                "history.body-record-state-assumed",
                 "history.plain-images-withheld",
                 "attribute.value-unresolved",
                 "attribute.list-unresolved",
