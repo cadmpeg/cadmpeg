@@ -65,13 +65,10 @@ fn scale(
     })))
 }
 
-/// The counted name of a proxy that selects a run of smoothly joined edges.
 const SMOOTH_EDGES_NAME: &[u8] = b"JMGetSmoothEdgeSeq\0";
-/// Alternate counted names of edge-sequence proxies carrying stored edge geometry.
 const SE_SMOOTH_EDGES_NAME: &[u8] = b"SEGetSmoothEdgeSeq\0";
 const CONNECTED_EDGES_NAME: &[u8] = b"JMConnectedEdgeSeqBindFunc\0";
 
-/// A read sweep.
 struct Swept {
     operation: FeatureOperation,
     losses: Vec<LossNote>,
@@ -79,7 +76,6 @@ struct Swept {
     incomplete: bool,
 }
 
-/// A read trace curve.
 struct Trace {
     selection: OrderedSelection,
     losses: Vec<LossNote>,
@@ -169,7 +165,6 @@ fn trace(
     })
 }
 
-/// The sweep of the feature, and the losses of the operands it does not hold.
 fn sweep(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -249,10 +244,6 @@ fn sweep(
     })
 }
 
-/// State the sweep of each swept protrusion whose path, guides and section
-/// read. A feature that does not read keeps its unresolved
-/// operation and adds `feature.extent-unread`. A sweep that does
-/// not hold each stored section and the scale is marked as incomplete.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

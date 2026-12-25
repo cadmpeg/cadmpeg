@@ -19,7 +19,6 @@ use cadmpeg_ir::design::selection::{
 
 use crate::operation::{Pick, Record, Selected, SketchPick, Target};
 
-/// Where a feature sits in the part.
 #[derive(Clone, Copy)]
 pub(super) enum Place<'a> {
     /// A member of a body, after the members `before` in stored order.
@@ -35,7 +34,6 @@ pub(super) enum Place<'a> {
 }
 
 impl Place<'_> {
-    /// The anchor of the feature's selections.
     pub(super) const fn anchor(self) -> Anchor {
         match self {
             Self::Body { .. } => Anchor::Input,
@@ -44,7 +42,6 @@ impl Place<'_> {
     }
 }
 
-/// The container that lists a feature.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Home {
     Body(ContainerId),
@@ -53,15 +50,12 @@ pub(super) enum Home {
     Unordered(Option<ContainerId>),
 }
 
-/// The container of each stated feature and the feature of each sketch.
 pub(super) struct Homes {
     pub(super) features: BTreeMap<FeatureId, Home>,
     pub(super) stateless: BTreeSet<FeatureId>,
     pub(super) sketches: BTreeMap<SketchId, FeatureId>,
 }
 
-/// What a field of an operation selects. A record that is another thing is
-/// picked by its name in the source.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
     Any,
@@ -86,7 +80,6 @@ pub(super) enum Field {
 }
 
 impl Field {
-    /// What the record `target` is for the field.
     fn stated(self, target: &Target) -> Option<PickTarget> {
         if self == Self::Result {
             return Some(result(target));
@@ -148,7 +141,6 @@ impl Field {
     }
 }
 
-/// What a feature at `place` can select.
 #[derive(Clone, Copy)]
 pub(super) struct Reach<'a> {
     pub(super) place: Place<'a>,
@@ -156,11 +148,6 @@ pub(super) struct Reach<'a> {
 }
 
 impl Reach<'_> {
-    /// The state in which a selection of the feature finds `feature`. `None`
-    /// where no anchor of the place reaches it: no container lists it, or its
-    /// body lists it later. A `stateless` member of an unordered container has
-    /// no result to pin, and a member of an unordered container can pin only
-    /// the results of that container.
     fn anchor(self, feature: &FeatureId, stateless: bool) -> Option<Anchor> {
         let home = self.homes.features.get(feature)?;
         let member = Member::Feature(feature.clone());
@@ -179,7 +166,6 @@ impl Reach<'_> {
         reached.then_some(Anchor::Pinned(Position::After(member)))
     }
 
-    /// The selection of `target`, which is `sketch` or a part of it.
     pub(super) fn sketch<O: MemberOrder>(
         self,
         sketch: &SketchId,
@@ -193,7 +179,6 @@ impl Reach<'_> {
             .transpose()
     }
 
-    /// The selection that `rule` gives for `seeds`.
     pub(super) fn rule<O: MemberOrder>(
         self,
         seeds: &[Target],
@@ -216,10 +201,6 @@ impl Reach<'_> {
         })
     }
 
-    /// The state in which a selection of the feature finds the face, the
-    /// edge, or the vertex of each of `targets`: the feature's own one, or the
-    /// result of the one feature in an unordered container that makes all of
-    /// them.
     fn entities(self, targets: &[Target]) -> Anchor {
         let mut makers = targets
             .iter()
@@ -236,7 +217,6 @@ impl Reach<'_> {
             .unwrap_or_else(|| self.place.anchor())
     }
 
-    /// The selection of the one element `target` of `field`.
     pub(super) fn one<O: MemberOrder>(
         self,
         target: &Target,
@@ -245,9 +225,6 @@ impl Reach<'_> {
         self.records(std::slice::from_ref(target), field)
     }
 
-    /// The selection of `targets`, the elements of `field`. A target that is
-    /// no element of the field, that is no stated feature, or that a different
-    /// state holds is picked by its record.
     pub(super) fn records<O: MemberOrder>(
         self,
         targets: &[Target],
@@ -257,8 +234,6 @@ impl Reach<'_> {
         named(at, picks)
     }
 
-    /// The state in which a selection of the feature finds `target`, and what
-    /// `field` picks there. A selection of topology is in the state `entities`.
     fn stated(
         self,
         target: &Target,
@@ -290,9 +265,6 @@ impl Reach<'_> {
         Some((at, pick))
     }
 
-    /// The anchor and the picks of the selection of `targets`. Targets of
-    /// several states are picked in the current one, unless one of them is in
-    /// the state that enters the feature.
     fn placed(self, targets: &[Target], field: Field) -> Result<(Anchor, Vec<Picked>), CodecError> {
         let entities = self.entities(targets);
         let stated = targets
@@ -320,7 +292,6 @@ impl Reach<'_> {
         Ok((at, picks))
     }
 
-    /// The selection of the elements that a definition refers to.
     pub(super) fn picks<O: MemberOrder>(self, picks: &[Pick]) -> Result<Selection<O>, CodecError> {
         let targets = picks
             .iter()
@@ -349,7 +320,6 @@ impl Reach<'_> {
     }
 }
 
-/// An element of the part's own frame.
 const fn principal(entity: PrincipalEntity) -> PickTarget {
     PickTarget::Principal {
         entity,
@@ -357,8 +327,6 @@ const fn principal(entity: PrincipalEntity) -> PickTarget {
     }
 }
 
-/// The target as what its label names, as an element of the part's own frame,
-/// as a datum, or as the result of the feature that makes it.
 fn element(target: &Target) -> PickTarget {
     match target.selected.as_deref() {
         Some(Selected::Entity { name, .. }) => PickTarget::Entity(name.clone()),
@@ -378,12 +346,10 @@ fn element(target: &Target) -> PickTarget {
     }
 }
 
-/// The target as the result of a feature.
 fn result(target: &Target) -> PickTarget {
     PickTarget::FeatureResult(target.feature.clone())
 }
 
-/// A selection whose members are stored and not read.
 pub(super) const fn unread<O: MemberOrder>(at: Anchor) -> Selection<O> {
     Selection {
         at,
@@ -399,7 +365,6 @@ pub(super) fn named<O: MemberOrder>(
     Selection::named(at, picks).map_err(CodecError::malformed)
 }
 
-/// A pick that carries the source record's name.
 pub(super) fn picked_record(target: PickTarget, record: &str) -> Result<Picked, CodecError> {
     let value = NonBlankString::new(record)
         .ok_or_else(|| CodecError::malformed("CATIA record name is blank"))?;
@@ -412,7 +377,6 @@ pub(super) fn picked_record(target: PickTarget, record: &str) -> Result<Picked, 
     })
 }
 
-/// The body that lists the feature, or bodies the decoder does not read.
 pub(super) fn own_body<O: MemberOrder>(place: Place<'_>) -> Result<Selection<O>, CodecError> {
     match place {
         Place::Body { container, .. } => named(
@@ -427,7 +391,6 @@ pub(super) fn construction<K: ConstructionKind>(input: ConstructionInput) -> Con
     Construction::new(vec![input], None)
 }
 
-/// A construction on `picks` whose relation is not read.
 pub(super) fn construction_on<K: ConstructionKind>(picks: OrderedSelection) -> Construction<K> {
     construction(ConstructionInput {
         role: None,
@@ -437,14 +400,10 @@ pub(super) fn construction_on<K: ConstructionKind>(picks: OrderedSelection) -> C
     })
 }
 
-/// A construction whose inputs are stored and not read.
 pub(super) fn unread_construction<K: ConstructionKind>(at: Anchor) -> Construction<K> {
     construction_on(unread(at))
 }
 
-/// The features that `record`'s payload relations select, as an option. A
-/// pick names a feature where the place orders it before the record's, and
-/// that feature's design object elsewhere.
 pub(super) fn parents<'a>(
     record: &Record,
     place: Place<'_>,

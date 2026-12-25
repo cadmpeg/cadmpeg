@@ -25,15 +25,11 @@ use super::records::TopologyIndex;
 use super::{effective_topology_tolerance, topology_edge_explicit_tolerance};
 use crate::loss::IgesLossCode;
 
-/// The vertex of an edge that has no curve and starts and ends there.
 fn single_vertex(edge: &Edge) -> Option<&VertexId> {
     let ends = edge.ends.as_ref()?;
     (edge.curve().is_none() && ends.start == ends.end).then_some(&ends.start)
 }
 
-/// The boundary of `loop_` with each coedge in `poles` stated as a use of its
-/// vertex after the coedge that arrives there. `None` where no coedge is in
-/// `poles`, or where two are and no other coedge is left to arrive.
 fn with_vertex_uses(
     loop_: &Loop,
     poles: &BTreeMap<&CoedgeId, (&VertexId, Vec<PcurveUse>)>,
@@ -90,8 +86,6 @@ fn with_vertex_uses(
         .map(LoopBoundary::Ring)
 }
 
-/// The parameter curves of `coedge` as uses in the direction of its loop. A
-/// curve that states no interval is left out and named in `losses`.
 fn traversed_uses(
     coedge: &Coedge,
     pcurves: &BTreeMap<&PcurveId, &Pcurve>,
@@ -126,8 +120,6 @@ fn traversed_uses(
     uses
 }
 
-/// The edges without a curve that lie at one vertex, with that vertex: the
-/// parameter curves of each use stay there on the surface of its face.
 fn pole_edges<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
@@ -177,8 +169,6 @@ fn pole_edges<'ir>(
     Ok(poles)
 }
 
-/// `ir` with each edge that has no curve and lies at a pole stated as a use of
-/// its vertex in each loop that uses the edge.
 pub(super) fn pole_edges_as_vertex_uses<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,

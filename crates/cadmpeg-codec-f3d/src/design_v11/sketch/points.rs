@@ -18,8 +18,6 @@ use super::Incidence;
 use crate::design::sketches::{runs_clockwise, SketchEntity as Stored};
 use crate::loss::F3dLossCode;
 
-/// The entities of one planar sketch, the point entity that stands at each
-/// point of its curves, and the points that its relations name.
 pub(super) struct Points<'a> {
     /// The points by the names that the records give them: an arc that runs
     /// clockwise starts at its start angle.
@@ -31,10 +29,6 @@ pub(super) struct Points<'a> {
 }
 
 impl<'a> Points<'a> {
-    /// The points of the sketch of `entities`. A point entity that `incidence`
-    /// and the tolerance `linear` place at a point of a curve stands there
-    /// where no other does so with the same standing; a loss names each point
-    /// where two do.
     pub(super) fn new(
         ctx: &DecodeContext<'_>,
         entities: &[&'a Stored],
@@ -81,7 +75,6 @@ impl<'a> Points<'a> {
         })
     }
 
-    /// Locate the points that a relation names by `operands`.
     pub(super) fn locate(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -90,13 +83,10 @@ impl<'a> Points<'a> {
         self.stored.locate(ctx, operands.iter().copied())
     }
 
-    /// Whether one of `operands` names a point that is not located. It is
-    /// stated as its curve.
     pub(super) fn unplaced(&self, operands: &[Place<'a, SketchEntityId>]) -> bool {
         self.stored.unplaced(operands)
     }
 
-    /// The minted point entities of the sketch `sketch`.
     pub(super) fn minted(&self, sketch: &SketchId) -> Vec<SketchEntity<Planar>> {
         self.stored
             .minted(sketch)
@@ -107,7 +97,6 @@ impl<'a> Points<'a> {
             .collect()
     }
 
-    /// The roles of the point entity `point` on the curves where it stands.
     pub(super) fn roles(&self, point: &SketchEntityId) -> Vec<EntityRole<Planar>> {
         let mut roles = self.stored.roles(point);
         self.neutral_roles(&mut roles);
@@ -128,7 +117,6 @@ impl<'a> Points<'a> {
         }
     }
 
-    /// The one line whose ends stand at the point entities `a` and `b`.
     pub(super) fn joining(&self, a: &SketchEntityId, b: &SketchEntityId) -> Option<SketchEntityId> {
         let mut lines = self
             .stored
@@ -151,7 +139,6 @@ impl<'a> Points<'a> {
         }
     }
 
-    /// Whether the sketch states no entity record of `id`, its origin.
     pub(super) fn is_origin(&self, id: &SketchEntityId) -> bool {
         self.origins.contains(id)
     }
@@ -164,7 +151,6 @@ impl<'a> Points<'a> {
         self.stored.contains(id)
     }
 
-    /// The entity that the record `native` states, where one does.
     pub(super) fn record(&self, native: &str) -> Option<Operand<Planar>> {
         let entity = self.records.get(native).copied().flatten()?;
         Some(self.entity(entity.id()))

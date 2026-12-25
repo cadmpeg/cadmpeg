@@ -14,11 +14,8 @@ use crate::test_support::smbh_surfaces_fixture::synthetic_off_spl_sur_smbh;
 use crate::test_support::step_conversion::convert_to_step;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_remove_body_lost_edge_run;
 
-/// Lost-edge records the generated Design stream holds before the group's run.
 const BASE_LOST_EDGES: usize = 1;
 
-/// The lost-edge references bound by the construction group at record index
-/// `GROUP`.
 fn group_lost_edge_references(ir: &CadIr) -> Vec<Value> {
     let native = ir
         .native
@@ -78,8 +75,6 @@ fn lost_edge_run_matching_its_operands_binds_to_the_group() {
     assert_eq!(group_lost_edge_references(full.ir()).len(), OPERAND_COUNT);
 }
 
-/// The procedural surface's owner is in the second of two model blobs, so
-/// both its identity and its owning surface's identity carry that blob.
 #[test]
 fn procedural_surface_in_a_second_model_blob_exports_with_its_owner() {
     let offset = synthetic_off_spl_sur_smbh("off_spl_sur");

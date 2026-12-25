@@ -483,7 +483,6 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
     assert_eq!(ids, ["f3d:design:past-subentity-tag#3:0"]);
     assert!(past[0].is_past());
 
-    // A current tag with the same name takes the place of a past one.
     let mut shadowed = past.clone();
     shadowed[0].design_references = vec![1];
     brep.add_past_tags(shadowed);
@@ -818,7 +817,6 @@ fn source_curve_keys_retain_distinct_qualifiers_in_every_payload_form() {
     }
 }
 
-/// Topology of one body in a sketch-region fixture.
 #[derive(Clone, Copy)]
 struct RegionBody {
     edges: u32,
@@ -986,29 +984,24 @@ fn sketch_regions_leave_a_keyless_blob_and_selectors_count_the_remaining_bodies(
 #[test]
 fn only_a_keyless_body_with_fully_linked_edges_and_unattributed_faces_is_a_sketch_region() {
     let near_misses = [
-        // A planar surface made from a Sketch: linked edges and a face attribute.
         RegionBody {
             face_attribute: true,
             ..SKETCH_REGION
         },
-        // One edge stores no link.
         RegionBody {
             linked_edges: 3,
             ..SKETCH_REGION
         },
-        // Links on coedges only, the form a solid made from a Sketch stores.
         RegionBody {
             linked_edges: 0,
             coedge_links: true,
             ..SKETCH_REGION
         },
-        // No edges to prove the form.
         RegionBody {
             edges: 0,
             linked_edges: 0,
             ..SKETCH_REGION
         },
-        // A wire member is outside the region form.
         RegionBody {
             wire_edge: true,
             ..SKETCH_REGION
@@ -1024,14 +1017,12 @@ fn only_a_keyless_body_with_fully_linked_edges_and_unattributed_faces_is_a_sketc
         assert_eq!(brep.asm.bodies.len(), 2, "{case}");
         assert_eq!(brep.asm.body_native_keys[1].body_ordinal, 1, "{case}");
     }
-    // A stored body key selects by key, so the form has no effect.
     let mut keyed = sketch_region_brep(&[SKETCH_REGION, SOLID], Some(7));
     assert_eq!(
         with_context(|ctx| keyed.omit_sketch_region_bodies(ctx, 1)).unwrap(),
         0
     );
     assert_eq!(keyed.asm.bodies.len(), 2);
-    // The body map must hold one selector per remaining body.
     for selector_count in [0, 2] {
         let mut unmatched = sketch_region_brep(&[SKETCH_REGION, SOLID], None);
         assert_eq!(

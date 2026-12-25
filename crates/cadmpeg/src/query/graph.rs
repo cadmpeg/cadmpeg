@@ -18,10 +18,8 @@ use super::document::{ArenaSelection, CadirDocument, RecordRef};
 use super::item::emit_values;
 use super::output::{Output, OutputArgs};
 
-/// Default cap on emitted walks. Truncation notes on stderr and exits 0.
 const DEFAULT_MAX_PATHS: usize = 10_000;
 
-/// Input selection for `query graph`.
 #[derive(Debug, Args)]
 pub(crate) struct GraphArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
@@ -72,7 +70,6 @@ struct WalkOutcome {
     truncated: bool,
 }
 
-/// Runs `query graph` against one CADIR document or native CAD file.
 pub(super) fn run(
     inputs: &cadmpeg_registry::InputCatalog,
     args: &GraphArgs,
@@ -263,7 +260,6 @@ fn neighbors(
             field: field.to_owned(),
             to,
         });
-        // One extra edge distinguishes a full page from a truncated walk.
         edges.len() <= remaining
     };
 

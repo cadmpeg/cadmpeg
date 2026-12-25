@@ -13,7 +13,6 @@ use crate::test_support::{
     break_stream, extent_document_with_streams, variable_table, ProfileFrame, Slot, Slots,
 };
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const XY: ProfileFrame = ProfileFrame {
@@ -31,9 +30,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// The records of a sheet-metal document: thickness 2 mm, bend radius 3 mm,
-/// relief width 1 mm and length 4 mm, neutral factor 0.4, the lengths of
-/// indices 9 to 12, and bend method `method`.
 fn records(method: f64) -> Vec<(u32, f64)> {
     vec![
         (2, 7800.0),
@@ -100,7 +96,6 @@ fn errors(result: &DecodeResult) -> Vec<String> {
 fn rule_names_a_stated_scope_when_the_navigator_does_not_parse() {
     let mut bytes = base_tab_document(0.002, 2.0, Some(variable_table(12, &records(0.0))));
     let name = b"JMFeatureNavigatorPartModified\0";
-    // 68 constant bytes and six words stand between the name and the count.
     let at = bytes
         .windows(name.len())
         .position(|window| window == name)
@@ -280,7 +275,6 @@ fn unreadable_table_stream_adds_a_loss_and_keeps_the_feature() {
 #[test]
 fn invalid_key_adds_a_loss() {
     let mut table = variable_table(12, &records(0.0));
-    // Group 1 is not a valid physical-property (group 2) or sheet-metal (group 0) key.
     table[8..12].copy_from_slice(&0x0100_0001_u32.to_le_bytes());
     let result = base_tab(0.002, 2.0, Some(table));
     assert!(result.ir().design.sheet_metal_rules.is_empty());
@@ -733,7 +727,6 @@ fn insert_bend_takes_the_line_that_is_not_construction() {
 #[test]
 fn insert_bend_reports_unreadable_optional_slot() {
     use crate::test_support::Member2d;
-    // Point the optional neutral_factor slot (index 6) at a missing object.
     let result = insert_bend_document_with(&[Member2d::Line([0.0, 0.0, 0.05, 0.0])], &[], Some(6));
     assert!(result
         .report()

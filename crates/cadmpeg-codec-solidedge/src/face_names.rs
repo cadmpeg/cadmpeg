@@ -46,7 +46,6 @@ const GUID_TAG_SE: &[u8] = b"SE";
 /// One resolved persistent moniker pair `(guid, index)`.
 type MonikerPair = ([u8; GUID_BYTES], u32);
 
-/// Recognized Parasolid attribute definition kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AttrKind {
     GuidTable,
@@ -57,7 +56,6 @@ enum AttrKind {
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<K> = HashSet<K, FastBuildHasher>;
 
-/// Persistent attributes attached to one face in a Parasolid partition.
 #[derive(Debug, Default)]
 struct FaceAttrs {
     monikers: BTreeSet<MonikerPair>,
@@ -65,8 +63,6 @@ struct FaceAttrs {
     link_features: bool,
 }
 
-/// Persistent moniker and producer attributes read from one or more admitted
-/// Parasolid body streams.
 #[derive(Debug, Default)]
 pub(crate) struct BodyNames {
     faces: BTreeMap<FaceId, FaceAttrs>,
@@ -114,8 +110,6 @@ struct EntityBodyMaps {
     vertex_bodies: FastMap<u32, BTreeSet<u32>>,
 }
 
-/// Map faces to their owning body node, and (when `need_edges_vertices` is
-/// set) edges and vertices to the body nodes that own them.
 fn entity_bodies(
     nodes: &Nodes<'_>,
     regions: &[Node<'_>],
@@ -250,11 +244,6 @@ fn classify_attr_def(name: &[u8]) -> Option<AttrKind> {
     }
 }
 
-/// Read `MONIKER/GUID_TABLE_ATTRIB`, `MONIKER/MONIKER_DATA_ATTRIB`, and
-/// `SolidEdge/MNKR_ATTR_CID` from a primary Parasolid partition or transmit
-/// stream. When `link_features` is `false` (embedded documents), producer
-/// identifiers are skipped because they belong to the embedded document's
-/// feature cluster.
 pub(crate) fn read_partition(nodes: &Nodes<'_>, stream: u32, link_features: bool) -> BodyNames {
     let mut def_nodes = Vec::new();
     let mut attributes = Vec::new();
@@ -462,8 +451,6 @@ fn format_monikers(monikers: &BTreeSet<MonikerPair>) -> Option<NativeName> {
     ))
 }
 
-/// How a non-timeline PSM carrier or copy object maps to the structured face
-/// name of faces carrying its identifier in `SolidEdge/MNKR_ATTR_CID`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProducerLink {
     /// A carrier or unresolved-group copy whose faces belong to the emitted
@@ -497,8 +484,6 @@ impl ProducerLink {
     }
 }
 
-/// Non-timeline carrier, copy, and face-set object links collected during
-/// `features::project`.
 #[derive(Debug, Default)]
 pub(crate) struct ProducerLinks {
     by_cid: BTreeMap<u32, ProducerLink>,
@@ -507,8 +492,6 @@ pub(crate) struct ProducerLinks {
 }
 
 impl ProducerLinks {
-    /// Record `link` for non-timeline object `cid`. A conflicting link from a
-    /// different group clears the entry instead of choosing arbitrarily.
     pub(crate) fn insert(&mut self, cid: u32, link: ProducerLink) {
         if self.conflicts.contains(&cid) {
             return;
@@ -575,9 +558,6 @@ fn all_features_before(
         .all(|feature| feature_order.get(feature).is_some_and(|&pos| pos < cutoff))
 }
 
-/// Counts of surviving faces per structured name and surviving edges per
-/// ordered `(BodyId, min(name0, name1), max(name0, name1))` pair, used to
-/// detect ambiguous `TopoName::Bounded` edge picks.
 #[derive(Default)]
 struct AmbiguityIndex {
     face_counts: BTreeMap<TopoName, usize>,
@@ -677,7 +657,6 @@ impl AmbiguityIndex {
     }
 }
 
-/// Outcome of resolving one moniker face list at a feature's input.
 enum SideState {
     /// Every referenced surviving face agrees on one structured name built
     /// solely from features strictly before the selecting feature.
@@ -854,8 +833,6 @@ fn moniker(pick: &Picked) -> Option<&[u8]> {
     }
 }
 
-/// The sole `StoredOrigin::Base` owner of a body when the ordered timeline is
-/// built to its end and holds only one feature that can change a body.
 pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> {
     let sole = &ir.design.features[crate::features::sole_changing_feature(ir)?];
     let FeatureOperation::Stored {
@@ -872,8 +849,6 @@ pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> 
     }
 }
 
-/// Resolve one `SolidEdge/MNKR_ATTR_CID` value to its structured `TopoName`
-/// when every referenced feature lies in the ordered timeline before `cutoff`.
 fn producer_topo_name(
     cid: u32,
     links: &ProducerLinks,
@@ -898,9 +873,7 @@ fn producer_topo_name(
     all_features_before(&name, feature_order, cutoff).then_some(name)
 }
 
-/// Populate `Design.names` from Parasolid moniker and producer attributes, and
 /// resolve the edge and face picks of every operation to structured `TopoName`
-/// targets where their referenced faces survive and link to earlier features.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     names: &BodyNames,
@@ -1105,8 +1078,6 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// The place of each feature in the feature timeline, and the number of
-/// members that its stated rollback builds.
 fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, Option<usize>) {
     let Some(timeline) = ir
         .design

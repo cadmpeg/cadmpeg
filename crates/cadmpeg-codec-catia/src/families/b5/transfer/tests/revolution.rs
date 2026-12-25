@@ -409,7 +409,6 @@ fn a_revolution_boundary_inside_a_span_keeps_its_native_angle() {
                 at(range.map(cadmpeg_ir::scalar::FiniteReal::get)),
             )
             .expect("pcurve point");
-            // The construction states the coordinates of the source.
             assert!((uv.u - height).abs() < 1.0e-9, "pcurve at {fraction}");
             assert!((uv.v - at(ends)).abs() < 1.0e-9, "pcurve at {fraction}");
         }

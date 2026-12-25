@@ -35,8 +35,6 @@ use crate::scalar::FiniteReal;
 use crate::units::FinitePoint3;
 use cadmpeg_core::convert::f64_from_index;
 
-/// Whether evaluations may take this path; a test can hold every
-/// evaluation to the exact path.
 #[cfg(test)]
 pub(super) fn enabled() -> bool {
     !tests::EXACT_ONLY.get()
@@ -47,13 +45,8 @@ pub(super) const fn enabled() -> bool {
     true
 }
 
-/// Support through cubic degree.
 const CUBIC_SUPPORT: usize = 4;
 
-/// The magnitudes a nonzero basis value, a weight and a nonzero coordinate
-/// may take. Every product of one of each, and every partial product the
-/// exact path forms from them, is then normal, and a sum of at most
-/// `INLINE_SUPPORT^2` of them is finite.
 const BASIS_RANGE: [f64; 2] = [
     f64::from_bits((1023 - 250) << 52),
     f64::from_bits((1023 + 100) << 52),
@@ -67,8 +60,6 @@ const COORDINATE_RANGE: [f64; 2] = [
     f64::from_bits((1023 + 400) << 52),
 ];
 
-/// The work of adding one term to the four lanes of a sum and to their
-/// magnitudes.
 const TERM_WORK: usize = 5;
 
 /// The unit of the acceptance ratio: one rounding count's share of a
@@ -79,9 +70,6 @@ const ACCEPTANCE_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
 /// rational second partials used only to form a Newton Hessian.
 const SECOND_SANITY_FACTOR: f64 = f64::from_bits((1023 - 27) << 52);
 
-/// The point of a surface evaluation, its first partials along `u` and `v`
-/// and its second partials along `uu`, `uv` and `vv`, as indices into the
-/// sums of one contraction.
 const POINT: usize = 0;
 const DU: usize = 1;
 const DV: usize = 2;
@@ -90,7 +78,6 @@ const DUV: usize = 4;
 const DVV: usize = 5;
 const SUMS: usize = 6;
 
-/// The derivative levels along `u` and `v` that blend each sum.
 const LEVELS: [[usize; 2]; SUMS] = [[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 2]];
 
 /// A pole of either grid form, read as a homogeneous point.
@@ -123,8 +110,6 @@ impl GridPole for WeightedPole3<FinitePoint3> {
     }
 }
 
-/// One parameter direction's span, basis values and derivative bases at a
-/// parameter, as [`super::basis`] forms them.
 #[derive(Clone, Copy)]
 struct AxisBasis<const N: usize> {
     span: usize,
@@ -628,12 +613,10 @@ impl<const N: usize> AxisBasis<N> {
         &self.levels[level][..=self.degree]
     }
 
-    /// The first pole this basis blends.
     fn first(&self) -> usize {
         self.span - self.degree
     }
 
-    /// The local pole with the largest basis value.
     fn largest(&self) -> usize {
         let values = self.values();
         (1..values.len()).fold(0, |largest, local| {
@@ -645,18 +628,15 @@ impl<const N: usize> AxisBasis<N> {
         })
     }
 
-    /// The work of the span search, the basis and its finite check.
     fn value_work(&self) -> usize {
         let support = self.degree + 1;
         self.steps + basis_work(self.degree) + if support > 2 { support } else { 0 }
     }
 
-    /// The work of the first derivative basis.
     fn slope_work(&self) -> usize {
         slope_work(self.degree)
     }
 
-    /// The work of the second derivative basis.
     fn curvature_work(&self) -> usize {
         match self.degree {
             0 | 1 => 0,
@@ -723,8 +703,6 @@ fn cox_de_boor_step(values: &mut [f64], right_d: &[f64], left_d: &[f64], j: usiz
     Some(())
 }
 
-/// Replace the basis one degree below `degree` with the derivative
-/// basis over the sliced knot window `[span - degree ..= span + degree + 1]`.
 #[inline]
 fn differentiate_window(window: &[f64], degree: usize, level: &mut [f64]) -> Option<()> {
     let degree_real = f64_from_index(degree)?;
@@ -751,7 +729,6 @@ fn differentiate_window(window: &[f64], degree: usize, level: &mut [f64]) -> Opt
     Some(())
 }
 
-/// The work of a basis of `degree`: its storage and its recurrence.
 fn basis_work(degree: usize) -> usize {
     let support = degree + 1;
     let storage = if support > 4 { support } else { 0 };
@@ -763,7 +740,6 @@ fn basis_work(degree: usize) -> usize {
     storage + recurrence
 }
 
-/// The work of a first derivative basis of `degree`.
 fn slope_work(degree: usize) -> usize {
     match degree {
         0 => 1,
@@ -771,7 +747,6 @@ fn slope_work(degree: usize) -> usize {
     }
 }
 
-/// `ratio * factor` where it is zero or normal.
 #[inline]
 fn normal_product(ratio: f64, factor: f64) -> Option<f64> {
     if factor == 0.0 {
@@ -781,9 +756,6 @@ fn normal_product(ratio: f64, factor: f64) -> Option<f64> {
     product.is_normal().then_some(product)
 }
 
-/// Cached point contraction state for `ORDER = 0` degree `<= 3` surfaces,
-/// allowing a subsequent first-partial evaluation at the same `(u, v)` to
-/// reuse the point sum, spans, reference pole, and lower-degree bases.
 #[derive(Clone, Copy)]
 pub(super) struct FastPointCache {
     pub(super) spans: [usize; 2],
@@ -796,15 +768,11 @@ pub(super) struct FastPointCache {
     pub(super) reference: [f64; 3],
 }
 
-/// Validated basis levels for surfaces above cubic degree.
 pub(super) struct WideBasisLevels {
     pub(super) u_levels: [[f64; INLINE_SUPPORT]; 3],
     pub(super) v_levels: [[f64; INLINE_SUPPORT]; 3],
 }
 
-/// Validated basis pair returned via out-parameter only when `ORDER = 2`
-/// rejects `second` into the exact fallback path. Cubic bases live inline
-/// with zero heap allocation; higher degrees spill into `wide`.
 pub(super) struct FastBasisPair {
     pub(super) degrees: [usize; 2],
     pub(super) spans: [usize; 2],
@@ -883,7 +851,6 @@ impl FastBasisPair {
     }
 }
 
-/// Surface point lanes (`ORDER = 0`), carrying the optional cubic point cache.
 pub(super) struct SurfacePointLanes {
     pub(super) spans: [usize; 2],
     pub(super) point: [FiniteReal; 3],
@@ -891,7 +858,6 @@ pub(super) struct SurfacePointLanes {
     pub(super) point_cache: Option<FastPointCache>,
 }
 
-/// Surface first-order lanes (`ORDER = 1`), without the 208-byte point cache.
 pub(super) struct SurfaceFirstLanes {
     pub(super) spans: [usize; 2],
     pub(super) point: [FiniteReal; 3],
@@ -899,8 +865,6 @@ pub(super) struct SurfaceFirstLanes {
     pub(super) first: Option<([[FiniteReal; 3]; 2], usize)>,
 }
 
-/// Surface jet lanes (`ORDER = 2`), without the 208-byte point cache or
-/// inline basis pair (populated via out-parameter only on rejection).
 pub(super) struct SurfaceJetLanes {
     pub(super) spans: [usize; 2],
     pub(super) point: [FiniteReal; 3],
@@ -978,8 +942,6 @@ impl GridOutput for SurfaceJetLanes {
     }
 }
 
-/// The four homogeneous lanes of a contraction and the sums of their term
-/// magnitudes.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Lanes {
     sum: [f64; 4],
@@ -997,10 +959,6 @@ impl Lanes {
     }
 }
 
-/// Contract the poles local to `bases`, less the reference pole, through
-/// the partials of `ORDER`, with that pole's coordinates. `None` states a
-/// pole outside the grid or a weight or coordinate outside the accepted
-/// ranges.
 #[inline]
 fn contract_fixed<
     P: GridPole,
@@ -1281,8 +1239,6 @@ fn contract<P: GridPole, const RATIONAL: bool, const S: usize, const L: usize, c
     admitted.then_some((sums, reference))
 }
 
-/// Fast-path point-only evaluation without constructing `FastPointCache`,
-/// reusing and returning span indices.
 #[inline]
 pub(super) fn surface_point_only_hinted(
     surface: &NurbsSurface,
@@ -1510,17 +1466,12 @@ fn surface_jet_with_support<const N: usize>(
     }
 }
 
-/// The partials of a contraction and the sums of their term magnitudes over
-/// the weight, by sum.
 struct Partials<const S: usize> {
     values: [[f64; 3]; S],
     scales: [[f64; 3]; S],
 }
 
 impl<const S: usize> Partials<S> {
-    /// The point less the reference and the partials of `sums`. Each partial
-    /// subtracts the weight derivatives times the lower orders, in the order
-    /// [`super::rational::Homogeneous::project`] subtracts them.
     #[inline]
     fn of<const RATIONAL: bool, const ORDER: usize>(sums: &[Lanes; S]) -> Self {
         let weight = sums[POINT].sum[3];
@@ -1528,8 +1479,6 @@ impl<const S: usize> Partials<S> {
         let unit = !RATIONAL && weight == 1.0 && sums[1..].iter().all(|lanes| lanes.sum[3] == 0.0);
         let mut values = [[0.0; 3]; S];
         let mut scales = [[0.0; 3]; S];
-        // A partial is its numerator over the weight; its bound adds the
-        // weight's bound times the partial.
         let mut quotient = |sum: usize, axis: usize, numerator: f64, scale: f64| {
             let value = if unit { numerator } else { numerator / weight };
             values[sum][axis] = value;
@@ -1591,7 +1540,6 @@ impl<const S: usize> Partials<S> {
         Self { values, scales }
     }
 
-    /// The vectors of `sums` where they are accepted together.
     fn accepted<const N: usize>(
         &self,
         sums: [usize; N],
@@ -1665,8 +1613,6 @@ fn accepted(vectors: &[[f64; 3]], scales: &[[f64; 3]], acceptance: f64) -> bool 
     largest >= acceptance * scale
 }
 
-/// The point, `reference` plus the offset of `partials`, where it is
-/// accepted.
 fn accepted_point<const S: usize>(
     reference: [f64; 3],
     partials: &Partials<S>,
@@ -1827,7 +1773,6 @@ fn grid_lanes_with<
     ))
 }
 
-/// Differentiate a cached lower-degree basis matching `AxisBasis::fill_fast`.
 #[inline]
 fn differentiate_cached_axis(window: &[f64], degree: usize, level: &mut [f64]) -> Option<()> {
     let (low, high) = match degree {
@@ -2048,12 +1993,9 @@ fn grid_first_from_cached<P: GridPole, const RATIONAL: bool>(
     Some(([du, dv], work))
 }
 
-/// A curve point with its tangent where asked for and accepted, each with
-/// its work.
 pub(super) struct CurveLanes {
     pub(super) point: [FiniteReal; 3],
     pub(super) point_work: usize,
-    /// The tangent, with its work beyond the work of the point.
     pub(super) tangent: Option<([FiniteReal; 3], usize)>,
 }
 
@@ -2256,9 +2198,6 @@ fn curve_second_with_support<const N: usize, const RATIONAL: bool>(
     Some((second, work))
 }
 
-/// Fast point-only evaluation for a [`crate::geometry::nurbs::NurbsCurve`],
-/// specializing on polynomial vs rational poles without closures or tangent
-/// storage.
 #[inline]
 pub(super) fn curve_point_fast(
     curve: &crate::geometry::nurbs::NurbsCurve,
@@ -2392,7 +2331,6 @@ fn pcurve_lanes<const ORDER: usize, const S: usize>(
     }
 }
 
-/// Fast point-only evaluation for a [`crate::geometry::pcurve::PcurveNurbs`].
 #[inline]
 pub(super) fn pcurve_point_fast(
     nurbs: &crate::geometry::pcurve::PcurveNurbs,
@@ -2403,8 +2341,6 @@ pub(super) fn pcurve_point_fast(
     Some((fast.point, fast.work))
 }
 
-/// Fast point, tangent, and optional second derivative evaluation for a
-/// [`crate::geometry::pcurve::PcurveNurbs`].
 #[inline]
 pub(super) fn pcurve_differential_fast(
     nurbs: &crate::geometry::pcurve::PcurveNurbs,

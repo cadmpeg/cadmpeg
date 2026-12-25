@@ -88,8 +88,6 @@ impl Witness {
     }
 }
 
-/// The point between two distinct points of a line, and the direction of the
-/// line.
 fn between(
     mut carrier: &SolvedCurveGeometry,
     [start, end]: [FinitePoint3; 2],

@@ -20,7 +20,6 @@ use crate::test_support::history::single_loop_faces;
 use crate::test_support::treatments::historical_slots;
 use cadmpeg_ir::math::Point3;
 
-/// Give edge `edge` end points at heights `start` and `end` on the z axis.
 fn ends(topology: &mut AsmHistoricalTopology, edge: i64, [start, end]: [f64; 2]) {
     let (start_vertex, end_vertex) = (1_000 * edge + 1, 1_000 * edge + 2);
     topology.edge_vertices.push(AsmHistoricalEdge {
@@ -40,8 +39,6 @@ fn ends(topology: &mut AsmHistoricalTopology, edge: i64, [start, end]: [f64; 2])
     }
 }
 
-/// `input(z())` with edge 18, which faces 10 and 12 share, also along z, and
-/// the end points of edges 17 and 18 at the heights `span_17` and `span_18`.
 fn two_along(span_17: [f64; 2], span_18: [f64; 2]) -> AsmHistoricalTopology {
     let mut two = input(z());
     two.edge_samples.retain(|sample| sample.edge != 18);
@@ -61,8 +58,6 @@ fn two_along(span_17: [f64; 2], span_18: [f64; 2]) -> AsmHistoricalTopology {
     two
 }
 
-/// `output()` whose blend boundary edges 30, 31, and 32 have interior points
-/// at heights 0, 4, and 2: the blend's axial extent spans heights 0 to 4.
 fn spanned_output() -> AsmHistoricalTopology {
     let mut output = output();
     for (edge, height) in [(30, 0.0), (31, 4.0), (32, 2.0)] {
@@ -75,8 +70,6 @@ fn spanned_output() -> AsmHistoricalTopology {
     output
 }
 
-/// The blend of `spanned_output()` that reads edge 17 from the shared edges
-/// 17, which covers the extent, and 18, each with its deletion status.
 fn covering_reading(deleted_17: bool, deleted_18: bool) -> Vec<Blend> {
     vec![Blend {
         radius: 3.0,
@@ -290,8 +283,6 @@ fn a_covering_edge_within_the_blend_radius_of_the_axis_states_nothing() {
     assert_eq!(blends(&near, &spanned_output()), None);
 }
 
-/// `spanned_output()` with a second blend face 21 on carrier 121, a cylinder
-/// along z, that meets faces 10 and 12, which share edge 18.
 fn second_blend_on_18() -> AsmHistoricalTopology {
     let mut output = single_loop_faces(&[
         (10, &[30, 33]),
@@ -319,12 +310,6 @@ fn a_blend_that_replaces_an_edge_that_a_covering_blend_consumes_states_nothing()
     );
 }
 
-/// A torus blend face 20 on carrier 120 about the z axis meets faces 10, 11,
-/// and 12. Its boundary edges 30, 31, and 32 have interior points at heights
-/// 0, 4, and 2. In the input, faces 10 and 11 share edge 17, a circle about
-/// the z axis from height 0 to 4, and edge 19 along x; face 12 owns edge 18,
-/// a circle about the z axis from height 2 to 4, which face 10 shares when
-/// `shared_18`.
 fn torus(shared_18: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut input = if shared_18 {
         single_loop_faces(&[(10, &[17, 18, 19]), (11, &[17, 19]), (12, &[18])])
@@ -380,7 +365,6 @@ fn a_torus_blend_whose_supports_share_several_edges_along_its_spine_states_nothi
     );
 }
 
-/// A covering blend of `edge` that consumes the deleted edge `consumed`.
 fn consuming(edge: i64, consumed: i64) -> Blend {
     Blend {
         radius: 3.0,
@@ -430,7 +414,6 @@ fn two_covering_blends_that_consume_one_edge_conflict() {
 #[test]
 fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds() {
     let proven = || history_between("f3d:proven", input(z()), output());
-    // History rows are kept in slot order.
     let covering = |id: &str| {
         let mut input = two_along([0.0, 4.0], [2.0, 4.0]);
         input.curve_axes.sort_by_key(|axis| axis.curve);
@@ -447,8 +430,6 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
             .collect::<Vec<_>>()
     };
 
-    // One history binds by a shared edge and the other through the covering
-    // reading: the shared-edge history ranks first and binds.
     let (edges, bindings) = bind_unbound(&mut [proven(), covering("f3d:covering")]);
     assert_eq!(historical_slots(&edges), ["17"]);
     assert_eq!(

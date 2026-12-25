@@ -14,31 +14,20 @@ use crate::psm::{Cluster, TypeTable};
 
 pub(crate) mod older;
 
-/// The object class that holds the body records.
 const OWNER_CLASS: &str = "CLSID_JMPartOwner";
-/// The record kind of a design body.
 pub(crate) const KIND_DESIGN: u8 = 1;
-/// The record kind of a construction body.
 pub(crate) const KIND_CONSTRUCTION: u8 = 2;
-/// The record-form bit that selects the eight zero bytes after the form.
 const LONG_FORM: u32 = 0x8000_0000;
-/// The record-form bit that states a body name and ordinal.
 const NAMED: u32 = 1;
-/// The tail flag value for a live-section ASCII-named construction body.
 const LIVE_SECTION_FLAG: u8 = 2;
-/// The value that follows the last record.
 const END: u32 = 15;
 /// The value that follows the last record of some synchronous owners.
 const END_EXTENDED: u32 = 31;
-/// The entries that one byte of the block before the entry table covers.
 const ENTRIES_PER_BLOCK_BYTE: usize = 8;
 
-/// The feature objects of one design body record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignBody {
-    /// The feature object that created the body.
     pub(crate) creator: u32,
-    /// The feature objects that the record lists.
     pub(crate) features: BTreeSet<u32>,
 }
 
@@ -47,7 +36,6 @@ pub(crate) struct DesignBody {
 pub(crate) struct CreatorBody {
     pub(crate) kind: u8,
     pub(crate) body_id: u32,
-    /// True when the record's feature list names any feature besides its creator.
     pub(crate) has_other_features: bool,
 }
 
@@ -90,8 +78,6 @@ pub(crate) fn creator_body_ids(
         .collect()
 }
 
-/// The design body record of a document whose body records state one design
-/// body. `None` where no record set reads, or where more than one does.
 pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Option<DesignBody> {
     let older_form = types.has_legacy_feature_storage();
     let mut sets = cluster
@@ -110,8 +96,6 @@ pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Opti
     Some(body)
 }
 
-/// The offset after the entry table of an owner object. The table starts one
-/// byte later for each further eight entries.
 fn table_end(bytes: &[u8]) -> Option<usize> {
     let entries = usize::try_from(View::u32_le_at(bytes, owner::ENTRY_COUNT)?).ok()?;
     entries
@@ -124,8 +108,6 @@ fn table_end(bytes: &[u8]) -> Option<usize> {
         )
 }
 
-/// The feature object identifiers of the counted list at `at`, and the offset
-/// after the list.
 fn feature_list(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)> {
     let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let list = at.checked_add(4)?;
@@ -138,8 +120,6 @@ fn feature_list(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)> {
     Some((features, list.checked_add(count.checked_mul(4)?)?))
 }
 
-/// Explicit body styles (`body_id -> style_key`) from all `CLSID_JMPartOwner`
-/// records in `cluster` where `style != 0`.
 pub(crate) fn body_styles(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeMap<u32, u32> {
     let mut styles = BTreeMap::new();
     for record in cluster
@@ -199,7 +179,6 @@ fn records(bytes: &[u8]) -> Option<Vec<Record>> {
     matches!(View::u32_le_at(bytes, at)?, END | END_EXTENDED).then_some(out)
 }
 
-/// The record at `at` and the offset after it.
 fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
     let head = bytes.get(at..at.checked_add(record::LEN)?)?;
     if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {

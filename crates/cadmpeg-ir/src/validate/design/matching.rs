@@ -29,7 +29,6 @@ use crate::topology::{
 use super::selections::Stored;
 use super::states::{Extent, States};
 
-/// One step down a name's tree to a place where an `index` may sit.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
     Generator,
@@ -43,8 +42,6 @@ enum Step {
 
 type Place = Vec<Step>;
 
-/// One table entry's name stripped of every `index`, with the index sets
-/// stated at each of its places.
 struct Entry {
     stripped: TopoName,
     places: BTreeMap<Place, BTreeSet<u32>>,
@@ -59,8 +56,6 @@ impl Entry {
     }
 }
 
-/// The topology records of one stored state, by identity, and the adjacency
-/// the matching rule reads.
 pub(super) struct StateTopology<'a> {
     pub(super) bodies: HashMap<&'a str, &'a Body, FastBuildHasher>,
     regions: HashMap<&'a str, &'a Region, FastBuildHasher>,
@@ -72,9 +67,7 @@ pub(super) struct StateTopology<'a> {
     pub(super) curves: HashMap<&'a str, &'a Curve, FastBuildHasher>,
     pub(super) surfaces: HashMap<&'a str, &'a Surface, FastBuildHasher>,
     pub(super) subds: HashMap<&'a str, &'a SubdSurface, FastBuildHasher>,
-    /// The faces that use each edge through a coedge.
     pub(super) edge_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    /// The faces on which each vertex lies.
     pub(super) vertex_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     /// The edges that each vertex ends.
     vertex_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
@@ -82,13 +75,10 @@ pub(super) struct StateTopology<'a> {
     wire_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
     /// The shells that list each free vertex.
     free_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
-    /// The face loops that use each edge through a coedge.
     pub(super) edge_loops: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    /// The edges each face loop uses through its coedges.
     pub(super) loop_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
 }
 
-/// The records of one stored state, collected before adjacency is derived.
 #[derive(Default)]
 struct Collected<'a> {
     bodies: HashMap<&'a str, &'a Body, FastBuildHasher>,
@@ -106,8 +96,6 @@ struct Collected<'a> {
 }
 
 impl<'a> Collected<'a> {
-    /// Adds the records of `topology` that `keep` admits and that no record
-    /// added before holds the identity of. Carriers are admitted by `carry`.
     fn add(
         &mut self,
         topology: &'a Topology,
@@ -231,7 +219,6 @@ impl<'a> Collected<'a> {
 }
 
 impl<'a> StateTopology<'a> {
-    /// Every record of `geometry`.
     pub(super) fn of_geometry(geometry: &'a Topology) -> Self {
         let mut collected = Collected::default();
         collected.add(geometry, &|_| true, &|_| true);
@@ -268,8 +255,6 @@ impl<'a> StateTopology<'a> {
         Some(collected.finish())
     }
 
-    /// The body that holds `face` through its shell and region, where the
-    /// state holds them.
     pub(super) fn face_body(&self, face: &str) -> Option<&'a Body> {
         let face = self.faces.get(face)?;
         let shell = self.shells.get(face.shell.as_str())?;
@@ -281,8 +266,6 @@ impl<'a> StateTopology<'a> {
         self.bodies.get(region.body.as_str()).copied()
     }
 
-    /// The bodies that hold `edge`: those of the faces that use it and of the
-    /// shells that own it as a wire edge.
     pub(super) fn edge_bodies(&self, edge: &str) -> BTreeSet<&'a str> {
         let mut bodies: BTreeSet<&'a str> = self
             .edge_faces
@@ -298,8 +281,6 @@ impl<'a> StateTopology<'a> {
         bodies
     }
 
-    /// The bodies that hold `vertex`: those of the faces it lies on, of the
-    /// edges it ends, and of the shells that own it as a free vertex.
     pub(super) fn vertex_bodies(&self, vertex: &str) -> BTreeSet<&'a str> {
         let mut bodies: BTreeSet<&'a str> = self
             .vertex_faces
@@ -318,7 +299,6 @@ impl<'a> StateTopology<'a> {
         bodies
     }
 
-    /// The faces on which an end vertex of `edge` lies.
     fn end_faces(&self, edge: &str) -> BTreeSet<&'a str> {
         self.edges
             .get(edge)
@@ -331,7 +311,6 @@ impl<'a> StateTopology<'a> {
     }
 }
 
-/// One stored state's name table, with its topology derived on first use.
 pub(super) struct Matcher<'a> {
     states: StatesRef<'a>,
     state: StateKey<'a>,
@@ -349,8 +328,6 @@ enum StateKey<'a> {
 }
 
 impl<'a> Matcher<'a> {
-    /// The matcher of a stored state. `None` where an evaluation's chain of
-    /// bases does not resolve, which the evaluation rules report.
     fn new(states: StatesRef<'a>, state: &Stored<'a>) -> Option<Self> {
         let (entries, key): (BTreeMap<_, _>, _) = match state {
             Stored::Extents(extents) => (
@@ -392,7 +369,6 @@ impl<'a> Matcher<'a> {
         })
     }
 
-    /// The state's topology records. `None` where the chain does not resolve.
     pub(super) fn topology(&self) -> Option<&StateTopology<'a>> {
         self.topology
             .get_or_init(|| match &self.state {
@@ -414,7 +390,6 @@ impl<'a> Matcher<'a> {
             .as_ref()
     }
 
-    /// Whether `name` matches an entity of the state.
     pub(super) fn matches_any(&self, name: &TopoName) -> bool {
         !self.matched(name).is_empty()
     }
@@ -488,7 +463,6 @@ impl<'a> Matcher<'a> {
         kept
     }
 
-    /// The edges between faces matching every name of `faces`.
     fn bounded_candidates(&self, faces: &BTreeSet<TopoName>) -> Vec<&'a str> {
         let Some(topology) = self.topology() else {
             return Vec::new();
@@ -534,7 +508,6 @@ impl<'a> Matcher<'a> {
             .collect()
     }
 
-    /// The vertices where faces matching every name of `faces` meet.
     fn meeting(&self, faces: &BTreeSet<TopoName>) -> Vec<&'a str> {
         let Some(topology) = self.topology() else {
             return Vec::new();
@@ -548,7 +521,6 @@ impl<'a> Matcher<'a> {
     }
 }
 
-/// The index a name states of its own, not one nested in it.
 const fn own_index(name: &TopoName) -> Option<u32> {
     match name {
         TopoName::Generated { index, .. }
@@ -563,7 +535,6 @@ const fn own_index(name: &TopoName) -> Option<u32> {
     }
 }
 
-/// `name` with every `index` at any depth left out.
 fn stripped(name: &TopoName) -> TopoName {
     match name {
         TopoName::Generated {
@@ -638,9 +609,6 @@ fn stripped(name: &TopoName) -> TopoName {
     }
 }
 
-/// Every place in `name` where one or more indexes are stated, mapped to the
-/// set of indexes stated there. Names of one set equal without their indexes
-/// share one place.
 fn index_places(name: &TopoName) -> BTreeMap<Place, BTreeSet<u32>> {
     fn collect(name: &TopoName, path: &mut Place, into: &mut BTreeMap<Place, BTreeSet<u32>>) {
         if let Some(index) = own_index(name) {
@@ -725,7 +693,6 @@ impl<'a> std::ops::Deref for StatesRef<'a> {
     }
 }
 
-/// The matchers of the stored states one validation reads, each built once.
 pub(in crate::validate) struct Matchers<'a> {
     states: StatesRef<'a>,
     built: std::cell::RefCell<BTreeMap<StateKey<'a>, Option<Rc<Matcher<'a>>>>>,
@@ -747,13 +714,10 @@ impl<'a> Matchers<'a> {
         }
     }
 
-    /// The resolved states the matchers read.
     pub(super) fn states(&self) -> &States<'a> {
         &self.states
     }
 
-    /// The matcher of a stored state. `None` where an evaluation's chain of
-    /// bases does not resolve.
     pub(super) fn get(&self, state: &Stored<'a>) -> Option<Rc<Matcher<'a>>> {
         let key = match state {
             Stored::Extents(extents) => {

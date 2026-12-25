@@ -8,40 +8,22 @@ use cadmpeg_core::decode::View;
 use super::{CatiaLegacyIdentityLead, LegacyEntityIdentity};
 use crate::wire::tokens::entity_identity;
 
-/// The first class of every run, the class of its opening record head.
 pub(super) const OPENING_CLASS: &[u8] = b"catalogManager";
 const OPENING_TEXT: &[u8] = b"\x0fcatalogManager";
-/// Markers of the stream that holds a run.
 const STREAM_MARKERS: [&[u8]; 3] = [b"OSMN", b"OSMB", b"SPEC"];
-/// Longest distance from a stream marker to the opening record head.
 const HEADER_SPAN: usize = 400;
-/// Longest record opening: a marker and two names.
 const RECORD_OPENING_SPAN: usize = 110;
-/// Longest record head tail: the flags after the record stamp.
 const HEAD_TAIL: usize = 12;
-/// The byte in the place of an absent name of a record opening.
 pub(super) const UNNAMED: u8 = 0x01;
-/// Lead of a record stamp in its sixteen-byte form.
 const STAMP_LEAD: [u8; 2] = [0xfe, 0xf6];
-/// Offset of the version whose selector byte is `81`.
 const VERSION_BASE: u8 = 0x81;
-/// The first version whose identities store a record lead.
 const LEAD_VERSION: u8 = 6;
-/// The first version whose record lead counts the names after it. The lead of
-/// an earlier version is the first byte of the type token.
 const COUNTED_LEAD_VERSION: u8 = 10;
-/// The record lead that no name follows.
 const BARE_LEAD: u8 = 0x81;
-/// The first version whose type descriptors store a byte after the type.
 const DESCRIPTOR_BYTE_VERSION: u8 = 13;
-/// The first version whose record heads store three selectors.
 const THREE_SELECTOR_VERSION: u8 = 14;
-/// The first version whose object records name their slots in four bits.
 const WIDE_SLOT_VERSION: u8 = 15;
-/// The first version that can store a flag before a record lead, and that
-/// stores an identity after each item of a reference list.
 const PERSISTENT_IDENTITY_VERSION: u8 = 26;
-/// The version whose productions a run without a stream header uses.
 const HEADERLESS_VERSION: u8 = THREE_SELECTOR_VERSION;
 
 /// The byte order of the selectors, the lengths, the wide table references,
@@ -67,8 +49,6 @@ impl ByteOrder {
         }
     }
 
-    /// The value of an entity-identity token. Its four-byte form is in the byte
-    /// order of the stream.
     pub(super) fn selector(self, bytes: &[u8], at: usize) -> Option<(u32, usize)> {
         if self == Self::Big && bytes.get(at) == Some(&0x80) {
             return Some((self.u32_at(bytes, at.checked_add(1)?)?, at.checked_add(5)?));
@@ -77,12 +57,10 @@ impl ByteOrder {
     }
 }
 
-/// [`printable_text`] that does not start with a space.
 pub(super) fn short_text(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     printable_text(bytes, at).filter(|(text, _)| text.first() != Some(&0x20))
 }
 
-/// `<inclusive-length:02..33> <text>` with printable text.
 fn printable_text(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     let lead = *bytes.get(at)?;
     if !(0x02..=0x33).contains(&lead) {
@@ -94,17 +72,14 @@ fn printable_text(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     text.iter().all(printable).then_some((text, end))
 }
 
-/// What the header of a run's stream states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct StreamForm<'a> {
     version: u8,
     pub(super) order: ByteOrder,
-    /// The texts of the header, the first entries of the string table.
     pub(super) texts: Vec<&'a [u8]>,
 }
 
 impl<'a> StreamForm<'a> {
-    /// The form in which a run without a stream header is read.
     pub(super) fn headerless() -> Self {
         Self {
             version: HEADERLESS_VERSION,
@@ -113,14 +88,11 @@ impl<'a> StreamForm<'a> {
         }
     }
 
-    /// The offset of the last opening class in `data[from..to]` and the form of
-    /// the stream header before it.
     pub(super) fn find(data: &'a [u8], from: usize, to: usize) -> Option<(usize, Self)> {
         let opening = from + memchr::memmem::rfind(data.get(from..to)?, OPENING_TEXT)?;
         Some((opening, Self::before(data, opening)?))
     }
 
-    /// The form of the stream header before the opening class at `opening`.
     pub(super) fn before(data: &'a [u8], opening: usize) -> Option<Self> {
         let window = data.get(opening - opening.min(HEADER_SPAN)..opening)?;
         STREAM_MARKERS.iter().find_map(|marker| {
@@ -129,7 +101,6 @@ impl<'a> StreamForm<'a> {
         })
     }
 
-    /// `text* <version> (81 | 82) text*`.
     fn header(window: &'a [u8], start: usize) -> Option<Self> {
         let mut texts = Vec::new();
         let mut take = |mut at: usize| {
@@ -160,7 +131,6 @@ impl<'a> StreamForm<'a> {
         self.version >= DESCRIPTOR_BYTE_VERSION
     }
 
-    /// The end of the stamp of the record head whose class ends at `at`.
     fn head(&self, bytes: &[u8], at: usize) -> Option<usize> {
         let mut end = at;
         let selectors = if self.version >= THREE_SELECTOR_VERSION {
@@ -180,16 +150,12 @@ impl<'a> StreamForm<'a> {
         }
     }
 
-    /// Whether the tail of the record head whose class ends at `at` ends at
-    /// `identity`.
     pub(super) fn head_ends(&self, bytes: &[u8], at: usize, identity: usize) -> bool {
         self.head(bytes, at)
             .and_then(|end| identity.checked_sub(end))
             .is_some_and(|tail| (1..=HEAD_TAIL).contains(&tail))
     }
 
-    /// The number of low bits of an object record's first byte that name its
-    /// slots. The other bits state its type.
     pub(super) fn object_slot_bits(&self) -> u32 {
         if self.version >= WIDE_SLOT_VERSION {
             4
@@ -198,22 +164,16 @@ impl<'a> StreamForm<'a> {
         }
     }
 
-    /// Whether an identity follows each item of an object record's list.
     pub(super) fn list_items_store_identities(&self) -> bool {
         self.version >= PERSISTENT_IDENTITY_VERSION
     }
 
-    /// The place of the record lead in the bytes after an entity identity,
-    /// which start at `at`.
     fn lead_at(&self, bytes: &[u8], at: usize) -> usize {
         let flagged =
             self.version >= PERSISTENT_IDENTITY_VERSION && matches!(bytes.get(at), Some(0 | 1));
         at + usize::from(flagged)
     }
 
-    /// The place of the type token in `bytes`, the bytes after an entity
-    /// identity. `name_end` gives the end of a name. A version without a record
-    /// lead stores no type token.
     pub(super) fn type_token(
         &self,
         bytes: &[u8],
@@ -258,9 +218,6 @@ impl<'a> StreamForm<'a> {
             .filter(|_| admitted)
     }
 
-    /// The identities of the run whose opening class is at `opening`, up to
-    /// `to`. Identity one follows the opening head, and a record opening stands
-    /// before each later identity.
     pub(super) fn identities(
         &self,
         data: &[u8],
@@ -287,8 +244,6 @@ impl<'a> StreamForm<'a> {
         Some(identities)
     }
 
-    /// Whether a record opening between `from` and `identity` ends at
-    /// `identity`.
     fn record_opens(&self, data: &[u8], from: usize, identity: usize) -> bool {
         let from = from.max(identity - identity.min(RECORD_OPENING_SPAN));
         (from..identity)
@@ -329,8 +284,6 @@ impl<'a> StreamForm<'a> {
     }
 }
 
-/// The ends of the names that can start at `at`: a text, a byte reference, or a
-/// wide reference.
 fn name_ends(bytes: &[u8], at: usize) -> impl Iterator<Item = usize> {
     let lead = bytes.get(at).copied();
     let short = lead.and_then(|lead| match lead {

@@ -53,7 +53,6 @@ pub(crate) struct Evaluated {
     pub computed: bool,
 }
 
-/// The definition of a stored quantity: its text and the variables it reads.
 #[derive(Debug, Clone)]
 pub(crate) struct Definition {
     pub expression: String,
@@ -63,7 +62,6 @@ pub(crate) struct Definition {
 }
 
 impl Definition {
-    /// The definition of a quantity that the source states with its value.
     pub(super) const fn stated(expression: String) -> Self {
         Self {
             expression,
@@ -73,8 +71,6 @@ impl Definition {
     }
 }
 
-/// The definition of the stored quantity `parameter` of `dimension`. A
-/// quantity with no expression is its stored value in its stored unit.
 pub(super) fn definition(
     parameter: &Value,
     dimension: Dimension,
@@ -109,8 +105,6 @@ pub(super) fn definition(
     ))
 }
 
-/// The unit that `word` names: its factor to the canonical unit, its
-/// dimension, and its symbol.
 pub(super) fn unit(word: &str) -> Option<(f64, Dimension, UnitSymbol)> {
     let (dimension, symbol) = match word {
         "mm" | "millimeter" => (Dimension::Length, UnitSymbol::Mm),
@@ -125,8 +119,6 @@ pub(super) fn unit(word: &str) -> Option<(f64, Dimension, UnitSymbol)> {
     Some((symbol.canonical().0, dimension, symbol))
 }
 
-/// The stored value of a quantity row. A row with an expression stores `0.0`
-/// as a placeholder, which is not a value.
 pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
     let factor = if matches!(dimension, Dimension::Scalar | Dimension::Count) {
         1.0
@@ -149,7 +141,6 @@ pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-/// Whether the source states one signed number with an optional unit suffix.
 pub(super) fn literal(source: &str) -> bool {
     let mut words = source.split_whitespace();
     match (words.next(), words.next(), words.next()) {
@@ -161,8 +152,6 @@ pub(super) fn literal(source: &str) -> bool {
     }
 }
 
-/// The `#var` and `#ns.var` variables that `source` reads, each with its byte
-/// range from the `#` on, in the order of the text.
 pub(super) fn variables(source: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
     source.match_indices('#').filter_map(|(at, _)| {
         let rest = source[at + 1..].trim_start();
@@ -171,7 +160,6 @@ pub(super) fn variables(source: &str) -> impl Iterator<Item = (Range<usize>, &st
     })
 }
 
-/// The variable name that `text` starts with.
 fn variable_name(text: &str) -> Option<&str> {
     let first = word(text);
     if first.is_empty() {
@@ -182,8 +170,6 @@ fn variable_name(text: &str) -> Option<&str> {
     Some(&text[..first.len() + dot + second.len()])
 }
 
-/// The letters, digits, and `_` that `text` starts with, empty where it starts
-/// with a digit.
 fn word(text: &str) -> &str {
     if text.starts_with(|c: char| c.is_ascii_digit()) {
         return "";
@@ -243,7 +229,6 @@ pub(super) fn parse<R: Clone>(
     text.tree().map_err(|_| refused())
 }
 
-/// The variable `name` in force, whose value the reader has.
 fn valued<'a>(name: &str, history: &'a History) -> Reading<&'a Parameter> {
     if history.unresolved.contains(name) {
         return Err(format!("variable #{name} has an unresolved latest binding").into());
@@ -255,8 +240,6 @@ fn valued<'a>(name: &str, history: &'a History) -> Reading<&'a Parameter> {
     parameter.value.map(|_| parameter).ok_or_else(refused)
 }
 
-/// The first unit that the text of `tree` states, or that a variable it reads
-/// is displayed in.
 fn display_unit<'a>(tree: &Node<&'a Parameter>) -> Option<&'a str> {
     match tree {
         Node::Number { unit, .. } => unit.symbol().map(UnitSymbol::name),

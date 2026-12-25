@@ -30,8 +30,6 @@ use super::records::TopologyIndex;
 use super::{effective_topology_tolerance, spline_pcurve, topology_edge_explicit_tolerance};
 use crate::loss::IgesLossCode;
 
-/// The range of `pcurve`, used by `coedge` on `edge` with no interval, whose ends
-/// the writer admits at the ends of the edge curve.
 fn reached_range(
     uses: &UseIntervals<'_, '_, '_>,
     index: &TopologyIndex<'_>,
@@ -49,10 +47,8 @@ fn reached_range(
         .map(|_| range))
 }
 
-/// A model whose edge uses have curves that IGES writes.
 pub(super) struct WritableUses<'ir> {
     pub(super) ir: Cow<'ir, CadIr>,
-    /// A loss for each curve that is left out, with the coedge that lost it.
     pub(super) losses: Vec<(CoedgeId, LossNote)>,
 }
 
@@ -64,8 +60,6 @@ impl<'ir> WritableUses<'ir> {
         }
     }
 
-    /// `ir` without the curves of the coedges in `omitted`, each with its face,
-    /// for `reason`.
     fn without(mut ir: CadIr, omitted: &BTreeMap<CoedgeId, FaceId>, reason: &str) -> Self {
         let mut losses = Vec::new();
         let mut removed = BTreeSet::new();
@@ -93,7 +87,6 @@ impl<'ir> WritableUses<'ir> {
     }
 }
 
-/// The coedges of `face`, each with whether the face uses its edge once.
 fn face_uses<'ir>(index: &TopologyIndex<'ir>, face: &'ir Face) -> Vec<(&'ir Coedge, bool)> {
     let members = face
         .loops
@@ -112,8 +105,6 @@ fn face_uses<'ir>(index: &TopologyIndex<'ir>, face: &'ir Face) -> Vec<(&'ir Coed
         .collect()
 }
 
-/// Whether the writer has no spline for `pcurve` over its interval: its kind has
-/// none, or a conic makes more than a turn.
 fn lacks_spline_form(pcurve: &Pcurve) -> bool {
     pcurve.parameter_range().is_some_and(|range| {
         matches!(
@@ -123,8 +114,6 @@ fn lacks_spline_form(pcurve: &Pcurve) -> bool {
     })
 }
 
-/// `ir`, whose curves state their intervals. Where `brep`, each curve that has no
-/// spline form is left out if its face uses the edge once.
 pub(super) fn omit_formless_uses(ir: &CadIr, brep: bool) -> WritableUses<'_> {
     if !brep {
         return WritableUses::unchanged(ir);
@@ -166,9 +155,6 @@ pub(super) fn omit_formless_uses(ir: &CadIr, brep: bool) -> WritableUses<'_> {
     )
 }
 
-/// `ir` with an interval on each edge use that states none and whose curve
-/// reaches its edge. Where `brep`, each other such use loses its curve, or takes
-/// the interval of its edge where the edge is a seam of the face.
 pub(super) fn bound_or_omit_uses<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,

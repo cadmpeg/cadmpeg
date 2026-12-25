@@ -53,7 +53,6 @@ pub(crate) fn parse(
     )))
 }
 
-/// Both references are qualified, nonzero, and distinct.
 pub(super) fn reference_form(owner: PmDcReference, target: PmDcReference) -> bool {
     [owner, target]
         .into_iter()

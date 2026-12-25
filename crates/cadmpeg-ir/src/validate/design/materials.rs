@@ -132,8 +132,6 @@ pub(super) fn check<'a>(
     }
 }
 
-/// Whether a pick may pick bodies: a body name, a feature's result, or a
-/// target whose kind is not stated.
 fn picks_bodies(pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::Entity(name) => {

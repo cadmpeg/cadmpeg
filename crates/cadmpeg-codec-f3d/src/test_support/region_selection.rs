@@ -18,7 +18,6 @@ pub(crate) fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
     SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
 }
 
-/// The placement of the Sketch of the fixtures.
 pub(crate) fn sketch_placement() -> DesignSketchPlacement {
     DesignSketchPlacement {
         id: "f3d:Design/BulkStream.dat:placement#20".into(),
@@ -33,8 +32,6 @@ pub(crate) fn sketch_placement() -> DesignSketchPlacement {
     }
 }
 
-/// The fixture whose counted members carry a primary curve identity, traversal
-/// direction flag, and `[ordinal, count]` piece words.
 pub(crate) fn fixture_with_pieces(
     geometry: Vec<SketchGeometry>,
     profile_entities: &[&[usize]],

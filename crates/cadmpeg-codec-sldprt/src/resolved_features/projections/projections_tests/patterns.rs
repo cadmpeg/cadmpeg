@@ -226,10 +226,9 @@ fn mirror_plane_record(
     for _ in 0..sentinel_words {
         bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
     }
-    bytes.extend_from_slice(&2_u32.to_le_bytes()); // word <= 2
-    bytes.extend_from_slice(&1_u32.to_le_bytes()); // ver
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend_from_slice(tail_pad);
-    // 4 box + 3 origin + 3 unit normal
     for value in [0.0_f64; 7] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }

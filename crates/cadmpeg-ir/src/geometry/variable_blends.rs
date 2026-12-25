@@ -469,8 +469,6 @@ pub enum VariableBlendSurfaceSubtype {
 }
 
 /// Complete native variable-radius blend construction graph.
-// A source states raw values; a `VariableBlendSurfacePayload` holds the
-// admitted construction, whose scalars, vectors and points are checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

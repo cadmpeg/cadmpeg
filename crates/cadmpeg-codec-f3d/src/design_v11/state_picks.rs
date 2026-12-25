@@ -78,14 +78,10 @@ mod datum_faces;
 mod tail_slots;
 mod topo;
 
-/// What the picks of a scope read beside its records.
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
-    /// The ASM history of each parameter scope that binds one, by scope id.
     pub(crate) scope_histories: &'a HashMap<String, String>,
-    /// The body browser nodes of the whole-body reference tails.
     pub(crate) body_tails: &'a [TailBodyNodes],
-    /// The Move Face features whose faces the history binding selects.
     pub(crate) bound_move_faces: &'a BTreeSet<FeatureId>,
 }
 
@@ -94,14 +90,9 @@ pub(crate) struct Inputs<'a> {
 pub(crate) struct ScopePickRequest<'a> {
     pub(crate) scope_definition: &'a ProductDefinitionId,
     pub(crate) inputs: Inputs<'a>,
-    /// The body that each `(blob_name, asm_body_key)` pair of a history head
-    /// names.
     pub(crate) head_consumed: &'a BTreeMap<(String, u64), BodyId>,
 }
 
-/// Populate `Picked.resolved` on the features of the scope of `request` whose
-/// picks anchor in a stored state of `ir` and whose ASM slots are already
-/// resolved in `records`. Returns what [`ScopePicks::settle`] returns.
 pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
@@ -270,7 +261,6 @@ fn resolve_disjoint(
     Ok(resolved)
 }
 
-/// What the resolution of the picks of one scope states beside the model.
 pub(crate) struct ScopePicks {
     walked: Walked,
     /// The marks and losses of the sources of derived sketch entities.
@@ -278,10 +268,6 @@ pub(crate) struct ScopePicks {
 }
 
 impl ScopePicks {
-    /// Add what the scope states to the lists of its document, and remove from
-    /// them what a resolved pick no longer states. Returns the features whose
-    /// picks the resolution changed and whose operation then states no operand
-    /// field in native terms alone.
     pub(crate) fn settle(
         self,
         marks: &mut Vec<Mark>,
@@ -345,7 +331,6 @@ impl ScopePicks {
     }
 }
 
-/// What the walk over features of one scope states beside the features.
 #[derive(Default)]
 struct Walked {
     marks: Vec<Mark>,
@@ -367,7 +352,6 @@ impl Walked {
     }
 }
 
-/// A selection that gave up the resolved entities of its picks.
 struct GivenUp {
     feature: FeatureId,
     /// The path of the selection in the operation of its feature.
@@ -377,8 +361,6 @@ struct GivenUp {
 }
 
 impl GivenUp {
-    /// Whether `field` is a field of a resolved entity that the selection gave
-    /// up.
     fn holds(&self, field: &str) -> bool {
         let Some(picks) = field
             .strip_prefix("value.")
@@ -395,7 +377,6 @@ impl GivenUp {
     }
 }
 
-/// What the scopes of one document read in common.
 struct DocumentTables<'a> {
     geometry: &'a Topology,
     /// The solved model, where a scope stores a state.
@@ -410,13 +391,10 @@ struct DocumentTables<'a> {
     angular_tolerance: f64,
 }
 
-/// A feature with the Design stream and the record of its parameter scope.
 type OwnedFeature<'a> = (&'a mut cadmpeg_ir::design::feature::Feature, &'a str, u32);
 
-/// The fewest features of a scope that worker threads share.
 const SHARED_WALK_FEATURES: usize = 32;
 
-/// What the picks of one scope read.
 struct ScopeWalk<'a, 'b> {
     document: &'b DocumentTables<'a>,
     inputs: Inputs<'b>,
@@ -485,8 +463,6 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
         }
     }
 
-    /// Resolve the picks of `owned`, the features of the scope in document
-    /// order.
     fn walk(
         &self,
         mut owned: Vec<OwnedFeature<'_>>,
@@ -708,7 +684,6 @@ fn build_occurrence_brep_sources<'a>(
     out
 }
 
-/// The slots of a pick whose operand names no BREP.
 fn in_any_brep<'a>(
     (kind, slots, inferred): (EntityKind, Vec<i64>, bool),
 ) -> (EntityKind, Vec<DatumSlot<'a>>, bool) {
@@ -735,7 +710,6 @@ fn is_identity_transform(transform: Option<cadmpeg_ir::transform::Transform>) ->
     })
 }
 
-/// The path of the picks of a derived sketch entity.
 const DERIVATION_PICKS: &str = "definition.value.form.value.source.picks.value";
 
 /// The sketch entities of a document, and what orders their sources.
@@ -1044,8 +1018,6 @@ fn resolve_sketch_derivation_picks(
         }
         assumed
     };
-    // The number of entities with an assumed source and the first of them, for
-    // each sketch.
     let mut assumed = BTreeMap::<String, (usize, String)>::new();
     let mut note_assumed = |sketch: &str, entity: &str| {
         assumed
@@ -1118,8 +1090,6 @@ fn resolve_sketch_derivation_picks(
     ));
 }
 
-/// The most notes that name a derivation whose source is assumed; one further
-/// note counts the rest.
 const ASSUMED_SOURCE_NOTES: usize = 16;
 
 /// The losses of the derivations whose record names no single entity. `rule`
@@ -1196,9 +1166,6 @@ pub(super) fn refresh_native_loss(
     *losses = updated;
 }
 
-/// The number of browser nodes of the whole-body reference tails of the scope
-/// `(stream, scope_record_index)` that the body picks of `operation` leave
-/// without a resolved body.
 fn unbound_tail_nodes(
     operation: &FeatureOperation,
     tails: &TailBodies<'_>,
@@ -1314,14 +1281,12 @@ struct BodyRecipeSlots {
     face: Option<i64>,
 }
 
-/// A derivation source that only the solved results select.
 struct AssumedDerivationSlot<'a> {
     derivation: &'a str,
     slot: DerivationSlot<'a>,
     occurrences: &'a [u32],
 }
 
-/// The B-rep entity that a derivation source names.
 #[derive(Clone, Copy)]
 struct DerivationSlot<'a> {
     brep_source: Option<&'a str>,
@@ -1364,13 +1329,10 @@ impl<'a> DerivationSlot<'a> {
     }
 }
 
-/// A slot, and the BREP that the datum candidate at it names.
 type DatumSlot<'a> = (i64, Option<&'a str>);
 
 type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 
-/// The sources of the sketch derivations of one document, by
-/// `(stream, sketch_ref, member_record)`.
 struct DerivationSources<'a> {
     /// Resolved recipe or body sources.
     resolved: HashMap<OperandKey<'a>, DerivationSlot<'a>>,
@@ -1447,13 +1409,10 @@ impl<'a> DerivationSources<'a> {
         sources
     }
 
-    /// Whether a derivation of the sketch at `record` has a source that can
-    /// bind to an entity.
     fn names_sketch(&self, stream: &str, record: u32) -> bool {
         self.sketches.contains(&(stream, record))
     }
 
-    /// Whether a source names an occurrence.
     fn names_occurrence(&self) -> bool {
         self.candidates
             .values()
@@ -1466,7 +1425,6 @@ impl<'a> DerivationSources<'a> {
     }
 }
 
-/// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
     /// The entity that each datum input names in agreement with the stored
     /// geometry of its datum.
@@ -1746,7 +1704,6 @@ impl<'a> OperandSlots<'a> {
             }
         }
 
-        // Merge group-selected faces and propagate inferred flags onto face operands.
         for (key, group_value) in group_faces {
             match faces.get_mut(&key) {
                 Some(Some((_, inferred))) => {
@@ -1978,8 +1935,6 @@ impl<'a> OperandSlots<'a> {
         }
     }
 
-    /// The slots of a datum element pick. A datum candidate gives the BREP to
-    /// use where its scope has no bound history.
     fn resolve_datum(&self, key: OperandKey<'_>) -> Option<(EntityKind, Vec<DatumSlot<'a>>, bool)> {
         if [&self.faces, &self.edges, &self.vertices]
             .iter()
@@ -2019,7 +1974,6 @@ impl<'a> OperandSlots<'a> {
         found
     }
 
-    /// The datum candidates of a face operand.
     fn datum_faces(&self, key: OperandKey<'_>) -> Option<(EntityKind, Vec<DatumSlot<'a>>, bool)> {
         let faces = self.datum_face_candidates.get(&key)?.as_ref()?;
         Some((EntityKind::Face, faces.clone(), true))
@@ -2085,7 +2039,6 @@ impl<'a> OperandSlots<'a> {
     }
 }
 
-/// Canonical position key within a scope.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum PosKey {
     Start(ContainerId),
@@ -2112,7 +2065,6 @@ impl From<&Position> for PosKey {
 const PAGE_WORDS: usize = 64;
 const PAGE_BITS: usize = PAGE_WORDS * 64;
 
-/// Copy-on-write two-level bitset indexed by interned entity ids.
 #[derive(Clone, Default)]
 struct PagedBits {
     pages: Vec<Option<Arc<[u64; PAGE_WORDS]>>>,
@@ -2284,7 +2236,6 @@ impl Iterator for PagedBitsIter<'_> {
     }
 }
 
-/// Live entity sets of a single resolved state, indexed by interned entity ids.
 #[derive(Clone, Default)]
 struct LiveState {
     bodies: Arc<PagedBits>,
@@ -2304,7 +2255,6 @@ impl LiveState {
     }
 }
 
-/// Interned pool of body, face, edge, and vertex ids for one scope's states.
 #[derive(Default)]
 struct EntityPool {
     bodies: Vec<BodyId>,
@@ -2421,7 +2371,6 @@ struct ScopeStates<'a> {
     evaluations: FastMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>>,
 }
 
-/// Whether the document stores no state of the scope `definition`.
 fn stores_no_state(
     scopes: &[cadmpeg_ir::design::scope::DesignScope],
     evaluations: &[cadmpeg_ir::design::evaluation::Evaluation],
@@ -2436,7 +2385,6 @@ fn stores_no_state(
             .any(|evaluation| &evaluation.scope == definition && evaluation.content.is_some())
 }
 
-/// Whether `pick` names an operand record alone, outside a Sketch.
 fn is_unscoped_native(pick: &Picked) -> bool {
     pick.resolved.is_none()
         && pick.context.is_none()
@@ -2452,7 +2400,6 @@ fn unstored_loft_section(at: &str) -> (F3dLossCode, String) {
     )
 }
 
-/// Charge each native Loft section of `features`, whose scope stores no state.
 fn charge_loft_sections_without_states<'a>(
     features: impl Iterator<Item = &'a cadmpeg_ir::design::feature::Feature>,
     losses: &mut Vec<LossNote>,
@@ -2498,7 +2445,6 @@ impl ScopeMeta {
             .iter()
             .find(|scope| &scope.definition == scope_def)?;
 
-        // Collect all containers and features reachable from `scope.roots`.
         let containers_by_id: FastMap<&ContainerId, &Container> = ir
             .design
             .containers
@@ -2813,7 +2759,6 @@ impl<'a> ScopeStates<'a> {
         }
     }
 
-    /// The number of distinct entities of `kind` at `slot` in the states `stored`.
     fn slot_entities(
         &self,
         stored: &[&LiveState],
@@ -2874,7 +2819,6 @@ impl<'a> ScopeStates<'a> {
             })
     }
 
-    /// Resolve `(kind, slot)` uniquely across every state in `stored`.
     fn match_slot(
         &self,
         stored: &[&LiveState],
@@ -2955,9 +2899,6 @@ fn integer_native_record(pick: &Picked) -> Option<u32> {
     u32::try_from(value).ok()
 }
 
-/// Clears the resolved entities of `picks`. Where the picks that a rule
-/// resolves to are no longer distinct without them, the rule states no such
-/// picks. Returns the number of picks that stated resolved entities.
 fn clear_resolved<O: MemberOrder>(picks: &mut Picks<O>) -> usize {
     match picks {
         Picks::Unread => 0,
@@ -3024,7 +2965,6 @@ fn clear_members<O: MemberOrder>(members: &mut Members<Picked, O>) -> usize {
     }
 }
 
-/// The states of a scope that the anchors of the selections of `feature` name.
 struct FeatureStates<'s, 'a> {
     states: &'s ScopeStates<'a>,
     feature: &'s FeatureId,
@@ -3032,7 +2972,6 @@ struct FeatureStates<'s, 'a> {
 
 impl<'s> AnchoredStates<'_> for FeatureStates<'s, '_> {
     type Position = PosKey;
-    /// An index of [`ScopeStates::configurations`].
     type Configuration = usize;
     type State = &'s LiveState;
 
@@ -3104,7 +3043,6 @@ fn parse_entity_slot(id: &str) -> Option<i64> {
     slot_text.parse::<i64>().ok()
 }
 
-/// The entities that the named picks of `selection` resolve to.
 fn named_entities<O: MemberOrder>(selection: &Selection<O>) -> Vec<EntityRef> {
     let Picks::Named(members) = &selection.picks else {
         return Vec::new();
@@ -3291,8 +3229,6 @@ struct FeatureWalker<'a, 'b> {
 }
 
 impl FeatureWalker<'_, '_> {
-    /// Record why each native pick of `selection` keeps its native identity
-    /// instead of resolving to an entity of its anchored state.
     fn unresolved_picks<O: MemberOrder>(
         &mut self,
         code: F3dLossCode,
@@ -3383,9 +3319,6 @@ impl FeatureWalker<'_, '_> {
         self.unresolved.extend(out);
     }
 
-    /// Drop the witness of each unresolved pick whose face slots name no face
-    /// of the stored states of `selection` and lack a name of its recipe. Such
-    /// a face belongs to a copy of the body that holds the selected face.
     fn withdraw_absent_face_witnesses<O: MemberOrder>(
         &mut self,
         role: &str,
@@ -3427,8 +3360,6 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
-    /// Whether the operand of `pick` resolves to face slots of which `stored`
-    /// holds none, and which lack a name of its recipe.
     fn names_absent_faces(&self, stored: &[&LiveState], pick: &Picked) -> bool {
         let Some(record) = integer_native_record(pick) else {
             return false;
@@ -3575,10 +3506,6 @@ impl FeatureWalker<'_, '_> {
         Some((vec![EntityRef::Body(body)], Exactness::Inferred))
     }
 
-    /// The entity that the datum input of `pick` names in agreement with the
-    /// stored geometry of its datum, where every stored input state holds it
-    /// and `ranked` states whether other named entities agree or cannot be
-    /// compared with that geometry.
     fn resolve_datum_input(
         &self,
         stored: &[&LiveState],
@@ -3622,8 +3549,6 @@ impl FeatureWalker<'_, '_> {
         Some((vec![entity], Exactness::Inferred))
     }
 
-    /// Charges the readings of datum inputs that agree with the stored
-    /// geometry of the datum.
     fn note_datum_inputs(&self, losses: &mut Vec<LossNote>) {
         for (read, reading) in [
             (
@@ -3847,10 +3772,6 @@ impl FeatureWalker<'_, '_> {
         Some((resolved, exactness))
     }
 
-    /// The body of `tail` in the state that holds it. When `stored` is
-    /// non-empty and the tail binds through a creating feature's post-state,
-    /// the same body entity must also be uniquely held at `tail.slot` in every
-    /// stored state of the selection's anchor.
     fn resolve_multi_tail(
         &self,
         stored: &[&LiveState],
@@ -4335,8 +4256,6 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
-    /// Resolves the picks of a body paste, which name body entity suffixes and
-    /// no operand records, to the bodies that every stored input state holds.
     fn copied_bodies<O: MemberOrder>(&mut self, at: &str, selection: &mut Selection<O>) {
         let (Some(sources), Picks::Named(members)) = (self.copy_sources, &mut selection.picks)
         else {
@@ -4370,11 +4289,6 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
-    /// Settles a selection whose anchor names a state that the document does
-    /// not store. Where each pick is a body browser node that binds its body
-    /// in the state after one creating feature, the selection is pinned to
-    /// that state and its picks resolve there. Any other selection states no
-    /// resolved entity.
     fn unstored_selection<O: MemberOrder>(&mut self, at: &str, selection: &mut Selection<O>) {
         if let Picks::Named(members) = &mut selection.picks {
             if let Some(creator) = self.tail_creator(members.as_slice()) {
@@ -4414,9 +4328,6 @@ impl FeatureWalker<'_, '_> {
         self.given_up.push(given_up);
     }
 
-    /// The one feature after which a body browser node binds the body of each
-    /// of `picks`, where every pick is such a node that states no resolved
-    /// entity.
     fn tail_creator(&self, picks: &[Picked]) -> Option<FeatureId> {
         let mut creator = None::<&FeatureId>;
         for pick in picks {
@@ -5820,7 +5731,6 @@ impl FeatureWalker<'_, '_> {
     }
 }
 
-/// The position of each of `picks` in the member list that they make.
 fn member_places<O: MemberOrder>(picks: &[Picked]) -> Vec<usize> {
     let mut order = (0..picks.len()).collect::<Vec<_>>();
     if O::SORTED {
@@ -5833,8 +5743,6 @@ fn member_places<O: MemberOrder>(picks: &[Picked]) -> Vec<usize> {
     places
 }
 
-/// The first vertex in pick order with more than two of the selected edges, and
-/// the number of its edges.
 fn first_branch(ends: &[[VertexId; 2]]) -> Option<(&VertexId, usize)> {
     let mut incident: HashMap<&VertexId, usize> = HashMap::new();
     for vertex in ends.iter().flatten() {
@@ -5894,8 +5802,6 @@ fn order_loft_edge_picks(
         }
         ends.push([edge_ends.start.clone(), edge_ends.end.clone()]);
     }
-    // The vertices count in pick order, so that an open chain begins at the
-    // free end that is picked first.
     let mut numbers: HashMap<&VertexId, usize> = HashMap::new();
     let joints: Vec<[usize; 2]> = ends
         .iter()

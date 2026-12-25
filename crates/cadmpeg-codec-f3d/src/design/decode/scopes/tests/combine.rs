@@ -13,13 +13,11 @@ use crate::test_support::lp_utf16;
 use crate::test_support::push_reference_u64;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The list form of a type table that states neither base-type version.
 pub(super) const UNSTATED: ListForm = ListForm {
     middle: MiddleLists::Unstated,
     guid_tail: GuidTail::Three,
 };
 
-/// What a fixture's companion record stores after the Combine's GUID.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CompanionRecord {
     Table,
@@ -27,7 +25,6 @@ enum CompanionRecord {
     Absent,
 }
 
-/// Operand records of one operand-list `Combine` scope.
 struct OperandListFixture {
     operation: u32,
     keep_tools: u8,
@@ -355,7 +352,6 @@ impl OperandListFixture {
         bytes
     }
 
-    /// The browser-node record that the body selection `selection` names.
     fn body_node(&self, selection: u32) -> u32 {
         match (&self.tools[..], self.tool_bodies) {
             ([(_, first), .., (_, last)], FixtureToolBodies::LastRepeatsFirst)
@@ -367,7 +363,6 @@ impl OperandListFixture {
         }
     }
 
-    /// Name `nodes` in the second middle list as bodies the Combine creates.
     fn creating(mut self, nodes: Vec<u32>) -> Self {
         self.created_nodes.clone_from(&nodes);
         self.middle_lists[1] = nodes;
@@ -537,8 +532,6 @@ fn operand_list_prologue_admits_any_operation_identity_value() {
     );
 }
 
-/// Decode an operand-list frame and return the loss codes, after checking
-/// that its tool list is read after the last operation entry.
 fn operation_entry_codes(bytes: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     let (operation, losses) = decode_combine_frame_with(
         bytes,
@@ -840,7 +833,6 @@ fn a_companion_that_does_not_select_every_tool_keeps_the_combine_with_a_loss() {
 
 #[test]
 fn operand_list_first_middle_list_is_empty_and_the_second_names_created_bodies() {
-    // The browser node of the tool names another creating scope.
     for omit_consumed in [false, true] {
         let mut fixture = OperandListFixture::new(0, 0);
         fixture.companions = vec![500];
@@ -1227,8 +1219,6 @@ fn combine_lists_of_base_version_one_name_created_bodies_without_a_component_req
     assert_refused_in_favor_of_the_standard_prologue(&fixture);
 }
 
-/// Check that a frame in the overlap is read in the standard prologue with
-/// the loss that names the assumption.
 fn assert_refused_in_favor_of_the_standard_prologue(fixture: &OperandListFixture) {
     let (operation, losses) = fixture.decode_with_losses();
     assert_eq!(

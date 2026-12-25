@@ -1075,7 +1075,6 @@ fn conflicting_named_edge_rows_refuse_the_edges_of_a_legacy_round() {
     );
 }
 
-/// Feature 50's curve 59 between surfaces 61 and 62.
 fn generator_intersection_row() -> crate::curve::CurveTopologyRow {
     crate::curve::CurveTopologyRow {
         type_byte: 8,

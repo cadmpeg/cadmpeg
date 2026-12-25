@@ -44,7 +44,6 @@ pub(crate) mod stand_in;
 
 use restate::{names, Restate, Schema};
 
-/// The arena that holds a record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Arena {
     /// The arena `field` of the home `home` (`geometry`, `model`, `design`,
@@ -58,7 +57,6 @@ pub(crate) enum Arena {
 }
 
 impl Arena {
-    /// The registered arena of `home` whose field is `field`.
     pub(crate) fn home(home: &str, field: &str) -> Option<Self> {
         let home = ArenaHome::parse(home)?;
         ArenaName::ALL
@@ -70,8 +68,6 @@ impl Arena {
             })
     }
 
-    /// Whether the id of a record of this arena names that record. A scope
-    /// has the id of the definition whose design it is.
     pub(crate) fn identifies(&self) -> bool {
         !matches!(
             self,
@@ -82,7 +78,6 @@ impl Arena {
         )
     }
 
-    /// Whether this is an arena of stored states, whose records hold deltas.
     fn holds_states(&self) -> bool {
         self.is_evaluations()
             || matches!(
@@ -94,7 +89,6 @@ impl Arena {
             )
     }
 
-    /// Whether this is the arena of the design's stored states.
     fn is_evaluations(&self) -> bool {
         matches!(
             self,
@@ -105,7 +99,6 @@ impl Arena {
         )
     }
 
-    /// The part kind of a record of this arena.
     pub(crate) fn kind(&self) -> &'static str {
         match self {
             Self::Home { field, .. } => field,
@@ -113,8 +106,6 @@ impl Arena {
         }
     }
 
-    /// The classes of the records this arena holds. A native arena can hold
-    /// any.
     fn classes(&self) -> Vec<ArenaClass> {
         match self {
             Self::Home { home, field } => ArenaName::ALL
@@ -136,43 +127,28 @@ impl std::fmt::Display for Arena {
     }
 }
 
-/// One record the wrapper gives up: every copy of `id` in `arena`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Seed {
     pub(crate) arena: Arena,
     pub(crate) id: String,
 }
 
-/// What removing one seed did to the document.
 #[derive(Debug, Default)]
 pub(crate) struct Released {
-    /// The record's path in the document.
     pub(crate) path: String,
-    /// The records dropped because they need the removed record, sorted.
     pub(crate) dropped: BTreeSet<String>,
-    /// The records kept in a partial form or with a mark, sorted.
     pub(crate) marked: BTreeSet<String>,
-    /// The records of the delta of each stored state that the delta dropped
-    /// and marked, by the state's arena and id, each under the state's path.
-    /// A record of a delta is the state's own: the document's record of the
-    /// same id keeps its own outcome.
     pub(crate) states: BTreeMap<(Arena, String), Released>,
     /// The stored states dropped whole, each with the occurrences whose
     /// member entry names a removed definition: no delta states that an
     /// occurrence leaves a state (§5.4, §6.7).
     pub(crate) unstatable: BTreeMap<String, BTreeSet<String>>,
-    /// Each record that named a removed record, with the removed ids it
-    /// named: a record that names one by a reference, and a record that the
-    /// removed one owns.
     pub(crate) needs: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// The part a given-up seed leaves.
 #[derive(Debug)]
 pub(crate) struct Retained {
-    /// The id of the part's `unknowns` stub.
     pub(crate) stub: String,
-    /// The length of the retained text.
     pub(crate) length: usize,
 }
 
@@ -184,7 +160,6 @@ impl Released {
         }
     }
 
-    /// Adds what `other` released to what this one did.
     fn absorb(&mut self, other: Self) {
         self.dropped.extend(other.dropped);
         self.marked.extend(other.marked);
@@ -198,9 +173,6 @@ impl Released {
         }
     }
 
-    /// The `dropped=[..]; marked=[..]` tail of the loss of the given-up
-    /// record `given_up`, which is dropped where it is not marked, followed
-    /// by the [`Self::stated`] entries.
     pub(crate) fn tail(&self, given_up: &str) -> String {
         let dropped: BTreeSet<&str> = std::iter::once(given_up)
             .filter(|id| !self.marked.contains(*id))
@@ -214,9 +186,6 @@ impl Released {
         parts.join("; ")
     }
 
-    /// One `delta of <state>: dropped=[..]; marked=[..]` entry for the delta
-    /// of each stored state that changed, and one entry for each state
-    /// dropped because its delta cannot state what leaves it.
     pub(crate) fn stated(&self) -> Vec<String> {
         let mut parts = Vec::new();
         for state in self.states.values() {
@@ -237,13 +206,10 @@ impl Released {
     }
 }
 
-/// The ids of `ids`, separated by commas.
 fn list<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
     ids.into_iter().collect::<Vec<_>>().join(", ")
 }
 
-/// One record that names an id the document no longer holds, with each path
-/// at which it names one and the id it names there.
 #[derive(Debug)]
 pub(crate) struct Holder {
     pub(crate) arena: Arena,
@@ -252,9 +218,6 @@ pub(crate) struct Holder {
 }
 
 impl Holder {
-    /// The holder `entity`, a record of `arena`, is, where it names an id
-    /// that `lookup` finds, other than its own, as a value or as the key of
-    /// a map. A record that has no JSON value names nothing.
     pub(crate) fn of<'k, T: Serialize>(
         arena: &Arena,
         id: &str,
@@ -312,7 +275,6 @@ impl Holder {
         })
     }
 
-    /// Whether every name lies under one of `prefixes`.
     fn names_only_under(&self, prefixes: &[&str]) -> bool {
         self.names
             .iter()
@@ -320,14 +282,11 @@ impl Holder {
     }
 }
 
-/// Whether `path` is `prefix` or lies under it.
 fn under(path: &str, prefix: &str) -> bool {
     path.strip_prefix(prefix)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// Adds to `names` each key of a map below the root of `value` that
-/// `lookup` finds, at the path of the map.
 fn keys<'k>(
     value: &serde_json::Value,
     path: &str,
@@ -359,7 +318,6 @@ fn keys<'k>(
     }
 }
 
-/// Whether a native record names the ids its values state, for a release.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum NativeLinks {
     /// A native record names nothing (§2): the release of a decode or of a
@@ -374,8 +332,6 @@ pub(crate) enum NativeLinks {
     Read,
 }
 
-/// The references of a document, from one walk of its records: the number
-/// of records that hold each id, and the records that name each id.
 #[derive(Debug, Default)]
 pub(crate) struct References {
     pub(crate) native_links: NativeLinks,
@@ -393,8 +349,6 @@ pub(crate) struct References {
 }
 
 impl References {
-    /// The references a walk that reads native records by `native_links`
-    /// fills.
     pub(crate) fn new(native_links: NativeLinks) -> Self {
         Self {
             native_links,
@@ -402,8 +356,6 @@ impl References {
         }
     }
 
-    /// The references a walk that reads native records by `native_links`
-    /// fills, which reads every record through its JSON.
     #[cfg(test)]
     pub(crate) fn json_walk(native_links: NativeLinks) -> Self {
         Self {
@@ -413,7 +365,6 @@ impl References {
         }
     }
 
-    /// Empty references that a walk fills as it fills these.
     fn alike(&self) -> Self {
         Self {
             native_links: self.native_links,
@@ -423,7 +374,6 @@ impl References {
         }
     }
 
-    /// The index of `id`, which it is given where it has none.
     fn index(&mut self, id: &str) -> usize {
         if let Some(&index) = self.ids.get(id) {
             return index;
@@ -435,31 +385,25 @@ impl References {
         index
     }
 
-    /// The holders that name `id`, as slots of `holders`.
     fn named_by(&self, id: &str) -> &[usize] {
         self.ids
             .get(id)
             .map_or(&[], |&index| self.named_by[index].as_slice())
     }
 
-    /// Counts one record, neutral or native, that holds `id`.
     pub(crate) fn hold(&mut self, id: &str) {
         self.hold_copies(id, 1);
     }
 
-    /// Counts `copies` records that hold `id`.
     fn hold_copies(&mut self, id: &str, copies: usize) {
         let index = self.index(id);
         self.held[index] += copies;
     }
 
-    /// Whether no record names an id.
     fn names_none(&self) -> bool {
         self.holders.is_empty()
     }
 
-    /// Adds the names `entity`, a record of `arena`, holds of the ids
-    /// counted so far. The caller counts every record first.
     pub(crate) fn add<T: Serialize>(&mut self, arena: &Arena, id: &str, entity: &T) {
         let ids = &self.ids;
         let Some(holder) = Holder::named(self.native_links, arena, id, entity, |text| {
@@ -475,10 +419,6 @@ impl References {
         self.push(arena, id, targets);
     }
 
-    /// Adds the names that `records`, the records of `arena`, a neutral
-    /// arena of `geometry` or `model`, hold of the ids counted so far, as
-    /// [`Self::add`] adds them. The typed walk omits the name of a record's
-    /// own id. The caller counts every record first.
     pub(crate) fn add_records<T: EntitySchema + ArenaRecord>(
         &mut self,
         arena: &Arena,
@@ -501,10 +441,6 @@ impl References {
         }
     }
 
-    /// Adds the names of `records` by [`Walk::Typed`], in decode sessions of
-    /// its own, so that the walk charges no budget of the decode. A record
-    /// whose walk a session refuses is read through its JSON, and the
-    /// records after it are walked in a new session.
     fn add_typed<T: EntitySchema + ArenaRecord>(&mut self, arena: &Arena, records: &[T]) {
         let policy = DecodePolicy::default();
         let mut rest = records;
@@ -530,8 +466,6 @@ impl References {
         }
     }
 
-    /// Adds the holder `id`, a record of `arena`, where it names an id:
-    /// `targets` are the indices of the ids it names.
     fn push(&mut self, arena: &Arena, id: &str, mut targets: Vec<usize>) {
         if targets.is_empty() {
             return;
@@ -545,19 +479,14 @@ impl References {
         }
     }
 
-    /// Names `id`, which no record holds, so that [`Self::add`] finds the
-    /// records that name it.
     fn name(&mut self, id: &str) {
         self.index(id);
     }
 
-    /// Whether a record holds `id`.
     fn holds(&self, id: &str) -> bool {
         self.ids.get(id).is_some_and(|&index| self.held[index] > 0)
     }
 
-    /// Counts `copies` fewer records of `id` in `arena` and returns whether
-    /// none is left.
     fn release(&mut self, arena: &Arena, id: &str, copies: usize) -> bool {
         if !arena.identifies() {
             return false;
@@ -569,9 +498,6 @@ impl References {
         })
     }
 
-    /// The seeds of `candidates` that no record names other than one of
-    /// `dropped` or of these seeds: a candidate that another record names
-    /// is kept, and so is each candidate that a kept one names.
     fn unnamed(&self, candidates: Vec<Seed>, dropped: &[Seed]) -> Vec<Seed> {
         let dropped: BTreeSet<&str> = dropped.iter().map(|seed| seed.id.as_str()).collect();
         let left: BTreeSet<String> = candidates.iter().map(|seed| seed.id.clone()).collect();
@@ -605,7 +531,6 @@ impl References {
             .collect()
     }
 
-    /// Each record that names an id of `gone`, once.
     fn naming(&self, gone: &BTreeSet<String>) -> BTreeSet<&(Arena, String)> {
         gone.iter()
             .flat_map(|id| self.named_by(id))
@@ -614,7 +539,6 @@ impl References {
     }
 }
 
-/// How [`References::add_records`] reads a record of an arena.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Walk {
     /// The record's JSON, by [`Holder::named`].
@@ -628,10 +552,6 @@ enum Walk {
 }
 
 impl Walk {
-    /// The walk of the arena `field` of `home`.
-    /// The typed walk of a topology leaves the ids local to it, which the
-    /// schema types as ids, so an arena whose records can hold a topology
-    /// is read through the JSON of its records.
     fn of(home: &'static str, field: &'static str) -> Self {
         static WALKS: OnceLock<HashMap<(&'static str, &'static str), Walk>> = OnceLock::new();
         WALKS
@@ -657,9 +577,6 @@ impl Walk {
     }
 }
 
-/// The indices in `ids` of the ids that `entity` names by its typed
-/// references and its `native_ref` values, other than its own, or `None`
-/// where `ctx` refuses the walk or the serialization of `entity` fails.
 fn typed_targets<T: EntitySchema>(
     ctx: &DecodeContext<'_>,
     ids: &HashMap<String, usize, FastBuildHasher>,
@@ -709,9 +626,6 @@ macro_rules! add_references {
 }
 pub(crate) use add_references;
 
-/// The compact canonical JSON text of the copies of one record: the
-/// record's own where there is one copy, and the array of the copies
-/// otherwise. A value with no canonical JSON keeps its plain JSON text.
 pub(crate) fn record_text<T: Serialize>(copies: &[T]) -> String {
     fn text<U: Serialize + ?Sized>(value: &U) -> String {
         crate::hash::finite_json::to_compact_canonical_json_string(value).unwrap_or_else(|_| {
@@ -820,12 +734,9 @@ pub(crate) fn unstate_records(
     release_records(ctx, ir, seeds, unstate)
 }
 
-/// Releases one seed from the document, or reports that it releases nothing.
 type Release =
     fn(&DecodeContext<'_>, &mut CadIr, &mut Cascade, &Seed) -> Result<Option<Released>, CodecError>;
 
-/// Releases each seed, and returns the seeds that released something with what
-/// they released.
 fn release_records(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -923,9 +834,6 @@ pub(crate) fn restate_past_the_bound(ir: &mut CadIr, seeds: &[Seed]) -> Vec<Seed
         .collect()
 }
 
-/// The state of one batch of removals: the document's references, what
-/// the batch reads once a record needs it, and the carriers no record
-/// reached before the batch.
 struct Cascade {
     references: References,
     lazy: Lazy,
@@ -935,7 +843,6 @@ struct Cascade {
     listed: Option<ListedBodies>,
 }
 
-/// What a batch of removals reads of the document once a record needs it.
 #[derive(Default)]
 struct Lazy {
     /// The stored states whose delta names each id, by id.
@@ -953,14 +860,12 @@ struct Lazy {
 }
 
 impl Lazy {
-    /// Records that a record of `arena` changes or goes.
     fn touch(&self, arena: &Arena) {
         if arena.holds_states() {
             self.stated_now.replace(None);
         }
     }
 
-    /// Removes from `ids` each id that a stored state of `ir` names.
     fn unname_stated(&self, ir: &CadIr, ids: &mut Vec<(Arena, String)>) {
         if ids.is_empty() {
             return;
@@ -980,10 +885,6 @@ impl Lazy {
 }
 
 impl Cascade {
-    /// The state of a batch of removals from `ir`, which it puts in
-    /// identity order, walking native records by `native_links`, where
-    /// `gone` holds the ids that records of `ir` name and `ir` no longer
-    /// holds.
     fn new(
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
@@ -1032,8 +933,6 @@ impl Cascade {
         })
     }
 
-    /// The state of a batch of removals from `ir`, which is in identity
-    /// order, as [`Self::new`], whose walk of the references fills `named`.
     fn filling(
         ctx: &DecodeContext<'_>,
         ir: &CadIr,
@@ -1052,9 +951,6 @@ impl Cascade {
     }
 }
 
-/// States `seed` in its stand-in, or removes it as [`remove`] does where it
-/// has none. Drops each carrier left with no user: a stand-in leaves one only
-/// where it is a carrier that nothing names, or one that named another.
 fn unstate(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1092,10 +988,6 @@ fn unstate(
     Ok(Some(released))
 }
 
-/// States one record in the stand-in of the copies of `seed`, and returns the
-/// number of copies it leaves out and each text they hold that it does not, or
-/// `None` where a copy has no stand-in, or is it, or where the copies have
-/// different ones.
 fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<(usize, BTreeSet<String>)> {
     let arena = seed.arena.to_string();
     let fitted = construction_states_a_fit(ir, seed);
@@ -1135,8 +1027,6 @@ fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<(usize, BTreeSet<String
     Some((left_out, before.difference(&after).cloned().collect()))
 }
 
-/// Whether the construction that the carrier `seed` names states the fit of a
-/// solved cache.
 fn construction_states_a_fit(ir: &CadIr, seed: &Seed) -> bool {
     let geometry = &ir.geometry;
     match seed.arena {
@@ -1160,9 +1050,6 @@ fn construction_states_a_fit(ir: &CadIr, seed: &Seed) -> bool {
     }
 }
 
-/// Removes every copy of `seed` and releases it, then drops each carrier
-/// that the removal leaves with no user, or returns `None` where its arena
-/// holds none.
 fn remove(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1256,18 +1143,13 @@ fn release_listed(
     *held = now;
 }
 
-/// A record a read gave up before it reached the document.
 pub(crate) struct GivenUp {
-    /// Its id.
     pub(crate) id: String,
-    /// Each text it held.
     pub(crate) named: BTreeSet<String>,
-    /// Whether it was a stored state of the design, which holds bodies.
     pub(crate) state: bool,
 }
 
 impl GivenUp {
-    /// The given-up record `id`, of whose text nothing is known.
     pub(crate) const fn unnamed(id: String) -> Self {
         Self {
             id,
@@ -1343,8 +1225,6 @@ pub(crate) fn release_lost(
     Ok(())
 }
 
-/// Drops each carrier, edge, and vertex that the releases so far left with
-/// no user, until none is left, recording each in `released`.
 fn drop_orphans(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1371,8 +1251,6 @@ fn drop_orphans(
     }
 }
 
-/// Each carrier, edge, and vertex that [`unreached`] finds, other than those
-/// of `before`.
 fn orphans(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -1452,8 +1330,6 @@ fn unreached(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<BTreeSet<String>, Co
     Ok(unreached)
 }
 
-/// Closes the radial rings past the records of `ids`, where `arena` holds
-/// the coedges.
 fn close_rings(ir: &mut CadIr, arena: &Arena, ids: &BTreeSet<String>) {
     let Arena::Home {
         home: "geometry",
@@ -1473,10 +1349,6 @@ fn close_rings(ir: &mut CadIr, arena: &Arena, ids: &BTreeSet<String>) {
     );
 }
 
-/// Closes the radial ring of each edge past its coedges of `lost`, which `ir`
-/// does not hold. The coedges left form runs, each ending at a name no coedge
-/// holds: one run closes on itself, and two close on each other, the one cyclic
-/// order of either. The order of more was not read, so they stay open.
 fn close_open_rings(ir: &mut CadIr, lost: &BTreeSet<String>) {
     let coedges = &ir.geometry.coedges;
     let next: BTreeMap<&str, &str> = coedges
@@ -1531,8 +1403,6 @@ fn close_open_rings(ir: &mut CadIr, lost: &BTreeSet<String>) {
     }
 }
 
-/// The canonical JSON text of the copies of `id` in `arena`, or `None`
-/// where the arena holds none.
 fn text(ir: &CadIr, arena: &Arena, id: &str) -> Option<String> {
     match arena {
         Arena::Home { home, field } => ir.record_text(home, field, id),
@@ -1540,7 +1410,6 @@ fn text(ir: &CadIr, arena: &Arena, id: &str) -> Option<String> {
     }
 }
 
-/// Removes every copy of `id` from `arena`, returning the number removed.
 fn take(ir: &mut CadIr, arena: &Arena, id: &str) -> usize {
     match arena {
         Arena::Home { home, field } => ir.remove_records(home, field, id),
@@ -1548,7 +1417,6 @@ fn take(ir: &mut CadIr, arena: &Arena, id: &str) -> usize {
     }
 }
 
-/// The records of `id` in `records`, which are in identity order.
 pub(crate) fn records<'a, T: ArenaRecord>(records: &'a [T], id: &str) -> &'a [T] {
     let start = records.partition_point(|record| record.record_identity() < id);
     let length = records[start..]
@@ -1558,7 +1426,6 @@ pub(crate) fn records<'a, T: ArenaRecord>(records: &'a [T], id: &str) -> &'a [T]
     &records[start..start + length]
 }
 
-/// The records of `id` in `records`, which are in identity order, to change.
 pub(crate) fn records_mut<'a, T: ArenaRecord>(records: &'a mut [T], id: &str) -> &'a mut [T] {
     let start = records.partition_point(|record| record.record_identity() < id);
     let length = records[start..]
@@ -1568,8 +1435,6 @@ pub(crate) fn records_mut<'a, T: ArenaRecord>(records: &'a mut [T], id: &str) ->
     &mut records[start..start + length]
 }
 
-/// The parents a copy of `id` in `arena` names by its parent pointer: a
-/// face's shell and a region's body.
 fn parents(ir: &CadIr, arena: &Arena, id: &str) -> Vec<String> {
     let Arena::Home {
         home: "geometry",
@@ -1591,9 +1456,6 @@ fn parents(ir: &CadIr, arena: &Arena, id: &str) -> Vec<String> {
     }
 }
 
-/// The records that the copies of `id` in `arena` own, which the document
-/// states none of without their owner: the procedural construction of a
-/// curve or a surface.
 fn owned(ir: &CadIr, arena: &Arena, id: &str) -> Vec<(Arena, String)> {
     let Arena::Home { home, field } = arena else {
         return Vec::new();
@@ -1644,14 +1506,6 @@ pub(crate) fn mark_parents(ir: &mut CadIr, parents: &[String], marked: &mut BTre
     }
 }
 
-/// Drops, transitively, each record that needs `gone`, ids no record of
-/// `ir` holds, with `carried` and each construction a dropped carrier owns,
-/// and marks each record that holds it in a form that keeps the rest,
-/// recording both in `released`. A stored state loses only what of its
-/// delta needs an id of `gone` that the delta does not hold itself. Then
-/// removes every id it dropped from the collections keyed by id and from
-/// the stubs' links, which no record needs, and returns every id that no
-/// record holds after.
 fn release(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1778,11 +1632,8 @@ fn unstatable_members(ir: &CadIr, holder: &Holder, gone: &BTreeSet<String>) -> B
         .collect()
 }
 
-/// The path in a stored state of its delta.
 const STATE_DELTA: &str = "content.delta";
 
-/// The deltas of the copies of `id` in `arena`, where it is an arena of
-/// stored states.
 fn deltas<'a>(ir: &'a CadIr, arena: &Arena, id: &str) -> Vec<&'a StateDelta> {
     match arena {
         Arena::Home {
@@ -1805,7 +1656,6 @@ fn deltas<'a>(ir: &'a CadIr, arena: &Arena, id: &str) -> Vec<&'a StateDelta> {
     }
 }
 
-/// The deltas of the copies of `id` in `arena`, to change.
 fn deltas_mut<'a>(ir: &'a mut CadIr, arena: &Arena, id: &str) -> Vec<&'a mut StateDelta> {
     match arena {
         Arena::Home {
@@ -1838,9 +1688,6 @@ fn stated_ids(ir: &CadIr, arena: &Arena, id: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Releases `here` in the delta of each copy of `holder`, a stored state,
-/// records what each delta dropped and marked under the state's path in
-/// `released`, and returns whether a delta changed.
 fn release_states(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1940,8 +1787,6 @@ struct Withdrawn {
     owners: Vec<BodyId>,
 }
 
-/// Resolve replacements by reference and clone only the final records for
-/// the reach walk. As in upsert, only the last duplicate base slot changes.
 fn withdrawal_arena<'a, T: ArenaRecord + Clone>(
     base: &'a [T],
     updates: impl Iterator<Item = &'a T>,
@@ -2081,13 +1926,10 @@ fn withdrawn(
     Ok(plan)
 }
 
-/// Whether the JSON of `value` names an id of `gone`.
 fn mentions<T: Serialize + ?Sized>(value: &T, gone: &BTreeSet<String>) -> bool {
     crate::hash::finite_json::to_json_value(value).is_ok_and(|value| names(&value, gone))
 }
 
-/// The stored states of `ir` whose delta names each id, as a value or as a
-/// key, by id.
 fn states_naming(ir: &CadIr) -> HashMap<String, BTreeSet<String>> {
     let mut naming: HashMap<String, BTreeSet<String>> = HashMap::new();
     for (state, delta) in stored(ir) {
@@ -2138,8 +1980,6 @@ fn release_names(ir: &mut CadIr, lazy: &Lazy, gone: &BTreeSet<String>) {
     }
 }
 
-/// The entries of the name table of `ir` by each id that their entity or
-/// their name holds.
 fn names_naming(ir: &CadIr) -> HashMap<String, BTreeSet<EntityRef>> {
     let mut naming: HashMap<String, BTreeSet<EntityRef>> = HashMap::new();
     for (entity, entry) in ir.design.names.entries() {
@@ -2158,8 +1998,6 @@ fn names_naming(ir: &CadIr) -> HashMap<String, BTreeSet<EntityRef>> {
     naming
 }
 
-/// The id and delta of each stored state of `ir`: each evaluation and process
-/// state with content.
 pub(crate) fn stored(ir: &CadIr) -> impl Iterator<Item = (&str, &StateDelta)> {
     let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
         let content = evaluation.content.as_ref()?;
@@ -2172,7 +2010,6 @@ pub(crate) fn stored(ir: &CadIr) -> impl Iterator<Item = (&str, &StateDelta)> {
     evaluations.chain(states)
 }
 
-/// Adds to `ids` each text `value` holds, as a value or as a key.
 pub(crate) fn named(value: &serde_json::Value, ids: &mut BTreeSet<String>) {
     match value {
         serde_json::Value::String(text) => {
@@ -2304,10 +2141,6 @@ fn release_delta(
     Ok(pruned || changed)
 }
 
-/// Removes each entry of `delta` outside its records that names an id of
-/// `gone`, and returns whether it removed or changed one. An entry of the
-/// name table whose name names one keeps its native name alone, and is
-/// removed where it has none.
 fn prune(delta: &mut StateDelta, gone: &BTreeSet<String>) -> bool {
     let before = [
         delta.removed.len(),
@@ -2357,11 +2190,6 @@ fn prune(delta: &mut StateDelta, gone: &BTreeSet<String>) -> bool {
     renamed || before != after
 }
 
-/// Clears each `native_ref` of `holder`'s records that names a lost record:
-/// the field states the source record a record projects, which no value of
-/// the design needs. Removes those names from `holder` and returns whether
-/// it names nothing else. A record whose JSON does not read back keeps its
-/// names.
 fn clear_native_refs(ir: &mut CadIr, holder: &mut Holder) -> bool {
     if !holder.names.iter().any(|(path, _)| path == "native_ref") {
         return false;
@@ -2414,9 +2242,6 @@ fn keep_topology(ir: &mut CadIr, holder: &Holder) -> bool {
     }
 }
 
-/// Paths at which a PMI annotation may lose a record and remain. A datum
-/// reference and a nominal parameter are absent: those losses drop the
-/// annotation.
 const PMI_CLEARABLE: &[&str] = &[
     "targets",
     "definition.basis",
@@ -2432,9 +2257,6 @@ const PMI_CLEARABLE: &[&str] = &[
     "definition.dimension",
 ];
 
-/// Scrubs the lost records from each record of the model arena `field` that
-/// `holder` names, where it names them only at `clearable` paths, and returns
-/// whether no record then names one of them.
 fn keep_scrubbed<T: ArenaRecord + Serialize>(
     arena: &mut [T],
     holder: &Holder,
@@ -2468,10 +2290,6 @@ fn keep_scrubbed<T: ArenaRecord + Serialize>(
     })
 }
 
-/// Removes each member of `holder` that names a lost record and can be
-/// removed, marks the annotation, and returns whether it then names none of
-/// them. An annotation that names a lost record where no member can be
-/// removed is dropped.
 fn keep_pmi(ir: &mut CadIr, holder: &Holder) -> bool {
     keep_scrubbed(
         &mut ir.model.pmi,
@@ -2645,9 +2463,6 @@ fn position_lost(position: &crate::design::refs::Position, lost: &BTreeSet<&str>
     }
 }
 
-/// Paths at which a drawing may lose a record and remain. A listed item, a
-/// set sheet, a `shows` entry, and an asset go. An optional link is cleared
-/// and the kind stays.
 const DRAWING_CLEARABLE: &[&str] = &[
     "definition.sheets",
     "definition.items",
@@ -2658,9 +2473,6 @@ const DRAWING_CLEARABLE: &[&str] = &[
     "assets",
 ];
 
-/// Removes each member of `holder` that names a lost record and can be
-/// removed, marks the drawing, and returns whether it then names none of
-/// them.
 fn keep_drawing(ir: &mut CadIr, holder: &Holder) -> bool {
     keep_scrubbed(
         &mut ir.model.drawings,
@@ -2780,9 +2592,6 @@ fn keep_feature(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> boo
     true
 }
 
-/// Removes each id of `gone` from the links of every `unknowns` stub: a
-/// stub's links are a set. Reads the stubs of a codec only where one links
-/// an id of `gone`.
 fn release_stub_links(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -2816,7 +2625,6 @@ fn release_stub_links(
     Ok(())
 }
 
-/// The ids the `unknowns` stubs of each codec that holds them link.
 fn stub_links(ir: &CadIr) -> Vec<(String, Option<HashSet<String>>)> {
     ir.native
         .0

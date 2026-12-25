@@ -10,8 +10,6 @@ use crate::test_support::design_facts::{feature, operation, scalar, wire};
 
 const EPS_HOLE_POSITION_MM: f64 = 1.0e-8;
 
-/// The decoded IR of a corpus file as JSON, after checking that the neutral
-/// model validates.
 fn decoded(bytes: &'static [u8]) -> serde_json::Value {
     let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -19,7 +17,6 @@ fn decoded(bytes: &'static [u8]) -> serde_json::Value {
     wire(result.ir())
 }
 
-/// One direction of a linear layout.
 struct Run {
     direction: Option<[f64; 3]>,
     count: u32,
@@ -31,14 +28,12 @@ struct Run {
 const X: Option<[f64; 3]> = Some([1.0, 0.0, 0.0]);
 const Y: Option<[f64; 3]> = Some([0.0, 1.0, 0.0]);
 
-/// The layout and the instances of the pattern named `name`.
 fn linear_pattern<'a>(ir: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
     let pattern = operation(feature(ir, name), "pattern");
     assert_eq!(pattern["layout"]["kind"], "linear", "{pattern}");
     pattern
 }
 
-/// The direction `key` of the linear layout of `pattern`.
 fn run(ir: &serde_json::Value, pattern: &serde_json::Value, key: &str) -> Run {
     let stated = &pattern["layout"]["value"][key];
     let resolved = &stated["direction"]["resolved"];
@@ -79,7 +74,6 @@ fn run(ir: &serde_json::Value, pattern: &serde_json::Value, key: &str) -> Run {
     }
 }
 
-/// The grid indexes of the instances of `pattern` that are skipped.
 fn skipped(pattern: &serde_json::Value) -> Vec<serde_json::Value> {
     assert_eq!(pattern["instances"]["kind"], "implicit", "{pattern}");
     pattern["instances"]["value"]
@@ -93,7 +87,6 @@ fn skipped(pattern: &serde_json::Value) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// The symmetric byte of every rectangular-pattern distribution block.
 fn distribution_symmetry(ir: &serde_json::Value) -> Vec<bool> {
     ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
@@ -106,8 +99,6 @@ fn distribution_symmetry(ir: &serde_json::Value) -> Vec<bool> {
 
 #[test]
 fn a_symmetric_pattern_with_a_count_one_second_direction_reads_its_spacing() {
-    // Fusion places the four copies at x = -5, 0, +5 and +10 mm. Direction two
-    // has quantity 1 and keeps its 5 mm distance.
     let files: [&[u8]; 2] = [
         include_bytes!("../../../../corpus/f3d/symmetric_pattern.f3d"),
         include_bytes!("../../../../corpus/f3d/symmetric_pattern_body.f3d"),
@@ -126,7 +117,6 @@ fn a_symmetric_pattern_with_a_count_one_second_direction_reads_its_spacing() {
     }
 }
 
-/// The Compute option of every rectangular-pattern distribution block.
 fn distribution_compute(ir: &serde_json::Value) -> Vec<u64> {
     ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
@@ -139,7 +129,6 @@ fn distribution_compute(ir: &serde_json::Value) -> Vec<u64> {
 
 #[test]
 fn the_compute_option_leaves_a_five_copy_pattern_unchanged() {
-    // Fusion translates the copies by 0, 2, 4, 6 and 8 mm in all three saves.
     let files: [(&[u8], u64); 3] = [
         (
             include_bytes!("../../../../corpus/f3d/compute_adjust.f3d"),
@@ -166,8 +155,6 @@ fn the_compute_option_leaves_a_five_copy_pattern_unchanged() {
 
 #[test]
 fn an_optimized_pattern_reads_its_extent_and_symmetric_distribution() {
-    // Fusion translates the Extent copies by 0, 10 and 20 mm, and the
-    // symmetric copies by -10, 0 and +10 mm.
     let extent = decoded(include_bytes!(
         "../../../../corpus/f3d/optimized_extent_pattern.f3d"
     ));
@@ -193,7 +180,6 @@ fn an_optimized_pattern_reads_its_extent_and_symmetric_distribution() {
 
 #[test]
 fn a_symmetric_extent_direction_spaces_its_copies_by_the_extent_on_each_side() {
-    // Fusion translates the symmetric Extent copies by -20, 0 and +20 mm.
     let ir = decoded(include_bytes!(
         "../../../../corpus/f3d/optimized_symmetric_extent_pattern.f3d"
     ));
@@ -208,7 +194,6 @@ fn a_symmetric_extent_direction_spaces_its_copies_by_the_extent_on_each_side() {
 
 #[test]
 fn a_pattern_of_a_cut_through_two_bodies_reads_its_distribution() {
-    // Fusion translates the copies by 0, 10 and 20 mm along Y.
     let ir = decoded(include_bytes!(
         "../../../../corpus/f3d/two_target_pattern.f3d"
     ));
@@ -222,9 +207,6 @@ fn a_pattern_of_a_cut_through_two_bodies_reads_its_distribution() {
 
 #[test]
 fn each_direction_of_a_rectangular_pattern_reads_its_own_symmetric_byte() {
-    // Fusion repeats one slot along +x at 5 mm and along +y at 10 mm. A
-    // symmetric direction of count 3 places one copy on each side of the seed;
-    // count 4 places two copies along +y and one against it.
     let files: [(&[u8], u32, u32, bool, bool); 4] = [
         (
             include_bytes!("../../../../corpus/f3d/sym_q3_dir1only.f3d"),
@@ -274,9 +256,6 @@ fn each_direction_of_a_rectangular_pattern_reads_its_own_symmetric_byte() {
 #[test]
 fn a_direction_two_without_a_picked_entity_reads_from_the_payload() {
     use crate::loss::F3dLossCode;
-    // Fusion places six holes 10 mm apart over a 50 mm extent, along -y in the
-    // first save and along +y in the second. Direction one has quantity 1 in
-    // the first save, and quantity 3 at zero distance in the second.
     let files: [(&'static [u8], u32, [f64; 3]); 2] = [
         (
             include_bytes!("../../../../corpus/f3d/pattern_unpicked_direction_two.f3d"),
@@ -310,8 +289,6 @@ fn a_direction_two_without_a_picked_entity_reads_from_the_payload() {
     }
 }
 
-/// The Design `BulkStream.dat` member of a Fusion archive, which Fusion
-/// stores with Zstandard.
 fn design_bulk_stream(bytes: &[u8]) -> Vec<u8> {
     const NAME: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).expect("archive");
@@ -379,14 +356,10 @@ fn the_payload_stores_the_symmetric_byte_of_direction_two_after_that_of_directio
             ],
             symmetric
         );
-        // Distance type 0: each distance owner is the adjacent spacing.
         assert_eq!(stream[offset("total_extent")], 0);
     }
 }
 
-/// The offsets along one direction of a linear layout, from the seed. A
-/// symmetric direction has half of its count, rounded down, along the
-/// direction, and the rest of its copies against it.
 fn offsets(run: &Run) -> Vec<[f64; 3]> {
     let unit = match run.direction {
         Some(unit) => unit,
@@ -404,9 +377,6 @@ fn offsets(run: &Run) -> Vec<[f64; 3]> {
 
 #[test]
 fn a_symmetric_extent_direction_places_its_copies_where_fusion_does() {
-    // Fusion API readback of each copy's translation, in mm. The plate slot is
-    // patterned with distance type Extent 20 mm along +x, +y, or both, or
-    // with Extent -20 mm along x.
     const EPS_POSITION_MM: f64 = 1.0e-9;
     let third = 20.0 / 3.0;
     let files: [(&[u8], Vec<f64>, Vec<f64>); 8] = [
@@ -481,8 +451,6 @@ fn a_symmetric_extent_direction_places_its_copies_where_fusion_does() {
 
 #[test]
 fn a_negative_symmetric_extent_reverses_the_direction_and_its_extra_instance() {
-    // Fusion places the four copies at x = 10, 0, -10 and -20 mm: the
-    // signed-distance side holds the extra instance.
     let ir = decoded(include_bytes!(
         "../../../../corpus/f3d/sym_extent_q4_negative.f3d"
     ));
@@ -583,8 +551,6 @@ fn an_unproved_body_seed_keeps_its_native_record_and_final_geometry() {
 
 #[test]
 fn suppressed_instances_are_omitted_from_the_pattern() {
-    // Positions 1 and 3 of five along X, and one position of a 3 by 3 grid,
-    // are suppressed.
     let files: [(&[u8], u32, u32, serde_json::Value); 3] = [
         (
             include_bytes!("../../../../corpus/f3d/suppressed_two_instances.f3d"),
@@ -616,8 +582,6 @@ fn suppressed_instances_are_omitted_from_the_pattern() {
     }
 }
 
-/// A save, then the direction, count and symmetric byte of each of its two
-/// directions, and its skipped grid positions.
 type SymmetricSuppression = (
     &'static [u8],
     (Option<[f64; 3]>, u32, bool),
@@ -627,8 +591,6 @@ type SymmetricSuppression = (
 
 #[test]
 fn suppressed_instances_of_symmetric_directions_have_signed_grid_positions() {
-    // The positions of a symmetric direction are positive along it and
-    // negative against it.
     let files: [SymmetricSuppression; 4] = [
         (
             include_bytes!("../../../../corpus/f3d/suppressed_symmetric_even.f3d"),
@@ -672,8 +634,6 @@ fn suppressed_instances_of_symmetric_directions_have_signed_grid_positions() {
 
 #[test]
 fn a_zero_distance_second_direction_states_no_coincident_instances() {
-    // Direction two stores count 3 at distance 0: its instances repeat the
-    // direction-one copies in place.
     let files: [(&[u8], &str, u32, f64); 4] = [
         (
             include_bytes!("../../../../corpus/f3d/strip_cut.f3d"),

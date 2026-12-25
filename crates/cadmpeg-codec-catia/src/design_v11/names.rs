@@ -34,16 +34,11 @@ use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::operation::{Curve, Operation, Selected, SketchPick};
 use crate::sketch::record::SketchRecord;
 
-/// The class of the result of a feature.
 const SOLID: &str = "Solid";
 const SURFACE_SOLID: &str = "SurfaceSolid";
-/// The class of the wires of a sketch, whose elements no sketch states.
 const WIRES: &str = "Skt2DWire";
-/// The classes that join faces by a new face.
 const BLENDS: [&str; 4] = ["EdgeFillet", "TritangentFillet", "FaceFillet", "Chamfer"];
 const PATTERNS: [&str; 2] = ["RectPattern", "CircPattern"];
-/// The classes whose result has the edges and the vertices of the element
-/// that they move, cut, join, or copy.
 const KEEPS: [&str; 12] = [
     "GSMTranslate",
     "GSMRotate",
@@ -58,16 +53,10 @@ const KEEPS: [&str; 12] = [
     "GSMBoundary",
     "GSMExtrapol",
 ];
-/// The classes that cut an element by another one, or that give the common
-/// part of two.
 const CUTS: [&str; 3] = ["GSMIntersect", "GSMSplit", "GSMTrim"];
-/// The class of the record that puts the profile of a sweep in its place.
 const POSITION: &str = "GSMPositionTransfo";
 const MULTI_PAD: &str = "MultiPad";
-/// The class of a record that selects the axis of a face.
 const AXIS_OF_FACE: &str = "FeatureAXIS";
-/// The class of a label of a face, and the classes of the labels that end at a
-/// vertex of faces.
 const FACE_LABEL: &str = "BrpRsur";
 const SIDE_LABELS: [&str; 2] = [FACE_LABEL, "BrpBRedge"];
 const LIMITS: [&str; 3] = ["_Limits", "_BeginLimits", "_EndLimits"];
@@ -78,13 +67,10 @@ const MAX_NAME_DEPTH: usize = 32;
 const MAX_NAME_NODES: usize = 1024;
 // resource-cap: MAX_NAME_NODES_PER_MEMBER = 4
 const MAX_NAME_NODES_PER_MEMBER: usize = 64;
-/// The nodes that the names of one label may have together.
 // resource-cap: MAX_LABEL_NAME_NODES = 4
 const MAX_LABEL_NAME_NODES: usize = 16 * MAX_NAME_NODES;
-/// The nodes that the names of a report may have beside those of its members.
 const NAME_NODE_FLOOR: usize = 64 * MAX_NAME_NODES;
 
-/// A face, an edge, or a vertex by its name.
 struct Entity {
     name: TopoName,
     /// The name without the features that changed the entity later.
@@ -100,7 +86,6 @@ struct Entity {
     depth: usize,
 }
 
-/// An element of a sketch.
 #[derive(Clone)]
 struct Element {
     /// The entity record of the sketch.
@@ -110,7 +95,6 @@ struct Element {
     pick: SketchPick,
 }
 
-/// What one node of a name names.
 enum Cell {
     /// An element of a sketch. `None` where no sketch states it.
     Element(Option<Element>),
@@ -126,7 +110,6 @@ enum Cell {
 }
 
 impl Cell {
-    /// The cell as one with an assumed reading.
     fn assume(self) -> Self {
         match self {
             Self::Entity(entity) => Self::Entity(Entity {
@@ -149,7 +132,6 @@ impl Cell {
     }
 }
 
-/// What a current face and a selection of it have in common.
 #[derive(PartialEq, Eq, Hash)]
 enum Identity {
     /// The number of the origin.
@@ -158,7 +140,6 @@ enum Identity {
     Unmade(u32, String),
 }
 
-/// The state that a selection reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     /// The state that enters the feature.
@@ -169,7 +150,6 @@ enum State {
     Unread,
 }
 
-/// The face name that members of one state with one origin share.
 #[derive(Clone, Copy)]
 enum Shared {
     /// Every matching member is an unassumed face with the name of this member.
@@ -181,23 +161,18 @@ enum Shared {
     Conflict,
 }
 
-/// The faces of one state by their origin.
 struct Faces {
     state: State,
     members: HashMap<usize, Shared>,
 }
 
-/// The features that the design states.
 #[derive(Default)]
 pub(super) struct Stated {
     pub(super) features: HashMap<u32, FeatureId>,
-    /// The set that lists a feature, and its place there.
     pub(super) places: HashMap<FeatureId, (usize, usize)>,
-    /// The members of each body in stored order.
     pub(super) bodies: Vec<Vec<u32>>,
 }
 
-/// An entity that a feature makes, without its sources.
 #[derive(Clone, Copy)]
 struct Making<'c, 'a> {
     record: &'c NamedRecord<'a>,
@@ -206,7 +181,6 @@ struct Making<'c, 'a> {
     kind: NameKind,
 }
 
-/// Names the faces, edges, and vertices of one object graph.
 pub(super) struct Names<'r, 'a> {
     ctx: &'r DecodeContext<'r>,
     named: &'r NamedRecords<'a>,
@@ -251,7 +225,6 @@ pub(super) struct Names<'r, 'a> {
     assumed: BTreeSet<String>,
 }
 
-/// The one naming report of a part, by its solids.
 struct Report<'r> {
     stored: &'r NamingReport,
     /// The entity of each result.
@@ -263,9 +236,6 @@ struct Report<'r> {
 }
 
 impl<'r> Report<'r> {
-    /// The members that the results list, each one time: the last one of the
-    /// last solid first, and the members of the other results after those of
-    /// the solids.
     fn by_precedence(&self) -> Vec<(u32, &'r ReportMember)> {
         let mut listed = HashSet::new();
         let mut members = Vec::new();
@@ -286,14 +256,12 @@ impl<'r> Report<'r> {
         members
     }
 
-    /// Whether the solid of the feature `entity` reads another result.
     fn reads_solid(&self, entity: u32) -> bool {
         self.last
             .get(&entity)
             .is_some_and(|result| !result.sources.is_empty())
     }
 
-    /// The members of the solids that the feature `user` reads.
     fn entering(&self, user: u32) -> BTreeSet<u32> {
         let results = self.last.get(&user).map(|result| &result.sources);
         let sources = results.into_iter().flatten().collect::<BTreeSet<_>>();
@@ -306,7 +274,6 @@ impl<'r> Report<'r> {
     }
 }
 
-/// What a selection names.
 struct Picked {
     selected: Selected,
     /// The selection also stores the elements that limit it.
@@ -314,13 +281,11 @@ struct Picked {
     assumed: bool,
 }
 
-/// One side of an edge or of a vertex, or a face.
 struct Side {
     selected: Selected,
     assumed: bool,
 }
 
-/// What the sides of an edge or of a vertex are.
 enum Sides {
     Faces {
         names: BTreeSet<TopoName>,
@@ -402,9 +367,6 @@ impl<'r, 'a> Names<'r, 'a> {
         names
     }
 
-    /// Take the faces of `geometry` whose tag the report lists. The last solid
-    /// that lists a tag names the face, or else the last other result that
-    /// lists it.
     pub(super) fn place(&mut self, geometry: &Topology) {
         let Some(report) = &self.report else {
             return;
@@ -420,7 +382,6 @@ impl<'r, 'a> Names<'r, 'a> {
             .collect();
     }
 
-    /// `report` by its solids. `None` where it has none.
     fn report_of(&self, report: &'r NamingReport) -> Option<Report<'r>> {
         let mut solids = HashMap::new();
         let mut last = HashMap::new();
@@ -445,7 +406,6 @@ impl<'r, 'a> Names<'r, 'a> {
         })
     }
 
-    /// The stated feature of the stored solid of each body.
     fn stored_solids(&self) -> HashMap<u32, Option<FeatureId>> {
         cadmpeg_core::decode::unique_index(self.stated.features.iter().filter_map(
             |(entity, feature)| {
@@ -461,8 +421,6 @@ impl<'r, 'a> Names<'r, 'a> {
         ))
     }
 
-    /// What the record `entity_id` selects for the feature `user`. A face has
-    /// its name in the state that `user` reads.
     pub(super) fn pick(
         &mut self,
         entity_id: u32,
@@ -495,8 +453,6 @@ impl<'r, 'a> Names<'r, 'a> {
         Ok(Some(picked.selected))
     }
 
-    /// The label record of a selection. An intersection edge selects the edge
-    /// that it starts from, and an axis selects the face that has it.
     fn label_of(&self, record: &'r NamedRecord<'a>) -> Option<&'r NamedRecord<'a>> {
         let record = if record.class() == AXIS_OF_FACE {
             self.named.target(record, "Support")?
@@ -509,10 +465,6 @@ impl<'r, 'a> Names<'r, 'a> {
         })
     }
 
-    /// The state that `user` reads: the one that enters it, or that enters the
-    /// first body member that depends on it or that owns it, so that a name
-    /// mentions no feature that needs `user`. It is the current one where no
-    /// body member does, and where no solid follows that member.
     fn state(&self, user: u32) -> State {
         let reads_solid = |entity| {
             self.report
@@ -546,7 +498,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
-    /// Read the faces of `state` by their origin.
     fn enter(&mut self, state: State) -> Result<(), CodecError> {
         if self
             .faces
@@ -586,7 +537,6 @@ impl<'r, 'a> Names<'r, 'a> {
         Ok(())
     }
 
-    /// The number of the origin of the report's member `id`, which has a name.
     fn origin(&mut self, id: u32) -> Result<Option<usize>, CodecError> {
         self.member(id)?;
         Ok(self.origin_of.get(&id).copied())
@@ -614,7 +564,6 @@ impl<'r, 'a> Names<'r, 'a> {
         Ok(origin.filter(|origin| !label.partial || self.makers.get(origin) == Some(&1)))
     }
 
-    /// The face name of the member `id`, where it is read and not assumed.
     fn named_member(&self, id: u32) -> Option<&TopoName> {
         match self.cells.get(&id)?.as_ref()?.as_ref() {
             Cell::Entity(entity) if entity.kind == Some(NameKind::Face) && !entity.assumed => {
@@ -624,8 +573,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
-    /// The identity of the face `cell`. `None` where no member of the report
-    /// that is read has it.
     fn identity(&self, cell: &Cell) -> Option<Identity> {
         match cell {
             Cell::Entity(entity) => self
@@ -692,11 +639,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }))
     }
 
-    /// The face of a body, or the plane of an axis system, that a `BrpRsur`
-    /// record selects. A label does not tell the features that changed the
-    /// face, so the name that all members of the state with this label share
-    /// has them. The label itself is the name where these members differ or
-    /// where there is none.
     fn side(&mut self, side: &NamedRecord<'a>, state: State) -> Result<Option<Side>, CodecError> {
         if side.class() != FACE_LABEL {
             return Ok(None);
@@ -737,7 +679,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }))
     }
 
-    /// What the location that `label` selects names.
     fn supported(
         &self,
         label: &NamedRecord<'a>,
@@ -749,8 +690,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
-    /// The edge between two faces, or the axis between two planes of an axis
-    /// system.
     fn between(
         &mut self,
         sides: &[&'r NamedRecord<'a>],
@@ -787,8 +726,6 @@ impl<'r, 'a> Names<'r, 'a> {
         })
     }
 
-    /// The vertex where faces meet, or the origin of an axis system. A border
-    /// edge that also ends at the vertex is no part of the name.
     fn meeting(
         &mut self,
         sides: &[&'r NamedRecord<'a>],
@@ -835,7 +772,6 @@ impl<'r, 'a> Names<'r, 'a> {
         })
     }
 
-    /// The faces, or the planes of one axis system, that `sides` select.
     fn sides(
         &mut self,
         sides: &[&'r NamedRecord<'a>],
@@ -878,8 +814,6 @@ impl<'r, 'a> Names<'r, 'a> {
         })
     }
 
-    /// The sketch point at which the two elements that `sides` select meet:
-    /// the one point record that both have as an end.
     fn shared_point(&self, sides: &[&'r NamedRecord<'a>]) -> Result<Option<Selected>, CodecError> {
         let mut ends = Vec::new();
         for side in sides {
@@ -910,8 +844,6 @@ impl<'r, 'a> Names<'r, 'a> {
             .map(|point| Selected::Sketch(point.pick.clone())))
     }
 
-    /// The element of a sketch, or the edge or the vertex of a feature, that
-    /// one location of `label` names.
     fn bounding(
         &self,
         label: &NamedRecord<'a>,
@@ -933,8 +865,6 @@ impl<'r, 'a> Names<'r, 'a> {
         })
     }
 
-    /// What the record `location` names. `kind` is the kind of the entity that
-    /// the label selects.
     fn location(
         &self,
         location: &NamedRecord<'a>,
@@ -958,7 +888,6 @@ impl<'r, 'a> Names<'r, 'a> {
         let (nodes, entities) = self.nodes(location)?;
         let mut kinds = vec![None; nodes.len()];
         kinds[0] = Some(kind);
-        // A node opens before its children.
         for (index, node) in nodes.iter().enumerate() {
             let kind = kinds[index]?;
             let kind = self.source_kind(entities[index], kind, node.children.len());
@@ -995,9 +924,6 @@ impl<'r, 'a> Names<'r, 'a> {
         .then_some(outer)
     }
 
-    /// The nodes of `location` in the order in which they open, and the entity
-    /// of each one: those of its text, or those of the inline records that it
-    /// opens.
     fn nodes(&self, location: &NamedRecord<'a>) -> Option<Nodes<'a>> {
         let stored = location.properties().octets("_Label");
         if stored.is_empty() {
@@ -1008,7 +934,6 @@ impl<'r, 'a> Names<'r, 'a> {
         let text = std::str::from_utf8(stored).ok()?;
         let nodes = parse(text)?;
         let mut listed = location.fields().entities("_SpecList").iter();
-        // The nodes take their entities in the order in which they open.
         let entities = nodes
             .iter()
             .map(|node| match node.kind {
@@ -1019,9 +944,6 @@ impl<'r, 'a> Names<'r, 'a> {
         listed.next().is_none().then_some((nodes, entities))
     }
 
-    /// The kind of the entities that a node of `count` sources, which names an
-    /// entity of `kind`, derives from. An edge or a vertex of several sources
-    /// lies on faces.
     fn source_kind(&self, entity: Option<u32>, kind: NameKind, count: usize) -> NameKind {
         let class = entity
             .and_then(|entity| self.named.record(self.graph, entity))
@@ -1033,8 +955,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
-    /// The kind of each entity that the record `entity` makes, where its class
-    /// tells it.
     fn own_kind(&self, entity: u32) -> Option<NameKind> {
         let class = self.named.record(self.graph, entity)?.class();
         if selects(class) {
@@ -1054,8 +974,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
-    /// Read the cell of the report's member `id` and of the members that it
-    /// derives from.
     fn member(&mut self, id: u32) -> Result<(), CodecError> {
         let Some(report) = self.report.as_ref().map(|report| report.stored) else {
             return Ok(());
@@ -1106,7 +1024,6 @@ impl<'r, 'a> Names<'r, 'a> {
             .charge_entities(u64_from_index(room - self.room), "name a CATIA report cell")
     }
 
-    /// The cell of `member`, whose sources have cells.
     fn reported(&self, member: &ReportMember, room: &mut usize) -> Option<Rc<Cell>> {
         let entity = *self.report.as_ref()?.entities.get(&member.result)?;
         let key = member.key.text()?;
@@ -1126,8 +1043,6 @@ impl<'r, 'a> Names<'r, 'a> {
             .filter(|cell| !matches!(cell.as_ref(), Cell::Unnamed))
     }
 
-    /// The record that makes the cells of `entity`. A solid stands for its
-    /// owner.
     fn maker(&self, entity: u32) -> Option<&'r NamedRecord<'a>> {
         let record = self.named.record(self.graph, entity)?;
         if matches!(record.class(), SOLID | SURFACE_SOLID) {
@@ -1137,8 +1052,6 @@ impl<'r, 'a> Names<'r, 'a> {
         Some(record)
     }
 
-    /// The cell with `key` that the record `entity` makes from `sources`, a
-    /// part of the name of an entity of `kind`.
     fn cell(
         &self,
         entity: u32,
@@ -1196,9 +1109,6 @@ impl<'r, 'a> Names<'r, 'a> {
         .map(Rc::new)
     }
 
-    /// The face with `key` of `body`, whose stored solid makes it. `entity` is
-    /// the body or its solid. A body without a key copies the face of its one
-    /// source.
     fn stored_face(
         &self,
         entity: u32,
@@ -1308,7 +1218,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
-    /// The edge or the vertex that `made_by` tells, from `sources`.
     fn edge_or_vertex(
         &self,
         made_by: &Making<'_, 'a>,
@@ -1363,10 +1272,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
-    /// The entity that `made_by` tells, which derives from `sources`, by its
-    /// feature, its key, and the one source that generates it. The name leaves
-    /// out the other sources, such as the guide curve of a sweep. `None` for a
-    /// feature that only changes the entities it reads.
     fn partly(
         &self,
         made_by: &Making<'_, 'a>,
@@ -1401,9 +1306,6 @@ impl<'r, 'a> Names<'r, 'a> {
         cell.map(|cell| cell.leaving_out(sources.len() > 1).assume())
     }
 
-    /// The source among `sources` that generates the entity of the feature
-    /// `record`: the placed profile of a sweep, the element of the profile of a
-    /// rib, the one element of a sketch, or the only source.
     fn generator<'c>(&self, record: &NamedRecord<'a>, sources: &[&'c Cell]) -> Option<&'c Cell> {
         let one = |admits: &dyn Fn(&Cell) -> bool| {
             let mut found = sources.iter().copied().filter(|source| admits(source));
@@ -1426,7 +1328,6 @@ impl<'r, 'a> Names<'r, 'a> {
         .or_else(|| one(&|_| true))
     }
 
-    /// The copy that the pattern `record` makes of the one entity of `of`.
     fn copied(
         &self,
         record: &NamedRecord<'a>,
@@ -1444,10 +1345,6 @@ impl<'r, 'a> Names<'r, 'a> {
         made_from(of, room, copy, copy)
     }
 
-    /// The instance coordinates of the key `first-second` of a pattern whose
-    /// seed is the first instance. A rectangular key counts along the first
-    /// and the second direction, and a circular key along the radius and the
-    /// turn.
     fn instance(
         &self,
         pattern: &NamedRecord<'a>,
@@ -1483,8 +1380,6 @@ impl<'r, 'a> Names<'r, 'a> {
             .then_some(InstanceIndex(index))
     }
 
-    /// Whether the feature `user` follows each feature that `name` mentions
-    /// and that the same set lists.
     fn precedes(&self, name: &TopoName, user: u32) -> bool {
         let place = |feature| self.stated.places.get(feature);
         let Some((set, position)) = self.stated.features.get(&user).and_then(place) else {
@@ -1495,7 +1390,6 @@ impl<'r, 'a> Names<'r, 'a> {
             .all(|(in_set, at)| in_set != set || at < position)
     }
 
-    /// The sketch element that a `BrpWire` label names.
     pub(super) fn wire(
         &self,
         edge: &NamedRecord<'a>,
@@ -1516,12 +1410,10 @@ impl<'r, 'a> Names<'r, 'a> {
         })
     }
 
-    /// Name the selection `native_ref` as one without its stored limits.
     pub(super) fn limit(&mut self, native_ref: &str) {
         self.limited.insert(native_ref.to_owned());
     }
 
-    /// The names of the current faces.
     pub(super) fn current(&mut self) -> Result<NameTable, CodecError> {
         let mut entries = BTreeMap::new();
         for (face, tag, member) in std::mem::take(&mut self.current) {
@@ -1559,8 +1451,6 @@ impl<'r, 'a> Names<'r, 'a> {
         Ok(NameTable::from(entries))
     }
 
-    /// The current faces that each selection record of a face names, by the
-    /// record's entity.
     pub(super) fn selected_faces(&mut self) -> Result<BTreeMap<u32, Vec<FaceId>>, CodecError> {
         let mut faces = HashMap::<Identity, Vec<FaceId>>::new();
         for (face, _, member) in self.current.clone() {
@@ -1636,8 +1526,6 @@ impl<'r, 'a> Names<'r, 'a> {
     }
 }
 
-/// The first member of `bodies` whose fields lead to each record. A body or a
-/// set is no operand of a member.
 fn readers(named: &NamedRecords<'_>, graph: &str, bodies: &[Vec<u32>]) -> HashMap<u32, u32> {
     let mut readers = HashMap::new();
     for member in bodies.iter().flatten() {
@@ -1655,7 +1543,6 @@ fn readers(named: &NamedRecords<'_>, graph: &str, bodies: &[Vec<u32>]) -> HashMa
     readers
 }
 
-/// The elements that `of` gives for each of `sketches`, by their entity record.
 fn elements<'s, I: Iterator<Item = (&'s SketchEntityId, &'s str)>>(
     sketches: &BTreeMap<u32, &'s SketchRecord>,
     entities: &HashMap<&str, u32>,
@@ -1680,7 +1567,6 @@ fn elements<'s, I: Iterator<Item = (&'s SketchEntityId, &'s str)>>(
     elements
 }
 
-/// The curves, the points, and the splines of `sketch` with their record.
 fn stored_elements(sketch: &SketchRecord) -> impl Iterator<Item = (&SketchEntityId, &str)> {
     let curves = sketch.curves.iter();
     let splines = sketch.splines.iter();
@@ -1689,8 +1575,6 @@ fn stored_elements(sketch: &SketchRecord) -> impl Iterator<Item = (&SketchEntity
         .chain(splines.map(|spline| (&spline.id, spline.native_ref.as_str())))
 }
 
-/// The elements that `sketch` computes from model geometry, with their record.
-/// Their stored number counts within one source.
 fn projected_elements(sketch: &SketchRecord) -> impl Iterator<Item = (&SketchEntityId, &str)> {
     sketch
         .projections
@@ -1698,7 +1582,6 @@ fn projected_elements(sketch: &SketchRecord) -> impl Iterator<Item = (&SketchEnt
         .map(|element| (&element.id, element.native_ref.as_str()))
 }
 
-/// The elements of `sketches` by their sketch and their stored number.
 fn numbered(
     named: &NamedRecords<'_>,
     graph: &str,
@@ -1725,8 +1608,6 @@ fn numbered(
     elements
 }
 
-/// The kind of the entity that a selection record of `class` selects on a
-/// wire or on the border of a surface. `None` for an entity of faces.
 fn bounding_kind(class: &str) -> Option<NameKind> {
     match class {
         "FeatureWIREREDGE" | "FeatureBORDERREDGE" => Some(NameKind::Edge),
@@ -1735,22 +1616,18 @@ fn bounding_kind(class: &str) -> Option<NameKind> {
     }
 }
 
-/// Whether a label stores the faces that bound the selected part.
 fn limited(label: &NamedRecord<'_>) -> bool {
     LIMITS
         .iter()
         .any(|field| !label.fields().entities(field).is_empty())
 }
 
-/// Whether a face of the class that comes from several faces is their union.
 fn merges(class: &str) -> bool {
     classes::BODY_FEATURES.contains(&class)
         || PATTERNS.contains(&class)
         || classes::boolean(class).is_some()
 }
 
-/// Whether a feature of `class` makes new entities from the elements that it
-/// reads.
 fn generates(class: &str) -> bool {
     class == MULTI_PAD
         || matches!(
@@ -1771,7 +1648,6 @@ fn generates(class: &str) -> bool {
         )
 }
 
-/// Whether a record of `class` selects a face, an edge, or a vertex.
 fn selects(class: &str) -> bool {
     class.strip_prefix("Feature").is_some_and(|kind| {
         ["REDGE", "FVERTEX", "FSUR", "RSUR", "IntersectionEdge"]
@@ -1780,9 +1656,6 @@ fn selects(class: &str) -> bool {
     })
 }
 
-/// The entity that a selection record of `class`, or the record that places a
-/// profile, takes from `sources`: the one that it selects, or the edge or the
-/// vertex where the selected faces meet.
 fn passed(
     class: &str,
     sources: &[&Rc<Cell>],
@@ -1815,7 +1688,6 @@ fn passed(
     .map(Rc::new)
 }
 
-/// The entities of `sources`, where each one is a face.
 fn faces_of<'c>(sources: &[&'c Cell]) -> Option<Vec<&'c Entity>> {
     sources
         .iter()
@@ -1826,8 +1698,6 @@ fn faces_of<'c>(sources: &[&'c Cell]) -> Option<Vec<&'c Entity>> {
         .collect()
 }
 
-/// The edge between two faces, by an assumed reading of a node that has both as
-/// sources.
 fn edge_between(first: &Entity, second: &Entity, room: &mut usize) -> Option<Cell> {
     let faces = [first, second];
     let differ =
@@ -1845,8 +1715,6 @@ fn between(faces: BTreeSet<TopoName>) -> TopoName {
     }
 }
 
-/// The number of an entity of a stored result: `*` and uppercase hexadecimal
-/// digits without leading zeros, or decimal digits without leading zeros.
 fn stored_index(key: &str) -> Option<u32> {
     let (digits, radix, valid): (&str, u32, fn(&u8) -> bool) = match key.strip_prefix('*') {
         Some(digits) => (digits, 16, |byte| {
@@ -1862,7 +1730,6 @@ fn stored_index(key: &str) -> Option<u32> {
         .flatten()
 }
 
-/// The entity `index` of the stored result `feature`.
 fn stored(kind: NameKind, feature: &FeatureId, index: u32) -> TopoName {
     TopoName::Generated {
         kind,
@@ -1873,8 +1740,6 @@ fn stored(kind: NameKind, feature: &FeatureId, index: u32) -> TopoName {
     }
 }
 
-/// The role of a cell with the number `key` of a feature of `class`.
-/// `derived` tells that the cell derives from a source.
 fn role(class: &str, key: &str, derived: bool) -> Option<GenerationRole> {
     let extrudes = matches!(class, "Pad" | "Pocket");
     match (key, derived) {
@@ -1885,7 +1750,6 @@ fn role(class: &str, key: &str, derived: bool) -> Option<GenerationRole> {
     }
 }
 
-/// The role of a cell with the two numbers `key`, which have no known meaning.
 fn paired_role(key: &str) -> Option<GenerationRole> {
     let (first, second) = key.split_once('-')?;
     (numbered_role(first).is_some() && numbered_role(second).is_some()).then_some(())?;
@@ -1893,14 +1757,12 @@ fn paired_role(key: &str) -> Option<GenerationRole> {
         .map(GenerationRole::Other)
 }
 
-/// The role of a cell with the number `key`, which has no known meaning.
 fn numbered_role(key: &str) -> Option<GenerationRole> {
     (!key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit())).then_some(())?;
     CodecName::new(&cadmpeg_ir::codec_id!("catia"), &format!("key:{key}"))
         .map(GenerationRole::Other)
 }
 
-/// The generator that `element` is.
 fn sketched(element: Option<&Element>) -> Option<Generator> {
     match &element?.pick.target {
         PickTarget::SketchEntity(id) => Some(Generator::SketchEntity(id.clone())),
@@ -1937,7 +1799,6 @@ fn generated(
     }
 }
 
-/// The one entity of `of`, which `feature` changes.
 fn modified(feature: &FeatureId, of: &[&Entity], room: &mut usize) -> Option<Cell> {
     made_from(
         of,
@@ -1950,7 +1811,6 @@ fn modified(feature: &FeatureId, of: &[&Entity], room: &mut usize) -> Option<Cel
     )
 }
 
-/// An entity that `sources` merge into.
 fn merged(feature: Option<&FeatureId>, sources: &[&Cell], room: &mut usize) -> Option<Cell> {
     let entities = sources
         .iter()
@@ -1974,15 +1834,11 @@ fn merged(feature: Option<&FeatureId>, sources: &[&Cell], room: &mut usize) -> O
     )
 }
 
-/// An entity whose name holds no other name.
 fn made(name: TopoName, room: &mut usize) -> Option<Cell> {
     let origin = name.clone();
     made_from(&[], room, |_| name, |_| origin)
 }
 
-/// An entity whose name holds the names of `sources`. `None` where the name
-/// nests too deep, is too large, or does not fit in `room`, from which it
-/// takes its nodes.
 fn made_from(
     sources: &[&Entity],
     room: &mut usize,
@@ -2015,7 +1871,6 @@ enum Kind {
     Merged,
 }
 
-/// One node of a label.
 #[derive(Debug, PartialEq)]
 struct Node<'t> {
     kind: Kind,
@@ -2026,8 +1881,6 @@ struct Node<'t> {
     closed: usize,
 }
 
-/// The nodes of a label in the order in which they open. `None` for a letter
-/// without a known meaning and for text of another form.
 fn parse(text: &str) -> Option<Vec<Node<'_>>> {
     let mut rest = text.strip_prefix('2')?;
     let mut nodes = Vec::<Node<'_>>::new();
@@ -2082,11 +1935,8 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
     }
 }
 
-/// The nodes of a name in the order in which they open, and the entity of
-/// each one.
 type Nodes<'t> = (Vec<Node<'t>>, Vec<Option<u32>>);
 
-/// The nodes that `root` opens, where `read` gives the node of a record.
 fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<Nodes<'t>> {
     enum Step {
         Open(u32, Option<usize>),
@@ -2134,17 +1984,12 @@ fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<N
     Some((nodes, entities))
 }
 
-/// The nodes in the order in which they close, which has each node after its
-/// children.
 fn closing_order(nodes: &[Node<'_>]) -> Vec<usize> {
     let mut order = (0..nodes.len()).collect::<Vec<_>>();
     order.sort_unstable_by_key(|index| nodes[*index].closed);
     order
 }
 
-/// Keep of each face the native name alone where no current state holds the
-/// face, or where its name mentions a feature that the state does not depend
-/// on. Returns the loss that names these faces.
 pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
     let Some(scope) = ir.design.scopes.first() else {
         return Ok(None);
@@ -2205,8 +2050,6 @@ pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
     ))))
 }
 
-/// Containers of a design, indexed by id and by the ordered containers that
-/// list each feature.
 struct Containers<'i> {
     by_id: BTreeMap<&'i ContainerId, &'i Container>,
     ordered: HashMap<&'i FeatureId, Vec<(&'i [Member], usize)>>,
@@ -2234,7 +2077,6 @@ impl<'i> Containers<'i> {
     }
 }
 
-/// The features on which the states at `positions` depend.
 pub(super) fn held<'p>(
     ir: &CadIr,
     dependencies: &DesignDependencies,
@@ -2268,7 +2110,6 @@ fn held_in<'p>(
     features
 }
 
-/// Add the members that the state at `at` holds.
 fn members(containers: &Containers<'_>, at: &Position, features: &mut BTreeSet<FeatureId>) {
     let Position::After(at) = at else {
         return;

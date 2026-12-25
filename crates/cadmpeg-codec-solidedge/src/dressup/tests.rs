@@ -23,8 +23,6 @@ use crate::test_support::{
     ProfileFrame, Slot,
 };
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
 const HOLE: &str = "JMHoleFunction";
@@ -32,7 +30,6 @@ const ROUND: &str = "JMRoundFunction";
 const CHAMFER: &str = "JMChamferFunction";
 const THINWALL: &str = "JMThinwallAssocFunctionNew";
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
@@ -56,9 +53,6 @@ fn unresolved(result: &DecodeResult, family: OperationFamily) -> bool {
     operation(result) == &FeatureOperation::unresolved(family)
 }
 
-/// Whether the feature names its sketch. A feature that does not read keeps
-/// its family; an `Unresolved` and a `Native` operation both state their
-/// sketches as whole-sketch selections.
 fn names_profile(result: &DecodeResult) -> bool {
     let (FeatureOperation::Unresolved {
         native_options: options,
@@ -89,8 +83,6 @@ fn props(kind: u32, diameter: f64) -> HoleProps {
     }
 }
 
-/// A hole feature with `positions`, stored extent `kind` and `side`, and the
-/// further slots `extra`.
 fn hole_with(
     props: HoleProps,
     kind: f64,
@@ -143,8 +135,6 @@ fn blind_mm(hole: &Hole) -> f64 {
     }
 }
 
-/// The positions of the hole: the points of the sketch that the hole names as
-/// a whole, on the XY profile plane, as `[u, v, 0]` in millimetres.
 fn points(result: &DecodeResult, hole: &Hole) -> Vec<[f64; 3]> {
     let HolePositions::Points { points, centers } = &hole.positions else {
         panic!("expected sketch positions, found {:?}", hole.positions);
@@ -388,8 +378,6 @@ fn dimension_whose_repeated_target_differs_does_not_read() {
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
 
-/// A round with one set per radius in `radii` (metres), each of kind
-/// `kinds[k]`.
 fn round_with(radii: &[Slot], kinds: &[f64]) -> DecodeResult {
     let n = radii.len();
     let mut slots = Vec::new();
@@ -447,8 +435,6 @@ fn round_with_two_sets() {
     assert!(near(radius(&fillet.sets[1]), 3.0));
 }
 
-/// A variable-radius round on the edge from `start` along +x of `length`,
-/// whose vertices are `vertices` with the radii `radii`.
 fn variable_round(vertices: [[f64; 3]; 2], radii: [f64; 2], length: f64) -> DecodeResult {
     let edge = Dress::Edge {
         start: [-0.02, -0.015, 0.02],
@@ -582,7 +568,6 @@ fn round_set_without_a_radius_stays_unresolved() {
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
 
-/// A chamfer of `kind` with the given setbacks.
 fn chamfer_with(kind: f64, first: Slot, second: Slot) -> DecodeResult {
     decode(dressup_document(
         CHAMFER,
@@ -670,8 +655,6 @@ fn unknown_chamfer_type_stays_unresolved() {
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
 
-/// A tapped hole of type `kind` that stores the thread block M6x1: minor
-/// diameter 4.917 mm and major diameter 6 mm.
 fn threaded(kind: u32) -> DecodeResult {
     let mut stored = props(kind, 0.005);
     stored.thread = Some((4.917, 6.0, "M6x1"));
@@ -786,8 +769,6 @@ fn a_designation_that_is_not_printable_ascii_leaves_the_thread_unread() {
     assert!(codes(&result).contains(&"feature.thread-unread".to_owned()));
 }
 
-/// A thin wall of `kind` and `thickness` (metres) with the open-face proxy
-/// `faces`.
 fn thinwall_with(kind: f64, thickness: Slot, faces: Dress) -> DecodeResult {
     decode(dressup_document(
         THINWALL,
@@ -829,7 +810,6 @@ fn thin_wall_of_another_type_stays_unresolved() {
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
 
-/// The surfaces of the open faces, each of a pick with a native name.
 fn open_surfaces(shell: &ShellFeature) -> Vec<Option<&InlineSurface>> {
     let Picks::Named(members) = &shell.removed.picks else {
         panic!("expected named faces, found {:?}", shell.removed.picks);
@@ -925,7 +905,6 @@ fn thin_wall_without_a_proxy_stays_unresolved() {
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
 
-/// The straight edge the proxies of the tests store, in metres.
 const EDGE_START: [f64; 3] = [0.010, 0.020, 0.030];
 const EDGE_DIRECTION: [f64; 3] = [0.0, 0.0, 1.0];
 const EDGE_LENGTH: f64 = 0.015;
@@ -1088,7 +1067,6 @@ fn one_sided_hole_states_no_side_option() {
     }
 }
 
-/// The text of the native hole side option.
 fn hole_side(result: &DecodeResult) -> Option<&str> {
     match hole(result).native_options.get("solidedge:hole-side") {
         Some(NativeOption::Text(Dimension::Literal(text))) => Some(text.as_str()),
@@ -1105,7 +1083,6 @@ fn a_chamfer_of_four_edges_states_four_picks() {
         ([0.02, 0.03, 0.01], [-1.0, 0.0, 0.0], 0.02),
         ([0.0, 0.03, 0.01], [0.0, -1.0, 0.0], 0.03),
     ];
-    // An edge without length does not read.
     const PARTLY: [([f64; 3], [f64; 3], f64); 2] = [
         ([0.0, 0.0, 0.01], [1.0, 0.0, 0.0], 0.02),
         ([0.02, 0.0, 0.01], [0.0, 1.0, 0.0], 0.0),

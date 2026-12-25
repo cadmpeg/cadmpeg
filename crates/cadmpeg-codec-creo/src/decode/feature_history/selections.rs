@@ -87,9 +87,6 @@ pub(in super::super) fn feature_edge_selection(
             native,
         }));
     }
-    // A roster that mixes edges of the transferred body with edges absent
-    // from it, or that has no edge in it, names each member by the unique
-    // curve row that generates it, whether the edge survives or not.
     Ok(Some(
         match generated_entity_refs(
             ids,
@@ -110,7 +107,6 @@ pub(in super::super) fn feature_edge_selection(
     ))
 }
 
-/// Resolve a feature's affected surfaces as faces in their producers' results.
 pub(in super::super) fn feature_face_selection(
     scan: &ContainerScan,
     feature_id: u32,
@@ -145,14 +141,11 @@ pub(in super::super) fn feature_face_selection(
     Ok(faces_by_id(scan, feature_id, ids, native))
 }
 
-/// Whether a feature other than `feature_id` generates the one surface `id`.
 fn is_input_surface(scan: &ContainerScan, feature_id: u32, id: u32) -> bool {
     crate::surface::unique_surface_row(&scan.surfaces.rows, id)
         .is_some_and(|row| row.feature_id != feature_id)
 }
 
-/// The faces `ids` that feature `feature_id` takes, by geometry id where the
-/// file holds one of their surfaces, and otherwise the record alone.
 pub(super) fn faces_by_id(
     scan: &ContainerScan,
     feature_id: u32,
@@ -172,7 +165,6 @@ pub(super) fn faces_by_id(
     Faces::Native(native)
 }
 
-/// A topology row that names one generated entity and its producing feature.
 pub(in super::super) trait GeneratedRow {
     fn entity_and_feature(&self) -> (u32, u32);
 }
@@ -189,8 +181,6 @@ impl GeneratedRow for crate::curve::CurveTopologyRow {
     }
 }
 
-/// Names each id by the one row that states it and the feature whose result
-/// shows it. `None` where an id repeats or one of them has no such name.
 pub(in super::super) fn generated_entity_refs<R: GeneratedRow>(
     ids: &[u32],
     rows: &[R],
@@ -227,8 +217,6 @@ pub(in super::super) fn generated_entity_refs<R: GeneratedRow>(
     Ok(Some(generated))
 }
 
-/// Group source-ordered feature rosters after one global uniqueness count.
-/// A duplicate curve identifier invalidates every roster that contains it.
 pub(super) fn feature_result_edge_ids_by_feature(
     rows: &[crate::curve::CurveTopologyRow],
 ) -> BTreeMap<u32, Vec<u32>> {
@@ -238,7 +226,6 @@ pub(super) fn feature_result_edge_ids_by_feature(
         feature_ids.insert(row.feature_id);
         *counts.entry(row.id).or_default() += 1;
     }
-    // A duplicate in the global namespace invalidates its owner's whole roster.
     for row in rows {
         if counts.get(&row.id) != Some(&1) {
             feature_ids.remove(&row.feature_id);

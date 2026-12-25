@@ -17,13 +17,10 @@ fn refused() -> Refusal {
     Refusal::form("the compressed query encoding is not supported yet")
 }
 
-/// Whether the stored query string states a query object, compressed or in plain text.
 pub(super) fn is_expression(string: &str) -> bool {
     string.contains("qCompressed(") || script::is_script(string)
 }
 
-/// Whether the stored query is the plain-text form of a `DUMMY` query, the form of a built-in
-/// plane or datum operation.
 pub(super) fn is_plain_dummy(query: &Value) -> bool {
     query
         .get("queryString")
@@ -55,7 +52,6 @@ pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
     while let Some(node) = pending.pop() {
         let expanded = match node.get("queryString").and_then(Value::as_str) {
             Some(text) if text.contains("qCompressed(") => Some(resolved(&node)?),
-            // A plain query that this reader cannot state stays a selection by its ids.
             Some(text) if script::is_script(text) => resolved(&node).ok(),
             _ => None,
         };
@@ -185,7 +181,6 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
     Ok(value)
 }
 
-/// One value of the compressed query.
 #[derive(Clone)]
 struct Expanded {
     value: Value,
@@ -303,8 +298,6 @@ impl Reader<'_> {
             }
             return self.value(depth + 1);
         }
-        // Compact JSON containers add two delimiters, commas and one colon per field.
-        // All child sizes have already been charged against CACHE_BYTES.
         let mut size = 2;
         let mut height = 0;
         let value = match tag {

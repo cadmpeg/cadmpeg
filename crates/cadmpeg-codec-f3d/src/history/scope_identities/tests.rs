@@ -7,8 +7,6 @@ use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// The history of the model blob `BREP.<name>`, whose states 1, 2, ... hold
-/// a face with tags of the identities `states[0]`, `states[1]`, ....
 fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
     let mut states = (1_i64..)
         .zip(states)
@@ -43,7 +41,6 @@ fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
     )
 }
 
-/// A scope at `record` whose tail stores `state` after `state - 1`.
 fn scope(record: u32, state: i64) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
@@ -60,8 +57,6 @@ fn scope(record: u32, state: i64) -> DesignParameterScope {
     scope
 }
 
-/// The blob that each of `scopes` takes, where `owned` holds the scope of
-/// each identity.
 fn bound(
     mut scopes: Vec<DesignParameterScope>,
     owned: &[(u64, u32)],
@@ -109,7 +104,6 @@ fn an_identity_that_an_earlier_state_stores_or_that_no_state_stores_selects_no_h
 
 #[test]
 fn a_history_state_that_another_scope_selects_alone_is_no_state_of_a_scope() {
-    // Scope 11 copies the body of scope 10 into history `a`, tags included.
     let histories = [
         history_of("a", &[&[], &[], &[-7, -8]]),
         history_of("b", &[&[], &[], &[-7]]),

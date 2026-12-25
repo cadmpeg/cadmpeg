@@ -16,7 +16,6 @@ use super::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
 use crate::loss::IronCadLossCode;
 use crate::test_support::corpus;
 
-/// One stored property of a synthetic section.
 enum Stored {
     I2(i16),
     Ui4(u32),
@@ -111,7 +110,6 @@ fn parsed(bytes: &[u8]) -> Result<Properties, &'static str> {
     read(View::over_retained(bytes), &SETS, u64::MAX)
 }
 
-/// Assert that `bytes` state `attributes` and leave `unread`.
 #[track_caller]
 fn assert_reads(bytes: &[u8], attributes: &[(&str, String)], unread: &[&str]) {
     let properties = parsed(bytes).unwrap();
@@ -130,7 +128,6 @@ fn get_u32(bytes: &[u8], offset: usize) -> usize {
     .unwrap()
 }
 
-/// The offset of the second section of a stream of two sections.
 fn second_section(bytes: &[u8]) -> usize {
     get_u32(bytes, 64)
 }
@@ -478,7 +475,6 @@ fn a_section_list_outside_the_stream_does_not_read() {
     );
 }
 
-/// The one unread clause of `bytes`, which states no attribute.
 fn only_unread(bytes: &[u8]) -> String {
     let properties = parsed(bytes).unwrap();
     assert!(properties.attributes.is_empty());
@@ -920,8 +916,6 @@ fn attribute(key: &str, value: &str) -> (NonBlankString, String) {
     (NonBlankString::new(key).unwrap(), value.to_owned())
 }
 
-/// The attributes and the note messages that `select` gives for `stated`
-/// after `earlier`.
 fn selected(
     stated: Vec<(&'static str, &str)>,
     earlier: &[(&str, &str)],
@@ -1005,9 +999,6 @@ fn a_blank_value_is_unread() {
     );
 }
 
-/// The source attributes and the note messages that `project` states for the
-/// corpus box scene under `policy`, after `spend` has taken from the session
-/// budget.
 fn projected(
     policy: &DecodePolicy,
     spend: impl FnOnce(&DecodeContext<'_>),
@@ -1030,8 +1021,6 @@ fn projected(
     )
 }
 
-/// The fewest retained bytes that let the corpus box scene state all ten
-/// attributes.
 fn smallest_budget() -> u64 {
     let fits = |left| {
         projected(&DecodePolicy::default(), leave_bytes(left))
@@ -1052,7 +1041,6 @@ fn smallest_budget() -> u64 {
     high
 }
 
-/// Spends the retained-byte budget down to `left` bytes.
 fn leave_bytes(left: u64) -> impl FnOnce(&DecodeContext<'_>) {
     move |ctx| {
         let available = ctx.retained_bytes_available();
@@ -1100,7 +1088,6 @@ fn a_spent_entity_budget_leaves_the_properties_projected() {
     assert!(notes.is_empty(), "{notes:?}");
 }
 
-/// A user-defined set of `count` properties of an unlisted name.
 fn unlisted(count: u32) -> Properties {
     let extra = (2..2 + count).map(|id| (id, Stored::Ui4(id))).collect();
     let names = (2..2 + count).map(|id| (id, "Material")).collect();
@@ -1122,8 +1109,6 @@ fn a_stream_names_up_to_the_cap_of_unread_parts() {
     assert_eq!(over.unread, at.unread);
 }
 
-/// The messages that `capped` gives for `count` notes and `more` counted
-/// parts.
 fn capped_messages(count: usize, more: usize) -> Vec<String> {
     let notes = (0..count)
         .map(|index| IronCadLossCode::PropertyUnread.note(format!("part {index}")))
@@ -1165,7 +1150,6 @@ fn a_property_name_in_a_note_is_cut_after_its_shown_characters() {
     assert_eq!(shown(&over), format!("{at}..."));
 }
 
-/// The properties of `bytes` when its strings may take `available` bytes.
 fn parsed_within(bytes: &[u8], available: u64) -> Result<Properties, &'static str> {
     read(View::over_retained(bytes), &SETS, available)
 }

@@ -18,8 +18,6 @@ use crate::test_support::put_f64_fields;
 use crate::test_support::records::history_feature;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// The frame of the token-written plane-data object of `lane` in
-/// `start..end`, however it is read.
 fn tagged_frame(lane: &FeatureInputLane, start: usize, end: usize) -> Option<PlaneFrame> {
     tagged_plane_data_frame(lane, start, end).map(|(frame, _)| frame)
 }
@@ -151,9 +149,6 @@ fn line_perpendicular_and_line_point_plane_data_read_a_matrix_frame() {
 #[test]
 fn a_face_point_plane_reads_its_matrix_frame_before_its_fixed_frame() {
     let class = "moFacePtRefPlnData_c";
-    // Columns u = (0, 1, 0), v = (-1, 0, 0) and n = (0, 0, 1), in rows. The
-    // first two rows also read as a pairwise-orthogonal fixed frame, with
-    // another u-axis.
     let mut frame = [0; matrix_plane::LEN];
     put_f64_fields(
         &mut frame,
@@ -177,8 +172,6 @@ fn a_face_point_plane_reads_its_matrix_frame_before_its_fixed_frame() {
         ))
     );
 
-    // A third column that is not the stored normal is no matrix frame: the
-    // fixed frame reads.
     frame[113..121].copy_from_slice(&(-1.0_f64).to_le_bytes());
     let (payload, root) = class_payload(class, &frame);
     assert_eq!(
@@ -268,7 +261,6 @@ fn a_line_parallel_plane_reads_its_81_byte_frame_where_no_fixed_frame_is_marked(
     );
 }
 
-/// A matrix frame at origin `(x, 0, 0)` m whose rows are `rows`.
 fn matrix_rows(x: f64, normal: [f64; 3], rows: [[f64; 3]; 3]) -> [u8; matrix_plane::LEN] {
     let mut frame = [0; matrix_plane::LEN];
     let values = [x, 0.0, 0.0]
@@ -289,7 +281,6 @@ fn matrix_rows(x: f64, normal: [f64; 3], rows: [[f64; 3]; 3]) -> [u8; matrix_pla
     frame
 }
 
-/// A matrix frame whose rows read in no other frame form.
 fn matrix_only(x: f64) -> [u8; matrix_plane::LEN] {
     matrix_rows(
         x,
@@ -333,7 +324,6 @@ fn plane_lane(id: &str, payload: Vec<u8>) -> FeatureInputLane {
     }
 }
 
-/// What a plane named `Plane3` stores in `lanes`.
 fn plane(lanes: &[FeatureInputLane]) -> Plane {
     let histories = vec![history(vec![Feature {
         source_id: FeatureSource::from_value(2080),
@@ -350,7 +340,6 @@ fn plane(lanes: &[FeatureInputLane]) -> Plane {
     .unwrap()
 }
 
-/// A tagged plane object whose interval also holds a second, different frame.
 fn ambiguous_tagged_plane() -> Vec<u8> {
     let (mut payload, _) = tagged_plane_object(0x816d, &matrix_only(0.0125));
     payload.extend([0xaa; 16]);
@@ -375,9 +364,6 @@ fn a_tagged_plane_data_object_stores_its_frame_after_the_token() {
     assert_eq!(tagged_frame(&lane, 0, end), None);
 }
 
-/// A matrix frame whose first two rows, read as the u- and v-axes of the
-/// 97-byte fixed form, give u-axis `+y` where the matrix's first column is
-/// `-y`.
 fn matrix_and_fixed_differ() -> [u8; matrix_plane::LEN] {
     matrix_rows(
         0.0125,
@@ -409,8 +395,6 @@ fn a_tagged_plane_frame_read_in_two_forms_that_differ_takes_the_matrix_frame() {
     ));
 }
 
-/// The interval of each plane also holds a second, different frame, so the
-/// plane takes the frame of its tagged plane-data object.
 #[test]
 fn a_plane_whose_tagged_frame_takes_the_matrix_form_charges_the_assumption() {
     let assumed = plane(&[plane_lane(
@@ -507,8 +491,6 @@ fn repeated_normal() -> [u8; fixed_plane::LEN] {
     frame
 }
 
-/// A plane object whose tagged plane-data object stores `frame`, followed by
-/// a second, different frame in its interval.
 fn ambiguous_plane_with(frame: &[u8]) -> Vec<u8> {
     let (mut payload, _) = tagged_plane_object(0x816d, frame);
     payload.extend([0xaa; 40]);
@@ -537,8 +519,6 @@ fn a_tagged_plane_data_object_can_store_the_repeated_normal_frame() {
     );
 }
 
-/// A plane object named `Plane3` whose lane declares `classes` behind its
-/// name.
 fn declaring(classes: &[&str]) -> FeatureInputLane {
     let mut lane = plane_lane("lane", tagged_plane_object(0x816d, &repeated_normal()).0);
     lane.classes = classes

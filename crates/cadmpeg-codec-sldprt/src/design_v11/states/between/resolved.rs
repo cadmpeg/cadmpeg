@@ -33,7 +33,6 @@ use crate::design_v11::break_corner::{Carrier, Corner};
 use crate::design_v11::names::is_face_set_of_body;
 use crate::resolved_features::hops::face_lists;
 
-/// The faces and edges of a state, by the lists of its faces.
 struct Records<'a> {
     faces: HashMap<Vec<i64>, Vec<&'a FaceId>>,
     /// The edges of each face.
@@ -50,8 +49,6 @@ struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    /// `identities` are the `FACE_ID_2001` lists that the partition of
-    /// `state` stores, one entry for each list of a face.
     fn new(state: &'a HeldState, identities: &'a [NativeIdentity<FaceId>]) -> Self {
         let held = state
             .records
@@ -136,9 +133,6 @@ impl<'a> Records<'a> {
         }
     }
 
-    /// The one face or edge that `lists` name: a face by its list, an edge by
-    /// the lists of the two faces beside it and, where several edges lie
-    /// between them, of the two at its ends.
     fn entity(&self, lists: &[&[i64]]) -> Option<EntityRef> {
         match lists {
             [list] => one(self.faces(list).iter().copied())
@@ -160,7 +154,6 @@ impl<'a> Records<'a> {
         self.faces.get(list).map_or(&[], Vec::as_slice)
     }
 
-    /// The edges between a face of `first` and a face of `second`.
     fn between(&self, first: &[&FaceId], second: &[&FaceId]) -> HashSet<&'a EdgeId> {
         let lies = |edge: &&EdgeId| {
             self.beside.get(edge).is_some_and(|faces| {
@@ -180,7 +173,6 @@ impl<'a> Records<'a> {
             .collect()
     }
 
-    /// Whether `edge` ends at a face of `first` and at a face of `second`.
     fn ends_at(&self, edge: &EdgeId, first: &[&FaceId], second: &[&FaceId]) -> bool {
         let meets = |vertex: &VertexId, faces: &[&FaceId]| {
             self.around
@@ -193,7 +185,6 @@ impl<'a> Records<'a> {
         })
     }
 
-    /// The straight edge `edge` between two plane faces of `state`.
     fn corner(&self, state: &HeldState, edge: &EdgeId) -> Result<Option<Corner>, ResourceLimit> {
         let Some(&[first, second]) = self.beside.get(edge).map(Vec::as_slice) else {
             return Ok(None);
@@ -226,8 +217,6 @@ impl<'a> Records<'a> {
             }))
     }
 
-    /// The one vertex that `lists` name: the end, at a face of the third, of
-    /// the edges between a face of the first and a face of the second.
     fn vertex(&self, lists: &[&[i64]]) -> Option<&'a VertexId> {
         let &[first, second, end] = lists else {
             return None;
@@ -252,8 +241,6 @@ impl<'a> Records<'a> {
         self.points.get(point_id).copied()
     }
 
-    /// Source edge geometry (curve, endpoints, interior point, and tangent direction)
-    /// for `edge_id` in this state.
     fn edge_witness(&self, edge_id: &EdgeId) -> Result<Option<Witness>, ResourceLimit> {
         let Some(edge) = self.edge_by_id.get(edge_id) else {
             return Ok(None);
@@ -286,14 +273,9 @@ pub(super) fn has_source_geometry(witness: &Witness) -> bool {
 pub(super) struct Resolution {
     pub(super) resolved: Option<(FeatureOperation, Vec<FieldName>)>,
     pub(super) blend_unavailable: Vec<&'static str>,
-    /// The corner edges of a break corner between two plane faces of `state`,
-    /// one for each pick; empty where a pick joins no such edge.
     pub(super) corners: Vec<Corner>,
 }
 
-/// `operation` with the records of `state`, the state it reads, that its picks
-/// resolve to, and the paths of the `resolved` fields that are derived.
-/// `identities` are the `FACE_ID_2001` lists of the faces of `state`.
 pub(super) fn resolve_operation(
     ctx: &DecodeContext<'_>,
     operation: &FeatureOperation,

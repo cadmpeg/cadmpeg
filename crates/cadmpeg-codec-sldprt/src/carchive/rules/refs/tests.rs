@@ -3,8 +3,6 @@ use crate::test_support::cstring;
 
 use crate::carchive::reader::{Ptr, Stop, V};
 
-/// A declared `moFaceRef_c` with no hops and its eight zero bytes, then `rest`,
-/// with the offset where `rest` starts.
 fn face_reference(rest: &[u8]) -> (Vec<u8>, usize) {
     let name = "moFaceRef_c";
     let mut bytes = vec![0xff, 0xff, 0, 0];
@@ -24,7 +22,6 @@ fn face_reference(rest: &[u8]) -> (Vec<u8>, usize) {
     (bytes, end)
 }
 
-/// The reader position after the face reference in `bytes` at `version`.
 fn end_after(bytes: &[u8], version: u32) -> usize {
     read_with(bytes, Some(version), |reader| {
         reader
@@ -58,10 +55,8 @@ fn a_swversion_14000_face_reference_without_a_version_word_reads_no_zero_bytes_m
     assert_eq!(end_after(&bytes, 14000), end);
 }
 
-/// The bytes that stand after a reference in the stream: a class tag that is no zero run.
 const AFTER: [u8; 6] = [0x42, 0x82, 0x01, 0x00, 0x00, 0x00];
 
-/// A declared reference of `class` with `count` null entries and `trailer` zero bytes, then `AFTER`.
 fn reference(class: &str, count: u32, trailer: usize) -> Vec<u8> {
     let mut bytes = vec![0xff, 0xff, 1, 0];
     bytes.extend_from_slice(
@@ -85,8 +80,6 @@ fn reference(class: &str, count: u32, trailer: usize) -> Vec<u8> {
     bytes
 }
 
-/// Reads the reference at the start of `bytes` in a file of `ver`; the object's value and the
-/// read position behind it, or the stop.
 fn read(bytes: &[u8], ver: Option<u32>) -> Result<(V, usize), Stop> {
     read_with(bytes, ver, |reader| match reader.ptr(None)? {
         Ptr::Obj { value, .. } => Ok((value, reader.p)),
@@ -119,8 +112,6 @@ fn an_edge_reference_below_10000_can_end_with_four_zero_bytes() {
     }
 }
 
-/// A reference whose last counted hop is null writes no trailer: it ends after its hops, and the
-/// zero bytes after them belong to the next object.
 fn ends_after_its_hops(bytes: &[u8], ver: Option<u32>, trailer: usize) {
     let (value, end) = read(bytes, ver).expect("the reference reads");
     assert_eq!(value.get("guid"), &V::None);
@@ -145,8 +136,6 @@ fn a_face_reference_below_10000_with_a_null_last_hop_ends_before_four_zero_bytes
     ends_after_its_hops(&reference("moFaceRef_c", 2, 4), Some(9000), 4);
 }
 
-/// A declared `moFaceRef_c` with no counted hops, its twelve trailer zero bytes, `tail` and
-/// `AFTER`.
 fn face_reference_tail(tail: &[u8]) -> Vec<u8> {
     let mut bytes = reference("moFaceRef_c", 0, 0);
     let after = bytes.split_off(bytes.len() - AFTER.len());
@@ -156,7 +145,6 @@ fn face_reference_tail(tail: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A GUID the face references state.
 const GUID: &str = "8F5B2443-5859-4d24-9B66-7D7C06B48FA4";
 
 #[test]
@@ -171,8 +159,6 @@ fn a_face_reference_reads_the_guid_that_follows_its_trailer() {
     }
 }
 
-/// Whether the reference at the start of `bytes` leaves the walk reporting bytes it did not
-/// read.
 fn jumped(bytes: &[u8], ver: Option<u32>) -> bool {
     read_with(bytes, ver, |reader| {
         reader.ptr(None).expect("the reference reads");
@@ -280,9 +266,6 @@ fn a_reference_trailer_can_write_two_or_four_zero_bytes_before_its_version() {
     assert_eq!(lead_of(&bytes), None);
 }
 
-/// A reference's handle block of the form that opens with ten zero bytes: an identifier, u32 `0`,
-/// i32 `-1`, u32 `0`, `run` in place of the -12345 run and u32 `0`, the version `version`, twelve
-/// zero bytes and i32 `-1`.
 fn handle_block(run: [u32; 3], version: u32) -> Vec<u8> {
     let mut bytes = vec![0; 10];
     for word in [0x65_u32, 0, u32::MAX, 0] {
@@ -316,7 +299,6 @@ fn a_handle_block_can_write_three_words_in_place_of_its_minus_12345_run() {
 
 #[test]
 fn only_the_ten_zero_form_takes_three_words_in_place_of_its_minus_12345_run() {
-    // The form that opens with zero bytes, u32 `1`, u32 `0`, an identifier and twelve zero bytes.
     let mut bytes = vec![0; 4];
     for word in [1_u32, 0, 0x65] {
         bytes.extend(word.to_le_bytes());
@@ -330,7 +312,6 @@ fn only_the_ten_zero_form_takes_three_words_in_place_of_its_minus_12345_run() {
     assert!(handle_block_end(&bytes).is_err());
 }
 
-/// A hop: `open` (a declaration or a tag), a null owner, its `moFR_c` and one word.
 fn hop(open: &[u8], frame: &[u8]) -> Vec<u8> {
     let mut bytes = open.to_vec();
     bytes.extend([0; 2]);
@@ -340,8 +321,6 @@ fn hop(open: &[u8], frame: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A `moVertexRef_c` body with one counted hop, eight zero bytes, a further hop, eight zero bytes
-/// and a declaration of `next`; with the start of the further hop and of `next`.
 fn vertex_then(next: &str) -> (Vec<u8>, usize, usize) {
     let declare = crate::test_support::carchive::inline_declaration;
     let mut bytes = vec![0xff; 8];
@@ -364,13 +343,10 @@ fn hops_between_a_vertex_and_the_next_edge_belong_to_the_edge_that_holds_the_ver
             super::vertexref(reader).map(|_| (reader.p, reader.counter))
         })
     };
-    // Two declarations and their objects: the further hop's two objects belong to the edge.
     let (bytes, further, _) = vertex_then("moEdgeRef_c");
     assert_eq!(read(&bytes), Ok((further, 4)));
 }
 
-/// An edge reference can hold a vertex before its own hops, or a pointer to the vertex of an
-/// earlier one. The counted hops of the vertex are not the edge's.
 #[test]
 fn an_edge_reference_leaves_out_the_hops_of_the_vertex_that_it_holds() {
     let declare = crate::test_support::carchive::inline_declaration;
@@ -396,7 +372,6 @@ fn an_edge_reference_leaves_out_the_hops_of_the_vertex_that_it_holds() {
     let mut bytes = declare("moEdgeRef_c");
     bytes.extend(reference(1, &vertex.concat()));
     let second = bytes.len();
-    // The class of the first reference, then the vertex, the fourth object from zero.
     bytes.extend([0, 0x80]);
     bytes.extend(reference(2, &[3, 0]));
     bytes.extend(declare("moEdgeRef_c"));

@@ -6,41 +6,28 @@ use cadmpeg_ir::design::feature::OperationFamily;
 
 use crate::operation::{BooleanKind, Curve, Effect, Operation, PrincipalPlane};
 
-/// The class of a sketch record.
 pub(crate) const SKETCH: &str = "PRTSketch";
 
-/// The class of a sketch record in a catalog that opens with
-/// `catalogManager`.
 pub(crate) const EARLY_SKETCH: &str = "Sketch";
 
-/// The classes of the record that places a sketch.
 pub(crate) const SKETCH_SUPPORTS: [&str; 2] = ["SketchSupport", "AbsoluteAxis"];
 
-/// Whether `class` is a class of a sketch record.
 pub(crate) fn is_sketch(class: &str) -> bool {
     matches!(class, SKETCH | EARLY_SKETCH)
 }
 
-/// The class of a solid without a history.
 pub(crate) const STORED_SOLID: &str = "Solid";
 
-/// The class of the part's own planes and of a plane its tree lists with no
-/// construction kind.
 pub(crate) const PLANE: &str = "GSMPlane";
 
-/// The class of the point where an element ends in a direction.
 pub(crate) const EXTREMUM: &str = "GSMExtremum";
 
-/// The class of a feature that lists the results it states.
 pub(crate) const RESULT_LIST: &str = "GSMMultiSel";
 
-/// The class of an axis system.
 pub(crate) const AXIS_SYSTEM: &str = "AxisSystem";
 
-/// The principal-plane classes of a catalog that opens with `catalogManager`.
 pub(crate) const PRINCIPAL_PLANES: [&str; 3] = ["xy-plane", "yz-plane", "zx-plane"];
 
-/// The classes of plane records.
 pub(crate) const PLANES: [&str; 11] = [
     PLANE,
     "GSMPlane2Lines",
@@ -55,8 +42,6 @@ pub(crate) const PLANES: [&str; 11] = [
     "GSMPlaneTangent",
 ];
 
-/// The operation of each feature class. A class with none here holds no
-/// operation the decoder knows.
 pub(crate) fn operation(class: &str) -> Operation {
     match class {
         SKETCH | EARLY_SKETCH => Operation::UnreadSketch,
@@ -100,7 +85,6 @@ pub(crate) fn operation(class: &str) -> Operation {
         "GSMOffset" => Operation::OffsetSurface,
         "Thickness" => Operation::Thickness,
         "Hole" | "CATSm_Hole3D" | "CATSmHole" => Operation::Hole,
-        // Principal planes of a catalog that opens with `catalogManager`.
         "xy-plane" => Operation::Origin {
             plane: PrincipalPlane::Xy,
         },
@@ -148,14 +132,10 @@ pub(crate) fn operation(class: &str) -> Operation {
     }
 }
 
-/// Whether a record of `class` is a point, a plane, an axis system, or a line
-/// that it or another record defines.
 pub(crate) fn states_datum(class: &str) -> bool {
     matches!(class, "GSMPoint" | PLANE | AXIS_SYSTEM | "GSMLine") || defines_itself(class)
 }
 
-/// Whether a record of `class` is a point, a plane, or a line whose own fields
-/// define it.
 pub(super) fn defines_itself(class: &str) -> bool {
     !matches!(class, "GSMPoint" | PLANE | "GSMLine")
         && matches!(
@@ -164,7 +144,6 @@ pub(super) fn defines_itself(class: &str) -> bool {
         )
 }
 
-/// The classes of the features of a sheet-metal part.
 pub(super) const SHEET_METAL: [&str; 22] = [
     "ShePart",
     "PredefinedFlange",
@@ -190,7 +169,6 @@ pub(super) const SHEET_METAL: [&str; 22] = [
     "CATSHM_Mirror",
 ];
 
-/// The solid feature classes: a set that lists one of them is a body.
 pub(super) const BODY_FEATURES: [&str; 22] = [
     "Pad",
     "Pocket",
@@ -216,7 +194,6 @@ pub(super) const BODY_FEATURES: [&str; 22] = [
     "Mirror",
 ];
 
-/// The combination of a Boolean feature class.
 pub(crate) fn boolean(class: &str) -> Option<BooleanKind> {
     match class {
         "Add" => Some(BooleanKind::Add),
@@ -227,7 +204,6 @@ pub(crate) fn boolean(class: &str) -> Option<BooleanKind> {
     }
 }
 
-/// The class of a record that a compact class names. A blank entry names none.
 pub(crate) fn read(name: &str) -> Option<&str> {
     (!name.trim().is_empty()).then_some(name)
 }

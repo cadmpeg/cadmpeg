@@ -110,7 +110,6 @@ fn a_record_with_an_unknown_header_does_not_read() {
 #[test]
 fn reads_nonzero_body_style_from_record_tail() {
     let mut rec = body_record(1, 0x0c, 10, &[10], "");
-    // Override body_id (tail+0 = 7) and style (tail+4 = 0x8000_0027) after 8-byte record head.
     rec[8..12].copy_from_slice(&7u32.to_le_bytes());
     rec[12..16].copy_from_slice(&0x8000_0027u32.to_le_bytes());
     let bytes = part_owner_bodies(1, &[rec]);

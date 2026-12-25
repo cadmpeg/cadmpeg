@@ -101,7 +101,6 @@ fn partition_with_face_attrs(
     face_cids: &[u32],
 ) -> Vec<u8> {
     let mut bytes = crate::test_support::sphere_partition();
-    // Strip the 4-byte node terminator `[0, 1, 0, 1]` before appending attributes.
     bytes.truncate(bytes.len() - 4);
     let mut next_id = 30_u16;
     let mut alloc = || {
@@ -122,7 +121,6 @@ fn partition_with_face_attrs(
     let cid_def = alloc();
     attrib_def(&mut bytes, cid_def, cid_key);
 
-    // BODY is node 2; FACE is node 4 in `sphere_partition`.
     for (idx, text) in std::iter::once((0_u32, guid_text)).chain(extra_guid) {
         let gval = alloc();
         char_values(&mut bytes, gval, 84, text.as_bytes());
@@ -344,7 +342,6 @@ fn conflicting_guid_table_index_drops_moniker_and_embedded_skips_feature_link() 
     assert!(entry.native.is_none());
     assert!(entry.name.is_some());
 
-    // Embedded documents emit native monikers without linking to root features.
     let emb = partition_with_face_attrs(g0, None, (0, 5), &[101]);
     let emb_records = PrimaryRecords::read(&emb).unwrap().unwrap();
     let mut emb_names = BodyNames::default();
@@ -650,14 +647,12 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
         names.extend(read_partition(&records, stream, true));
     }
     let mut links = ProducerLinks::default();
-    // Fast pattern / body pattern carrier -> Generated(group).
     links.insert(
         501,
         ProducerLink::GroupFeature {
             group: feature_id(201),
         },
     );
-    // Smart pattern copy -> Instance(group, [2], Generated(seed)).
     let seed_name = TopoName::Generated {
         kind: NameKind::Face,
         feature: feature_id(101),
@@ -678,7 +673,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
             of: Box::new(seed_name.clone()),
         },
     );
-    // Mirror of earlier smart pattern copy -> nested Instance.
     links.insert(
         503,
         ProducerLink::Instance {
@@ -687,7 +681,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
             of: Box::new(copy1.clone()),
         },
     );
-    // Mirror copy merged with timeline feature 101.
     links.insert(
         504,
         ProducerLink::Instance {
@@ -696,7 +689,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
             of: Box::new(seed_name.clone()),
         },
     );
-    // 505 has no known group link and stays unlinked.
 
     let mut ir = bare_ir(
         &[4],
@@ -779,7 +771,6 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
         .message
         .starts_with("1 surviving face(s) across 1 pattern or mirror feature(s)"));
 
-    // Rolling back before 202 blocks nested copy 503 because its ancestor lies at/after cutoff.
     let mut rolled = ir.clone();
     if let Container::Ordered { rollback, .. } = &mut rolled.design.containers[0] {
         *rollback = Some(Rollback::Before(Member::Feature(feature_id(202))));
@@ -1120,7 +1111,6 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
         names.extend(read_partition(&records, stream, true));
     }
     let mut links = ProducerLinks::default();
-    // 50: Instance over non-pattern seed 10 (copy known, must not trigger loss).
     links.insert(
         50,
         ProducerLink::Instance {
@@ -1135,21 +1125,18 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
             }),
         },
     );
-    // 51: Generated for pattern feature 20 (copy unknown).
     links.insert(
         51,
         ProducerLink::GroupFeature {
             group: feature_id(20),
         },
     );
-    // 52: Generated for unresolved pattern feature 21, merged with 10.
     links.insert(
         52,
         ProducerLink::GroupFeature {
             group: feature_id(21),
         },
     );
-    // 53: Instance of mirror 20 wrapping Generated for pattern 21.
     links.insert(
         53,
         ProducerLink::Instance {
@@ -1201,7 +1188,6 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
         pattern_losses[0].message
     );
 
-    // When every pattern face identifies its copy and seed, emit no summary loss.
     let mut clean_names = BodyNames::default();
     let raw = partition_with_face_attrs(g0, None, (0, 1), &[50]);
     let records = PrimaryRecords::read(&raw).unwrap().unwrap();

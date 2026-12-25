@@ -120,7 +120,6 @@ pub(in super::super) fn feature_entity_dependencies(
             }
             if let Some(owner) = producers.get_mut(&entry.entity_id) {
                 if *owner.get_or_insert(table.feature_id) != table.feature_id {
-                    // Conflicting owners permanently disqualify this entity.
                     producers.remove(&entry.entity_id);
                 }
             }

@@ -22,7 +22,6 @@ use super::matching::{Matcher, Matchers, StateTopology};
 use super::selections::{anchored_states, Site};
 use super::Held;
 
-/// Checks the edges of every `Fold` input in each stored state it anchors in.
 pub(super) fn check<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
@@ -130,7 +129,6 @@ fn check_fold(matcher: &Matcher<'_>, picks: &[Picked], linear: f64) -> Option<&'
     None
 }
 
-/// The one edge of the state a pick resolves to, where it resolves to one.
 fn picked_edge<'a>(
     matcher: &Matcher<'a>,
     topology: &StateTopology<'a>,

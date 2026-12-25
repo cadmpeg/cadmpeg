@@ -680,8 +680,6 @@ mod tests {
         assert!(entities[0].channel_entity_id_offset().is_none());
     }
 
-    /// A document-root component link: `padding` zero bytes sit between the
-    /// display name and the components-root reference.
     fn root_link(padding: usize) -> (Vec<u8>, RecordFrame) {
         let payload_offset = 11;
         let mut bytes = vec![0; payload_offset + 10];
