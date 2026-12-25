@@ -45,7 +45,8 @@ use placement::SurfacePlacement;
 
 use super::vecmath::{add, components, coordinates, scale};
 use crate::analytic::{
-    periodic_angular_range_is_valid, sphere_angular_ranges_are_valid, torus_tube_range_is_valid,
+    periodic_angular_range_is_valid, sphere_angular_ranges_are_valid, sphere_circle_chart_u,
+    sphere_circle_uses_affine_station, torus_tube_range_is_valid,
 };
 use crate::checked::ExactUnitVector3;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
@@ -863,7 +864,7 @@ impl B5SphereGreatCirclePcurve {
     /// Whether intrinsic station `t` maps to chart coordinate
     /// `U = chart_shift + direction * t` instead of `U = t`.
     pub(super) fn uses_affine_parameter(&self) -> bool {
-        self.reflected.is_some() || self.direction.get() < 0.0
+        sphere_circle_uses_affine_station(self.reflected.is_some(), self.direction.get())
     }
 }
 
@@ -5556,11 +5557,12 @@ fn sphere_great_circle_point(
     if parameter < bounds.lower() || parameter > bounds.upper() {
         return None;
     }
-    let u = if pcurve.uses_affine_parameter() {
-        pcurve.chart_shift.get() + pcurve.direction.get() * parameter
-    } else {
-        parameter
-    };
+    let u = sphere_circle_chart_u(
+        pcurve.reflected.is_some(),
+        pcurve.chart_shift.get(),
+        pcurve.direction.get(),
+        parameter,
+    );
     if !u.is_finite() || chart_scale != construction_radius.get() {
         return None;
     }

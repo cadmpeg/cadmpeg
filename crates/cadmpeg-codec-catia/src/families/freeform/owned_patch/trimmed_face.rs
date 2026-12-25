@@ -1335,7 +1335,7 @@ where
                 (
                     circle.fit(circle.range)?,
                     circle.range,
-                    circle.native_range()?,
+                    circle.native_range(),
                 )
             }
             _ => return None,

@@ -7,6 +7,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
+use crate::analytic::{sphere_circle_chart_u, sphere_circle_uses_affine_station};
 use crate::families::b2::records::B2Circle;
 use crate::layout::sphere_pcurve_coordinate_selector as sphere_selector;
 use crate::wire::bytes::compact_int;
@@ -85,7 +86,10 @@ fn fit_circle([u, v]: [f64; 2], r: f64, range: [f64; 2]) -> Option<(PcurveGeomet
 
 #[derive(Clone, Copy)]
 pub(super) struct SphereCircle {
+    /// Increasing chart-U interval of the curve.
     pub(super) range: [f64; 2],
+    /// Increasing intrinsic station interval of the curve.
+    station_range: [f64; 2],
     pub(super) equator_reflected: bool,
     radius: f64,
     slope: f64,
@@ -96,22 +100,11 @@ pub(super) struct SphereCircle {
 
 impl SphereCircle {
     pub(super) fn chart_station(self, station: f64) -> f64 {
-        if self.equator_reflected {
-            self.direction.mul_add(station, self.shift)
-        } else {
-            station
-        }
+        sphere_circle_chart_u(self.equator_reflected, self.shift, self.direction, station)
     }
 
-    pub(super) fn native_range(self) -> Option<[f64; 2]> {
-        if !self.equator_reflected {
-            return Some(self.range);
-        }
-        let mut range = self.range.map(|u| (u - self.shift) / self.direction);
-        if self.direction < 0.0 {
-            range.reverse();
-        }
-        IncreasingParameterInterval::new(range).map(IncreasingParameterInterval::endpoints)
+    pub(super) fn native_range(self) -> [f64; 2] {
+        self.station_range
     }
 
     pub(super) fn fit(self, range: [f64; 2]) -> Option<PcurveGeometry> {
@@ -156,6 +149,15 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
     if reflected {
         circle.slope = -circle.slope;
         circle.equator_reflected = true;
+        let mut range = circle.range.map(|u| (u - circle.shift) / circle.direction);
+        if circle.direction < 0.0 {
+            range.reverse();
+        }
+        circle.station_range = IncreasingParameterInterval::new(range)?.endpoints();
+    } else if sphere_circle_uses_affine_station(false, circle.direction) {
+        let mut range = circle.station_range.map(|t| circle.chart_station(t));
+        range.reverse();
+        circle.range = IncreasingParameterInterval::new(range)?.endpoints();
     }
     Some(circle)
 }
@@ -201,6 +203,7 @@ fn sphere_equation(
     }
     Some(SphereCircle {
         range,
+        station_range: range,
         equator_reflected: false,
         radius: scale,
         slope,
@@ -340,9 +343,10 @@ mod tests {
                 let bytes = sphere_trim(reflected, 0.75, direction);
                 let circle = sphere_circle(&bytes, 2.0).expect("complete sphere expression");
                 let curve = circle.fit(circle.range).expect("fitted sphere trim");
+                let [lo, hi] = circle.range;
                 let sign = if reflected { -1.0 } else { 1.0 };
                 for sample in 0..=40 {
-                    let t = -2.0 + 5.0 * f64::from(sample) / 40.0;
+                    let t = (hi - lo).mul_add(f64::from(sample) / 40.0, lo);
                     let uv = pcurve_uv(EvaluationAdmission::Standard, &curve, t)
                         .expect("finite chart point")
                         .get();
@@ -362,12 +366,36 @@ mod tests {
     }
 
     #[test]
+    fn reversed_principal_sphere_circle_uses_the_affine_station_map() {
+        let circle = sphere_circle(&sphere_trim(false, 0.75, -1.0), 2.0)
+            .expect("reversed principal sphere expression");
+        let [s_lo, s_hi] = circle.native_range();
+        assert_eq!([s_lo, s_hi], [-2.0, 3.0]);
+        assert!((circle.range[0] - (-2.4)).abs() < 1.0e-12);
+        assert!((circle.range[1] - 2.6).abs() < 1.0e-12);
+        assert!((circle.chart_station(s_lo) - 2.6).abs() < 1.0e-12);
+        assert!((circle.chart_station(s_hi) - (-2.4)).abs() < 1.0e-12);
+        let curve = circle.fit(circle.range).expect("fitted sphere trim");
+        for sample in 0..=40 {
+            let station = (s_hi - s_lo).mul_add(f64::from(sample) / 40.0, s_lo);
+            let u = circle.chart_station(station);
+            let point = pcurve_uv(EvaluationAdmission::Standard, &curve, u)
+                .expect("finite chart point")
+                .get();
+            let expected_u = 0.6 - station;
+            let expected_v = 2.0 * (0.75 * (-station / 2.0 - 0.25).cos()).atan();
+            assert!((point.u - expected_u).abs() < 1.0e-7);
+            assert!((point.v - expected_v).abs() < 1.0e-7);
+        }
+    }
+
+    #[test]
     fn composed_sphere_stations_preserve_the_intrinsic_circle_equation() {
         for direction in [-1.0, 1.0] {
             let circle = sphere_circle(&sphere_trim(true, 0.75, direction), 2.0)
                 .expect("composed sphere expression");
             let curve = circle.fit(circle.range).expect("fitted sphere trim");
-            let [lo, hi] = circle.native_range().expect("intrinsic interval");
+            let [lo, hi] = circle.native_range();
             let expected_range = if direction > 0.0 {
                 [-2.6, 2.4]
             } else {
