@@ -708,8 +708,17 @@ pub(super) struct IdCache {
 
 impl IdCache {
     pub(super) fn new(format: IdFormat, view: &RecordTableView) -> Self {
-        let namespace = format.brep_namespace(&cadmpeg_ir::identity_component!("entity"));
-        let prefix = AdmittedPrefix::from_namespace(&namespace);
+        Self::new_qualified(format, None, view)
+    }
+
+    pub(super) fn new_qualified(
+        format: IdFormat,
+        namespace: Option<&str>,
+        view: &RecordTableView,
+    ) -> Self {
+        let ns =
+            format.qualified_brep_namespace(namespace, &cadmpeg_ir::identity_component!("entity"));
+        let prefix = AdmittedPrefix::from_namespace(&ns);
         Self {
             prefix,
             by_pos: vec![None; view.indices.len()],
@@ -888,5 +897,25 @@ mod tests {
         assert_eq!(a.as_str().as_ptr(), b.as_str().as_ptr());
         assert_eq!(c.as_str(), expected_999.as_str());
         assert_eq!(c.as_str().as_ptr(), d.as_str().as_ptr());
+    }
+
+    #[test]
+    fn id_cache_new_qualified_matches_qualifier() {
+        let format = crate::asm_format!("f3d");
+        let records = vec![record(10, "face", vec![]), record(20, "edge", vec![])];
+        let view = RecordTableView::new(None, &records).expect("view builds");
+        let mut cache = IdCache::new_qualified(format, Some("blob-7"), &view);
+        assert_eq!(
+            cache.for_pos(0, 10).as_str(),
+            "f3d:brep/blob-7/brep:entity#10"
+        );
+        assert_eq!(
+            cache.for_raw_index(99).as_str(),
+            "f3d:brep/blob-7/brep:entity#99"
+        );
+        crate::ids::with_brep_namespace(Some("blob-7"), || {
+            let scoped = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 10);
+            assert_eq!(scoped.as_str(), "f3d:brep/blob-7/brep:entity#10");
+        });
     }
 }
