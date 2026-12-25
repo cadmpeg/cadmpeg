@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reconcile planar Extrude termination recipes with their stored caps.
 
-use crate::design::sketches::Sketch;
+use crate::design::sketches::{Sketch, SketchFrame};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::design::face_resolve::FaceSelection;
