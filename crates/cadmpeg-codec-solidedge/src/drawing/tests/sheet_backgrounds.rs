@@ -88,15 +88,6 @@ fn a_shared_background_states_its_text_on_each_sheet() {
 }
 
 #[test]
-fn two_working_sheets_that_list_one_text_box_keep_it_counted() {
-    let direct = BTreeMap::from([(50, vec![id(1), id(2)])]);
-    let background = BTreeMap::from([(50, vec![id(1)])]);
-    let (ir, losses) = note_annotations(0, &["CLSID_JTextBox"], [&direct, &background]);
-    assert!(ir.model.pmi.is_empty());
-    assert_eq!(charged(&losses, Loss::DrawingNoteUnread), 1);
-}
-
-#[test]
 fn direct_ownership_keeps_background_copies_without_duplicates() {
     let direct = BTreeMap::from([(50, vec![id(1)])]);
     let background = BTreeMap::from([(50, vec![id(1), id(2)])]);

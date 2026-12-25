@@ -3,7 +3,6 @@
 use super::{expand, DirectoryRow, StoredRegion};
 use crate::test_support::legacy_assembly::compress;
 
-/// A banner line and the bytes that stand for the section directory.
 const HEAD: &[u8] = b"#Pro/ENGINEER\n@Toc\n";
 
 fn row(

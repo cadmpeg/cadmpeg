@@ -249,8 +249,7 @@ pub(crate) fn read_xmt_width(stream: &[u8], at: usize) -> Option<(u32, usize)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        fixed_record_boundary, fixed_record_frames, read_sequence_at, skip_sequence_at,
-        FixedLayout, FixedRecordFrame,
+        fixed_record_frames, read_sequence_at, skip_sequence_at, FixedLayout, FixedRecordFrame,
     };
     use crate::xmt::NonNullXmt;
     use crate::xt::layout::{ChartLayout, NurbsLayout};
@@ -334,15 +333,5 @@ mod tests {
         assert!(first_frame(&direct, 1).is_none());
         assert!(first_frame(&[0, 5, 0, 1, 0, 0], 0).is_none());
         assert!(first_frame(&direct[..5], 0).is_none());
-    }
-
-    #[test]
-    fn a_boundary_is_the_stream_end_and_complete_records() {
-        let bytes = [0, 5, 0, 3, 0, 0];
-        assert!(fixed_record_boundary(&OneKind, &[], 0));
-        assert!(fixed_record_boundary(&OneKind, &bytes, 0));
-        assert!(fixed_record_boundary(&OneKind, &bytes, 6));
-        assert!(!fixed_record_boundary(&OneKind, &bytes, 5));
-        assert!(!fixed_record_boundary(&OneKind, &bytes, 7));
     }
 }

@@ -463,9 +463,6 @@ fn b_curve(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
     b
 }
 
-/// A `B_CURVE` record and the descriptor of one Bezier span of `degree` on the
-/// knots `[0, 1]`. Each pole takes `dimension` of the `poles` values. The
-/// pole, multiplicity and knot arrays follow `descriptor_attr`.
 fn bezier_curve_carrier(
     wrapper_attr: u16,
     descriptor_attr: u16,

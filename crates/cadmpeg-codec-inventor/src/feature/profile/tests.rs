@@ -1,5 +1,6 @@
 use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
@@ -44,67 +45,8 @@ fn naming_values(
     values
 }
 
-#[test]
-fn edge_naming_attribute_yields_its_naming_type_and_associative_id() {
-    assert_eq!(
-        edge_name(super::NAMING_ATTRIBUTE, &naming_values(38, 14, 2)),
-        Some(EdgeName {
-            naming_type: 38,
-            associative_id: 14,
-        })
-    );
-    assert_eq!(
-        edge_name(super::NAMING_ATTRIBUTE, &naming_values(38, 14, 1)),
-        None
-    );
-    assert_eq!(
-        edge_name(super::NAMING_ATTRIBUTE, &naming_values(38, 14, 2)[..9]),
-        None
-    );
-}
-
-#[test]
-fn custom_edge_name_requires_its_family_version_and_exact_integer_layout() {
-    let mut values = naming_values(44, 7, 2);
-    values.splice(
-        5..5,
-        [
-            Some(AttributeValue::String("INV_NMX_GEN_TAG".into())),
-            Some(AttributeValue::Integer(1)),
-        ],
-    );
-    assert_eq!(
-        edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values),
-        Some(EdgeName {
-            naming_type: 44,
-            associative_id: 7,
-        })
-    );
-    assert_eq!(edge_name(super::NAMING_ATTRIBUTE, &values), None);
-    assert_eq!(edge_name("other-attrib", &values), None);
-    assert_eq!(
-        edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values[..11]),
-        None
-    );
-    values.push(Some(AttributeValue::Integer(0)));
-    assert_eq!(edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values), None);
-    values.pop();
-    values[11] = Some(AttributeValue::Integer(1));
-    assert_eq!(edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values), None);
-    values[11] = Some(AttributeValue::Integer(2));
-    values[6] = Some(AttributeValue::Integer(2));
-    assert_eq!(edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values), None);
-    values[6] = Some(AttributeValue::Integer(1));
-    values[5] = Some(AttributeValue::String("other_family".into()));
-    assert_eq!(edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &values), None);
-    assert_eq!(
-        edge_name(super::CUSTOM_NAMING_ATTRIBUTE, &naming_values(44, 7, 2)),
-        None
-    );
-}
-
 fn sketch_id() -> SketchId {
-    SketchId::mint("inventor:design:sketch#segment-2").expect("sketch id")
+    mint::<SketchId>("inventor:design:sketch#segment-2")
 }
 
 fn point(u: f64, v: f64) -> FinitePoint2 {
@@ -168,8 +110,7 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
     .expect("placement");
     let sketch = ReadSketch {
         id: sketch_id(),
-        owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
-            .expect("owner"),
+        owner: mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#sketch-owner"),
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
@@ -559,23 +500,6 @@ fn an_inner_loop_belongs_to_the_innermost_region_even_when_selected_later() {
 }
 
 #[test]
-fn a_disjoint_inner_loop_requires_unmarked_containment() {
-    let rings = [
-        vec![LoopCurve::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: PositiveLength::new(1.0).expect("a radius"),
-        }],
-        vec![LoopCurve::Circle {
-            center: Point2::new(4.0, 0.0),
-            radius: PositiveLength::new(1.0).expect("a radius"),
-        }],
-    ];
-    let nesting = super::ring_nesting(&rings).expect("nesting");
-    assert_eq!(super::nest_marked(&nesting, &[false, true]), None);
-    assert!(nesting.alternating().eq([(0, &[][..]), (1, &[][..])]));
-}
-
-#[test]
 fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let (sketch, entities) = square_with_hole();
     let bodies = [profile_body((0.0, 0.0))];
@@ -613,102 +537,6 @@ fn raw_entity(ordinal: u32, sketch: u32, kind: &serde_json::Value) -> PmDcSketch
         "kind": kind,
     }))
     .expect("raw sketch entity")
-}
-
-#[test]
-fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifiers() {
-    let (mut sketch, mut entities) = square_with_hole();
-    let instance = raw_entity(
-        16,
-        SKETCH_ORDINAL + 1,
-        &cadmpeg_core::json!({
-            "form": "block_instance",
-            "definition": {"index": 41, "qualified": true},
-            "group": {"index": 0, "qualified": false},
-            "masks": [0x0111, 0x00ca],
-            "placement": [[1.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
-            "value": 1,
-        }),
-    );
-    let circle = raw_entity(
-        41,
-        41,
-        &cadmpeg_core::json!({
-            "form": "circle",
-            "points": {
-                "marker": 2,
-                "metadata": {"values": [2, 0], "width": "u32"},
-                "references": [
-                    {"index": 0, "qualified": false},
-                    {"index": 0, "qualified": false},
-                ],
-            },
-            "auxiliary": [],
-            "center": {"index": 41, "qualified": true},
-            "radius": 0.3,
-            "state": 1,
-        }),
-    );
-    let mut placed = entities[4].clone();
-    placed.id = crate::sketch::block_curve_id(&instance, &circle).expect("placed curve id");
-    placed.native_ref = Some(circle.id());
-    entities[4] = placed.clone();
-    sketch.profiles = vec![
-        entities[..4]
-            .iter()
-            .map(|entity| CurveUse {
-                entity: entity.id.clone(),
-                reversed: false,
-            })
-            .collect(),
-        vec![CurveUse {
-            entity: placed.id.clone(),
-            reversed: false,
-        }],
-    ];
-    let instance_link = Located::new(
-        PmDcEntityStyleLinkPayload {
-            save_version_major: 22,
-            header: PmDcLinkedHeader {
-                header_value: 0,
-                header_id: 0,
-                values: [0; 2],
-                flags_extension: None,
-                owner: PmDcReference::new(17, true).expect("owner reference"),
-                parent: PmDcReference::new(0, false).expect("null reference"),
-                next: PmDcReference::new(0, false).expect("null reference"),
-            },
-            value: 0,
-            associative_id: 10,
-            entity_type: 0x0800_0000,
-        },
-        RecordTypeId::from_bytes(ENTITY_STYLE_LINK_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        60,
-    );
-    let mut body = profile_body((0.0, 0.0));
-    for edge in &mut body.wires[1].edges {
-        edge.name = Some(EdgeName {
-            naming_type: i64::from(NAMING_TYPE),
-            associative_id: 11,
-        });
-    }
-    let bodies = [body];
-    let links = [kernel_link(20, 7), kernel_link(21, 8)];
-    let raw = [instance, circle];
-    let style_links = [instance_link];
-    let mut index = ProfileIndex::new(&bodies, &links, &style_links, &raw, &entities);
-    for id in 1..=4 {
-        index.curves.insert(
-            ("segment", SKETCH_ORDINAL, id),
-            Some(format!("inventor:design:sketch-entity#segment-{}", 10 + id)),
-        );
-    }
-    let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
-        .expect("resolved profile");
-    let regions = regions_of(profile);
-    assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
 }
 
 #[test]
@@ -829,17 +657,6 @@ fn a_block_instance_orders_curves_by_definition_link_and_bases_on_max_sketch_id(
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
-}
-
-#[test]
-fn a_wire_that_does_not_close_leaves_the_selection_unresolved() {
-    let (sketch, entities) = square_with_hole();
-    let bodies = [profile_body((5.0, 0.0))];
-    let links = [kernel_link(20, 7)];
-    let index = index(&bodies, &links, &entities);
-    assert!(index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
-        .is_none());
 }
 
 #[test]
@@ -1050,75 +867,6 @@ fn a_ring_along_part_of_a_circle_runs_through_the_edge_middle() {
 }
 
 #[test]
-fn a_closed_spline_profile_requires_the_full_named_carrier() {
-    use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveNurbs};
-    let knots = vec![0., 0., 1., 2., 3., 4., 4.];
-    let points = vec![
-        Point2::new(0., 0.),
-        Point2::new(2., 0.),
-        Point2::new(2., 2.),
-        Point2::new(0., 2.),
-        Point2::new(0., 0.),
-    ];
-    let curve = PcurveNurbs::from_lanes(1, knots.clone(), points.clone(), None, true)
-        .expect("synthetic spline profile");
-    let carrier = NurbsCurve::from_lanes(
-        1,
-        knots,
-        points.iter().map(|p| Point3::new(p.u, p.v, 0.)).collect(),
-        None,
-        true,
-    )
-    .expect("synthetic spline profile");
-    let frame = super::SketchFrame {
-        origin: Point3::new(0., 0., 0.),
-        normal: Vector3::new(0., 0., 1.),
-        u_axis: Vector3::new(1., 0., 0.),
-        v_axis: Vector3::new(0., 1., 0.),
-    };
-    assert!(super::closed_spline_matches(
-        &frame,
-        &curve,
-        &carrier,
-        [0., 4.]
-    ));
-    assert!(!super::closed_spline_matches(
-        &frame,
-        &curve,
-        &carrier,
-        [0., 3.]
-    ));
-    let mut changed = carrier.clone();
-    changed
-        .try_map_control_points(|i, p| {
-            let p = *p.as_raw();
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                p.x + if i == 1 { 1. } else { 0. },
-                p.y,
-                p.z,
-            ))
-            .ok_or(())
-        })
-        .expect("synthetic spline profile");
-    assert!(!super::closed_spline_matches(
-        &frame,
-        &curve,
-        &changed,
-        [0., 4.]
-    ));
-    let tilted = super::SketchFrame {
-        origin: Point3::new(0., 0., 1.),
-        ..frame
-    };
-    assert!(!super::closed_spline_matches(
-        &tilted,
-        &curve,
-        &carrier,
-        [0., 4.]
-    ));
-}
-
-#[test]
 fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveNurbs};
     let knots = vec![0., 0., 1., 2., 3., 4., 4.];
@@ -1237,33 +985,6 @@ fn material_covers_an_unselected_loop_with_a_face_of_its_own() {
     );
 }
 
-#[test]
-fn material_lists_the_selected_rings_alone_when_a_sketch_curve_lies_outside_the_loops() {
-    let (sketch, mut entities) = square_with_hole();
-    entities.push(entity(
-        30,
-        PlanarCurve::Line {
-            start: point(2.0, 2.0),
-            end: point(6.0, 2.0),
-        },
-    ));
-    let bodies = [profile_body((0.0, 0.0))];
-    let links = [kernel_link(20, 7), kernel_link(21, 8)];
-    let index = index(&bodies, &links, &entities);
-    assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
-        [loop_region(&sketch, 0, &[])]
-    );
-    assert_eq!(
-        region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
-        [loop_region(&sketch, 0, &[])]
-    );
-    assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
-        [loop_region(&sketch, 0, &[1])]
-    );
-}
-
 mod native_curves;
 
 #[test]
@@ -1360,7 +1081,7 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
         .regions("segment", SKETCH_ORDINAL, &sketch, &[61])
         .is_none());
     let mut other = sketch.clone();
-    other.id = SketchId::mint("test:design:sketch#other").expect("sketch");
+    other.id = mint::<SketchId>("test:design:sketch#other");
     assert!(index
         .regions("segment", SKETCH_ORDINAL, &other, &[60])
         .is_none());

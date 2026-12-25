@@ -68,8 +68,6 @@ impl Count {
 struct Measured {
     count: usize,
     largest: f64,
-    /// Departures above a stated fit tolerance coarser than the linear
-    /// resolution; the others are above the linear resolution alone.
     above_stated: usize,
 }
 
@@ -81,12 +79,6 @@ impl Measured {
     }
 }
 
-/// The message of a sampled distance note: the count, how many departures are
-/// above the fit tolerance their construction states and how many above the
-/// linear resolution alone, and the largest distance (`sldprt.md` §7.3).
-///
-/// `opening` names the carriers and the sampled distance, and `kept` states
-/// what the decoder keeps.
 fn measured_note(count: &Measured, opening: &str, size: &str, kept: &str) -> String {
     let resolution_alone = count.count - count.above_stated;
     format!(
@@ -274,24 +266,6 @@ impl ApproximationCounts {
         Ok(())
     }
 
-    /// Measure each support pcurve of a charted intersection curve against the
-    /// model-space curve between the chart parameters.
-    ///
-    /// A support lane holds one parameter pair per chart point, so its pcurve is
-    /// degree one in the support parameters and its image departs from the
-    /// intersection between those points. A pcurve built by inversion departs
-    /// in the same way, because its mapped-segment bound holds it to the
-    /// model-space chord and not to the curve between the chord's ends.
-    ///
-    /// Each lane is one support side of one construction, measured over every
-    /// curve record of that construction. Its departure is compared against
-    /// [`sampled_threshold`]. One pass runs its measurements on one schedule,
-    /// repeats an exact one from the site's solve memo, and gives each check
-    /// its own work budget so results do not depend on thread scheduling.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource limit.
     #[cfg(test)]
     pub(super) fn intersection_side_pcurves(
         &mut self,
@@ -336,8 +310,6 @@ impl ApproximationCounts {
         struct Lane {
             largest: f64,
             exceeds: bool,
-            /// The departure is above a stated fit tolerance coarser than the
-            /// linear resolution.
             above_stated: bool,
             unresolved: bool,
         }
@@ -350,7 +322,6 @@ impl ApproximationCounts {
             support: &'a IntcurveSupportSide,
             surface: &'a SurfaceGeometry,
             solved: ParameterInterval,
-            /// The exact stamps of the chart, the surface, and the pcurve.
             stamps: [Option<SupportStamp>; 3],
             stated: Option<f64>,
         }

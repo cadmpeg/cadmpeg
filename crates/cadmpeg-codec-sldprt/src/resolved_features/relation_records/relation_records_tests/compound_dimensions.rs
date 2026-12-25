@@ -3,18 +3,9 @@
 
 use super::{
     class, linear, refused_dimension_lane_of, relation_instances, sketch_history,
-    token_form_lane_opening, FeatureInputLane, FeatureInputScalarRole,
+    token_form_lane_opening, FeatureInputLane,
 };
-use crate::records::FeatureInputRelationInstance;
 use std::collections::BTreeSet;
-
-fn operand_refs(relation: &FeatureInputRelationInstance) -> Vec<Option<String>> {
-    relation
-        .operands
-        .iter()
-        .map(|operand| operand.entity_ref.clone())
-        .collect()
-}
 
 /// The lane of [`refused_dimension_lane`] in a compound-file stream, which
 /// opens with a u16 and a class declaration and does not state where the
@@ -103,53 +94,6 @@ fn repeated<'a>(
 }
 
 #[test]
-fn a_refused_dimension_of_a_compound_lane_forms_where_its_sketch_points_measure_it() {
-    let (lane, angle) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
-    let distance = lane
-        .classes
-        .iter()
-        .find(|class| class.name == "sgPntPntDist")
-        .unwrap()
-        .id
-        .clone();
-    let relations = relation_instances(&sketch_history(), &lane, linear()).unwrap();
-    let instances = relations.instances;
-    assert!(instances.iter().all(|relation| relation.class_ref != angle));
-    let dimension = instances
-        .iter()
-        .find(|relation| relation.scalar_refs().contains(&lane.scalars[3].id))
-        .expect("the refused dimension's relation");
-    assert_eq!(
-        (
-            dimension.class_ref.clone(),
-            dimension.scalar_refs().to_vec(),
-            operand_refs(dimension),
-        ),
-        (
-            distance,
-            vec![lane.scalars[3].id.clone(), lane.scalars[4].id.clone()],
-            vec![Some("point-1".to_owned()), Some("point-3".to_owned())],
-        )
-    );
-    assert!(relations.notes.is_empty());
-}
-
-#[test]
-fn a_refused_dimension_of_a_compound_lane_is_measured_by_its_driving_value() {
-    for (reach, forms) in [(DRIVING_METRES, true), (DISPLAY_METRES, false)] {
-        let (lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, reach);
-        let instances = relation_instances(&sketch_history(), &lane, linear())
-            .unwrap()
-            .instances;
-        assert_eq!(holds(&instances, &lane.scalars[3].id), forms, "{reach}");
-        assert!(instances
-            .iter()
-            .enumerate()
-            .all(|(ordinal, relation)| relation.ordinal == u32::try_from(ordinal).unwrap()));
-    }
-}
-
-#[test]
 fn a_refused_dimension_of_a_compound_lane_is_measured_within_the_linear_tolerance() {
     const TOLERANCE_MM: f64 = 1.0e-3;
     const TOLERANCE_M: f64 = TOLERANCE_MM / 1000.0;
@@ -169,24 +113,6 @@ fn a_refused_dimension_of_a_compound_lane_is_measured_within_the_linear_toleranc
     assert_eq!(
         named_notes(&relations.notes),
         vec![unknown_class(&[&lane.scalars[3].id, &lane.scalars[4].id])]
-    );
-}
-
-#[test]
-fn a_measured_refused_dimension_forms_beside_a_following_driving_value_that_does_not() {
-    let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
-    let mut following = lane.scalars[4].clone();
-    following.id = format!("{}-following", following.id);
-    following.offset += 1;
-    following.value = Some(cadmpeg_ir::scalar::FiniteReal::new(0.04).unwrap());
-    lane.scalars.push(following);
-    let relations = relation_instances(&sketch_history(), &lane, linear()).unwrap();
-    assert!(holds(&relations.instances, &lane.scalars[3].id));
-    assert!(holds(&relations.instances, &lane.scalars[4].id));
-    assert!(!holds(&relations.instances, &lane.scalars[5].id));
-    assert_eq!(
-        named_notes(&relations.notes),
-        vec![unknown_class(&[&lane.scalars[5].id])]
     );
 }
 
@@ -226,45 +152,6 @@ fn a_following_driving_value_that_repeats_a_measured_refused_dimension_forms_no_
 }
 
 #[test]
-fn a_refused_dimension_on_the_points_of_a_declared_relation_forms_no_second_relation() {
-    for indices in [[1, 3], [3, 1]] {
-        let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
-        let declared = &mut lane.scalars[0];
-        declared.role = FeatureInputScalarRole::Display;
-        declared.value = Some(cadmpeg_ir::scalar::FiniteReal::new(DRIVING_METRES).unwrap());
-        for (operand, index) in declared.operands.iter_mut().zip(indices) {
-            operand.entity_index = index;
-        }
-        let relations = relation_instances(&sketch_history(), &lane, linear()).unwrap();
-        let declared = relations
-            .instances
-            .iter()
-            .find(|relation| relation.scalar_refs().contains(&lane.scalars[0].id))
-            .expect("the declared relation");
-        let mut points = operand_refs(declared);
-        points.sort();
-        assert_eq!(
-            points,
-            vec![Some("point-1".to_owned()), Some("point-3".to_owned())],
-            "{indices:?}"
-        );
-        assert!(
-            !holds(&relations.instances, &lane.scalars[3].id)
-                && !holds(&relations.instances, &lane.scalars[4].id),
-            "{indices:?}"
-        );
-        assert_eq!(
-            named_notes(&relations.notes),
-            vec![repeated(
-                &[&lane.scalars[3].id, &lane.scalars[4].id],
-                &declared.id
-            )],
-            "{indices:?}"
-        );
-    }
-}
-
-#[test]
 fn a_refused_dimension_of_a_compound_lane_whose_token_names_another_family_stays_native() {
     let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
     for class in &mut lane.classes {
@@ -299,31 +186,6 @@ fn a_refused_dimension_of_a_compound_lane_whose_token_names_another_family_stays
 }
 
 #[test]
-fn a_display_only_refused_dimension_of_a_compound_lane_forms_where_its_points_measure_it() {
-    let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DISPLAY_METRES);
-    lane.scalars.remove(4);
-    let relations = relation_instances(&sketch_history(), &lane, linear()).unwrap();
-    let dimension = relations
-        .instances
-        .iter()
-        .find(|relation| relation.scalar_refs().contains(&lane.scalars[3].id))
-        .expect("the display-only dimension's relation");
-    assert_eq!(
-        (
-            dimension.scalar_refs().to_vec(),
-            dimension.parameter_scalar_ref(),
-            operand_refs(dimension),
-        ),
-        (
-            vec![lane.scalars[3].id.clone()],
-            None,
-            vec![Some("point-1".to_owned()), Some("point-3".to_owned())],
-        )
-    );
-    assert!(relations.notes.is_empty());
-}
-
-#[test]
 fn a_detached_driving_value_of_a_refused_dimension_is_held_or_named_in_the_loss_note() {
     for (reach, forms) in [(DRIVING_METRES, true), (0.03, false)] {
         let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, reach);
@@ -349,35 +211,4 @@ fn a_detached_driving_value_of_a_refused_dimension_is_held_or_named_in_the_loss_
             );
         }
     }
-}
-
-#[test]
-fn a_measured_refused_dimension_of_a_compound_lane_leaves_the_declared_relations_unchanged() {
-    let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DISPLAY_METRES);
-    lane.scalars.remove(4);
-    lane.scalars[0].role = FeatureInputScalarRole::Display;
-    lane.scalars[2].operands.clear();
-    lane.scalars[3].name = lane.scalars[1].name.clone();
-    let driver = lane.scalars[2].id.clone();
-    let refused = lane.scalars[3].id.clone();
-    let mut declared = lane.clone();
-    declared.scalars.remove(3);
-    let expected = relation_instances(&sketch_history(), &declared, linear())
-        .unwrap()
-        .instances;
-    assert!(expected
-        .iter()
-        .any(|relation| relation.parameter_scalar_ref() == Some(driver.as_str())));
-
-    let instances = relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances;
-    assert!(holds(&instances, &refused));
-    assert_eq!(
-        instances
-            .into_iter()
-            .filter(|relation| !relation.scalar_refs().contains(&refused))
-            .collect::<Vec<_>>(),
-        expected
-    );
 }

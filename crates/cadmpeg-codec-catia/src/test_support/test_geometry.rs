@@ -107,7 +107,6 @@ pub(crate) fn line_pcurve(origin: Point2, direction: Point2) -> PcurveGeometry {
     PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("valid LinePcurve fixture"))
 }
 
-/// The plane through `origin` with normal +Z and U along +X.
 pub(crate) fn xy_plane(origin: Point3) -> SurfaceGeometry {
     plane(
         origin,

@@ -15,15 +15,13 @@ use cadmpeg_ir::CadIr;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Note {
-    /// A support side of the procedural curve `curve` keeps its native
-    /// support fields without a neutral surface chart.
-    SupportChart { curve: String, side: usize },
-    /// The spring curve `curve` keeps native support pcurves whose endpoint
-    /// relation is unresolved.
-    SpringPcurve { curve: String },
-    /// The vertex at end `end` of the edge `edge` lies off the edge's line.
-    /// `retained` states that the end keeps its stored parameter rather than
-    /// the vertex's projection onto the line.
+    SupportChart {
+        curve: String,
+        side: usize,
+    },
+    SpringPcurve {
+        curve: String,
+    },
     LineEndpointOffCarrier {
         edge: String,
         end: usize,

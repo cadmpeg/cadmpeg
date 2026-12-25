@@ -17,9 +17,7 @@ const CYLINDER_ROW_RADIUS_TOLERANCE: f64 = 1.0e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum BlendSpine {
-    /// A cylinder blend replaces a straight edge parallel to the cylinder axis.
     Line { direction: Vector3 },
-    /// A torus blend replaces a circle around the torus axis.
     Circle { origin: Point3, direction: Vector3 },
 }
 
@@ -288,7 +286,6 @@ impl BlendSpine {
 const SAME_SURFACE_POSITION_TOLERANCE: f64 = 1.0e-9;
 const SAME_SURFACE_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
-/// Whether two surfaces of different states are one plane or cylinder.
 pub(super) fn same_surface(
     (before, before_surface): (&StateRows<'_>, i64),
     (after, after_surface): (&StateRows<'_>, i64),

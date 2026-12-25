@@ -10,10 +10,6 @@ use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-/// A Pad sweeps along the sketch normal and a Pocket against it, each reversed
-/// by `Reversed`. A symmetric extent has no direction to flip, a custom
-/// `Direction` is used as stored, and a `ReferenceAxis` direction is stored
-/// already negated for a Pocket.
 #[test]
 fn pocket_sweeps_against_the_sketch_normal() {
     let extent = |kind: &str, properties: &str| {

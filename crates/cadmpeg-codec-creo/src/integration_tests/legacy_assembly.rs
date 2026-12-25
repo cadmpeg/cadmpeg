@@ -23,7 +23,6 @@ fn occurrences(result: &EditableDecodeResult) -> &[Occurrence] {
     &result.ir().model.occurrences
 }
 
-/// The model name of the prototype of `occurrence`.
 fn prototype(result: &EditableDecodeResult, occurrence: &Occurrence) -> String {
     let definition = result
         .ir()

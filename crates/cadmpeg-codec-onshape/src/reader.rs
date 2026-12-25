@@ -552,8 +552,6 @@ struct Session<'s, 'a> {
     bundle: &'s Bundle<'a>,
     root: View<'a>,
     step_decoder: crate::StepDecoder,
-    /// The read of each referenced studio by its member folder. A studio that several
-    /// derived features name is read once.
     studios: std::collections::BTreeMap<String, Result<std::rc::Rc<Model>, String>>,
 }
 

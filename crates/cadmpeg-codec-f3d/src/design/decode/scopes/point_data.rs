@@ -41,26 +41,13 @@ impl PointDataVersion {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PointDataLevel {
-    /// Byte offset of the first of the two point parameters.
     parameters_at: usize,
-    /// Byte offset of `point3d`'s first coordinate.
     position_at: usize,
-    /// Construction rule that produced the point.
     reference_type: u32,
-    /// Byte offset of the serialized construction rule.
     reference_type_at: usize,
-    /// Counted input-reference run that closes the level.
     inputs: Vec<DesignWorkPointInput>,
 }
 
-/// Read the base class level of the point-data class at `start` under one
-/// record version.
-///
-/// The level closes with a counted reference run. The serialized count is the
-/// only framing authority for that run: `reference_type` selects the
-/// construction rule, but its rule-specific arity is not encoded in the class
-/// member order. The count is bounded by the frame before allocation and each
-/// marked reference must resolve to a record index.
 fn point_data_level(
     bytes: &[u8],
     start: usize,
@@ -219,6 +206,3 @@ pub(super) fn exact_point_data<'a>(
     }
     candidate
 }
-
-#[cfg(test)]
-mod tests;

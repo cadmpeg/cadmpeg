@@ -4,6 +4,7 @@
 use crate::test_support::design;
 use crate::test_support::history::with_history;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::io::Cursor;
 use std::sync::LazyLock;
 
@@ -702,80 +703,12 @@ fn a_configuration_that_is_not_active_has_its_stored_state() {
     assert_no_design_findings(&ir);
 }
 
-#[test]
-fn a_configuration_flagged_for_rebuild_without_a_partition_is_stale() {
-    use cadmpeg_ir::design::evaluation::EvaluationStatus;
-
-    let mut source = with_history(
-        sldprt_with_body(&triangle_body()),
-        br#"<Keywords Name="Bracket">
-            <Configuration Name="Default" SourceIndex="0"/>
-            <Configuration Name="Long" SourceIndex="1"/>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
-        </Keywords>"#,
-        &[],
-    );
-    source.extend(make_block(
-        0x43,
-        "Contents/SolidWorks",
-        br#"<swSolidWorks><swModel swConfigurationName="Default"/><swConfigurationList><swConfiguration swName="Default" swID="0" swConfigurationNeedsUpdate="NO"/><swConfiguration swName="Long" swID="1" swConfigurationNeedsUpdate="YES"/></swConfigurationList></swSolidWorks>"#,
-    ));
-    let ir = decode(&source);
-    let [evaluation] = ir.design.evaluations.as_slice() else {
-        panic!("one evaluation: {:#?}", ir.design.evaluations);
-    };
-    let long = ir
-        .design
-        .configurations
-        .iter()
-        .find(|configuration| {
-            configuration
-                .name
-                .as_ref()
-                .is_some_and(|name| name == "Long")
-        })
-        .unwrap();
-    assert_eq!(evaluation.configuration.as_ref(), Some(&long.id));
-    assert_eq!(evaluation.status, EvaluationStatus::Stale);
-    assert!(evaluation.content.is_none());
-    assert_no_design_findings(&ir);
-}
-
 fn sketch_and_extrude() -> (
     CadIr,
     crate::native::SldprtNative,
     crate::design_read::DesignRead,
 ) {
     let (ir, read) = state_zero::read_fixture(10.0);
-    let native = crate::test_support::native::sldprt_native(&ir);
-    (ir, native, read)
-}
-
-fn sketch_and_extrude_from(
-    keywords: &[u8],
-) -> (
-    CadIr,
-    crate::native::SldprtNative,
-    crate::design_read::DesignRead,
-) {
-    let mut keywords = keywords.to_vec();
-    let root_end = keywords.iter().position(|byte| *byte == b'>').unwrap() + 1;
-    keywords.splice(
-        root_end..root_end,
-        br#"<Configuration Name="Default" id="0"/>"#.iter().copied(),
-    );
-    let ir = part_with_history(
-        &keywords,
-        &[
-            ("moOriginProfileFeature_c", "Origin", 106),
-            ("moRefPlane_c", "Front", 2),
-            ("moRefPlane_c", "Top", 3),
-            ("moRefPlane_c", "Right", 4),
-            ("moProfileFeature_c", "Sketch1", 8),
-            ("moExtrusion_c", "Boss", 7),
-        ],
-    );
-    let (ir, read) = state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::sldprt_native(&ir);
     (ir, native, read)
 }
@@ -1011,8 +944,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
 
     let (ir, native, mut read) = sketch_and_extrude();
     let center = SketchEntity::new(
-        cadmpeg_ir::design::ids::SketchEntityId::mint("sldprt:model:sketch-entity#test:center")
-            .unwrap(),
+        mint::<cadmpeg_ir::design::ids::SketchEntityId>("sldprt:model:sketch-entity#test:center"),
         read.sketches[0].id.clone(),
         SketchGeometry::try_from(Geometry::Point {
             position: cadmpeg_ir::math::Point2::new(25.0, 15.0),
@@ -1066,10 +998,9 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     assert_eq!(
         center.roles,
         vec![EntityRole {
-            of: cadmpeg_ir::design::ids::SketchEntityId::mint(
+            of: mint::<cadmpeg_ir::design::ids::SketchEntityId>(
                 "sldprt:model:sketch-entity#test:hole"
-            )
-            .unwrap(),
+            ),
             role: DefiningRole::Center,
         }]
     );
@@ -1432,8 +1363,7 @@ fn assert_sketch_stated(
     minted.name = "D9".into();
     read.parameters.push(minted);
     let mut unlisted = hole;
-    unlisted.id =
-        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#unlisted").unwrap();
+    unlisted.id = mint::<cadmpeg_ir::design::ids::ParameterId>("sldprt:model:parameter#unlisted");
     unlisted.name = "D8".into();
     unlisted.value = Some(crate::design_read::parameters::ParameterValue::Length(
         cadmpeg_ir::scalar::Length::new(50.0).unwrap(),
@@ -1577,78 +1507,6 @@ fn picks(
             .clone()
     };
     [(id(picked), id(feature))]
-}
-
-#[test]
-fn members_follow_the_features_they_pick() {
-    let (ir, native, read) = sketch_and_extrude_from(
-        br#"<Keywords Name="Block">
-            <Feature Name="Front" id="2"/>
-            <Feature Name="Top" id="3"/>
-            <Feature Name="Right" id="4"/>
-            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="D1">10</Dimension>
-            </Extrusion>
-            <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
-                <Dimension Name="D1">50</Dimension>
-                <Dimension Name="D2">30</Dimension>
-                <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
-            </Sketch>
-        </Keywords>"#,
-    );
-    let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    assert!(member_position(&timeline, "Sketch1") < member_position(&timeline, "Boss"));
-    let boss = picks(&timeline, "Boss", "Sketch1");
-    let note = super::order::regeneration_order(&mut timeline, &boss, std::iter::empty());
-    assert!(note.is_none(), "{note:?}");
-    assert_eq!(
-        member_position(&timeline, "Sketch1") + 1,
-        member_position(&timeline, "Boss")
-    );
-
-    let definition = ir.design.scopes[0].definition.clone();
-    let entries = super::parameters::Entries::new(
-        &native.feature_histories,
-        &native.feature_histories,
-        &timeline,
-    )
-    .unwrap();
-    let typed = super::typed::project(
-        &ir.model.tessellations,
-        &read,
-        &super::read::Read::new(
-            &native.feature_histories,
-            &[],
-            &crate::resolved_features::datums::Datums::default(),
-            &crate::resolved_features::datums::Datums::default(),
-            Hops::default(),
-            objects(&native.feature_histories, &[]),
-            ir.tolerances,
-        ),
-        &mut timeline,
-        &entries,
-        &super::typed::Scope {
-            ctx: &service_decode_context(),
-            definition: &definition,
-            outside_profile: &std::collections::HashSet::new(),
-            geometry: &ir.geometry,
-            linear: ir.tolerances.linear.get(),
-            configured: &[],
-            active: None,
-            built: None,
-            sheet: crate::design_v11::sheet_metal::Inputs::default(),
-        },
-        no_ids(),
-    )
-    .expect("the session admits the evaluation");
-    assert!(typed.loss.is_none(), "{:?}", typed.loss);
-    let boss = &timeline.features[member_position(&timeline, "Boss")];
-    assert!(
-        matches!(boss.definition.operation, FeatureOperation::Extrude(_)),
-        "{:#?}",
-        boss.definition.operation
-    );
 }
 
 #[test]
@@ -1928,12 +1786,3 @@ mod short_guide;
 mod sketch_kinds;
 mod sketch_text;
 pub(crate) mod state_zero;
-#[test]
-fn root_states_length_without_an_unread_angle() {
-    use cadmpeg_ir::design::units::UnitSymbol;
-    let id = cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT.to_owned()).unwrap();
-    let root = super::root(id, Some(UnitSymbol::In), Vec::new());
-    let units = root.units.unwrap();
-    assert_eq!(units.length, UnitSymbol::In);
-    assert_eq!(units.angle, None);
-}

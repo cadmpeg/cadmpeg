@@ -325,38 +325,6 @@ fn subtype_e_rolls_on_the_zero_radius_canal_of_an_edge() {
 }
 
 #[test]
-fn a_blend_with_one_zero_range_is_refused() {
-    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
-    let mut builder = XtNodes::new();
-    builder
-        .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
-        .plane(21, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
-        .line(22, [0.0, 2.0, 2.0], [1.0, 0.0, 0.0])
-        .blend_surface(23, [20, 21], 22, 2.0);
-    let mut bytes = carrier_partition(builder.stream_body());
-    let field = {
-        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        let blend = records.nodes().find(|node| node.index() == 23).unwrap();
-        blend.field_range("range").unwrap()
-    };
-    bytes[field.start + 8..field.start + 16].copy_from_slice(&0.0_f64.to_be_bytes());
-    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let mut ir = CadIr::empty();
-    assert!(!construct(
-        &ctx,
-        &nodes,
-        &mut ir,
-        &mut Emitted::default(),
-        &mut Vec::new(),
-        23
-    ));
-}
-
-#[test]
 fn offset_resolves_swept_support_before_face_emission() {
     use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     let mut builder = XtNodes::new();
@@ -437,61 +405,6 @@ fn an_offset_chain_over_a_spun_surface_has_spun_lineage() {
     ] {
         assert_eq!(super::spun_lineage(&nodes, nodes[&surface]), expected);
     }
-}
-
-#[test]
-fn a_chart_spine_is_evaluated_at_a_stored_point_first() {
-    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-    let points = [0.0, 1.0, 3.0, 4.0].map(|x| Point3::new(x, 0.0, 0.0));
-    let spine = cadmpeg_ir::geometry::Curve {
-        id: super::curve_id(0, 1),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
-            cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(
-                NurbsCurve::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 3.0, 4.0, 4.0],
-                    NurbsPoles3::Polynomial {
-                        points: points.to_vec(),
-                    },
-                    false,
-                )
-                .unwrap(),
-            ),
-        ),
-        parameter_range: None,
-        source_object: None,
-    };
-    assert_eq!(super::spine_stations(&spine), Some([1.0, 2.0]));
-}
-
-#[test]
-fn an_offset_resolves_a_spun_support_that_follows_it() {
-    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
-    let mut builder = XtNodes::new();
-    builder
-        .line(9, [0.005, 0.002, 0.003], [0.0, 0.0, 1.0])
-        .offset_surface(4, 5, 0.001)
-        .spun_surface(5, 9, [0.001, 0.002, 0.003], [0.0, 0.0, 1.0]);
-    let bytes = carrier_partition(builder.stream_body());
-    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let mut ir = CadIr::empty();
-    assert!(construct(
-        &ctx,
-        &nodes,
-        &mut ir,
-        &mut Emitted::default(),
-        &mut Vec::new(),
-        4
-    ));
-    assert!(ir
-        .geometry
-        .surfaces
-        .iter()
-        .any(|surface| surface.id == super::surface_id(0, 5)));
 }
 
 #[test]

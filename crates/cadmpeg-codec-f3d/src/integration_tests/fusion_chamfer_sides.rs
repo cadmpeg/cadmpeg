@@ -13,12 +13,8 @@ const SIDE_LOSS: &str = "f3d/feature.chamfer-reference-face-assumed";
 const ANGLE_LOSS: &str = "f3d/feature.chamfer-angle-reference-assumed";
 
 struct Sided {
-    /// The position of the set in the Chamfer.
     set: usize,
-    /// The outward normals of the two faces of the edge.
     normals: [[f64; 3]; 2],
-    /// The way from the edge to the end of the chamfer face on the reference
-    /// side and on the other side.
     setbacks: [[f64; 3]; 2],
 }
 

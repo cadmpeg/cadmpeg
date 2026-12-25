@@ -89,7 +89,6 @@ impl std::fmt::Display for TransmitStopReason {
 pub(crate) enum StringKind {
     Description,
     SchemaToken,
-    /// A name in a first-use declaration.
     Short,
 }
 

@@ -8,11 +8,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub(super) enum RevisionCacheWrite {
-    /// The form states a solved cache, whose tolerance the write states.
     Written,
-    /// The form states a parameterization, which has no solved cache.
     Parameterized,
-    /// The construction owns no revision-gated cache form.
     NoForm,
     /// Scaling the held tolerance overflowed.
     InvalidValue(f64),
@@ -31,11 +28,8 @@ impl RevisionCacheWrite {
 
 #[derive(Clone, Copy)]
 pub(super) enum ToleranceWrite {
-    /// State the value in place of the tolerance the form carries.
     State(FitTolerance),
-    /// Keep the tolerance the form carries unless the value exceeds it.
     Raise(FitTolerance),
-    /// Scale the tolerance already carried by a solved cache.
     Scale(crate::scalar::PositiveReal),
 }
 
@@ -436,9 +430,7 @@ pub(super) const REQUIRED_LEGACY_SLOT: &str =
     "this construction states a solved-cache fit tolerance";
 
 pub(super) enum LegacyCacheSlot<'a> {
-    /// Slot of a layout whose record may state no cache.
     Optional(&'a mut dyn LegacyCacheHome),
-    /// Slot of a layout that always states a cache.
     Required(&'a mut LegacyCache),
 }
 

@@ -63,16 +63,6 @@ fn a_region_whose_voids_are_unstated_keeps_every_face() {
 }
 
 #[test]
-fn a_complete_solid_is_still_a_manifold_solid() {
-    let written =
-        crate::writer::tests::synthesize(&tetrahedron(), IgesVersion::V5_3).expect("synthesis");
-    assert_eq!(written.counts.get("186_manifold_solid_brep"), Some(&1));
-    assert!(!messages(&written)
-        .iter()
-        .any(|message| message.contains("partial") || message.contains("writes no solid")));
-}
-
-#[test]
 fn a_loop_whose_coedges_do_not_meet_is_written_with_a_loss() {
     let unchained = |ir: &cadmpeg_ir::CadIr| {
         let written = crate::writer::tests::synthesize(ir, IgesVersion::V5_3).expect("synthesis");

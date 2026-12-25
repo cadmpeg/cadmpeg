@@ -130,9 +130,7 @@ fn snap_frame(origin: &Value) -> Option<FrameValue> {
 
 struct Relation {
     kind: JointKind,
-    /// The current coordinates of the joint.
     coordinates: NativeOptions,
-    /// Whether a limit of the record is no range of two numbers.
     limits_unread: bool,
 }
 

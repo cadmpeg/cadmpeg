@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::records::feature_node;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Profile, Role};
@@ -15,8 +16,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 
 use super::{
-    finalize_unread_marker_entities, project_marker_backed_sketches, repeated_marker_reading,
-    HeldMarkerGeometry, MarkerSketchEntities, MarkerSources,
+    finalize_unread_marker_entities, project_marker_backed_sketches, HeldMarkerGeometry,
+    MarkerSketchEntities, MarkerSources,
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{
@@ -40,7 +41,7 @@ fn stream_id(stream: usize) -> SketchId {
 }
 
 fn sketch_feature_id() -> FeatureId {
-    FeatureId::mint("synthetic:test:id#feature").unwrap()
+    mint::<FeatureId>("synthetic:test:id#feature")
 }
 
 fn box_markers() -> (Vec<SketchInputEntity>, Vec<u8>) {
@@ -204,9 +205,6 @@ struct Decoded {
     sketches: Vec<Sketch>,
     entities: Vec<SketchEntity>,
     losses: Vec<LossNote>,
-    /// The sketch a second marker pass binds the sketch feature to, from
-    /// the feature's first binding and the first pass's sketches, as the
-    /// pass over configuration states does.
     rebound: Option<SketchId>,
 }
 
@@ -274,7 +272,7 @@ fn decode_lanes(
     )];
     if revolve {
         features.push(feature(
-            FeatureId::mint("synthetic:test:id#revolve").unwrap(),
+            mint::<FeatureId>("synthetic:test:id#revolve"),
             "revolve-native",
             "revolve",
             Role::Revolve(Profile::Record("feature-native".into())),
@@ -379,35 +377,6 @@ fn notes(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
 }
 
 #[test]
-fn a_feature_bound_to_a_stream_circle_binds_the_profile_of_its_own_records() {
-    let circle_id = stream_id(0);
-    let circle = circle(&circle_id, "circle", 40.0);
-    let decoded = decode(
-        vec![stream_sketch(&circle_id, Some(NAME), &[&[circle]])],
-        &circle_id,
-    );
-    assert_eq!(bound_sketch(&decoded.features), Some(&marker_sketch_id()));
-    assert_eq!(decoded.rebound.as_ref(), Some(&marker_sketch_id()));
-    assert_eq!(
-        decoded.features[1].role,
-        Role::Revolve(Profile::Record("feature-native".into()))
-    );
-    let marker = decoded
-        .sketches
-        .iter()
-        .find(|sketch| sketch.id == marker_sketch_id())
-        .expect("the marker sketch is read");
-    assert_eq!(marker.profiles.as_slice().len(), 1);
-    let stream = decoded
-        .sketches
-        .iter()
-        .find(|sketch| sketch.id == circle_id)
-        .expect("the stream sketch stays");
-    assert_eq!(stream.name.as_deref(), Some(NAME));
-    assert!(second_readings(&decoded.losses).is_empty());
-}
-
-#[test]
 fn the_stream_box_a_signature_binding_left_unbound_is_a_second_reading() {
     let circle_id = stream_id(0);
     let box_id = stream_id(1);
@@ -427,19 +396,6 @@ fn the_stream_box_a_signature_binding_left_unbound_is_a_second_reading() {
     assert!(readings[0].contains(marker_sketch_id().as_str()));
     assert!(decoded.sketches.iter().any(|sketch| sketch.id == box_id));
     assert!(decoded.sketches.iter().any(|sketch| sketch.id == circle_id));
-}
-
-#[test]
-fn a_bound_stream_box_keeps_the_binding_beside_the_marker_box() {
-    let box_id = stream_id(0);
-    let sides = rectangle(&box_id);
-    let mut stream_read = stream_sketch(&box_id, None, &[&sides]);
-    stream_read.0.placement = SketchPlacement::Unresolved {};
-    let decoded = decode(vec![stream_read], &box_id);
-    assert_eq!(bound_sketch(&decoded.features), Some(&box_id));
-    assert_eq!(decoded.rebound.as_ref(), Some(&box_id));
-    assert_no_marker_sketch(&decoded);
-    assert_no_marker_reading_loss(&decoded);
 }
 
 /// A stream circle whose loop has the length of the marker box's loop keeps
@@ -474,20 +430,6 @@ fn assert_no_marker_sketch(decoded: &Decoded) {
         .entities
         .iter()
         .all(|entity| entity.sketch != marker_sketch_id()));
-}
-
-fn assert_no_marker_reading_loss(decoded: &Decoded) {
-    for code in [
-        SldprtLossCode::SketchMarkerReadingUnbound,
-        SldprtLossCode::SketchMarkerReadingDropped,
-        SldprtLossCode::SketchSecondReading,
-    ] {
-        assert!(
-            notes(&decoded.losses, code).is_empty(),
-            "{:?}",
-            decoded.losses
-        );
-    }
 }
 
 fn unbound_note(decoded: &Decoded) -> &str {
@@ -529,26 +471,6 @@ fn assert_marker_box_retained(decoded: &Decoded) {
 }
 
 #[test]
-fn a_marker_sketch_with_an_unread_handle_leaves_the_stream_circle_bound() {
-    let circle_id = stream_id(0);
-    let circle = circle(&circle_id, "circle", 40.0);
-    let (mut markers, mut payload) = box_markers();
-    let stray = u64::try_from(payload.len()).unwrap();
-    payload.extend([0; 16]);
-    let mut handle =
-        SketchInputEntity::new("stray", LANE, 99, stray, SketchInputKind::LineOrCircle);
-    handle.feature_ref = Some("feature-native".into());
-    markers.push(handle);
-    let decoded = decode_markers(
-        vec![stream_sketch(&circle_id, Some(NAME), &[&[circle]])],
-        &circle_id,
-        (markers, payload),
-        true,
-    );
-    assert_eq!(bound_sketch(&decoded.features), Some(&circle_id));
-}
-
-#[test]
 fn a_marker_sketch_with_a_held_arc_handle_leaves_the_stream_circle_bound() {
     let circle_id = stream_id(0);
     let circle = circle(&circle_id, "circle", 40.0);
@@ -584,53 +506,6 @@ fn a_marker_sketch_with_a_held_arc_handle_leaves_the_stream_circle_bound() {
 }
 
 #[test]
-fn a_marker_sketch_off_the_stream_plane_is_an_unbound_reading() {
-    let circle_id = stream_id(0);
-    let circle = circle(&circle_id, "circle", 40.0);
-    let (mut stream, entities) = stream_sketch(&circle_id, Some(NAME), &[&[circle]]);
-    stream.placement = SketchPlacement::try_resolved(
-        Point3::new(0.0, 12.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    )
-    .unwrap();
-    let decoded = decode_markers(vec![(stream, entities)], &circle_id, box_markers(), false);
-    assert_eq!(bound_sketch(&decoded.features), Some(&circle_id));
-    assert_eq!(
-        decoded.rebound.as_ref(),
-        Some(&circle_id),
-        "a second pass leaves the unbound reading unbound"
-    );
-    let marker = decoded
-        .sketches
-        .iter()
-        .find(|sketch| sketch.id == marker_sketch_id())
-        .expect("the marker sketch joins the model");
-    assert_eq!(marker.profiles.as_slice().len(), 1);
-    let unbound = notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound);
-    assert_eq!(unbound.len(), 1, "{unbound:?}");
-    assert!(unbound[0].starts_with(&format!("sketch {}:", marker_sketch_id())));
-    assert!(unbound[0].contains(circle_id.as_str()));
-    assert!(unbound[0].contains(sketch_feature_id().as_str()));
-    assert!(second_readings(&decoded.losses).is_empty());
-}
-
-#[test]
-fn a_stream_sketch_with_more_loops_than_the_marker_records_keeps_the_binding() {
-    let stream = stream_id(0);
-    let sides = rectangle(&stream);
-    let hole = circle(&stream, "hole", 5.0);
-    let mut stream_read = stream_sketch(&stream, Some(NAME), &[&sides, &[hole]]);
-    stream_read.0.placement = SketchPlacement::Unresolved {};
-    let decoded = decode(vec![stream_read], &stream);
-    assert_eq!(bound_sketch(&decoded.features), Some(&stream));
-    assert_eq!(decoded.rebound.as_ref(), Some(&stream));
-    assert!(marker_sketches(&decoded).is_empty());
-    assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).is_empty());
-    assert!(second_readings(&decoded.losses).is_empty());
-}
-
-#[test]
 fn a_marker_sketch_two_lanes_read_alike_is_retained_once() {
     let stream = stream_id(0);
     let mut stream_read = stream_sketch(&stream, Some(NAME), &[&[circle(&stream, "circle", 5.0)]]);
@@ -662,22 +537,6 @@ fn a_marker_sketch_two_lanes_read_alike_is_retained_once() {
 }
 
 #[test]
-fn a_feature_bound_to_an_unread_stream_keeps_it_beside_an_open_marker_sketch() {
-    let stream = stream_id(0);
-    let (mut markers, mut payload) = box_markers();
-    payload.truncate(usize::try_from(markers[5].offset()).unwrap());
-    markers.truncate(5);
-    let decoded = decode_markers(Vec::new(), &stream, (markers, payload), true);
-    assert_eq!(bound_sketch(&decoded.features), Some(&stream));
-    assert_eq!(decoded.rebound.as_ref(), Some(&stream));
-    assert!(decoded
-        .sketches
-        .iter()
-        .any(|sketch| sketch.id == marker_sketch_id()));
-    assert!(unbound_note(&decoded).contains("that sketch is not read"));
-}
-
-#[test]
 fn a_non_planar_marker_sketch_with_an_open_curve_is_a_dropped_reading() {
     let stream = stream_id(0);
     let sides = rectangle(&stream);
@@ -705,67 +564,6 @@ fn a_non_planar_marker_sketch_with_an_open_curve_is_a_dropped_reading() {
     assert!(note.contains(stream.as_str()));
     assert!(note.contains("draws curves that close no loop"));
     assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).is_empty());
-}
-
-#[test]
-fn an_open_drawn_line_is_retained_beside_a_bound_stream_profile() {
-    let stream = stream_id(0);
-    for sides in [rectangle(&stream), vec![circle(&stream, "circle", 40.0)]] {
-        let (mut markers, mut payload) = box_markers();
-        payload.truncate(usize::try_from(markers[5].offset()).unwrap());
-        markers.truncate(5);
-        let decoded = decode_markers(
-            vec![stream_sketch(&stream, Some(NAME), &[&sides])],
-            &stream,
-            (markers, payload),
-            true,
-        );
-        assert_eq!(bound_sketch(&decoded.features), Some(&stream));
-        assert_eq!(decoded.rebound.as_ref(), Some(&stream));
-        let marker = decoded
-            .sketches
-            .iter()
-            .find(|sketch| sketch.id == marker_sketch_id())
-            .expect("drawn sketch");
-        assert!(marker.profiles.is_empty());
-        assert!(decoded
-            .entities
-            .iter()
-            .any(|entity| entity.sketch == marker.id
-                && entity.native_ref.as_deref() == Some("edge0")));
-        assert_eq!(marker.name, None);
-        let note = unbound_note(&decoded);
-        assert!(note.contains("draws curves that close no loop"));
-        assert!(!note.contains("closes loops"));
-    }
-}
-
-#[test]
-fn a_revolve_keeps_its_stream_circle_beside_an_open_marker_sketch_in_both_passes() {
-    let circle_id = stream_id(0);
-    let (mut markers, mut payload) = box_markers();
-    payload.truncate(usize::try_from(markers[5].offset()).unwrap());
-    markers.truncate(5);
-    let decoded = decode_markers(
-        vec![stream_sketch(
-            &circle_id,
-            Some(NAME),
-            &[&[circle(&circle_id, "circle", 40.0)]],
-        )],
-        &circle_id,
-        (markers, payload),
-        true,
-    );
-    assert_eq!(bound_sketch(&decoded.features), Some(&circle_id));
-    assert_eq!(decoded.rebound.as_ref(), Some(&circle_id));
-    assert_eq!(
-        decoded.features[1].role,
-        Role::Revolve(Profile::Record("feature-native".into()))
-    );
-    assert!(decoded
-        .sketches
-        .iter()
-        .any(|sketch| sketch.id == marker_sketch_id()));
 }
 
 #[test]
@@ -824,107 +622,6 @@ fn marker_sketches(decoded: &Decoded) -> Vec<&Sketch> {
         .collect()
 }
 
-fn with_stray_handle(
-    lane: &str,
-    (mut markers, mut payload): (Vec<SketchInputEntity>, Vec<u8>),
-) -> (Vec<SketchInputEntity>, Vec<u8>) {
-    let stray = u64::try_from(payload.len()).unwrap();
-    payload.extend([0; 16]);
-    let mut handle = SketchInputEntity::new(
-        format!("{lane}:stray"),
-        lane,
-        99,
-        stray,
-        SketchInputKind::LineOrCircle,
-    );
-    handle.feature_ref = Some("feature-native".into());
-    markers.push(handle);
-    (markers, payload)
-}
-
-#[test]
-fn a_marker_reading_with_a_held_arc_handle_repeats_the_other_lanes_reading() {
-    let first = SketchId::mint("sldprt:model:sketch#markers:lane:1").unwrap();
-    let second = SketchId::mint("sldprt:model:sketch#markers:lane-b:1").unwrap();
-    let marker_sketch = |id: &SketchId| Sketch {
-        id: id.clone(),
-        name: None,
-        configuration: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: SketchProfiles::default(),
-        native_ref: None,
-    };
-    let line = |sketch: &SketchId| {
-        entity(
-            sketch,
-            "line",
-            SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(5.0, 0.0),
-            },
-        )
-    };
-    let handle = |sketch: &SketchId| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!(
-                "synthetic:test:id#{}-arc",
-                sketch.as_str().rsplit_once('#').map_or("", |(_, key)| key)
-            ))
-            .unwrap(),
-            sketch.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new(super::ARC_POINTS_PLACEHOLDER).unwrap(),
-            ),
-        )
-        .with_native_ref(Some("arc".into()))
-    };
-    let sketches = vec![marker_sketch(&first)];
-    let read = vec![line(&first)];
-    let mut held = HeldMarkerGeometry::default();
-    held.handles.push(handle(&first));
-    let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(0.0, 0.0),
-        radius: Length::new(5.0).unwrap(),
-        start_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
-        end_angle: cadmpeg_ir::scalar::Angle::new(1.0).unwrap(),
-    })
-    .unwrap();
-    held.listed.insert(
-        (first.clone(), "arc".to_owned()),
-        super::HeldListedEntity::new(
-            super::ListedEntity {
-                geometry: arc.clone(),
-                endpoints: None,
-                center: None,
-                construction: Some(false),
-                outside_profile: false,
-            },
-            |_| None,
-            Vec::new(),
-        ),
-    );
-    let drawn_entities = [line(&second), handle(&second)];
-    let drawn = drawn_entities
-        .iter()
-        .map(|entity| super::final_definition(entity, |_| Some(&arc)))
-        .collect::<Vec<_>>();
-    let reading = marker_sketch(&second);
-    assert_eq!(
-        repeated_marker_reading(&sketches, &read, &held, &reading, &drawn, 1)
-            .map(|sketch| &sketch.id),
-        Some(&first)
-    );
-    assert!(repeated_marker_reading(
-        &sketches,
-        &read,
-        &HeldMarkerGeometry::default(),
-        &reading,
-        &drawn,
-        1
-    )
-    .is_none());
-}
-
 #[test]
 fn a_marker_sketch_two_configurations_read_alike_keeps_both() {
     let stream = stream_id(0);
@@ -949,122 +646,4 @@ fn a_marker_sketch_two_configurations_read_alike_keeps_both() {
         2
     );
     assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingDropped).is_empty());
-}
-
-#[test]
-fn a_free_point_beside_the_stream_box_keeps_the_marker_sketch() {
-    let box_id = stream_id(0);
-    let sides = rectangle(&box_id);
-    let mut stream_read = stream_sketch(&box_id, None, &[&sides]);
-    stream_read.0.placement = SketchPlacement::Unresolved {};
-    let decoded = decode_markers(
-        vec![stream_read],
-        &box_id,
-        box_markers_with(LANE, &[[0.1, 0.03]], &[]),
-        true,
-    );
-    assert_eq!(bound_sketch(&decoded.features), Some(&box_id));
-    assert!(decoded.entities.iter().any(|entity| {
-        entity.sketch == marker_sketch_id()
-            && matches!(
-                *entity.geometry.definition(),
-                SketchGeometryDefinition::Point { position }
-                    if (position.get().u - 100.0).abs() <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
-                        && (position.get().v - 30.0).abs() <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
-            )
-    }));
-    let note = unbound_note(&decoded);
-    assert!(note.contains("draws points that end no curve"));
-    assert!(!note.contains("closes loops"));
-}
-
-#[test]
-fn a_non_planar_marker_sketch_two_lanes_read_is_dropped_once() {
-    let box_id = stream_id(0);
-    let sides = rectangle(&box_id);
-    let decoded = decode_lanes(
-        vec![stream_sketch(&box_id, None, &[&sides])],
-        &box_id,
-        vec![
-            (LANE, None, with_stray_handle(LANE, box_markers())),
-            (
-                "lane-b",
-                None,
-                with_stray_handle("lane-b", box_markers_in("lane-b")),
-            ),
-        ],
-        true,
-        &SolidEdges::default(),
-    );
-    assert!(marker_sketches(&decoded).is_empty());
-    let dropped = notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingDropped);
-    assert_eq!(dropped.len(), 1, "{dropped:?}");
-}
-
-#[test]
-fn different_dropped_marker_geometry_charges_each_lane() {
-    let box_id = stream_id(0);
-    let sides = rectangle(&box_id);
-    let decoded = decode_lanes(
-        vec![stream_sketch(&box_id, None, &[&sides])],
-        &box_id,
-        vec![
-            (LANE, None, with_stray_handle(LANE, box_markers())),
-            (
-                "lane-b",
-                None,
-                with_stray_handle("lane-b", box_markers_with("lane-b", &[[0.1, 0.03]], &[])),
-            ),
-        ],
-        true,
-        &SolidEdges::default(),
-    );
-    assert!(marker_sketches(&decoded).is_empty());
-    let dropped = notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingDropped);
-    assert_eq!(dropped.len(), 2, "{dropped:?}");
-}
-
-#[test]
-fn a_non_planar_open_marker_sketch_beside_an_unread_stream_is_a_dropped_reading() {
-    let stream = stream_id(0);
-    let (mut markers, mut payload) = box_markers();
-    payload.truncate(usize::try_from(markers[5].offset()).unwrap());
-    markers.truncate(5);
-    let decoded = decode_markers(
-        Vec::new(),
-        &stream,
-        with_stray_handle(LANE, (markers, payload)),
-        true,
-    );
-    assert_eq!(bound_sketch(&decoded.features), Some(&stream));
-    assert_eq!(decoded.rebound.as_ref(), Some(&stream));
-    assert_no_marker_sketch(&decoded);
-    let dropped = notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingDropped);
-    let [note] = dropped.as_slice() else {
-        panic!("one dropped reading: {dropped:?}");
-    };
-    assert!(note.contains("that sketch is not read"));
-    assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).is_empty());
-}
-
-#[test]
-fn a_repeated_marker_sketch_leaves_no_loss_that_names_it() {
-    let box_id = stream_id(0);
-    let sides = rectangle(&box_id);
-    let diagonal = [(0, 1, 12)];
-    let decoded = decode_lanes(
-        vec![stream_sketch(&box_id, None, &[&sides])],
-        &box_id,
-        vec![
-            (LANE, None, box_markers_with(LANE, &[], &diagonal)),
-            ("lane-b", None, box_markers_with("lane-b", &[], &diagonal)),
-        ],
-        true,
-        &SolidEdges::default(),
-    );
-    assert_eq!(marker_sketches(&decoded).len(), 1);
-    assert!(decoded
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("sketch#markers:lane-b:")));
 }

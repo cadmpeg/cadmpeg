@@ -57,22 +57,13 @@ pub(crate) struct DirEntry {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DirEntryBody {
-    /// A directory without a file payload.
     Directory,
-    /// A file payload at an offset and length.
-    File {
-        /// Payload byte offset.
-        offset: u64,
-        /// Payload byte length.
-        len: u64,
-    },
+    File { offset: u64, len: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Region {
-    /// The `HEADER` region near the start of the file.
     Header,
-    /// The `FOOTER` region near EOF.
     Footer,
 }
 
@@ -191,7 +182,6 @@ pub(crate) struct SegmentIndexRow {
 pub(crate) struct SegmentIndex<'a> {
     /// Complete 12-byte rows before the declared table end.
     rows: &'a [u8],
-    /// Zero to eleven trailing bytes after the last complete row.
     padding: &'a [u8],
 }
 
@@ -780,10 +770,7 @@ const EXTREF_ENTRY_REACH: usize = 2 + 65_535;
 
 #[derive(Debug, Clone, Copy)]
 struct ExtrefReach {
-    /// End of the run of whole UTF-8 scalars without control characters that
-    /// starts at the offset.
     text_end: usize,
-    /// Valid entries that lead from the offset exactly to the payload end.
     entries_to_end: Option<usize>,
 }
 
@@ -1006,21 +993,15 @@ pub(crate) fn parse_extref_reference_pairs(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ContainerLayout {
-    /// Modern SPLMSSTR framing and its footer metadata.
     Modern {
         /// Version byte at file offset 8.
         version: u8,
         /// File-specific 24-bit little-endian value at offset 9.
         file_tag: u32,
-        /// `FOOTER` region, absent when the HEADER directory is the complete
-        /// directory.
         footer: Option<Footer>,
     },
-    /// Legacy Compound File Binary envelope.
     LegacyCfb {
-        /// Version byte in the UGII payload.
         version: u8,
-        /// One message for each deviation of the compound file.
         deviations: Vec<String>,
     },
 }
@@ -1066,12 +1047,10 @@ pub(crate) enum IndexedSectionCache<'a> {
     Borrowed {
         sections: Vec<(usize, crate::om::IndexedSection<'a>)>,
         blocks: BTreeMap<String, (&'a [u8], u64)>,
-        /// Entries whose section search reached its work bound.
         bounded_entries: Vec<usize>,
     },
     Owned {
         layouts: Vec<(usize, crate::om::cache::IndexedSectionLayout)>,
-        /// Entries whose section search reached its work bound.
         bounded_entries: Vec<usize>,
     },
 }
@@ -1195,12 +1174,6 @@ pub(crate) fn looks_like_nx(prefix: &[u8]) -> bool {
     prefix.starts_with(MAGIC)
 }
 
-/// Return whether a CFB prefix contains the NX directory evidence required for
-/// legacy detection.
-///
-/// The CFB signature alone is not sufficient: Inventor and other CAD formats
-/// use the same envelope. Requiring the canonical `UG_PART/UG_PART` path keeps
-/// detection tied to the NX payload namespace.
 pub(crate) fn looks_like_legacy_nx(
     ctx: &DecodeContext<'_>,
     prefix: &[u8],

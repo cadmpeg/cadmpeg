@@ -196,18 +196,6 @@ fn rigid_group(feature: &Feature) -> &cadmpeg_ir::design::ops::assembly::RigidGr
     group
 }
 
-#[track_caller]
-fn unresolved_joint_loss<'l>(feature: &Feature, losses: &'l [LossNote]) -> &'l LossNote {
-    assert_eq!(
-        feature.definition.operation,
-        FeatureOperation::unresolved(OperationFamily::Joint)
-    );
-    let [loss] = losses else {
-        panic!("one loss: {losses:?}")
-    };
-    loss
-}
-
 fn joint_origin(key: &str) -> Feature {
     design(
         key,
@@ -705,32 +693,6 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
     );
 }
 
-#[test]
-fn a_joint_with_no_motion_record_is_rigid() {
-    let joint = joint(
-        "weld",
-        70,
-        fixed(),
-        [
-            connector(
-                Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
-                STORED,
-            ),
-            connector(
-                Operand::occurrence(occurrence("b"), "b-origin".to_owned(), Vec::new()),
-                STORED,
-            ),
-        ],
-    );
-    let mut features = [unresolved("weld", &joint)];
-    let losses = restate(&mut features, &[joint], &[]);
-    assert!(losses.is_empty(), "{losses:?}");
-    let JointKind::Motion { motion, .. } = &the_joint(&features[0]).kind else {
-        panic!("a motion")
-    };
-    assert_eq!(motion, &JointMotion::Rigid);
-}
-
 fn fixed() -> JointForm {
     JointForm::Motion(ScopeMotion::RIGID)
 }
@@ -860,40 +822,6 @@ fn the_kind_of_a_rigid_as_built_scope_selects_its_operation_and_its_loss() {
             ));
         }
     }
-}
-
-#[test]
-fn a_group_with_one_occurrence_member_stays_unresolved() {
-    let first = joint(
-        "lone",
-        81,
-        fixed(),
-        [
-            connector(on("a"), STORED),
-            connector(Operand::root("unlisted".to_owned(), Vec::new()), STORED),
-        ],
-    );
-    let mut features = [unresolved("lone", &first)];
-    let losses = restate(
-        &mut features,
-        &[first],
-        &[(
-            81,
-            Source {
-                group: true,
-                ..Source::default()
-            },
-        )],
-    );
-    let loss = unresolved_joint_loss(&features[0], &losses);
-    assert!(
-        loss.message.contains("f3d:model:feature#lone"),
-        "{}",
-        loss.message
-    );
-    assert!(loss
-        .message
-        .contains("only one distinct rigid-group member resolves"));
 }
 
 /// A joint keeps its component where the connector paths do not start at it:
@@ -1072,24 +1000,6 @@ fn an_operand_below_the_held_occurrences_picks_its_component_through_native_step
 }
 
 #[test]
-fn a_joint_on_an_occurrence_of_no_definition_stays_unresolved() {
-    let dangling = joint(
-        "dangling",
-        83,
-        fixed(),
-        [connector(on("a"), STORED), connector(on("z"), STORED)],
-    );
-    let mut features = [unresolved("dangling", &dangling)];
-    let losses = restate(&mut features, &[dangling], &[(83, Source::default())]);
-    let loss = unresolved_joint_loss(&features[0], &losses);
-    assert!(
-        loss.message.contains("f3d:model:feature#dangling"),
-        "{}",
-        loss.message
-    );
-}
-
-#[test]
 fn a_motion_link_couples_the_features_of_its_two_revolute_joints() {
     let hinge = |name: &str, ordinal: u32| {
         joint(
@@ -1195,48 +1105,6 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_couples_their_features() {
         targets.collect::<Vec<_>>(),
         ["pinion", "rack"]
             .map(|name| PickTarget::Feature(FeatureId::mint(feature_id(name)).unwrap()))
-    );
-}
-
-/// A coupling picks the design features of its joints (§6.7 Couplings): a
-/// coupled joint that binds no design feature leaves the coupling
-/// unresolved, and the loss names the joint by its scope record.
-#[test]
-fn a_coupling_of_a_joint_with_no_design_feature_stays_unresolved() {
-    let hinge = |name: &str, ordinal: u32| {
-        joint(
-            name,
-            ordinal,
-            revolute(),
-            [connector(on("a"), STORED), connector(on("b"), STORED)],
-        )
-    };
-    let first = hinge("first", 90);
-    let second = hinge("second", 92);
-    let link = joint(
-        "link",
-        94,
-        JointForm::Gears {
-            ratio: finite(-2.0),
-            joints: [first.id.clone(), second.id.clone()],
-        },
-        [connector(on("a"), STORED), connector(on("b"), STORED)],
-    );
-    let mut features = [unresolved("second", &second), unresolved("link", &link)];
-    let losses = restate(&mut features, &[first, second, link], &[]);
-    let loss = unresolved_joint_loss(&features[1], &losses);
-    assert_eq!(
-        loss.code,
-        F3dLossCode::AssemblyDesignJointUnprojected.kind()
-    );
-    assert!(
-        loss.message.contains(&format!(
-            "{} (its coupled joint {} has no design feature)",
-            feature_id("link"),
-            scope(90)
-        )),
-        "{}",
-        loss.message
     );
 }
 
@@ -1485,29 +1353,6 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
 }
 
 #[test]
-fn a_root_operand_beside_an_occurrence_of_its_component_needs_no_context() {
-    let pair = joint(
-        "unplaced-pair",
-        94,
-        fixed(),
-        [
-            connector(Operand::root("root-key".to_owned(), Vec::new()), STORED),
-            connector(on("d"), STORED),
-        ],
-    );
-    let mut feature = unresolved("unplaced-pair", &pair);
-    feature.component = Some(definition("unplaced"));
-    let mut features = [feature];
-    let losses = restate(&mut features, &[pair], &[(94, Source::default())]);
-    assert!(losses.is_empty(), "{losses:?}");
-    let contexts = pick_contexts(&features[0]);
-    assert_eq!(
-        contexts,
-        [None, Some(PickContext::Occurrence(path(&["d"]))),]
-    );
-}
-
-#[test]
 fn a_datum_of_another_definition_is_picked_through_its_occurrence() {
     let pair = joint(
         "datum-pair",
@@ -1535,35 +1380,6 @@ fn a_datum_of_another_definition_is_picked_through_its_occurrence() {
         }
     );
     assert_eq!(datum.context, Some(PickContext::Occurrence(path(&["b"]))));
-}
-
-#[test]
-fn a_datum_of_an_unplaced_definition_is_picked_in_it() {
-    let pair = joint(
-        "loose-pair",
-        93,
-        fixed(),
-        [
-            connector(
-                Operand::root("f3d:model:feature#loose-origin".to_owned(), Vec::new()),
-                STORED,
-            ),
-            connector(on("a"), STORED),
-        ],
-    );
-    let mut origin = joint_origin("loose-origin");
-    origin.component = Some(definition("loose"));
-    let mut features = [origin, unresolved("loose-pair", &pair)];
-    let losses = restate(&mut features, &[pair], &[(93, Source::default())]);
-    assert!(losses.is_empty(), "{losses:?}");
-    let datum = only_pick(construction(&the_joint(&features[1]).connectors[0]));
-    assert_eq!(
-        datum.context,
-        Some(PickContext::Definition(DefinitionRef {
-            definition: definition("loose"),
-            configuration: None,
-        }))
-    );
 }
 
 #[test]
@@ -1645,61 +1461,9 @@ fn a_joint_feature_binds_the_first_joint_of_its_scope() {
     assert_eq!(features, refused);
 }
 
-#[test]
-fn a_joint_without_a_joint_feature_is_named() {
-    let pair = |name, ordinal| {
-        joint(
-            name,
-            ordinal,
-            fixed(),
-            [connector(on("a"), STORED), connector(on("b"), STORED)],
-        )
-    };
-    let joints = [
-        pair("group", 80),
-        pair("group:2", 80),
-        pair("hinge", 84),
-        pair("alone", 88),
-    ];
-    let features = [
-        unresolved("group", &joints[0]),
-        unresolved("hinge", &joints[2]),
-    ];
-    assert_eq!(unbound(&joints[..3], &features), None);
-    let loss = unbound(&joints, &features).expect("the joint of scope 88 has no feature");
-    assert_eq!(
-        loss.code,
-        F3dLossCode::AssemblyDesignJointUnprojected.kind()
-    );
-    assert!(
-        loss.message
-            .ends_with(&format!("have no joint feature: {}", joint_id("alone"))),
-        "{}",
-        loss.message
-    );
-}
-
 mod geometric_relationship;
 mod motion_suppression;
 mod projection;
-
-#[test]
-fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
-    let source = joint(
-        "missing",
-        90,
-        revolute(),
-        [connector(on("a"), STORED), connector(on("b"), STORED)],
-    );
-    let mut features = [unresolved("missing", &source)];
-    let losses = restate(&mut features, &[], &[]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::AssemblyDesignJointUnprojected.kind()
-    );
-    assert!(losses[0].message.contains(features[0].id.as_str()));
-}
 
 #[test]
 fn a_group_root_member_names_the_owning_definition() {

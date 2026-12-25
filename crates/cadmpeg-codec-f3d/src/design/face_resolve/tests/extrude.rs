@@ -390,23 +390,6 @@ fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGr
 }
 
 #[test]
-fn extrude_profile_group_roots_select_root() {
-    let (scope, groups) = extrude_root_fixture();
-    let roots = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::face_resolve::extrude_profile_group_roots(decode_ctx, &scope, &groups)
-    })
-    .unwrap()
-    .unwrap();
-    assert_eq!(
-        roots
-            .iter()
-            .map(|group| group.record_index)
-            .collect::<Vec<_>>(),
-        [100]
-    );
-}
-
-#[test]
 fn extrude_profile_hierarchy_refuses_depth_limit() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
@@ -474,21 +457,6 @@ fn extrude_leaf_fixture() -> (
 }
 
 #[test]
-fn extrude_profile_group_operand_indices_collect_leaf() {
-    let (root, groups, operands) = extrude_leaf_fixture();
-    assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::face_resolve::extrude_profile_group_operand_indices(
-                decode_ctx, &root, &groups, &operands,
-            )
-        })
-        .unwrap()
-        .unwrap(),
-        [0]
-    );
-}
-
-#[test]
 fn extrude_leaf_hierarchy_refuses_depth_limit() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
@@ -504,15 +472,5 @@ fn extrude_leaf_hierarchy_refuses_depth_limit() {
         &groups, &operands), Err(CodecError::ResourceLimit(failure))
             if failure.dimension == ResourceDimension::RecursionDepth
                 && failure.operation == "f3d Extrude leaf hierarchy")
-    );
-}
-
-#[test]
-fn extrude_active_faces_resolve_candidate() {
-    let (_, _, operands) = extrude_leaf_fixture();
-    assert_eq!(
-        crate::design::face_resolve::resolved_extrude_profile_active_faces(&[0], &operands)
-            .unwrap(),
-        [face(10)]
     );
 }

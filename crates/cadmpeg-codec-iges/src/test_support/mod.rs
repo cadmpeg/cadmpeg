@@ -18,8 +18,6 @@ pub(crate) mod test_tabulated_surfaces;
 /// A Global section that declares version 4.0, in millimetres.
 pub(crate) const GLOBAL_V4_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
 
-pub(crate) const GLOBAL_V4_0_NAMED_RECEIVER: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-
 /// A Global section that declares version 5.0, in millimetres.
 pub(crate) const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
 
@@ -312,35 +310,6 @@ pub(crate) fn reports(
     loss.code == code.kind()
         || (cadmpeg_ir::unknown::part::gives_up(&loss.code)
             && loss.message.contains(&format!("{}: ", code.kind())))
-}
-
-/// De Casteljau's split that keeps every level.
-pub(crate) fn split_keeping_levels(
-    controls: &[[f64; 4]],
-    parameter: f64,
-) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
-    let mut levels = vec![controls.to_vec()];
-    while levels.last().unwrap().len() > 1 {
-        let next = levels
-            .last()
-            .unwrap()
-            .windows(2)
-            .map(|pair| {
-                std::array::from_fn(|axis| {
-                    (1.0 - parameter) * pair[0][axis] + parameter * pair[1][axis]
-                })
-            })
-            .collect();
-        levels.push(next);
-    }
-    (
-        levels.iter().map(|level| level[0]).collect(),
-        levels
-            .iter()
-            .rev()
-            .map(|level| *level.last().unwrap())
-            .collect(),
-    )
 }
 
 pub(crate) fn source_tag(loss: &cadmpeg_ir::report::loss::LossNote) -> Option<&str> {

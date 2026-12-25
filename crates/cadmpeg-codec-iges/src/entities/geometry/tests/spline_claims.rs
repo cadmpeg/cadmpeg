@@ -6,8 +6,6 @@ use crate::loss::IgesLossCode;
 use crate::test_support::test_curves_and_surfaces::polynomial_nurbs_curve_file;
 use crate::test_support::{assert_lossless, assert_single_loss, decode};
 
-/// A cubic whose control points span the unit square, the last one `height`
-/// above it.
 fn square_cubic(prop1: u8, height: &str, normal: &str) -> cadmpeg_ir::codec::DecodeResult {
     let parameters = format!(
         "126,3,3,{prop1},0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,\

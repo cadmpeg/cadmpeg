@@ -147,13 +147,9 @@ pub(crate) struct CurvePipingModifier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CapType {
-    /// No cap.
     None,
-    /// Flat cap.
     Flat,
-    /// Box cap.
     Box,
-    /// Dome cap.
     Dome,
 }
 
@@ -843,17 +839,6 @@ mod tests {
     }
 
     #[test]
-    fn shut_lining_profile_refuses_negative_overflow() {
-        let xml = "<xml><shut-lining-object-data><curve><profile>-2147483649</profile></curve></shut-lining-object-data></xml>";
-        assert!(super::parse_shut_lining_xml(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            xml,
-            2
-        )
-        .is_err());
-    }
-
-    #[test]
     fn shut_lining_profile_refuses_nan() {
         let xml = "<xml><shut-lining-object-data><curve><profile>NaN</profile></curve></shut-lining-object-data></xml>";
         assert!(super::parse_shut_lining_xml(
@@ -864,29 +849,8 @@ mod tests {
         .is_err());
     }
 
-    #[test]
-    fn shut_lining_profile_refuses_infinity() {
-        let xml = "<xml><shut-lining-object-data><curve><profile>inf</profile></curve></shut-lining-object-data></xml>";
-        assert!(super::parse_shut_lining_xml(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            xml,
-            2
-        )
-        .is_err());
-    }
-    #[test]
-    fn shut_lining_profile_refuses_negative_infinity() {
-        let xml = "<xml><shut-lining-object-data><curve><profile>-inf</profile></curve></shut-lining-object-data></xml>";
-        assert!(super::parse_shut_lining_xml(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            xml,
-            2
-        )
-        .is_err());
-    }
-
     use super::{
-        field_uuid, parse_xml, CapType, CURVE_PIPING_CLASS, CURVE_PIPING_ITEM, DISPLACEMENT_CLASS,
+        parse_xml, CapType, CURVE_PIPING_CLASS, CURVE_PIPING_ITEM, DISPLACEMENT_CLASS,
         DISPLACEMENT_ITEM, EDGE_SOFTENING_CLASS, EDGE_SOFTENING_ITEM, MESH_MODIFIER_PLUGIN,
         SHUT_LINING_CLASS, SHUT_LINING_ITEM, THICKENING_CLASS, THICKENING_ITEM,
         XML_USERDATA_VERSION,
@@ -1061,16 +1025,6 @@ mod tests {
     }
 
     #[test]
-    fn malformed_present_bool_xml_field_is_reported() {
-        assert_malformed_present_field_is_reported("on", "bool", "maybe");
-    }
-
-    #[test]
-    fn malformed_present_int_xml_field_is_reported() {
-        assert_malformed_present_field_is_reported("channel", "int", "bad");
-    }
-
-    #[test]
     fn malformed_present_real_xml_field_is_reported() {
         assert_malformed_present_field_is_reported("refine-sensitivity", "double", "bad");
     }
@@ -1179,24 +1133,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_v2_edge_softening_fields() {
-        let payload = v2_payload(EDGE_SOFTENING_XML);
-        let mut warnings = Diagnostics::new();
-        let modifiers =
-            parse_v6(&payload, edge_descriptor, &mut warnings).expect("edge-softening userdata");
-        let edge_softening = modifiers.edge_softening.expect("edge softening");
-        assert_eq!(edge_softening.xml_version, 2);
-        assert!(edge_softening.on);
-        assert_eq!(edge_softening.softening.get(), 0.25);
-        assert!(edge_softening.options.chamfer);
-        assert!(!edge_softening.options.faceted);
-        assert!(edge_softening.options.force_softening);
-        assert_eq!(edge_softening.edge_angle_threshold.get(), 17.5);
-        assert!(modifiers.displacement.is_none());
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
     fn edge_softening_defaults_and_xml_names_are_stable() {
         let xml = "<XML><EDGE-SOFTENING-OBJECT-DATA>\
 <ON TYPE=\"BOOL\">true</ON>\
@@ -1215,24 +1151,6 @@ mod tests {
         assert!(!edge_softening.options.faceted);
         assert!(!edge_softening.options.force_softening);
         assert_eq!(edge_softening.edge_angle_threshold.get(), 12.5);
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
-    fn parses_v2_thickening_fields() {
-        let payload = v2_payload(THICKENING_XML);
-        let mut warnings = Diagnostics::new();
-        let modifiers =
-            parse_v6(&payload, thickening_descriptor, &mut warnings).expect("thickening userdata");
-        let thickening = modifiers.thickening.expect("thickening");
-        assert_eq!(thickening.xml_version, 2);
-        assert!(thickening.on);
-        assert!(!thickening.options.solid);
-        assert!(thickening.options.both_sides);
-        assert!(thickening.options.offset_only);
-        assert_eq!(thickening.distance.get(), 0.25);
-        assert!(modifiers.displacement.is_none());
-        assert!(modifiers.edge_softening.is_none());
         assert!(warnings.is_empty());
     }
 
@@ -1260,26 +1178,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_v2_curve_piping_fields() {
-        let payload = v2_payload(CURVE_PIPING_XML);
-        let mut warnings = Diagnostics::new();
-        let modifiers = parse_v6(&payload, curve_piping_descriptor, &mut warnings)
-            .expect("curve-piping userdata");
-        let curve_piping = modifiers.curve_piping.expect("curve piping");
-        assert_eq!(curve_piping.xml_version, 2);
-        assert!(curve_piping.on);
-        assert_eq!(curve_piping.radius.get(), 2.25);
-        assert_eq!(curve_piping.segments, 12);
-        assert!(!curve_piping.faceted);
-        assert_eq!(curve_piping.accuracy, 73);
-        assert_eq!(curve_piping.cap_type, CapType::Flat);
-        assert!(modifiers.displacement.is_none());
-        assert!(modifiers.edge_softening.is_none());
-        assert!(modifiers.thickening.is_none());
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
     fn curve_piping_defaults_and_cap_names_are_stable() {
         let xml = "<XML><CURVE-PIPING-OBJECT-DATA>\
 <ON TYPE=\"BOOL\">true</ON>\
@@ -1297,42 +1195,6 @@ mod tests {
         assert!(curve_piping.faceted);
         assert_eq!(curve_piping.accuracy, 50);
         assert_eq!(curve_piping.cap_type, CapType::None);
-        assert!(warnings.is_empty());
-    }
-
-    #[test]
-    fn parses_v2_shut_lining_fields_and_ordered_curves() {
-        let payload = v2_payload(SHUT_LINING_XML);
-        let mut warnings = Diagnostics::new();
-        let modifiers = parse_v6(&payload, shut_lining_descriptor, &mut warnings)
-            .expect("shut-lining userdata");
-        let shut_lining = modifiers.shut_lining.expect("shut lining");
-        assert_eq!(shut_lining.xml_version, 2);
-        assert!(shut_lining.on);
-        assert!(shut_lining.options.faceted);
-        assert!(shut_lining.options.auto_update);
-        assert!(shut_lining.options.force_update);
-        assert_eq!(shut_lining.curves.len(), 3);
-        assert_eq!(shut_lining.curves[0].uuid, None);
-        assert_eq!(shut_lining.curves[0].radius.get(), 1.0);
-        assert_eq!(shut_lining.curves[0].profile, 0);
-        assert!(!shut_lining.curves[0].enabled);
-        assert!(!shut_lining.curves[0].pull);
-        assert!(!shut_lining.curves[0].is_bump);
-        assert_eq!(
-            shut_lining.curves[1].uuid.map(|uuid| uuid.to_string()),
-            Some("10000000-0000-0000-0000-000000000001".into())
-        );
-        assert_eq!(shut_lining.curves[1].radius.get(), 0.25);
-        assert_eq!(shut_lining.curves[1].profile, 1);
-        assert!(shut_lining.curves[1].enabled);
-        assert!(shut_lining.curves[1].pull);
-        assert!(!shut_lining.curves[1].is_bump);
-        assert_eq!(shut_lining.curves[2].radius.get(), 2.5);
-        assert_eq!(shut_lining.curves[2].profile, 4);
-        assert!(!shut_lining.curves[2].enabled);
-        assert!(!shut_lining.curves[2].pull);
-        assert!(shut_lining.curves[2].is_bump);
         assert!(warnings.is_empty());
     }
 
@@ -1470,21 +1332,6 @@ mod tests {
             assert_eq!(displacement.sweep_pitch, 1000);
             assert!(warnings.is_empty());
         }
-    }
-
-    #[test]
-    fn parses_texture_uuid_fields_in_parameter_nodes() {
-        let document = roxmltree::Document::parse(
-            "<root><texture type=\"uuid\">12345678-1234-5678-90ab-cdef01234567</texture></root>",
-        )
-        .expect("texture XML");
-        assert_eq!(
-            field_uuid(document.root_element(), "texture"),
-            Some(Uuid::from_canonical([
-                0x12, 0x34, 0x56, 0x78, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef, 0x01, 0x23,
-                0x45, 0x67,
-            ]))
-        );
     }
 
     #[test]

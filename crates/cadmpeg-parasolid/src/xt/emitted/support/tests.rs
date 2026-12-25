@@ -119,8 +119,6 @@ fn a_span_over_several_b_surface_pieces_is_not_resolved() {
     assert!(crosses(&flat, &along_u, 0.0, 1.0));
 }
 
-/// The fit that resolves knot lines is within the bound; the fit judged by
-/// samples alone misses the ridge by more than 1e-3 mm.
 #[test]
 fn a_fit_resolves_a_ridge_narrower_than_its_samples() {
     use crate::xt::emitted::fit::{fit_curve, FIT_TOLERANCE_MM};

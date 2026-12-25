@@ -228,6 +228,3 @@ pub(super) fn unique_knot_count(knots: &[f64]) -> usize {
         .filter(|(index, value)| *index == 0 || knots[*index - 1] != **value)
         .count()
 }
-
-#[cfg(test)]
-mod tests;

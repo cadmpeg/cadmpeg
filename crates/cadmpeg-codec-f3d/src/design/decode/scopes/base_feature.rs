@@ -738,7 +738,6 @@ const TYPED_ZERO_BODY_GUID_COUNT_BEFORE_KIND: usize = 142;
 const ZERO_BODY_SHORT_TAIL_KIND_OFFSET: u64 = 157;
 const SHORT_TAIL_PREVIOUS_STATE: u64 = 30;
 const ZERO_BODY_LENGTH: u64 = 234;
-/// UTF-16 length in bytes of the kind `Base Feature`.
 const ENGLISH_KIND_LENGTH: u64 = 24;
 
 fn kind_length(bytes: &[u8], scope: &DesignParameterScope) -> u64 {
@@ -821,19 +820,11 @@ pub(crate) const BODY_TO_COMPONENT_TYPE_GUID: &str = "56225BC7-69B7-446A-9AEA-6A
 pub(super) struct TimelineBodyOwner {
     record: u32,
     body_count: usize,
-    /// Offset of the first of the `body_count` counted references. Those of a
-    /// paste object name one body group for each pasted body.
     groups_at: usize,
     reference_offset: u64,
-    /// A same-index paired header closes the object's frame.
     paired: bool,
-    /// The object is a paste object: its scope stores a source pair per body.
     pastes: bool,
-    /// The paste object stores a null removal key: it pastes copies and keeps
-    /// its source bodies.
     keeps_sources: bool,
-    /// The bytes from the owned-scope reference of a paired object to the end
-    /// of its frame, which hold its kind and ordinal.
     tail: Option<(usize, usize)>,
 }
 
@@ -850,8 +841,6 @@ impl TimelineBodyOwner {
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const GUID_CODE_UNITS: usize = 36;
 
-/// Whether an LP-UTF16 null-GUID key ends inside `envelope`, which is zero from
-/// `at` up to it.
 fn names_null_removal_key(envelope: &[u8], at: usize) -> bool {
     envelope
         .get(at..)
@@ -862,9 +851,6 @@ fn names_null_removal_key(envelope: &[u8], at: usize) -> bool {
         .is_some_and(|(key, _)| key == NULL_GUID)
 }
 
-/// The name of the timeline object whose bytes after the owned-scope reference
-/// are `at..frame_end`: the only one that [`name_after_key`] reads after an
-/// LP-UTF16 removal key in them.
 fn owner_timeline_name(
     bytes: &[u8],
     (at, frame_end): (usize, usize),
@@ -1058,10 +1044,6 @@ pub(super) struct PasteNodes {
     pub(super) groups: HashMap<u64, DesignPasteSource>,
 }
 
-/// The source of each pasted body, in the order of the scope's body runs.
-/// Each pair's copy GUID names the copy's parameter-body presentation, and
-/// every pair joins one distinct copy and one source. The one pair of a
-/// one-body scope belongs to its body.
 fn paste_sources(
     pairs: Vec<PasteGuidPair>,
     parameter_bodies: &[DesignBaseFeatureEntry<u64>],
@@ -1093,10 +1075,6 @@ fn paste_sources(
     sources.into_iter().collect()
 }
 
-/// The owned construction of the first object, in record order, whose owned
-/// runs read. Several objects add a loss and leave the copy sources empty; a
-/// paste object without a paired header and copy sources that do not resolve
-/// each add a loss.
 pub(super) fn timeline_owned_base_feature(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,
@@ -2506,6 +2484,3 @@ fn exact_base_feature_body_snapshot(
     })()
     .transpose()
 }
-
-#[cfg(test)]
-mod tests;

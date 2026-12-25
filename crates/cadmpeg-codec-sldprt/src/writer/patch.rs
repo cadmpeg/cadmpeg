@@ -47,23 +47,14 @@ pub(crate) use difference::Expected;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Edit {
-    /// The expression of a parameter.
     Parameter(ParameterId),
-    /// The name of a feature.
     FeatureName(FeatureId),
-    /// The stated suppression of a feature.
     Suppressed(FeatureId),
-    /// The reversal of an extrusion, cleared.
     ExtrudeReversed(FeatureId),
-    /// The curve of a planar sketch entity.
     EntityGeometry(SketchEntityId),
-    /// The curve of a spatial sketch entity.
     SpatialEntityGeometry(SpatialSketchEntityId),
-    /// The name of a configuration.
     ConfigurationName(ConfigurationId),
-    /// The value of a parameter in a configuration.
     ConfigurationValue(ConfigurationId, ParameterId),
-    /// The active configuration of a scope.
     ActiveConfiguration(ProductDefinitionId),
 }
 
@@ -214,19 +205,14 @@ impl From<EditError> for Unwritable {
 pub(super) struct Patcher<'a> {
     ctx: &'a DecodeContext<'a>,
     token: NativeToken,
-    /// The document of the write.
     read: &'a CadIr,
-    /// The decode of its retained source.
     stored: &'a CadIr,
     image: &'a RetainedImage<'a>,
-    /// What the decode of the source read, with each written edit applied.
     source: DesignRead,
     native: SldprtNative,
     written: CadIr,
-    /// `stored` with each written edit applied, and what it derives.
     replayed: CadIr,
     edits: Vec<Edit>,
-    /// The edits that are not written, each with why.
     refused: Vec<DesignEdit>,
     renames: Vec<FeatureInputRename>,
     values: HashSet<ParameterId>,

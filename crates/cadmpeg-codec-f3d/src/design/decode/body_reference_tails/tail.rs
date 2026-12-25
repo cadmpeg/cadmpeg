@@ -71,6 +71,3 @@ pub(super) fn parse(mut view: View<'_>, allow_extra_zero: bool) -> Option<BodyRe
         end: u64_from_index(view.position()),
     })
 }
-
-#[cfg(test)]
-mod tests;

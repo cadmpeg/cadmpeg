@@ -754,11 +754,6 @@ pub(super) fn resolve_sketch_point_selection(
     .map_err(CodecError::Malformed)
 }
 
-/// The construction reference of a `WorkPlane` whose frame comes from its
-/// placement construction: the local `extraOffset` target of the one placement
-/// construction that the scope names, when that placement is the scope's first
-/// reference, has the three-point `refType`, and names no plane, edge, or value
-/// reference.
 pub(crate) fn placement_reference(
     scope: &DesignParameterScope,
     placements: &[DesignPlacementConstruction],
@@ -805,10 +800,6 @@ pub(crate) fn bind_placement_three_point(
     None
 }
 
-/// Bind the exact three-vertex construction carried by a `WorkPlane` scope. A
-/// scope whose frame comes from its placement construction takes that solved
-/// frame with the construction. Returns the losses of the constructions that
-/// no solved frame takes.
 pub(crate) fn bind_work_plane_constructions(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],

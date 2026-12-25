@@ -57,10 +57,6 @@ impl ItemTails<'_> {
         (*own == item).then_some(scope)
     }
 
-    /// The associated references of the tail that follows the LP-UTF16 kind
-    /// at `kind_at` in `record`: a counted run before the three state bytes
-    /// and the tracked-results reference. A tail with a nonzero state byte or a
-    /// set no-result flag states no current result, and gives none.
     fn associated(&self, record: &[u8], kind_at: usize) -> Option<Vec<u64>> {
         let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=KIND_UNITS)?;
         let label_at = kind_end.checked_add(tail::LABEL_LENGTH)?;

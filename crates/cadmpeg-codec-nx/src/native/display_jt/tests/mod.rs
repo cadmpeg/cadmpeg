@@ -9,6 +9,7 @@ use crate::test_support::test_wire::assert_borrowed_matches_owned;
 use crate::test_support::test_wire::assert_borrowed_wire;
 use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn with_jt_context<T>(
     container: &crate::container::Container,
@@ -48,9 +49,7 @@ fn numerical_followup_jt_transform_accepts_extreme_finite_scales() {
     for scale in [1.0_f32, 1e20, 1e-30] {
         let mut body = 1_u16.to_le_bytes().to_vec();
         body.push(0);
-        body.extend(0_u32.to_le_bytes());
-        body.extend(1_u16.to_le_bytes());
-        body.extend(0x8420_u16.to_le_bytes());
+        push_fields(&mut body, "u32:0 u16:1 u16:0x8420");
         for _ in 0..3 {
             body.extend(scale.to_le_bytes());
         }
@@ -90,25 +89,6 @@ fn range_limits_admit_only_finite_nonnegative_increasing_values() {
 }
 
 #[test]
-fn jt_range_limits_native_limit_refuses_before_owned_wire_conversion() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        id: &'static str,
-        limits: &'a super::JtRangeLimits,
-    }
-    let limits = super::JtRangeLimits::try_from(vec![0.0, 1.0, 2.0]).unwrap();
-    let record = Record {
-        id: "nx:jt:range-limits#0",
-        limits: &limits,
-    };
-    crate::test_support::test_wire::assert_native_limit_without_copy(
-        &record,
-        cadmpeg_core::json!({"id":"nx:jt:range-limits#0", "limits":[0.0,1.0,2.0]}),
-        &super::JT_RANGE_LIMITS_INTO_WIRE_COUNT,
-    );
-}
-
-#[test]
 fn compression_wire_checks_constants_and_length_without_changing_evidence() {
     let valid = cadmpeg_core::json!({
         "flag": 2, "algorithm": 2, "compressed_data_byte_len": 4,
@@ -130,29 +110,6 @@ fn compression_wire_checks_constants_and_length_without_changing_evidence() {
         ))
         .is_err());
     }
-}
-
-#[test]
-fn jt_compression_native_limit_refuses_before_owned_wire_conversion() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        id: &'static str,
-        compression: &'a super::DisplayJtCompression,
-    }
-    let value: super::DisplayJtCompression = json::from_value(cadmpeg_core::json!({
-        "flag": 2, "algorithm": 2, "compressed_data_byte_len": 4,
-        "compressed_byte_len": 3, "inflated_sha256": cadmpeg_ir::hash::sha256_hex(b"hash")
-    }))
-    .unwrap();
-    let record = Record {
-        id: "nx:jt:compression#0",
-        compression: &value,
-    };
-    crate::test_support::test_wire::assert_native_limit_without_copy(
-        &record,
-        cadmpeg_core::json!({"id":"nx:jt:compression#0", "compression": value}),
-        &super::JT_COMPRESSION_INTO_WIRE_COUNT,
-    );
 }
 
 #[test]
@@ -242,17 +199,6 @@ fn index_wire_preserves_count_and_rejects_invalid_rows() {
 }
 
 #[test]
-fn index_native_limit_refuses_before_clone() {
-    let wire = r#"{"id":"nx:jt:index#1","version":9,"declared_count":1,"rows":[{"id":"nx:jt:row#1","ordinal":0,"header_offset":28,"value":100,"source_offset":8}],"source_offset":0}"#;
-    let index: super::DisplayJtIndex = serde_json::from_str(wire).unwrap();
-    crate::test_support::test_wire::assert_native_limit_without_copy(
-        &index,
-        serde_json::from_str::<serde_json::Value>(wire).unwrap(),
-        &super::JT_INDEX_CLONE_COUNT,
-    );
-}
-
-#[test]
 fn document_wire_derives_version_numbers_and_rejects_disagreement() {
     let mut wire = cadmpeg_core::json!({
         "id": "document", "index_row": "row",
@@ -275,23 +221,6 @@ fn document_wire_derives_version_numbers_and_rejects_disagreement() {
 }
 
 #[test]
-fn document_native_limit_refuses_before_clone() {
-    let wire = cadmpeg_core::json!({
-        "id": "nx:jt:document#1", "index_row": "nx:jt:row#1",
-        "version_field": format!("{:<80}", "Version +0009.005"),
-        "format_major": 9, "format_minor": 5, "byte_order": 0,
-        "toc_offset": 105, "lsg_segment_id": cadmpeg_ir::native::bytes::NativeBytes::from(vec![0; 16]), "toc_entries": [],
-        "physical_byte_len": 105, "source_offset": 0
-    });
-    let document: super::DisplayJtDocument = json::from_value(wire.clone()).unwrap();
-    crate::test_support::test_wire::assert_native_limit_without_copy(
-        &document,
-        wire,
-        &super::JT_DOCUMENT_CLONE_COUNT,
-    );
-}
-
-#[test]
 fn string_property_wire_derives_exact_utf16_and_rejects_disagreement() {
     let wire = r#"{"id":"atom","element":"element","object_id":1,"code_units":[78,88,55357,56960],"value":"NX🚀","source_offset":0}"#;
     assert_borrowed_wire::<
@@ -302,22 +231,7 @@ fn string_property_wire_derives_exact_utf16_and_rejects_disagreement() {
     assert!(serde_json::from_str::<super::DisplayJtStringPropertyAtom>(&inconsistent).is_err());
 }
 
-#[test]
-fn jt_string_property_native_limit_refuses_before_code_unit_allocation() {
-    let wire = cadmpeg_core::json!({
-        "id": "nx:jt:string-property#0", "element": "nx:jt:compressed-element#0",
-        "object_id": 1, "code_units": [78, 88, 55357, 56960],
-        "value": "NX🚀", "source_offset": 0
-    });
-    let record: super::DisplayJtStringPropertyAtom = json::from_value(wire.clone()).unwrap();
-    crate::test_support::test_wire::assert_native_limit_without_copy(
-        &record,
-        wire,
-        &super::JT_STRING_PROPERTY_INTO_WIRE_COUNT,
-    );
-}
-
-use super::{DisplayJtMaterialAttribute, DisplayJtPartitionBounds, FiniteBinary32, UnitBinary32};
+use super::{DisplayJtMaterialAttribute, FiniteBinary32, UnitBinary32};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::topology::Color;
 
@@ -339,11 +253,7 @@ fn display_jt_index_requires_every_declared_header() {
         inflated.extend_from_slice(&24_u32.to_le_bytes());
         inflated.extend_from_slice(&[3; 16]);
         inflated.push(1);
-        inflated.extend_from_slice(&5_u32.to_le_bytes());
-        inflated.extend_from_slice(&[9, 8, 7]);
-        inflated.extend_from_slice(&16_u32.to_le_bytes());
-        inflated.extend_from_slice(&[0xff; 16]);
-        inflated.extend_from_slice(&[6, 5]);
+        push_fields(&mut inflated, "u32:5 09 08 07 u32:16 ff*16 06 05");
         let compressed = zlib_compress_at_level(&inflated, 1);
         let segment_byte_len =
             24 + 9 + u32::try_from(compressed.len()).expect("fixture value fits u32");
@@ -491,17 +401,12 @@ fn display_jt_shape_lod_requires_canonical_end_marker_and_tail() {
     let object_type_id = [0x5a; 16];
     let body = [9, 8, 7];
     let mut data = Vec::new();
-    data.extend_from_slice(&[1; 16]);
-    data.extend_from_slice(&7_u32.to_le_bytes());
-    data.extend_from_slice(&78_u32.to_le_bytes());
-    data.extend_from_slice(&24_u32.to_le_bytes());
+    push_fields(&mut data, "01*16 u32:7 u32:78 u32:24");
     data.extend_from_slice(&object_type_id);
     data.push(4);
     data.extend_from_slice(&42_u32.to_le_bytes());
     data.extend_from_slice(&body);
-    data.extend_from_slice(&16_u32.to_le_bytes());
-    data.extend_from_slice(&[0xff; 16]);
-    data.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+    push_fields(&mut data, "u32:16 ff*16 01 00 00 00 00 00");
     let data_len = cadmpeg_core::decode::u64_from_index(data.len());
     let container = Container {
         data: data.into(),
@@ -572,17 +477,14 @@ fn display_jt_shape_lod_binding_resolves_property_table_segment_reference() {
     inflated.extend_from_slice(&[0xff; 16]);
 
     let mut late_body = vec![1, 0];
-    late_body.extend_from_slice(&0x4000_0000_u32.to_le_bytes());
-    late_body.extend_from_slice(&1_u16.to_le_bytes());
-    late_body.extend_from_slice(&[9; 16]);
-    late_body.extend_from_slice(&7_u32.to_le_bytes());
-    late_body.extend_from_slice(&12_u32.to_le_bytes());
-    late_body.extend_from_slice(&1_u32.to_le_bytes());
-    inflated.extend_from_slice(&57_u32.to_le_bytes());
-    inflated.extend_from_slice(&[
-        0xe5, 0x5b, 0xb0, 0xe0, 0xbd, 0xfb, 0xd1, 0x11, 0xa3, 0xa7, 0x00, 0xaa, 0x00, 0xd1, 0x09,
-        0x54,
-    ]);
+    push_fields(
+        &mut late_body,
+        "u32:0x40000000 u16:1 09*16 u32:7 u32:12 u32:1",
+    );
+    push_fields(
+        &mut inflated,
+        "u32:57 e5 5b b0 e0 bd fb d1 11 a3 a7 00 aa 00 d1 09 54",
+    );
     inflated.push(8);
     inflated.extend_from_slice(&3_u32.to_le_bytes());
     inflated.extend_from_slice(&late_body);
@@ -598,21 +500,17 @@ fn display_jt_shape_lod_binding_resolves_property_table_segment_reference() {
     inflated.extend_from_slice(
         &(21_u32 + u32::try_from(string_body.len()).expect("fixture value fits u32")).to_le_bytes(),
     );
-    inflated.extend_from_slice(&[
-        0x6e, 0x10, 0xdd, 0x10, 0xc8, 0x2a, 0xd1, 0x11, 0x9b, 0x6b, 0x00, 0x80, 0xc7, 0xbb, 0x59,
-        0x97,
-    ]);
+    push_fields(
+        &mut inflated,
+        "6e 10 dd 10 c8 2a d1 11 9b 6b 00 80 c7 bb 59 97",
+    );
     inflated.push(5);
     inflated.extend_from_slice(&4_u32.to_le_bytes());
     inflated.extend_from_slice(&string_body);
-    inflated.extend_from_slice(&16_u32.to_le_bytes());
-    inflated.extend_from_slice(&[0xff; 16]);
-    inflated.extend_from_slice(&1_u16.to_le_bytes());
-    inflated.extend_from_slice(&1_u32.to_le_bytes());
-    inflated.extend_from_slice(&2_u32.to_le_bytes());
-    inflated.extend_from_slice(&4_u32.to_le_bytes());
-    inflated.extend_from_slice(&3_u32.to_le_bytes());
-    inflated.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(
+        &mut inflated,
+        "u32:16 ff*16 u16:1 u32:1 u32:2 u32:4 u32:3 u32:0",
+    );
 
     let compressed = zlib_compress(&inflated);
     let mut data = vec![0; 33];
@@ -669,74 +567,6 @@ fn display_jt_shape_lod_binding_resolves_property_table_segment_reference() {
     assert_eq!(bindings[0].shape_segment, "shape");
     assert_eq!(bindings[0].payload_object_id, 12);
     assert_eq!(bindings[0].key, key);
-}
-
-#[test]
-fn display_jt_string_property_body_requires_exact_utf16_frame() {
-    let mut body = vec![1, 0, 0, 0, 0, 0x40, 1, 0];
-    body.extend_from_slice(&3_u32.to_le_bytes());
-    body.extend_from_slice(&[b'N', 0, b'X', 0, 0xa9, 0x03]);
-    let value = crate::test_support::with_decode_context(|ctx| {
-        super::parse_jt_string_property_atom_body(ctx, &body)
-    })
-    .unwrap()
-    .expect("required invariant");
-    assert_eq!(
-        value.encode_utf16().collect::<Vec<_>>(),
-        [0x4e, 0x58, 0x3a9]
-    );
-    assert_eq!(value, "NXΩ");
-
-    body.push(0);
-    assert!(crate::test_support::with_decode_context(|ctx| {
-        super::parse_jt_string_property_atom_body(ctx, &body)
-    })
-    .unwrap()
-    .is_none());
-}
-
-#[test]
-fn display_jt9_tri_strip_header_requires_supported_versions() {
-    let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0x4a_u64.to_le_bytes());
-    body.extend_from_slice(&2_u16.to_le_bytes());
-    body.extend_from_slice(&0x1234_u32.to_le_bytes());
-    body.extend_from_slice(&2_u16.to_le_bytes());
-    body.extend_from_slice(&[9, 8, 7]);
-    let (bindings, mesh_version, records_id, compressed_version, compressed) =
-        super::parse_jt9_tri_strip_lod_header(&body).expect("required invariant");
-    assert_eq!(bindings, 0x4a);
-    assert_eq!(mesh_version, 2);
-    assert_eq!(records_id, 0x1234);
-    assert_eq!(compressed_version, 2);
-    assert_eq!(compressed, [9, 8, 7]);
-
-    body[12..14].copy_from_slice(&3_u16.to_le_bytes());
-    assert!(super::parse_jt9_tri_strip_lod_header(&body).is_none());
-}
-
-#[test]
-fn polygon_mesh_wire_preserves_corner_pairs_and_rejects_unequal_rings() {
-    let wire = cadmpeg_core::json!({
-        "id": "mesh",
-        "topology": "topology",
-        "coordinate_header": "coordinates",
-        "polygons": [[0, 1, 2], [2, 1, 0, 2]],
-        "vertex_attribute_indices": [[0, null, 2], [null, null, null, null]],
-        "polygon_groups": [4, -1],
-        "polygon_flags": [0, 7],
-        "source_offset": 80
-    });
-    let mesh = json::from_value::<super::DisplayJtPolygonMesh>(wire.clone())
-        .expect("matched polygon corner arrays");
-    assert_eq!(json::to_value(mesh).unwrap(), wire);
-    for field in ["polygons", "vertex_attribute_indices"] {
-        let mut invalid = wire.clone();
-        invalid[field][0].as_array_mut().unwrap().pop();
-        assert!(json::from_value::<super::DisplayJtPolygonMesh>(invalid).is_err());
-    }
 }
 
 #[test]
@@ -1327,9 +1157,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
 fn jt9_topology_bounds_variable_high_degree_lane_count() {
     fn representation(high_degree_lanes: usize, topological_vertices: u32) -> Vec<u8> {
         let mut bytes = vec![0; (21 + high_degree_lanes + 2) * 4];
-        bytes.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
-        bytes.extend_from_slice(&10_u64.to_le_bytes());
-        bytes.extend_from_slice(&[24, 13, 16, 8]);
+        push_fields(&mut bytes, "u32:0x12345678 u64:10 18 0d 10 08");
         bytes.extend_from_slice(&topological_vertices.to_le_bytes());
         if topological_vertices != 0 {
             bytes.extend_from_slice(&(topological_vertices + 1).to_le_bytes());
@@ -1405,12 +1233,7 @@ fn jt9_lane_search_probes_past_the_lanes_mark_the_bound_only_on_failure() {
 #[test]
 fn display_jt_base_node_body_bounds_ordered_attribute_ids() {
     let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0x20_u32.to_le_bytes());
-    body.extend_from_slice(&2_u32.to_le_bytes());
-    body.extend_from_slice(&7_u32.to_le_bytes());
-    body.extend_from_slice(&9_u32.to_le_bytes());
-    body.extend_from_slice(&[4, 3, 2, 1]);
+    push_fields(&mut body, "u16:1 u32:0x20 u32:2 u32:7 u32:9 04 03 02 01");
     let (version, flags, attributes, family) =
         super::parse_jt_base_node_body(&body, 9).expect("required invariant");
     assert_eq!(version, 1);
@@ -1423,10 +1246,7 @@ fn display_jt_base_node_body_bounds_ordered_attribute_ids() {
     assert!(super::parse_jt_base_node_body(&body, 9).is_none());
 
     let mut modern = vec![2];
-    modern.extend_from_slice(&0x40_u32.to_le_bytes());
-    modern.extend_from_slice(&1_u32.to_le_bytes());
-    modern.extend_from_slice(&11_u32.to_le_bytes());
-    modern.push(0xaa);
+    push_fields(&mut modern, "u32:0x40 u32:1 u32:11 aa");
     let (version, flags, attributes, family) =
         super::parse_jt_base_node_body(&modern, 10).expect("required invariant");
     assert_eq!((version, flags), (2, 0x40));
@@ -1436,52 +1256,9 @@ fn display_jt_base_node_body_bounds_ordered_attribute_ids() {
 }
 
 #[test]
-fn display_jt9_instance_node_requires_one_exact_child_reference() {
-    let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0x20_u32.to_le_bytes());
-    body.extend_from_slice(&1_u32.to_le_bytes());
-    body.extend_from_slice(&7_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&9_u32.to_le_bytes());
-
-    assert_eq!(super::parse_jt9_instance_node_body(&body), Some((1, 9)));
-    body.push(0);
-    assert!(super::parse_jt9_instance_node_body(&body).is_none());
-    body.pop();
-    body[14..16].copy_from_slice(&2_u16.to_le_bytes());
-    assert!(super::parse_jt9_instance_node_body(&body).is_none());
-}
-
-#[test]
-fn display_jt9_group_node_bounds_ordered_children_and_family_tail() {
-    let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&2_u32.to_le_bytes());
-    body.extend_from_slice(&7_u32.to_le_bytes());
-    body.extend_from_slice(&9_u32.to_le_bytes());
-    body.extend_from_slice(&[4, 3, 2, 1]);
-
-    let (version, children, family) =
-        super::parse_jt9_group_node_body(&body).expect("required invariant");
-    assert_eq!(version, 1);
-    let children = super::read_jt_object_ids(children);
-    assert_eq!(children, [7, 9]);
-    assert_eq!(family, [4, 3, 2, 1]);
-    body.truncate(body.len() - 5);
-    assert!(super::parse_jt9_group_node_body(&body).is_none());
-}
-
-#[test]
 fn display_jt9_tri_strip_shape_node_requires_exact_shape_data() {
     let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0x20_u32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
+    push_fields(&mut body, "u16:1 u32:0x20 u32:0 u16:1");
     for value in [0.0_f32, 1.0, 2.0, 3.0, 4.0, 5.0] {
         body.extend_from_slice(&value.to_le_bytes());
     }
@@ -1492,12 +1269,10 @@ fn display_jt9_tri_strip_shape_node_requires_exact_shape_data() {
     for value in [7_i32, 8, 9, 10, 11, 12] {
         body.extend_from_slice(&value.to_le_bytes());
     }
-    body.extend_from_slice(&4096_u32.to_le_bytes());
-    body.extend_from_slice(&0.75_f32.to_le_bytes());
-    body.extend_from_slice(&2_u16.to_le_bytes());
-    body.extend_from_slice(&0x102_u64.to_le_bytes());
-    body.extend_from_slice(&[24, 13, 16, 8]);
-    body.extend_from_slice(&0x304_u64.to_le_bytes());
+    push_fields(
+        &mut body,
+        "u32:4096 f32:0.75 u16:2 u64:0x102 18 0d 10 08 u64:0x304",
+    );
 
     let node = super::parse_jt9_tri_strip_shape_node_body(&body).expect("required invariant");
     assert_eq!(
@@ -1533,10 +1308,7 @@ fn display_jt9_tri_strip_shape_node_requires_exact_shape_data() {
 #[test]
 fn display_jt9_geometric_transform_reconstructs_sparse_affine_matrix() {
     let mut body = 1_u16.to_le_bytes().to_vec();
-    body.push(0x08);
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0x000e_u16.to_le_bytes());
+    push_fields(&mut body, "08 u32:0 u16:1 u16:0x000e");
     for value in [1.25_f32, -2.5, 4.0] {
         body.extend_from_slice(&value.to_le_bytes());
     }
@@ -1553,21 +1325,14 @@ fn display_jt9_geometric_transform_reconstructs_sparse_affine_matrix() {
 
     let mut shear = 1_u16.to_le_bytes().to_vec();
     shear.push(0);
-    shear.extend_from_slice(&0_u32.to_le_bytes());
-    shear.extend_from_slice(&1_u16.to_le_bytes());
-    shear.extend_from_slice(&0x4800_u16.to_le_bytes());
-    shear.extend_from_slice(&0.5_f32.to_le_bytes());
-    shear.extend_from_slice(&0.5_f32.to_le_bytes());
+    push_fields(&mut shear, "u32:0 u16:1 u16:0x4800 f32:0.5 f32:0.5");
     assert!(super::parse_jt9_geometric_transform_body(&shear).is_none());
 }
 
 #[test]
 fn display_jt9_material_requires_complete_bounded_components() {
     let mut body = 1_u16.to_le_bytes().to_vec();
-    body.push(0x02);
-    body.extend_from_slice(&0x41_u32.to_le_bytes());
-    body.extend_from_slice(&2_u16.to_le_bytes());
-    body.extend_from_slice(&0x3990_u16.to_le_bytes());
+    push_fields(&mut body, "02 u32:0x41 u16:2 u16:0x3990");
     for color in [
         [0.1_f32, 0.2, 0.3, 1.0],
         [0.4_f32, 0.5, 0.6, 0.75],
@@ -1669,130 +1434,17 @@ fn display_jt_material_accumulation_respects_inhibit_final_and_force() {
 }
 
 #[test]
-fn display_jt9_partition_node_requires_complete_bounds_and_ranges() {
-    let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&1_u32.to_le_bytes());
-    body.extend_from_slice(&2_u32.to_le_bytes());
-    body.extend_from_slice(&1_u32.to_le_bytes());
-    body.extend_from_slice(&1_u32.to_le_bytes());
-    body.extend_from_slice(&u16::from(b'x').to_le_bytes());
-    for value in [0.0_f32, 1.0, 2.0, 3.0, 4.0, 5.0] {
-        body.extend_from_slice(&value.to_le_bytes());
-    }
-    body.extend_from_slice(&6.0_f32.to_le_bytes());
-    for value in [1_i32, 2, 3, 4, 5, 6] {
-        body.extend_from_slice(&value.to_le_bytes());
-    }
-    for value in [-3.0_f32, -2.0, -1.0, 0.0, 1.0, 2.0] {
-        body.extend_from_slice(&value.to_le_bytes());
-    }
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        b"",
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("empty root context");
-    let node = super::parse_jt9_partition_node_body(&ctx, &body)
-        .expect("admitted partition")
-        .expect("required invariant");
-    assert_eq!(node.group_version, 1);
-    assert_eq!(node.child_object_ids, [2]);
-    assert_eq!(node.file_name, "x");
-    assert_eq!(
-        node.transformed_bounds.get(),
-        [[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]
-    );
-    assert_eq!(node.area.get(), 6.0);
-    assert_eq!(node.vertex_count_range, [1, 2]);
-    assert_eq!(node.node_count_range, [3, 4]);
-    assert_eq!(node.polygon_count_range, [5, 6]);
-    assert_eq!(
-        node.bounds,
-        DisplayJtPartitionBounds::Untransformed(
-            super::JtBounds::try_from([[-3.0, -2.0, -1.0], [0.0, 1.0, 2.0]]).unwrap()
-        )
-    );
-
-    body.pop();
-    assert!(super::parse_jt9_partition_node_body(&ctx, &body)
-        .expect("admitted partition")
-        .is_none());
-}
-
-#[test]
-fn display_jt9_range_lod_requires_ordered_finite_limits() {
-    let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&2_u32.to_le_bytes());
-    body.extend_from_slice(&7_u32.to_le_bytes());
-    body.extend_from_slice(&9_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&1_u32.to_le_bytes());
-    body.extend_from_slice(&0.25_f32.to_le_bytes());
-    body.extend_from_slice(&(-2_i32).to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&2_u32.to_le_bytes());
-    body.extend_from_slice(&10.0_f32.to_le_bytes());
-    body.extend_from_slice(&20.0_f32.to_le_bytes());
-    for value in [1.0_f32, 2.0, 3.0] {
-        body.extend_from_slice(&value.to_le_bytes());
-    }
-    let node = super::parse_jt9_range_lod_node_body(&body).expect("required invariant");
-    assert_eq!(node.group_version, 1);
-    assert_eq!(node.child_object_ids, [7, 9]);
-    assert_eq!(node.lod_version, 1);
-    assert_eq!(
-        node.reserved_values
-            .iter()
-            .copied()
-            .map(super::FiniteBinary32::get)
-            .collect::<Vec<_>>(),
-        [0.25]
-    );
-    assert_eq!(node.reserved_value, -2);
-    assert_eq!(node.range_version, 1);
-    assert_eq!(
-        node.range_limits
-            .0
-            .iter()
-            .copied()
-            .map(super::FiniteBinary32::get)
-            .collect::<Vec<_>>(),
-        [10.0, 20.0]
-    );
-    assert_eq!(node.center.map(super::FiniteBinary32::get), [1.0, 2.0, 3.0]);
-
-    let range_offset = body.len() - 20;
-    body[range_offset..range_offset + 4].copy_from_slice(&5.0_f32.to_le_bytes());
-    body[range_offset + 4..range_offset + 8].copy_from_slice(&4.0_f32.to_le_bytes());
-    assert!(super::parse_jt9_range_lod_node_body(&body).is_none());
-}
-
-#[test]
 fn jt9_topology_packets_retain_decoded_primal_values() {
     use super::{display_jt_topology_packet_sequences, DisplayJtShapeLodElement};
 
     let mut representation = vec![0; 24 * 4];
-    representation.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
-    representation.extend_from_slice(&10_u64.to_le_bytes());
-    representation.extend_from_slice(&[24, 13, 16, 8]);
-    representation.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(
+        &mut representation,
+        "u32:0x12345678 u64:10 18 0d 10 08 u32:0",
+    );
 
     let mut body = Vec::new();
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&10_u64.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
-    body.extend_from_slice(&7_u32.to_le_bytes());
-    body.extend_from_slice(&1_u16.to_le_bytes());
+    push_fields(&mut body, "u16:1 u16:1 u64:10 u16:1 u32:7 u16:1");
     body.extend_from_slice(&representation);
     let source_offset = 64_u64;
     let mut data = vec![

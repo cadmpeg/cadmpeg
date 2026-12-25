@@ -17,11 +17,8 @@ pub(super) const REAL: ValueKind = ValueKind::Quantity(Quantity::REAL);
 
 #[derive(Debug, Clone, PartialEq)]
 enum Held {
-    /// A value of a kind that a record or the text states, where it is read.
     Kind(ValueKind, Option<f64>),
-    /// A number of no stated unit.
     Number(f64),
-    /// An expression of no stated kind.
     Expression,
 }
 

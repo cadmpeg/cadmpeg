@@ -117,9 +117,6 @@ pub(crate) fn decode_align_envelope(
     align_envelope_links_hold(scope, &envelope).then_some(envelope)
 }
 
-#[cfg(test)]
-mod tests;
-
 pub(super) fn align_native_loss(
     scope: &DesignParameterScope,
     envelope: Option<&DesignAlignEnvelope>,

@@ -137,9 +137,7 @@ pub fn bounds_area(links: &[Link], is_line: impl Fn(usize) -> bool) -> bool {
 }
 
 struct Joints {
-    /// The joints of the start and the end of each curve.
     of: Vec<[usize; 2]>,
-    /// The curve of each end at each joint.
     at: Vec<Vec<usize>>,
 }
 

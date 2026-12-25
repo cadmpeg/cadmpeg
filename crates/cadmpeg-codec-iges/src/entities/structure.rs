@@ -1496,16 +1496,12 @@ impl From<CodecError> for PlaneBoundaryError {
     }
 }
 
-/// A closed boundary curve of a plane face, with its traversal against the
-/// neutral loop direction.
 struct PlaneBoundary {
-    /// Its position among the boundaries of the face; the outer one is 0.
     index: usize,
     edge: Edge,
     winding: BoundaryWinding,
 }
 
-/// Reports each boundary of the face of `entry` that has no winding.
 fn push_unresolved_plane_windings(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -1526,9 +1522,6 @@ fn push_unresolved_plane_windings(
     }
 }
 
-/// The boundary at `boundary_index` of a face with the oriented normal
-/// `face_normal`: the curve at Directory sequence `boundary_sequence`, which
-/// closes on the given plane.
 fn plane_boundary(
     index: &ModelIndex<'_>,
     (origin, normal): (Point3, UnitVector3),
@@ -1772,9 +1765,7 @@ struct LostHole {
 
 enum LostChild {
     Malformed,
-    /// The child pointer names no Directory entry.
     Dangling(i64),
-    /// The child at this Directory sequence bounds no hole, and why.
     Unbounded(u32, &'static str),
 }
 
@@ -2138,7 +2129,6 @@ pub(crate) enum PlacementFailure {
     Field,
     /// The finite placement fields compose to a non-finite transform.
     NonFinite,
-    /// The Directory transformation does not resolve.
     Transform(TransformFailure),
 }
 

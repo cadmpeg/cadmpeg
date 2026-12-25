@@ -21,10 +21,8 @@ use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
 
 struct Index<'a> {
     scopes: HashMap<(&'a str, u32), (usize, &'a DesignParameterScope)>,
-    /// By the entity id of the sketch.
     placements: HashMap<(&'a str, u64), usize>,
     sketches: HashMap<&'a SketchId, usize>,
-    /// The sketch that holds a point, by the record of the point.
     points: HashMap<&'a str, usize>,
     entity_scopes: EntityScopes,
 }

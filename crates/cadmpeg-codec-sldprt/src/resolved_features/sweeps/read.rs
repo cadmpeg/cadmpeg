@@ -129,17 +129,10 @@ pub(in crate::resolved_features) fn wire_contact_bodies(
 
 #[derive(Debug, Clone)]
 pub(super) enum Read {
-    /// The object names its wire contact by class, and the contact places the
-    /// path.
     Named(Operand),
-    /// The object names no class for its wire contact, and its one stored body
-    /// places the path.
     Stored(Operand),
-    /// Stored wire contacts do not state which one is the path.
     Ambiguous,
-    /// A class-named wire contact has an incomplete child record.
     Incomplete,
-    /// The object stores no wire contact.
     Absent,
 }
 
@@ -161,16 +154,10 @@ impl Read {
 }
 
 enum Placement {
-    /// A class-named wire contact places the path.
     Named { offset: usize, prefix: usize },
-    /// The one stored wire-contact body that carries the reference, the child
-    /// and a complete source record places the path.
     Stored { offset: usize, prefix: usize },
-    /// Stored wire contacts do not state which one is the path.
     Ambiguous,
-    /// A class-named wire contact has an incomplete child record.
     Incomplete,
-    /// The object stores no wire contact.
     Absent,
 }
 
@@ -252,6 +239,3 @@ pub(super) fn path(lane: &FeatureInputLane, object: Range<usize>) -> Read {
         Read::Named(operand)
     }
 }
-
-#[cfg(test)]
-mod tests;

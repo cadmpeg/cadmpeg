@@ -12,10 +12,24 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::ProceduralCurve;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 use std::collections::BTreeMap;
 use std::fmt;
+
+/// The message of each support side of `curves` that keeps a native parameter
+/// curve without a neutral surface.
+pub fn unmapped_support_charts(curves: &[ProceduralCurve]) -> impl Iterator<Item = String> + '_ {
+    curves.iter().flat_map(|curve| {
+        curve.unmapped_support_sides().map(|side| {
+            format!(
+                "Curve {} support side {side} retains its native pcurve without a neutral surface chart",
+                curve.id
+            )
+        })
+    })
+}
 
 type Kinds = BTreeMap<String, usize>;
 

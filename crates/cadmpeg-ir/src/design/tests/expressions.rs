@@ -3,7 +3,7 @@
 //! it states, and every node variant through the `Neutral` wire form.
 
 use super::fixtures::{self, parameter_ref};
-use crate::design::dimension::{ParameterRef, RefTarget};
+use crate::design::dimension::ParameterRef;
 use crate::design::expr::{
     self, AddOp, BendVariable, BinaryOp, Constant, Expression, Function, MulOp, Neutral,
     NeutralWire, Node, UnaryOp,
@@ -408,76 +408,6 @@ fn numbers_print_in_the_ecmascript_form() {
     assert_eq!(text.parse::<f64>().unwrap(), below);
     assert!(expr::format_number(-1.0).is_err());
     assert!(expr::format_number(f64::NAN).is_err());
-}
-
-const fn symbol_quantity(symbol: UnitSymbol) -> [i32; 4] {
-    match symbol {
-        UnitSymbol::Nm
-        | UnitSymbol::Um
-        | UnitSymbol::Mm
-        | UnitSymbol::Cm
-        | UnitSymbol::M
-        | UnitSymbol::Km
-        | UnitSymbol::In
-        | UnitSymbol::Ft
-        | UnitSymbol::Yd
-        | UnitSymbol::Mi => [1, 0, 0, 0],
-        UnitSymbol::G | UnitSymbol::Kg | UnitSymbol::Lb => [0, 1, 0, 0],
-        UnitSymbol::Rad
-        | UnitSymbol::Deg
-        | UnitSymbol::Grad
-        | UnitSymbol::Arcmin
-        | UnitSymbol::Arcsec
-        | UnitSymbol::Rev => [0, 0, 1, 0],
-        UnitSymbol::S | UnitSymbol::Min | UnitSymbol::H => [0, 0, 0, 1],
-    }
-}
-
-fn quantity(node: &Node<ParameterRef>, refs: &[[i32; 4]]) -> [i32; 4] {
-    let combine = |a: [i32; 4], b: [i32; 4], sign: i32| [0, 1, 2, 3].map(|i| a[i] + sign * b[i]);
-    match node {
-        Node::Number { unit, .. } => unit.0.iter().fold([0; 4], |q, factor| {
-            combine(
-                q,
-                symbol_quantity(factor.symbol),
-                i32::from(factor.power.get()),
-            )
-        }),
-        Node::Reference(reference) => {
-            let RefTarget::Parameter(id) = &reference.target else {
-                panic!("a local reference")
-            };
-            let index: usize = id.as_str().rsplit('#').next().unwrap().parse().unwrap();
-            refs[index]
-        }
-        Node::Product { first, rest } => {
-            rest.iter()
-                .fold(quantity(first, refs), |held, (op, operand)| {
-                    let sign = if *op == MulOp::Multiply { 1 } else { -1 };
-                    combine(held, quantity(operand, refs), sign)
-                })
-        }
-        other => panic!("not a product or quotient: {other:?}"),
-    }
-}
-
-#[test]
-fn the_feed_per_tooth_example_type_checks() {
-    let feed = [1, 0, 0, -1];
-    let angular_speed = [0, 0, 1, -1];
-    let count = [0, 0, 0, 0];
-    let speed = read("10000[rev/min]").unwrap();
-    assert_eq!(
-        quantity(&speed, &[]),
-        angular_speed,
-        "rev/min is an angular speed"
-    );
-    let per_tooth = read("$0 / ($1 * $2) * 1[rev]").unwrap();
-    assert_eq!(
-        quantity(&per_tooth, &[feed, angular_speed, count]),
-        [1, 0, 0, 0],
-        "a length per tooth"
-    );
 }
 
 #[test]

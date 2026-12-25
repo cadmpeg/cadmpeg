@@ -155,29 +155,19 @@ impl From<DesignWorkPointInput> for DesignWorkPointInputWire {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesignWorkPointInputCarrier {
-    /// Persistent edge recipe retained in the native edge-operand arena.
     EdgeRecipe {
-        /// Native `DesignEdgeOperand` identifier.
         operand_id: String,
     },
-    /// Persistent vertex recipe carried directly by this `WorkPoint` input.
     VertexRecipe {
-        /// Exact vertex-recipe envelope.
         recipe: DesignVertexRecipe,
     },
-    /// Persistent entity selection naming one `WorkPlane` scope.
     WorkPlane {
-        /// Exact selection envelope and resolved `WorkPlane` scope.
         selection: DesignWorkPointPlaneSelection,
     },
-    /// Persistent entity selection naming one origin plane.
     OriginPlane {
-        /// Exact selection envelope and origin-plane ordinal (`0` XY, `1` XZ, `2` YZ).
         selection: DesignWorkPointOriginPlaneSelection,
     },
-    /// Direct persistent selection of one sketch point.
     SketchPoint {
-        /// Exact selection envelope and resolved native sketch-point record.
         selection: DesignWorkPointSketchPointSelection,
     },
 }
@@ -670,16 +660,11 @@ fn validate_selection_offsets(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignWorkPointPlaneSelection {
     pub(crate) class_tag: DesignClassTag,
-    /// Asset UUID qualifying the selection namespace.
     asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
     asset_id_offset: u64,
-    /// UUID of the selection context.
     context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
     context_id_offset: u64,
     serialization_form: SelectionSerializationForm,
-    /// Byte offset of the nested identity record.
     identity_record_offset: u64,
     /// Serialized primary identity that names the `WorkPlane` scope.
     pub(crate) primary_identity: u64,
@@ -787,22 +772,14 @@ pub(crate) struct DesignWorkPointPlaneSelectionDraft {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignWorkPointOriginPlaneSelection {
-    /// Source per-file dynamic primary class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Asset UUID qualifying the selection namespace.
     asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
     asset_id_offset: u64,
-    /// UUID of the selection context.
     context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
     context_id_offset: u64,
     serialization_form: SelectionSerializationForm,
-    /// Byte offset of the nested identity record.
     identity_record_offset: u64,
-    /// Serialized primary identity naming the origin plane.
     pub(crate) primary_identity: u64,
-    /// Origin plane ordinal (`0` XY, `1` XZ, `2` YZ).
     pub(crate) plane: u8,
 }
 
@@ -961,18 +938,12 @@ impl DesignWorkPointSketchPointIdentityForm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignWorkPointSketchPointSelection {
     pub(crate) class_tag: DesignClassTag,
-    /// Asset UUID qualifying the selection namespace.
     asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
     asset_id_offset: u64,
-    /// UUID of the selection context.
     context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
     context_id_offset: u64,
     serialization_form: SelectionSerializationForm,
-    /// Byte offset of the nested identity record.
     identity_record_offset: u64,
-    /// Layout of the nested identity record.
     identity_form: DesignWorkPointSketchPointIdentityForm,
     pub(crate) sketch_record_index: u32,
     pub(crate) point_persistent_id: u64,

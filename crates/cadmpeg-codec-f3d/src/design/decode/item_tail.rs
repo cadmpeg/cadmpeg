@@ -31,8 +31,6 @@ const TWO_EPOCHS: usize = ONE_EPOCH + 4;
 
 #[derive(Clone, Copy)]
 struct ResultsForm {
-    /// The length of the slot after the results: a null byte, a reference to
-    /// an owner record, or omitted.
     slot: usize,
     preceding_to_companion: usize,
 }
@@ -59,7 +57,6 @@ const RESULTS_FORMS: [ResultsForm; 4] = [
 pub(super) struct ItemTails<'a> {
     bytes: &'a [u8],
     types: &'a HashMap<u64, Vec<&'a str>>,
-    /// The start and the member end of each primary record.
     frames: HashMap<u64, (usize, usize)>,
 }
 
@@ -99,10 +96,6 @@ impl<'a> ItemTails<'a> {
             .collect()
     }
 
-    /// Whether the associated-reference list before the state bytes at
-    /// `state` of the derive context `item` is empty: a null history-state
-    /// identity, the kind, the ordinal, the zero word, the label, and a zero
-    /// count.
     fn context_links_nothing(&self, item: u64, state: u64) -> bool {
         let Some(&(start, _)) = self.frames.get(&item) else {
             return false;
@@ -134,10 +127,6 @@ impl<'a> ItemTails<'a> {
             .then(|| kind_end.checked_add(tail::ASSOCIATED_COUNT))?
     }
 
-    /// The parameter owners that the ordered reference table of `item` names:
-    /// a u32 count and that many references, before a history-state identity
-    /// and an LP-UTF16 kind. A record with several tables that name an owner
-    /// states none.
     fn parameter_owners(&self, item: u64) -> Vec<u64> {
         let Some(record) = self
             .frames
@@ -242,9 +231,6 @@ impl<'a> ItemTails<'a> {
     }
 }
 
-/// The local references of the ordered reference table whose count is at
-/// `at`: a u32 count, that many references, a history-state identity, and an
-/// LP-UTF16 kind.
 fn reference_table(record: &[u8], at: usize) -> Option<Vec<u64>> {
     let count = usize::try_from(View::u32_le_at(record, at)?).ok()?;
     let mut cursor = at.checked_add(4)?;

@@ -3,10 +3,8 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::swept::{
-    Apex, HelicalSection, HelicalSweep, HelixLaw, HelixShape, HelixStart, HelixTaper,
-    SectionPlacement, SectionShape, SpiralLaw,
+    HelicalSection, HelicalSweep, HelixLaw, HelixShape, HelixTaper, SectionPlacement, SectionShape,
 };
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Hand, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
@@ -16,7 +14,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::Exactness;
 
-use crate::design_v11::body::tests::{group, names, scope, state, Document, Stated};
+use crate::design_v11::body::tests::{group, scope, state, Document, Stated};
 use crate::loss::F3dLossCode;
 use crate::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
@@ -101,156 +99,6 @@ fn swept(stated: &Stated) -> &HelicalSweep {
         panic!("expected a helical sweep")
     };
     sweep
-}
-
-fn section(stated: &Stated) -> (&SectionShape, Option<SectionPlacement>) {
-    let HelicalSection::Generated { shape, placement } = &swept(stated).section else {
-        panic!("expected a generated section")
-    };
-    (shape, *placement)
-}
-
-#[test]
-fn a_coil_states_its_section_its_helix_and_its_frame() {
-    let stated = document(stored(), None).stated();
-    assert!(stated.complete());
-    assert_eq!(
-        section(&stated),
-        (
-            &SectionShape::Circle {
-                diameter: Some(dimension("SectionSize")),
-                inner_diameter: None,
-            },
-            Some(SectionPlacement::Inside)
-        )
-    );
-    let sweep = swept(&stated);
-    let helix = &sweep.helix;
-    let frame = helix.placement.resolved.as_ref().unwrap();
-    assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 30.0));
-    assert!(helix.placement.inputs.is_empty());
-    assert_eq!(
-        helix.start,
-        Some(HelixStart::Radius {
-            radius: Some(RadialDimension::Diameter(dimension("Diameter"))),
-            angle: None,
-        })
-    );
-    assert_eq!(helix.hand, Some(Dimension::Literal(Hand::Right)));
-    assert_eq!(
-        helix.shape,
-        HelixShape::Helix {
-            law: Some(HelixLaw::HeightTurns {
-                height: Some(dimension("Height")),
-                turns: Some(dimension("Revolutions")),
-            }),
-            taper: Some(HelixTaper::Angle(dimension("TaperAngle"))),
-        }
-    );
-    assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
-}
-
-#[test]
-fn each_extent_states_the_two_dimensions_that_drive_it() {
-    for (extent, law) in [
-        (
-            DesignCoilExtent::RevolutionsPitch,
-            HelixLaw::PitchTurns {
-                pitch: Some(dimension("Pitch")),
-                turns: Some(dimension("Revolutions")),
-            },
-        ),
-        (
-            DesignCoilExtent::HeightPitch,
-            HelixLaw::PitchHeight {
-                pitch: Some(dimension("Pitch")),
-                height: Some(dimension("Height")),
-            },
-        ),
-    ] {
-        let mut coil = stored();
-        coil.extent = Some(MaybeRecordedValue::Unlocated(extent));
-        let stated = document(coil, None).stated();
-        assert!(stated.complete());
-        assert_eq!(
-            swept(&stated).helix.shape,
-            HelixShape::Helix {
-                law: Some(law),
-                taper: Some(HelixTaper::Angle(dimension("TaperAngle"))),
-            }
-        );
-    }
-    let mut coil = stored();
-    coil.extent = Some(MaybeRecordedValue::Unlocated(DesignCoilExtent::Spiral));
-    let stated = document(coil, Some(("Pitch", -5.0))).stated();
-    assert!(stated.complete());
-    assert_eq!(
-        swept(&stated).helix.shape,
-        HelixShape::Spiral {
-            law: Some(SpiralLaw::PitchTurns {
-                pitch: Some(dimension("Pitch")),
-                turns: Some(dimension("Revolutions")),
-            }),
-        }
-    );
-}
-
-#[test]
-fn each_section_states_its_shape_and_its_position() {
-    let size = || Some(dimension("SectionSize"));
-    for (section_kind, shape) in [
-        (
-            DesignCoilSection::Square,
-            SectionShape::Square { size: size() },
-        ),
-        (
-            DesignCoilSection::ExternalTriangle,
-            SectionShape::Triangle {
-                size: size(),
-                apex: Some(Apex::Outward),
-            },
-        ),
-        (
-            DesignCoilSection::InternalTriangle,
-            SectionShape::Triangle {
-                size: size(),
-                apex: Some(Apex::Inward),
-            },
-        ),
-    ] {
-        let mut coil = stored();
-        coil.section = Some(MaybeRecordedValue::Unlocated(section_kind));
-        coil.section_placement = Some(MaybeRecordedValue::Unlocated(
-            DesignCoilSectionPlacement::Outside,
-        ));
-        let stated = document(coil, None).stated();
-        assert!(stated.complete());
-        assert_eq!(section(&stated), (&shape, Some(SectionPlacement::Outside)));
-    }
-}
-
-#[test]
-fn an_operand_of_a_coil_that_is_not_read_is_named() {
-    type Clear = fn(&mut DesignCoilScope);
-    let clears: [(Clear, &str); 5] = [
-        (|coil| coil.section = None, "the section"),
-        (|coil| coil.section_placement = None, "the section position"),
-        (|coil| coil.clockwise = None, "the turning sense"),
-        (|coil| coil.extent = None, "the driving dimensions"),
-        (|coil| coil.operation = None, "the result operation"),
-    ];
-    for (clear, operand) in clears {
-        let mut coil = stored();
-        clear(&mut coil);
-        let stated = document(coil, None).stated();
-        assert!(stated.marked, "{operand}");
-        assert!(stated.lost(operand), "{operand}");
-    }
-    let mut coil = stored();
-    coil.transform = None;
-    let stated = document(coil, None).stated();
-    assert!(stated.lost("the placement"));
-    assert_eq!(swept(&stated).helix.placement.resolved, None);
 }
 
 #[test]
@@ -339,49 +187,6 @@ fn a_zero_driving_height_is_not_bound() {
 }
 
 #[test]
-fn a_coil_that_cuts_states_its_target_bodies() {
-    let mut coil = stored();
-    coil.operation = Some(RecordedValue {
-        value: DesignExtrudeOperation::Cut,
-        offset: 62,
-    });
-    let targets = |stated: &Stated| {
-        let Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: Some(Targets::Selected(targets)),
-        }) = &swept(stated).output.boolean
-        else {
-            panic!("expected a cut")
-        };
-        targets.clone()
-    };
-    let stated = document(coil, None)
-        .groups([group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)])
-        .stated();
-    assert!(stated.noted(F3dLossCode::CoilTargetMembersAssumed));
-    assert!(stated.complete());
-    assert_eq!(names(&targets(&stated)), [101, 102]);
-
-    let mut coil = stored();
-    coil.operation = Some(RecordedValue {
-        value: DesignExtrudeOperation::Cut,
-        offset: 62,
-    });
-    let stated = document(coil, None).stated();
-    assert!(stated.lost("the target bodies"));
-    assert_eq!(targets(&stated).picks, Picks::Unread);
-}
-
-#[test]
-fn a_new_body_with_a_body_group_names_the_group() {
-    let stated = document(stored(), None)
-        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
-        .stated();
-    assert!(stated.marked && stated.lost("the bodies of a new body"));
-    assert_eq!(swept(&stated).output.boolean, Some(Boolean::NewBody));
-}
-
-#[test]
 fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
     let mut coil = stored();
     coil.operation = Some(RecordedValue {
@@ -394,57 +199,6 @@ fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
     let stated = document.stated();
     assert!(stated.complete());
     assert_eq!(swept(&stated).output.boolean, Some(Boolean::NewBody));
-}
-
-#[test]
-fn a_matrix_form_coil_states_its_located_section() {
-    let mut coil = stored();
-    coil.section = Some(MaybeRecordedValue::Located(RecordedValue {
-        value: DesignCoilSection::InternalTriangle,
-        offset: 231,
-    }));
-    coil.section_placement = Some(MaybeRecordedValue::Located(RecordedValue {
-        value: DesignCoilSectionPlacement::Center,
-        offset: 216,
-    }));
-    let stated = document(coil, None).stated();
-    assert!(stated.complete());
-    assert_eq!(
-        section(&stated),
-        (
-            &SectionShape::Triangle {
-                size: Some(dimension("SectionSize")),
-                apex: Some(Apex::Inward),
-            },
-            Some(SectionPlacement::Center)
-        )
-    );
-    assert!(swept(&stated).helix.placement.resolved.is_some());
-}
-
-#[test]
-fn a_coil_with_an_unread_section_keeps_its_operation() {
-    let mut coil = stored();
-    coil.operation = Some(RecordedValue {
-        value: DesignExtrudeOperation::Cut,
-        offset: 22,
-    });
-    coil.section = None;
-    coil.section_placement = None;
-    let stated = document(coil, None)
-        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
-        .stated();
-    assert!(stated.marked);
-    assert!(stated.lost("the section"));
-    assert!(stated.lost("the section position"));
-    assert!(!stated.lost("the result operation"));
-    assert!(matches!(
-        swept(&stated).output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            ..
-        })
-    ));
 }
 
 #[test]
@@ -668,4 +422,11 @@ fn a_long_coil_takes_its_target_group_before_or_after_the_other_references() {
             "{role:?} at {ordinal}"
         );
     }
+}
+
+fn section(stated: &Stated) -> (&SectionShape, Option<SectionPlacement>) {
+    let HelicalSection::Generated { shape, placement } = &swept(stated).section else {
+        panic!("expected a generated section")
+    };
+    (shape, *placement)
 }

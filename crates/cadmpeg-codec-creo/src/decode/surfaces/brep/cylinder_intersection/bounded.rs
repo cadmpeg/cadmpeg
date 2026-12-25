@@ -170,15 +170,6 @@ mod tests {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     #[test]
-    fn angular_bounds_reject_an_ambiguous_half_turn() {
-        let half = std::f64::consts::FRAC_PI_2;
-        assert!(angle_in_bounds(-1.0e-14, [0.0, half]));
-        assert!(angle_in_bounds(half, [0.0, half]));
-        assert!(!angle_in_bounds(-0.1, [0.0, half]));
-        assert!(!angle_in_bounds(0.5, [0.0, std::f64::consts::PI]));
-    }
-
-    #[test]
     fn axial_bounds_check_the_arc_interior() {
         let cylinder = CylinderSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),

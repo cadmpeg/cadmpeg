@@ -27,19 +27,12 @@ pub(super) struct AdmittedSchemaIdentifier {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AdmittedSchemaState {
-    /// The schema name and the optional object identifier are both valid.
     Valid {
-        /// The decoded identifier text, as the source states it.
         text: String,
     },
-    /// The object identifier parses, and one component is outside the range
-    /// that its position permits.
     ObjectIdentifierOutOfRange {
-        /// The decoded identifier text, as the source states it.
         text: String,
-        /// The schema name, without the object identifier.
         name: String,
-        /// The first component in source order that is out of range.
         component: String,
     },
 }
@@ -103,17 +96,8 @@ impl AdmittedSchemaIdentifier {
 }
 
 enum SchemaIdentifierForm<'a> {
-    /// The schema name and the optional object identifier are both valid.
     Valid,
-    /// The object identifier parses, and one component is outside the range
-    /// that its position permits.
-    ObjectIdentifierOutOfRange {
-        /// The schema name, without the object identifier.
-        name: &'a str,
-        /// The first component in source order that is out of range.
-        component: &'a str,
-    },
-    /// The identifier does not parse.
+    ObjectIdentifierOutOfRange { name: &'a str, component: &'a str },
     Invalid,
 }
 
@@ -158,13 +142,6 @@ fn is_committee_draft(name: &str, object_identifier: &str) -> bool {
     name.eq_ignore_ascii_case(draft) && object_identifier.split_whitespace().eq(components)
 }
 
-/// Split one schema identifier into its schema name and the text between the
-/// object identifier braces.
-///
-/// Leading and trailing whitespace around the identifier and around the schema
-/// name is ignored. An identifier with no brace is a schema name alone. An
-/// identifier that opens an object identifier and does not close it at the end
-/// of the identifier has no schema name and no object identifier.
 pub(crate) fn split_schema_identifier(identifier: &str) -> Option<(&str, Option<&str>)> {
     let identifier = identifier.trim();
     let Some((name, object_identifier)) = identifier.split_once('{') else {
@@ -191,12 +168,8 @@ const ROOT_INDEX: usize = 0;
 const SECOND_INDEX: usize = 1;
 
 enum ObjectIdentifierForm<'a> {
-    /// Every component parses, and every component is in the range that its
-    /// position permits.
     Valid,
-    /// Every component parses, and this component is out of range.
     ComponentOutOfRange(&'a str),
-    /// The object identifier does not parse.
     Invalid,
 }
 
@@ -228,11 +201,8 @@ enum ComponentForm<'a> {
     /// The component is an ASN.1 identifier, or an ASN.1 identifier followed
     /// by parentheses containing an ASN.1 identifier. Its text gives no number.
     Unnumbered,
-    /// The component number is a non-negative decimal number.
     Number(&'a str),
-    /// The component parses, and its number carries a minus sign.
     Negative,
-    /// The component does not parse.
     Invalid,
 }
 

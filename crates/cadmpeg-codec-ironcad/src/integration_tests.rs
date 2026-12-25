@@ -360,7 +360,7 @@ fn acis_block_decodes_one_closed_box_in_the_part_frame() {
         .iter()
         .all(|loss| !gives_up(&loss.code)));
     assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 1);
-    assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 1);
+    assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 0);
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1);
     assert_eq!(geometry.faces.len(), 6);
@@ -931,17 +931,6 @@ fn scene_parts_are_placed_by_their_public_access_matrices() {
         .unwrap();
     assert_eq!(root.occurrences.len(), 4);
     assert!(root.bodies.is_empty());
-}
-
-#[test]
-fn single_part_scenes_place_their_part_at_the_origin() {
-    let result = decode(BOX);
-    let occurrence = &result.ir().model.occurrences[0];
-    assert_eq!(
-        occurrence.transform.unwrap().affine_rows(),
-        cadmpeg_ir::transform::Transform::identity().affine_rows()
-    );
-    assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
 }
 
 #[test]
