@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::document_parameter::{annotation_frame, located, OWNER, SKETCH_ENTITY, STREAM};
+use crate::design::test_support::{name_scope_references, parameter_record};
+use crate::records::decal::DesignRecordHeader;
+use crate::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::parameters::{
+    DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
+};
+use crate::records::references::DesignClassTag;
+
+const FRAME: u64 = 388;
+const SCOPE: u32 = 9;
+const OTHER_SCOPE: u32 = 10;
+/// A record that the other scope lists as a reference member.
+const MEMBER: u32 = 600;
+const LINEAR_FRAME_TYPE: &str = "8C780195-72C0-4a56-A911-E43AB14357F2";
+const FRAME_BASE_TYPE: &str = "0C3F3829-F0DB-4379-9479-CFEF71087971";
+const OTHER_TYPE: &str = "11111111-2222-4333-8444-555555555555";
+
+fn owner(record_index: u32, byte_offset: u64) -> DesignParameterOwner {
+    DesignParameterOwner::from_parts(DesignParameterOwnerWire {
+        id: crate::ids::native_design_parameter_owner_id(STREAM, byte_offset),
+        byte_offset,
+        frame_length: 104,
+        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
+        record_index,
+        scope_record_index: SCOPE,
+        local_ordinal: 0,
+        evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
+        evaluated_value_offset: byte_offset + 40,
+        parameter_record_index: record_index + 1,
+        owned_ordinal: 0,
+        variant: Some(0),
+        companion_record_index: record_index + 2,
+    })
+    .unwrap()
+}
+
+fn companion(owner: u32, byte_offset: u64) -> DesignParameterCompanion {
+    DesignParameterCompanion::unbound(
+        format!(
+            "{}:parameter-companion#{}",
+            crate::ids::native_scope(STREAM),
+            owner + 2
+        ),
+        byte_offset,
+        DesignClassTag::try_from("408".to_owned()).unwrap(),
+        owner + 2,
+        owner,
+        std::num::NonZeroU64::MIN,
+        byte_offset + 10,
+    )
+}
+
+/// The byte offsets of the frames read from a stream whose dimension frame
+/// follows the parameter of an earlier owner of the same scope and a reference
+/// member of another scope, which ends the payload of that owner's companion.
+/// The type table registers the frame's record to `frame_type`. `scoped` states
+/// whether the scope record of the owners is stored.
+fn decode(frame_type: &str, scoped: bool) -> (Vec<u64>, u64) {
+    let mut bytes = parameter_record(
+        Some(OWNER + 10),
+        "1 mm",
+        "Linear Dimension-2",
+        Some("mm"),
+        "p",
+        0.1,
+    );
+    let member_offset = u64::try_from(bytes.len()).unwrap();
+    bytes.resize(bytes.len() + 16, 0);
+    let frame_offset = u64::try_from(bytes.len()).unwrap();
+    let class_tag = bytes.len() + 4;
+    annotation_frame(&mut bytes);
+    bytes[class_tag..class_tag + 3].copy_from_slice(b"256");
+    let owner_offset = u64::try_from(bytes.len()).unwrap();
+    bytes.resize(bytes.len() + 64, 0);
+
+    let parameter = |owner: u32, byte_offset: u64| {
+        let record = parameter_record(
+            Some(owner),
+            "1 mm",
+            "Linear Dimension-2",
+            Some("mm"),
+            "p",
+            0.1,
+        );
+        let mut parameter = located(&record, byte_offset);
+        parameter.record_index = owner + 1;
+        parameter
+    };
+    let scope = |record_index: u32| {
+        DesignParameterScope::empty(
+            &format!("{}:scope#{record_index}", crate::ids::native_scope(STREAM)),
+            DesignFeatureKind::Sketch,
+            record_index,
+        )
+    };
+    let mut other = scope(OTHER_SCOPE);
+    name_scope_references(&mut other, [MEMBER]);
+    let mut scopes = vec![other];
+    if scoped {
+        scopes.push(scope(SCOPE));
+    }
+    let member = DesignRecordHeader {
+        id: format!("{}:record#{MEMBER}", crate::ids::native_scope(STREAM)),
+        record_index: MEMBER,
+        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
+        byte_offset: member_offset,
+    };
+    let entity = DesignEntityHeader {
+        id: format!(
+            "{}:entity#{SKETCH_ENTITY}",
+            crate::ids::native_scope(STREAM)
+        ),
+        byte_offset: 0,
+        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{SKETCH_ENTITY}"))
+            .unwrap(),
+        class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
+        optional_slot_present: false,
+        registration: DesignEntityRegistration::new(
+            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            None,
+            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+        )
+        .unwrap(),
+    };
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(frame_type, FRAME_BASE_TYPE, 3, "Fusion", &[FRAME])],
+        &[(FRAME, frame_offset)],
+    );
+    let archive = super::registered_null_locus::archive_with_metastream(&bytes, Some(&meta));
+    let offsets = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let inputs = super::super::DimensionDecodeInputs {
+            scan,
+            placements: &[],
+            parameters: &[
+                parameter(OWNER + 10, 0),
+                parameter(OWNER, owner_offset + 10),
+            ],
+            owners: &[owner(OWNER + 10, 0), owner(OWNER, owner_offset)],
+            companions: &[
+                companion(OWNER + 10, 0),
+                companion(OWNER, owner_offset + 20),
+            ],
+            scopes: &scopes,
+            headers: &[member],
+            points: &[],
+            curves: &[],
+        };
+        super::super::decode_dimension_annotation_frames(&inputs, &[entity])
+            .unwrap()
+            .0
+            .iter()
+            .map(|frame| {
+                assert_eq!(frame.companion_record_index, None);
+                assert_eq!(frame.governing_owner_record_index, OWNER);
+                assert_eq!(frame.governing_companion_record_index, OWNER + 2);
+                frame.byte_offset()
+            })
+            .collect()
+    });
+    (offsets, frame_offset)
+}
+
+#[test]
+fn a_registered_dimension_frame_outside_the_companion_intervals_is_read() {
+    let (offsets, frame_offset) = decode(LINEAR_FRAME_TYPE, true);
+    assert_eq!(offsets, [frame_offset]);
+}
+
+#[test]
+fn a_frame_of_another_registered_type_outside_the_intervals_stays_unread() {
+    assert!(decode(OTHER_TYPE, true).0.is_empty());
+}
+
+#[test]
+fn a_registered_dimension_frame_of_an_owner_without_a_scope_stays_unread() {
+    assert!(decode(LINEAR_FRAME_TYPE, false).0.is_empty());
+}

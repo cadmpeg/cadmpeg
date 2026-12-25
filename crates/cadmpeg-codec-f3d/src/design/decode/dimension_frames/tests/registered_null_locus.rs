@@ -17,6 +17,21 @@ const SECOND_GEOMETRY: u32 = 194;
 const PAYLOAD: usize = 16;
 
 pub(super) fn archive(bulk: &[u8], registered: Option<u64>) -> Vec<u8> {
+    let meta = registered.map(|record| {
+        crate::test_support::streams_fixture::design_metastream(&[(
+            crate::design::decode::meta::ASSET_SETTINGS_TYPE_GUID,
+            "",
+            18,
+            "CommonData",
+            &[record],
+        )])
+    });
+    archive_with_metastream(bulk, meta.as_deref())
+}
+
+/// A synthetic Design archive with `bulk` as the Design `BulkStream` and
+/// `meta` as its `MetaStream`.
+pub(super) fn archive_with_metastream(bulk: &[u8], meta: Option<&[u8]>) -> Vec<u8> {
     use std::io::{Cursor, Write};
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -24,18 +39,9 @@ pub(super) fn archive(bulk: &[u8], registered: Option<u64>) -> Vec<u8> {
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(STREAM, stored).unwrap();
     zip.write_all(bulk).unwrap();
-    if let Some(record) = registered {
+    if let Some(meta) = meta {
         zip.start_file(META, stored).unwrap();
-        zip.write_all(&crate::test_support::streams_fixture::design_metastream(&[
-            (
-                crate::design::decode::meta::ASSET_SETTINGS_TYPE_GUID,
-                "",
-                18,
-                "CommonData",
-                &[record],
-            ),
-        ]))
-        .unwrap();
+        zip.write_all(meta).unwrap();
     }
     zip.finish().unwrap().into_inner()
 }
