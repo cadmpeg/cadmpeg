@@ -1563,7 +1563,7 @@ fn periodic_surface_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
     }
 }
 
-fn surface_parameter_bounds(
+pub(super) fn surface_parameter_bounds(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
     ctx: &DecodeContext<'_>,
