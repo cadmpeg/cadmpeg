@@ -3945,7 +3945,7 @@ pub(super) fn project(
 }
 
 mod sewing;
-mod winding;
+pub(super) mod winding;
 
 #[cfg(test)]
 mod tests;

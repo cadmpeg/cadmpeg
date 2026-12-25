@@ -147,7 +147,7 @@ from a conformant file.
 
 **Question.** Which side of a Type 144 boundary encloses the trimmed face when the boundary has no closed parameter-space image and no planar model-space image, or encloses zero area at the sampling resolution?
 
-**Known.** `iges.md` describes how the decoder orients closed parameter-space images, planar model-space images, and turning boundaries on single-periodic supports. For any remaining open, seam-crossing, or zero-area boundary, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
+**Known.** `iges.md` describes how the decoder orients closed parameter-space images, planar model-space images, and turning boundaries on single-periodic supports. For any remaining open, seam-crossing, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
 
 **Need.** Controlled Type 144 faces with seam-crossing or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
 
