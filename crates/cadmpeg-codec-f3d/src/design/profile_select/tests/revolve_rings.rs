@@ -165,17 +165,26 @@ fn a_revolve_with_a_changed_curve_is_read_with_its_losses() {
     }
 }
 
-/// The first line was lengthened past the second one and crosses the fifth.
+/// A line at the top of a notch was lengthened across it to the opposite wall
+/// and divides that wall. The ring takes one piece of the line and both pieces
+/// of the wall.
 #[test]
 fn a_counted_revolve_profile_with_changed_curves_is_read_with_a_loss() {
-    let mut shapes = rectangle();
-    shapes[0] = line((0.0, 0.0), (4.0, 0.0));
-    shapes.push(line((3.0, -1.0), (3.0, 1.0)));
-    let entries = [1, 2, 3, 4, 5].map(|id| (id, [0, 1, 1]));
+    let shapes = vec![
+        line((0.0, 0.0), (4.0, 0.0)),
+        line((4.0, 0.0), (4.0, 5.0)),
+        line((4.0, 5.0), (2.0, 5.0)),
+        line((2.0, 5.0), (2.0, 1.0)),
+        line((2.0, 1.0), (1.0, 1.0)),
+        line((1.0, 1.0), (1.0, 3.0)),
+        line((2.0, 3.0), (0.0, 3.0)),
+        line((0.0, 3.0), (0.0, 0.0)),
+    ];
+    let entries = [1, 2, 3, 4, 5, 6, 7, 8].map(|id| (id, [0, 1, 1]));
     assert_eq!(
         bind(shapes, &entries, true),
         (
-            Some(4),
+            Some(9),
             true,
             codes(&[F3dLossCode::FeatureProfileChangedCurveAssumed])
         )
