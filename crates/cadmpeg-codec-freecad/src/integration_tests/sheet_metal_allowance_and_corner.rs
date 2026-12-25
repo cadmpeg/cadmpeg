@@ -5,7 +5,6 @@
 
 use std::f64::consts::FRAC_PI_2;
 use std::io::Cursor;
-use std::path::Path;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -18,20 +17,13 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions, DecodeResult};
 
-use crate::test_support::of_object;
 use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
+use crate::test_support::{of_object, recipe};
 use crate::FcstdCodec;
 
 const EPS: f64 = 1.0e-12;
 const EPS_VERTEX_MM: f64 = 1.0e-6;
 const NOT_STATED: &str = "feature.operand-not-transferred";
-
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
-}
 
 fn decode(bytes: Vec<u8>) -> DecodeResult {
     FcstdCodec

@@ -6,6 +6,13 @@ use cadmpeg_core::serde_erase::json;
 pub(crate) mod brep_text;
 pub(crate) mod test_archive;
 
+pub(crate) fn recipe(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/freecad_fcstd/fixtures/recipes")
+        .join(format!("{name}.FCStd"));
+    std::fs::read(path).expect("CC0 recipe")
+}
+
 pub(crate) fn corpus_fixtures() -> Vec<std::path::PathBuf> {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/freecad_fcstd/fixtures");

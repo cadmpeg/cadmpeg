@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A link's own material holds over what the linked object states.
 
-use super::list_counts::recipe;
 use super::*;
+use crate::test_support::recipe;
 use crate::test_support::test_archive::rewrite_entry;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
 use cadmpeg_ir::topology::Color;

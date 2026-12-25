@@ -42,70 +42,72 @@ pub fn bef64(b: &mut Vec<u8>, v: f64) {
     b.extend_from_slice(&v.to_be_bytes());
 }
 
-/// A compact analytic plane carrier (tag `00 32`, 9 f64): origin, normal, refdir.
-pub fn plane_carrier(attr: u16, origin: [f64; 3], normal: [f64; 3], refdir: [f64; 3]) -> Vec<u8> {
-    let mut b = vec![0x00, 0x32];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for _ in 0..5 {
-        be16(&mut b, 0);
+fn push_f64s(b: &mut Vec<u8>, values: impl IntoIterator<Item = f64>) {
+    for value in values {
+        bef64(b, value);
     }
-    b.push(0x2b);
-    for v in origin.into_iter().chain(normal).chain(refdir) {
-        bef64(&mut b, v);
+}
+
+fn compact_header(
+    tag: u8,
+    attr: u16,
+    node_id: u32,
+    ref_value: u16,
+    ref_count: usize,
+    prefixed: bool,
+    sense: bool,
+) -> Vec<u8> {
+    let mut b = vec![0x00, tag];
+    be16(&mut b, attr);
+    be32(&mut b, node_id);
+    for _ in 0..ref_count {
+        be16(&mut b, ref_value);
+        if prefixed {
+            b.push(1);
+        }
+    }
+    if sense {
+        b.push(0x2b);
     }
     b
 }
 
+fn compact_carrier(tag: u8, attr: u16, values: impl IntoIterator<Item = f64>) -> Vec<u8> {
+    let mut b = compact_header(tag, attr, 0, 0, 5, false, true);
+    push_f64s(&mut b, values);
+    b
+}
+
+/// A compact analytic plane carrier (tag `00 32`, 9 f64): origin, normal, refdir.
+pub fn plane_carrier(attr: u16, origin: [f64; 3], normal: [f64; 3], refdir: [f64; 3]) -> Vec<u8> {
+    compact_carrier(0x32, attr, origin.into_iter().chain(normal).chain(refdir))
+}
+
 /// A compact type-60 offset surface over one support-surface attribute.
 pub fn offset_surface_carrier(attr: u16, support: u16, distance: f64) -> Vec<u8> {
-    let mut bytes = vec![0x00, 0x3c];
-    be16(&mut bytes, attr);
-    be32(&mut bytes, 0);
-    for _ in 0..5 {
-        be16(&mut bytes, 1);
-    }
-    bytes.push(0x2b);
-    bytes.push(b'V');
-    bytes.push(1);
+    let mut bytes = compact_header(0x3c, attr, 0, 1, 5, false, true);
+    bytes.extend([b'V', 1]);
     be16(&mut bytes, support);
-    bef64(&mut bytes, distance);
-    bef64(&mut bytes, 1.0);
+    push_f64s(&mut bytes, [distance, 1.0]);
     bytes
 }
 
 /// A compact type-56 constant-radius rolling-ball blend.
 fn blend_surface_carrier(attr: u16, supports: [u16; 2], spine: u16, signed_radius: f64) -> Vec<u8> {
-    let mut bytes = vec![0x00, 0x38];
-    be16(&mut bytes, attr);
-    be32(&mut bytes, 0);
-    for _ in 0..5 {
-        be16(&mut bytes, 0);
-    }
-    bytes.push(0x2b);
+    let mut bytes = compact_header(0x38, attr, 0, 0, 5, false, true);
     bytes.push(b'R');
-    for reference in supports.into_iter().chain([spine]) {
+    for reference in [supports[0], supports[1], spine] {
         be16(&mut bytes, reference);
     }
-    for value in [signed_radius, signed_radius, 1.0, 1.0] {
-        bef64(&mut bytes, value);
-    }
+    push_f64s(&mut bytes, [signed_radius, signed_radius, 1.0, 1.0]);
     bytes
 }
 
 /// A compact type-67 surface swept along a unit direction.
 fn swept_surface_carrier(attr: u16, profile: u16, direction: [f64; 3]) -> Vec<u8> {
-    let mut bytes = vec![0x00, 0x43];
-    be16(&mut bytes, attr);
-    be32(&mut bytes, 0);
-    for _ in 0..5 {
-        be16(&mut bytes, 0);
-    }
-    bytes.push(0x2b);
+    let mut bytes = compact_header(0x43, attr, 0, 0, 5, false, true);
     be16(&mut bytes, profile);
-    for value in direction {
-        bef64(&mut bytes, value);
-    }
+    push_f64s(&mut bytes, direction);
     bytes
 }
 
@@ -181,52 +183,26 @@ pub fn blend_triangle_body() -> Vec<u8> {
 
 /// A compact analytic line carrier (tag `00 1e`, 6 f64): point, direction.
 pub fn line_carrier(attr: u16, point: [f64; 3], dir: [f64; 3]) -> Vec<u8> {
-    let mut b = vec![0x00, 0x1e];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for _ in 0..5 {
-        be16(&mut b, 0);
-    }
-    b.push(0x2b);
-    for v in point.into_iter().chain(dir) {
-        bef64(&mut b, v);
-    }
-    b
+    compact_carrier(0x1e, attr, point.into_iter().chain(dir))
 }
 
 /// A compact analytic line carrier in Deltas framing: each reference is
 /// followed by a `01` status byte.
 pub fn prefixed_line_carrier(attr: u16, point: [f64; 3], dir: [f64; 3]) -> Vec<u8> {
-    let mut b = vec![0x00, 0x1e];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for reference in [0u16, 0, 0, 0, 0] {
-        be16(&mut b, reference);
-        b.push(1);
-    }
-    b.push(0x2b);
-    for value in point.into_iter().chain(dir) {
-        bef64(&mut b, value);
-    }
+    let mut b = compact_header(0x1e, attr, 0, 0, 5, true, true);
+    push_f64s(&mut b, point.into_iter().chain(dir));
     b
 }
 
 pub fn cylinder_carrier(attr: u16, origin: [f64; 3], axis: [f64; 3], radius: f64) -> Vec<u8> {
-    let mut b = vec![0x00, 0x33];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for _ in 0..5 {
-        be16(&mut b, 0);
-    }
-    b.push(0x2b);
-    for value in origin
-        .into_iter()
-        .chain(axis)
-        .chain([radius, 1.0, 0.0, 0.0])
-    {
-        bef64(&mut b, value);
-    }
-    b
+    compact_carrier(
+        0x33,
+        attr,
+        origin
+            .into_iter()
+            .chain(axis)
+            .chain([radius, 1.0, 0.0, 0.0]),
+    )
 }
 
 pub fn cone_carrier(
@@ -237,24 +213,15 @@ pub fn cone_carrier(
     half_angle: f64,
     reference: [f64; 3],
 ) -> Vec<u8> {
-    let mut b = vec![0x00, 0x34];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for _ in 0..5 {
-        be16(&mut b, 0);
-    }
-    b.push(0x2b);
-    for value in origin.into_iter().chain(axis).chain([
-        radius,
-        half_angle.sin(),
-        half_angle.cos(),
-        reference[0],
-        reference[1],
-        reference[2],
-    ]) {
-        bef64(&mut b, value);
-    }
-    b
+    compact_carrier(
+        0x34,
+        attr,
+        origin
+            .into_iter()
+            .chain(axis)
+            .chain([radius, half_angle.sin(), half_angle.cos()])
+            .chain(reference),
+    )
 }
 
 pub fn torus_carrier(
@@ -265,66 +232,44 @@ pub fn torus_carrier(
     minor_radius: f64,
     reference: [f64; 3],
 ) -> Vec<u8> {
-    let mut b = vec![0x00, 0x36];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for _ in 0..5 {
-        be16(&mut b, 0);
-    }
-    b.push(0x2b);
-    for value in center.into_iter().chain(axis).chain([
-        major_radius,
-        minor_radius,
-        reference[0],
-        reference[1],
-        reference[2],
-    ]) {
-        bef64(&mut b, value);
-    }
-    b
+    compact_carrier(
+        0x36,
+        attr,
+        center
+            .into_iter()
+            .chain(axis)
+            .chain([major_radius, minor_radius])
+            .chain(reference),
+    )
 }
 
 pub fn sphere_carrier(attr: u16, center: [f64; 3], radius: f64) -> Vec<u8> {
-    let mut b = vec![0x00, 0x35];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for _ in 0..5 {
-        be16(&mut b, 0);
-    }
-    b.push(0x2b);
-    for value in center
-        .into_iter()
-        .chain([radius, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0])
-    {
-        bef64(&mut b, value);
-    }
-    b
+    compact_carrier(
+        0x35,
+        attr,
+        center
+            .into_iter()
+            .chain([radius, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]),
+    )
 }
 
 const COMPACT_MARKER_AT: usize = 18;
 
 pub fn circle_carrier(attr: u16, center: [f64; 3], axis: [f64; 3], radius: f64) -> Vec<u8> {
-    let mut b = vec![0x00, 0x1f];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for _ in 0..5 {
-        be16(&mut b, 0);
-    }
-    b.push(0x2b);
     let reference = if axis[0].abs() > 0.9 {
         [0.0, 1.0, 0.0]
     } else {
         [1.0, 0.0, 0.0]
     };
-    for value in center
-        .into_iter()
-        .chain(axis)
-        .chain(reference)
-        .chain([radius])
-    {
-        bef64(&mut b, value);
-    }
-    b
+    compact_carrier(
+        0x1f,
+        attr,
+        center
+            .into_iter()
+            .chain(axis)
+            .chain(reference)
+            .chain([radius]),
+    )
 }
 
 pub fn ellipse_carrier(
@@ -335,22 +280,15 @@ pub fn ellipse_carrier(
     major_radius: f64,
     minor_radius: f64,
 ) -> Vec<u8> {
-    let mut bytes = vec![0x00, 0x20];
-    be16(&mut bytes, attr);
-    be32(&mut bytes, 0);
-    for _ in 0..5 {
-        be16(&mut bytes, 0);
-    }
-    bytes.push(0x2b);
-    for value in center
-        .into_iter()
-        .chain(axis)
-        .chain(major_direction)
-        .chain([major_radius, minor_radius])
-    {
-        bef64(&mut bytes, value);
-    }
-    bytes
+    compact_carrier(
+        0x20,
+        attr,
+        center
+            .into_iter()
+            .chain(axis)
+            .chain(major_direction)
+            .chain([major_radius, minor_radius]),
+    )
 }
 
 pub fn closed_cylinder_body() -> Vec<u8> {
@@ -376,8 +314,7 @@ pub fn closed_cylinder_body() -> Vec<u8> {
 }
 
 pub fn sphere_patch_body() -> Vec<u8> {
-    let mut b = Vec::new();
-    b.extend(sphere_carrier(100, [0.0, 0.0, 0.0], 1.0));
+    let mut b = sphere_carrier(100, [0.0, 0.0, 0.0], 1.0);
     for (attr, axis) in [
         (70, [1.0, 0.0, 0.0]),
         (71, [0.0, 1.0, 0.0]),
@@ -388,19 +325,15 @@ pub fn sphere_patch_body() -> Vec<u8> {
         b.extend(circle);
     }
     b.extend(bridge(10, 20, 100));
-    b.extend(loop_head(20, 30, 10));
-    b.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    b.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    b.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    b.extend(edge_use(40, 72));
-    b.extend(edge_use(41, 70));
-    b.extend(edge_use(42, 71));
-    b.extend(vertex_use(50, 60));
-    b.extend(vertex_use(51, 61));
-    b.extend(vertex_use(52, 62));
-    b.extend(world_point(60, [1.0, 0.0, 0.0]));
-    b.extend(world_point(61, [0.0, 1.0, 0.0]));
-    b.extend(world_point(62, [0.0, 0.0, 1.0]));
+    push_triangle_loop(
+        &mut b,
+        0,
+        [72, 70, 71],
+        900,
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        false,
+        true,
+    );
     complete_fixture_vertex_owners(&mut b);
     b
 }
@@ -451,13 +384,7 @@ const B_CURVE_RECORD_LEN: usize = 2 + crate::layout::b_curve_short::LEN;
 /// A bare `00 86` `B_CURVE` record `wrapper_attr` whose `nurbs` pointer names
 /// `descriptor_attr`: node identifier 1, null pointers, sense `+`.
 fn b_curve(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
-    let mut b = vec![0x00, 0x86];
-    be16(&mut b, wrapper_attr);
-    be32(&mut b, 1);
-    for _ in 0..5 {
-        be16(&mut b, 1);
-    }
-    b.push(0x2b);
+    let mut b = compact_header(0x86, wrapper_attr, 1, 1, 5, false, true);
     be16(&mut b, descriptor_attr);
     be16(&mut b, 1);
     b
@@ -567,21 +494,15 @@ pub fn bounded_curve_wrapper(
     start_parameter: f64,
     end_parameter: f64,
 ) -> Vec<u8> {
-    let mut bytes = vec![0x00, 0x85];
-    be16(&mut bytes, attr);
-    be32(&mut bytes, 0);
-    for _ in 0..5 {
-        be16(&mut bytes, 0);
-    }
-    bytes.push(0x2b);
+    let mut bytes = compact_header(0x85, attr, 0, 0, 5, false, true);
     be16(&mut bytes, source_attr);
-    for value in start
-        .into_iter()
-        .chain(end)
-        .chain([start_parameter, end_parameter])
-    {
-        bef64(&mut bytes, value);
-    }
+    push_f64s(
+        &mut bytes,
+        start
+            .into_iter()
+            .chain(end)
+            .chain([start_parameter, end_parameter]),
+    );
     bytes
 }
 
@@ -1194,54 +1115,80 @@ pub fn complete_fixture_vertex_owners(bytes: &mut Vec<u8>) {
 
 /// World point `00 1d`: xyz f64 BE (metres) at body+14.
 pub fn world_point(attr: u16, xyz: [f64; 3]) -> Vec<u8> {
-    let mut b = vec![0x00, 0x1d];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for _ in 0..4 {
-        be16(&mut b, 0);
-    }
-    for v in xyz {
-        bef64(&mut b, v);
-    }
+    let mut b = compact_header(0x1d, attr, 0, 0, 4, false, false);
+    push_f64s(&mut b, xyz);
     b
 }
 
 pub fn tripled_world_point(attr: u16, xyz: [f64; 3]) -> Vec<u8> {
-    let mut b = vec![0x00, 0x1d];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for reference in [0u16, 0, 0, 0] {
-        be16(&mut b, reference);
-        b.push(1);
-    }
-    for value in xyz {
-        bef64(&mut b, value);
-    }
+    let mut b = compact_header(0x1d, attr, 0, 0, 4, true, false);
+    push_f64s(&mut b, xyz);
     b
 }
 
+fn push_triangle_loop(
+    b: &mut Vec<u8>,
+    base: u16,
+    edge_curves: [u16; 3],
+    edge_owner: u16,
+    points: [[f64; 3]; 3],
+    tripled: bool,
+    emit_first_point: bool,
+) {
+    b.extend(loop_head(base + 20, base + 30, base + 10));
+    for (c, next, v, e) in [
+        (30u16, 31u16, 50u16, 40u16),
+        (31, 32, 51, 41),
+        (32, 30, 52, 42),
+    ] {
+        b.extend(if tripled {
+            tripled_coedge(base + c, base + 20, base + next, base + v, base + e)
+        } else {
+            coedge(
+                base + c,
+                base + 20,
+                base + next,
+                base + v,
+                0,
+                base + e,
+                false,
+            )
+        });
+    }
+    for (e, curve) in [40u16, 41, 42].into_iter().zip(edge_curves) {
+        b.extend(edge_use_with_canonical(base + e, 0, curve, edge_owner));
+    }
+    for (v, p) in [(50u16, 60u16), (51, 61), (52, 62)] {
+        b.extend(if tripled {
+            tripled_vertex_use(base + v, base + p)
+        } else {
+            vertex_use(base + v, base + p)
+        });
+    }
+    for (i, (p, xyz)) in [60u16, 61, 62].into_iter().zip(points).enumerate() {
+        if i == 0 && !emit_first_point {
+            continue;
+        }
+        b.extend(if tripled {
+            tripled_world_point(base + p, xyz)
+        } else {
+            world_point(base + p, xyz)
+        });
+    }
+}
+
 pub fn tripled_triangle_body() -> Vec<u8> {
-    let mut b = Vec::new();
-    b.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 1.0, 0.0],
-    ));
+    let mut b = plane_carrier(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
     b.extend(bridge(10, 20, 100));
-    b.extend(loop_head(20, 30, 10));
-    b.extend(tripled_coedge(30, 20, 31, 50, 40));
-    b.extend(tripled_coedge(31, 20, 32, 51, 41));
-    b.extend(tripled_coedge(32, 20, 30, 52, 42));
-    b.extend(edge_use(40, 0));
-    b.extend(edge_use(41, 0));
-    b.extend(edge_use(42, 0));
-    b.extend(tripled_vertex_use(50, 60));
-    b.extend(tripled_vertex_use(51, 61));
-    b.extend(tripled_vertex_use(52, 62));
-    b.extend(tripled_world_point(60, [0.0, 0.0, 0.0]));
-    b.extend(tripled_world_point(61, [1.0, 0.0, 0.0]));
-    b.extend(tripled_world_point(62, [0.0, 1.0, 0.0]));
+    push_triangle_loop(
+        &mut b,
+        0,
+        [0, 0, 0],
+        900,
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        true,
+        true,
+    );
     typed_single_face_ownership(&mut b, 900, 901, 902, 10, 100, 1);
     b
 }
@@ -1368,27 +1315,17 @@ fn typed_single_face_ownership(
 /// One triangular planar face: a plane carrier, a bridge, a loop, three coedges
 /// forming a closed ring, three edge-uses, three vertex-uses, and three points.
 pub fn triangle_body() -> Vec<u8> {
-    let mut b = Vec::new();
-    b.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
+    let mut b = plane_carrier(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     b.extend(bridge(10, 20, 100));
-    b.extend(loop_head(20, 30, 10));
-    b.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    b.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    b.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    b.extend(edge_use(40, 0));
-    b.extend(edge_use(41, 0));
-    b.extend(edge_use(42, 0));
-    b.extend(vertex_use(50, 60));
-    b.extend(vertex_use(51, 61));
-    b.extend(vertex_use(52, 62));
-    b.extend(world_point(60, [0.0, 0.0, 0.0]));
-    b.extend(world_point(61, [1.0, 0.0, 0.0]));
-    b.extend(world_point(62, [0.0, 1.0, 0.0]));
+    push_triangle_loop(
+        &mut b,
+        0,
+        [0, 0, 0],
+        900,
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        false,
+        true,
+    );
     typed_single_face_ownership(&mut b, 900, 901, 902, 10, 100, 1);
     b
 }
@@ -1461,28 +1398,19 @@ pub fn nurbs_triangle_body() -> Vec<u8> {
 }
 
 pub fn triangle_body_with_overlapping_point() -> Vec<u8> {
-    let mut b = Vec::new();
-    b.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
+    let mut b = plane_carrier(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     let mut face_bridge = bridge(10, 20, 100);
     face_bridge.splice(31..31, world_point(60, [0.0, 0.0, 0.0]));
     b.extend(face_bridge);
-    b.extend(loop_head(20, 30, 10));
-    b.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    b.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    b.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    b.extend(edge_use(40, 0));
-    b.extend(edge_use(41, 0));
-    b.extend(edge_use(42, 0));
-    b.extend(vertex_use(50, 60));
-    b.extend(vertex_use(51, 61));
-    b.extend(vertex_use(52, 62));
-    b.extend(world_point(61, [1.0, 0.0, 0.0]));
-    b.extend(world_point(62, [0.0, 1.0, 0.0]));
+    push_triangle_loop(
+        &mut b,
+        0,
+        [0, 0, 0],
+        900,
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        false,
+        false,
+    );
     typed_single_face_ownership(&mut b, 900, 901, 902, 10, 100, 1);
     b
 }
@@ -1513,43 +1441,7 @@ pub fn owned_triangle_on(
     body_type: u8,
 ) -> Vec<u8> {
     let mut b = bridge_owned(base + 10, base + 20, surface, owner);
-    b.extend(loop_head(base + 20, base + 30, base + 10));
-    b.extend(coedge(
-        base + 30,
-        base + 20,
-        base + 31,
-        base + 50,
-        0,
-        base + 40,
-        false,
-    ));
-    b.extend(coedge(
-        base + 31,
-        base + 20,
-        base + 32,
-        base + 51,
-        0,
-        base + 41,
-        false,
-    ));
-    b.extend(coedge(
-        base + 32,
-        base + 20,
-        base + 30,
-        base + 52,
-        0,
-        base + 42,
-        false,
-    ));
-    b.extend(edge_use_with_canonical(base + 40, 0, 0, owner));
-    b.extend(edge_use_with_canonical(base + 41, 0, 0, owner));
-    b.extend(edge_use_with_canonical(base + 42, 0, 0, owner));
-    b.extend(vertex_use(base + 50, base + 60));
-    b.extend(vertex_use(base + 51, base + 61));
-    b.extend(vertex_use(base + 52, base + 62));
-    b.extend(world_point(base + 60, points[0]));
-    b.extend(world_point(base + 61, points[1]));
-    b.extend(world_point(base + 62, points[2]));
+    push_triangle_loop(&mut b, base, [0, 0, 0], owner, points, false, true);
     typed_single_face_ownership(
         &mut b,
         owner,
@@ -1563,33 +1455,22 @@ pub fn owned_triangle_on(
 }
 
 pub fn untyped_triangle(x: f64) -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend(bridge(10, 20, 999));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    body.extend(edge_use(40, 999));
-    body.extend(edge_use(41, 0));
-    body.extend(edge_use(42, 0));
-    body.extend(vertex_use(50, 60));
-    body.extend(vertex_use(51, 61));
-    body.extend(vertex_use(52, 62));
-    body.extend(world_point(60, [x, 0.0, 0.0]));
-    body.extend(world_point(61, [x + 1.0, 0.0, 0.0]));
-    body.extend(world_point(62, [x, 1.0, 0.0]));
+    let mut body = bridge(10, 20, 999);
+    push_triangle_loop(
+        &mut body,
+        0,
+        [999, 0, 0],
+        900,
+        [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]],
+        false,
+        true,
+    );
     typed_single_face_ownership(&mut body, 900, 901, 902, 10, 999, 1);
     body
 }
 
 pub fn circular_sketch_body() -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
+    let mut body = plane_carrier(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     body.extend(circle_carrier(70, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0));
     body.extend(bridge(10, 20, 100));
     body.extend(loop_head(20, 30, 10));
@@ -1602,28 +1483,18 @@ pub fn circular_sketch_body() -> Vec<u8> {
 }
 
 pub fn arc_sketch_body() -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    ));
+    let mut body = plane_carrier(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     body.extend(circle_carrier(70, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0));
     body.extend(bridge(10, 20, 100));
-    body.extend(loop_head(20, 30, 10));
-    body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-    body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-    body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-    body.extend(edge_use(40, 70));
-    body.extend(edge_use(41, 0));
-    body.extend(edge_use(42, 0));
-    body.extend(vertex_use(50, 60));
-    body.extend(vertex_use(51, 61));
-    body.extend(vertex_use(52, 62));
-    body.extend(world_point(60, [1.0, 0.0, 0.0]));
-    body.extend(world_point(61, [0.0, 1.0, 0.0]));
-    body.extend(world_point(62, [0.0, 0.0, 0.0]));
+    push_triangle_loop(
+        &mut body,
+        0,
+        [70, 0, 0],
+        900,
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]],
+        false,
+        true,
+    );
     typed_single_face_ownership(&mut body, 900, 901, 902, 10, 100, 1);
     body
 }
