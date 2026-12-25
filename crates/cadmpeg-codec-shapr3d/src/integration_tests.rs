@@ -27,8 +27,6 @@ fn detects_shapr_archive_across_confidence_tiers() {
     let modern = synthetic_modern_shapr();
     assert_eq!(detect_bytes(&modern), Confidence::High);
 
-    // When `.metadata` precedes `workspace`, prefix sees `workspace` as a later
-    // local entry (Medium), while whole-input detection verifies SQLite (High).
     let db = sqlite_db(
         &[("Settings", "CREATE TABLE Settings(k TEXT, v TEXT)")],
         &[],
@@ -48,7 +46,6 @@ fn detects_shapr_archive_across_confidence_tiers() {
     );
     ctx.finish_session().unwrap();
 
-    // Markerless ZIP is Low; non-ZIP is No.
     let generic_zip = zip_archive(&[("readme.txt", b"hello")], false);
     assert_eq!(detect_bytes(&generic_zip), Confidence::Low);
     assert_eq!(detect_bytes(b"not a zip archive"), Confidence::No);
@@ -72,7 +69,6 @@ fn inspects_modern_and_legacy_archives() {
     assert_eq!(summary.entries[1].role, ContainerRole::Metadata);
     assert!(summary.losses.is_empty());
 
-    // Legacy archive with only `workspace` (no `.metadata`).
     let legacy_db = sqlite_db(
         &[(
             "Shapes",
@@ -239,7 +235,6 @@ fn emits_workspace_unreadable_when_expansion_exceeds_per_expand_allowance() {
 
 #[test]
 fn emits_workspace_scan_capped_when_btree_exceeds_depth_limit() {
-    // 35 pages of 512 bytes: interior table B-tree chain 1 -> 2 -> ... -> 35.
     let page_size = 512_usize;
     let page_count = 35_u32;
     let mut db = vec![0_u8; page_size * usize::try_from(page_count).unwrap()];
@@ -284,8 +279,6 @@ fn emits_container_noncanonical_when_zip_directory_is_recovered() {
         false,
     );
     let mut archive = zip_archive(&[("workspace", &db)], false);
-    // Truncate the central directory / EOCD so ArchiveSnapshot recovers from
-    // local file headers.
     let eocd = archive
         .windows(4)
         .rposition(|window| window == b"PK\x01\x02")

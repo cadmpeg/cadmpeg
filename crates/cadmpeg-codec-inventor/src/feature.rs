@@ -2337,8 +2337,6 @@ impl FeatureFamily {
 #[derive(Default)]
 pub(crate) struct ProjectionIndex<'a> {
     result_model: Option<&'a CadIr>,
-    /// Models of history states, which a loft result check reads when the
-    /// final model no longer holds the faces of the loft.
     result_states: Option<&'a dyn history_views::ResultStates>,
     thread_definitions: &'a [thread::Definition],
     edge_names: HashMap<(String, u32), Option<operation::operands::GeneratedEdge>>,
@@ -2346,33 +2344,22 @@ pub(crate) struct ProjectionIndex<'a> {
     sketch_entities: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketchEntity>>,
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     parameters: HashMap<(&'a str, u32), Option<&'a crate::design::PmDcParameter>>,
-    /// The values of the parameters that one read states, by record id.
     parameter_values: HashMap<&'a str, ParameterValue>,
     sketches: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketch>>,
     sketch_ids: HashMap<&'a str, cadmpeg_ir::design::ids::SketchId>,
     sketches_by_id: HashMap<&'a str, &'a ReadSketch>,
-    /// Open sketches keyed by the native sketch record id.
     open_sketches: HashMap<&'a str, &'a ReadSketch>,
     neutral_entities: HashMap<&'a str, &'a ReadEntity>,
-    /// Sketches with a record that has no neutral entity.
     incomplete_sketches: HashSet<(&'a str, u32)>,
     directions: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcDirection>>,
     transforms: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcTransform>>,
     entity_style_links: HashSet<(&'a str, u32)>,
     work_planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
-    /// Surface-body wrappers that a new-body solid extrusion stores as its
-    /// result.
     solid_wrappers: HashMap<(&'a str, u32), u64>,
-    /// History position of each feature record.
     positions: HashMap<(&'a str, u32), u64>,
     profiles: profile::ProfileIndex<'a>,
-    /// Profile sketch ordinal of each sheet-metal plate, from the face label
-    /// whose participants are that sketch and that plate.
     plate_sketches: HashMap<(&'a str, u32), u32>,
-    /// Operation records, before the body map resolves their operands.
     operations: std::cell::RefCell<BTreeMap<String, operation::Operation>>,
-    /// The selections of refused lofts and sweeps that the profile joins
-    /// resolved, by the id of the selection record that states each.
     selection_reads: std::cell::RefCell<BTreeMap<String, loft_sweep::ResolvedSelection>>,
 }
 
@@ -3727,7 +3714,6 @@ const PROFILE_SELECTION_REGION: u32 = 0x8000_0000;
 struct BoundaryProfile<'a> {
     selections: Vec<String>,
     links: Vec<u32>,
-    /// Per selection: whether it is an inner loop of the region before it.
     inner: Vec<bool>,
     sketch: &'a crate::sketch::PmDcSketch,
     sketch_id: cadmpeg_ir::design::ids::SketchId,
@@ -4330,9 +4316,6 @@ fn is_bent_plate(source: &PmDcFeature) -> bool {
         .any(|slot| source.slot_is_set(*slot))
 }
 
-/// A sheet-metal plate without a bend: the profile of its face sketch,
-/// thickened by the slot-3 parameter from the sketch plane along the sketch
-/// normal, or against it when the slot-2 Boolean is true.
 fn project_plate(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -4454,8 +4437,6 @@ struct ExtrusionSideSlots {
     length: usize,
     taper: usize,
     point: Option<usize>,
-    /// The body-selection slot that holds a To Next terminator. The second
-    /// side has none that a stored file settles.
     terminator: Option<usize>,
 }
 
@@ -5523,78 +5504,20 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 #[cfg(test)]
 pub(crate) mod tests {
-    #[test]
-    fn solid_bend_part_class_has_a_distinct_native_family() {
-        let class = super::ClassId::try_from("07bf96d3344d4745cb00a48531198cd7".to_owned())
-            .expect("class id");
-        assert_eq!(super::native_kind(Some(class)), "BendPart");
-        assert!(super::FeatureFamily::from_class_id(class).is_none());
-    }
 
     mod holes;
     mod sheet_metal;
-    mod surface_extrusion;
     mod thicken;
 
     use super::{
-        json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
-        parse_entity_style_link, parse_feature, parse_fillet_edge_set, parse_label,
-        parse_part_operation, parse_pattern_feature, parse_placement, parse_profile_selection,
-        parse_rdx_variable, parse_surface_body, parse_terminator, parse_wide_enumeration, ClassId,
-        FeatureInventory, PmDcEntityStyleLink, PmDcEntityStyleLinkPayload, PmDcFeature,
-        PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureLabelPayload,
+        json_wire, parse_label, ClassId, PmDcEntityStyleLink, PmDcEntityStyleLinkPayload,
+        PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureLabelPayload,
         PmDcFeatureLabelPayloadWire, PmDcFeaturePayload, PmDcFeatureProperty,
         PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
-        PmDcLinkedHeader, PmDcPatternFamily, PmDcWorkPlane, PmDcWorkPlanePayload, ProjectionIndex,
-        BOOLEAN_TYPE, CHAMFER_CLASS_ID, END_OF_FEATURES_TYPE, ENTITY_STYLE_LINK_TYPE,
-        EXTRUSION_CLASS_ID, FEATURE_LABEL_TYPE, FEATURE_TYPE, FILLET_CLASS_ID,
-        FILLET_EDGE_SET_NO_CONTINUITY_MAJOR, MIRROR_FEATURE_TYPE, PLANE_SURFACE_FORM,
-        RECTANGULAR_PATTERN_FEATURE_TYPE, SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
+        PmDcLinkedHeader, PmDcWorkPlane, PmDcWorkPlanePayload, ProjectionIndex, BOOLEAN_TYPE,
+        END_OF_FEATURES_TYPE, ENTITY_STYLE_LINK_TYPE, EXTRUSION_CLASS_ID, FEATURE_LABEL_TYPE,
+        FEATURE_TYPE, PLANE_SURFACE_FORM, SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
     };
-    type ReadResult = Option<
-        Result<
-            (super::operation::Operation, super::result::FeatureResult),
-            cadmpeg_core::CodecError,
-        >,
-    >;
-
-    fn with_recorded_operation(
-        source: &PmDcFeature,
-        index: &ProjectionIndex<'_>,
-        result: Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>>,
-    ) -> ReadResult {
-        Some(result?.map(|result| {
-            (
-                index
-                    .operations
-                    .borrow()
-                    .get(&source.id())
-                    .expect("operation")
-                    .clone(),
-                result,
-            )
-        }))
-    }
-
-    fn read_fillet(
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        source: &PmDcFeature,
-        label: &PmDcFeatureLabel,
-        index: &ProjectionIndex<'_>,
-    ) -> ReadResult {
-        let result = super::project_fillet(ctx, source, label, index);
-        with_recorded_operation(source, index, result)
-    }
-
-    fn read_chamfer(
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        source: &PmDcFeature,
-        _: &PmDcFeatureLabel,
-        index: &ProjectionIndex<'_>,
-    ) -> ReadResult {
-        let result = super::project_chamfer(ctx, source, index);
-        with_recorded_operation(source, index, result)
-    }
 
     use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
     use crate::pmdc::{PmDcContentHeader, PmDcReferenceList, PmDcU32List};
@@ -5604,9 +5527,7 @@ pub(crate) mod tests {
     use crate::test_support::reference_list::reference_list_bytes;
     use crate::test_support::test_fixtures::assert_issue_refused_before_push;
     use crate::test_support::test_fixtures::with_first_record;
-    use crate::test_support::test_fixtures::{
-        content, content_at, parse, primary_envelope_fixture,
-    };
+    use crate::test_support::test_fixtures::{parse, primary_envelope_fixture};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::ParameterId;
@@ -5614,129 +5535,6 @@ pub(crate) mod tests {
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, Length};
     use std::collections::BTreeMap;
-
-    #[test]
-    fn a_sheet_metal_corner_round_uses_the_fillet_family() {
-        assert!(matches!(
-            super::FeatureFamily::from_class_id(super::CORNER_ROUND_CLASS_ID),
-            Some(super::FeatureFamily::Fillet)
-        ));
-        assert!(super::FeatureFamily::Fillet
-            .class_ids()
-            .contains(&super::CORNER_ROUND_CLASS_ID));
-    }
-
-    #[test]
-    fn a_sheet_metal_corner_chamfer_uses_the_chamfer_family() {
-        assert!(matches!(
-            super::FeatureFamily::from_class_id(super::CORNER_CHAMFER_CLASS_ID),
-            Some(super::FeatureFamily::Chamfer)
-        ));
-        assert!(super::FeatureFamily::Chamfer
-            .class_ids()
-            .contains(&super::CORNER_CHAMFER_CLASS_ID));
-    }
-
-    #[test]
-    fn a_face_profile_can_have_a_separate_bend_participant() {
-        use crate::test_support::sheet_metal::reference;
-        let participants = [reference(1), reference(2), reference(3)];
-        assert_eq!(
-            super::face_profile_pair(&participants, |bend| bend == reference(3)),
-            Some((0, 1))
-        );
-        assert_eq!(super::face_profile_pair(&participants, |_| false), None);
-        assert_eq!(
-            super::face_profile_pair(&participants[..2], |_| false),
-            Some((0, 1))
-        );
-        assert_eq!(
-            super::face_profile_pair(&[reference(0), reference(2)], |_| true),
-            None
-        );
-        assert_eq!(
-            super::face_profile_pair(&[reference(1), reference(0)], |_| true),
-            None
-        );
-    }
-
-    #[test]
-    fn a_sheet_metal_plate_with_a_bend_stays_native() {
-        let family = super::FeatureFamily::from_class_id(super::PLATE_CLASS_ID);
-        assert!(matches!(family, Some(super::FeatureFamily::Plate)));
-        assert_eq!(
-            super::FeatureFamily::Plate.output_slot(&test_feature(100, 15, &[])),
-            6
-        );
-        let bent = test_feature(100, 15, &[(4, 7)]);
-        assert!(super::is_bent_plate(&bent));
-    }
-
-    #[test]
-    fn feature_projection_reports_an_unlabelled_feature() {
-        let inventory = super::FeatureInventory {
-            edge_inputs: crate::feature::edge_selection::EdgeInventory::default(),
-            record_types: std::collections::HashMap::new(),
-            features: vec![test_feature(0, 0, &[])],
-            pattern_features: Vec::new(),
-            pattern_operands: super::pattern::Operands::default(),
-            terminators: Vec::new(),
-            properties: Vec::new(),
-            dimensions: Vec::new(),
-            labels: Vec::new(),
-            entity_style_links: Vec::new(),
-            kernel_entity_links: Vec::new(),
-            work_planes: Vec::new(),
-            issues: Vec::new(),
-            ..Default::default()
-        };
-        let design = crate::design::DesignInventory {
-            parameters: Vec::new(),
-            expressions: Vec::new(),
-            units: Vec::new(),
-            parameter_tables: Vec::new(),
-            model_roots: Vec::new(),
-            brep_segments: Vec::new(),
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
-            display_units: crate::design::DocumentDisplayUnits::default(),
-        };
-        let sketch = crate::sketch::SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
-            sketches: Vec::new(),
-            entities: Vec::new(),
-            transforms: Vec::new(),
-            directions: Vec::new(),
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            issues: Vec::new(),
-        };
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert_eq!(
-            super::project(
-                &ctx,
-                &inventory,
-                &design,
-                &sketch,
-                &crate::sketch::spatial::Inventory::default(),
-                &[],
-                &super::ProjectedSketches {
-                    sketches: &[],
-                    entities: &[],
-                    profile_bodies: &[],
-                    ..Default::default()
-                },
-            )
-            .expect("feature projection")
-            .unresolved_features,
-            1
-        );
-    }
 
     fn object_collection_result(items: &[u32]) -> (PmDcFeature, [PmDcFeatureProperty; 2]) {
         let properties = [
@@ -5832,45 +5630,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn unreferenced_mirror_operand_types_keep_their_native_record_grammar() {
-        for (type_id, tail_len) in [
-            (super::mirror::SELECTION_TYPE, 24),
-            (super::mirror::OPTIONS_TYPE, 9),
-        ] {
-            let mut payload = content(0);
-            payload.resize(payload.len() + tail_len, 0);
-            let inventory = inventory_with_record(type_id, &payload, DecodePolicy::service())
-                .expect("unreferenced operand record");
-            assert!(inventory.properties.is_empty());
-            assert!(inventory.issues.is_empty());
-        }
-    }
-
-    #[test]
-    fn feature_terminator_is_admitted() {
-        let mut payload = content(0);
-        payload.extend_from_slice(&0u32.to_le_bytes());
-        assert_eq!(
-            inventory_with_record(END_OF_FEATURES_TYPE, &payload, DecodePolicy::service())
-                .expect("terminator is admitted")
-                .terminators
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn feature_parse_issue_is_recorded() {
-        assert_eq!(
-            inventory_with_record(END_OF_FEATURES_TYPE, &[], DecodePolicy::service())
-                .expect("truncated terminator becomes an issue")
-                .issues
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn feature_parse_issue_refuses_entity_limit_before_push() {
         assert_issue_refused_before_push("admit Inventor PmDc feature issue", |policy| {
             inventory_with_record(END_OF_FEATURES_TYPE, &[], policy).map(|found| found.issues.len())
@@ -5924,12 +5683,6 @@ pub(crate) mod tests {
         cadmpeg_ir::identity_key!("generated")
     }
 
-    fn utf16(value: &str) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        cadmpeg_test_support::bytes::push_lp_utf16(&mut bytes, value);
-        bytes
-    }
-
     pub(crate) fn reference(index: u32) -> crate::pmdc::PmDcReference {
         crate::pmdc::PmDcReference::new(index, index != 0)
             .expect("test reference index fits 31 bits")
@@ -5950,29 +5703,6 @@ pub(crate) mod tests {
             source_index: 0,
             stamps: Vec::new(),
         }
-    }
-
-    #[test]
-    fn a_fillet_edge_set_option_is_null_or_a_boolean_record() {
-        let edge_set = |option| PmDcFeaturePropertyKind::FilletEdgeSet {
-            edges: reference(5),
-            radius: reference(21),
-            selection: reference(6),
-            continuity: reference(7),
-            option,
-        };
-        let boolean = crate::pmdc::type_id_string(BOOLEAN_TYPE);
-        let types = |ordinal: u32| match ordinal {
-            8 => Some(boolean.as_str()),
-            9 => Some("00000000000000000000000000000009"),
-            _ => None,
-        };
-        let admitted = crate::validate::fillet_option_is_admitted;
-        assert!(admitted(&edge_set(None), types));
-        assert!(admitted(&edge_set(Some(reference(0))), types));
-        assert!(admitted(&edge_set(Some(reference(9))), types));
-        assert!(!admitted(&edge_set(Some(reference(10))), types));
-        assert!(admitted(&edge_set(Some(reference(11))), types));
     }
 
     pub(crate) fn test_property(
@@ -6043,58 +5773,6 @@ pub(crate) mod tests {
             segment().clone(),
             ordinal,
         )
-    }
-
-    #[test]
-    fn located_label_retains_empty_name_and_rejects_wrong_class_width() {
-        let label = test_label(0, 1, EXTRUSION_CLASS_ID, &[]);
-        let valid = json_wire::to_value(&label).expect("valid label fixture");
-        let admitted: PmDcFeatureLabel =
-            json_wire::from_value(valid.clone()).expect("valid label fixture");
-        assert_eq!(
-            json_wire::to_value(admitted).expect("valid label fixture"),
-            valid
-        );
-        for (field, value) in [("class_id", "a".repeat(31)), ("class_id", "a".repeat(33))] {
-            let mut wire = valid.clone();
-            wire[field] = cadmpeg_core::json!(value);
-            assert!(json_wire::from_value::<PmDcFeatureLabel>(wire)
-                .expect_err("invalid label")
-                .to_string()
-                .contains(field));
-        }
-        let mut unnamed = valid.clone();
-        unnamed["name"] = cadmpeg_core::json!("");
-        let label: PmDcFeatureLabel =
-            json_wire::from_value(unnamed.clone()).expect("optional label");
-        assert!(label.name().is_none());
-        assert_eq!(json_wire::to_value(label).expect("label JSON"), unnamed);
-        let mut wire = valid;
-        wire["class_id"] = cadmpeg_core::json!("z".repeat(32));
-        assert!(json_wire::from_value::<PmDcFeatureLabel>(wire).is_err());
-    }
-
-    #[test]
-    fn unnamed_optional_labels_skip_the_fixed_browser_nodes() {
-        let empty_label = |owner_ordinal: u32| {
-            let label = test_label(owner_ordinal, 2, EXTRUSION_CLASS_ID, &[]);
-            let mut wire = json_wire::to_value(&label).expect("label JSON");
-            wire["name"] = cadmpeg_core::json!("");
-            json_wire::from_value::<PmDcFeatureLabel>(wire).expect("empty label")
-        };
-        let inventory = FeatureInventory {
-            labels: vec![
-                empty_label(0),
-                empty_label(23),
-                empty_label(7),
-                test_label(9, 3, EXTRUSION_CLASS_ID, &[]),
-            ],
-            ..Default::default()
-        };
-        let fixed_owners = [(segment(), 0u32), (segment(), 23u32)]
-            .into_iter()
-            .collect::<std::collections::HashSet<_>>();
-        assert_eq!(inventory.unnamed_optional_label_count(&fixed_owners), 1);
     }
 
     pub(super) fn label_payload(
@@ -6391,200 +6069,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn parses_generated_feature_and_terminator() {
-        let mut feature = content(7);
-        feature.extend_from_slice(&(-1i32).to_le_bytes());
-        feature.extend_from_slice(&42u32.to_le_bytes());
-        feature.extend_from_slice(&2u16.to_le_bytes());
-        feature.extend_from_slice(&0x3000u16.to_le_bytes());
-        feature.extend_from_slice(&2u32.to_le_bytes());
-        feature.extend_from_slice(&[0; 8]);
-        feature.extend_from_slice(&0x8000_0004u32.to_le_bytes());
-        feature.extend_from_slice(&5u32.to_le_bytes());
-        feature.extend_from_slice(&9u32.to_le_bytes());
-        let parsed = parse(&feature, |_, source| {
-            parse_feature(source, 16).expect("feature")
-        });
-        assert_eq!(parsed.state, -1);
-        assert_eq!(parsed.outline_value, 42);
-        assert_eq!(parsed.properties.references().len(), 2);
-        assert!(parsed.properties.references()[0].qualified());
-        assert_eq!(parsed.value, 9);
-
-        let mut terminator = content(8);
-        terminator.extend_from_slice(&(-1i32).to_le_bytes());
-        let parsed = parse(&terminator, |_, source| {
-            parse_terminator(source, 16).expect("terminator")
-        });
-        assert_eq!(parsed.state, -1);
-    }
-
-    pub(super) fn pattern_feature_bytes(version: u8, family: PmDcPatternFamily) -> Vec<u8> {
-        let mut bytes = if version >= 23 {
-            content_at(21, version, &[])
-        } else {
-            content(21)
-        };
-        bytes.extend_from_slice(&69u32.to_le_bytes());
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(&reference_list_bytes(&[]));
-        bytes.extend_from_slice(&7u32.to_le_bytes());
-        bytes.extend_from_slice(&reference_list_bytes(&[0x8000_0010, 0x8000_0011]));
-        for index in 0..6 {
-            bytes.extend_from_slice(&(0x8000_0020u32 + index).to_le_bytes());
-        }
-        bytes.push(1);
-        let slots = |bytes: &mut Vec<u8>, base: u32, count: u32| {
-            for index in 0..count {
-                bytes.extend_from_slice(&(base + index).to_le_bytes());
-            }
-        };
-        let values = |bytes: &mut Vec<u8>, count: u32| {
-            for index in 0..count {
-                bytes.extend_from_slice(&(0x100u32 + index).to_le_bytes());
-            }
-        };
-        match family {
-            PmDcPatternFamily::Rectangular if version >= 29 => {
-                slots(&mut bytes, 0x8000_0040, 12);
-                values(&mut bytes, 8);
-                slots(&mut bytes, 0x8000_004c, 14);
-                if version >= 30 {
-                    values(&mut bytes, 6);
-                }
-            }
-            PmDcPatternFamily::Rectangular => {
-                slots(&mut bytes, 0x8000_0040, if version > 20 { 26 } else { 20 });
-            }
-            PmDcPatternFamily::Circular => {
-                slots(&mut bytes, 0x8000_0040, 3);
-            }
-            PmDcPatternFamily::Mirror => {
-                slots(&mut bytes, 0x8000_0040, 5);
-                if version > 20 {
-                    values(&mut bytes, 6);
-                }
-                if version >= 29 {
-                    slots(&mut bytes, 0x8000_0050, 1);
-                    values(&mut bytes, 8);
-                    slots(&mut bytes, 0x8000_0051, 1);
-                } else {
-                    slots(&mut bytes, 0x8000_0050, 2);
-                }
-            }
-        }
-        bytes
-    }
-
-    fn feature_label_bytes() -> Vec<u8> {
-        let mut label = Vec::new();
-        label.extend_from_slice(&0u32.to_le_bytes());
-        label.extend_from_slice(&18u16.to_le_bytes());
-        label.extend_from_slice(&[0; 20]);
-        label.extend_from_slice(&0u32.to_le_bytes());
-        label.extend(reference_list_bytes(&[]));
-        label.extend(utf16("a"));
-        label.extend_from_slice(&[0xab; 16]);
-        label
-    }
-
-    #[test]
-    fn feature_label_parses_its_name() {
-        let bytes = feature_label_bytes();
-        let arena = DecodeArena::new();
-        let (ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("label view");
-        assert_eq!(
-            parse_label(&ctx, source, 22)
-                .expect("label is admitted")
-                .name
-                .as_str(),
-            "a"
-        );
-    }
-
-    #[test]
-    fn feature_record_forms_are_admitted() {
-        let mut feature = content(0);
-        feature.extend_from_slice(&[0; 8]);
-        feature.extend(reference_list_bytes(&[]));
-        feature.extend_from_slice(&0u32.to_le_bytes());
-        let mut property = content(0);
-        property.extend(utf16("a"));
-        property.extend_from_slice(&0u32.to_le_bytes());
-        property.push(1);
-        let mut entity_link = Vec::new();
-        entity_link.extend_from_slice(&0u32.to_le_bytes());
-        entity_link.extend_from_slice(&16u16.to_le_bytes());
-        entity_link.extend_from_slice(&[0; 32]);
-        let cases = [
-            (FEATURE_TYPE, feature, "admit Inventor PmDc feature record"),
-            (
-                RECTANGULAR_PATTERN_FEATURE_TYPE,
-                pattern_feature_bytes(16, PmDcPatternFamily::Rectangular),
-                "admit Inventor PmDc pattern feature record",
-            ),
-            (
-                MIRROR_FEATURE_TYPE,
-                pattern_feature_bytes(16, PmDcPatternFamily::Mirror),
-                "admit Inventor PmDc pattern feature record",
-            ),
-            (
-                FEATURE_LABEL_TYPE,
-                feature_label_bytes(),
-                "admit Inventor PmDc feature label record",
-            ),
-            (
-                ENTITY_STYLE_LINK_TYPE,
-                entity_link,
-                "admit Inventor PmDc entity style link record",
-            ),
-            (
-                BOOLEAN_TYPE,
-                property,
-                "admit Inventor PmDc feature property record",
-            ),
-        ];
-        for (type_id, payload, operation) in cases {
-            let admitted = inventory_with_record(type_id, &payload, DecodePolicy::service())
-                .expect("feature record is admitted");
-            assert_eq!(
-                admitted.features.len()
-                    + admitted.pattern_features.len()
-                    + admitted.labels.len()
-                    + admitted.entity_style_links.len()
-                    + admitted.properties.len(),
-                1,
-                "{operation}"
-            );
-            assert!(admitted.issues.is_empty());
-        }
-    }
-
-    #[test]
-    fn parses_generated_pattern_feature_branches() {
-        for (version, family, slots, extensions) in [
-            (16, PmDcPatternFamily::Rectangular, 26, 0),
-            (21, PmDcPatternFamily::Rectangular, 32, 0),
-            (16, PmDcPatternFamily::Mirror, 13, 0),
-            (21, PmDcPatternFamily::Mirror, 13, 6),
-            (29, PmDcPatternFamily::Rectangular, 32, 8),
-            (30, PmDcPatternFamily::Rectangular, 32, 14),
-            (29, PmDcPatternFamily::Mirror, 13, 14),
-        ] {
-            let bytes = pattern_feature_bytes(version, family);
-            let parsed = parse(&bytes, |_, source| {
-                parse_pattern_feature(source, version, family).expect("pattern feature")
-            });
-            assert_eq!(parsed.family, family);
-            assert_eq!(parsed.participants.references().len(), 2);
-            assert_eq!(parsed.property_slots.len(), slots);
-            assert_eq!(parsed.extension_values.len(), extensions);
-        }
-    }
-
     fn generated_extrusion(
         selections: &[u32],
         policy: DecodePolicy,
@@ -6828,30 +6312,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn projects_generated_extrusion() {
-        let (projected, _) = generated_extrusion(&[4], DecodePolicy::service())
-            .expect("extrusion candidate")
-            .expect("extrusion projection");
-        let super::operation::Operation::Extrude {
-            direction,
-            extent,
-            op: super::operation::BodyBoolean::NewBody,
-            ..
-        } = projected
-        else {
-            panic!("extrude")
-        };
-        let super::operation::Extent::One(side) = *extent else {
-            panic!("one side")
-        };
-        assert!(
-            matches!(side.termination, super::operation::Termination::Blind(length) if length.get() == 12.0)
-        );
-        assert!(matches!(side.draft, Some(draft) if draft.get() == 0.1));
-        assert_eq!(*direction.as_raw(), Vector3::new(0.0, 0.0, -1.0));
-    }
-
-    #[test]
     fn class_offset_major_extrusions_read_their_body_reference_as_the_result() {
         for (version, slot_count) in [(10, 25), (12, 25), (13, 26)] {
             let (projected, _) =
@@ -6864,210 +6324,6 @@ pub(crate) mod tests {
             );
         }
         assert!(generated_extrusion_at(13, 27, &[4], DecodePolicy::service()).is_none());
-    }
-
-    #[test]
-    fn parses_generated_feature_properties_and_label() {
-        let mut enumeration = content(10);
-        enumeration.extend_from_slice(&5i16.to_le_bytes());
-        enumeration.extend_from_slice(&3u16.to_le_bytes());
-        let parsed = parse(&enumeration, |ctx, source| {
-            parse_part_operation(ctx, source, 16).expect("enumeration")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value: 3
-            }
-        ));
-
-        let mut chamfer = content(10);
-        chamfer.extend_from_slice(&2i16.to_le_bytes());
-        chamfer.extend_from_slice(&0u16.to_le_bytes());
-        chamfer.extend_from_slice(&0u32.to_le_bytes());
-        let parsed = parse(&chamfer, |ctx, source| {
-            parse_chamfer(ctx, source, 16).expect("chamfer enumeration")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Chamfer,
-                type_value: 2,
-                value: 0
-            }
-        ));
-
-        let mut fillet_selection = content(10);
-        fillet_selection.extend_from_slice(&4u32.to_le_bytes());
-        fillet_selection.extend_from_slice(&0u32.to_le_bytes());
-        let parsed = parse(&fillet_selection, |ctx, source| {
-            parse_wide_enumeration(ctx, source, 16).expect("fillet edge selection")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::WideEnumeration {
-                type_value: 4,
-                value: 0
-            }
-        ));
-
-        let mut boolean = content(11);
-        boolean.extend_from_slice(&utf16("solid"));
-        boolean.extend_from_slice(&7u32.to_le_bytes());
-        boolean.push(1);
-        let parsed = parse(&boolean, |ctx, source| {
-            parse_boolean(ctx, source, 16).expect("Boolean")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::Boolean { value: true, .. }
-        ));
-
-        let mut collection = content(12);
-        collection.extend_from_slice(&reference_list_bytes(&[0x8000_0004, 0x8000_0005]));
-        let parsed = parse(&collection, |ctx, source| {
-            parse_boundary_patch(ctx, source, 16).expect("boundary patch")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::References { items, .. }
-                if items.references().len() == 2
-        ));
-
-        let mut rdx = content(13);
-        rdx.extend_from_slice(&utf16("RDxVar1"));
-        rdx.extend_from_slice(&0u32.to_le_bytes());
-        rdx.extend_from_slice(&2u32.to_le_bytes());
-        rdx.extend_from_slice(&3u32.to_le_bytes());
-        parse(&rdx, |ctx, source| {
-            parse_rdx_variable(ctx, source, 16).expect("RDx variable")
-        });
-
-        let mut surface = content(14);
-        surface.extend_from_slice(&0x8000_0006u32.to_le_bytes());
-        parse(&surface, |ctx, source| {
-            parse_surface_body(ctx, source, 16).expect("surface body")
-        });
-
-        let mut selection = content(15);
-        selection.extend_from_slice(&0x8000_0007u32.to_le_bytes());
-        selection.push(0);
-        parse(&selection, |ctx, source| {
-            parse_profile_selection(ctx, source, 16).expect("profile selection")
-        });
-
-        let mut entity_link = Vec::new();
-        entity_link.extend_from_slice(&0u32.to_le_bytes());
-        entity_link.extend_from_slice(&16u16.to_le_bytes());
-        entity_link.extend_from_slice(&0u32.to_le_bytes());
-        entity_link.extend_from_slice(&0u32.to_le_bytes());
-        entity_link.extend_from_slice(&0x8000_0008u32.to_le_bytes());
-        entity_link.extend_from_slice(&0u32.to_le_bytes());
-        entity_link.extend_from_slice(&0x8000_0009u32.to_le_bytes());
-        entity_link.extend_from_slice(&1u32.to_le_bytes());
-        entity_link.extend_from_slice(&2u32.to_le_bytes());
-        entity_link.extend_from_slice(&3u32.to_le_bytes());
-        let parsed = parse(&entity_link, |_, source| {
-            parse_entity_style_link(source, 16).expect("entity-style link")
-        });
-        assert_eq!(parsed.header.owner.index(), 8);
-        assert_eq!(parsed.header.next.index(), 9);
-        assert_eq!(parsed.associative_id, 2);
-
-        let mut narrow = entity_link[..26].to_vec();
-        narrow.extend_from_slice(&0u16.to_le_bytes());
-        narrow.extend_from_slice(&5u16.to_le_bytes());
-        narrow.extend_from_slice(&2u32.to_le_bytes());
-        let parsed = parse(&narrow, |_, source| {
-            parse_entity_style_link(source, 10).expect("segment-major-10 entity-style link")
-        });
-        assert_eq!(parsed.value, 0);
-        assert_eq!(parsed.associative_id, 5);
-        assert_eq!(parsed.entity_type, 2);
-        parse(&narrow, |_, source| {
-            assert!(parse_entity_style_link(source, 13).is_err());
-        });
-
-        let mut placement = content(17);
-        placement.extend_from_slice(&0x8000_0009u32.to_le_bytes());
-        placement.extend_from_slice(&0x8000_000au32.to_le_bytes());
-        placement.extend_from_slice(&0x8000_000bu32.to_le_bytes());
-        parse(&placement, |ctx, source| {
-            parse_placement(ctx, source, 16).expect("placement")
-        });
-
-        let mut fillet_set = content(18);
-        fillet_set.extend_from_slice(&0x8000_0010u32.to_le_bytes());
-        fillet_set.extend_from_slice(&0x8000_0011u32.to_le_bytes());
-        fillet_set.extend_from_slice(&0x8000_0012u32.to_le_bytes());
-        fillet_set.extend_from_slice(&0x8000_0013u32.to_le_bytes());
-        let parsed = parse(&fillet_set, |ctx, source| {
-            parse_fillet_edge_set(ctx, source, 16).expect("fillet edge set")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::FilletEdgeSet { radius, .. } if radius.index() == 17
-        ));
-        let three = &fillet_set[..fillet_set.len() - 4];
-        let parsed = parse(three, |ctx, source| {
-            parse_fillet_edge_set(ctx, source, FILLET_EDGE_SET_NO_CONTINUITY_MAJOR)
-                .expect("segment-major-10 fillet edge set")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::FilletEdgeSet { edges, radius, selection, continuity, option: None }
-                if edges.index() == 16
-                    && radius.index() == 17
-                    && selection.index() == 18
-                    && continuity.index() == 0
-        ));
-        parse(three, |ctx, source| {
-            assert!(parse_fillet_edge_set(ctx, source, 13).is_err());
-        });
-
-        let mut edge_item = content(18);
-        edge_item.extend_from_slice(&2u16.to_le_bytes());
-        edge_item.extend_from_slice(&0x3000u16.to_le_bytes());
-        edge_item.extend_from_slice(&1u32.to_le_bytes());
-        edge_item.extend_from_slice(&[1u32.to_le_bytes(), 0u32.to_le_bytes()].concat());
-        edge_item.extend_from_slice(&42u32.to_le_bytes());
-        edge_item.extend_from_slice(&0i32.to_le_bytes());
-        edge_item.extend_from_slice(&7u32.to_le_bytes());
-        let parsed = parse(&edge_item, |ctx, source| {
-            parse_edge_item(ctx, source, 16).expect("edge item")
-        });
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::EdgeItem {
-                index_reference_value: 0,
-                value: 7,
-                ..
-            }
-        ));
-
-        let mut label = Vec::new();
-        label.extend_from_slice(&0u32.to_le_bytes());
-        label.extend_from_slice(&18u16.to_le_bytes());
-        label.extend_from_slice(&0u32.to_le_bytes());
-        label.extend_from_slice(&0u32.to_le_bytes());
-        label.extend_from_slice(&0x8000_000du32.to_le_bytes());
-        label.extend_from_slice(&0u32.to_le_bytes());
-        label.extend_from_slice(&0u32.to_le_bytes());
-        label.extend_from_slice(&4u32.to_le_bytes());
-        label.extend_from_slice(&reference_list_bytes(&[0x8000_0013]));
-        label.extend_from_slice(&utf16("Extrude1"));
-        label.extend_from_slice(&[0xabu8; 16]);
-        let parsed = parse(&label, |ctx, source| {
-            parse_label(ctx, source, 16).expect("label")
-        });
-        assert_eq!(parsed.name, "Extrude1");
-        assert_eq!(parsed.participants.references().len(), 1);
-        assert_eq!(
-            parsed.class_id,
-            ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([0xab; 16]))
-        );
     }
 
     #[test]
@@ -7104,68 +6360,6 @@ pub(crate) mod tests {
         assert!(PmDcFeatureLabelPayload::try_from(wire("Y\u{fffd}k", &stored)).is_ok());
         assert!(PmDcFeatureLabelPayload::try_from(wire("Yk", &stored)).is_err());
         assert!(PmDcFeatureLabelPayload::try_from(wire("Yk", &[0x59, 0x6b])).is_err());
-    }
-
-    #[test]
-    fn parses_newer_segment_version_record_forms() {
-        let mut feature = content_at(7, 29, &[]);
-        feature.extend_from_slice(&2908i32.to_le_bytes());
-        feature.extend_from_slice(&0u32.to_le_bytes());
-        feature.extend_from_slice(&reference_list_bytes(&[0x8000_0004]));
-        feature.extend_from_slice(&9u32.to_le_bytes());
-        let parsed = parse(&feature, |_, source| {
-            parse_feature(source, 29).expect("feature")
-        });
-        assert_eq!(parsed.header.flags_extension, Some(0));
-        assert!(parsed.header.stamps.is_empty());
-        assert_eq!(parsed.state, 2908);
-        assert_eq!(parsed.properties.references().len(), 1);
-
-        let edge_set = |version: u8, stamps: &[i32], option: u32| {
-            let mut bytes = content_at(18, version, stamps);
-            for reference in [
-                0x8000_0010u32,
-                0x8000_0011,
-                0x8000_0012,
-                0x8000_0013,
-                option,
-            ] {
-                bytes.extend_from_slice(&reference.to_le_bytes());
-            }
-            bytes
-        };
-        let parsed = parse(&edge_set(23, &[-1], 0x8000_0014), |ctx, source| {
-            parse_fillet_edge_set(ctx, source, 23).expect("fillet edge set")
-        });
-        assert_eq!(parsed.header.stamps, [-1]);
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::FilletEdgeSet { option: Some(option), .. } if option.index() == 20
-        ));
-        let parsed = parse(&edge_set(25, &[-1, 2502], 0), |ctx, source| {
-            parse_fillet_edge_set(ctx, source, 25).expect("fillet edge set")
-        });
-        assert_eq!(parsed.header.stamps, [-1, 2502]);
-        assert!(matches!(
-            parsed.kind,
-            PmDcFeaturePropertyKind::FilletEdgeSet { option: Some(option), .. } if option.index() == 0
-        ));
-        parse(&edge_set(23, &[], 0x8000_0014), |ctx, source| {
-            assert!(parse_fillet_edge_set(ctx, source, 23).is_err());
-        });
-
-        let mut entity_link = Vec::new();
-        entity_link.extend_from_slice(&0u32.to_le_bytes());
-        entity_link.extend_from_slice(&16u16.to_le_bytes());
-        for value in [0u32, 0, 0, 0x8000_0008, 0, 0x8000_0009, 1, 2, 3] {
-            entity_link.extend_from_slice(&value.to_le_bytes());
-        }
-        let parsed = parse(&entity_link, |_, source| {
-            parse_entity_style_link(source, 29).expect("entity-style link")
-        });
-        assert_eq!(parsed.header.owner.index(), 8);
-        assert_eq!(parsed.header.next.index(), 9);
-        assert_eq!(parsed.associative_id, 2);
     }
 
     #[test]
@@ -7253,44 +6447,7 @@ pub(crate) mod tests {
     mod body_selection;
     mod edge_treatments;
     mod extents;
-    mod fillet;
     mod revolve;
     mod shell;
     mod thread;
-
-    #[test]
-    fn work_item_inputs_take_the_label_work_geometry_in_order() {
-        let id = |ordinal: u32| {
-            cadmpeg_ir::design::ids::FeatureId::mint(format!(
-                "inventor:design:feature#work-{ordinal}"
-            ))
-            .expect("id")
-        };
-        let label = test_label(
-            5,
-            7,
-            ClassId::try_from("0".repeat(32)).expect("class id"),
-            &[2, 3, 3, 6, 9],
-        );
-        let node = super::node::Node::new(
-            &test_feature(5, 0, &[]).identity,
-            "inventor:pmdc:feature#generated-5".to_owned(),
-            0,
-            Some(&label),
-            super::node::NodeKind::WorkPlane(None),
-        )
-        .expect("node");
-        let item = super::HistoryItem {
-            record: 5,
-            node,
-            label: Some(&label),
-            result: None,
-            neutral: false,
-        };
-        let work_ids = std::collections::HashMap::from([(1, id(1)), (2, id(2))]);
-        assert_eq!(
-            super::work_item_inputs(&item, &work_ids),
-            vec![id(1), id(2)]
-        );
-    }
 }

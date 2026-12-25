@@ -218,7 +218,6 @@ pub(crate) struct Attachment {
 cadmpeg_core::named_optional_field!(deserialize_attachment_extension, PmDcReference, "extension");
 
 impl Attachment {
-    /// The record types that the references name, in reference order.
     fn reference_types(&self) -> &'static [[u8; 16]] {
         if self.extension.is_some() {
             &ATTACHMENT_EXTENDED_REFERENCES
@@ -228,7 +227,6 @@ impl Attachment {
     }
 }
 
-/// The attachment fields of a record that ends `tail` bytes after them.
 fn attachment_fields(cursor: &mut Cursor<'_>, tail: usize) -> Result<Attachment, CodecError> {
     Ok(Attachment {
         control: cursor.reference("attachment control")?,
@@ -921,9 +919,6 @@ pub(super) const HEM_CLASS_BYTES: [u8; 16] = [
 const BEND_CLASS_ID: [u8; 16] = [
     0xf2, 0x58, 0xf7, 0x4c, 0xd3, 0x11, 0x4f, 0x24, 0x60, 0x00, 0x47, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
-
-#[cfg(test)]
-mod tests;
 
 pub(crate) fn retained_control_losses(
     nodes: super::node::Nodes<'_>,

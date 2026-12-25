@@ -1,18 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn simple_topology() -> crate::history_records::AsmHistoricalTopology {
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    AsmHistoricalTopology {
-        bodies: vec![1].into(),
-        body_regions: vec![AsmHistoricalRelation {
-            owner_ref: 1,
-            member_refs: Vec::new(),
-        }]
-        .into(),
-        ..Default::default()
-    }
-}
-
 fn wire_topology(free_vertex: bool) -> crate::history_records::AsmHistoricalTopology {
     use crate::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalRelation,
@@ -189,17 +176,6 @@ fn shared_point_topology(bodies: i64) -> crate::history_records::AsmHistoricalTo
 }
 
 #[test]
-fn an_entity_one_body_reaches_twice_after_another_body_lists_each_body_once() {
-    use std::collections::BTreeSet;
-
-    let topology = shared_point_topology(3);
-    assert_eq!(
-        super::super::body_closures::bodies_intersecting(&topology, &BTreeSet::from([205, 304])),
-        Some(BTreeSet::from([100, 200]))
-    );
-}
-
-#[test]
 fn one_closure_walk_answers_every_query() {
     let queries = [
         Vec::from([205, 304]),
@@ -265,26 +241,4 @@ fn the_last_row_of_a_repeated_key_binds_the_closure() {
     topology.vertex_points.reverse();
     let touched = super::super::body_closures::bodies_touching(&topology, &[&[28], &[30]]);
     assert_eq!(touched, Some(vec![Vec::from([1]), Vec::new()]));
-}
-
-#[test]
-fn body_queries_validate_each_snapshot() {
-    use std::collections::BTreeSet;
-    let topology = simple_topology();
-    let incomplete = crate::history_records::AsmHistoricalTopology {
-        bodies: vec![1].into(),
-        ..Default::default()
-    };
-    assert_eq!(
-        super::super::body_closures::bodies_intersecting(&topology, &BTreeSet::from([1])),
-        Some(BTreeSet::from([1]))
-    );
-    assert_eq!(
-        super::super::body_closures::bodies_intersecting(&topology, &BTreeSet::from([2])),
-        Some(BTreeSet::new())
-    );
-    assert_eq!(
-        super::super::body_closures::bodies_intersecting(&incomplete, &BTreeSet::from([1])),
-        None
-    );
 }

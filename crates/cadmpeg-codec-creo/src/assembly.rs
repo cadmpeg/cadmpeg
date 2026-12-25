@@ -12,17 +12,13 @@ use cadmpeg_core::decode::View;
 
 use features::ComponentFeatures;
 
-/// The component records of an assembly file.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Components {
-    /// The `members` table of a `NeuAsmSld` section.
     Table(MemberTable),
-    /// The component features of a legacy ASCII file.
     Features(ComponentFeatures),
 }
 
 impl Components {
-    /// The components that read, in source order.
     pub(crate) fn members(&self) -> &[Member] {
         match self {
             Self::Table(table) => &table.members,
@@ -38,7 +34,6 @@ impl Components {
     }
 }
 
-/// Named field that opens the component table.
 const MEMBERS_FIELD: &[u8] = b"\xe0\x00members\0";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,9 +56,6 @@ pub(crate) enum RowFault {
     /// The bytes break the row grammar: a fixed token differs, a field runs
     /// past the section, a repeat token opens a run, or a name is not UTF-8.
     Broken,
-    /// The row holds a value form with no reading here: a frame-slot token
-    /// outside the slot table, a `tha_ref` that is not null, or a name that
-    /// is empty or holds a control character.
     Unread,
 }
 
@@ -77,14 +69,8 @@ pub(crate) struct Member {
     pub(crate) kind: MemberKind,
     pub(crate) name: String,
     pub(crate) family_name: String,
-    /// `e1`, `e2`, `e3`, then `origin`: the child x, y, and z axes and its
-    /// origin in assembly coordinates. `None` where the file states that the
-    /// component is not placed.
     pub(crate) frame: Option<[f64; 12]>,
-    /// Whether the file suppresses the component, where it states so.
     pub(crate) suppressed: Option<bool>,
-    /// Family-table configuration of the referenced model that the assembly
-    /// states for this member.
     pub(crate) config_name: Option<String>,
 }
 
@@ -256,7 +242,6 @@ pub(crate) fn member_fields(payload: &[u8]) -> impl Iterator<Item = usize> + '_ 
     })
 }
 
-/// [`expect`] inside a row, where a differing token breaks the grammar.
 fn token(view: &mut View<'_>, bytes: &[u8]) -> Result<(), RowFault> {
     expect(view, bytes).ok_or(Broken)
 }
@@ -333,7 +318,6 @@ fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFaul
     let child = name(view)?;
     named(view, 0x0a, b"family_name")?;
     let family_name = name(view)?;
-    // Saved assemblies omit `tha_ref`; the spec form stores the null value.
     if optional_named(view, 0x00, b"tha_ref")? {
         null_reference(view)?;
     }
@@ -434,7 +418,6 @@ fn stated_slot(head: u8, rest: &[u8]) -> bool {
 
 const ONE_BELOW: u64 = 0x3fef_ffff_ffff_ffff;
 
-/// IEEE bits of a constant selector in the member-frame lane.
 fn constant_bits(selector: u8) -> Option<u64> {
     match selector {
         0x04 => Some(ONE_BELOW),

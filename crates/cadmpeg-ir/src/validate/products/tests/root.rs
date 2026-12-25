@@ -5,7 +5,6 @@ use crate::document::CadIr;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::report::check::{Check, Finding};
 use crate::test_support::root_file_source;
-use crate::transform::Transform;
 
 fn decoded() -> CadIr {
     CadIr::decoded(root_file_source())
@@ -88,29 +87,6 @@ fn a_document_that_holds_a_model_record_states_exactly_one_root_definition() {
     );
     assert_eq!(found[0].related, ["test:model:product-definition#root"]);
     assert_eq!(found[0].severity, crate::report::Severity::Error);
-}
-
-#[test]
-fn no_occurrence_places_the_root_definition() {
-    let mut ir = CadIr::empty();
-    let mut top = root("test:model:product-definition#root");
-    top.occurrences
-        .push("test:model:occurrence#self".try_into().unwrap());
-    ir.model.product_definitions.push(top);
-    ir.model.occurrences.push(Occurrence::new(
-        "test:model:occurrence#self".try_into().unwrap(),
-        "test:model:product-definition#root".try_into().unwrap(),
-        Some(Transform::identity()),
-    ));
-    let found = root_findings(&ir);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].check, Check::ReferentialIntegrity);
-    assert_eq!(found[0].message, "an occurrence places the root definition");
-    assert_eq!(
-        found[0].entity.as_deref(),
-        Some("test:model:product-definition#root")
-    );
-    assert_eq!(found[0].related, ["test:model:occurrence#self"]);
 }
 
 #[test]

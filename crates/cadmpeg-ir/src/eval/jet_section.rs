@@ -27,7 +27,6 @@ pub enum RollingBallJetSection {
 pub struct SectionArc {
     center: Point3,
     radius: f64,
-    /// Orthonormal section axes. The first points at the first rail.
     directions: [Vector3; 2],
     angle: f64,
 }

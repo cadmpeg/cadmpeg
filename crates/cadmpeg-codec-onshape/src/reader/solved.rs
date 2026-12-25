@@ -125,7 +125,6 @@ fn write(row: &mut Row, fields: Vec<(&'static str, f64)>) -> Mapping<()> {
 struct Changes {
     entity: Vec<(&'static str, f64)>,
     geometry: Vec<(&'static str, f64)>,
-    /// The listed geometry that stays and that the solved sketch cannot confirm.
     unstated: Option<&'static str>,
 }
 

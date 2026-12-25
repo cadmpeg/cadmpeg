@@ -909,7 +909,6 @@ fn multi_asset_f3d(include_design_brep: bool, design_subtype: &str) -> Vec<u8> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchAnnotationCase {
     Valid,
-    /// The points are 5e-6 mm further apart than the dimension states.
     Residual,
     Ambiguous,
     UnknownOperand,
@@ -930,9 +929,7 @@ pub(crate) fn f3d_with_generated_sketch_annotation_and_tolerance(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AnnotationRecord {
     Frame,
-    /// A document parameter.
     Parameter,
-    /// A Position scope without ordered references.
     Position,
 }
 

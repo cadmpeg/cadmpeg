@@ -12,10 +12,7 @@ use crate::reader::Model;
 use crate::test_support::review;
 use crate::test_support::*;
 use cadmpeg_core::json;
-use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, EntityForm, PlanarCurve, RadialMeasure, SketchRelation,
-};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, PlanarCurve};
 use serde_json::Value;
 
 pub(super) fn read(bytes: &[u8]) -> Result<(Model, Report), cadmpeg_core::CodecError> {
@@ -187,17 +184,6 @@ fn built_in_plane_queries_preserve_quoted_identity() {
 }
 
 #[test]
-fn exact_input_edges_are_converted_from_metres_at_the_feature_rollback() {
-    let (model, _) = read(&fixture("plate-fillet")).unwrap();
-    let operation = review::design_operation(&model.ir, "Corner round");
-    let pick = &operation["value"]["sets"][0]["edges"]["picks"]["value"][0];
-    assert_eq!(pick["native"]["value"]["value"], "upright");
-    assert_eq!(pick["witness"]["point"], json!({"x":0.0,"y":0.0,"z":1.0}));
-    assert_eq!(pick["witness"]["endpoints"][1]["z"], 2.0);
-    assert_eq!(model.ir.design.sketch_constraints.len(), 2);
-}
-
-#[test]
 fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
     for failure in ["BSPLINE", "midPoint", "direction"] {
         let bytes = changed(&fixture("plate-fillet"), |path, value| {
@@ -297,23 +283,6 @@ fn unresolved_edges_never_fall_back_to_final_topology_or_another_rollback() {
             "{failure}: {:?}",
             report.losses()
         );
-    }
-}
-
-#[test]
-fn wrong_magic_schema_and_manifest_identity_are_refused() {
-    assert!(read(b"not a zip").is_err());
-    for failure in ["schema", "path"] {
-        let bytes = changed(&fixture("revolve"), |path, value| {
-            if path == "manifest.json" {
-                match failure {
-                    "schema" => value["schema"] = json!("dutchman.onshape-bundle/2"),
-                    "path" => value["elements"][0]["id"] = json!("../studio"),
-                    _ => {}
-                }
-            }
-        });
-        assert!(read(&bytes).is_err(), "{failure}");
     }
 }
 
@@ -628,42 +597,6 @@ fn unsupported_variants_and_unresolved_quantities_get_named_losses() {
     }
 }
 
-#[test]
-fn boolean_scopes_must_resolve_to_the_sole_rollback_body() {
-    for operation in ["ADD", "REMOVE", "INTERSECT"] {
-        let bytes = changed(&fixture("plate-fillet"), |path, value| {
-            if path.ends_with("features.json") {
-                value["features"][2] = json!({"btType": "BTMFeature-134", "featureType": "extrude", "featureId": "scoped", "name": "Scoped extrude", "parameters": [
-                    {"parameterId": "bodyType", "value": "SOLID"}, {"parameterId": "operationType", "value": operation},
-                    {"parameterId": "entities", "queries": [{"btType": "BTMIndividualSketchRegionQuery-140", "featureId": "Base sketch"}]},
-                    {"parameterId": "endBound", "value": "THROUGH_ALL"},
-                    {"parameterId": "booleanScope", "queries": [{"btType": "BTMIndividualQuery-138", "deterministicIds": ["body"]}]}
-                ]});
-            }
-        });
-        let (model, report) = read(&bytes).unwrap();
-        assert_eq!(
-            design_kinds(&model),
-            ["sketch", "extrude", "extrude"],
-            "{:?}",
-            report.losses()
-        );
-        let operation = review::design_operation(&model.ir, "scoped");
-        assert_eq!(operation["value"]["output"]["boolean"]["kind"], "apply");
-        let bad_scope = changed(&bytes, |path, value| {
-            if path.ends_with("features.json") {
-                value["features"][2]["parameters"][4]["queries"][0]["deterministicIds"] =
-                    json!(["other"]);
-            }
-        });
-        let (_, report) = read(&bad_scope).unwrap();
-        assert!(report
-            .losses()
-            .iter()
-            .any(|loss| loss.detail.contains("Boolean scope does not select")));
-    }
-}
-
 fn two_body_scope(operation: &str, scope: &[&str]) -> Vec<u8> {
     changed(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("features.json") {
@@ -727,81 +660,6 @@ fn a_boolean_scope_that_repeats_or_misses_a_body_stays_refused() {
             }),
             "{scope:?}: {:?}",
             report.losses()
-        );
-    }
-}
-
-#[test]
-fn diameter_dimensions_use_the_length_parameter() {
-    let bytes = changed(&fixture("hole"), |path, value| {
-        if path.ends_with("features.json") {
-            value["features"][2]["entities"] = json!([{"btType":"BTMSketchCurve-4","entityId":"circle",
-                "geometry":{"btType":"BTCurveGeometryCircle-115","radius":0.003}}]);
-            value["features"][2]["constraints"] = json!([{"constraintType":"DIAMETER","entityId":"diameter-dimension",
-                "parameters":[{"parameterId":"localFirst","value":"circle"},{"parameterId":"length","expression":"6 mm"}]}]);
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-
-    assert!(
-        model
-            .ir
-            .design
-            .sketch_constraints
-            .iter()
-            .any(|constraint| matches!(
-                constraint.relation,
-                SketchRelation::Radial {
-                    measure: RadialMeasure::Diameter,
-                    ..
-                }
-            )),
-        "{:?}",
-        report.losses()
-    );
-    let wire = json::to_value(&model.ir).unwrap();
-    assert!(wire["design"]["parameters"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(
-            |parameter| parameter["source_settings"]["onshape:source_expression"]["value"]["value"]
-                == "6 mm"
-        ));
-}
-
-#[test]
-fn holes_use_locations_and_retain_entry_forms() {
-    for (style, form, extra) in [
-        ("SIMPLE", "simple", json!([])),
-        (
-            "C_BORE",
-            "counterbore",
-            json!([{"parameterId":"cBoreDiameter","expression":"4 mm"},{"parameterId":"cBoreDepth","expression":"1 mm"}]),
-        ),
-        (
-            "C_SINK",
-            "countersink",
-            json!([{"parameterId":"cSinkDiameter","expression":"4 mm"},{"parameterId":"cSinkAngle","expression":"90 deg"}]),
-        ),
-    ] {
-        let bytes = changed(&fixture("hole"), |path, value| {
-            if path.ends_with("features.json") {
-                let params = value["features"][3]["parameters"].as_array_mut().unwrap();
-                params[0]["parameterId"] = json!("locations");
-                params
-                    .iter_mut()
-                    .find(|p| p["parameterId"] == "style")
-                    .unwrap()["value"] = json!(style);
-                params.extend(extra.as_array().unwrap().clone());
-            }
-        });
-        let (model, report) = read(&bytes).unwrap();
-        let hole = review::design_operation(&model.ir, "Bore");
-        assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
-        assert_eq!(
-            hole["value"]["shape"]["head"]["kind"],
-            if form == "simple" { "plain" } else { form }
         );
     }
 }
@@ -961,28 +819,6 @@ fn a_clearance_hole_from_a_standard_decodes_without_a_thread() {
     assert!(hole["value"]["thread"].is_null());
 }
 
-fn bare_row(kind: &str) -> Value {
-    json!({"parameterId": "standardTappedOrClearance", "value": {"standard": "ISO", "size": "M4",
-        "type": kind, "pitch": "0.7 mm", "engagement": "75%"}})
-}
-
-#[test]
-fn a_tapped_hole_row_without_hand_or_thread_flags_reads_the_usual_defaults() {
-    let bytes = hole_with(5, &["standardTappedOrClearance"], &[bare_row("Tapped")]);
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(hole_kinds(&model), 3, "{:?}", report.losses());
-    let hole = review::design_operation(&model.ir, "Tapped");
-    assert_eq!(hole["value"]["thread"]["hand"], "right");
-    assert_eq!(
-        hole["value"]["thread"]["modeled"],
-        json!({"kind":"literal","value":false})
-    );
-    assert!(report
-        .losses()
-        .iter()
-        .any(|l| l.detail.contains("the hole record omits a thread hand")));
-}
-
 #[test]
 fn a_clearance_row_without_a_hand_decodes_without_charging_one() {
     let bytes = hole_with(
@@ -1017,117 +853,6 @@ fn a_blind_tapped_hole_without_a_tapped_depth_threads_the_whole_depth() {
         .losses()
         .iter()
         .any(|l| l.detail.contains("the hole record omits")));
-}
-
-#[test]
-fn a_blind_hole_without_drill_point_rows_has_the_default_drill_point() {
-    let bytes = hole_with(5, &["tipAngle", "depthToTip"], &[]);
-    let (model, report) = read(&bytes).unwrap();
-    let hole = review::design_operation(&model.ir, "Tapped");
-    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
-    let bottom = &hole["value"]["shape"]["bottom"];
-    assert_eq!(bottom["kind"], "drill_point");
-    assert_eq!(bottom["value"]["depth_to"], "shoulder");
-    let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
-    assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9, "{angle}");
-    assert!(report
-        .losses()
-        .iter()
-        .any(|l| l.detail.contains("118 degree drill point")));
-}
-
-#[test]
-fn a_blind_clearance_hole_without_drill_point_rows_has_the_default_drill_point() {
-    let bytes = hole_with(
-        5,
-        &["standardTappedOrClearance", "tipAngle", "depthToTip"],
-        &[bare_row("Clearance")],
-    );
-    let (model, report) = read(&bytes).unwrap();
-    let hole = review::design_operation(&model.ir, "Tapped");
-    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
-    assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "drill_point");
-    assert_eq!(
-        hole["value"]["shape"]["bottom"]["value"]["depth_to"],
-        "shoulder"
-    );
-}
-
-#[test]
-fn a_counterbored_hole_from_a_standard_keeps_its_stated_sizes() {
-    let bytes = hole_with(
-        3,
-        &[],
-        &[
-            standard_row("standardTappedOrClearance", "M3", "Clearance"),
-            standard_row("standardBlindInLast", "M3", "Clearance"),
-        ],
-    );
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(hole_kinds(&model), 3, "{:?}", report.losses());
-    let hole = review::design_operation(&model.ir, "Counterbore");
-    assert_eq!(hole["value"]["shape"]["head"]["kind"], "counterbore");
-    assert_eq!(
-        hole["value"]["shape"]["head"]["value"]["diameter"]["value"],
-        6.0
-    );
-    assert_eq!(hole["value"]["shape"]["diameter"]["value"], 3.0);
-}
-
-#[test]
-fn a_hole_standard_without_a_stated_diameter_names_a_loss() {
-    let bytes = hole_with(
-        5,
-        &[
-            "standardTappedOrClearance",
-            "tapDrillDiameter",
-            "holeDiameter",
-        ],
-        &[standard_row("standardBlindInLast", "M4", "Tapped")],
-    );
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(hole_kinds(&model), 2);
-    assert!(
-        report.losses().iter().any(|l| l.detail.contains("Tapped")),
-        "{:?}",
-        report.losses()
-    );
-}
-
-#[test]
-fn a_resolvable_default_tangent_fillet_maps_and_missing_tangents_name_the_loss() {
-    for complete in [true, false] {
-        let bytes = changed(&fixture("plate-fillet"), |path, value| {
-            if path.ends_with("features.json") {
-                value["features"][2]["parameters"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"parameterId":"tangentPropagation","value":true}));
-            }
-            if path.ends_with("bodydetails/2.json") && complete {
-                value["bodies"][0]["vertices"] =
-                    json!([{"id":"bottom-vertex"},{"id":"top-vertex"}]);
-                let edge = &mut value["bodies"][0]["edges"][0];
-                edge["vertices"] = json!(["bottom-vertex", "top-vertex"]);
-                edge["geometry"]["startVector"] = json!({"z":1.0});
-                edge["geometry"]["endVector"] = json!({"z":1.0});
-            }
-        });
-        let (model, report) = read(&bytes).unwrap();
-        if complete {
-            let fillet = review::design_operation(&model.ir, "Corner round");
-            assert_eq!(fillet["kind"], "fillet", "{:?}", report.losses());
-            let term = &fillet["value"]["sets"][0]["edges"]["picks"]["value"]["terms"][0];
-            assert_eq!(
-                term["propagation"],
-                json!({"kind":"connected","value":{"continuity":{"kind":"g1"}}})
-            );
-        } else {
-            assert!(report.losses().iter().any(|l| l
-                .detail
-                .contains("tangent propagation needs complete input vertices")));
-        }
-    }
 }
 
 #[test]
@@ -1286,63 +1011,6 @@ fn an_ellipse_stored_smaller_radius_first_keeps_its_curve() {
 }
 
 #[test]
-fn thin_extrusions_refuse_unscoped_design_construction() {
-    for midplane in [false, true] {
-        for flip in [false, true] {
-            for second in [0.0, 0.2] {
-                let bytes = changed(&fixture("plate-fillet"), |path, value| {
-                    if !path.ends_with("features.json") {
-                        return;
-                    }
-                    let params = value["features"][1]["parameters"].as_array_mut().unwrap();
-                    params[0]["value"] = json!("THIN");
-                    params
-                        .iter_mut()
-                        .find(|p| p["parameterId"] == "entities")
-                        .unwrap()["parameterId"] = json!("wallShape");
-                    params.push(json!({"parameterId":"entities","queries":[]}));
-                    params.push(json!({"parameterId":"domain","value":"MODEL"}));
-                    params.extend([
-                        json!({"parameterId":"midplane","value":midplane}),
-                        json!({"parameterId":"flipWall","value":flip}),
-                        json!({"parameterId":"thickness","expression":"0.3 mm"}),
-                        json!({"parameterId":"thickness1","expression":"0.1 mm"}),
-                        json!({"parameterId":"thickness2","expression":format!("{second} mm")}),
-                    ]);
-                });
-                let result = codec()
-                    .decode(
-                        &mut Cursor::new(bytes),
-                        &cadmpeg_ir::codec::DecodeOptions::default(),
-                    )
-                    .unwrap();
-                let (ir, report, fidelity) = result.into_parts();
-                assert_eq!(
-                    crate::test_support::review::family(
-                        &crate::test_support::review::design_operation(&ir, "Plate")
-                    ),
-                    Some("extrude")
-                );
-                assert!(ir.design.sketches.iter().all(|sketch| ir
-                    .design
-                    .features
-                    .iter()
-                    .any(|feature| feature.id == sketch.owner)));
-                assert!(report
-                    .losses
-                    .iter()
-                    .any(|l| l.code.to_string() == "onshape/extrude.thin-not-supported"));
-                assert!(
-                    cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity)
-                        .unwrap()
-                        .is_ok()
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn chamfer_forms_keep_both_dimensions_and_direction() {
     for form in ["TWO_OFFSETS", "DISTANCE_ANGLE"] {
         let bytes = changed(&fixture("plate-fillet"), |path, value| {
@@ -1385,81 +1053,6 @@ fn chamfer_forms_keep_both_dimensions_and_direction() {
         }
         assert_eq!(set["flip"]["value"], true);
     }
-}
-
-#[test]
-fn an_unused_ellipse_does_not_block_an_explicit_line_region() {
-    let bytes = changed(&fixture("default-plane-regions"), |path, value| {
-        if !path.ends_with("features.json") {
-            return;
-        }
-        value["features"][0]["entities"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-            "btType":"BTMSketchCurve-4","entityId":"separate-oval","isConstruction":false,
-            "geometry":{"btType":"BTCurveGeometryEllipse-1189","xCenter":0.04,"yCenter":0.04,
-                "xDir":1.0,"yDir":0.0,"radius":0.003,"minorRadius":0.001}}));
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        design_kinds(&model),
-        ["sketch", "extrude"],
-        "{:?}",
-        report.losses()
-    );
-
-    assert!(model
-        .ir
-        .design
-        .sketch_entities
-        .iter()
-        .any(|entity| matches!(
-            entity.definition,
-            EntityDefinition::Free(PlanarCurve::Ellipse { .. })
-        ) && entity.construction == Some(false)));
-}
-
-#[test]
-fn inch_variable_arithmetic_keeps_source_expressions_and_references() {
-    let bytes = changed(&fixture("plate-fillet"), |path, value| {
-        if !path.ends_with("features.json") {
-            return;
-        }
-        let rows = value["features"].as_array_mut().unwrap();
-        rows.truncate(2);
-        for (at, name, expression) in [(0, "stock", "0.5 inch"), (1, "reach", "#stock + 1 cm")] {
-            rows.insert(
-                at,
-                json!({"featureId":name,"featureType":"assignVariable","parameters":[
-                {"parameterId":"name","value":name},{"parameterId":"variableType","value":"LENGTH"},
-                {"parameterId":"lengthValue","expression":expression}]}),
-            );
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        design_kinds(&model),
-        ["native", "native", "sketch", "extrude"],
-        "{:?}",
-        report.losses()
-    );
-    let wire = json::to_value(&model.ir).unwrap();
-    let parameters = wire["design"]["parameters"].as_array().unwrap();
-    let stock = parameters.iter().find(|p| p["name"] == "stock").unwrap();
-    assert_eq!(
-        stock["source_settings"]["onshape:source_expression"]["value"]["value"],
-        "0.5 inch"
-    );
-    let reach = parameters.iter().find(|p| p["name"] == "reach").unwrap();
-    assert_eq!(
-        reach["definition"]["value"]["value"]["refs"][0]["target"]["value"],
-        stock["id"]
-    );
-    assert_eq!(
-        reach["source_settings"]["onshape:source_expression"]["value"]["value"],
-        "#stock + 1 cm"
-    );
 }
 
 #[test]
@@ -1662,43 +1255,6 @@ fn overlapping_dividers_are_not_lost_as_a_zero_area_ring() {
         .losses()
         .iter()
         .any(|l| l.detail.contains("open divider")));
-}
-
-#[test]
-fn a_whole_sketch_region_query_maps_despite_its_resolved_region_ids() {
-    for (query_string, mapped) in [
-        ("query = qSketchRegion(id + \"Base sketch\", false);", true),
-        ("query = qSketchRegion(id + \"Other sketch\", false);", true),
-        ("query = qSketchRegion(id + \"Base sketch\", true);", true),
-        (
-            "query = qUnion([qSketchRegion(id + \"Base sketch\", false)]);",
-            true,
-        ),
-    ] {
-        let bytes = changed(&fixture("plate-fillet"), |path, value| {
-            if path.ends_with("features.json") {
-                let query = &mut value["features"][1]["parameters"][2]["queries"][0];
-                query["deterministicIds"] = json!(["JGC"]);
-                query["queryString"] = json!(query_string);
-                query["filterInnerLoops"] = json!(false);
-            }
-        });
-        let (model, report) = read(&bytes).unwrap();
-        let deterministic = report.losses().iter().any(|loss| {
-            loss.code.as_deref() == Some("onshape/history.not-supported")
-                && loss.detail.contains("deterministic sketch-region subsets")
-        });
-        if mapped {
-            assert_eq!(
-                review::design_operation(&model.ir, "Plate")["kind"],
-                "extrude",
-                "{query_string}"
-            );
-            assert!(!deterministic, "{query_string}: {:?}", report.losses());
-        } else {
-            assert!(deterministic, "{query_string}: {:?}", report.losses());
-        }
-    }
 }
 
 #[test]

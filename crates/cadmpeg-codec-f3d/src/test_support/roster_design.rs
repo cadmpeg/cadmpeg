@@ -7,7 +7,6 @@ use super::component_body_fixture::{body_type, container_type};
 use super::{indexed_header, lp_utf16};
 use crate::records::body_ownership::roster::{OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID};
 use crate::records::body_ownership::{COMPONENT_GUID, CONTAINER_BASE_GUID};
-use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 
 pub(crate) const COMPONENT: u32 = 40;
 pub(crate) const OTHER_COMPONENT: u32 = 41;
@@ -31,7 +30,6 @@ pub(crate) enum Form {
     Paired,
     Single,
     SingleZero,
-    InlineTyped,
 }
 
 #[derive(Clone, Copy)]
@@ -113,14 +111,6 @@ fn local(bulk: &mut Vec<u8>, target: u32) {
     bulk.extend_from_slice(&[0, 0]);
 }
 
-fn typed(bulk: &mut Vec<u8>, target: u32, guid: &str) {
-    bulk.push(1);
-    bulk.extend_from_slice(&u64::from(target).to_le_bytes());
-    bulk.extend_from_slice(&36_u32.to_le_bytes());
-    bulk.extend_from_slice(guid.as_bytes());
-    bulk.extend_from_slice(&[0, 0]);
-}
-
 fn container_record(bulk: &mut Vec<u8>, container: Container) {
     let Container {
         record,
@@ -131,11 +121,6 @@ fn container_record(bulk: &mut Vec<u8>, container: Container) {
     indexed_header(bulk, *b"260", record);
     bulk.extend_from_slice(&[7; 9]);
     bulk.extend_from_slice(&1_u32.to_le_bytes());
-    if matches!(form, Form::InlineTyped) {
-        typed(bulk, body, BODY_PRESENTATION_TYPE_GUID);
-        typed(bulk, owner, COMPONENT_GUID);
-        return;
-    }
     local(bulk, body);
     match form {
         Form::Paired => {
@@ -144,7 +129,7 @@ fn container_record(bulk: &mut Vec<u8>, container: Container) {
             bulk.extend_from_slice(&1_u32.to_le_bytes());
         }
         Form::SingleZero => bulk.extend_from_slice(&0_u32.to_le_bytes()),
-        Form::Single | Form::InlineTyped => {}
+        Form::Single => {}
     }
     local(bulk, owner);
 }

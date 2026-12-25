@@ -182,14 +182,8 @@ fn moved_faces(
 }
 
 struct MovedFaces {
-    /// The faces whose rows follow the motion.
     moved: Vec<i64>,
-    /// The moved faces that lie on a cone. Such a face that follows
-    /// the motion is carried by the selected face that it adjoins, so it is
-    /// not a member of the group.
     blends: Vec<i64>,
-    /// The faces whose cylinder row a translation along its axis leaves
-    /// unchanged.
     slid: Vec<i64>,
 }
 
@@ -258,7 +252,6 @@ fn moved_face_selection(
     )
 }
 
-/// Whether two rows state the same oriented surface.
 fn rows_equal(before: Carrier<'_>, after: Carrier<'_>) -> bool {
     before.same_surface(
         after,
@@ -389,11 +382,8 @@ fn shared_surface_selection(
 }
 
 struct FaceChanges {
-    /// Faces that keep their identity and change.
     updated: BTreeSet<i64>,
-    /// Input faces that the transitions delete.
     deleted: BTreeSet<i64>,
-    /// Output faces that the transitions insert.
     inserted: BTreeSet<i64>,
 }
 

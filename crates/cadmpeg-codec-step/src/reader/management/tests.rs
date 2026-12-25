@@ -15,18 +15,15 @@ const CUBE: PartBody = PartBody::Solid {
     max: [10.0; 3],
 };
 
-/// A person `#50` of an organization `#51`, joined by `#52`.
 const PERSON: &str = "#50=PERSON('p1','Doe','Jane',('Q','R'),$,('PhD'));\n\
      #51=ORGANIZATION('o1','Works','a works');\n\
      #52=PERSON_AND_ORGANIZATION(#50,#51);\n";
 
-/// A date and time `#63`, one hour behind coordinated universal time.
 const DATE: &str = "#60=CALENDAR_DATE(1999,28,2);\n\
      #61=COORDINATED_UNIVERSAL_TIME_OFFSET(1,$,.BEHIND.);\n\
      #62=LOCAL_TIME(9,5,7.5,#61);\n\
      #63=DATE_AND_TIME(#60,#62);\n";
 
-/// The part `#3` with the definition `#6` of the formation `#4`, and `extra`.
 fn decode(extra: &str) -> CadIr {
     decode_with(extra, |records| records)
 }
@@ -38,8 +35,6 @@ fn decode_with(extra: &str, edit: impl Fn(String) -> String) -> CadIr {
     ir
 }
 
-/// The values of each management attribute by its name, with `None` for an
-/// omitted value. Every one is an attribute of the one product definition.
 fn stated(ir: &CadIr) -> BTreeMap<String, Vec<Option<String>>> {
     ir.model
         .attributes
@@ -185,8 +180,6 @@ fn an_assignment_to_a_security_classification_names_the_classification() {
     assert_eq!(retained(&ir, 50..=78), Vec::<u64>::new());
 }
 
-/// The dates that `CC_DESIGN_DATE_AND_TIME_ASSIGNMENT` records with `date` and
-/// `time` give, or `None` where the assignment is retained.
 fn date(date: &str, time: &str, zone: &str) -> Option<String> {
     let ir = decode(&format!(
         "#60=CALENDAR_DATE({date});\n\
@@ -242,7 +235,6 @@ fn a_date_that_no_calendar_has_is_retained() {
     }
 }
 
-/// An item that is no product keeps the whole assignment as source.
 #[test]
 fn an_assignment_to_another_item_is_retained() {
     let ir = decode(&format!(

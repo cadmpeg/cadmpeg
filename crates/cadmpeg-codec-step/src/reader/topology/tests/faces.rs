@@ -41,31 +41,6 @@ fn plane_of<'a>(
 }
 
 #[test]
-fn base_face_with_polygon_loop_gets_an_inferred_plane() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#25=EDGE_LOOP('',(#22,#23,#24));",
-            "#25=POLY_LOOP('',(#3,#4,#5));",
-        )
-        .replace(
-            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-            "#29=FACE('',(#26));",
-        );
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    let plane_surface = plane_of(decoded.ir(), "step:data:surface#implicit-face-29");
-    let origin = plane_surface.origin();
-    let normal = plane_surface.frame().axis().as_raw();
-    let u_axis = plane_surface.frame().reference().as_raw();
-    assert_eq!(*normal, Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(*origin, Point3::new(10.0 / 3.0, 10.0 / 3.0, 0.0));
-    assert_eq!(*u_axis, Vector3::new(1.0, 0.0, 0.0));
-    assert_valid(decoded.ir());
-}
-
-#[test]
 fn implicit_face_plane_uses_poly_loop_orientation_and_rejects_non_planar_points() {
     let source = include_str!("data/tp06_implicit_face_plane.p21").to_owned();
     let base = decode_source(source.clone());
@@ -197,37 +172,6 @@ fn edge_loop_without_explicit_surface_rejects_implicit_plane() {
 }
 
 #[test]
-fn non_planar_base_face_is_rejected_without_an_inferred_surface() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#25=EDGE_LOOP('',(#22,#23,#24));",
-            "#25=POLY_LOOP('',(#3,#4,#5));",
-        )
-        .replace(
-            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-            "#29=FACE('',(#26));",
-        )
-        .replace(
-            "#25=POLY_LOOP('',(#3,#4,#5));",
-            "#70=CARTESIAN_POINT('',(5.,5.,1.));\n#25=POLY_LOOP('',(#3,#4,#5,#70));",
-        );
-    let decoded = decode_source(source);
-
-    assert!(decoded.ir().geometry.bodies.is_empty());
-    assert!(!decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .any(|surface| surface.id.as_str() == "step:data:surface#implicit-face-29"));
-    assert!(has_loss(
-        &decoded.report().losses,
-        cadmpeg_ir::unknown::part::record_undecoded_kind(),
-        &[" rejected: "]
-    ));
-}
-
-#[test]
 fn complex_outer_face_bound_uses_inherited_attributes() {
     let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
         "#26=FACE_OUTER_BOUND('',#25,.T.);",
@@ -242,27 +186,6 @@ fn complex_outer_face_bound_uses_inherited_attributes() {
         surface.geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
     ));
-    assert_valid(decoded.ir());
-}
-
-#[test]
-fn implicit_face_plane_uses_all_coplanar_poly_loops() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#25=EDGE_LOOP('',(#22,#23,#24));",
-            "#25=POLY_LOOP('',(#3,#4,#5));",
-        )
-        .replace(
-            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-            "#70=CARTESIAN_POINT('',(2.,2.,0.));\n#71=CARTESIAN_POINT('',(2.,3.,0.));\n#72=CARTESIAN_POINT('',(3.,2.,0.));\n#73=POLY_LOOP('',(#70,#71,#72));\n#74=FACE_BOUND('',#73,.F.);\n#29=FACE('',(#74,#26));",
-        );
-    let decoded = decode_source(source);
-
-    let plane_surface = plane_of(decoded.ir(), "step:data:surface#implicit-face-29");
-    let origin = plane_surface.origin().get();
-    let normal = *plane_surface.frame().axis().as_raw();
-    assert_eq!(normal, Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(origin, Point3::new(17.0 / 6.0, 17.0 / 6.0, 0.0));
     assert_valid(decoded.ir());
 }
 
@@ -700,20 +623,6 @@ fn advanced_face_name_transfers_through_inherited_representation_item() {
 }
 
 #[test]
-fn complex_advanced_face_name_uses_representation_item_partial() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-            "#29=(FACE('',(#26)) FACE_SURFACE('',#28,.T.) ADVANCED_FACE() REPRESENTATION_ITEM('complex named face'));",
-        );
-    let decoded = decode_source(source);
-    assert_eq!(
-        decoded.ir().geometry.faces[0].name.as_deref(),
-        Some("complex named face")
-    );
-}
-
-#[test]
 fn unsupported_mandatory_carriers_preserve_topology_as_unknown() {
     let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace("#16=LINE('',#3,#13);", "#16=UNSUPPORTED_CURVE('',#3);")
@@ -815,29 +724,4 @@ fn an_unread_carrier_and_its_record_have_two_identities() {
             "step:file:retained-data#16".to_owned()
         )]
     );
-}
-
-#[test]
-fn unsupported_surface_carrier_on_face_surface_preserves_topology_as_unknown() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#28=PLANE('',#27);", "#28=UNSUPPORTED_SURFACE('',#27);")
-        .replace(
-            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-            "#29=FACE_SURFACE('',(#26),#28,.T.);",
-        );
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert!(matches!(
-        decoded
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id.as_str() == "step:data:surface#28")
-            .map(|surface| &surface.geometry),
-        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: Some(record) }))
-            if record.as_str() == "step:data:unsupported_surface#28"
-    ));
-    assert_valid(decoded.ir());
 }

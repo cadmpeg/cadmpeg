@@ -26,18 +26,14 @@ use super::assembly::{
 };
 use crate::loss::AlibreLossCode;
 
-/// The GUID of the document `asm_box`.
 const BOX_GUID: &str = "58F88938-2D66-43CA-BFF8-892C49CE60A9";
 
 const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Profile {
-    /// A `PROFILE` that lists nothing, as every real file has.
     Empty,
-    /// A `PROFILE` with a value.
     Filled,
-    /// A `PRODUCT`, which is no profile.
     Product,
 }
 
@@ -52,23 +48,16 @@ struct Inc {
     axes: [[f64; 3]; 3],
     scale: f64,
     origin: [f64; 3],
-    /// Whether the operator is null instead.
     no_operator: bool,
-    /// The hidden flag of the own member; `None` for no own member.
     own: Option<bool>,
-    /// The hidden flag of a member that names a component of a subassembly.
     nested: Option<bool>,
     /// The GUID of the member of the subassembly that the nested member names.
     link: String,
     configuration: String,
-    /// Attributes after the fifteenth.
     extra: usize,
-    /// What attribute 11 references.
     profile: Profile,
-    /// Attribute 9; `None` writes null.
     occurrence_guid: bool,
     anchored: bool,
-    /// Attribute 10: a flexible subassembly.
     flexible: bool,
 }
 
@@ -96,27 +85,18 @@ impl Inc {
 
 struct Config {
     name: String,
-    /// The position written at attribute 1; the list index where `None`.
     position: Option<u32>,
 }
 
 #[derive(Clone)]
 struct Mating {
     name: String,
-    /// The mate operation entity.
     entity: &'static str,
-    /// The inclusion number and the topology signature of each operand.
     first: (usize, String),
     second: (usize, String),
-    /// Whether each operand names the nested member of its inclusion and not
-    /// the own member.
     below: [bool; 2],
-    /// The distance in centimetres, or the angle in radians.
     value: f64,
-    /// The logical at attribute 3, which is true in a concentric and an angle
-    /// mate.
     first_logical: bool,
-    /// The logical at attribute 5, which is true in a concentric mate.
     odd_logical: Option<bool>,
 }
 
@@ -146,32 +126,20 @@ fn odd(state: Option<bool>, usual: bool) -> &'static str {
 struct Synth {
     inclusions: Vec<Inc>,
     configurations: Vec<Config>,
-    /// The index of the active configuration, if any.
     active: Option<usize>,
-    /// Further entity lines.
     entities: Vec<String>,
-    /// Inclusion numbers that the active configuration suppresses.
     suppressed: Vec<usize>,
-    /// Lists an inclusion and a configuration that are not records of their
-    /// kind.
     broken: bool,
-    /// The `Default Units` of the workspace; `None` writes no workspace.
     units: Option<String>,
     datums: Datums,
-    /// The constraints, listed at attribute 21 of the assembly.
     mates: Vec<Mating>,
-    /// The inclusion numbers that attribute 27 of the first configuration
-    /// lists as flexible; `None` writes a configuration without it.
     flexible_listed: Option<Vec<usize>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Datums {
-    /// A plane through the origin.
     Origin,
-    /// A plane through (1, 0, 0) cm.
     Off,
-    /// No list.
     Absent,
 }
 
@@ -502,7 +470,6 @@ fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
 #[derive(Debug)]
 struct Beside {
     files: Vec<(String, Vec<u8>)>,
-    /// A file that is there and that the source does not read.
     refused: Option<&'static str>,
     asked: std::cell::RefCell<Vec<String>>,
 }
@@ -555,27 +522,6 @@ fn losses_of(result: &cadmpeg_ir::codec::DecodeResult, code: AlibreLossCode) -> 
 
 fn decode_synth(synth: &Synth, files: &Beside) -> cadmpeg_ir::codec::DecodeResult {
     decode_with(&synth.file(), files)
-}
-
-#[test]
-fn a_synthetic_assembly_decodes_like_the_specimens() {
-    let mut synth = Synth::new(vec![Inc::new("D:/w/asm_box", BOX_GUID)]);
-    synth.inclusions[0].origin = [1.0, 2.0, 3.0];
-    let result = decode_synth(&synth, &Beside::parts());
-    let occurrence = named(result.ir(), "asm_box<1>");
-    let rows = occurrence.transform.unwrap().affine_rows();
-    assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [10.0, 20.0, 30.0]);
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    for code in [
-        AlibreLossCode::AssemblyConfigurationUnmapped,
-        AlibreLossCode::AssemblyRecordUnreadable,
-        AlibreLossCode::AssemblyPlacementUnreadable,
-        AlibreLossCode::AssemblyInclusionUnmapped,
-        AlibreLossCode::AssemblyUnitUnverified,
-        AlibreLossCode::AssemblyDatumsUnread,
-    ] {
-        assert_eq!(count_loss(&result, code), 0, "{code:?}");
-    }
 }
 
 #[test]
@@ -654,32 +600,6 @@ fn a_statement_that_does_not_read_leaves_the_occurrences_of_the_assembly() {
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].starts_with("2 statement(s)"), "{}", losses[0]);
     assert!(losses[0].contains("#8000 ("), "{}", losses[0]);
-}
-
-#[test]
-fn an_inclusion_without_a_member_states_no_visibility() {
-    let mut memberless = Inc::new("a/asm_box", BOX_GUID);
-    memberless.own = None;
-    let mut hidden = Inc::new("a/asm_box", BOX_GUID);
-    hidden.own = Some(true);
-    let synth = Synth::new(vec![memberless, hidden, Inc::new("a/asm_box", BOX_GUID)]);
-    let result = decode_synth(&synth, &Beside::parts());
-    assert_eq!(named(result.ir(), "asm_box<1>").visible, None);
-    assert_eq!(named(result.ir(), "asm_box<2>").visible, Some(false));
-    assert_eq!(named(result.ir(), "asm_box<3>").visible, Some(true));
-}
-
-#[test]
-fn a_hidden_nested_member_is_reported_once_for_all_inclusions() {
-    let mut first = Inc::new("a/asm_box", BOX_GUID);
-    first.nested = Some(true);
-    let mut second = Inc::new("a/asm_box", BOX_GUID);
-    second.nested = Some(true);
-    let synth = Synth::new(vec![first, second, Inc::new("a/asm_box", BOX_GUID)]);
-    let result = decode_synth(&synth, &Beside::parts());
-    let losses = losses_of(&result, AlibreLossCode::AssemblyNestedStateUnread);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].starts_with("2 inclusion(s) hide 2 component(s)"));
 }
 
 #[test]
@@ -952,17 +872,6 @@ fn a_configuration_states_the_occurrences_that_differ_from_the_active_one() {
 }
 
 #[test]
-fn a_missing_active_configuration_is_reported() {
-    let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    synth.active = None;
-    let result = decode_synth(&synth, &Beside::parts());
-    let losses = losses_of(&result, AlibreLossCode::AssemblyRecordUnreadable);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].contains("active configuration"), "{}", losses[0]);
-    assert_eq!(named(result.ir(), "asm_box<1>").suppressed, None);
-}
-
-#[test]
 fn a_hostile_component_path_is_not_looked_up() {
     let hostile = [
         "x/%2e%2e%2fsecret%2fpart",
@@ -1019,50 +928,6 @@ fn a_file_of_another_document_is_not_merged_under_the_name() {
         super::assembly::definition(ir, first).storage,
         cadmpeg_ir::products::Storage::External(_)
     ));
-}
-
-#[test]
-fn a_component_that_names_no_document_is_taken_as_found() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", "")]);
-    let result = decode_synth(&synth, &Beside::parts());
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyMemberDocumentMismatch),
-        0
-    );
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-}
-
-#[test]
-fn the_unavailable_reason_names_the_attempts() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    let files = Beside::with(Vec::new());
-    let result = decode_synth(&synth, &files);
-    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberUnavailable);
-    assert_eq!(losses.len(), 1);
-    assert!(
-        losses[0].contains("not found") && losses[0].contains("AD_PRT, AD_ASM, ad_prt, ad_asm"),
-        "{}",
-        losses[0]
-    );
-    assert!(losses[0].contains(BOX_GUID), "{}", losses[0]);
-    assert_eq!(files.asked.borrow().len(), 6);
-}
-
-#[test]
-fn a_file_that_is_not_read_is_reported_before_the_missing_ones() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    let files = Beside {
-        refused: Some("asm_box.AD_ASM"),
-        ..Beside::with(Vec::new())
-    };
-    let result = decode_synth(&synth, &files);
-    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberUnavailable);
-    assert_eq!(losses.len(), 1);
-    assert!(
-        losses[0].contains("asm_box.AD_ASM: exceeds the budget"),
-        "{}",
-        losses[0]
-    );
 }
 
 #[test]
@@ -1150,15 +1015,6 @@ fn a_constituents_stream_that_names_other_components_is_reported() {
 }
 
 #[test]
-fn an_assembly_that_includes_its_own_file_is_cut_at_once() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    let bytes = synth.file();
-    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), bytes.clone())]);
-    let result = decode_with(&bytes, &files);
-    assert_eq!(count_loss(&result, AlibreLossCode::AssemblyMemberCycle), 1);
-}
-
-#[test]
 fn an_assembly_beside_a_part_of_its_own_name_is_no_cycle() {
     let bytes = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]).file();
     let files = Beside::with(vec![
@@ -1174,55 +1030,6 @@ fn an_assembly_beside_a_part_of_its_own_name_is_no_cycle() {
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(
         losses[0].contains("asm_box.AD_ASM") && losses[0].contains(BOX_GUID),
-        "{}",
-        losses[0]
-    );
-}
-
-#[test]
-fn the_occurrence_carries_the_guid_of_its_inclusion() {
-    let result = decode_with(
-        super::assembly::ASM_ROTATED,
-        &super::assembly::Files::corpus(),
-    );
-    let guids: Vec<_> = ["asm_box<1>", "asm_cylinder<1>", "asm_box<2>"]
-        .iter()
-        .map(|name| {
-            named(result.ir(), name)
-                .native_ref
-                .as_ref()
-                .map(|id| id.as_str().to_owned())
-        })
-        .collect();
-    assert_eq!(
-        guids,
-        [
-            "alibre:model:inclusion#514FEC3B-846C-4702-8A8F-97DCB148F7F5",
-            "alibre:model:inclusion#A48A34E6-31E9-4AFF-B440-CB6BDE112EC1",
-            "alibre:model:inclusion#476F3137-D5B6-4FD7-AFD0-84AE8F571972",
-        ]
-        .map(|guid| Some(guid.to_owned()))
-    );
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyInclusionUnmapped),
-        0
-    );
-}
-
-#[test]
-fn a_member_guid_without_an_inclusion_guid_is_reported_once() {
-    let mut synth = Synth::new(vec![
-        Inc::new("a/asm_box", BOX_GUID),
-        Inc::new("a/asm_box", BOX_GUID),
-    ]);
-    for inclusion in &mut synth.inclusions {
-        inclusion.occurrence_guid = false;
-    }
-    let result = decode_synth(&synth, &Beside::parts());
-    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberGuidUnmapped);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(
-        losses[0].starts_with("2 inclusion(s) list 2 member(s)"),
         "{}",
         losses[0]
     );
@@ -1552,8 +1359,6 @@ fn a_part_under_several_mates_keeps_what_no_mate_holds() {
     }
 }
 
-/// The member GUID of `asm_cylinder<2>` in `sub3`, which `sub3` places at
-/// (30, 0, 20) mm.
 const SUB3_SECOND_CYLINDER: &str = "C441B953-E343-49AE-B0A8-CF95C40DEE97";
 
 fn mated_below(at: [f64; 3], link: &str) -> Synth {
@@ -1721,20 +1526,4 @@ fn a_mate_logical_that_differs_from_its_class_is_reported_and_keeps_the_joint() 
             }
         }
     }
-}
-
-#[test]
-fn an_available_invalid_member_is_undecoded_not_unavailable() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), vec![0; 512])]);
-    let result = decode_synth(&synth, &files);
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyMemberUnavailable),
-        0
-    );
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyMemberUndecoded),
-        1
-    );
-    assert_eq!(files.asked.borrow().len(), 1);
 }

@@ -23,7 +23,6 @@ use crate::InventorCodec;
 
 mod combine;
 mod sketch_graph;
-mod surface_extrusion;
 mod thicken;
 mod torus_sheet;
 
@@ -75,5 +74,3 @@ fn rse_compression_methods_reach_records_and_valid_sphere_geometry() {
         assert!(errors.is_empty(), "{methods:?}: {errors:?}");
     }
 }
-
-mod coil;

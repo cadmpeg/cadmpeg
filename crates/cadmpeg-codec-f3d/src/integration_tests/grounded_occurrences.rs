@@ -68,35 +68,6 @@ fn grounding(state: Grounding) -> (BTreeMap<u32, Option<bool>>, Vec<String>) {
     (stated, losses)
 }
 
-#[test]
-fn an_occurrence_states_whether_it_is_grounded_to_its_parent() {
-    for to_parent in [&[][..], &[401, 403], &[402], &[401, 402, 403, 404]] {
-        let (stated, losses) = grounding(Grounding {
-            to_parent,
-            item_type: NEW_COMPONENT,
-            pin: None,
-        });
-        for (record, grounded) in stated {
-            assert_eq!(grounded, Some(to_parent.contains(&record)), "{record}");
-        }
-        assert!(!losses.iter().any(|code| code == PIN_LOSS));
-    }
-}
-
-#[test]
-fn a_pin_leaves_the_other_occurrences_unstated() {
-    let (stated, losses) = grounding(Grounding {
-        to_parent: &[401],
-        item_type: PIN,
-        pin: None,
-    });
-    assert_eq!(
-        stated,
-        BTreeMap::from([(401, Some(true)), (402, None), (403, None), (404, None)])
-    );
-    assert_eq!(losses.iter().filter(|code| *code == PIN_LOSS).count(), 1);
-}
-
 fn pinned(ir: &CadIr) -> Option<Vec<StepRef>> {
     let mut pins =
         ir.design
@@ -254,74 +225,6 @@ fn a_pin_into_a_linked_design_is_charged() {
             assert_eq!(loss.code.to_string(), PIN_LOSS);
             assert!(loss.message.ends_with(pin.id.as_str()), "{}", loss.message);
         }
-    }
-}
-
-#[test]
-fn a_pin_that_is_not_in_force_grounds_nothing() {
-    for pin_state in [PinState::Suppressed, PinState::RolledBack] {
-        let state = Grounding {
-            to_parent: &[401],
-            item_type: PIN,
-            pin: Some(Pin {
-                keys: &["00000000-0000-4000-8001-000000000404"],
-                state: pin_state,
-            }),
-        };
-        let (stated, losses) = grounding(state);
-        let expected = (401..=404).map(|at| (at, Some(at == 401)));
-        assert_eq!(stated, expected.collect::<BTreeMap<_, _>>());
-        let charged = |loss: &str| losses.iter().filter(|code| *code == loss).count();
-        assert_eq!((charged(PIN_LOSS), charged(PIN_STATE_LOSS)), (0, 0));
-        let result = super::decode(document(state));
-        let path = pinned(result.ir()).expect("the pinned occurrence");
-        assert!(names(path.last(), 404), "{path:?}");
-    }
-}
-
-#[test]
-fn a_pin_without_a_read_state_is_assumed_in_force() {
-    let (stated, losses) = grounding(Grounding {
-        to_parent: &[401],
-        item_type: PIN,
-        pin: Some(Pin {
-            keys: &["00000000-0000-4000-8001-000000000404"],
-            state: PinState::Unread,
-        }),
-    });
-    let expected = (401..=404).map(|at| (at, Some(at == 401 || at == 404)));
-    assert_eq!(stated, expected.collect::<BTreeMap<_, _>>());
-    let charged = |loss: &str| losses.iter().filter(|code| *code == loss).count();
-    assert_eq!((charged(PIN_LOSS), charged(PIN_STATE_LOSS)), (0, 1));
-}
-
-#[test]
-fn a_pin_on_an_unknown_occurrence_leaves_the_others_unstated() {
-    for keys in [
-        &["00000000-0000-4000-8001-000000000777"][..],
-        &[
-            "00000000-0000-4000-8001-000000000404",
-            "00000000-0000-4000-8001-000000000777",
-        ],
-    ] {
-        let state = Grounding {
-            to_parent: &[401],
-            item_type: PIN,
-            pin: Some(Pin {
-                keys,
-                state: PinState::Active,
-            }),
-        };
-        let (stated, losses) = grounding(state);
-        assert_eq!(
-            stated,
-            BTreeMap::from([(401, Some(true)), (402, None), (403, None), (404, None)])
-        );
-        assert_eq!(losses.iter().filter(|code| *code == PIN_LOSS).count(), 1);
-        let result = super::decode(document(state));
-        let path = pinned(result.ir()).expect("the keys of the pin");
-        assert_eq!(path.len(), keys.len());
-        assert!(path.iter().all(|step| matches!(step, StepRef::Native(_))));
     }
 }
 

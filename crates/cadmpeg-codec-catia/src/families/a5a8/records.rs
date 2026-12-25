@@ -6,7 +6,7 @@ use crate::families::object_frames::{is_child_run, object_stream_frames, ObjectF
 use crate::math::distance;
 use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
 #[cfg(test)]
-use crate::wire::records::{consolidated_records, ConsolidatedPcurve};
+use crate::wire::records::consolidated_records;
 use crate::wire::records::{
     family_frames_from_records, physical_offset, ConsolidatedFamily, ConsolidatedFrame,
     ConsolidatedRecord, SourceExtent,
@@ -23,10 +23,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector, FiniteVector3, UnitVector3};
 
 const EPS_GUIDE_DIRECTION_UNIT: f64 = 1.0e-9;
-/// Slack of a rolling-ball station: the relative difference of its two radii,
-/// and the difference in radians between its stated and its measured angle.
 const EPS_ROLLING_BALL: f64 = 1.0e-9;
-/// The slack of a station whose owner gives the radius.
 pub(in crate::families) const EPS_OWNED_ROLLING_BALL: f64 = 1.0e-5;
 const COLLAPSED_RAIL_TOLERANCE_MM: f64 = 0.00005;
 const CONSTRUCTION_RAIL_PROJECTION_MM: f64 = 0.000_002;
@@ -88,8 +85,6 @@ type ExtrapolationDescriptor = (u32, Option<u32>);
 
 struct SurfaceTail {
     parameters: [f64; 8],
-    /// Whether the local limits start in the first patch of each axis and
-    /// increase.
     from_first_patch: bool,
     descriptors: Option<[ExtrapolationDescriptor; 2]>,
     continuation: Vec<f64>,
@@ -275,18 +270,14 @@ fn a8_surface_suffix_start(data: &[u8], at: usize, end: usize) -> Option<usize> 
     a8_inline_surface_tail(data, at, end)
 }
 
-/// Parameter lattice decoded from an `a8 <flag> 34` surface record independently
-/// of its pole representation.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct A8SurfaceHeader {
-    /// Source offset of the framed record.
     pos: usize,
     pub(in crate::families) object_id: u32,
     pub(super) u_degree: u32,
     pub(super) v_degree: u32,
     pub(super) u_knots: A8KnotLane,
     pub(super) v_knots: A8KnotLane,
-    /// Whether the record selects rational weights.
     rational: bool,
 }
 
@@ -316,12 +307,9 @@ impl A8SurfaceHeader {
 }
 
 #[derive(Debug, Clone)]
-/// Degree-5 UV jet stored in an `a8 <flag> 20` object record.
 pub(in crate::families) struct A8Pcurve {
     pub(in crate::families) object_id: u32,
     pub(in crate::families) support_id: u32,
-    #[cfg(test)]
-    pub(super) mode: u8,
     pub(in crate::families) sites: Vec<A8PcurveSite>,
     pub(in crate::families) range: [FiniteReal; 2],
     pub(in crate::families) origin: usize,
@@ -342,11 +330,6 @@ impl A8Pcurve {
         self.sites.iter().map(|site| site.knot).collect()
     }
 
-    #[cfg(test)]
-    fn points(&self) -> Vec<[f64; 2]> {
-        self.sites.iter().map(|site| site.point.get()).collect()
-    }
-
     pub(in crate::families) fn bspline(&self) -> Option<(Vec<f64>, Vec<FiniteVector<2>>)> {
         let mut knots = Vec::new();
         let mut points = Vec::new();
@@ -363,14 +346,6 @@ impl A8Pcurve {
     }
 }
 
-/// Decode framed `a5 03 20` consolidated UV jets.
-#[must_use]
-#[cfg(test)]
-fn a5_pcurves(data: &[u8]) -> Vec<ConsolidatedPcurve> {
-    let records = consolidated_records(data);
-    crate::wire::records::family_pcurves_from_records(data, &records, ConsolidatedFamily::A)
-}
-
 /// One knot-site value in an `a5 03 32` rolling-ball program.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct RollingBallSite {
@@ -381,14 +356,6 @@ pub(in crate::families) struct RollingBallSite {
 }
 
 impl RollingBallSite {
-    /// Radius from the centre to the first limit.
-    #[cfg(test)]
-    fn radius(&self) -> f64 {
-        distance(self.center.get(), self.limit1.get())
-    }
-
-    /// Move the rails that are not on `radius` along their radii onto it. A rail
-    /// farther off than `tolerance` refuses the site. Returns the largest move.
     pub(in crate::families) fn move_rails(&mut self, radius: f64, tolerance: f64) -> Option<f64> {
         let center = self.center.get();
         let mut largest = 0.0_f64;
@@ -413,9 +380,7 @@ impl RollingBallSite {
 pub(in crate::families) struct A5FreeformJet {
     pub(in crate::families) knot: FiniteReal,
     pub(in crate::families) site: RollingBallSite,
-    /// Ten first-derivative channels.
     pub(in crate::families) first_derivatives: [FiniteReal; 10],
-    /// Ten second-derivative channels.
     pub(in crate::families) second_derivatives: [FiniteReal; 10],
 }
 
@@ -556,11 +521,8 @@ pub(in crate::families) fn rolling_ball_limit_curve(
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct GuideCurveSite {
-    /// Parameter knot.
     knot: FiniteReal,
-    /// Six first-derivative channels.
     pub(in crate::families) first_derivative: FiniteVector<6>,
-    /// Six second-derivative channels.
     pub(in crate::families) second_derivative: FiniteVector<6>,
     pub(in crate::families) point: FiniteVector<3>,
     pub(in crate::families) reference_point: FiniteVector<3>,
@@ -695,9 +657,6 @@ pub(in crate::families) fn parse_u32_guide_curve(
     guide_from_blocks(&mut view, pos, header_token, &knots, unit)
 }
 
-/// Parse the payload of an `a8 <flag> 39` guide jet and its limits.
-///
-/// The header and the multiplicities are those of the `a8 <flag> 32` jet.
 pub(in crate::families) fn a8_guide_and_limits(
     payload: &[u8],
     pos: usize,
@@ -914,25 +873,18 @@ fn parse_a5_guide_curve(data: &[u8], frame: ConsolidatedFrame, unit: bool) -> Op
 
 #[derive(Debug, Clone, PartialEq)]
 struct A8FreeformJet {
-    /// Distinct knot.
     knot: FiniteReal,
-    /// Multiplicity of this distinct knot.
     multiplicity: u32,
     pub(super) site: RollingBallSite,
-    /// Ten first-derivative channels.
     first_derivatives: [FiniteReal; 10],
-    /// Ten second-derivative channels.
     second_derivatives: [FiniteReal; 10],
 }
 
-/// Common-form degree-5 rolling-ball jet stored in an `a8 <flag> 32` object record.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct A8FreeformCurve {
     pub(in crate::families) pos: usize,
     pub(in crate::families) object_id: u32,
-    /// Knot-aligned jet samples.
     sites: Vec<A8FreeformJet>,
-    /// Stations whose angle comes from their chord.
     chord_angles: usize,
     /// Whether the record states its integers as `u32le`.
     wide: bool,
@@ -1013,7 +965,6 @@ pub(in crate::families) fn rolling_ball_jet_derivative(
     }
 }
 
-/// Decode the `a8 <flag> 32` common-form rolling-ball jet records of `frames`.
 pub(in crate::families) fn a8_freeform_curves(
     data: &[u8],
     frames: impl IntoIterator<Item = ObjectFrame>,
@@ -1059,8 +1010,6 @@ fn parse_a8_curve(data: &[u8], frame: &ObjectFrame) -> Option<A8FreeformCurve> {
     })
 }
 
-/// The knots, the multiplicities, and the start of the three jet blocks of an
-/// `a8 <flag> 32` record.
 struct A8JetLanes {
     knots: Vec<(FiniteReal, u32)>,
     blocks: usize,
@@ -1131,8 +1080,6 @@ impl A8JetLanes {
     }
 }
 
-/// Read a station that states angle zero while a short chord separates its
-/// rails. The rails give the angle.
 fn collapsed_station(mut values: [FiniteReal; 10]) -> Option<RollingBallSite> {
     let point =
         |at: usize| FinitePoint3::from_coordinates(values[at], values[at + 1], values[at + 2]);
@@ -1695,8 +1642,6 @@ fn project_rolling_ball_rails(
     ))
 }
 
-/// The angle at `center` between the two rails, from zero to a half turn. A
-/// rail on the centre has no angle.
 fn opening_angle(center: FinitePoint3, rails: [FinitePoint3; 2]) -> Option<f64> {
     let radial = |rail: FinitePoint3| {
         let (direction, _) =
@@ -1708,9 +1653,6 @@ fn opening_angle(center: FinitePoint3, rails: [FinitePoint3; 2]) -> Option<f64> 
     Some(first.cross(second).norm().atan2(first.dot(second)))
 }
 
-/// The station that stores its rails, its centre, and its angle in `values`.
-/// Its radii agree within the share `radius_slack`, and its angle agrees with
-/// its rails within `angle_slack` radians.
 pub(in crate::families) fn rolling_ball_site(
     values: [FiniteReal; 10],
     [radius_slack, angle_slack]: [f64; 2],
@@ -1735,7 +1677,6 @@ pub(in crate::families) fn rolling_ball_site(
         })
 }
 
-/// Decode the `a8 <flag> 20` and `b5 <flag> 20` UV jet records of `frames`.
 pub(in crate::families) fn object_stream_pcurves(
     data: &[u8],
     frames: impl IntoIterator<Item = ObjectFrame>,
@@ -1835,8 +1776,6 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
             origin,
         ))
     })()?;
-    #[cfg(test)]
-    let mode = parsed.1;
     let (support_id, _, count, knot_start, array_starts, range, origin) = parsed;
     let mut sites = Vec::new();
 
@@ -1858,8 +1797,6 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
     Some(A8Pcurve {
         object_id: frame.object_id,
         support_id,
-        #[cfg(test)]
-        mode,
         sites,
         range,
         origin: usize::try_from(origin).ok()?,
@@ -1940,14 +1877,11 @@ pub(in crate::families) fn a8_surfaces_in_sources(
     Ok(surfaces)
 }
 
-/// Decode every structurally complete `a8 <flag> 34` parameter lattice, including
-/// records whose pole representation is not inline.
 #[cfg(test)]
 fn a8_surface_headers(data: &[u8]) -> impl Iterator<Item = A8SurfaceHeader> + '_ {
     object_stream_frames(data).filter_map(move |frame| a8_surface_header(data, &frame))
 }
 
-/// The parameter lattice of an `a8 <flag> 34` frame.
 pub(in crate::families) fn a8_surface_header(
     data: &[u8],
     frame: &ObjectFrame,
@@ -1955,10 +1889,6 @@ pub(in crate::families) fn a8_surface_header(
     parse_a8_surface_header(data, frame).map(|parsed| parsed.header)
 }
 
-/// Decode an `a8 <flag> 34` frame and its complete pole grid.
-///
-/// A frame whose lanes the IR refuses gives no surface. The face that refers
-/// to the frame takes an unknown surface, so the refusal is a note.
 pub(in crate::families) fn a8_surface(
     data: &[u8],
     frame: &ObjectFrame,
@@ -2412,10 +2342,7 @@ fn parse_a8_surface_header(data: &[u8], frame: &ObjectFrame) -> Option<ParsedA8S
 
 #[derive(Clone, Copy)]
 enum A8Refusal<'a> {
-    /// The frame leaves the document. The function maps an offset in the
-    /// bytes the reader reads to the offset in the `CATPart` image.
     GiveUp(&'a dyn Fn(usize) -> usize),
-    /// The caller keeps the object in another form.
     Note,
 }
 
@@ -2620,11 +2547,9 @@ fn a5_distinct_values(bytes: &[u8], at: &mut usize, count: usize, end: usize) ->
 
 struct WeightProgram {
     values: Vec<NonZeroReal>,
-    /// A row has a control whose reading is an assumption.
     inferred: bool,
 }
 
-/// Read `count` weights that are not zero to the end of `weights`.
 fn read_weights(view: &mut View<'_>, count: usize, weights: &mut Vec<NonZeroReal>) -> Option<()> {
     weights.reserve(view.counted(u64_from_index(count), 8)?.get());
     for _ in 0..count {

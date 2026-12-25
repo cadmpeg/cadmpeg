@@ -191,8 +191,6 @@ pub(super) fn binder(
     (operation, unstated)
 }
 
-/// The design link that the clone `feature` holds to its source, and whether
-/// the source is not in it.
 pub(super) fn clone(
     read: &ReadCopy,
     feature: &ReadFeature,
@@ -220,7 +218,6 @@ pub(super) fn clone(
     (operation, unstated)
 }
 
-/// The name of the property that `key` keeps.
 fn property_name(key: &CodecName) -> &str {
     key.as_str().trim_start_matches("fcstd:")
 }
@@ -229,9 +226,7 @@ fn property_name(key: &CodecName) -> &str {
 struct Controls {
     native_options: NativeOptions,
     source_settings: NativeOptions,
-    /// A control gives the copy another shape than its sources have.
     shaping: bool,
-    /// The controls that are no option.
     omitted: Vec<&'static str>,
 }
 

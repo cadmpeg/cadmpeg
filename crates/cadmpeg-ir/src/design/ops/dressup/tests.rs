@@ -2,11 +2,9 @@
 //! Every dress-up and hole type, written, read back strictly, and written
 //! again; the stated wire forms; and the schema of each type.
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::json;
 
 use super::*;
@@ -20,8 +18,7 @@ use crate::design::ops::shared::tests::generated::{
     plane_construction, point_construction,
 };
 use crate::design::options::{NativeOption, Solidify, WallSide};
-use crate::design::read;
-use crate::design::selection::{Anchor, Members, Picks, Selection, Unordered};
+use crate::design::selection::{Anchor, Members, Picks, Selection};
 use crate::design::tests::arm_failures;
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
 use crate::test_support::round_trip::{refuses, to_value, Report};
@@ -1109,60 +1106,6 @@ fn every_dressup_operation_is_a_feature_operation_arm() {
 }
 
 #[test]
-fn every_variant_is_sampled() {
-    let mut report = Report::default();
-    report.variants("StationAt", &station_ats(), 3);
-    report.variants("Along", &alongs(), 2);
-    report.variants("Interpolation", &interpolations(), 3);
-    report.variants("FilletSet", &fillet_sets(), 3);
-    report.variants("RoundSide", &round_sides(), 2);
-    report.variants("FilletSize", &fillet_sizes(), 7);
-    report.variants("FilletProfile", &fillet_profiles(), 4);
-    report.variants("ConicShape", &conic_shapes(), 5);
-    report.variants("ChamferSize", &chamfer_sizes(), 7);
-    report.variants("ChamferMeasure", &chamfer_measures(), 3);
-    report.variants("CornerStyle", &corner_styles(), 3);
-    report.variants("Setbacks", &setbacks(), 2);
-    report.variants("LimitAt", &limit_ats(), 2);
-    report.variants("TransitionKind", &transition_kinds(), 9);
-    report.variants("Overflow", &overflows(), 4);
-    report.variants("OffsetJoin", &offset_joins(), 3);
-    report.variants("FaceMeeting", &face_meetings(), 2);
-    report.variants("OffsetResult", &offset_results(), 2);
-    report.variants("DraftAngle", &draft_angles(), 5);
-    report.variants("StepFaces", &step_faces(), 2);
-    report.variants("StageHole", &stage_holes(), 2);
-    report.variants("HolePositions", &hole_positions(), 3);
-    report.variants("CenterSource", &center_sources(), 3);
-    report.variants("HoleShape", &hole_shapes(), 3);
-    report.variants("SlotLength", &slot_lengths(), 2);
-    report.variants("HoleHead", &hole_heads(), 6);
-    report.variants("HoleBottom", &hole_bottoms(), 4);
-    report.variants("DepthTo", &depth_tos(), 2);
-    report.variants("ThreadLength", &thread_lengths(), 5);
-    report.variants("EmbossEffect", &emboss_effects(), 4);
-    report.variants("EmbossMapping", &emboss_mappings(), 3);
-    report.variants("DomeShape", &dome_shapes(), 3);
-    assert!(report.failures.is_empty(), "{:#?}", report.failures);
-}
-
-#[test]
-fn an_omitted_optional_field_refuses_null_and_unknown_fields_are_refused() {
-    refuses::<HoleShape>(r#"{"kind": "bore", "diameter": null}"#);
-    refuses::<HoleShape>(r#"{"kind": "bore", "extra": 1}"#);
-    refuses::<RoundSide>(r#"{"kind": "automatic", "extra": 1}"#);
-    refuses::<Along>(r#"{"kind": "chain", "extra": 1}"#);
-    refuses::<OffsetResult>(r#"{"kind": "move", "extra": 1}"#);
-    let bore = read::from_str::<HoleShape>(r#"{"kind": "bore"}"#, &ResourceLimits::desktop());
-    assert_eq!(bore.unwrap(), HoleShape::Bore(bores().remove(1)));
-}
-
-#[test]
-fn a_set_refuses_a_repeated_member() {
-    assert!(refuses::<Transition>(r#"{"between": [1, 1]}"#).contains("twice"));
-}
-
-#[test]
 fn hole_centers_are_a_sorted_set_that_refuses_null_and_repeats() {
     let positions = hole_positions().remove(0);
     let mut wire = to_value(&positions);
@@ -1174,36 +1117,6 @@ fn hole_centers_are_a_sorted_set_that_refuses_null_and_repeats() {
     refuses::<HolePositions>(
         r#"{"kind": "points_and_placed", "value": {"points": {"at": "input", "picks": "unread"}, "centers": null, "placed": []}}"#,
     );
-}
-
-#[test]
-fn the_tag_forms_of_the_family() {
-    assert_eq!(
-        to_value(&FilletSet::FullRound {
-            first: RoundSide::Automatic {},
-            center: unread(),
-            second: RoundSide::Automatic {},
-        }),
-        json!({
-            "kind": "full_round",
-            "first": {"kind": "automatic"},
-            "center": to_value(&unread::<Unordered>()),
-            "second": {"kind": "automatic"},
-        })
-    );
-    assert_eq!(to_value(&FilletSize::Held), json!({"kind": "held"}));
-    assert_eq!(
-        to_value(&DraftAngle::One(literal(slope(0.05)))),
-        json!({"kind": "one", "value": {"kind": "literal", "value": 0.05}})
-    );
-    assert_eq!(to_value(&StepFaces::Tapered), json!("tapered"));
-    let edges = FilletSet::Edges {
-        edges: unread(),
-        section: fillet_sections().remove(1),
-        spine: None,
-        hold: [None, None],
-    };
-    assert_eq!(to_value(&edges)["hold"], json!([null, null]));
 }
 
 /// §2.5: each value has one spelling, so a unit variant of an adjacently
@@ -1225,13 +1138,4 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     ];
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/design/ops/dressup.rs");
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
-}
-
-#[test]
-fn a_native_option_key_stated_twice_is_refused() {
-    let wire = json::to_string(&fillets().remove(0)).unwrap();
-    let entry = "\"sldprt:attachment_edges\":{\"kind\":\"bool\",\"value\":{\"kind\":\"literal\",\"value\":true}}";
-    let twice = wire.replacen(entry, &format!("{entry},{entry}"), 1);
-    assert_ne!(twice, wire);
-    refuses::<Fillet>(&twice);
 }

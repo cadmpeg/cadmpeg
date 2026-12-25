@@ -16,18 +16,6 @@ use crate::records::topology::extrude_selection::{
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The profile of an Extrude whose one selection group picks more distinct
-/// regions than the carried curves of `sketch` bound, in a Sketch that holds
-/// non-construction text. Each member of a group names a distinct profile
-/// region, so the picks that exceed the carried regions lie in the text
-/// glyphs, which the neutral sketch carries as text entities.
-///
-/// When the member count equals the glyph count of the Sketch text, the
-/// profile names the text entities. Otherwise a Sketch with one profile loop
-/// selects that loop, and any other Sketch keeps the group as its selection.
-/// `None` when a member resolves to a Sketch point, a Sketch curve, or a
-/// history binding, the Sketch holds a curve outside the line, arc, and
-/// circle families, or the carried regions do not resolve.
 pub(super) fn text_glyph_selection(
     feature: &str,
     sketch: &Sketch,

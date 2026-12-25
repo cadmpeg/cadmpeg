@@ -45,15 +45,10 @@ pub(crate) struct DirectJointOriginCarrier {
     pub(crate) scope_backlink: usize,
     pub(crate) construction_reference: usize,
     pub(crate) reference_suffix: &'static [u8],
-    /// Whether the flip byte and the identity marker follow the suffix. The
-    /// solved frame is the flipped frame.
     stores_flip: bool,
     pub(crate) is_identity: bool,
     prefix_marker: Option<usize>,
-    /// The input count that `admits_inputs` checks; `None` for a form whose
-    /// input run is unchecked.
     inputs: Option<u32>,
-    /// The offset of the input count. The first input reference follows it.
     input_count: usize,
     scope_type: (&'static str, u32),
     version: u32,

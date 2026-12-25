@@ -765,12 +765,8 @@ fn text_offset(body: &[u8]) -> Option<[FiniteReal; 2]> {
 
 #[derive(Default)]
 struct Attachments {
-    /// For each member, the member associations that list it and their
-    /// targets.
     associations: BTreeMap<u32, Vec<(u32, u32)>>,
-    /// For each member association, the drawing views that list it.
     views: BTreeMap<u32, Vec<u32>>,
-    /// Edge broker model identifiers.
     brokers: BTreeMap<u32, Vec<u32>>,
 }
 
@@ -1194,8 +1190,6 @@ const MAX_UNKNOWN_RECORD_BYTES: usize = 4096;
 #[derive(Default)]
 struct CurveTable {
     curves: Vec<DrawingCurve>,
-    /// Curve positions by the model identifier of their primary record. Empty
-    /// when a primary record or a later group is unread.
     edges: BTreeMap<u32, Vec<u32>>,
 }
 

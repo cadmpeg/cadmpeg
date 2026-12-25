@@ -86,10 +86,7 @@ impl<'a> CarrierIndex<'a> {
 }
 
 pub(super) struct Facts<'a> {
-    /// The datum features whose element is a plane.
     planar_datums: HashSet<String>,
-    /// The planar and spatial sketch entities whose curve the document
-    /// states as a line segment, a circle, or a circular arc.
     straight_or_circular: HashSet<String>,
     geometry: &'a Topology,
     evaluations: &'a [Evaluation],

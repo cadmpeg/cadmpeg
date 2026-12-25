@@ -20,12 +20,9 @@ const ALONG: u32 = 408;
 const PATH: u32 = 410;
 const PARENT: u32 = 301;
 const PARENT_PLACEMENT: u32 = 777;
-/// The height of the parent work plane above the XZ plane, in centimetres.
 const PARENT_HEIGHT: f64 = 2.0;
-/// The evaluated `AlongDistance` value in millimetres.
 const DISTANCE: f64 = 5.0;
 
-/// A placement along the XZ plane at `height` centimetres.
 fn at_height(height: f64) -> DesignPlacementConstruction {
     let mut placement = placements().remove(0);
     placement
@@ -61,9 +58,6 @@ fn plane_scope(
     scope
 }
 
-/// The parent pick of an offset work plane of the part, where `in_part`, or of
-/// the root component. The parent is the XZ origin plane `origin`, or else a
-/// work plane of the component `parent`.
 fn parent_pick(in_part: bool, origin: Option<u64>, parent: &str) -> Picked {
     let base = if origin.is_some() { 0.0 } else { PARENT_HEIGHT };
     let mut placement = at_height(base + DISTANCE / 10.0);

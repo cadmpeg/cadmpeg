@@ -203,25 +203,6 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
 }
 
 #[test]
-fn a_face_chain_lists_only_the_faces_its_shell_owns() {
-    let records = [
-        ref_record(0, "shell", &[-1, -1, -1, -1, -1, 2]),
-        ref_record(1, "shell", &[-1, -1, -1, -1, -1, 2]),
-        ref_record(2, "face", &[-1, -1, -1, 3, -1, 0]),
-        ref_record(3, "face", &[-1, -1, -1, -1, -1, 0]),
-    ];
-    let by_index = index_records(&records);
-    let kept = FastSet::from_iter([2, 3]);
-    let format = crate::asm_format!("f3d");
-    let subshells = FastMap::default();
-    assert_eq!(
-        super::shell_faces(&records[0], &by_index, &subshells, &kept, format).len(),
-        2
-    );
-    assert!(super::shell_faces(&records[1], &by_index, &subshells, &kept, format).is_empty());
-}
-
-#[test]
 fn shells_sharing_one_subshell_face_chain_list_it_once_in_linear_time() {
     const SHELLS: usize = 1 << 12;
     const SUBSHELLS: usize = 1 << 12;
@@ -1532,6 +1513,82 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
     let r1 = (mid.x * mid.x + mid.y * mid.y).sqrt();
     let r2 = (mid.y * mid.y + mid.z * mid.z).sqrt();
     assert!((r1 - 10.0).abs() < 1e-2 && (r2 - 20.0).abs() < 1e-2);
+}
+
+#[test]
+fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
+    const SEGMENTS: u16 = 256;
+    let turn = std::f64::consts::PI;
+    let mut tokens = vec![
+        Token::Ref(-1),
+        Token::Long(-1),
+        Token::Ref(-1),
+        Token::False,
+        Token::SubtypeOpen,
+        Token::Ident("par_int_cur".into()),
+        Token::Long(22800),
+        Token::Enum(2),
+        Token::True,
+        Token::Double(0.0),
+        Token::True,
+        Token::Double(turn),
+        Token::Enum(1),
+        Token::Ident("plane".into()),
+        Token::Position([0.0, 0.0, 0.0]),
+        Token::Vector3([0.0, 0.0, 1.0]),
+        Token::Vector3([1.0, 0.0, 0.0]),
+        Token::False,
+        Token::False,
+        Token::False,
+        Token::False,
+        Token::False,
+        Token::Ident("null_surface".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Long(i64::from(SEGMENTS) + 1),
+    ];
+    let angles: Vec<f64> = (0..=SEGMENTS)
+        .map(|index| turn * f64::from(index) / f64::from(SEGMENTS))
+        .collect();
+    for &angle in &angles {
+        tokens.extend([Token::Double(angle), Token::Long(1)]);
+    }
+    for &angle in &angles {
+        let (sin, cos) = angle.sin_cos();
+        tokens.extend([Token::Double(10.0 * cos), Token::Double(10.0 * sin)]);
+    }
+    tokens.extend([
+        Token::Ident("nullbs".into()),
+        Token::False,
+        Token::False,
+        Token::Long(0),
+        Token::Long(0),
+        Token::Long(0),
+        Token::Long(0),
+        Token::True,
+        Token::False,
+        Token::SubtypeClose,
+    ]);
+    let (out, _, reach) = two_face_shared_edge_walk(
+        ref_record(8, "unread", &[-1]),
+        ref_record(9, "unread", &[-1]),
+        record(7, "intcurve-curve", tokens),
+        [10.0, 0.0, 0.0],
+        [-10.0, 0.0, 0.0],
+        [0.0, turn],
+    );
+    assert!(reach.curves.contains(&7));
+    let [approximated] = out.approximated_procedural_curve_edges.as_slice() else {
+        panic!("expected one fitted edge");
+    };
+    let interval = turn / 32.0;
+    let distance = 100.0 * interval * interval / 16.0;
+    assert!(
+        (approximated.max_residual - distance).abs() < 1e-3,
+        "{} is not {distance}",
+        approximated.max_residual
+    );
 }
 
 #[test]

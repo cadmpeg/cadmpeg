@@ -71,8 +71,6 @@ pub(super) fn settle(
                 None
             }
         }
-        // A target of another occurrence that has its place by its name alone is
-        // on no known side.
         (StoredEnd::Target { group, side }, _) | (_, StoredEnd::Target { group, side }) => {
             let placed = reversed.is_none_or(|reversed| {
                 !by_name(*group)
@@ -85,20 +83,14 @@ pub(super) fn settle(
 }
 
 struct Toward {
-    /// Whether it runs against the profile normal.
     reversed: bool,
-    /// Whether the target plane without its offset does not lie that way.
     by_offset: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 struct Order {
-    /// Whether the span runs against the profile normal.
     reversed: bool,
-    /// The side whose target ends the span: the first, or the one that is
-    /// farther from the start where both lie on one side of it.
     last: usize,
-    /// Whether both targets lie on one side of the start.
     same: bool,
 }
 
@@ -119,7 +111,6 @@ impl Order {
 struct Heights<'a, 'b> {
     origin: Point3,
     normal: Vector3,
-    /// The height of the start above the profile plane.
     start: f64,
     measures: &'a Measures,
     source: &'a Source<'b>,
@@ -199,9 +190,6 @@ impl<'a, 'b> Heights<'a, 'b> {
         )
     }
 
-    /// Whether the profile meets the plane that `group` selects against the
-    /// profile normal, without and with the offset of `side`. `None` where the
-    /// start does not lie on one side of the plane in the whole profile sketch.
     fn inclined_target(&self, group: Option<&Group>, side: usize) -> Option<[Option<bool>; 2]> {
         let (at, facing) = limit_plane(self.present(group)?, self.source)?;
         let along = facing.dot(self.normal);

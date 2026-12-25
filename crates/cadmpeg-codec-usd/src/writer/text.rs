@@ -24,12 +24,8 @@ const PAST_RANGE_VALUE: &str = "\u{2}";
 
 #[derive(Debug)]
 struct Block {
-    /// The prim name, or `None` for a block that is not a named prim.
     name: Option<String>,
-    /// Where the prim's head starts in the text.
     start: usize,
-    /// Whether a line of the prim, outside its named child prims, holds a
-    /// point past the binary32 range.
     past_range: bool,
     /// The points written in the block that binary32 rounds.
     rounded: usize,
@@ -58,23 +54,17 @@ pub(super) struct Finished {
 pub(super) struct Emitter {
     chunks: Vec<String>,
     past_len: usize,
-    /// Total bytes already drained into a live [`StreamState`].
     drained_len: usize,
-    /// Set if a rollback attempted to truncate past [`Self::drained_len`].
     stream_rollback: bool,
     text: String,
     depth: usize,
-    /// Each open block, innermost last.
     blocks: Vec<Block>,
     /// The prim name that the next opened block takes, where its head
     /// starts, and whether a line of its head holds a point past the
     /// binary32 range.
     pending: Option<(String, usize, bool)>,
-    /// Whether the lines up to the next `)` are the metadata of a line
-    /// left out.
     skipping: bool,
     left_out: Finished,
-    /// The array values held beside the text, when the emitter holds them.
     stored: Option<Vec<Value>>,
 }
 
@@ -92,11 +82,6 @@ impl Emitter {
 
     pub(super) fn current_depth(&self) -> usize {
         self.depth
-    }
-
-    #[cfg(test)]
-    pub(super) fn properties(holding: bool, write: impl FnOnce(&mut Self)) -> Option<Finished> {
-        Self::properties_at_depth(0, holding, write)
     }
 
     pub(super) fn properties_at_depth(
@@ -172,7 +157,6 @@ pub(super) struct ChunkedLayer {
 }
 
 impl ChunkedLayer {
-    /// The layer with its chunks joined into one text.
     pub(super) fn into_text(mut self) -> Finished {
         let text = if self.chunks.len() <= 1 {
             self.chunks.pop().unwrap_or_default()
@@ -187,11 +171,6 @@ impl ChunkedLayer {
     }
 }
 
-/// Live streaming destination for flushed USDA chunks.
-///
-/// Tracks leading header bytes so `holds_prims` matches the contiguous check
-/// byte-for-byte, and latches `aborted` if any rewrite condition invalidates
-/// already-flushed output.
 pub(super) struct StreamState<'a> {
     sink: cadmpeg_ir::codec::write::SpoolSink<'a>,
     skip_header: usize,
@@ -893,7 +872,6 @@ pub(super) struct Cut {
 
 struct Prim {
     path: String,
-    /// Whether the prim is a joint: it needs each prim it names.
     joint: bool,
 }
 
@@ -1155,7 +1133,6 @@ pub(super) fn identifier(name: &str) -> String {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Names {
     taken: TakenNames,
-    /// Names given by [`Self::unique`], in order.
     given: Vec<String>,
 }
 
@@ -1175,8 +1152,6 @@ impl Names {
     }
 }
 
-/// The USDA token of a non-finite value: `inf`, `-inf` or `nan`. A
-/// floating-point attribute holds it exactly.
 fn non_finite(value: f64) -> &'static str {
     if value.is_nan() {
         "nan"

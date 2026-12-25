@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, BTreeSet};
 struct Tokens {
     strings: BTreeSet<String>,
     fields: BTreeSet<String>,
-    /// Paths of `codec:name` strings, whose codec id survives redaction.
     codec_names: BTreeSet<String>,
 }
 

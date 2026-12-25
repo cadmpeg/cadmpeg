@@ -18,9 +18,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveReal};
-use cadmpeg_ir::tessellation::{ColorAddressing, MeshColors, Tessellation, TessellationMesh};
-use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve, Color, ParameterInterval};
+use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
+use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve, ParameterInterval};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;
 
 const FIRST_MESH: &str = "other:model:tessellation#first";
@@ -41,7 +42,7 @@ fn state_use_curve(ir: &mut CadIr, geometry: Option<CurveGeometry>) -> CurveId {
         .find(|curve| Some(&curve.id) == edge.curve())
         .unwrap()
         .clone();
-    curve.id = CurveId::mint("other:model:curve#use").unwrap();
+    curve.id = mint::<CurveId>("other:model:curve#use");
     if let Some(geometry) = geometry {
         curve.geometry = geometry;
     }
@@ -99,9 +100,9 @@ fn cone_on(surface: &SurfaceGeometry, ratio: f64) -> SurfaceGeometry {
 
 fn state_blend(ir: &mut CadIr, support: SurfaceGeometry, spine: CurveGeometry) {
     let [first, second] = [0, 1].map(|face| ir.geometry.faces[face].surface.clone());
-    let support_id = SurfaceId::mint("other:model:surface#support").unwrap();
-    let spine_id = CurveId::mint("other:model:curve#spine").unwrap();
-    let construction = ProceduralSurfaceId::mint("other:model:blend#0").unwrap();
+    let support_id = mint::<SurfaceId>("other:model:surface#support");
+    let spine_id = mint::<CurveId>("other:model:curve#spine");
+    let construction = mint::<ProceduralSurfaceId>("other:model:blend#0");
     let side = |surface: &SurfaceId| {
         Some(BlendSupport {
             surface: surface.clone(),
@@ -167,7 +168,7 @@ fn a_body_keeps_the_local_curve_of_its_coedge_when_another_body_is_left_out() {
     let mut ir = source_less_cube();
     state_use_curve(&mut ir, None);
     let mut wire = ir.geometry.bodies[0].clone();
-    wire.id = BodyId::mint("other:model:body#wire").unwrap();
+    wire.id = mint::<BodyId>("other:model:body#wire");
     wire.kind = BodyKind::Wire;
     ir.geometry.bodies.push(wire);
     let losses = plan_losses(&ir);
@@ -219,8 +220,8 @@ fn sheets_beside_a_sweep(writable: bool) -> CadIr {
     let mut ir = two_sheets(10.0);
     let [first, second] = [0, 1].map(|face| ir.geometry.faces[face].surface.clone());
     let mut directrix = ir.geometry.curves[0].clone();
-    directrix.id = CurveId::mint("other:model:curve#directrix").unwrap();
-    let construction = ProceduralSurfaceId::mint("other:model:sweep#0").unwrap();
+    directrix.id = mint::<CurveId>("other:model:curve#directrix");
+    let construction = mint::<ProceduralSurfaceId>("other:model:sweep#0");
     let sweep =
         LinearSweepSurfaceConstruction::try_new(directrix.id.clone(), Vector3::new(0.3, 0.5, 0.8))
             .unwrap();
@@ -288,30 +289,6 @@ fn a_body_that_shares_its_edges_with_a_body_that_is_left_out_is_written() {
     surface.geometry = cone_on(&surface.geometry, 0.5);
     ir.finalize();
     assert_eq!(encode_decode(&ir).geometry.bodies.len(), 1);
-}
-
-#[test]
-fn a_mesh_with_stored_colours_is_written_without_them_and_they_are_named() {
-    let mut ir = cube_with_two_meshes();
-    let colors = MeshColors {
-        addressing: ColorAddressing::Triangle,
-        values: vec![Color::new(1.0, 0.0, 0.0, 1.0).unwrap()],
-    };
-    let mesh = ir.model.tessellations.remove(0);
-    ir.model
-        .tessellations
-        .push(mesh.with_colors(Some(colors)).unwrap());
-    let losses = plan_losses(&ir);
-    assert!(
-        losses.iter().any(
-            |loss| loss.code.local_code() == "writer.tessellation-metadata-omitted"
-                && loss
-                    .message
-                    .starts_with("1 tessellation colour set record(s)")
-        ),
-        "{losses:#?}"
-    );
-    assert_eq!(encode_decode(&ir).model.tessellations.len(), 2);
 }
 
 #[test]

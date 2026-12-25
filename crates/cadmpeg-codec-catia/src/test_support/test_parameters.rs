@@ -10,9 +10,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
-    /// Length in millimetres.
     Length(Length),
-    /// Angle in radians.
     Angle(Angle),
     Real(FiniteReal),
     Integer(i64),

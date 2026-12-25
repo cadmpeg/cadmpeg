@@ -274,11 +274,6 @@ pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool
     -reversed <= OVERLAP_SHARE * normal[axis].abs()
 }
 
-/// The `n - 2` triangles of a counterclockwise ring of `n` vertices. A ring
-/// that touches or crosses itself can give triangles with no area or a
-/// negative one.
-///
-/// Ring positions distinguish the visits to each end of a bridge.
 fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
     let size = ring.len();
     if size < 3 {

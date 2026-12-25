@@ -57,12 +57,10 @@ impl TryFrom<u8> for DesignBaseFeatureCompactMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignBaseFeatureBodyReferenceForm {
-    /// One output body with an encoded compact mode.
     CompactOneBody {
         mode: Located<DesignBaseFeatureCompactMode>,
         body: DesignLegacyBaseFeatureBody,
     },
-    /// Two output bodies with no mode slot.
     ExpandedTwoBody {
         bodies: [DesignLegacyBaseFeatureBody; 2],
     },
@@ -255,9 +253,7 @@ cadmpeg_core::named_optional_field!(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignPasteSource {
-    /// Design entity suffix that the source browser node names.
     pub(crate) entity_suffix: u64,
-    /// Byte offset of the first code unit of the source browser-node GUID.
     pub(crate) node_guid_offset: u64,
 }
 
@@ -1693,24 +1689,6 @@ impl DesignBaseFeatureConstruction {
                 u64::from(form.bodies()[index].entity.value)
             }
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn body_reference_records(&self) -> impl Iterator<Item = u32> + '_ {
-        let (results, legacy, single) = match self {
-            Self::ResultBodies { bodies, .. } => (Some(bodies), &[][..], None),
-            Self::LegacyBodyBasedOnFaces { form, .. } => (None, form.bodies(), None),
-            Self::BodyBasedOnFaces { body, .. } => (None, &[][..], Some(body.value)),
-            Self::BodySnapshot { .. }
-            | Self::TimelineOwnedBodies { .. }
-            | Self::SuffixResultBodies { .. } => (None, &[][..], None),
-        };
-        results
-            .into_iter()
-            .flat_map(DesignBaseFeatureResults::iter)
-            .map(|body| body.reference.value)
-            .chain(legacy.iter().map(|body| body.entity.value))
-            .chain(single)
     }
 }
 

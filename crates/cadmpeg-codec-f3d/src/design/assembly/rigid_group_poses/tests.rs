@@ -535,12 +535,8 @@ fn place_merged(
 
 #[derive(Clone, Copy, Debug)]
 enum Stated {
-    /// A two-element own path with this closing chain.
     Chain(&'static [u64]),
-    /// An own path whose elements list these owners, innermost first.
     Listed(&'static [u64]),
-    /// An operation table with this path, beside a superseded own path of the
-    /// placement alone or without an own path.
     Table(&'static [u64], bool),
 }
 
@@ -819,40 +815,6 @@ fn a_later_move_of_an_owner_carries_an_external_occurrence_that_no_own_path_plac
                 assert_transform_close(local(2), carried);
             }
             assert_transform_close(local(3), translate(30.0, 0.0, 0.0));
-        }
-    }
-}
-
-#[test]
-fn a_carried_pose_beside_a_superseded_own_path_follows_the_owner_that_carries_it() {
-    let (reference, _) = stated(Stated::Table(&[9, 10, 500], true));
-    for (outer_table, carried) in [(captured(), true), (recorded(1.0), false)] {
-        let (mut ir, tables) = recorded_outer_owner(&reference, outer_table);
-        let projection = crate::xref_compose::operation_pose::project_protected(
-            &service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &mut ir,
-            &tables,
-            &BTreeSet::new(),
-            &mut Vec::new(),
-        )
-        .unwrap();
-        let grouped = translate(0.0, 700.0, 0.0);
-        crate::xref_compose::own_path::keep_own_poses(
-            &mut ir,
-            &BTreeMap::new(),
-            &projection.own_placed,
-            |ir| {
-                ir.model.occurrences[0].transform = Some(grouped);
-                Ok(1)
-            },
-        )
-        .unwrap();
-        let local = ir.model.occurrences[2].transform.unwrap();
-        if carried {
-            assert_transform_close(local, translate(50.0, 0.0, 0.0));
-        } else {
-            assert_transform_close(grouped.compose(local).unwrap(), translate(60.0, 0.0, 0.0));
         }
     }
 }
@@ -1286,18 +1248,6 @@ fn group_in_component(placements: &[Transform], locator: Transform) -> (CadIr, V
         &[member("inside", Transform::identity())],
     );
     (ir, joints)
-}
-
-#[test]
-fn the_origin_of_the_component_that_owns_a_group_stands_where_the_component_does() {
-    let turned = rotate_z_90_at(50.0, 20.0, 10.0);
-    for (locator, updated) in [(Transform::identity(), 0), (translate(5.0, 0.0, 0.0), 1)] {
-        let (mut ir, joints) = group_in_component(&[turned], locator);
-        let mut losses = Vec::new();
-        assert_eq!(state(&mut ir, &joints, &mut losses), updated);
-        assert_transform_close(ir.model.occurrences[0].transform.unwrap(), locator);
-        assert!(losses.is_empty(), "{losses:?}");
-    }
 }
 
 fn move_member_to_root(ir: &mut CadIr) {

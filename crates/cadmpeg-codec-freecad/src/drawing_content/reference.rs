@@ -196,8 +196,6 @@ impl<'a> Sources<'a> {
     }
 }
 
-/// The distance within which `FreeCAD` takes two points for one
-/// (`Precision::Confusion`).
 pub(super) const POINT_TOLERANCE: f64 = 1.0e-7;
 
 pub(super) fn near(first: [f64; 2], second: [f64; 2]) -> bool {
@@ -214,8 +212,6 @@ pub(super) struct Projection {
 }
 
 impl Projection {
-    /// Whether `point` is an end of a projected line or the centre of a
-    /// projected circle.
     pub(super) fn has_point(&self, point: [f64; 2]) -> bool {
         self.primitives.iter().any(|primitive| match primitive {
             Primitive::Line([first, second]) => near(*first, point) || near(*second, point),
@@ -223,7 +219,6 @@ impl Projection {
         })
     }
 
-    /// Whether a projected line has the ends `ends`, in either order.
     pub(super) fn has_line(&self, [start, end]: [[f64; 2]; 2]) -> bool {
         self.primitives.iter().any(|primitive| {
             let Primitive::Line([first, second]) = primitive else {

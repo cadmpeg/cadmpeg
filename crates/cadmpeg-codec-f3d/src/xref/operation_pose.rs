@@ -76,7 +76,6 @@ pub(super) struct DirectPose {
     source_root_record_index: u64,
     outer_record_index: Option<u64>,
     pub(super) path_ordinal: Option<u32>,
-    /// Whether a reference to another segment follows the path ordinals.
     crosses_segment: bool,
     entry_count: u32,
     final_flags: [u8; 2],
@@ -86,19 +85,13 @@ pub(super) struct DirectPose {
 enum ParsedTable {
     Pose(DirectPose),
     Removed,
-    /// A table with no path and no entries, such as that of the root instance: it
-    /// states no pose.
     Empty,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TableForm {
-    /// A two-byte zero run and a path.
     ShortRun,
-    /// A six-byte zero run and a path.
     LongRun,
-    /// A six-byte zero run, a path, the path-ordinal field, and an
-    /// optional cross-segment reference.
     PathOrdinals,
 }
 

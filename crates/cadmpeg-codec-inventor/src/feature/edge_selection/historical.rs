@@ -45,7 +45,6 @@ impl StoredSelector {
     }
 }
 
-/// Parses a direct edge selector, or `None` for another selector form.
 pub(in crate::feature) fn parse(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
@@ -54,8 +53,6 @@ pub(in crate::feature) fn parse(
     parse_direct(ctx, payload, version, MAX_SELECTOR_GENERATORS)
 }
 
-/// Parses a direct selector of an edge or a face with one to `generator_limit`
-/// generators, or `None` for another selector form.
 pub(in crate::feature) fn parse_direct(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
@@ -151,8 +148,6 @@ pub(crate) const fn supported_schema(schema: u32) -> bool {
     matches!(schema, 38 | 40 | 41 | 42 | 43 | 44)
 }
 
-/// The edge of each selector whose matched owners in `records` agree.
-/// `subtypes` holds the definitions of the stream that `records` come from.
 pub(in crate::feature) fn selected(
     ctx: &DecodeContext<'_>,
     records: &[Record],
@@ -240,7 +235,6 @@ pub(in crate::feature) fn selected(
 enum Treatment {
     Fillet,
     Chamfer,
-    /// A face draft, whose record is read only with an explicit selection.
     Draft,
 }
 
@@ -269,8 +263,6 @@ pub(in crate::feature) fn edge_id(
         .map_err(CodecError::malformed)
 }
 
-/// The items and selector source indexes of an edge collection whose items
-/// all select edges.
 pub(crate) fn selection_sources<'a>(
     collection: &crate::feature::PmDcFeatureProperty,
     property: impl Fn(PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
@@ -278,9 +270,6 @@ pub(crate) fn selection_sources<'a>(
     sources(collection, property, false)
 }
 
-/// The items and selector source indexes of the listed items of an edge collection.
-/// An item that stores an empty index-reference list selects no edge and
-/// contributes no source.
 pub(crate) fn listed_sources<'a>(
     collection: &crate::feature::PmDcFeatureProperty,
     property: impl Fn(PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
@@ -566,12 +555,8 @@ fn join_input_states(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EdgeJoin {
-    /// The input-state join.
     State,
-    /// The record-wide join, for the pairs the input-state join did not
-    /// resolve.
     Record,
-    /// Both joins.
     Either,
 }
 

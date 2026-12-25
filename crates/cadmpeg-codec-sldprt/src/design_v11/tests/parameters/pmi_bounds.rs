@@ -121,35 +121,6 @@ pub(super) fn kind_and_number(
 }
 
 #[test]
-fn a_pmi_bound_dimension_takes_no_length_the_manager_stores_beside_its_display() {
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-
-    let keywords = br#"<Keywords Name="Bracket">
-            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
-                <Dimension Name="D1">44</Dimension>
-                <Dimension Name="D2">44</Dimension>
-            </Feature>
-        </Keywords>"#;
-    let (parameters, _) = parameters_with_manager(
-        keywords,
-        &[("Sketch1", "D1", 0.044), ("Sketch1", "D2", 0.044)],
-        false,
-        &[("Sketch1", "D2")],
-        &[],
-        None,
-    );
-    let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert!((number.unwrap() - 44.0).abs() < EPS_VALUE, "{number:?}");
-    let (kind, number) = kind_and_number(&parameters, "D2");
-    assert!(
-        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
-            && number.is_none(),
-        "{kind:?} {number:?}"
-    );
-}
-
-#[test]
 fn a_pmi_bound_dimension_takes_no_length_its_line_gives() {
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
 

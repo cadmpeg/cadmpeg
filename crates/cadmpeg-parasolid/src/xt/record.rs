@@ -87,14 +87,9 @@ pub(crate) fn limit_term_use(primary: &PrimaryRecords<'_>) -> bool {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RecordStarts<'a> {
-    /// Every offset that holds the record's type tag.
     Scan,
-    /// The node ranges of a terminated node sequence.
     Nodes {
-        /// The node ranges.
         records: &'a [Range<usize>],
-        /// Whether the stream's LIMIT schema carries the inserted `term_use`
-        /// field.
         limit_term_use: bool,
     },
 }

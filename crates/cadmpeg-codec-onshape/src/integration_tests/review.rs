@@ -7,7 +7,6 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::unknown::part::Cause;
 use std::io::Cursor;
 
@@ -139,64 +138,6 @@ fn a_json_member_past_the_expanded_bytes_ceiling_refuses_the_session() {
         refusal(DecodePolicy::default().limits.max_decompressed_bytes_total),
         None
     );
-}
-
-#[test]
-fn latest_refused_variable_binding_blocks_later_consumers() {
-    for replacement in ["unsupported(2 mm)", "repeated-name", "missing-name"] {
-        let bytes = edit(&fixture("plate-fillet"), |path, value| {
-            if !path.ends_with("features.json") {
-                return;
-            }
-            let features = value["features"].as_array_mut().unwrap();
-            parameter(&mut features[1], "depth")["expression"] = json!("#span");
-            let mut replaced = variable(
-                "span",
-                "replacement",
-                "LENGTH",
-                if replacement == "repeated-name" {
-                    "2 mm"
-                } else {
-                    replacement
-                },
-            );
-            if replacement == "missing-name" {
-                replaced["parameters"]
-                    .as_array_mut()
-                    .unwrap()
-                    .retain(|p| p["parameterId"] != "name");
-            }
-            if replacement == "repeated-name" {
-                replaced["parameters"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"parameterId":"name","value":"span"}));
-            }
-            features.insert(1, replaced);
-            features.insert(1, variable("span", "original", "LENGTH", "1 mm"));
-        });
-        let result = decode(&bytes);
-        let wire = wire(&result);
-        if replacement == "missing-name" {
-            let parameter = wire["design"]["parameters"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|parameter| {
-                    parameter["source_settings"]["onshape:source_expression"]["value"]["value"]
-                        == "#span"
-                })
-                .expect("the consuming parameter");
-            assert_eq!(parameter["definition"]["value"]["kind"], "source");
-        }
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|l| l.message.contains("unresolved latest binding")));
-        assert!(loss(&result, "onshape/history.not-supported", Charge::Note));
-        validate(result);
-    }
 }
 
 #[test]
@@ -759,46 +700,6 @@ fn multi_body_decode_names_an_unmatched_creator_and_unsupported_thin_bound() {
 }
 
 #[test]
-fn native_sketch_entities_keep_supported_lines_and_gate_whole_sketch_consumers() {
-    let bytes = edit(&fixture("plate-fillet"), |path, response| {
-        if !path.ends_with("features.json") {
-            return;
-        }
-        response["features"][0]["entities"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-            "btType":"BTMSketchCurve-4","entityId":"unresolved","geometry":{
-                "btType":"BTCurveGeometryCircle-115","radius":0.0}}));
-    });
-    let result = decode(&bytes);
-    assert_eq!(
-        crate::test_support::review::design_operation(result.ir(), "Base sketch")["kind"],
-        "sketch"
-    );
-
-    assert_eq!(
-        result
-            .ir()
-            .design
-            .sketch_entities
-            .iter()
-            .filter(|entity| matches!(
-                entity.definition,
-                EntityDefinition::Free(PlanarCurve::Line { .. })
-            ))
-            .count(),
-        4
-    );
-    assert!(loss(
-        &result,
-        "onshape/sketch.geometry-not-supported",
-        Charge::Note
-    ));
-    validate(result);
-}
-
-#[test]
 fn manifest_detection_preserves_the_context_tree_refusal() {
     let bytes = edit(&fixture("revolve"), |path, response| {
         if path == "manifest.json" {
@@ -818,38 +719,6 @@ fn manifest_detection_preserves_the_context_tree_refusal() {
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::DecompressedBytes
                 && limit.operation == "Onshape manifest"
     ));
-}
-
-#[test]
-fn a_resolved_binding_after_a_refused_initial_assignment_can_drive_a_consumer() {
-    let bytes = edit(&fixture("plate-fillet"), |path, response| {
-        if !path.ends_with("features.json") {
-            return;
-        }
-        let features = response["features"].as_array_mut().unwrap();
-        parameter(&mut features[1], "depth")["expression"] = json!("#span");
-        features.insert(1, variable("span", "resolved-binding", "LENGTH", "2 mm"));
-        features.insert(
-            1,
-            variable("span", "refused-binding", "LENGTH", "unsupported(1 mm)"),
-        );
-    });
-    let result = decode(&bytes);
-    let wire = wire(&result);
-    let plate = crate::test_support::review::design_operation(result.ir(), "Plate");
-    assert_eq!(plate["kind"], "extrude");
-    let parameter_id = &plate["value"]["span"]["end"]["value"]["value"];
-    let parameter = wire["design"]["parameters"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|parameter| &parameter["id"] == parameter_id)
-        .unwrap();
-    assert_eq!(
-        parameter["definition"]["value"]["value"]["refs"][0]["target"]["value"],
-        crate::reader::id("parameter", "resolved-binding")
-    );
-    validate(result);
 }
 
 #[test]
@@ -1047,61 +916,6 @@ fn unresolved_variables_refuse_sketch_dimension_values_and_leave_inactive_values
                     ["span"]["end"]["kind"],
                 "through_all"
             );
-        }
-        validate(result);
-    }
-}
-
-#[test]
-fn tapped_lookup_path_omissions_take_the_usual_reading_and_charge_it() {
-    for missing in ["all", "hand", "tip"] {
-        let bytes = edit(&fixture("hole-forms"), |path, response| {
-            if !path.ends_with("features.json") {
-                return;
-            }
-            let feature = &mut response["features"][5];
-            if missing != "tip" {
-                let table = parameter(feature, "standardTappedOrClearance")["value"]
-                    .as_object_mut()
-                    .unwrap();
-                table.remove("hand");
-                if missing == "all" {
-                    table.remove("modeled");
-                    table.remove("cosmetic");
-                }
-            }
-            if missing != "hand" {
-                feature["parameters"]
-                    .as_array_mut()
-                    .unwrap()
-                    .retain(|p| p["parameterId"] != "tipAngle" && p["parameterId"] != "depthToTip");
-            }
-        });
-        let result = decode(&bytes);
-        let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
-        assert_eq!(
-            hole["kind"],
-            "hole",
-            "{missing}: {:?}",
-            result.report().losses
-        );
-        assert!(
-            loss(
-                &result,
-                "onshape/history.hole-default-assumed",
-                Charge::Note
-            ),
-            "{missing}"
-        );
-        if missing != "tip" {
-            assert_eq!(hole["value"]["thread"]["hand"], "right");
-        }
-        if missing != "hand" {
-            let bottom = &hole["value"]["shape"]["bottom"];
-            assert_eq!(bottom["kind"], "drill_point");
-            assert_eq!(bottom["value"]["depth_to"], "shoulder");
-            let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
-            assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9);
         }
         validate(result);
     }

@@ -72,7 +72,6 @@ const SHEET_OMITTED: &str = "the rollback states omit the sheet tool, also direc
 
 enum SheetTool {
     Listed,
-    /// No state lists the sheet, so its absence at the split does not show that it was consumed.
     Omitted,
 }
 

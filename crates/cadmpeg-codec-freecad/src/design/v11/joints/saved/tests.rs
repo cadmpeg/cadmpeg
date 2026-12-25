@@ -254,7 +254,6 @@ fn a_side_face_with_no_room_for_a_radius_has_no_form() {
             Err(Refusal::Contradicted)
         );
     }
-    // The axis is 1e-6 out of the plane's direction.
     let tilted = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 1.0e-6]];
     assert_eq!(
         settle(sides, &from_origin([7.0, 0.0, 4.5], tilted), 2.0),
@@ -277,8 +276,6 @@ fn a_side_face_along_the_normal_of_a_plane_is_planar() {
 
 #[test]
 fn a_radius_is_not_stated_where_another_type_has_the_same_axes() {
-    // Either side face can be the cylinder, and two parallel ones can be
-    // planes that are not at the distance.
     let sides = [&extrusion_side(), &extrusion_side()];
     for axes in [ACROSS, UP] {
         assert_eq!(
@@ -286,7 +283,6 @@ fn a_radius_is_not_stated_where_another_type_has_the_same_axes() {
             Err(Refusal::Open)
         );
     }
-    // The cylinder is stored first, an order that no solve writes.
     assert_eq!(
         settle(
             [&extrusion_side(), &extrusion_end()],
@@ -295,7 +291,6 @@ fn a_radius_is_not_stated_where_another_type_has_the_same_axes() {
         ),
         Err(Refusal::Open)
     );
-    // A vertex can be off a plane that is not at the distance.
     assert_eq!(
         settle(
             [&extrusion_side(), &vertex()],
