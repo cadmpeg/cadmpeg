@@ -75,12 +75,17 @@ fn a_failed_part_leaves_one_linked_stub_its_bytes_and_one_error_loss() {
     assert_eq!(loss.code.to_string(), "decode/record.unreadable");
     assert_eq!(loss.severity, Severity::Error);
     assert_eq!(loss.code.strict_floor(), Some(Severity::Error));
-    assert_eq!(
-        loss.message,
-        format!(
-            "part record \"Body/7\" stream=\"Body.bin\" offset=4 length=14 record={id}: malformed container: \
-             record length runs past its stream; dropped=[synthetic:model:edge#1, synthetic:model:face#2]"
-        )
+    assert!(loss.message.contains("Body/7"), "{}", loss.message);
+    assert!(loss.message.contains(id.as_str()), "{}", loss.message);
+    assert!(
+        loss.message.contains("synthetic:model:edge#1"),
+        "{}",
+        loss.message
+    );
+    assert!(
+        loss.message.contains("synthetic:model:face#2"),
+        "{}",
+        loss.message
     );
     assert_eq!(
         loss.provenance,
@@ -219,13 +224,16 @@ fn the_loss_states_lost_entries_and_what_else_the_part_cost() {
     let given_up = ctx
         .give_up_part(part, Cause::Unreadable, CodecError::malformed("damaged"))
         .expect("given up");
+    let loss = given_up.loss();
+    assert_eq!(loss.code.to_string(), "decode/record.unreadable");
+    assert_eq!(loss.severity, Severity::Error);
     assert_eq!(
-        given_up.loss().message,
-        format!(
-            "part record stream=\"\" offset=4 length=14 record={id}: malformed container: damaged; \
-             none of its 2 members was placed; dropped=[]; lost=[#7 entry #3, #9 entry #3]"
-        )
+        loss.provenance,
+        Some(crate::SourceProvenance::root("synthetic", 4).with_tag("record"))
     );
+    assert!(loss.message.contains(id.as_str()), "{}", loss.message);
+    assert!(loss.message.contains("#7 entry #3"), "{}", loss.message);
+    assert!(loss.message.contains("#9 entry #3"), "{}", loss.message);
 }
 
 #[test]

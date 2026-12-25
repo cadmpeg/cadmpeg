@@ -20,7 +20,6 @@ use crate::records::feature::surface_ops::{
 use crate::records::identity::{Located, ReferenceRun};
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::real;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -467,29 +466,15 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
 }
 
 fn edge(record: u32, program: &[i32]) -> DesignEdgeOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("{STREAM}:design-edge-operand#{record}"),
-        "scope_record_index": SCOPE,
-        "scope_reference_ordinal": 0,
-        "record_index": record,
-        "byte_offset": 0,
-        "class_tag": "350",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "260",
-        "recipe_record_index": record + 3,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": format!("{STREAM}:construction-recipe#{record}"),
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_program_offset": 0,
-        "recipe_program": program,
-        "changed_boundary_edge_slots": [],
-        "deleted_boundary_edge_slots": [],
-        "next_record_index": record + 4,
-        "next_byte_offset": 160
-    }))
-    .unwrap()
+    crate::design::test_support::edge_operand_with(
+        &format!("{STREAM}:design-edge-operand#{record}"),
+        SCOPE,
+        record,
+        "350",
+        &format!("{STREAM}:construction-recipe#{record}"),
+        program,
+        &cadmpeg_core::json!({ "changed_boundary_edge_slots": [], "deleted_boundary_edge_slots": [] }),
+    )
 }
 
 fn ruled_surface(stored: DesignRuledSurfaceOperation, owners: bool) -> Stated {

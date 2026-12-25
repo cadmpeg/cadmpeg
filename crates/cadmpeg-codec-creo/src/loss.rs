@@ -742,9 +742,19 @@ impl CreoLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
-}
 
-pub(crate) const NAMED_INSTANCES_PER_NOTE: usize = 8;
+    /// The notes that say `text` of `names` and name each of them, eight in
+    /// one note.
+    pub(crate) fn notes_naming<'a>(
+        self,
+        text: &'a str,
+        names: &'a [String],
+    ) -> impl Iterator<Item = LossNote> + 'a {
+        names
+            .chunks(8)
+            .map(move |names| self.note(format!("{text}: {}", names.join(", "))))
+    }
+}
 
 #[cfg(test)]
 mod tests {

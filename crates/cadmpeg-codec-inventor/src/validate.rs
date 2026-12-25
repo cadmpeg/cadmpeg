@@ -2432,7 +2432,9 @@ pub(crate) fn sketch_constraint_references(
     }
     let hint_codes = matches!(
         constraint.kind,
-        PmDcSketchConstraintKind::Tangent { .. } | PmDcSketchConstraintKind::Perpendicular { .. }
+        PmDcSketchConstraintKind::Coincident { .. }
+            | PmDcSketchConstraintKind::Tangent { .. }
+            | PmDcSketchConstraintKind::Perpendicular { .. }
     );
     for (key, value) in header.reference_map.entries() {
         references.push(*key);

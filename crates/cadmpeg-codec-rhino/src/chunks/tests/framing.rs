@@ -105,7 +105,10 @@ fn parses_exact_header_and_scope() {
         let parsed = parse_header(&header(text)).expect("valid header");
         assert_eq!(parsed.archive_version, expected);
     }
-    assert!(parse_header(&header("0")).is_err());
+    assert!(matches!(
+        parse_header(&header("0")),
+        Err(FramingError::InvalidHeader)
+    ));
     let mut invalid = header("50");
     invalid[file_header::ARCHIVE_VERSION] = b'0';
     assert!(matches!(
@@ -169,7 +172,13 @@ fn parses_widths_short_long_and_bounds() {
         chunk_at(&overflow, 0, overflow.len(), ArchiveVersion::V4, false),
         Err(FramingError::OutOfBounds { .. })
     ));
-    assert!(chunk_at(&[9, 0, 0], 0, 3, ArchiveVersion::V4, false).is_err());
+    assert!(matches!(
+        chunk_at(&[9, 0, 0], 0, 3, ArchiveVersion::V4, false),
+        Err(FramingError::Truncated {
+            offset: 0,
+            needed: 4
+        })
+    ));
 }
 
 #[test]
@@ -233,7 +242,10 @@ fn validates_eof_width_and_truncation() {
             };
         mismatch[size_offset] ^= 1;
         validate_eof(&mismatch, marker_start, archive).expect("size is informational");
-        assert!(validate_eof(&bytes[..bytes.len() - 1], marker_start, archive).is_err());
+        assert!(matches!(
+            validate_eof(&bytes[..bytes.len() - 1], marker_start, archive),
+            Err(FramingError::OutOfBounds { .. })
+        ));
     }
     let bytes = vec![0; file_header::LEN];
     validate_eof(&bytes, file_header::LEN, ArchiveVersion::V1).expect("optional EOF");

@@ -71,6 +71,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::parameters::Entries;
@@ -106,6 +107,10 @@ use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const EPS_SKETCH_INCIDENCE: f64 = 1.0e-9;
 
+/// Largest sine of the angle between the normal of a sketch and that of the
+/// principal plane that supports it.
+const SUPPORT_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
+
 const EPS_AXIS_ALONG_NORMAL: f64 = 1.0e-8;
 
 #[derive(Default)]
@@ -136,6 +141,10 @@ pub(super) struct Sketches {
     pub(super) built_lines: Vec<BuiltLine>,
     pub(super) merged: Vec<(SketchEntity<Planar>, SketchEntityId)>,
     pub(super) helper_points: HashMap<SketchEntityId, sketches::Helper>,
+    /// Each point that a record of a sketch states, with its helper kind. A
+    /// point the decoder makes for a curve end, a relation or a block
+    /// insertion is not in it.
+    pub(super) point_records: HashMap<SketchEntityId, Option<sketches::Helper>>,
     pub(super) stored: HashMap<SketchId, Stored>,
     pub(super) spatial: Vec<spatial::Restated>,
 }
@@ -1053,6 +1062,12 @@ fn restate(
                 Some((entity.id().clone(), helper))
             }),
     );
+    out.point_records.extend(
+        entities
+            .iter()
+            .filter(|entity| matches!(entity.geometry.definition(), Geometry::Point { .. }))
+            .map(|entity| (entity.id().clone(), entity.helper)),
+    );
     out.helpers.derived.extend(sketch_helpers.derived);
     out.helpers.relations.extend(sketch_helpers.relations);
     out.repeated.extend(repeated);
@@ -1198,21 +1213,15 @@ fn placement(
 }
 
 fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
-    let axis = match entity {
-        PrincipalEntity::XyPlane => 2,
-        PrincipalEntity::XzPlane => 1,
-        PrincipalEntity::YzPlane => 0,
-        _ => return false,
-    };
-    let normal = frame.z_axis.as_raw();
-    let normal = [normal.x, normal.y, normal.z];
     let origin = frame.origin.get();
-    let origin = [origin.x, origin.y, origin.z];
-    let scale = origin
+    let scale = [origin.x, origin.y, origin.z]
         .iter()
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    (normal[axis] - 1.0).abs() <= EPS_SKETCH_INCIDENCE
-        && origin[axis].abs() <= EPS_SKETCH_INCIDENCE * scale
+    entity
+        .plane_distance(origin, frame.z_axis, SUPPORT_NORMAL_SINE)
+        .is_some_and(|(sense, distance)| {
+            sense == Sense::Forward && distance.abs() <= EPS_SKETCH_INCIDENCE * scale
+        })
 }
 
 pub(super) fn selection(picks: Vec<Picked>) -> Result<OrderedSelection, &'static str> {

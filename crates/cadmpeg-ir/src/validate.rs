@@ -67,6 +67,24 @@ fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap<&'a
     index
 }
 
+/// Whether `message` names the record `id`: holds it as a word of its own,
+/// which punctuation can enclose.
+fn message_names(message: &str, id: &str) -> bool {
+    message.match_indices(id).any(|(at, _)| {
+        let (before, after) = (&message[..at], &message[at + id.len()..]);
+        before
+            .chars()
+            .rev()
+            .take_while(|next| !next.is_whitespace())
+            .all(|next| "([{,;:'\"`".contains(next))
+            && (after
+                .chars()
+                .take_while(|next| !next.is_whitespace())
+                .all(|next| ")]},;:.'\"`".contains(next))
+                || after.starts_with("'s "))
+    })
+}
+
 fn record_finding(
     findings: &mut Vec<Finding>,
     check: Check,

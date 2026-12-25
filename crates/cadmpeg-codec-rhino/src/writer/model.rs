@@ -1072,30 +1072,6 @@ impl<'a> WritableModel<'a> {
                 )));
             }
         }
-        if layout == Layout::MultiFace {
-            let mut neighbors = vec![Vec::new(); result.faces.len()];
-            let face = |index: usize| result.loops[result.coedges[index].owner_loop].face;
-            for edge in &result.edges {
-                if let &[a, b] = edge.uses.as_slice() {
-                    neighbors[face(a)].push(face(b));
-                    neighbors[face(b)].push(face(a));
-                }
-            }
-            let mut reached = BTreeSet::from([0_usize]);
-            let mut pending = vec![0_usize];
-            while let Some(current) = pending.pop() {
-                for &next in &neighbors[current] {
-                    if reached.insert(next) {
-                        pending.push(next);
-                    }
-                }
-            }
-            if reached.len() != result.faces.len() {
-                return Err(CodecError::NotImplemented(
-                    "multi-face planar sheet must be edge-connected in one shell".into(),
-                ));
-            }
-        }
         let mut plane_findings = Vec::new();
         for loop_ in &result.loops {
             let face = &result.faces[loop_.face];

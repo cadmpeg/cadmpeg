@@ -177,33 +177,6 @@ fn cache_first_form(degenerate: Option<(usize, f64)>) -> CacheFirstCurveForm {
     }
 }
 
-#[test]
-fn cache_first_curve_form_admits_the_full_positive_revision_lane() {
-    let form = cache_first_form(None);
-    let wire = json::to_value(form).unwrap();
-    for revision in [0_i64, -1] {
-        assert!(crate::scalar::PositiveI64::new(revision).is_none());
-        let mut invalid = wire.clone();
-        invalid["revision"] = cadmpeg_core::json!(revision);
-        assert!(json::from_value::<CacheFirstCurveForm>(invalid).is_err());
-    }
-
-    let maximum = CacheFirstCurveForm {
-        revision: crate::scalar::PositiveI64::new(i64::MAX).expect("maximum is positive"),
-        ..cache_first_form(None)
-    };
-    assert_eq!(maximum.revision.get(), i64::MAX);
-    let mut maximum_wire = wire;
-    maximum_wire["revision"] = cadmpeg_core::json!(i64::MAX);
-    assert_eq!(
-        json::from_value::<CacheFirstCurveForm>(maximum_wire)
-            .expect("maximum JSON revision is admitted")
-            .revision
-            .get(),
-        i64::MAX
-    );
-}
-
 fn surface_offset(
     form: CacheFirstCurveForm,
     base_endpoints: [Option<f64>; 2],

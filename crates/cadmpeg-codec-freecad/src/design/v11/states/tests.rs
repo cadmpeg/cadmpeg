@@ -526,6 +526,53 @@ fn a_binding_on_a_state_shape_names_its_state_and_resolves_there() {
     }
 }
 
+/// The triangulation that an earlier shape stores displays the body and the
+/// face that its state holds. The first face of the pad gets one triangle.
+#[test]
+fn the_triangulation_of_a_state_shape_names_its_state_and_resolves_there() {
+    use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
+    use cadmpeg_core::decode::ResourceLimits;
+
+    let source = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/freecad_fcstd/fixtures/design_history.FCStd"),
+    )
+    .unwrap();
+    let bytes = rewrite_entry(&source, "Pad.Shape.brp", |shape| {
+        let shape = std::str::from_utf8(shape).unwrap();
+        let (table, face) = ("\nTriangulations 0\n", "Fa\n0  0.000000100000000 1 0\n");
+        assert!(shape.contains(table) && shape.contains(face));
+        let triangle = "\nTriangulations 1\n3 1 0 0.1\n0 0 0 24 0 0 24 0 10\n1 2 3\n";
+        let shape = shape.replacen(table, triangle, 1);
+        shape
+            .replacen(face, &format!("{face}2 1\n"), 1)
+            .into_bytes()
+    });
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    let [mesh] = ir.model.tessellations.as_slice() else {
+        panic!("one mesh: {:#?}", ir.model.tessellations);
+    };
+    let state = mesh.state.as_ref().unwrap();
+    let after = Evaluated::State(Position::After(Member::Feature(feature("Pad"))));
+    assert_eq!(state.of, after);
+    let mut evaluations = ir.design.evaluations.iter();
+    let evaluation = evaluations.find(|held| held.of == after).unwrap();
+    let resolved = ir
+        .resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
+        .unwrap();
+    let records = resolved.records();
+    let body = mesh.of.body().unwrap();
+    assert!(records.bodies.iter().any(|held| held.id == *body));
+    let [face] = mesh.of.faces() else {
+        panic!("one face: {:#?}", mesh.of);
+    };
+    assert!(records.faces.iter().any(|held| held.id == *face));
+}
+
 #[test]
 fn a_geometry_decode_builds_no_shape_that_no_definition_lists() {
     let bytes = std::fs::read(

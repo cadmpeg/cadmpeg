@@ -82,7 +82,8 @@ fn a_radius_to_the_farther_face_is_the_outer_radius() {
 fn a_profile_with_no_corner_shows_no_radius_side() {
     let mut sheet = wall_sheet([0.0, 2.0], [0.0, 40.0], 3.0);
     sheet.cylinders.clear();
-    assert!(sheet.wall(&wall()).is_err());
+    let error = sheet.wall(&wall()).expect_err("missing bend cylinder");
+    assert_eq!(error, "its stored body does not show its bend radius");
     let shown = sheet
         .wall(&Wall {
             bent: false,
@@ -95,17 +96,26 @@ fn a_profile_with_no_corner_shows_no_radius_side() {
 
 #[test]
 fn a_wall_that_its_body_contradicts_is_not_shown() {
-    assert!(wall_sheet([0.0, 2.0], [-40.0, 0.0], 3.0)
-        .wall(&wall())
-        .is_err());
-    assert!(wall_sheet([0.0, 2.5], [0.0, 40.0], 3.0)
-        .wall(&wall())
-        .is_err());
+    assert_eq!(
+        wall_sheet([0.0, 2.0], [-40.0, 0.0], 3.0)
+            .wall(&wall())
+            .expect_err("contradicted extent"),
+        "its stored body does not have its length and direction"
+    );
+    assert_eq!(
+        wall_sheet([0.0, 2.5], [0.0, 40.0], 3.0)
+            .wall(&wall())
+            .expect_err("contradicted thickness"),
+        "its stored body does not show the side of its thickness"
+    );
     let mut sheet = wall_sheet([0.0, 2.0], [0.0, 40.0], 3.0);
     sheet
         .flats
         .push(flat([0.0, -2.0, 0.0], UnitVector3::Y_AXIS, &[]));
-    assert!(sheet.wall(&wall()).is_err());
+    assert_eq!(
+        sheet.wall(&wall()).expect_err("ambiguous thickness side"),
+        "its stored body does not show the side of its thickness"
+    );
 }
 
 const BEND_LINE_Y: f64 = 57.0;
@@ -196,14 +206,27 @@ fn a_line_that_runs_back_has_the_other_side_fixed() {
 fn a_fold_that_its_body_contradicts_is_not_shown() {
     let angle = 1.0;
     let sheet = fold_sheet(angle, BendLineFace::Inner, 0.0);
-    assert!(sheet.fold(&fold(std::f64::consts::PI - angle)).is_err());
+    assert_eq!(
+        sheet
+            .fold(&fold(std::f64::consts::PI - angle))
+            .expect_err("contradicted bend angle"),
+        "its stored body does not show its bend at its position and angle"
+    );
     let sheet = fold_sheet(angle, BendLineFace::Inner, 0.3);
-    assert!(sheet.fold(&fold(angle)).is_err());
+    assert_eq!(
+        sheet.fold(&fold(angle)).expect_err("contradicted setback"),
+        "its stored body does not show its bend at its position and angle"
+    );
     let mut sheet = fold_sheet(angle, BendLineFace::Inner, 0.0);
     sheet.flats[0]
         .vertices
         .push(Point3::new(0.0, BEND_LINE_Y + 9.0, 2.0));
-    assert!(sheet.fold(&fold(angle)).is_err());
+    assert_eq!(
+        sheet
+            .fold(&fold(angle))
+            .expect_err("contradicted fixed side"),
+        "its stored body does not show which side of its bend line stays put"
+    );
 }
 
 #[test]

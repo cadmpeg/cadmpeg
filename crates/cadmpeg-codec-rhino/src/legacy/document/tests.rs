@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: Apache-2.0
+use cadmpeg_core::json;
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::presentation::PresentationItem;
+use cadmpeg_ir::unknown::part::{gives_up, record_unreadable_kind};
+
+use super::super::tests::{
+    archive, chunk, decode_v1, legacy_chunk, legacy_line, short, v1_plane, v1_string,
+};
+use super::{
+    BITMAP_PREVIEW, CPLANE, CURRENT_LAYER, DISPLAY_MODE, END_OF_TABLE, LAYER, LAYER_NAME,
+    LAYER_REFERENCE, LAYER_STATE, MAXIMIZED, NAME, NAMED_CPLANE, NAMED_VIEW, NEAR_CLIP_PLANE,
+    NOTES, REVISION_HISTORY, RGB, SHOW_GRID, SHOW_GRID_AXES, SHOW_WORLD_AXES, SNAP_SIZE, SPOTLIGHT,
+    TRACE_IMAGE, VIEW, VIEWPORT, VIEWPORT_POSITION, WALLPAPER,
+};
+
+fn i32s(values: &[i32]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
+fn f64s(values: &[f64]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
+/// A record whose body is `children` and the end marker.
+fn parent(typecode: u32, children: &[Vec<u8>]) -> Vec<u8> {
+    let mut body = children.concat();
+    body.extend(short(END_OF_TABLE, 0));
+    chunk(typecode, &body)
+}
+
+fn decoded(records: &[Vec<u8>]) -> DecodeResult {
+    let mut data = archive(&[]);
+    data.extend(records.concat());
+    crate::decode::seal_for_test(decode_v1(&data).expect("V1 archive decodes"), false)
+}
+
+/// The payload of each typed record, as the native arena stores it.
+fn payloads(result: &DecodeResult) -> Vec<serde_json::Value> {
+    result
+        .ir()
+        .native
+        .namespace_any("rhino")
+        .and_then(|namespace| namespace.arenas().get("legacy_v1_records"))
+        .map(|records| {
+            records
+                .iter()
+                .map(|record| {
+                    record
+                        .field("payload")
+                        .expect("a typed record has a payload")["fields"]
+                        .clone()
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The payload of `record`, which must decode without a loss.
+fn payload(record: Vec<u8>) -> serde_json::Value {
+    let result = decoded(&[record]);
+    assert_eq!(result.report().losses, []);
+    let [payload] = payloads(&result).try_into().expect("one typed record");
+    payload
+}
+
+fn assert_given_up(record: Vec<u8>) {
+    let result = decoded(&[record, short(CURRENT_LAYER, 3)]);
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| gives_up(&loss.code))
+        .collect::<Vec<_>>();
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(losses[0].code, record_unreadable_kind());
+    assert_eq!(
+        payloads(&result),
+        [json!({"kind": "CurrentLayer", "fields": {"layer_index": 3}})],
+        "the next record still decodes"
+    );
+}
+
+fn preview(header: &[i32; 3], depth: u16, sizes: &[i32; 6], payload: usize) -> Vec<u8> {
+    let mut body = i32s(header);
+    body.extend(1_u16.to_le_bytes());
+    body.extend(depth.to_le_bytes());
+    body.extend(i32s(sizes));
+    body.extend(vec![0; payload]);
+    chunk(BITMAP_PREVIEW, &body)
+}
+
+fn layer(name: &str, state: Option<i32>) -> Vec<u8> {
+    let mut children = vec![chunk(LAYER_NAME, &v1_string(name)), short(RGB, 0x0003_0201)];
+    children.extend(state.map(|state| short(LAYER_STATE, state)));
+    parent(LAYER, &children)
+}
+
+#[test]
+fn a_revision_history_states_both_editors_and_the_count() {
+    let created = [1, 2, 3, 4, 5, 98, 6, 154];
+    let edited = [9, 8, 7, 6, 5, 99, 4, 156];
+    let mut body = v1_string("first");
+    body.extend(i32s(&created));
+    body.extend(i32s(&[0]));
+    body.extend(v1_string("second"));
+    body.extend(i32s(&edited));
+    body.extend(i32s(&[0, 12]));
+
+    let payload = payload(legacy_chunk(REVISION_HISTORY, &body));
+    assert_eq!(payload["kind"], "RevisionHistory");
+    let fields = &payload["fields"];
+    assert_eq!(fields["created_by"]["text"], "first");
+    assert_eq!(fields["create_time"], json!(created));
+    assert_eq!(fields["last_edited_by"]["text"], "second");
+    assert_eq!(fields["last_edit_time"], json!(edited));
+    assert_eq!(fields["revision_count"], 12);
+}
+
+#[test]
+fn notes_state_their_window_and_text() {
+    let mut body = i32s(&[1, 10, 20, 30, 40]);
+    body.extend(v1_string("a note"));
+
+    let payload = payload(chunk(NOTES, &body));
+    assert_eq!(payload["kind"], "Notes");
+    assert_eq!(payload["fields"]["visible"], 1);
+    assert_eq!(payload["fields"]["window"], json!([10, 20, 30, 40]));
+    assert_eq!(payload["fields"]["text"]["text"], "a note");
+}
+
+#[test]
+fn a_note_longer_than_its_record_is_given_up() {
+    let mut body = i32s(&[1, 0, 0, 0, 0, 9]);
+    body.extend(b"short");
+    assert_given_up(chunk(NOTES, &body));
+}
+
+#[test]
+fn a_note_of_negative_length_is_given_up() {
+    assert_given_up(chunk(NOTES, &i32s(&[1, 0, 0, 0, 0, -1])));
+}
+
+#[test]
+fn a_preview_without_a_palette_count_has_the_palette_of_its_depth() {
+    for (depth, used, colors) in [
+        (1_u16, 0, 2_usize),
+        (4, 0, 16),
+        (8, 0, 256),
+        (24, 0, 0),
+        (8, 7, 7),
+    ] {
+        let payload = payload(preview(
+            &[40, 5, 2],
+            depth,
+            &[0, 32, 11, 12, used, 0],
+            colors * 4 + 32,
+        ));
+        assert_eq!(
+            payload,
+            json!({"kind": "PreviewImage", "fields": {
+                "width": 5,
+                "height": 2,
+                "planes": 1,
+                "bits_per_pixel": depth,
+                "compression": 0,
+                "pixels_per_meter": [11, 12],
+                "palette_colors": colors,
+                "image_bytes": 32,
+            }})
+        );
+    }
+}
+
+#[test]
+fn a_preview_with_a_truncated_palette_or_image_is_given_up() {
+    assert_given_up(preview(&[40, 5, 2], 24, &[0, 32, 0, 0, 0, 0], 31));
+    assert_given_up(preview(&[40, 5, 2], 8, &[0, 32, 0, 0, 0, 0], 256 * 4 + 31));
+}
+
+#[test]
+fn a_preview_of_negative_size_is_given_up() {
+    assert_given_up(preview(&[40, 5, 2], 24, &[0, -1, 0, 0, 0, 0], 0));
+    assert_given_up(preview(&[40, 5, 2], 24, &[0, 0, 0, 0, -1, 0], 0));
+}
+
+#[test]
+fn a_layer_is_hidden_only_in_state_one() {
+    let result = decoded(&[
+        layer("normal", Some(0)),
+        layer("hidden", Some(1)),
+        layer("locked", Some(2)),
+        layer("silent", None),
+    ]);
+    assert_eq!(result.report().losses, []);
+    let layers = result
+        .ir()
+        .model
+        .presentation_layers
+        .iter()
+        .map(|layer| (layer.name.as_str(), layer.visible))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        layers,
+        [
+            ("normal", Some(true)),
+            ("hidden", Some(false)),
+            ("locked", Some(true)),
+            ("silent", None),
+        ]
+    );
+    let payloads = payloads(&result);
+    assert_eq!(payloads[1]["fields"]["layer_index"], 1);
+    assert_eq!(payloads[1]["fields"]["color"], "010203");
+}
+
+#[test]
+fn a_layer_without_an_end_marker_keeps_the_index_of_the_next_layer() {
+    let result = decoded(&[
+        chunk(LAYER, &chunk(LAYER_NAME, &v1_string("open"))),
+        layer("second", Some(0)),
+    ]);
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| gives_up(&loss.code))
+            .count(),
+        1
+    );
+    assert_eq!(payloads(&result)[0]["fields"]["layer_index"], 1);
+    assert_eq!(result.ir().model.presentation_layers.len(), 1);
+}
+
+#[test]
+fn an_object_is_on_the_layer_its_attributes_name() {
+    let mut point = f64s(&[1.0, 2.0, 3.0]);
+    point.extend(short(LAYER_REFERENCE, 1));
+    point.extend(short(END_OF_TABLE, 0));
+    let line = legacy_line([0.0; 3], [1.0, 0.0, 0.0], 3);
+    let mut attributed_line = short(LAYER_REFERENCE, 0);
+    attributed_line.extend(&line[8..line.len() - 2]);
+
+    let result = decoded(&[
+        layer("curves", None),
+        layer("points", None),
+        chunk(super::super::TCODE_RH_POINT, &point),
+        legacy_chunk(super::super::TCODE_LEGACY_CRV, &attributed_line),
+        line,
+    ]);
+    assert_eq!(result.report().losses, []);
+    assert_eq!(result.ir().geometry.bodies.len(), 3);
+    let body_on = |name: &str| {
+        let layer = result
+            .ir()
+            .model
+            .presentation_layers
+            .iter()
+            .find(|layer| layer.name == name)
+            .expect("the layer is transferred");
+        let items = layer.items.iter().collect::<Vec<_>>();
+        let [item] = items.as_slice() else {
+            panic!("one item on {name}: {items:?}");
+        };
+        match &item.entity {
+            PresentationItem::Body { body } => body.as_str().to_owned(),
+            other => panic!("not a body: {other:?}"),
+        }
+    };
+    assert_eq!(body_on("curves"), "rhino:object:body#curve-legacy-000000");
+    assert_eq!(body_on("points"), "rhino:object:body#legacy-000000");
+}
+
+#[test]
+fn an_object_with_unreadable_attributes_is_transferred_with_a_note() {
+    let mut point = f64s(&[1.0, 2.0, 3.0]);
+    point.extend([0xde, 0xad]);
+    let result = decoded(&[chunk(super::super::TCODE_RH_POINT, &point)]);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(result
+        .report()
+        .notes
+        .iter()
+        .any(|note| note.starts_with("V1 object attributes at offset")));
+}
+
+fn construction_plane() -> Vec<u8> {
+    let mut body = v1_plane();
+    body.extend(f64s(&[0.5]));
+    body.extend(i32s(&[20, 5]));
+    chunk(CPLANE, &body)
+}
+
+#[test]
+fn a_named_construction_plane_states_its_plane_and_grid() {
+    let payload = payload(parent(
+        NAMED_CPLANE,
+        &[chunk(NAME, &v1_string("roof")), construction_plane()],
+    ));
+    assert_eq!(payload["kind"], "NamedConstructionPlane");
+    assert_eq!(payload["fields"]["name"]["text"], "roof");
+    assert_eq!(
+        payload["fields"]["construction_plane"],
+        json!({
+            "origin": [0.0, 0.0, 0.0],
+            "x_axis": [1.0, 0.0, 0.0],
+            "y_axis": [0.0, 1.0, 0.0],
+            "grid_spacing": 0.5,
+            "grid_line_count": 20,
+            "grid_thick_frequency": 5,
+        })
+    );
+}
+
+#[test]
+fn a_view_states_each_child() {
+    let mut projection = i32s(&[2, 1]);
+    projection.extend(f64s(&[1.0, 2.0, 3.0, 0.1, 0.2, 0.3, 40.0, 50.0]));
+    let mut trace = v1_plane();
+    trace.extend(f64s(&[6.0, 7.0]));
+    trace.extend(v1_string("trace.bmp"));
+    let children = [
+        chunk(NAME, &v1_string("front")),
+        construction_plane(),
+        chunk(VIEW, &projection),
+        short(SHOW_GRID, 1),
+        short(SHOW_GRID_AXES, 0),
+        short(SHOW_WORLD_AXES, 1),
+        chunk(SNAP_SIZE, &f64s(&[0.25])),
+        chunk(NEAR_CLIP_PLANE, &f64s(&[0.125])),
+        chunk(VIEWPORT_POSITION, &f64s(&[0.0, 0.5, 0.75, 1.0])),
+        chunk(TRACE_IMAGE, &trace),
+        chunk(WALLPAPER, &v1_string("wall.bmp")),
+        short(MAXIMIZED, 1),
+        short(DISPLAY_MODE, 4),
+    ];
+    for (typecode, kind) in [(NAMED_VIEW, "NamedView"), (VIEWPORT, "Viewport")] {
+        let payload = payload(parent(typecode, &children));
+        assert_eq!(payload["kind"], kind);
+        let fields = &payload["fields"];
+        assert_eq!(fields["name"]["text"], "front");
+        assert_eq!(fields["construction_plane"]["grid_line_count"], 20);
+        assert_eq!(
+            fields["view"],
+            json!({
+                "projection": 2,
+                "valid": 1,
+                "target": [1.0, 2.0, 3.0],
+                "angles": [0.1, 0.2, 0.3],
+                "view_size": 40.0,
+                "camera_distance": 50.0,
+            })
+        );
+        assert_eq!(fields["show_grid"], 1);
+        assert_eq!(fields["show_grid_axes"], 0);
+        assert_eq!(fields["show_world_axes"], 1);
+        assert_eq!(fields["snap_size"], 0.25);
+        assert_eq!(fields["near_clip_distance"], 0.125);
+        assert_eq!(fields["position"], json!([0.0, 0.5, 0.75, 1.0]));
+        assert_eq!(fields["trace_image"]["width"], 6.0);
+        assert_eq!(fields["trace_image"]["path"]["text"], "trace.bmp");
+        assert_eq!(fields["wallpaper"]["text"], "wall.bmp");
+        assert_eq!(fields["maximized"], 1);
+        assert_eq!(fields["display_mode"], 4);
+    }
+}
+
+#[test]
+fn a_view_without_an_end_marker_or_with_a_non_finite_value_is_given_up() {
+    assert_given_up(chunk(VIEWPORT, &short(SHOW_GRID, 1)));
+    assert_given_up(parent(VIEWPORT, &[chunk(SNAP_SIZE, &f64s(&[f64::NAN]))]));
+}
+
+#[test]
+fn a_spotlight_reads_with_and_without_attributes() {
+    let mut body = v1_plane();
+    body.extend(f64s(&[1.0, 2.0, 0.5]));
+    let bare = payload(chunk(SPOTLIGHT, &body));
+    assert_eq!(bare["kind"], "Spotlight");
+    assert_eq!(bare["fields"]["radius"], 1.0);
+    assert_eq!(bare["fields"]["height"], 2.0);
+    assert_eq!(bare["fields"]["hotspot"], 0.5);
+    assert_eq!(bare["fields"]["layer_index"], json!(null));
+
+    body.extend(chunk(NAME, &v1_string("key")));
+    body.extend(short(LAYER_REFERENCE, 2));
+    body.extend(short(RGB, 0x0003_0201));
+    body.extend(short(END_OF_TABLE, 0));
+    let attributed = payload(chunk(SPOTLIGHT, &body));
+    assert_eq!(attributed["fields"]["name"]["text"], "key");
+    assert_eq!(attributed["fields"]["layer_index"], 2);
+    assert_eq!(attributed["fields"]["color"], "010203");
+}

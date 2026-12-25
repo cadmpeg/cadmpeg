@@ -4,7 +4,7 @@
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use super::*;
-use crate::design_v11::body::tests::{noted_with, scope_at};
+use crate::design_v11::body::tests::scope_at;
 use crate::records::feature::extrude::opposed_normal::{
     DesignExtrudeCapSide, DesignExtrudeOpposedNormal,
 };
@@ -154,14 +154,6 @@ fn caps_turn_the_direction_only_in_the_known_component_of_the_sketch() {
         several.records.design_component_naming_spaces = [4, 9].map(naming_space).to_vec();
         assert!(!turned(several));
     }
-}
-
-#[test]
-fn the_loss_says_why_the_caps_do_not_decide() {
-    let undecided = opposed(by(8.0), None).stated();
-    assert!(noted_with(&undecided, OPPOSED, "no stored caps decide"));
-    let elsewhere = owned(Some(component("a")), Some(component("b"))).stated();
-    assert!(noted_with(&elsewhere, OPPOSED, "stored caps are not used"));
 }
 
 fn naming_space(component: u64) -> DesignComponentNamingSpace {

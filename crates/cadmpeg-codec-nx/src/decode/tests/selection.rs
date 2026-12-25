@@ -72,11 +72,44 @@ fn decode_emits_both_intersection_support_pcurves() {
     let stream = two_support_charted_intersection_curve_stream();
     let result = decode_prt(prt_with_partition(&stream));
 
-    let sides = support_sides(result.ir());
-    assert!(sides[0].surface.is_some());
-    assert!(sides[0].pcurve.is_some());
-    assert!(sides[1].surface.is_some());
-    assert!(sides[1].pcurve.is_some());
+    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
+        context,
+        ..
+    } = result.ir().geometry.procedural_curves[0].definition()
+    else {
+        panic!("typed intersection");
+    };
+    assert_eq!(context.parameter_range().endpoints(), [0.0, 0.01]);
+    let sides = context.sides();
+    assert_eq!(
+        sides[0]
+            .surface
+            .as_ref()
+            .map(cadmpeg_ir::ids::SurfaceId::as_str),
+        Some("nx:s0:surf#0")
+    );
+    assert_eq!(
+        sides[1]
+            .surface
+            .as_ref()
+            .map(cadmpeg_ir::ids::SurfaceId::as_str),
+        Some("nx:s0:surf#1")
+    );
+    for side in sides {
+        let support = side.pcurve.as_ref().expect("support pcurve");
+        assert_eq!(support.parameter_range, None);
+        let PcurveGeometry::Nurbs { nurbs } = &support.geometry else {
+            panic!("expected NURBS support pcurve");
+        };
+        assert_eq!(nurbs.degree(), 1);
+        assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 0.01, 0.01]);
+        assert_eq!(
+            nurbs.control_points(),
+            [Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)]
+        );
+        assert!(nurbs.weights().is_none());
+        assert!(!nurbs.periodic());
+    }
     assert_valid_ir(result.ir());
 }
 

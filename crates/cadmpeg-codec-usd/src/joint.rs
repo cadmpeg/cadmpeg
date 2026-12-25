@@ -19,8 +19,6 @@ use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
 
-use crate::schema::xform::{Affine, IDENTITY};
-
 pub(crate) fn source_axis(letter: char) -> FrameAxis {
     match letter {
         'X' => FrameAxis::X,
@@ -44,41 +42,33 @@ pub(crate) const fn instance(freedom: DriveAxis) -> &'static str {
     }
 }
 
-pub(crate) fn alignment(axis: FrameAxis) -> Affine {
+pub(crate) fn alignment(axis: FrameAxis) -> Transform {
+    const O: FiniteReal = FiniteReal::ZERO;
+    const I: FiniteReal = FiniteReal::ONE;
     match axis {
-        FrameAxis::X => [
-            [0.0, 0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-        ],
-        FrameAxis::Y => [
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0],
-        ],
-        FrameAxis::Z => IDENTITY,
+        FrameAxis::X => Transform::from_finite_rows([[O, O, I, O], [I, O, O, O], [O, I, O, O]]),
+        FrameAxis::Y => Transform::from_finite_rows([[O, I, O, O], [O, O, I, O], [I, O, O, O]]),
+        FrameAxis::Z => Transform::identity(),
     }
 }
 
 pub(crate) struct Meeting {
-    pub(crate) first: Affine,
-    pub(crate) second: Affine,
+    pub(crate) first: Transform,
+    pub(crate) second: Transform,
     pub(crate) unwritten: usize,
 }
 
 impl Meeting {
-    const COINCIDENT: Self = Self {
-        first: IDENTITY,
-        second: IDENTITY,
-        unwritten: 0,
-    };
-
     pub(crate) fn of(
         joint: &Joint,
         placement: impl Fn(&OccurrenceId) -> Option<Transform>,
     ) -> Option<Self> {
         let JointKind::Motion { motion, offset, .. } = &joint.kind else {
-            return Some(Self::COINCIDENT);
+            return Some(Self {
+                first: Transform::identity(),
+                second: Transform::identity(),
+                unwritten: 0,
+            });
         };
         let along = |axis| DriveAxis::Translation { axis };
         let about = DriveAxis::Rotation { axis: FrameAxis::Z };
@@ -108,12 +98,12 @@ impl Meeting {
             1.0
         };
         Some(Self {
-            first: [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]],
-            second: [
+            first: Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])?,
+            second: Transform::affine([
                 [cos, sin, 0.0, 0.0],
                 [-over * sin, over * cos, 0.0, 0.0],
                 [0.0, 0.0, over, 0.0],
-            ],
+            ])?,
             unwritten,
         })
     }

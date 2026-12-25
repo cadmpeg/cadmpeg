@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+
+use crate::test_support::{indexed_header, push_marked_reference};
+
+mod circular_axis_frame;
 fn append_header(bytes: &mut Vec<u8>, record_index: u32) {
     bytes.extend_from_slice(&3_u32.to_le_bytes());
     bytes.extend_from_slice(b"999");
@@ -26,5 +30,39 @@ fn append_transform_record(bytes: &mut Vec<u8>, record_index: u32, translation: 
     ] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
+}
+
+fn rectangular_pattern_direction_frame(selection_kind: u32, displacement: [f64; 3]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"439", 20);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&selection_kind.to_le_bytes());
+    for value in [-2.0, 1.0, 0.5].into_iter().chain(displacement) {
+        bytes.extend_from_slice(&f64::to_le_bytes(value));
+    }
+    bytes.extend_from_slice(&[0; 16]);
+    bytes.extend_from_slice(&8u32.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend_from_slice(&f64::to_le_bytes(-1.0));
+    }
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_marked_reference(&mut bytes, 23);
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_marked_reference(&mut bytes, 40);
+    bytes.extend_from_slice(&0x0000_0004_0000_0000u64.to_le_bytes());
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&245u32.to_le_bytes());
+    bytes.extend_from_slice(&f64::to_le_bytes(1.5e-5));
+    bytes.extend_from_slice(&245u32.to_le_bytes());
+    push_marked_reference(&mut bytes, 22);
+    bytes.push(1);
+    bytes.extend_from_slice(&[0; 2]);
+    push_marked_reference(&mut bytes, 21);
+    bytes.push(0);
+    push_marked_reference(&mut bytes, 10);
+    assert_eq!(bytes.len(), 220);
+    indexed_header(&mut bytes, *b"263", 20);
+    bytes
 }
 mod rectangular_instance_caps;

@@ -13,7 +13,11 @@ fn assert_refused(written: Result<Vec<u8>, CodecError>, field: &str) {
 }
 
 #[test]
-fn a_circle_whose_arc_point_overflows_is_refused() {
+fn non_finite_computed_values_are_refused() {
+    use cadmpeg_ir::geometry::nurbs::{
+        NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
+    };
+
     assert_refused(
         super::super::circle_payload(
             Point3::new(1.7e308, 0.0, 0.0),
@@ -24,10 +28,6 @@ fn a_circle_whose_arc_point_overflows_is_refused() {
         ),
         "circle arc point coordinate",
     );
-}
-
-#[test]
-fn a_plane_whose_equation_constant_overflows_is_refused() {
     assert_refused(
         super::super::plane_surface_payload(
             Point3::new(1.7e308, 1.7e308, 0.0),
@@ -36,11 +36,8 @@ fn a_plane_whose_equation_constant_overflows_is_refused() {
         ),
         "plane equation constant",
     );
-}
 
-#[test]
-fn a_nurbs_curve_whose_homogeneous_pole_overflows_is_refused() {
-    let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+    let curve = NurbsCurve::from_lanes(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
         vec![Point3::new(1.0e300, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
@@ -52,11 +49,6 @@ fn a_nurbs_curve_whose_homogeneous_pole_overflows_is_refused() {
         super::super::nurbs_curve_payload(&curve),
         "NURBS curve homogeneous pole coordinate",
     );
-}
-
-#[test]
-fn a_nurbs_surface_whose_homogeneous_pole_overflows_is_refused() {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -75,16 +67,9 @@ fn a_nurbs_surface_whose_homogeneous_pole_overflows_is_refused() {
         super::super::nurbs_surface_payload(&surface, 4),
         "NURBS surface homogeneous pole coordinate",
     );
-}
 
-/// A line whose computed endpoint, here a sum of two finite coordinates,
-/// overflows. The trim and projected-line routes compute their endpoints
-/// from a parameterization or a plane projection.
-#[test]
-fn a_line_whose_computed_endpoint_overflows_is_refused() {
-    let endpoint = 1.7e308 + 1.7e308;
     assert_refused(
-        super::super::bounded_line_payload([0.0; 3], [endpoint, 0.0, 0.0], [0.0, 1.0], 2),
+        super::super::bounded_line_payload([0.0; 3], [f64::INFINITY, 0.0, 0.0], [0.0, 1.0], 2),
         "line endpoint coordinate",
     );
 }
