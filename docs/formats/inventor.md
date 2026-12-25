@@ -2399,7 +2399,7 @@ The list is followed by `word:u16`, `values:u32[2]`, a u32 extension in the alte
 
 A type-2 list with zero items contains only its marker, signature, and u32 count. A nonempty type-2 list also contains two u32 metadata values and one packed u32 reference per item. A packed local reference uses bits 0 through 30 as a one-based record index. Bit 31 is the qualifier. A zero index selects no record.
 
-The modeled-document browser prefix contains `prefix:bytes[49]`. A u32-counted UTF-16LE path follows. Its suffix is `.ipt` or `.iam`. The opaque tail follows the path.
+The modeled-document browser prefix contains `prefix:bytes[49]`. A u32-counted UTF-16LE path follows. Its suffix is `.ipt` or `.iam` in any letter case. The opaque tail follows the path.
 
 The cached-view prefix contains `prefix:bytes[28]` and `view_reference:u32`. The view reference is non-null and unqualified. It is a one-based index in metadata section 10. In the zero-high-word, zero-key-extension form, the first u32 of the section-10 entry is a zero-based index in section 8. The selected revision entry gives a zero-based segment-pair index in section 7. It selects one drawing-view record of type `5942cb22d111c557600037bd861c3cb0` in the selected sheet segment by `header_value = 0` and equal `header_id`. A cached view whose reference selects any other record keeps its record untyped. The opaque tail follows the reference.
 

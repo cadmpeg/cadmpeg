@@ -299,9 +299,11 @@ fn parse(
         let prefix =
             crate::reader::array(&mut view, "drawing modeled-document reference prefix")?.into();
         let path = text(ctx, &mut view, "drawing modeled-document path")?;
-        let supported_suffix = path
-            .rsplit_once('.')
-            .is_some_and(|(_, suffix)| matches!(suffix, "ipt" | "iam"));
+        let supported_suffix = path.rsplit_once('.').is_some_and(|(_, suffix)| {
+            ["ipt", "iam"]
+                .iter()
+                .any(|known| suffix.eq_ignore_ascii_case(known))
+        });
         if !supported_suffix {
             return Err(CodecError::malformed(
                 "drawing modeled-document path has an unsupported suffix",
