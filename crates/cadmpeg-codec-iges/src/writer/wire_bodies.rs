@@ -110,7 +110,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
                             losses.push(IgesLossCode::WriterFreeGeometryOmitted.note(format!(
                                 "edge {id} of wire body {} was not written: {error}",
                                 body.id
-                            )))
+                            )));
                         }
                     }
                 }
@@ -136,8 +136,18 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
     }
     let mut document = ir.clone();
     document.geometry = without_bodies(ir, &restated)?;
-    let left = document.geometry.procedural_curves.len();
-    let gone = ir.geometry.procedural_curves.len().saturating_sub(left);
+    let left = document
+        .geometry
+        .procedural_curves
+        .iter()
+        .map(|procedural| &procedural.id)
+        .collect::<BTreeSet<_>>();
+    let gone = ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .filter(|procedural| !left.contains(&procedural.id))
+        .count();
     if gone != 0 {
         losses.push(IgesLossCode::ProceduralReduced.note(format!(
             "{gone} procedural curve definition(s) of wire bodies were reduced to writable solved \
