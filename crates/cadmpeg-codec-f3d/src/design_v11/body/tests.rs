@@ -38,7 +38,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 mod circular_spacing;
 mod mirror_origin_plane;
-mod mirror_plane_placement;
+pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
 mod path_patterns;
 mod pipe;
