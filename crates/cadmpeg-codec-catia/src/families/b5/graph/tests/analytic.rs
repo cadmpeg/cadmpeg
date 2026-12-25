@@ -1229,12 +1229,34 @@ fn class_1d_pcurve_decodes_a_sphere_great_circle_plane() {
                 chart_origin + std::f64::consts::TAU * chart_scale,
             ]),
             chart_shift: crate::test_support::test_b5::finite(2.0),
+            direction: crate::test_support::test_b5::finite(-1.0),
             chart_scale: crate::test_support::test_b5::positive(chart_scale),
             slope: crate::test_support::test_b5::finite(-0.75),
             phase: crate::test_support::test_b5::finite(-1.25),
             reflected: None,
         })
     );
+
+    let parsed = parse_sphere_great_circle_pcurve(&record, &sphere).expect("principal curve");
+    let at_lower = super::super::sphere_great_circle_point(
+        &parsed,
+        &sphere,
+        crate::test_support::test_b5::finite(chart_scale * 0.25),
+    )
+    .expect("point at lower bound");
+    let expected_azimuth = (2.0 - chart_scale * 0.25) / chart_scale;
+    let expected_latitude = (-0.75 * (expected_azimuth - (2.0 / chart_scale - 1.25)).cos()).atan();
+    let expected = [
+        radius * expected_latitude.cos() * expected_azimuth.cos(),
+        radius * expected_latitude.cos() * expected_azimuth.sin(),
+        radius * expected_latitude.sin(),
+    ];
+    for (left, right) in crate::test_support::test_b5::coordinates(at_lower)
+        .into_iter()
+        .zip(expected)
+    {
+        assert!((left - right).abs() < 1.0e-12);
+    }
 
     let mut outside_surface_chart = record.clone();
     outside_surface_chart.payload[2..10].copy_from_slice(&(-1.0_f64).to_le_bytes());
@@ -1355,11 +1377,12 @@ fn an_equator_reflected_class_1d_pcurve_reverses_the_latitude() {
     let shifted_record = record(&shifted_tail);
     let shifted = parse_sphere_great_circle_pcurve(&shifted_record, &sphere)
         .expect("shifted reversed great circle");
+    assert_eq!(shifted.direction.get(), -1.0);
     assert_eq!(
         shifted
             .reflected
-            .map(|(dir, range)| (dir.get(), range.endpoints())),
-        Some((-1.0, [shift - scale, shift]))
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+        Some([shift - scale, shift])
     );
     let at_u0 = super::super::sphere_great_circle_point(
         &shifted,

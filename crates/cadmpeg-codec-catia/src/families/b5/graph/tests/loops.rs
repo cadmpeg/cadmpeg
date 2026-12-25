@@ -1243,6 +1243,7 @@ fn sphere_great_circle_pcurve_binds_endpoint_rows() {
                 chart_scale * std::f64::consts::TAU,
             ]),
             chart_shift: crate::test_support::test_b5::finite(0.0),
+            direction: crate::test_support::test_b5::finite(1.0),
             chart_scale: crate::test_support::test_b5::positive(chart_scale),
             slope: crate::test_support::test_b5::finite(0.0),
             phase: crate::test_support::test_b5::finite(0.0),
