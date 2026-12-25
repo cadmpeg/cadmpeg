@@ -217,6 +217,7 @@ pub(super) fn regions_without_holes(selection: &DesignSketchProfileRegionSelecti
     })
 }
 
+/// The spatial profile whose boundary curves are exactly the curves `ring`
 /// names.
 fn ring_profile(
     frame: &SpatialFrame<'_>,
