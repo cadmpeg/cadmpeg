@@ -1277,3 +1277,59 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
         assert_eq!(read, picked);
     }
 }
+
+/// The reference face of a distance is that of an edge that the chamfer states.
+/// Where the lists of the object give the edges, they give it too, and an edge
+/// of a listed face gives none.
+#[test]
+fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
+    use crate::carchive::reader::{WalkedChamfer, WalkedEntity, WalkedList};
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Chamfer Name="Chamfer1" id="44"><Dimension Name="D1">2mm</Dimension><Dimension Name="D2">30deg</Dimension></Chamfer></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("Chamfer_c", "Chamfer1", 44)],
+    );
+    let list = |side| vec![74, 42, 7, 0, side];
+    let edge = vec![list(1), list(2)];
+    let walked = Some(WalkedEntity::Edge(edge.clone()));
+    let face = Some(WalkedEntity::Face(list(5)));
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Chamfer1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    for (lists, stated) in [
+        (vec![vec![walked.clone()], vec![], vec![]], true),
+        (vec![vec![walked], vec![face], vec![]], false),
+        (vec![], false),
+    ] {
+        let mut exact = ExactProfiles::default();
+        let lists = lists.into_iter().map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.collect());
+        let chamfer = WalkedChamfer {
+            name: "Chamfer1".to_owned(),
+            selected: Vec::new(),
+            edge: edge.clone(),
+            reference: Some(1),
+        };
+        exact.insert_chamfers(&lane.id, vec![chamfer]);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Chamfer1");
+        let Operation::Chamfer(chamfer) = &feature.definition.operation else {
+            panic!("expected chamfer")
+        };
+        let reference = chamfer.sets[0].reference.as_ref();
+        let faces = reference.map(|reference| match &reference.picks {
+            Picks::Named(picks) => picks.as_slice().len(),
+            _ => 0,
+        });
+        assert_eq!(faces, stated.then_some(1));
+        let code = SldprtLossCode::DesignOperandUnread.kind();
+        let mut unread = typed.operations.iter().filter(|note| note.code == code);
+        let clause = "the reference face and the flip of a chamfer";
+        assert_eq!(unread.any(|note| note.message.contains(clause)), !stated);
+    }
+}
