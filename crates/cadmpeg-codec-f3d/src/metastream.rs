@@ -735,25 +735,43 @@ impl RawIndexedRecordHeader {
 
 pub(crate) struct IndexedRecordOffsets {
     headers: Vec<RawIndexedRecordHeader>,
-    by_record_index: std::collections::HashMap<u32, Vec<usize>>,
+    offsets_pool: Vec<usize>,
+    /// Pre-sorted `(record_index, start, len)` slices into `offsets_pool`.
+    entries: Vec<(u32, usize, usize)>,
+    by_record_index: crate::history_records::fast_map::FastMap<u32, (usize, usize)>,
 }
 
 impl IndexedRecordOffsets {
     pub(crate) fn build(bytes: &[u8]) -> Self {
         let mut headers = Vec::new();
-        let mut by_record_index = std::collections::HashMap::<u32, Vec<usize>>::new();
         for at in memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]) {
             let Some(header) = raw_indexed_record_header_at(bytes, at) else {
                 continue;
             };
-            by_record_index
-                .entry(header.record_index)
-                .or_default()
-                .push(header.offset);
             headers.push(header);
+        }
+        let mut order: Vec<(u32, usize)> =
+            headers.iter().map(|h| (h.record_index, h.offset)).collect();
+        order.sort_unstable_by_key(|&(record_index, offset)| (record_index, offset));
+        let mut offsets_pool = Vec::with_capacity(order.len());
+        let mut entries = Vec::new();
+        let mut by_record_index = crate::history_records::fast_map::FastMap::default();
+        let mut i = 0_usize;
+        while i < order.len() {
+            let record_index = order[i].0;
+            let start = offsets_pool.len();
+            while i < order.len() && order[i].0 == record_index {
+                offsets_pool.push(order[i].1);
+                i += 1;
+            }
+            let len = offsets_pool.len() - start;
+            entries.push((record_index, start, len));
+            by_record_index.insert(record_index, (start, len));
         }
         Self {
             headers,
+            offsets_pool,
+            entries,
             by_record_index,
         }
     }
@@ -769,17 +787,13 @@ impl IndexedRecordOffsets {
     pub(crate) fn offsets(&self, record_index: u32) -> &[usize] {
         self.by_record_index
             .get(&record_index)
-            .map_or(&[], Vec::as_slice)
+            .map_or(&[], |&(start, len)| &self.offsets_pool[start..start + len])
     }
 
     pub(crate) fn records(&self) -> impl Iterator<Item = (u32, &[usize])> {
-        let mut records = self
-            .by_record_index
-            .iter()
-            .map(|(record_index, offsets)| (*record_index, offsets.as_slice()))
-            .collect::<Vec<_>>();
-        records.sort_unstable_by_key(|(record_index, _)| *record_index);
-        records.into_iter()
+        self.entries.iter().map(|&(record_index, start, len)| {
+            (record_index, &self.offsets_pool[start..start + len])
+        })
     }
 
     pub(crate) fn first_at_or_after(&self, position: usize, record_index: u32) -> Option<usize> {
@@ -1175,5 +1189,42 @@ mod tests {
         assert!(parse(&trailing, "trailing MetaStream").is_err());
         assert!(parse(&bytes[..bytes.len() - 1], "truncated MetaStream").is_err());
         assert!(parse(&bytes[..bytes.len() - 4], "property-free MetaStream").is_ok());
+    }
+
+    #[test]
+    fn flat_indexed_record_offsets_returns_sorted_groups() {
+        let push_header = |buf: &mut Vec<u8>, tag: [u8; 3], index: u32| {
+            buf.extend_from_slice(&3_u32.to_le_bytes());
+            buf.extend_from_slice(&tag);
+            buf.extend_from_slice(&index.to_le_bytes());
+            buf.extend_from_slice(&0_u32.to_le_bytes());
+        };
+        let mut bytes = Vec::new();
+        let off0 = bytes.len();
+        push_header(&mut bytes, *b"001", 7);
+        let off1 = bytes.len();
+        push_header(&mut bytes, *b"002", 2);
+        let off2 = bytes.len();
+        push_header(&mut bytes, *b"003", 7);
+        let off3 = bytes.len();
+        push_header(&mut bytes, *b"004", 5);
+        let off4 = bytes.len();
+        push_header(&mut bytes, *b"005", 2);
+
+        let idx = super::IndexedRecordOffsets::build(&bytes);
+        let records: Vec<(u32, Vec<usize>)> =
+            idx.records().map(|(k, offs)| (k, offs.to_vec())).collect();
+        assert_eq!(
+            records,
+            vec![
+                (2, vec![off1, off4]),
+                (5, vec![off3]),
+                (7, vec![off0, off2]),
+            ]
+        );
+        assert_eq!(idx.offsets(7), &[off0, off2]);
+        assert!(idx.offsets(99).is_empty());
+        assert!(idx.contains_index(5));
+        assert!(!idx.contains_index(99));
     }
 }

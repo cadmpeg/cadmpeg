@@ -126,18 +126,6 @@
       "code": {
         "kind": "namespaced",
         "value": {
-          "code": "container.scan-diagnostic",
-          "kind": "decode_diagnostic",
-          "namespace": "rhino"
-        }
-      },
-      "message": "object at 582 has nil object UUID",
-      "severity": "warning"
-    },
-    {
-      "code": {
-        "kind": "namespaced",
-        "value": {
           "code": "container.integrity-failure",
           "kind": "integrity_failure",
           "namespace": "rhino"
@@ -156,7 +144,6 @@
     "archive version 60",
     "CRC mismatch at offset 159 for typecode 0x20008076: expected 0x0, got 0xf46c4ebe",
     "CRC mismatch at offset 582 for typecode 0x20008070: expected 0x0, got 0x9d88d481",
-    "object at 582 has nil object UUID",
     "instance definition CRC mismatch at offset 227"
   ]
 }

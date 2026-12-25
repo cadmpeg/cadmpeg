@@ -199,7 +199,7 @@ pub(crate) fn identity_resolution_defers_material_and_parent_colors() {
 }
 
 #[test]
-fn identity_resolution_warns_and_keys_nil_and_duplicate_uuids_by_record() {
+fn identity_resolution_keys_nil_and_duplicate_uuids_by_record() {
     let bytes = fixed_attributes(1, 0, None);
     let attributes = parse_whole(&bytes, ArchiveVersion::V4, None).expect("required invariant");
     let mut duplicate = attributes.clone();
@@ -230,12 +230,17 @@ fn identity_resolution_warns_and_keys_nil_and_duplicate_uuids_by_record() {
         identity(2).record_id().as_str(),
         "rhino:object:record#000002"
     );
-    assert!(warnings
-        .iter()
-        .any(|warning| warning.contains("nil object UUID")));
-    assert!(warnings
-        .iter()
-        .any(|warning| warning.contains("duplicate object UUID")));
+    assert_eq!(
+        warnings
+            .messages()
+            .filter(|message| !message.contains("references missing layer index"))
+            .collect::<Vec<_>>(),
+        [format!(
+            "duplicate object UUID {}",
+            Uuid::from_wire([1; 16])
+        )],
+        "a nil UUID is not a finding"
+    );
     assert_eq!(
         objects[0]
             .identity()

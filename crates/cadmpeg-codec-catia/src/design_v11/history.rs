@@ -32,7 +32,7 @@ use super::{classes, sketches, Records};
 use crate::ids::neutral_history_id;
 use crate::loss::{identity_statement, CatiaLossCode};
 use crate::operation::{Operation, Pick, Record as OperationRecord, ToolBody};
-use crate::sketch::record::{ConstraintRecord, SketchRecord};
+use crate::sketch::record::{ConstraintRecord, SketchRecord, Unread};
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
@@ -681,22 +681,25 @@ impl Statements<'_, '_> {
         };
         self.sketches
             .push(sketches::sketch(record, support, options, reach)?);
-        if record.unread_entities {
+        if record.unread != Unread::Nothing {
             self.charges.sketches.push(record.id.as_str().to_owned());
         }
         if record.unstated_constraints {
             self.charges.constraints.push(record.id.as_str().to_owned());
         }
-        let mut fit_roles = BTreeMap::<_, Vec<_>>::new();
+        let mut roles = BTreeMap::<_, Vec<_>>::new();
         for spline in &record.splines {
             for (index, fit) in spline.fits.iter().enumerate() {
                 let index = u32::try_from(index)
                     .map_err(|_| CodecError::malformed("CATIA sketch spline fit index"))?;
-                fit_roles.entry(fit).or_default().push(EntityRole {
+                roles.entry(fit).or_default().push(EntityRole {
                     of: spline.id.clone(),
                     role: DefiningRole::Fit(index),
                 });
             }
+        }
+        for (point, role) in &record.roles {
+            roles.entry(point).or_default().push(role.clone());
         }
         let free = record.curves.iter().map(|curve| {
             (
@@ -754,7 +757,7 @@ impl Statements<'_, '_> {
                 id: id.clone(),
                 sketch: record.id.clone(),
                 definition,
-                roles: fit_roles.remove(id).unwrap_or_default(),
+                roles: roles.remove(id).unwrap_or_default(),
                 construction,
                 centerline,
                 native: None,
