@@ -733,6 +733,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
                 spline_group,
             ],
             &entities,
+            1.0e-6,
         )
     })
     .unwrap();
@@ -1713,7 +1714,7 @@ fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
     let (_, entities) = crate::test_support::with_decode_context(|ctx| {
         project_sketch_design(
             ctx,
-            &SketchProjectInputs::new(&[placement], &points, &[], &[], &[]),
+            &SketchProjectInputs::new(std::slice::from_ref(&placement), &points, &[], &[], &[]),
             EPS_POINT_PROJECTION,
         )
     })
@@ -1726,6 +1727,47 @@ fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
     ];
     expected.sort();
     let ids = entities
+        .iter()
+        .map(|entity| entity.id().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, expected);
+
+    // A point off the sketch plane makes the Sketch a spatial one.
+    let mut points = points;
+    let mut form = points[1].record_form().clone().into_raw();
+    let crate::records::sketch_geometry::SketchPointRecordForm::Version11 { depth, .. } = &mut form
+    else {
+        panic!("point fixture has a version-11 record form");
+    };
+    *depth = 1.0;
+    points[1].try_set_record_form(form).unwrap();
+    let projected = crate::test_support::with_decode_context(|ctx| {
+        project_spatial_sketch_design(
+            ctx,
+            (
+                std::slice::from_ref(&placement),
+                &std::collections::BTreeSet::new(),
+            ),
+            &points,
+            &[],
+            &[],
+            &[],
+            SpatialProfileSearch {
+                linear_tolerance: EPS_POINT_PROJECTION,
+                work: SPATIAL_PROFILE_SEARCH_WORK,
+            },
+        )
+    })
+    .unwrap();
+    let sketch = projected.entities[0].sketch.clone();
+    let mut expected = vec![
+        crate::ids::neutral_spatial_sketch_point_id(&sketch, 7),
+        crate::ids::neutral_spatial_sketch_point_id(&sketch, 8),
+        crate::ids::neutral_spatial_sketch_record_id(&sketch, 14),
+    ];
+    expected.sort();
+    let ids = projected
+        .entities
         .iter()
         .map(|entity| entity.id().clone())
         .collect::<Vec<_>>();
