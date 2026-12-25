@@ -66,7 +66,7 @@ pub(crate) fn mark_supports(
 
 /// The space that the target of a geometry pointer lies in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SupportSpace {
+enum SupportSpace {
     Model,
     /// The (u, v) space of a surface, where no distance is a length.
     Parameter,
@@ -118,7 +118,7 @@ fn visit_fixed_items(
     count_index: usize,
     start: usize,
     stride: usize,
-    visit: &mut impl FnMut(usize),
+    visit: &mut impl FnMut(usize, SupportSpace),
 ) {
     let Some(available) = record.parameter_end().checked_sub(start) else {
         return;
@@ -138,7 +138,7 @@ fn visit_variable_items(
     prefix: usize,
     pcurve_stride: usize,
     pointer_offset: usize,
-    visit: &mut impl FnMut(usize),
+    visit: &mut impl FnMut(usize, SupportSpace),
 ) {
     let count = declared_count(record, count_index)
         .unwrap_or(0)
@@ -233,8 +233,8 @@ impl ArcOwners {
         }
         let pcurves = boundary_pcurve_sequences(directory, records);
         Self {
-            parametric: with_carriers(pcurves, &entries, records),
-            chained: with_carriers(chained, &entries, records),
+            parametric: with_constituents(pcurves, &entries, records),
+            chained: with_constituents(chained, &entries, records),
         }
     }
 
@@ -271,9 +271,9 @@ fn model_curves(
     curves
 }
 
-/// `curves` and every curve that carries one of them: the constituents of a
+/// `curves` and every curve that they are made of: the constituents of a
 /// Type 102, the base of a Type 130, and the model curve of a Type 142.
-fn with_carriers(
+fn with_constituents(
     curves: impl IntoIterator<Item = u32>,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
