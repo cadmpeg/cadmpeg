@@ -739,3 +739,18 @@ fn null_owner_free_vertex_chain_is_kept() {
 
 mod mesh_body;
 mod writer;
+
+#[test]
+fn a_rejected_intersection_construction_charges_a_loss_that_counts_it() {
+    use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+    use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream;
+
+    let mut stream = two_support_charted_intersection_curve_stream();
+    let construction = cadmpeg_core::bytes::find(&stream, &[0, 38, 0, 12]).unwrap();
+    put_ref(&mut stream, construction + 19, 998);
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == XtLossCode::GeometryCarrierNotTransferred.kind()
+            && loss.message.contains("1 with missing support")
+    }));
+}
