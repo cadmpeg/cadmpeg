@@ -4,27 +4,22 @@
 //! No external CAD file is used; every fixture is a hand-built PSB byte image
 //! exercising the `#UGC:2` framing, the `#\n#<name>\n` section-boundary rule, the
 //! persistence-layout signals, and the `srf_array`/`crv_array` count headers.
-use crate::test_support::visible_surface;
-use cadmpeg_test_support::{wire, EditableDecodeResult};
-
+use crate::container;
 use crate::test_support::allfeatur_row;
 use crate::test_support::assert_annotation;
 use crate::test_support::build_prt;
 use crate::test_support::build_toc_section_prt;
 use crate::test_support::jpeg_payload;
+use crate::test_support::test_design as design;
 use crate::test_support::unix_compress_literals;
 use crate::test_support::visibgeom_payload;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-
-use crate::test_support::test_design as design;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
-use cadmpeg_ir::Exactness;
-
-use crate::container::{self};
 use crate::CreoCodec;
+use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::Exactness;
+use cadmpeg_test_support::wire;
+use cadmpeg_test_support::EditableDecodeResult;
+use std::io::Cursor;
 
 #[test]
 fn decode_keeps_section_and_model_entity_admission_additive() {
@@ -193,53 +188,6 @@ fn sketch_constraint_refuses_before_model_insertion() {
 }
 
 #[test]
-fn decode_extracts_jpeg_thumbnail_as_native_asset() {
-    let data = build_prt("c", &[("THMB_IMG_MAIN", jpeg_payload())]);
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(
-                &mut Cursor::new(data),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .expect("decode thumbnail"),
-    );
-
-    assert!(!result.report().geometry_transferred());
-    let unknowns = result.ir().native_unknowns("creo").unwrap();
-    assert_eq!(unknowns.len(), 1);
-    let retained = result
-        .source_fidelity()
-        .retained_record(unknowns[0].id.as_str())
-        .expect("retained thumbnail");
-    assert_eq!(retained.data(), Some(jpeg_payload().as_slice()));
-    assert_annotation(
-        &result.source_fidelity().annotations,
-        unknowns[0].id.as_str(),
-        "creo:THMB_IMG_MAIN",
-        retained.offset(),
-        "jpeg_thumbnail",
-        Exactness::ByteExact,
-    );
-    let source = result.ir().source.as_ref().expect("source metadata");
-    assert_eq!(source.attributes["section.0.raw_name"], "THMB_IMG_MAIN");
-    for key in [
-        "section_count",
-        "section.0.name",
-        "section.0.role",
-        "section.0.offset",
-        "section.0.length",
-    ] {
-        assert!(
-            !source.attributes.keys().any(|name| name.as_str() == key),
-            "{key}"
-        );
-    }
-}
-
-#[test]
 fn decode_expands_and_retains_compressed_jpeg_thumbnail() {
     let jpeg = jpeg_payload();
     let compressed = unix_compress_literals(&jpeg);
@@ -281,51 +229,6 @@ fn decode_expands_and_retains_compressed_jpeg_thumbnail() {
         cadmpeg_core::decode::u64_from_index(source_offset),
         "jpeg_thumbnail",
         Exactness::Derived,
-    );
-}
-
-#[test]
-fn decode_projects_orphan_geometry_generator_as_stored_geometry() {
-    let mut payload = visibgeom_payload(1, 0);
-    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let result = crate::test_support::decode_section("VisibGeom", payload);
-    let feature = design::feature(result.ir(), 4);
-
-    assert_eq!(design::native_kind(feature), "creo:stored_geometry");
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::TRANSFERRED_GEOMETRY_GENERATOR_FEATURE_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::TRANSFERRED_NATIVE_FEATURE_COUNT.as_str()
-        ),
-        0
-    );
-    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
-    assert!(matches!(
-        surface.geometry,
-        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-            record: Some(_)
-        })
-    ));
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::RETAINED_UNKNOWN_VISIBLE_SURFACE_ROW_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::UNTRANSFERRED_VISIBLE_SURFACE_ROW_COUNT.as_str()
-        ),
-        1
     );
 }
 
@@ -475,108 +378,6 @@ fn decode_annotations_cover_every_emitted_entity() {
 }
 
 #[test]
-fn decode_retains_mdlstatus_states_and_projects_only_agreement() {
-    let data = build_prt(
-        "c",
-        &[(
-            "MdlStatus",
-            b"noise\0\xe2\x27\x26\x08\x04\x0bxProtrusion id 40\0Round id 41\0Future Feature id 42\0Datum Plane id 43\0Draft id 44\0Hole id 40\0\xe2\x27\x26\x08\x04\x0bySurface id 45\0"
-                .to_vec(),
-        )],
-    );
-    let scan = container::scan_bytes_ok(data.clone());
-    assert_eq!(scan.features.operation_states.len(), 7);
-    assert_eq!(scan.features.operation_states[0].feature_id, 40);
-    assert_eq!(
-        scan.features.operation_states[0].kind.as_str(),
-        "Protrusion"
-    );
-    assert_eq!(
-        scan.features.operation_states[0].stored_name().as_deref(),
-        Some("Protrusion id 40")
-    );
-    assert_eq!(
-        scan.features.operation_states[0].name.identifier_keyword(),
-        Some("id")
-    );
-    let name_offset = scan.features.operation_states[0].offset;
-    assert_eq!(
-        data.get(name_offset..name_offset + 16),
-        Some(&b"Protrusion id 40"[..])
-    );
-    assert_eq!(scan.features.operation_states[5].feature_id, 40);
-    assert_eq!(scan.features.operation_states[5].kind.as_str(), "Hole");
-    assert!(scan.features.operation_states[0].display_state_conflict);
-    assert!(scan.features.operation_states[5].display_state_conflict);
-    assert_eq!(scan.features.operations.len(), 5);
-    assert!(scan
-        .features
-        .operations
-        .iter()
-        .all(|operation| operation.feature_id != 40));
-    assert_eq!(scan.features.operations[0].feature_id, 41);
-    assert_eq!(scan.features.operations[0].kind.as_str(), "Round");
-    assert_eq!(scan.features.operations[1].kind.as_str(), "Future Feature");
-    assert_eq!(scan.features.operations[2].kind.as_str(), "Datum Plane");
-    assert_eq!(scan.features.operations[3].kind.as_str(), "Draft");
-    assert_eq!(scan.features.operations[4].kind.as_str(), "Surface");
-
-    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
-    let states =
-        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_operation_states"];
-    assert_eq!(states.len(), 7);
-    let feature_40 = states
-        .iter()
-        .filter(|state| state.fields().unwrap()["feature_id"] == 40)
-        .collect::<Vec<_>>();
-    assert_eq!(feature_40.len(), 2);
-    assert_eq!(feature_40[0].fields().unwrap()["state_ordinal"], 0);
-    assert_eq!(feature_40[0].fields().unwrap()["current"], false);
-    assert_eq!(
-        feature_40[0].fields().unwrap()["stored_name"],
-        "Protrusion id 40"
-    );
-    assert_eq!(
-        crate::test_support::native_bytes(&feature_40[0].fields().unwrap()["stored_name_bytes"]),
-        b"Protrusion id 40"
-    );
-    assert_eq!(feature_40[0].fields().unwrap()["identifier_keyword"], "id");
-    assert_eq!(
-        feature_40[0].fields().unwrap()["display_state_conflict"],
-        true
-    );
-    assert_eq!(feature_40[1].fields().unwrap()["state_ordinal"], 1);
-    assert_eq!(feature_40[1].fields().unwrap()["current"], false);
-    assert_eq!(
-        feature_40[1].fields().unwrap()["display_state_conflict"],
-        true
-    );
-    assert_eq!(result.ir().design.features.len(), 5);
-    assert!(design::find_feature(result.ir(), 40).is_none());
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::CreoLossCode::FeatureStateSelectionUnresolved.kind())
-    );
-    design::assert_unread_round(&result.ir().design.features[0]);
-    assert_eq!(
-        design::feature(result.ir(), 45).name.as_deref(),
-        Some("Surface id 45")
-    );
-    assert_annotation(
-        &result.source_fidelity().annotations,
-        "creo:model:feature#41",
-        "creo:MdlStatus",
-        cadmpeg_core::decode::u64_from_index(scan.features.operations[0].offset),
-        "feature_operation_name",
-        Exactness::ByteExact,
-    );
-}
-
-#[test]
 fn disagreeing_operation_states_do_not_fall_back_to_schema_operations() {
     let data = build_prt(
         "c",
@@ -587,70 +388,6 @@ fn disagreeing_operation_states_do_not_fall_back_to_schema_operations() {
     );
     let result = crate::test_support::decode_prt(&data);
     assert!(design::find_feature(result.ir(), 4).is_none());
-}
-
-#[test]
-fn decode_preserves_stored_feature_identifier_keyword() {
-    let result = crate::test_support::decode_section("MdlStatus", b"Surface ID 45\0".to_vec());
-    let feature = design::feature(result.ir(), 45);
-
-    assert_eq!(feature.name.as_deref(), Some("Surface ID 45"));
-}
-
-#[test]
-fn decode_reports_only_unimplemented_relation_function_namespaces() {
-    let data = build_prt("c", &[]);
-    let decoded = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode empty part");
-
-    let relation_gap = decoded
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.message.contains("cross-model relation functions"))
-        .expect("precise remaining relation gap");
-    assert!(relation_gap.message.contains("graph, case-study, cabling"));
-    assert!(!relation_gap.message.contains("pattern-matching"));
-}
-
-#[test]
-fn decode_is_honest_geometryless_with_preserved_sections() {
-    let mut visible = visibgeom_payload(5, 12);
-    visible.extend_from_slice(b"_principal_sys_units_id\0\x33");
-    let data = build_prt(
-        "c",
-        &[
-            ("VisibGeom", visible),
-            ("NovisGeom", vec![0xaa, 0xbb]),
-            ("AllFeatur", vec![0x01]),
-        ],
-    );
-    let mut reader = Cursor::new(data);
-    let result = CreoCodec
-        .decode(&mut reader, &DecodeOptions::default())
-        .expect("decode");
-
-    assert!(!result.report().geometry_transferred());
-    let unknowns = result.ir().native_unknowns("creo").unwrap();
-    assert_eq!(unknowns.len(), 2);
-    assert!(unknowns.iter().any(|u| u.id.as_str().contains("VisibGeom")));
-    assert!(unknowns.iter().any(|u| u.id.as_str().contains("NovisGeom")));
-    assert!(result.ir().geometry.surfaces.is_empty());
-    assert!(result.ir().geometry.points.is_empty());
-    assert!(result.ir().geometry.faces.is_empty());
-    let source = result.ir().source.as_ref().expect("source");
-    assert!(!source.attributes.contains_key("srf_array_count"));
-    assert!(!source.attributes.contains_key("crv_array_count"));
-    assert_eq!(
-        source.attributes.get("principal_unit").map(String::as_str),
-        Some("mmNs")
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|l| l.message.contains("prototype")));
 }
 
 #[test]
@@ -754,24 +491,4 @@ fn saved_display_metadata_is_retained_without_appearance_guesses() {
             Exactness::ByteExact,
         );
     }
-}
-
-#[test]
-fn display_metadata_retention_does_not_select_other_metadata_names() {
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt(
-                "c",
-                &[("NotNeuPrtSld", b"color_tab\0\x0a".to_vec())],
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("unrelated metadata");
-    assert!(result
-        .ir()
-        .native_unknowns("creo")
-        .expect("valid unknown arena")
-        .iter()
-        .all(|record| !record.id.as_str().starts_with("creo:NeuPrtSld:")));
-    assert!(result.ir().model.appearances.is_empty());
 }

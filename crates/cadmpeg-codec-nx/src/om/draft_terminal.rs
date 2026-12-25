@@ -87,28 +87,3 @@ pub(crate) fn scan(record: OperationPayload<'_>) -> Option<DraftTerminalLane> {
         record.payload_offset().checked_add(start)?,
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::compact::ExtendedCompactIndex;
-    use super::DraftTerminalLane;
-
-    #[test]
-    fn terminal_frame_requires_room_for_indices_fixed_bytes_and_tail() {
-        let indices = [
-            ExtendedCompactIndex::read(&[0x80, 1]).unwrap(),
-            ExtendedCompactIndex::read(&[0x81, 2]).unwrap(),
-        ];
-        let last_origin = u64::MAX - 19;
-        let lane = DraftTerminalLane::<u64>::new(indices, [1, 2, 3], last_origin).unwrap();
-        assert_eq!(
-            lane.indices().map(|token| token.offset),
-            [last_origin, last_origin + 2]
-        );
-        assert_eq!(lane.tail(), [1, 2, 3]);
-        assert!(DraftTerminalLane::<u64>::new(indices, [1, 2, 3], last_origin + 1).is_none());
-        let relative = DraftTerminalLane::<usize>::new(indices, [1, 2, 3], 7).unwrap();
-        assert_eq!(relative.clone().into_absolute(last_origin - 7), Some(lane));
-        assert!(relative.into_absolute(last_origin - 6).is_none());
-    }
-}

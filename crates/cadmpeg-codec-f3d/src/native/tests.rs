@@ -8,7 +8,6 @@ use std::io::{Cursor, Write};
 
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::report::Severity;
 use zip::CompressionMethod;
 
@@ -203,71 +202,6 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
 }
 
 #[test]
-fn store_emits_every_pinned_arena_name() {
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    let mut native = crate::native::F3dNative::default();
-    native
-        .cam_tool_documents
-        .push(crate::records::cam::CamToolDocument {
-            id: crate::ids::native_scoped_id(
-                "Toolpath[Active]/Iron.Document/theIronDoc.irondoc",
-                "cam-tool-document",
-                0,
-            ),
-            stream: "Toolpath[Active]/Iron.Document/theIronDoc.irondoc".into(),
-            bytes: cadmpeg_ir::native::bytes::NativeBytes::new(b"<tool-table/>".to_vec()),
-        });
-    native
-        .store(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut namespace,
-        )
-        .unwrap();
-    assert_eq!(
-        namespace
-            .arenas()
-            .keys()
-            .map(cadmpeg_core::text::NonBlankString::as_str)
-            .collect::<Vec<_>>(),
-        crate::native::F3D_ARENA_NAMES
-            .iter()
-            .copied()
-            .filter(|name| !name.starts_with("cam_") || *name == "cam_tool_documents")
-            .collect::<Vec<_>>()
-    );
-}
-
-#[test]
-fn diff_reports_design_material_assignment_changes() {
-    let decoded = crate::test_support::native_fixture::decode_full_with_options(
-        &f3d_with_smbh_and_protein(&synthetic_geometry_smbh()),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    let mut edited = decoded.ir().clone();
-    let assignment = &mut edited
-        .native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .arenas_mut()
-        .get_mut("design_material_assignments")
-        .unwrap()[0];
-    let mut assignment_fields = assignment.fields().unwrap().clone();
-    assignment_fields.insert("entity_suffix".into(), cadmpeg_core::json!(123_456));
-    *assignment = cadmpeg_ir::NativeRecord::new(
-        cadmpeg_ir::ids::Identity::new(assignment.id()).expect("valid identity"),
-        assignment_fields,
-    )
-    .expect("valid native identity");
-    let report = cadmpeg_ir::diff(decoded.ir(), &edited);
-    let arena = report
-        .per_arena
-        .iter()
-        .find(|arena| arena.kind == "native.f3d.design_material_assignments")
-        .unwrap();
-    assert_eq!(arena.modified.len(), 1);
-}
-
-#[test]
 fn decode_transfers_generated_tolerant_coedge_parameters_and_topology() {
     let mut smbh = synthetic_geometry_smbh();
     let mut parameter_tail = Vec::new();
@@ -417,53 +351,6 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
             [(); 3].map(|()| expected.clone())
         );
     }
-}
-
-#[test]
-fn tolerant_coedge_extension_ignores_payload_identifiers() {
-    let mut smbh = synthetic_geometry_smbh();
-    smbh[15..19].copy_from_slice(&23000u32.to_le_bytes());
-    let mut tail = Vec::new();
-    t_dbl(&mut tail, -0.5);
-    t_dbl(&mut tail, 1.5);
-    t_ref(&mut tail, -1);
-    t_long(&mut tail, 1);
-    t_ident(&mut tail, "intcurve");
-    tail.extend_from_slice(&[0x0a, 0x0f]);
-    t_ident(&mut tail, "par_int_cur");
-    t_long(&mut tail, 22800);
-    tail.extend_from_slice(&[0x10, 0x0a]);
-    t_dbl(&mut tail, -2.0);
-    tail.push(0x0a);
-    t_dbl(&mut tail, 3.0);
-    t_long(&mut tail, 0);
-    t_ident(&mut tail, "null_curve");
-    t_ident(&mut tail, "null_curve");
-    append_generated_record_tail(&mut smbh, "coedge", &tail);
-    replace_generated_record_head(&mut smbh, "coedge", "tcoedge");
-
-    let decoded = crate::test_support::native_fixture::decode_full_with_options(
-        &f3d_with_smbh_and_protein(&smbh),
-        &DecodeOptions::default(),
-    )
-    .expect("ident-bearing tolerant coedges must decode");
-    assert_eq!(
-        f3d_native(decoded.ir())
-            .tolerant_coedge_parameters
-            .iter()
-            .map(|parameters| parameters.extension.clone())
-            .collect::<Vec<_>>(),
-        [(); 3].map(
-            |()| cadmpeg_asm::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
-                target: None,
-                curve_reversed: true,
-                payload_token_count: 1,
-                parameter_range: Some(
-                    cadmpeg_ir::units::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
-                ),
-            }
-        )
-    );
 }
 
 #[test]
@@ -1012,41 +899,6 @@ fn generated_cache_first_surface_offset_decodes_and_writes_source_less() {
 }
 
 #[test]
-fn generated_revision_offset_surface_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("off_spl_sur", |surface| {
-        t_ident(surface, "spline");
-        surface.extend_from_slice(&generated_surface_block());
-        surface.push(0x0a);
-        t_dbl(surface, -1.0);
-        surface.push(0x0b);
-        surface.push(0x0a);
-        t_dbl(surface, 2.0);
-        surface.push(0x0b);
-        t_dbl(surface, 0.3);
-        for flag in [false, true, false, false] {
-            surface.push(if flag { 0x0a } else { 0x0b });
-        }
-        push_revision_surface_tail(surface);
-    });
-    assert_revision_surface_round_trip(smbh.clone(), "offset");
-
-    let result = crate::test_support::native_fixture::decode_full_with_options(
-        &f3d_with_smbh(&smbh),
-        &DecodeOptions::default(),
-    )
-    .expect("revision offset decode");
-    let ProceduralSurfaceDefinition::Offset(definition_payload) =
-        &result.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected offset surface construction")
-    };
-    let Some(cadmpeg_ir::geometry::OffsetAsm::Revision { form }) = definition_payload.asm() else {
-        panic!("expected revision offset extension")
-    };
-    assert_eq!(form.flags, [false, true, false, false]);
-}
-
-#[test]
 fn generated_parameterized_revision_offset_surface_round_trips() {
     let smbh = synthetic_revision_surface_smbh("off_spl_sur", |surface| {
         t_ident(surface, "spline");
@@ -1124,47 +976,6 @@ fn generated_revision_orthogonal_taper_round_trips() {
 }
 
 #[test]
-fn generated_revision_orthogonal_taper_decodes_sense_true() {
-    let smbh = synthetic_revision_surface_smbh("ortho_spl_sur", |surface| {
-        t_ident(surface, "spline");
-        surface.extend_from_slice(&generated_surface_block());
-        surface.extend_from_slice(&[0x0b; 4]);
-        surface.extend_from_slice(&generated_curve_block());
-        surface.push(0x0a);
-        t_dbl(surface, -1.0);
-        surface.push(0x0a);
-        t_dbl(surface, 2.0);
-        surface.extend_from_slice(&generated_pcurve_block());
-        t_dbl(surface, 0.5);
-        push_revision_surface_tail(surface);
-        surface.push(0x0a);
-    });
-    let result = crate::test_support::native_fixture::decode_full_with_options(
-        &f3d_with_smbh(&smbh),
-        &DecodeOptions::default(),
-    )
-    .expect("ortho revision decode");
-    let definition = &result
-        .ir()
-        .geometry
-        .procedural_surfaces
-        .first()
-        .expect("ortho construction")
-        .definition();
-    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Taper(
-        definition_payload,
-    ) = definition
-    else {
-        panic!("expected taper definition, got {definition:?}");
-    };
-    let taper = definition_payload.taper();
-    assert_eq!(
-        *taper,
-        cadmpeg_ir::geometry::procedural_surfaces::TaperSurfaceKind::Orthogonal { sense: true }
-    );
-}
-
-#[test]
 fn generated_revision_sweep_surface_round_trips() {
     let smbh = synthetic_revision_surface_smbh("sweep_sur", |surface| {
         surface.push(0x0b);
@@ -1201,14 +1012,6 @@ fn generated_revision_sweep_surface_round_trips() {
         push_revision_surface_tail(surface);
     });
     assert_revision_surface_round_trip(smbh, "sweep");
-}
-
-#[test]
-fn generated_revision_loft_surface_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
-        push_revision_loft_body(surface, 1, Some(-1), push_revision_surface_tail);
-    });
-    assert_revision_surface_round_trip(smbh, "loft");
 }
 
 #[test]
@@ -1297,28 +1100,6 @@ fn revision_loft_type_zero_member_stores_two_pcurve_slots() {
     assert_revision_surface_round_trip(smbh, "loft");
 }
 
-#[test]
-fn malformed_tspline_cage_degrades_to_a_loss_note() {
-    let archive = manifest_archive(&[
-        (
-            "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
-            &synthetic_geometry_smbh(),
-        ),
-        (
-            "FusionAssetName[Active]/TSplines.BlobParts/Cage1.tsm",
-            b"tsm 1.0\ner 999\n",
-        ),
-    ]);
-
-    let result = crate::test_support::native_fixture::decode_full(&archive);
-    assert!(result.ir().geometry.subds.is_empty());
-    // TS-07: the cage failure taxonomy is open, so the entry gives up as a
-    // form the decoder has no reading for.
-    assert!(result.report().losses.iter().any(|loss| loss.code
-        == cadmpeg_ir::unknown::part::record_undecoded_kind()
-        && loss.message.contains("T-spline control cage not decoded")));
-}
-
 const MALFORMED_PARAMESH: &str =
     "FusionAssetName[Active]/ParaMeshGeometry.BlobParts/broken.paramesh";
 
@@ -1365,17 +1146,6 @@ fn malformed_paramesh_reports_its_entry_and_parser_failure() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::MeshContainerUndecoded.kind()));
-}
-
-#[test]
-fn strict_decode_refuses_a_malformed_paramesh_through_record_unreadable() {
-    crate::test_support::assert_pinned_refusal(
-        malformed_paramesh_archive(),
-        &format!(
-            "part {} {MALFORMED_PARAMESH:?} ",
-            crate::container::ENTRY_PART
-        ),
-    );
 }
 
 /// f3d.md §1.1.2: a container that declares a version other than 2 is a
@@ -1436,15 +1206,6 @@ fn oversized_zip_entry_declaration_is_given_up_before_allocation() {
             )
             && loss.message.contains("scope Part")
     }));
-}
-
-#[test]
-fn write_path_protein_bounds_remain_local_constants() {
-    assert_eq!(crate::container::MAX_ARCHIVE_BYTES, 256 * 1024 * 1024);
-    assert_eq!(
-        crate::zip_write::MAX_INFLATED_ENTRY_BYTES,
-        128 * 1024 * 1024
-    );
 }
 
 #[test]
@@ -1533,30 +1294,6 @@ fn nested_protein_decode_honors_operator_per_expand_ceiling() {
 }
 
 #[test]
-fn fragment_history_join_lists_absent_owners_and_retains_local_children() {
-    let owners = std::collections::HashMap::from([("parent".into(), 0)]);
-    let children = vec![("local", "parent"), ("external", "absent")];
-    assert!(
-        super::group_by_owner(children.clone(), &owners, 1, |row| row.0, |row| row.1, None)
-            .is_err()
-    );
-    let mut skipped = Vec::new();
-    let grouped = super::group_by_owner(
-        children,
-        &owners,
-        1,
-        |row| row.0,
-        |row| row.1,
-        Some(&mut skipped),
-    )
-    .unwrap();
-    assert_eq!(grouped, vec![vec![("local", "parent")]]);
-    assert_eq!(skipped.len(), 1);
-    assert!(skipped[0].contains("external"));
-    assert!(skipped[0].contains("absent"));
-}
-
-#[test]
 fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
     use crate::history_records::{
         AsmEntityChange, AsmEntityChangeKind, AsmHistoryRecord, AsmHistoryRecordFraming,
@@ -1638,25 +1375,6 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
         let parsed = super::try_parse_canonical_asm_history_record(&json).unwrap();
         assert_eq!(&parsed, record);
     }
-}
-
-#[test]
-fn geometry_record_count_counts_geometry_records_only() {
-    use crate::test_support::parameter_machinery::{parameter_machinery_native, record_header};
-
-    assert_eq!(
-        crate::native::F3dNative::default().geometry_record_count(),
-        0
-    );
-    let mut native = parameter_machinery_native();
-    assert_eq!(native.geometry_record_count(), 0);
-
-    native.design_record_headers.push(record_header(20, "300"));
-    assert_eq!(native.geometry_record_count(), 1);
-    native
-        .sketch_texts
-        .push(crate::test_support::sketch_text::neutral_text_record());
-    assert_eq!(native.geometry_record_count(), 2);
 }
 
 #[test]

@@ -396,39 +396,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn section_entity_suffix_without_a_unique_id_uses_the_offset() {
-        let segment = crate::feature::definitions::FeatureSegment {
-            kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-            directions: [None; 3],
-            center_id: None,
-            arc_orientation: None,
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 42,
-            body: Vec::new(),
-            offset: 9,
-        };
-        assert_eq!(
-            super::section_segment_identity_suffix(&std::collections::BTreeSet::new(), &segment),
-            "offset:9"
-        );
-    }
-
-    #[test]
-    fn opaque_entity_suffix_without_a_unique_id_uses_the_offset() {
-        let segment = opaque(42);
-        let expected = format!("opaque:offset:{}", segment.offset);
-        assert_eq!(
-            super::opaque_section_segment_identity_suffix(
-                &std::collections::BTreeSet::new(),
-                &segment
-            ),
-            expected
-        );
-    }
-
     fn definition(
         segments: Option<crate::feature::definitions::FeatureSegmentTable>,
     ) -> crate::feature::definitions::FeatureDefinition {

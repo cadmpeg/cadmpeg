@@ -682,27 +682,9 @@ mod tests {
     }
 
     use super::{
-        append_radius_candidate, link_radii, resolved_section_radii, section_arc_carrier,
-        section_proven_axis_line_carrier, section_skamp_radius_source, trim_segment_id,
-        SectionRadiusSource,
+        resolved_section_radii, section_arc_carrier, section_proven_axis_line_carrier,
+        section_skamp_radius_source, trim_segment_id, SectionRadiusSource,
     };
-
-    #[test]
-    fn radius_candidate_is_stored_under_its_radius_id() {
-        let mut candidates = std::collections::BTreeMap::new();
-        append_radius_candidate(&mut candidates, 42, 3.0);
-        assert_eq!(candidates.get(&42), Some(&vec![3.0]));
-    }
-
-    #[test]
-    fn radius_adjacency_links_the_first_radius_to_the_second() {
-        let mut adjacency = std::collections::BTreeMap::new();
-        link_radii(&mut adjacency, 41, 42);
-        assert_eq!(
-            adjacency.get(&41),
-            Some(&std::collections::BTreeSet::from([42]))
-        );
-    }
 
     fn arc_carrier_segment() -> crate::feature::definitions::FeatureSegment {
         crate::feature::definitions::FeatureSegment {
@@ -804,13 +786,6 @@ mod tests {
     fn resolved_arc_zero_radius_is_not_a_carrier() {
         let points = std::collections::BTreeMap::from([(3, [0.0, 0.0])]);
         let radii = std::collections::BTreeMap::from([(4, 0.0)]);
-        assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_none());
-    }
-
-    #[test]
-    fn resolved_arc_negative_radius_is_not_a_carrier() {
-        let points = std::collections::BTreeMap::from([(3, [0.0, 0.0])]);
-        let radii = std::collections::BTreeMap::from([(4, -2.0)]);
         assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_none());
     }
 

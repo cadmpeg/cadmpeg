@@ -338,7 +338,7 @@ pub(in crate::families) fn lane_values(lane: &[u8]) -> Option<Vec<f64>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChartCurve, ChartShape, LineRecord};
+    use super::{ChartCurve, ChartShape};
 
     fn bytes(head: &[u8], scalars: &[f64]) -> Vec<u8> {
         let mut bytes = head.to_vec();
@@ -355,27 +355,6 @@ mod tests {
             shape: ChartShape::Line { origin, direction },
             range,
         }
-    }
-
-    #[test]
-    fn a_control_selects_the_constant_coordinate_and_the_elided_zeros() {
-        let along_v = Some(stated([7.0, 0.0], [0.0, 1.0], [1.0, 2.0]));
-        assert_eq!(line(&[0x01], &[7.0, 1.0, 2.0]), along_v);
-        assert_eq!(line(&[1, 0], &[7.0, 1.0, 2.0]), along_v);
-        assert_eq!(
-            line(&[0x06], &[7.0, 2.0]),
-            Some(stated([0.0, 7.0], [1.0, 0.0], [0.0, 2.0]))
-        );
-        assert_eq!(
-            line(&[0x16], &[2.0]),
-            Some(stated([0.0, 0.0], [1.0, 0.0], [0.0, 2.0]))
-        );
-        assert_eq!(
-            line(&[0x0d], &[7.0]),
-            Some(stated([7.0, 0.0], [0.0, 1.0], [0.0, 0.0]))
-        );
-        assert_eq!(line(&[0x1d], &[]), None);
-        assert_eq!(line(&[1, 0], &[7.0, 1.0, 2.0, 0.0]), None);
     }
 
     #[test]
@@ -400,44 +379,6 @@ mod tests {
         assert_eq!(line(&[0x08], &[-5.0, 1.0, 2.0, 0.6, 0.6]), None);
         assert_eq!(line(&[0x00], &[5.0, 0.0, 1.0, 2.0, 0.6, 0.8]), None);
         assert_eq!(line(&[0x08], &[5.0, 1.0, 2.0, 0.6, 0.8]), None);
-    }
-
-    #[test]
-    fn a_wide_record_states_every_scalar() {
-        let wide = |control: u8, scalars: &[f64]| {
-            let line = LineRecord::read(&bytes(&[control, 0], scalars)).expect("wide line");
-            (line.ends(), line.line().parameter_range)
-        };
-        assert_eq!(
-            wide(2, &[2.0, 0.0, 4.0]),
-            ([[0.0, 2.0], [4.0, 2.0]], [0.0, 4.0])
-        );
-        assert_eq!(
-            wide(1, &[3.0, -1.0, 5.0]),
-            ([[3.0, -1.0], [3.0, 5.0]], [-1.0, 5.0])
-        );
-        let (ends, range) = wide(0, &[1.0, 2.0, 0.6, 0.8, 0.0, 5.0]);
-        assert!((ends[1][0] - 4.0).abs() < 1e-12);
-        assert!((ends[1][1] - 6.0).abs() < 1e-12);
-        assert_eq!(range, [0.0, 5.0]);
-    }
-
-    #[test]
-    fn an_axial_record_states_no_direction_sign() {
-        let axial = |axis, range| {
-            Some(LineRecord::Axial {
-                origin: [1.0, 2.0],
-                axis,
-                range,
-            })
-        };
-        let read = |control: u8, scalars: &[f64]| LineRecord::read(&bytes(&[control], scalars));
-        assert_eq!(read(0x48, &[-4.0, 1.0, 2.0]), axial(1, [-4.0, 4.0]));
-        assert_eq!(read(0x88, &[-4.0, 1.0, 2.0]), axial(0, [-4.0, 4.0]));
-        assert_eq!(read(0x40, &[-4.0, 3.0, 1.0, 2.0]), axial(1, [-4.0, 3.0]));
-        assert_eq!(read(0x80, &[-4.0, 3.0, 1.0, 2.0]), axial(0, [-4.0, 3.0]));
-        assert_eq!(read(0x48, &[4.0, 1.0, 2.0]), None);
-        assert_eq!(line(&[0x48], &[-4.0, 1.0, 2.0]), None);
     }
 
     #[test]

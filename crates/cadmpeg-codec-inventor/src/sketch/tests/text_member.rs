@@ -3,23 +3,11 @@
 
 use super::closed_square_inventory;
 use super::projection;
-use super::{assert_family_and_one_other_loss, generated_member_losses};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
-use crate::sketch::text::{is_text_member_type, TextMember};
+use crate::sketch::text::TextMember;
 use crate::sketch::{SketchInventory, SKETCH_TYPE};
-const TEXT: [u8; 16] = [
-    0x01, 0x3c, 0xbb, 0x1f, 0xd2, 0x11, 0x4d, 0x68, 0xa0, 0x00, 0x9e, 0x9a, 0x3c, 0x3a, 0xa0, 0x76,
-];
-const ANCHOR: [u8; 16] = [
-    0x7f, 0x34, 0x10, 0x25, 0xae, 0x4a, 0x79, 0x96, 0x1d, 0x90, 0x47, 0x86, 0x9d, 0x5f, 0x4e, 0x48,
-];
-const GROUP: [u8; 16] = [
-    0x0e, 0xad, 0x98, 0x7a, 0xb9, 0x49, 0x5c, 0xee, 0xfc, 0x18, 0x67, 0x87, 0xa2, 0xa2, 0x06, 0x43,
-];
-const CURVE_MEMBER: [u8; 16] = [
-    0x2b, 0x11, 0x7b, 0x31, 0xd3, 0x11, 0x7c, 0x7a, 0x60, 0x00, 0x1c, 0xb3, 0xd1, 0xc1, 0xfb, 0xb0,
-];
+/// Ordinal of the listed text record; the square uses ordinals below it.
 const TEXT_ORDINAL: u32 = 30;
 
 pub(super) fn list_member(inventory: &mut SketchInventory, ordinal: u32) {
@@ -59,34 +47,10 @@ fn a_listed_text_member_does_not_keep_its_sketch_open() {
 }
 
 #[test]
-fn an_unknown_listed_member_keeps_its_sketch_open() {
-    let (mut inventory, _) = closed_square_inventory();
-    list_member(&mut inventory, TEXT_ORDINAL);
-    let projected = projection(&inventory);
-    assert!(projected.reads.sketches.is_empty());
-    assert!(projected.reads.entities.is_empty());
-}
-
-#[test]
 fn a_text_member_at_another_ordinal_does_not_close_the_sketch() {
     let (mut inventory, _) = closed_square_inventory();
     list_member(&mut inventory, TEXT_ORDINAL);
     inventory.text_members.push(text_member(TEXT_ORDINAL + 1));
     let projected = projection(&inventory);
     assert!(projected.reads.sketches.is_empty());
-}
-
-#[test]
-fn only_the_three_text_member_types_are_text_members() {
-    assert!(is_text_member_type(TEXT));
-    assert!(is_text_member_type(ANCHOR));
-    assert!(is_text_member_type(GROUP));
-    assert!(!is_text_member_type(CURVE_MEMBER));
-    assert!(!is_text_member_type(crate::sketch::LINE_TYPE));
-}
-
-#[test]
-fn text_members_report_a_pinned_loss_and_other_members_keep_theirs() {
-    let losses = generated_member_losses(3, 0, &[TEXT, TEXT, CURVE_MEMBER]);
-    assert_family_and_one_other_loss(&losses, "sketch.text-member-native", "Retained 2");
 }

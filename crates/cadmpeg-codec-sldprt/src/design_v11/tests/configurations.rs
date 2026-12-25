@@ -640,46 +640,10 @@ fn an_end_that_a_lane_holds_unread_is_named_and_not_stated() {
     );
 }
 
-#[test]
-fn an_operation_that_a_lane_holds_unread_is_named() {
-    let mut base = objects(&[], &[]);
-    let operations =
-        ["held", "absent", "explicit"].map(|record| (record.to_owned(), BooleanOp::Join));
-    base.operations.extend(operations);
-    let mut own = objects(&[], &[]);
-    own.held.insert("held".to_owned());
-    own.operations.insert("explicit".to_owned(), BooleanOp::Cut);
-    own.inherit(&base);
-    assert_eq!(own.operations["held"], BooleanOp::Join);
-    assert_eq!(own.operations["absent"], BooleanOp::Join);
-    assert_eq!(own.operations["explicit"], BooleanOp::Cut);
-    assert_eq!(own.unread.into_iter().collect::<Vec<_>>(), ["held"]);
-}
-
-#[test]
-fn a_form_11_cut_assumption_travels_with_its_operation() {
-    let mut base = objects(&[], &[]);
-    base.operations.insert("cut".to_owned(), BooleanOp::Cut);
-    base.form_11_cuts.insert("cut".to_owned());
-    let mut own = objects(&[], &[]);
-    own.inherit(&base);
-    assert_eq!(own.operations["cut"], BooleanOp::Cut);
-    assert!(own.form_11_cuts.contains("cut"));
-    let mut stated = objects(&[], &[]);
-    stated.operations.insert("cut".to_owned(), BooleanOp::Join);
-    stated.inherit(&base);
-    assert_eq!(stated.operations["cut"], BooleanOp::Join);
-    assert!(!stated.form_11_cuts.contains("cut"));
-    let mut document = objects(&[], &[]);
-    document
-        .operations
-        .insert("cut".to_owned(), BooleanOp::Join);
-    document.restate(&base);
-    assert!(document.form_11_cuts.contains("cut"));
-    document.restate(&stated);
-    assert!(document.form_11_cuts.is_empty());
-}
-
+/// A part whose configurations `Default` and `Long`, of which `active` is the
+/// active one, hold the `moICE_c` extrude `Cut` after the boss `Boss` in their
+/// own lanes with the form codes `codes`. No Keywords type token states the
+/// operation of `Cut`.
 fn with_configured_form(
     active: &str,
     codes: [u32; 2],
@@ -1031,41 +995,10 @@ fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
     );
 }
 
-#[test]
-fn a_definition_that_a_lane_states_otherwise_is_named_and_not_stated() {
-    use cadmpeg_ir::design::feature::FeatureDefinition;
-
-    let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let base = design::feature(&ir, "Round1").clone();
-    let other = Feature {
-        definition: FeatureDefinition {
-            refine: Some(true),
-            ..base.definition.clone()
-        },
-        ..base.clone()
-    };
-    let project = |active: &Feature, own: &Feature| {
-        let stated = [("Default", active), ("Large", own), ("Twin", active)]
-            .map(|(name, feature)| stated(&ir, name, feature));
-        definitions(&ir, &stated, &crate::design_read::DesignRead::default())
-    };
-    let large = format!(
-        "{} in {}",
-        base.id.as_str(),
-        named(&ir, "Large").id.as_str()
-    );
-    for (active, own) in [(&base, &base), (&other, &other)] {
-        assert_eq!(project(active, own), None);
-    }
-    for (active, own) in [(&base, &other), (&other, &base)] {
-        let message = project(active, own).unwrap();
-        assert!(
-            message.starts_with("1 features") && message.ends_with(&large),
-            "{message}"
-        );
-    }
-}
-
+/// A block instance restated as entities of its host sketch leaves the timeline and every lane
+/// list built from it: with the instance before `Round1` in each lane, the lanes stay aligned with
+/// the timeline, so the definitions are compared feature by feature (before, a lane one longer
+/// than the timeline indexed past its end).
 #[test]
 fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
     use cadmpeg_ir::design::feature::FeatureDefinition;

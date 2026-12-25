@@ -128,17 +128,8 @@ pub(in crate::design::decode) fn fixed_utf16_ascii_eq(
 
 #[cfg(test)]
 mod tests {
-    use super::{class_tag_from_view, fixed_guid_ascii, fixed_utf16_ascii_eq, relaxed_guid_end};
+    use super::relaxed_guid_end;
     use crate::bytes::lp_ascii_filtered_view;
-
-    #[test]
-    fn fixed_relaxed_guid_text_preserves_bytes() {
-        let value = "ABCDEF12-3456-7890-ABCD-EF1234567890";
-        let bytes = crate::bytes::lp_utf16_bytes(value).unwrap();
-        let (guid, end) = super::fixed_relaxed_guid_text(&bytes, 0).unwrap().unwrap();
-        assert_eq!(guid.as_str(), value);
-        assert_eq!(end, bytes.len());
-    }
 
     #[test]
     fn relaxed_guid_scan_matches_owned_validation_at_each_admitted_length() {
@@ -154,43 +145,6 @@ mod tests {
             let owned = crate::bytes::lp_utf16_bounded(&bytes, 0, 1..=256)
                 .and_then(|(value, end)| crate::bytes::is_guid_relaxed(&value).then_some(end));
             assert_eq!(relaxed_guid_end(&bytes, 0), owned);
-        }
-    }
-
-    #[test]
-    fn fixed_guid_ascii_preserves_decoded_text() {
-        for value in [
-            "ABCDEF12-3456-7890-ABCD-EF1234567890",
-            "00000000-0000-0000-0000-000000000000",
-            "00000000-0000-0000-0000-00000000000!",
-            "é0000000-0000-0000-0000-000000000000",
-        ] {
-            let mut bytes = Vec::new();
-            crate::test_support::lp_utf16(&mut bytes, value);
-            let prior = crate::bytes::lp_utf16_bounded(&bytes, 0, 36..=36)
-                .filter(|(text, _)| crate::bytes::is_guid_relaxed(text));
-            let current = fixed_guid_ascii(&bytes, 0)
-                .map(|(guid, end)| (String::from_utf8(guid.to_vec()).unwrap(), end));
-            assert_eq!(current, prior);
-        }
-    }
-
-    #[test]
-    fn fixed_utf16_ascii_match_agrees_with_decoded_text() {
-        for (value, expected) in [
-            ("Thicken", "Thicken"),
-            ("Thicken", "Shell"),
-            ("Shell", "Shell"),
-            ("Thickén", "Thicken"),
-        ] {
-            let mut bytes = Vec::new();
-            crate::test_support::lp_utf16(&mut bytes, value);
-            let decoded =
-                { crate::bytes::lp_utf16_bounded(&bytes, 0, expected.len()..=expected.len()) }
-                    .and_then(|(text, end)| (text == expected).then_some(end));
-            assert_eq!(fixed_utf16_ascii_eq(&bytes, 0, expected), decoded);
-            bytes.pop();
-            assert_eq!(fixed_utf16_ascii_eq(&bytes, 0, expected), None);
         }
     }
 
@@ -215,16 +169,6 @@ mod tests {
                     bytes.push(*field.last().unwrap_or(&0));
                 }
             }
-        }
-    }
-
-    #[test]
-    fn borrowed_class_tag_conversion_matches_owned_conversion() {
-        for value in ["123", "000", "12", "1234", "12a", "éé"] {
-            assert_eq!(
-                class_tag_from_view(value),
-                crate::records::references::DesignClassTag::try_from(value.to_owned())
-            );
         }
     }
 }

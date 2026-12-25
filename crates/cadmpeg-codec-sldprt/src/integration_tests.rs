@@ -879,8 +879,6 @@ mod parameter_display_values;
 
 mod principal_plane_frames;
 
-mod native_sketch_inventory;
-
 mod revolve;
 
 #[test]

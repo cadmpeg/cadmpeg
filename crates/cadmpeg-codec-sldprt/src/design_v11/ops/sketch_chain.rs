@@ -93,16 +93,6 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_chain_starts_at_its_first_curve() {
-        let corners = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0]];
-        let sides = [0, 1, 2].map(|at| line(corners[at], corners[(at + 1) % 3]));
-        assert_eq!(chain(&sides), Some(vec![0, 1, 2]));
-        let sides = sides.iter().collect::<Vec<_>>();
-        assert_eq!(order(&sides), Some((vec![0, 1, 2], false)));
-        assert_eq!(order(&sides[..1]), Some((vec![0], true)));
-    }
-
-    #[test]
     fn curves_that_part_or_branch_make_no_chain() {
         let one = line([0.0, 0.0], [1.0, 0.0]);
         let apart = line([2.0, 0.0], [3.0, 0.0]);

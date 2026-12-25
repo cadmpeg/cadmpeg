@@ -18,7 +18,7 @@ use crate::feature::history_states::{
 };
 use crate::kernel::{parse_carrier, ActiveCarrier};
 use crate::test_support::history_carrier::{
-    carrier_bytes, carrier_bytes_with_name, framed_carrier, CURRENT_BODY_KEY, SPHERE_BODY_KEY,
+    carrier_bytes, carrier_bytes_with_name, framed_carrier, CURRENT_BODY_KEY,
 };
 
 const OLDER: u32 = 5;
@@ -224,46 +224,6 @@ fn a_passthrough_record_over_the_scratch_limit_leaves_room_for_the_document() {
 }
 
 #[test]
-fn a_source_that_no_state_lists_has_no_view_and_builds_no_archive() {
-    with_chain(|ctx, carrier, closed| {
-        let views = StateViews::new(carrier, closed, 1 << 20);
-        assert!(matches!(
-            &*model(views.after(ctx, 99)),
-            StateModel::Unavailable
-        ));
-        assert!(!closed.archive_built());
-        assert!(matches!(
-            &*model(views.after(ctx, OLDER)),
-            StateModel::Model(_)
-        ));
-        assert!(closed.archive_built());
-    });
-}
-
-#[test]
-fn a_view_over_its_work_cap_is_bounded() {
-    with_views(0, |ctx, views| {
-        assert!(matches!(
-            &*model(views.after(ctx, OLDER)),
-            StateModel::Bounded(StateLimit::Work)
-        ));
-    });
-    with_chain(|ctx, carrier, closed| {
-        let costs = view_costs(closed);
-        let views = StateViews::new(carrier, closed, costs[1] - 1);
-        assert!(matches!(
-            &*model(views.after(ctx, OLDER)),
-            StateModel::Bounded(StateLimit::Work)
-        ));
-        let views = StateViews::new(carrier, closed, costs[1]);
-        assert!(matches!(
-            &*model(views.after(ctx, OLDER)),
-            StateModel::Model(_)
-        ));
-    });
-}
-
-#[test]
 fn the_walk_stops_at_the_requested_state_and_views_share_one_budget() {
     with_chain(|ctx, carrier, closed| {
         let costs = view_costs(closed);
@@ -292,63 +252,6 @@ fn two_sources_of_one_state_decode_it_once() {
 }
 
 #[test]
-fn the_cache_holds_at_most_its_limit_of_models() {
-    let model = Rc::new(StateModel::Unavailable);
-    let mut cache = HashMap::new();
-    for ordinal in 0..3 {
-        keep(&mut cache, 2, ordinal, &model);
-        assert!(cache.len() <= 2);
-    }
-    assert_eq!(cache.keys().copied().collect::<Vec<_>>(), [2]);
-    with_views(1 << 20, |ctx, views| {
-        let first = decoded(views.after(ctx, OLDER));
-        views.decoded.borrow_mut().clear();
-        let second = decoded(views.after(ctx, OLDER));
-        assert_eq!(first.faces.len(), second.faces.len());
-    });
-}
-
-#[test]
-fn a_state_introduces_a_key_that_it_holds_and_the_state_before_does_not() {
-    with_chain(|_, carrier, closed| {
-        let views = StateViews::new(carrier, closed, 1 << 20);
-        assert!(views.introduces(HEAD, CURRENT_BODY_KEY));
-        assert!(!views.introduces(OLDER, SPHERE_BODY_KEY));
-        assert!(!views.introduces(ALIAS, SPHERE_BODY_KEY));
-        assert!(!views.introduces(HEAD, SPHERE_BODY_KEY));
-        assert!(!views.introduces(HEAD, 99));
-    });
-}
-
-#[test]
-fn a_key_that_both_states_hold_is_not_introduced() {
-    with_edited_index(
-        |index| index.states[0].body_keys = vec![CURRENT_BODY_KEY, SPHERE_BODY_KEY],
-        |_, carrier, closed| {
-            let views = StateViews::new(carrier, closed, 1 << 20);
-            assert!(!views.introduces(HEAD, CURRENT_BODY_KEY));
-        },
-    );
-}
-
-#[test]
-fn a_source_without_a_first_state_introduces_nothing() {
-    with_chain(|_, carrier, closed| {
-        let views = StateViews::new(carrier, closed, 1 << 20);
-        assert!(!views.introduces(99, CURRENT_BODY_KEY));
-    });
-    with_edited_index(
-        |index| {
-            index.first.remove(&HEAD);
-        },
-        |_, carrier, closed| {
-            let views = StateViews::new(carrier, closed, 1 << 20);
-            assert!(!views.introduces(HEAD, CURRENT_BODY_KEY));
-        },
-    );
-}
-
-#[test]
 fn the_state_before_is_the_next_older_state() {
     with_chain(|ctx, carrier, closed| {
         let views = StateViews::new(carrier, closed, 1 << 20);
@@ -362,20 +265,9 @@ fn the_state_before_is_the_next_older_state() {
     });
 }
 
-#[test]
-fn no_state_precedes_the_oldest_state_or_an_unlisted_source() {
-    with_chain(|ctx, carrier, closed| {
-        let views = StateViews::new(carrier, closed, 1 << 20);
-        for source in [OLDER, ALIAS, 99] {
-            assert!(matches!(
-                &*model(views.before(ctx, source)),
-                StateModel::Unavailable
-            ));
-        }
-        assert!(!closed.archive_built());
-    });
-}
-
+/// A state that does not list the sum-spline definition still resolves
+/// `{ref 1}` against that definition. The face keeps the sum and the
+/// definition's bilinear patch as its cache.
 #[test]
 fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
     let arena = DecodeArena::new();

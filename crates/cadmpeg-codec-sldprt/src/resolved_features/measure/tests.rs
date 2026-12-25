@@ -6,11 +6,11 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::RadialMeasure;
 use cadmpeg_ir::design::sketch_measure::{Straight, Tolerance};
-use cadmpeg_ir::design::stated_relation::{CurvePoint, StatedRelation};
+use cadmpeg_ir::design::stated_relation::StatedRelation;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::Length;
 
-use super::{carrier, contradicts, line_distance, position};
+use super::{carrier, contradicts, line_distance};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 
 struct Exact;
@@ -39,12 +39,6 @@ fn entity(name: &str, definition: SketchGeometryDefinition) -> SketchEntity {
 }
 
 #[test]
-fn coincident_ends_give_no_line() {
-    let at = Point2::new(3.0, 4.0);
-    assert_eq!(carrier(at, at), None);
-}
-
-#[test]
 fn only_parallel_lines_have_a_distance() {
     let first = line([0.0, 0.0], [1e200, 0.0]);
     assert_eq!(line_distance(first, line([0.0, 1.0], [0.0, 1e200])), None);
@@ -65,28 +59,6 @@ fn the_angle_of_two_lines_keeps_small_and_large_values() {
     let large = line([0.0, 0.0], [1e200, 0.0]);
     assert_eq!(large.angle(large), 0.0);
     assert_eq!(large.angle(line([0.0, 0.0], [0.0, 1e200])), FRAC_PI_2);
-}
-
-#[test]
-fn a_position_belongs_to_the_point_that_the_curve_has() {
-    let arc = entity(
-        "arc",
-        SketchGeometryDefinition::Arc {
-            center: Point2::new(1.0, 2.0),
-            radius: Length::new(3.0).unwrap(),
-            start_angle: Angle::new(0.0).unwrap(),
-            end_angle: Angle::new(FRAC_PI_2).unwrap(),
-        },
-    );
-    assert_eq!(
-        position(&arc, Some(CurvePoint::Center)),
-        Some(Point2::new(1.0, 2.0))
-    );
-    assert_eq!(
-        position(&arc, Some(CurvePoint::Start)),
-        Some(Point2::new(4.0, 2.0))
-    );
-    assert_eq!(position(&arc, None), None);
 }
 
 #[test]

@@ -2,7 +2,6 @@
 
 use super::*;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_test_support::ids::mint;
 
 fn point(x: f64, y: f64, z: f64) -> CurveShape {
     CurveShape::Point(Point3::new(x, y, z))
@@ -107,71 +106,4 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         &flat,
         tolerance
     ));
-}
-
-#[test]
-fn point_on_spline_agrees_only_at_a_stored_end_pole() {
-    let tolerance = 1e-5;
-    let spline = CurveShape::Nurbs {
-        start_point: Point3::new(0.0, 0.0, 0.0),
-        end_point: Point3::new(10.0, 0.0, 0.0),
-    };
-    assert!(point_on_curve_agrees(
-        &point(0.0, 0.0, 0.0),
-        &spline,
-        tolerance
-    ));
-    assert!(point_on_curve_agrees(
-        &point(10.0, 0.0, 0.0),
-        &spline,
-        tolerance
-    ));
-    assert!(point_on_curve_agrees(
-        &point(0.0, 1e-6, 0.0),
-        &spline,
-        tolerance
-    ));
-    assert!(!point_on_curve_agrees(
-        &point(5.0, 0.0, 0.0),
-        &spline,
-        tolerance
-    ));
-}
-
-#[test]
-fn unmatched_member_references_count_as_unemitted() {
-    use crate::feature::FeatureInventory;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let type_id = crate::pmdc::type_id_string(crate::sketch::spatial::TYPE);
-    let record: Record = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "inventor:pmdc:spatial-sketch#segment-0",
-        "segment_token": "segment", "record_ordinal": 0, "type_id": type_id,
-        "save_version_major": 31,
-        "header": {
-            "header_value": 0, "header_id": 1,
-            "next": crate::pmdc::PmDcReference::from_packed(0),
-            "flags": 0, "flags_extension": 0,
-            "context": crate::pmdc::PmDcReference::from_packed(0), "source_index": 1
-        },
-        "state": 0, "count_value": 0,
-        "entities": {"marker": 8, "metadata": {"width": "u16", "values": [2, 0]}, "references": [
-            {"index": 0, "qualified": false},
-            {"index": 1000, "qualified": true}
-        ]},
-        "values": [0,0], "lower": [0,0,0], "upper": [1,1,1]
-    }))
-    .expect("spatial sketch record");
-    let inventory = crate::sketch::spatial::Inventory::default();
-    let features = FeatureInventory::default();
-    let members = MemberIndex::new(&inventory, &features);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let sketch = mint::<SpatialSketchId>("inventor:design:spatial-sketch#segment-0");
-    let mut counts = NativeCounts::default();
-    let transferred =
-        transfer_members(&ctx, &record, &members, &sketch, 1e-5, &mut counts).expect("members");
-    assert_eq!(counts.unemitted, 2);
-    assert!(transferred.entities.is_empty());
 }

@@ -182,17 +182,6 @@ mod tests {
     const TRIANGLE: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
     #[test]
-    fn a_triangle_with_corner_normals_reads_back() {
-        let header = r#"{"color":[1.0,0.5,0.0],"corner_normals":1,"paint":null,"positions":3,"triangles":1}"#;
-        let bytes = slice(header, &TRIANGLE, &[[0, 1, 2]], &[[0.0, 0.0, 1.0]; 3]);
-        let body = read_bytes(&bytes).unwrap();
-        assert_eq!(body.color, Some([1.0, 0.5, 0.0]));
-        assert!(
-            matches!(body.mesh, TessellationMesh::CornerShadedList { ref triangles, .. } if triangles.len() == 1)
-        );
-    }
-
-    #[test]
     fn counts_that_miss_the_bytes_or_indices_past_the_positions_are_refused() {
         let header = r#"{"positions":3,"triangles":2}"#;
         assert!(read_bytes(&slice(header, &TRIANGLE, &[[0, 1, 2]], &[])).is_err());

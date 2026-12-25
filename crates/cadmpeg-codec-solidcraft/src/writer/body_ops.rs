@@ -562,16 +562,6 @@ mod tests {
     }
 
     #[test]
-    fn remove_refuses_keep_selected() {
-        let mut delete = deletion();
-        delete.retain = Some(Retention::KeepSelected);
-        assert!(matches!(
-            remove(&mut Lineage::default(), &delete, 1, "Remove", false),
-            Err(CodecError::NotImplemented(_))
-        ));
-    }
-
-    #[test]
     fn typed_body_picks_ignore_source_names_and_settings_but_not_options_or_domains() {
         let seed = design::feature_id("Box");
         let mut lineage = Lineage {

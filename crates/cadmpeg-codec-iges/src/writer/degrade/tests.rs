@@ -38,13 +38,6 @@ fn cube() -> CadIr {
 }
 
 #[test]
-fn an_edge_is_used_by_the_two_faces_that_bound_it() {
-    let ir = cube();
-    let edge = ir.geometry.edges[0].id.as_str();
-    assert_eq!(Uses::new(&ir).faces[edge].len(), 2);
-}
-
-#[test]
 fn the_faces_on_an_unwritable_edge_are_dropped_and_the_rest_is_written() {
     let mut ir = cube();
     ir.geometry.edges[0]

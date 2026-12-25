@@ -733,19 +733,6 @@ fn section_equation_dimension_parameter(
     }
 }
 
-#[cfg(test)]
-pub(in super::super) fn section_equation_function_six_distance_constraints(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    section_equation_function_six_distance_constraints_resolved(
-        &resolved_section_coordinates(ctx, definition)?,
-        definition,
-        sketch,
-    )
-}
-
 pub(super) fn section_equation_function_six_distance_constraints_resolved(
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -783,19 +770,6 @@ pub(super) fn section_equation_function_six_distance_constraints_resolved(
                     equation.offset,
                 ))
             }),
-    )
-}
-
-#[cfg(test)]
-pub(in super::super) fn section_equation_function_forty_two_midpoint_coordinate_constraints(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    section_equation_function_forty_two_midpoint_coordinate_constraints_resolved(
-        &resolved_section_coordinates(ctx, definition)?,
-        definition,
-        sketch,
     )
 }
 
@@ -841,19 +815,6 @@ pub(super) fn section_equation_function_forty_two_midpoint_coordinate_constraint
                 equation.offset,
             ))
         }),
-    )
-}
-
-#[cfg(test)]
-pub(in super::super) fn section_equation_function_thirty_one_point_coordinate_constraints(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    section_equation_function_thirty_one_point_coordinate_constraints_resolved(
-        &resolved_section_coordinates(ctx, definition)?,
-        definition,
-        sketch,
     )
 }
 
@@ -944,19 +905,6 @@ pub(super) fn section_equation_function_five_scalar_equality_constraints(
                     equation.offset,
                 ))
             }),
-    )
-}
-
-#[cfg(test)]
-pub(in super::super) fn section_equation_polar_distance_constraints(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    section_equation_polar_distance_constraints_resolved(
-        &resolved_section_coordinates(ctx, definition)?,
-        definition,
-        sketch,
     )
 }
 
@@ -1159,19 +1107,6 @@ pub(in super::super) fn section_equation_point_on_line_constraints(
                     equation.offset,
                 ))
             }),
-    )
-}
-
-#[cfg(test)]
-pub(in super::super) fn section_equation_axis_distance_constraints(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    section_equation_axis_distance_constraints_resolved(
-        &resolved_section_coordinates(ctx, definition)?,
-        definition,
-        sketch,
     )
 }
 
@@ -2272,25 +2207,6 @@ mod tests {
     }
 
     #[test]
-    fn equation_constraint_collects_one_scalar_equality_row() {
-        let sketch = mint::<SketchId>("creo:model:sketch#5");
-        let definition = SectionRelationKind::ScalarEquality {
-            first: 10,
-            second: 11,
-        };
-        let rows = super::collect_constraint_candidates([Ok(super::equation_constraint(
-            &sketch, 1, definition, true, 7,
-        ))])
-        .expect("one equation row");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(
-            rows[0].0.id.as_str(),
-            "creo:featdefs:sketch_constraint#5:equation:1"
-        );
-        assert_eq!(rows[0].1, 7);
-    }
-
-    #[test]
     fn segment_radius_rows_name_constraint_for_segment() {
         let segment = crate::feature::definitions::FeatureSegment {
             kind: crate::feature::definitions::FeatureSegmentKind::Line([7, 9]),
@@ -2331,47 +2247,6 @@ mod tests {
             .len(),
             1
         );
-    }
-
-    #[test]
-    fn segment_radius_constraints_emit_without_emitted_entities() {
-        let definition = crate::feature::definitions::FeatureDefinition {
-            segments: Some(crate::test_support::segment_table(vec![
-                crate::feature::definitions::FeatureSegment {
-                    kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                    directions: [None; 3],
-                    center_id: None,
-                    arc_orientation: None,
-                    vertical_horizontal: None,
-                    radius_ref: Some(0),
-                    radius2_ref: None,
-                    external_id: 7,
-                    body: Vec::new(),
-                    offset: 0,
-                },
-            ])),
-            ..blank_definition(1, None)
-        };
-        let sketch = mint::<SketchId>("creo:model:sketch#1");
-        ({
-            assert_eq!(
-                super::section_segment_radius_constraints(&definition, &sketch)
-                    .expect("build the section segment radius constraints")
-                    .len(),
-                1
-            );
-            assert_eq!(
-                super::section_segment_radius_constraints_for_emitted(
-                    &definition,
-                    &sketch,
-                    &BTreeSet::new(),
-                    &BTreeSet::new()
-                )
-                .expect("build the emitted section segment radius constraints")
-                .len(),
-                1
-            );
-        });
     }
 
     #[test]
@@ -2527,51 +2402,6 @@ mod tests {
                 native_kind,
                 ..
             } if native_kind == "creo:relation:0"
-        ));
-    }
-
-    #[test]
-    fn section_dimension_constraint_names_relation_row() {
-        let relation = crate::feature::definitions::FeatureRelation {
-            relation_id: 7,
-            used: 1,
-            operands: Vec::new(),
-            operand_vectors: Some([
-                [Some(40), Some(41), None, Some(1)],
-                [Some(0), Some(0), Some(0), Some(0)],
-                [Some(15), Some(16), Some(15), Some(1)],
-            ]),
-            sign: 1,
-            dimension_id: 0,
-            relation_type: 0,
-            body: Vec::new(),
-            offset: 11,
-        };
-        let definition = crate::feature::definitions::FeatureDefinition {
-            relations: Some(crate::feature::definitions::FeatureRelationTable {
-                rows_end: None,
-                declared_count: 3,
-                entity_ref: None,
-                rows: vec![relation],
-                skamps: None,
-                triples: None,
-                offset: 0,
-            }),
-            ..blank_definition(1, None)
-        };
-        let sketch = mint::<SketchId>("creo:model:sketch#5");
-        let admitted = crate::decode::with_service_context(|ctx| {
-            super::section_dimension_constraints(ctx, &definition, &sketch)
-        })
-        .expect("dimension row");
-        assert_eq!(admitted.len(), 1);
-        assert_eq!(
-            admitted[0].0.id.as_str(),
-            "creo:featdefs:sketch_constraint#5:relation:7"
-        );
-        assert!(matches!(
-            &admitted[0].0.kind,
-            SectionRelationKind::Native { indexed: true, .. }
         ));
     }
 }

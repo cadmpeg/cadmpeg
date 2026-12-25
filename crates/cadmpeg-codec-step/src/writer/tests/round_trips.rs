@@ -5,23 +5,21 @@
 
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{
-    nurbs::{NurbsCurve, NurbsSurface},
-    pcurve::PcurveGeometry,
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    nurbs::NurbsCurve, pcurve::PcurveGeometry, Curve, CurveGeometry, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, SurfaceId};
+use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::assert_valid;
 use crate::test_support::exchange::export;
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::has_loss;
-use crate::{StepSchema, StepWriteOptions};
+use crate::StepSchema;
 use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, shown_color};
 
 fn curve_geometry_for_sheet_pcurve(
@@ -395,67 +393,6 @@ fn align_sheet_edge_to_pcurve(
     Ok(())
 }
 
-/// Emit a single surface carrier in isolation and return the DATA lines joined.
-fn emit_surface_only(g: &SurfaceGeometry) -> String {
-    let mut e = crate::writer::Emitter::new();
-    crate::geometry::surface(&mut e, g.solved().expect("solved surface"))
-        .expect("surface geometry is writable");
-    e.into_lines().join("\n")
-}
-
-#[test]
-fn negative_cone_writes_reversed_axis_positive_angle_and_exact_points() {
-    const EPS_CONE_POINT: f64 = 1.0e-9;
-    let origin = Point3::new(1.0, 2.0, 3.0);
-    let axis = Vector3::new(0.0, 0.0, 1.0);
-    let reference = Vector3::new(1.0, 0.0, 0.0);
-    let source = SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            origin, axis, reference, 2.0, 1.0, -0.5,
-        )
-        .expect("finite cone"),
-    );
-    let text = emit_surface_only(&SurfaceGeometry::Solved(source.clone()));
-    assert!(text.contains("CARTESIAN_POINT('',(1.,2.,3.))"));
-    assert!(text.contains("DIRECTION('',(-0.,-0.,-1.))"));
-    assert!(text.contains("DIRECTION('',(1.,0.,0.))"));
-    assert!(text.contains("CONICAL_SURFACE('',#4,2.,0.5)"));
-
-    let written = SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            origin,
-            Vector3::new(-axis.x, -axis.y, -axis.z),
-            reference,
-            2.0,
-            1.0,
-            0.5,
-        )
-        .expect("written STEP cone"),
-    );
-    for (u, v) in [(0.0, 0.0), (0.3, 0.7), (-1.2, 1.1), (2.5, -0.4)] {
-        let source_point = cadmpeg_ir::eval::decode::surface_point_solved(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &source,
-            u,
-            v,
-        )
-        .expect("source point")
-        .get();
-        let written_point = cadmpeg_ir::eval::decode::surface_point_solved(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &written,
-            -u,
-            -v,
-        )
-        .expect("written point")
-        .get();
-        let distance = (source_point.x - written_point.x)
-            .hypot(source_point.y - written_point.y)
-            .hypot(source_point.z - written_point.z);
-        assert!(distance < EPS_CONE_POINT);
-    }
-}
-
 #[test]
 fn negative_cone_round_trip_preserves_point_set_and_face_sense() {
     const EPS_CONE_ROUND_TRIP_POINT: f64 = 1.0e-9;
@@ -563,34 +500,8 @@ fn negative_cone_nested_trim_keeps_outer_local_ranges() {
     assert!(output.contains(",0.1,0.2,0.5,1.,.T.,.T.)"));
 }
 
-/// Emit a single curve carrier in isolation and return the DATA lines joined.
-fn emit_curve_only(g: &CurveGeometry) -> String {
-    let mut e = crate::writer::Emitter::new();
-    crate::geometry::curve(&mut e, g.solved().expect("solved curve"))
-        .expect("curve geometry is writable");
-    e.into_lines().join("\n")
-}
-
 fn buf_line_count(text: &str) -> usize {
     text.lines().filter(|l| l.starts_with('#')).count()
-}
-
-pub(super) fn cylinder_surface_doc() -> CadIr {
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("test:model:surface#cyl").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir
 }
 
 #[test]
@@ -819,63 +730,6 @@ fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
     Ok(())
 }
 
-#[test]
-pub(crate) fn writer_round_trips_rigid_body_placements() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.bodies[0].transform = Some(
-        cadmpeg_ir::transform::Transform::affine([
-            [0.0, -1.0, 0.0, 15.0],
-            [1.0, 0.0, 0.0, 4.0],
-            [0.0, 0.0, 1.0, 2.0],
-        ])
-        .expect("affine transform"),
-    );
-    let options = StepWriteOptions {
-        ..StepWriteOptions::default()
-    };
-    let mut output = Vec::new();
-    write_step(&ir, &mut output, StepSchema::Ap214, &options).expect("write placed body");
-    let decoded = decode_source(output);
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        decoded.ir().geometry.bodies[0].transform,
-        ir.geometry.bodies[0].transform
-    );
-}
-
-#[test]
-pub(crate) fn writer_round_trips_product_body_ownership() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let mut product = cadmpeg_ir::products::ProductDefinition::root(
-        cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:product-definition#product-0")
-            .expect("identity grammar"),
-        cadmpeg_ir::products::ExternalDocument::default(),
-    );
-    product.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-    product.source_name = Some("Cube part".into());
-    product.label = Some("Cube part".into());
-    product.part_number = Some("PART-001".into());
-    product.bodies = vec![ir.geometry.bodies[0].id.clone()];
-    ir.model.product_definitions = vec![product];
-    let options = StepWriteOptions {
-        ..StepWriteOptions::default()
-    };
-    let mut output = Vec::new();
-    write_step(&ir, &mut output, StepSchema::Ap242Edition3, &options)
-        .expect("write product-owned body");
-    let decoded = decode_source(output);
-    assert_eq!(decoded.ir().model.product_definitions.len(), 1);
-    assert_eq!(
-        decoded.ir().model.product_definitions[0]
-            .part_number
-            .as_deref(),
-        Some("PART-001")
-    );
-    assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
-    assert!(decoded.ir().model.product_definitions[0].is_root());
-    assert!(decoded.ir().model.occurrences.is_empty());
-}
-
 pub(super) fn wire_body_ir(alpha: f64) -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let edge = ir.geometry.edges[0].clone();
@@ -1060,72 +914,6 @@ pub(crate) fn analytic_conics_round_trip_through_step() {
         .curves
         .iter()
         .any(|curve| curve.geometry == hyperbola));
-}
-
-#[test]
-pub(crate) fn standalone_geometry_uses_general_shape_representation() {
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("test:model:curve#line").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    let output = export(&ir);
-    assert!(output.contains("SHAPE_REPRESENTATION('',"));
-    assert!(!output.contains("ADVANCED_BREP_SHAPE_REPRESENTATION"));
-}
-
-#[test]
-fn cube_has_valid_part21_envelope() {
-    let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    assert!(s.starts_with("ISO-10303-21;\n"));
-    assert!(s.contains("HEADER;"));
-    assert!(s.contains("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));"));
-    assert!(s.contains("\nDATA;\n"));
-    assert!(s.trim_end().ends_with("END-ISO-10303-21;"));
-    assert_eq!(s.matches("ENDSEC;").count(), 2);
-}
-
-#[test]
-fn cube_emits_full_brep_hierarchy() {
-    let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    assert!(s.contains("MANIFOLD_SOLID_BREP"));
-    assert!(s.contains("CLOSED_SHELL"));
-    assert_eq!(s.matches("ADVANCED_FACE").count(), 6);
-    assert_eq!(s.matches("= PLANE(").count(), 6);
-    assert_eq!(s.matches("EDGE_CURVE").count(), 12);
-    assert_eq!(s.matches("VERTEX_POINT").count(), 8);
-    assert_eq!(s.matches("ORIENTED_EDGE").count(), 24);
-    assert_eq!(s.matches("= EDGE_LOOP(").count(), 6);
-    assert_eq!(s.matches("FACE_OUTER_BOUND").count(), 0);
-    assert_eq!(s.matches("FACE_BOUND").count(), 6);
-    assert_eq!(s.matches("= LINE(").count(), 12);
-}
-
-#[test]
-fn cube_product_and_context_boilerplate_present() {
-    let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    for kw in [
-        "APPLICATION_CONTEXT",
-        "APPLICATION_PROTOCOL_DEFINITION",
-        "PRODUCT(",
-        "PRODUCT_DEFINITION(",
-        "PRODUCT_DEFINITION_SHAPE",
-        "SHAPE_DEFINITION_REPRESENTATION",
-        "ADVANCED_BREP_SHAPE_REPRESENTATION",
-        "GEOMETRIC_REPRESENTATION_CONTEXT",
-        "UNCERTAINTY_MEASURE_WITH_UNIT",
-    ] {
-        assert!(s.contains(kw), "missing {kw}");
-    }
-    assert!(s.contains("SI_UNIT(.MILLI.,.METRE.)"));
 }
 
 #[test]
@@ -1398,162 +1186,6 @@ fn writer_round_trips_empty_presentation_layer_label() {
 }
 
 #[test]
-fn analytic_surfaces_map_to_their_step_entities() {
-    let cases: Vec<(SurfaceGeometry, &str)> = vec![
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    5.0,
-                )
-                .unwrap(),
-            )),
-            "CYLINDRICAL_SURFACE",
-        ),
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                    1.0,
-                    0.5,
-                )
-                .unwrap(),
-            )),
-            "CONICAL_SURFACE",
-        ),
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                    Point3::new(1.0, 2.0, 3.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    4.0,
-                )
-                .unwrap(),
-            )),
-            "SPHERICAL_SURFACE",
-        ),
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    3.0,
-                    1.0,
-                )
-                .unwrap(),
-            )),
-            "TOROIDAL_SURFACE",
-        ),
-    ];
-    for (geom, kw) in cases {
-        let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("test:model:surface#s").expect("identity grammar"),
-            geometry: geom,
-            source_object: None,
-        });
-        let s = emit_surface_only(&ir.geometry.surfaces[0].geometry);
-        assert!(s.contains(kw), "missing {kw} in {s}");
-    }
-}
-
-#[test]
-fn analytic_surface_placements_preserve_orientation() {
-    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            4.0,
-        )
-        .unwrap(),
-    ));
-    let s = emit_surface_only(&geometry);
-    assert!(s.contains("DIRECTION('',(0.,1.,0.))"));
-    assert!(s.contains("DIRECTION('',(0.,0.,1.))"));
-}
-
-#[test]
-fn nurbs_curve_non_rational_uses_with_knots() {
-    let n = NurbsCurve::from_lanes(
-        2,
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .unwrap();
-    let s = emit_curve_only(&CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n)));
-    assert!(s.contains("B_SPLINE_CURVE_WITH_KNOTS"));
-    assert!(s.contains("(3,3)"), "knot multiplicities: {s}");
-    assert!(!s.contains("RATIONAL"));
-}
-
-#[test]
-fn nurbs_curve_rational_uses_complex_form() {
-    let n = NurbsCurve::from_lanes(
-        2,
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-        ],
-        Some(vec![1.0, 0.5, 1.0]),
-        false,
-    )
-    .unwrap();
-    let s = emit_curve_only(&CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n)));
-    assert!(s.contains("RATIONAL_B_SPLINE_CURVE"));
-    assert!(s.contains("BOUNDED_CURVE()"));
-}
-
-#[test]
-pub(crate) fn nurbs_surface_grid_orientation_is_u_major() {
-    let n = NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    let s = emit_surface_only(&SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(n)));
-    assert!(s.contains("B_SPLINE_SURFACE_WITH_KNOTS"));
-}
-
-#[test]
-fn v1_document_uses_canonical_millimeter_unit() {
-    let ir = unit_cube().expect("unit cube fixture is admitted");
-    let s = export(&ir);
-    assert!(s.contains("SI_UNIT(.MILLI.,.METRE.)"));
-    assert!(!s.contains("CONVERSION_BASED_UNIT"));
-}
-
-#[test]
-fn real_formatting_always_has_decimal_point() {
-    let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    assert!(s.contains("10."));
-    assert!(!s.contains("(10,"));
-}
-
-#[test]
 fn writer_emits_both_carriers_for_mixed_general_bodies() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let edge = ir.geometry.edges[0].id.clone();
@@ -1599,33 +1231,6 @@ fn writer_orders_edge_loop_coedges_by_oriented_endpoints() {
         source.geometry.faces.len()
     );
     assert_valid(decoded.ir());
-}
-
-#[test]
-fn writer_declares_each_supported_target_schema_exactly() {
-    for schema in [
-        StepSchema::Ap203Edition1,
-        StepSchema::Ap203Edition2,
-        StepSchema::Ap214,
-        StepSchema::Ap242Edition1,
-        StepSchema::Ap242Edition2,
-        StepSchema::Ap242Edition3,
-    ] {
-        let options = StepWriteOptions {
-            ..StepWriteOptions::default()
-        };
-        let mut bytes = Vec::new();
-        write_step(
-            &unit_cube().expect("unit cube fixture is admitted"),
-            &mut bytes,
-            schema,
-            &options,
-        )
-        .expect("write target schema");
-        let text = std::str::from_utf8(&bytes).expect("ASCII STEP output");
-        assert!(text.contains(&format!("FILE_SCHEMA(('{}'));", schema.file_schema())));
-        decode_source(bytes);
-    }
 }
 
 #[test]

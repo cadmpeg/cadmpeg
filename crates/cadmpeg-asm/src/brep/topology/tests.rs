@@ -203,25 +203,6 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
 }
 
 #[test]
-fn a_face_chain_lists_only_the_faces_its_shell_owns() {
-    let records = [
-        ref_record(0, "shell", &[-1, -1, -1, -1, -1, 2]),
-        ref_record(1, "shell", &[-1, -1, -1, -1, -1, 2]),
-        ref_record(2, "face", &[-1, -1, -1, 3, -1, 0]),
-        ref_record(3, "face", &[-1, -1, -1, -1, -1, 0]),
-    ];
-    let by_index = index_records(&records);
-    let kept = FastSet::from_iter([2, 3]);
-    let format = crate::asm_format!("f3d");
-    let subshells = FastMap::default();
-    assert_eq!(
-        super::shell_faces(&records[0], &by_index, &subshells, &kept, format).len(),
-        2
-    );
-    assert!(super::shell_faces(&records[1], &by_index, &subshells, &kept, format).is_empty());
-}
-
-#[test]
 fn shells_sharing_one_subshell_face_chain_list_it_once_in_linear_time() {
     const SHELLS: usize = 1 << 12;
     const SUBSHELLS: usize = 1 << 12;

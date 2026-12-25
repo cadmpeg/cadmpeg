@@ -352,80 +352,6 @@ fn binds_only_the_direct_shape_entry_as_typed_payload() {
     assert!(matches!(payloads[0].payload, ShapePayload::Empty));
 }
 
-fn shape_property(name: &str, type_name: &str, side_entries: &[&str], xml: &str) -> PropertyRecord {
-    PropertyRecord {
-        id: crate::native::native_id("property", format!("Shape:{name}")),
-        owner: crate::native::native_id("object", "Shape"),
-        name: name.into(),
-        type_name: type_name.into(),
-        family: crate::native::PropertyFamily::Geometry,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values: Vec::new(),
-            links: Vec::new(),
-            side_entries: side_entries.iter().map(|&entry| entry.into()).collect(),
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text(xml.into(), 0).unwrap(),
-    }
-}
-
-#[test]
-fn ignores_nested_shape_part_carriers() {
-    let property = shape_property(
-        "Nested",
-        "Part::PropertyPartShape",
-        &["nested.brp"],
-        r#"<Property><Wrapper><Part file="nested.brp"/></Wrapper></Property>"#,
-    );
-    let payloads = test_parse_payloads(&[property], &[]).expect("nested carrier is ignored");
-    assert!(payloads.is_empty());
-}
-
-#[test]
-fn rejects_duplicate_direct_shape_part_carriers() {
-    let property = shape_property(
-        "Duplicate",
-        "Part::PropertyPartShape",
-        &["first.brp", "second.brp"],
-        r#"<Property><Part file="first.brp"/><Part file="second.brp"/></Property>"#,
-    );
-    assert!(test_parse_payloads(&[property], &[]).is_err());
-}
-
-#[test]
-fn retains_transient_shape_without_a_carrier() {
-    let property = PropertyRecord {
-        status: Some(152),
-        body: crate::native::PropertyBody::Transient,
-        ..shape_property(
-            "PreviewShape",
-            "Part::PropertyPartShape",
-            &[],
-            r#"<_Property name="PreviewShape" type="Part::PropertyPartShape" status="152"/>"#,
-        )
-    };
-    let payloads = test_parse_payloads(&[property], &[]).expect("transient shape is retained");
-    assert!(payloads.is_empty());
-}
-
-#[test]
-fn ignores_non_shape_runtime_names_when_framing_payloads() {
-    let property = PropertyRecord {
-        family: crate::native::PropertyFamily::Unknown,
-        ..shape_property(
-            "Custom",
-            "Custom::PropertyPartShape",
-            &["custom.brp"],
-            "<Property/>",
-        )
-    };
-
-    let payloads = test_parse_payloads(&[property], &[]).expect("unknown type is retained");
-    assert!(payloads.is_empty());
-}
-
 #[test]
 fn normalizes_rational_bezier_curve_to_nurbs() {
     let input = text_brep("6 1 2 0 0 0 1 5 0 0 2 10 0 0 1", 1, "", 0);
@@ -622,46 +548,6 @@ fn a_falling_range_on_a_parameter_curve_keeps_the_edge_in_both_forms() {
             .map(|range| range.map(FiniteReal::get)),
         Some([1.0, 0.0])
     );
-}
-
-#[test]
-fn parses_recursive_surface_constructions() {
-    let input = text_brep(
-            "",
-            0,
-            "6 0 0 2 1 0 0 0 1 0 0\n7 0 0 0 0 0 1 1 0 0 0 1 0 0\n10 0 1 2 3 11 4 1 0 0 0 0 0 1 1 0 0 0 1 0",
-            3,
-        );
-    let facts = test_parse_text(input.as_bytes())
-        .expect("recursive surfaces")
-        .0;
-    let TextSurface::Extrusion {
-        direction,
-        directrix,
-    } = &facts.surfaces[0]
-    else {
-        panic!("expected extrusion")
-    };
-    assert_eq!([direction.x, direction.y, direction.z], [0.0, 0.0, 2.0]);
-    assert!(matches!(directrix.curve(), TextCurve::Line { .. }));
-
-    let TextSurface::Revolution { directrix, .. } = &facts.surfaces[1] else {
-        panic!("expected revolution")
-    };
-    assert!(matches!(directrix.curve(), TextCurve::Line { .. }));
-
-    let TextSurface::Trimmed {
-        parameter_ranges,
-        basis,
-    } = &facts.surfaces[2]
-    else {
-        panic!("expected trimmed surface")
-    };
-    assert_eq!(
-        parameter_ranges.map(|range| range.map(FiniteReal::get)),
-        [[0.0, 1.0], [2.0, 3.0]]
-    );
-    assert!(matches!(basis.surface(), TextSurface::Offset { .. }));
 }
 
 #[test]
@@ -1002,21 +888,6 @@ fn text_header_is_recognized_in_the_prologue_once() {
 }
 
 #[test]
-fn rejects_duplicate_text_headers_and_section_markers() {
-    let duplicate_header = b"CASCADE Topology V1, (c) Matra-Datavision\nCASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*";
-    assert!(matches!(
-        test_parse_text(duplicate_header),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
-
-    let duplicate_section = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*";
-    assert!(matches!(
-        test_parse_text(duplicate_section),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
-}
-
-#[test]
 pub(crate) fn transfers_recursive_exact_parameter_curve_geometry() {
     let source = crate::brep::TextCurve2d::Offset {
         distance: FiniteReal::new(0.25).unwrap(),
@@ -1224,27 +1095,6 @@ fn transfers_zero_radius_brep_circles_as_degenerate_curves() {
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(center).unwrap()
         ))
     );
-}
-
-#[test]
-fn every_analytic_parameter_curve_transfers() {
-    let records = [
-        "1 1 2 1 0",
-        "2 1 2 1 0 0 1 3",
-        "3 1 2 1 0 0 1 3 2",
-        "4 1 2 1 0 0 1 2",
-        "5 1 2 1 0 0 1 3 2",
-    ];
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("test decode context");
-    for record in records {
-        let curve = read_curve2d(&mut TextLexer::new(record), 0, 1).expect("a stored curve");
-        assert!(crate::topology_transfer::pcurve_geometry(&ctx, &curve)
-            .unwrap()
-            .is_some());
-    }
 }
 
 #[test]

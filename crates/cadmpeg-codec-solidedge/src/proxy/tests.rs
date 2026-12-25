@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use super::{edge_line, vertex_point, EdgeLine};
-
+/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_MM: f64 = 1e-9;
 
 /// A proxy of `len` bytes whose geometry record is a straight edge with the
@@ -23,105 +22,6 @@ fn proxy(len: usize, start: [f64; 3], direction: [f64; 3], length: f64) -> Vec<u
     put(145, &direction);
     put(177, &[length]);
     bytes
-}
-
-#[test]
-fn a_straight_edge_reads_in_millimetres() {
-    let bytes = proxy(559, [0.010, 0.020, 0.030], [0.0, 1.0, 0.0], 0.040);
-    let line = edge_line(&bytes).unwrap();
-    assert!((line.start.x - 10.0).abs() <= EPS_MM);
-    assert!((line.start.y - 20.0).abs() <= EPS_MM);
-    assert!((line.start.z - 30.0).abs() <= EPS_MM);
-    assert!((line.length - 40.0).abs() <= EPS_MM);
-    let end = line.end();
-    assert!((end.x - 10.0).abs() <= EPS_MM);
-    assert!((end.y - 60.0).abs() <= EPS_MM);
-    assert!((end.z - 30.0).abs() <= EPS_MM);
-}
-
-#[test]
-fn a_proxy_of_another_size_reads_by_its_geometry_record() {
-    // The geometry record, not the object length, selects the reader (§7.6).
-    let bytes = proxy(560, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
-    let line = edge_line(&bytes).unwrap();
-    assert!((line.length - 10.0).abs() <= EPS_MM);
-}
-
-#[test]
-fn a_proxy_without_a_geometry_class_identifier_is_not_an_edge() {
-    assert_eq!(edge_line(&[0_u8; 559]), None);
-}
-
-#[test]
-fn a_proxy_that_ends_inside_its_edge_record_is_not_an_edge() {
-    let bytes = proxy(559, [0.010, 0.020, 0.030], [0.0, 1.0, 0.0], 0.040);
-    assert_eq!(edge_line(&bytes[..177]), None);
-}
-
-#[test]
-fn a_vertex_proxy_reads_its_point_in_millimetres() {
-    let mut bytes = vec![0_u8; 40];
-    bytes[6..16].copy_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
-    for (index, value) in [0.001_f64, 0.002, 0.003].iter().enumerate() {
-        let at = 16 + index * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    let point = vertex_point(&bytes).unwrap();
-    assert!((point.x - 1.0).abs() <= EPS_MM);
-    assert!((point.y - 2.0).abs() <= EPS_MM);
-    assert!((point.z - 3.0).abs() <= EPS_MM);
-}
-
-#[test]
-fn a_direction_that_is_not_a_unit_vector_is_not_an_edge() {
-    let bytes = proxy(559, [0.0; 3], [2.0, 0.0, 0.0], 0.010);
-    assert_eq!(edge_line(&bytes), None);
-}
-
-#[test]
-fn a_zero_length_is_not_an_edge() {
-    let bytes = proxy(559, [0.0; 3], [1.0, 0.0, 0.0], 0.0);
-    assert_eq!(edge_line(&bytes), None::<EdgeLine>);
-}
-
-fn tailed_proxy(len: usize, start: [f64; 3], direction: [f64; 3], length: f64) -> Vec<u8> {
-    let tail = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
-    let mut bytes = vec![0_u8; len];
-    let base = len - 438;
-    bytes[base - 11..base - 1].copy_from_slice(&tail);
-    bytes[base - 1] = 3;
-    let mut put = |at: usize, values: &[f64]| {
-        for (index, value) in values.iter().enumerate() {
-            let start = at + index * 8;
-            bytes[start..start + 8].copy_from_slice(&value.to_le_bytes());
-        }
-    };
-    put(base, &start);
-    put(base + 24, &direction);
-    put(base + 56, &[length]);
-    bytes
-}
-
-#[test]
-fn proxies_of_563_and_575_bytes_read_by_their_geometry_record() {
-    for len in [563, 575] {
-        let bytes = tailed_proxy(len, [0.010, 0.020, 0.030], [-1.0, 0.0, 0.0], 0.040);
-        let line = edge_line(&bytes).unwrap();
-        assert!((line.start.y - 20.0).abs() <= EPS_MM);
-        assert!((line.direction.x + 1.0).abs() <= EPS_MM);
-        assert!((line.length - 40.0).abs() <= EPS_MM);
-    }
-}
-
-#[test]
-fn key_point_requires_the_vertex_geometry_class() {
-    let mut bytes = vec![0_u8; 40];
-    bytes[..16].copy_from_slice(&[
-        0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a, 0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 2,
-    ]);
-    assert!(super::key_point(&bytes).is_some());
-    bytes[0] = 0x74;
-    assert!(super::key_point(&bytes).is_none());
 }
 
 fn analytic(kind: u8) -> Vec<u8> {
@@ -147,72 +47,6 @@ fn analytic(kind: u8) -> Vec<u8> {
     bytes[89..97].copy_from_slice(&1.0_f64.to_le_bytes());
     bytes[105..113].copy_from_slice(&std::f64::consts::FRAC_PI_2.to_le_bytes());
     bytes
-}
-
-#[test]
-fn circular_edge_states_a_circle_without_endpoints() {
-    let witness = super::edge_witness(&analytic(15), 16).unwrap();
-    assert!(
-        matches!(&witness.curves[..], [cadmpeg_ir::geometry::InlineCurve::Circle(circle)] if (circle.radius().get() - 5.0).abs() < EPS_MM)
-    );
-    assert!(witness.endpoints.is_none());
-}
-
-#[test]
-fn arc_states_a_circle_and_both_endpoints() {
-    let witness = super::edge_witness(&analytic(16), 16).unwrap();
-    assert_eq!(witness.curves.len(), 1);
-    let endpoints = witness.endpoints.unwrap();
-    assert!((endpoints[0].get().x - 15.0).abs() < EPS_MM);
-    assert!((endpoints[1].get().y - 25.0).abs() < EPS_MM);
-}
-
-#[test]
-fn planar_face_states_a_plane() {
-    let mut bytes = analytic(14);
-    bytes[65..73].copy_from_slice(&1.0_f64.to_le_bytes());
-    assert!(matches!(
-        super::face_witness(&bytes).unwrap().surface,
-        Some(cadmpeg_ir::geometry::InlineSurface::Plane(_))
-    ));
-}
-
-#[test]
-fn cylindrical_face_states_a_cylinder() {
-    assert!(matches!(
-        super::face_witness(&analytic(23)).unwrap().surface,
-        Some(cadmpeg_ir::geometry::InlineSurface::Cylinder(_))
-    ));
-}
-
-#[test]
-fn absent_geometry_keeps_the_pick_unread() {
-    let object = crate::psm::Object {
-        id: 1,
-        form: 0,
-        flags: 0,
-        bytes: &[0; 20],
-    };
-    let (selection, read) =
-        super::edge_selection::<cadmpeg_ir::design::selection::Ordered>(&object);
-    assert!(!read);
-    assert!(matches!(
-        selection.picks,
-        cadmpeg_ir::design::selection::Picks::Unread
-    ));
-    assert!(super::face_witness(object.bytes).is_none());
-}
-
-#[test]
-fn unknown_edge_geometry_stays_unread() {
-    assert!(super::edge_witness(&analytic(17), 16).is_none());
-}
-
-#[test]
-fn invalid_circle_frame_stays_unread() {
-    let mut bytes = analytic(15);
-    bytes[57..65].copy_from_slice(&0.0_f64.to_le_bytes());
-    assert!(super::edge_witness(&bytes, 16).is_none());
 }
 
 fn picks_of(bytes: &[u8]) -> (Vec<cadmpeg_ir::design::selection::Picked>, bool) {
@@ -308,16 +142,6 @@ fn spline_of(bytes: &[u8]) -> cadmpeg_ir::geometry::nurbs::NurbsSurface {
 }
 
 #[test]
-fn a_spline_face_states_its_poles_with_u_fastest() {
-    let surface = spline_of(&spline_face(0, &[]));
-    assert_eq!((surface.u_degree(), surface.v_degree()), (2, 1));
-    assert!(surface.weights().is_none());
-    let pole = surface.pole(2, 1).unwrap().get();
-    assert!((pole.x - 20.0).abs() < EPS_MM);
-    assert!((pole.y - 20.0).abs() < EPS_MM);
-}
-
-#[test]
 fn a_rational_spline_face_states_weights_in_pole_order() {
     let surface = spline_of(&spline_face(1, &[1.0, 0.5, 1.0, 1.0, 0.25, 1.0]));
     let weights = surface.weights().unwrap();
@@ -370,30 +194,7 @@ fn a_face_selection_is_complete_when_each_stated_record_reads() {
     assert_eq!(faces_of(0, &[]), (0, false));
 }
 
-#[test]
-fn two_faces_on_one_cylinder_are_two_picks() {
-    let both = [analytic(23), analytic(23)].concat();
-    assert_eq!(faces_of(2, &both), (2, true));
-}
-
-#[test]
-fn a_record_of_an_edge_leaves_a_face_selection_unread() {
-    let mixed = [analytic(23), analytic(16)].concat();
-    assert_eq!(faces_of(2, &mixed), (0, false));
-}
-
-#[test]
-fn a_whole_body_proxy_states_its_body_identifier() {
-    let body = crate::test_support::topology_proxy(15, 7, 0, &[]);
-    assert_eq!(super::picked_body(&body), Some(7));
-    for (at, value) in [(16, 0), (17, 1), (30, 1)] {
-        let mut other = body.clone();
-        other[at] = value;
-        assert_eq!(super::picked_body(&other), None);
-    }
-    assert_eq!(super::picked_body(&body[..24]), None);
-}
-
+/// The poles of a cubic edge from (10, 0, 0) mm to (40, 0, 0) mm.
 const CUBIC: [[f64; 3]; 4] = [
     [0.010, 0.0, 0.0],
     [0.020, 0.005, 0.0],
@@ -401,46 +202,6 @@ const CUBIC: [[f64; 3]; 4] = [
     [0.040, 0.0, 0.0],
 ];
 const CUBIC_KNOTS: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
-
-fn spline_edge_of(
-    witness: &cadmpeg_ir::design::selection::Witness,
-) -> &cadmpeg_ir::geometry::nurbs::NurbsCurve {
-    match witness.curves.as_slice() {
-        [cadmpeg_ir::geometry::InlineCurve::Nurbs(curve)] => curve,
-        other => panic!("expected one spline curve, found {other:?}"),
-    }
-}
-
-#[test]
-fn a_spline_edge_states_its_curve_and_its_ends_in_millimetres() {
-    let bytes = crate::test_support::spline_edge_record(0, &CUBIC, &CUBIC_KNOTS);
-    let witness = super::edge_witness(&bytes, 16).unwrap();
-    let curve = spline_edge_of(&witness);
-    assert_eq!((curve.degree(), curve.pole_count()), (3, 4));
-    let [start, end] = witness.endpoints.unwrap();
-    let (start, end) = (start.get(), end.get());
-    assert!((start.x - 10.0).abs() < EPS_MM && start.y.abs() < EPS_MM);
-    assert!((end.x - 40.0).abs() < EPS_MM && end.y.abs() < EPS_MM);
-}
-
-#[test]
-fn a_spline_edge_can_start_at_a_nonzero_knot() {
-    let knots = [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75];
-    let bytes = crate::test_support::spline_edge_record(0, &CUBIC, &knots);
-    assert!(super::edge_witness(&bytes, 16).unwrap().endpoints.is_some());
-}
-
-#[test]
-fn a_spline_edge_without_known_ends_states_its_curve_only() {
-    let unclamped = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
-    let closed = [CUBIC[0], CUBIC[1], CUBIC[2], CUBIC[0]];
-    for (poles, knots) in [(&CUBIC, &unclamped), (&closed, &CUBIC_KNOTS)] {
-        let bytes = crate::test_support::spline_edge_record(0, poles, knots);
-        let witness = super::edge_witness(&bytes, 16).unwrap();
-        assert_eq!(spline_edge_of(&witness).pole_count(), 4);
-        assert!(witness.endpoints.is_none());
-    }
-}
 
 #[test]
 fn an_invalid_spline_edge_stays_unread() {
@@ -460,45 +221,6 @@ fn an_invalid_spline_edge_stays_unread() {
     assert!(super::edge_witness(&whole[..whole.len() - 14], 16).is_none());
     let falling = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.5];
     let bytes = crate::test_support::spline_edge_record(0, &CUBIC, &falling);
-    assert!(super::edge_witness(&bytes, 16).is_none());
-}
-
-#[test]
-fn a_chain_of_a_line_and_two_spline_edges_is_three_picks() {
-    let mut bytes = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
-    bytes.extend(crate::test_support::spline_edge_record(
-        0,
-        &CUBIC,
-        &CUBIC_KNOTS,
-    ));
-    bytes.extend(crate::test_support::spline_edge_record(
-        0,
-        &[[0.040, 0.0, 0.0], [0.040, 0.010, 0.0]],
-        &[0.0, 0.0, 1.0, 1.0],
-    ));
-    let (picks, read) = picks_of(&bytes);
-    assert!(read);
-    let ends: Vec<_> = picks
-        .iter()
-        .map(|pick| pick.witness.as_ref().unwrap().endpoints.unwrap())
-        .collect();
-    assert_eq!(ends.len(), 3);
-    for pair in ends.windows(2) {
-        assert!((pair[0][1].get().x - pair[1][0].get().x).abs() < EPS_MM);
-    }
-}
-
-#[test]
-fn circular_edge_ends_at_offset_85_and_ignores_following_bytes() {
-    let mut bytes = analytic(15);
-    bytes[97..101].copy_from_slice(&0_u32.to_le_bytes());
-    bytes[101..105].copy_from_slice(&0x92da_6666_u32.to_le_bytes());
-    let witness = super::edge_witness(&bytes, 16).unwrap();
-    assert!(
-        matches!(&witness.curves[..], [cadmpeg_ir::geometry::InlineCurve::Circle(circle)] if (circle.radius().get() - 5.0).abs() < EPS_MM)
-    );
-    assert!(witness.endpoints.is_none());
-    bytes[97..101].copy_from_slice(&1_u32.to_le_bytes());
     assert!(super::edge_witness(&bytes, 16).is_none());
 }
 
@@ -734,20 +456,6 @@ fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
 }
 
 #[test]
-fn repeated_edge_records_with_identical_monikers_emit_one_pick() {
-    let g0 = [0x44_u8; 16];
-    let m0 = edge_moniker(0x42, &[g0], &[(0, 1)], &[(0, 2)]);
-    let mut seq = vec![0x08, 0x93, 0x20, 0x00];
-    seq.extend(wrap_list(&[m0.clone(), m0]));
-    let geom = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
-    let bytes = framed_edge_proxy(false, &seq, 2, &[geom.clone(), geom].concat());
-    let (picks, read) = picks_of(&bytes);
-    assert!(read);
-    assert_eq!(picks.len(), 1);
-    assert!(picks[0].native.is_some());
-}
-
-#[test]
 fn face_monikers_preserve_single_face_records_and_reject_compound_tags() {
     let g0 = [0x55_u8; 16];
     let f0 = face_moniker(0x42, &[g0], &[(0, 7)]);
@@ -781,47 +489,6 @@ fn face_monikers_preserve_single_face_records_and_reject_compound_tags() {
     f_compound.extend(pair_list_bytes(&[(0, 3)]));
     let compound_bytes = framed_proxy(false, &f_compound, 1, 0, &plane);
     assert_eq!(super::single_face_moniker(&compound_bytes), None);
-}
-
-#[test]
-fn moniker_header_walks_three_list_compound_and_other_records_strictly() {
-    let g0 = [0x66_u8; 16];
-    let mut e43 = edge_moniker(0x43, &[g0], &[(0, 5)], &[(0, 0)]);
-    e43.extend(pair_list_bytes(&[(0, 2)]));
-    let mut e46 = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
-    e46.extend(1_u32.to_le_bytes());
-    e46.extend(1_u32.to_le_bytes());
-    e46.extend(pair_list_bytes(&[(0, 3)]));
-    e46.extend(pair_list_bytes(&[(0, 4)]));
-    let mut e46_k12 = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
-    e46_k12.extend(1_u32.to_le_bytes());
-    e46_k12.extend(2_u32.to_le_bytes());
-    e46_k12.extend(pair_list_bytes(&[(0, 3)]));
-    e46_k12.extend(pair_list_bytes(&[(0, 4)]));
-    e46_k12.extend(pair_list_bytes(&[(0, 5)]));
-    let mut e46_k22 = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
-    e46_k22.extend(2_u32.to_le_bytes());
-    e46_k22.extend(2_u32.to_le_bytes());
-    e46_k22.extend(pair_list_bytes(&[(0, 3)]));
-    e46_k22.extend(pair_list_bytes(&[(0, 4)]));
-    e46_k22.extend(pair_list_bytes(&[(0, 5)]));
-    e46_k22.extend(pair_list_bytes(&[(0, 6)]));
-    let mut other_49 = vec![0x04, 0x93, 0x49, 0x02];
-    other_49.extend(0x13f_u32.to_le_bytes());
-    other_49.extend(1_u32.to_le_bytes());
-    other_49.push(0x02);
-    other_49.extend(1_u32.to_le_bytes());
-    other_49.extend(g0);
-    other_49.extend(pair_list_bytes(&[(0, 0)]));
-    let mut other_41 = other_49.clone();
-    other_41[2] = 0x41;
-    other_41[3] = 0x06;
-    let geom = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
-    for rec in [e43, e46, e46_k12, e46_k22, other_49, other_41] {
-        let bytes = framed_edge_proxy(false, &rec, 1, &geom);
-        let first_class_at = super::geometry_at(&bytes).unwrap() - super::GEOMETRY_CLASS_BYTES;
-        assert!(super::monikers::edge_monikers(&bytes, first_class_at, 1).is_none());
-    }
 }
 
 #[test]

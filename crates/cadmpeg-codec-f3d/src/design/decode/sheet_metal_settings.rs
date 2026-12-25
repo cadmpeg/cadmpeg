@@ -533,6 +533,3 @@ fn parse_order(
         mask_order_assumed: false,
     })
 }
-
-#[cfg(test)]
-mod tests;

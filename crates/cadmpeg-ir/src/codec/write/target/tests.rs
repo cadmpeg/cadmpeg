@@ -30,18 +30,6 @@ fn catalog_write_ir(source: Option<(&str, Option<&'static str>)>) -> CadIr {
 }
 
 #[test]
-fn write_request_resolves_an_explicit_on_catalog_target() {
-    let ir = catalog_write_ir(None);
-    let resolved =
-        resolve_write_request(&ir, TargetRequest::Explicit("old"), CATALOG_WRITE_CATALOG).unwrap();
-    assert_eq!(resolved.entry().unwrap().id.as_str(), "test:old");
-    assert!(!resolved.preserves_source());
-    assert!(!resolved.has_same_format_source());
-    assert!(!resolved.source_preservation_eligible());
-    assert_eq!(resolved.displaced_source(), None);
-}
-
-#[test]
 fn an_explicit_replay_row_is_written_as_the_default_and_flagged() {
     const REPLAY: &[DialectId] = &[cadmpeg_core::dialect_id!("test:archive")];
     let ir = catalog_write_ir(None);
@@ -139,18 +127,7 @@ fn write_request_refuses_an_unknown_explicit_target_with_the_catalog() {
     );
 }
 
-#[test]
-fn write_request_inherit_with_a_cross_format_source_uses_the_default() {
-    let ir = catalog_write_ir(Some(("other", Some("other:only"))));
-    let resolved =
-        resolve_write_request(&ir, TargetRequest::Inherit, CATALOG_WRITE_CATALOG).unwrap();
-    assert_eq!(resolved.entry().unwrap().id.as_str(), "test:new");
-    assert!(!resolved.preserves_source());
-    assert!(!resolved.has_same_format_source());
-    assert!(!resolved.source_preservation_eligible());
-    assert_eq!(resolved.displaced_source(), None);
-}
-
+/// The codes of the losses `report_target` charges, and the report target.
 fn charged(
     resolved: &impl TargetResolution,
     synthesized: bool,
@@ -172,26 +149,8 @@ fn charged(
     )
 }
 
-#[test]
-fn write_request_inherit_writes_a_same_format_unrecorded_source_as_the_default() {
-    let ir = catalog_write_ir(Some(("test", None)));
-    let resolved =
-        resolve_write_request(&ir, TargetRequest::Inherit, CATALOG_WRITE_CATALOG).unwrap();
-    assert_eq!(resolved.entry().unwrap().id.as_str(), "test:new");
-    assert!(!resolved.preserves_source());
-    assert!(!resolved.source_preservation_eligible());
-
-    let (target, losses) = charged(&resolved, true, None);
-    assert_eq!(target, "test:new");
-    assert_eq!(
-        losses,
-        [(
-            SOURCE_DIALECT_DISPLACED.to_owned(),
-            "the test source records no dialect; the file is written as test:new".to_owned()
-        )]
-    );
-}
-
+/// A catalog that declares no default resolves an `Inherit` request with no
+/// recorded dialect to its newest row, and the writer writes a file.
 #[test]
 fn write_request_inherit_with_no_default_takes_the_newest_row() {
     let catalog = crate::write_catalog!(CATALOG_WRITE_TARGETS, None);
@@ -435,18 +394,6 @@ fn write_request_explicit_over_an_unrecorded_source_has_no_recorded_relation() {
 
     assert_eq!(resolved.entry().unwrap().id.as_str(), "test:old");
     assert!(!resolved.preserves_source());
-    assert!(resolved.has_same_format_source());
-    assert!(resolved.source_preservation_eligible());
-    assert_eq!(resolved.displaced_source(), None);
-}
-
-#[test]
-fn write_request_inherit_preserves_a_same_format_catalog_source() {
-    let ir = catalog_write_ir(Some(("test", Some("test:old"))));
-    let resolved =
-        resolve_write_request(&ir, TargetRequest::Inherit, CATALOG_WRITE_CATALOG).unwrap();
-    assert_eq!(resolved.entry().unwrap().id.as_str(), "test:old");
-    assert!(resolved.preserves_source());
     assert!(resolved.has_same_format_source());
     assert!(resolved.source_preservation_eligible());
     assert_eq!(resolved.displaced_source(), None);

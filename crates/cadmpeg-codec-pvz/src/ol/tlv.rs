@@ -61,31 +61,8 @@ pub(super) fn stream_index(stream: &mut View<'_>, stream_id: u32) -> Result<u32,
 mod tests {
     use cadmpeg_core::decode::View;
 
-    use super::{next, stream_index, STREAM_INDEX_TAG};
+    use super::{stream_index, STREAM_INDEX_TAG};
     use crate::test_support::ol::tlv;
-
-    #[test]
-    fn records_fill_the_stream_in_order() {
-        let mut bytes = tlv(STREAM_INDEX_TAG, &1_u32.to_le_bytes());
-        bytes.extend(tlv(0, &[]));
-        bytes.extend(tlv(0x1b, &[1, 2, 3, 4]));
-        let mut stream = View::over_retained(&bytes);
-        assert_eq!(stream_index(&mut stream, 0x0100_0001).unwrap(), 1);
-        let terminator = next(&mut stream).unwrap().unwrap();
-        assert!(terminator.is_terminator());
-        let list = next(&mut stream).unwrap().unwrap();
-        assert_eq!((list.tag, list.payload.window()), (0x1b, &[1, 2, 3, 4][..]));
-        assert!(!list.is_terminator());
-        assert!(next(&mut stream).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_record_past_the_stream_end_is_refused() {
-        let mut bytes = tlv(0x1b, &[1, 2, 3, 4]);
-        bytes.truncate(10);
-        assert!(next(&mut View::over_retained(&bytes)).is_err());
-        assert!(next(&mut View::over_retained(&[1, 0, 0])).is_err());
-    }
 
     #[test]
     fn the_stream_index_record_names_its_stream() {

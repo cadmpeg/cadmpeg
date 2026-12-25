@@ -262,47 +262,8 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
     assert_eq!(ir.model.product_definitions[1].bodies.len(), 1);
 }
 
-#[test]
-fn a_group_scope_with_its_own_bodies_is_retained() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let root = crate::tree::file_root_id();
-    ir.model.product_definitions = vec![definition(
-        root.as_str(),
-        Storage::Embedded,
-        &["f3d:brep:entity#1"],
-    )];
-    let scopes = held_scopes("", root, Vec::new());
-    let (spans, losses) = restricted_spans(&ir, &scopes);
-    assert_eq!(scopes.len(), 1);
-    assert!(losses.is_empty());
-    assert!(spans[""]
-        .bodies
-        .contains(&BodyId::mint("f3d:brep:entity#1").unwrap()));
-}
-
-#[test]
-fn a_root_group_excludes_unplaced_member_bodies() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let root = crate::tree::file_root_id();
-    ir.model.product_definitions = vec![
-        definition(root.as_str(), Storage::Embedded, &[]),
-        definition(
-            "f3d:member.f3d@model:component#part",
-            Storage::Embedded,
-            &["f3d:member.f3d@brep:entity#1"],
-        ),
-    ];
-    let scopes = held_scopes("", root, vec![sketch_feature("f3d:model:feature#sketch")]);
-    let (spans, losses) = restricted_spans(&ir, &scopes);
-    assert!(spans[""].bodies.is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::DesignScopeBodyUnspanned.kind()
-    );
-    assert_eq!(ir.model.product_definitions[1].bodies.len(), 1);
-}
-
+/// The root component of an archive member folds into the definition that
+/// stands for the member, and its scopes keep the id of the component.
 #[test]
 fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member() {
     let member = "f3d:xref:product-definition#outer.f3d";

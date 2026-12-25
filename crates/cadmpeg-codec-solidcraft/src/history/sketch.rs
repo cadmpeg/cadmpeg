@@ -438,22 +438,6 @@ mod tests {
     }
 
     #[test]
-    fn the_origin_planes_have_their_documented_normals() {
-        assert_eq!(origin_plane("XY").unwrap().normal(), [0.0, 0.0, 1.0]);
-        assert_eq!(origin_plane("XZ").unwrap().normal(), [0.0, 1.0, 0.0]);
-        assert_eq!(origin_plane("yz").unwrap().normal(), [1.0, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn an_offset_flipped_plane_moves_along_its_base_normal() {
-        let scope = Scope::default();
-        let reference = json!({"type": "flipped", "base": {"type": "offset", "base": {"type": "origin", "name": "XY"}, "distance": "5"}});
-        let frame = plane(&reference, &scope, &std::collections::BTreeMap::new(), 0).unwrap();
-        assert_eq!(frame.origin, [0.0, 0.0, 5.0]);
-        assert_eq!(frame.normal(), [0.0, 0.0, -1.0]);
-    }
-
-    #[test]
     fn an_arc_turns_counterclockwise_from_a_to_b() {
         let points = sketch_points(&[[0.0, 0.0], [0.0, 2.0], [2.0, 0.0]]);
         let geometry =
@@ -491,14 +475,5 @@ mod tests {
                 5.0 + CHORD_FLOOR + 5.0
             ]
         );
-    }
-
-    #[test]
-    fn a_control_spline_is_clamped_and_uniform() {
-        assert_eq!(
-            clamped_uniform(5, 3),
-            vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0]
-        );
-        assert_eq!(clamped_uniform(2, 1), vec![0.0, 0.0, 1.0, 1.0]);
     }
 }

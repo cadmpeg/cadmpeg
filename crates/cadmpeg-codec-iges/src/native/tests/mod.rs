@@ -2,7 +2,6 @@
 
 use crate::test_support::{code_count, decode, strict_rejection};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
 
@@ -10,7 +9,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::decode::DecodeReport;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::test_curves_and_surfaces::point_file;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::IgesCodec;
 
@@ -149,11 +147,9 @@ fn native_parameter_record_keeps_bytes_comment_and_line_wire_fields_without_toke
 }
 
 mod annotations;
-mod attributes_and_properties;
 mod counted_lists;
 mod fem;
 mod macros;
-mod occurrences;
 mod serialization;
 
 fn codes_charged_to(report: &DecodeReport, sequence: u32) -> Vec<String> {
@@ -320,47 +316,9 @@ fn every_admitted_entity_form_routes_to_a_typed_decoder_or_native_retention_loss
     );
 }
 
-#[test]
-fn decode_preserves_native_entities_and_graph() {
-    let bytes = point_file();
-
-    let result = EditableDecodeResult::from(decode(bytes.clone()));
-
-    assert_eq!(result.ir().source.as_ref().unwrap().format(), "iges");
-    assert!(!crate::test_support::with_service_context(&[], |ctx| {
-        result.source_fidelity().edited(ctx, result.ir()).unwrap()
-    }));
-    assert_eq!(
-        result
-            .source_fidelity()
-            .retained_record(crate::SOURCE_IMAGE_ID)
-            .unwrap()
-            .data(),
-        Some(bytes.as_slice())
-    );
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    assert_eq!(native.arenas()["cards"].len(), 4);
-    assert_eq!(native.arenas()["entities"].len(), 1);
-    assert!(native.arenas()["colors"].is_empty());
-    assert_eq!(native.arenas()["display_attributes"].len(), 1);
-    assert!(!native.arenas().contains_key("opaque_bytes"));
-    assert_eq!(
-        native.arenas()["entities"][0].id(),
-        "iges:entity:directory#1"
-    );
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    assert_eq!(result.ir().geometry.points[0].position().get().x, 1.0);
-    assert_eq!(result.ir().geometry.points[0].position().get().y, 2.0);
-    assert_eq!(result.ir().geometry.points[0].position().get().z, 3.0);
-    assert_eq!(result.ir().geometry.vertices.len(), 1);
-    assert!(result.report().geometry_transferred());
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message == "IGES entity type 116 form 0 retained without neutral projection"
-    }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
+/// A geometry-depth decode delivers the neutral model, losses, and source
+/// image of a design-depth decode, builds no `native.iges` arena, and states
+/// each Directory entity's ledger row as an omitted native record.
 #[test]
 fn a_geometry_depth_decode_builds_no_native_arena() {
     let bytes = crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file();

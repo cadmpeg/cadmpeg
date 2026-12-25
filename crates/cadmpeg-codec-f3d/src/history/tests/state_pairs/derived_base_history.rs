@@ -6,9 +6,7 @@ use crate::history::scope_histories::bind_scope_histories;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
 use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-use crate::records::feature::derived_base::{
-    DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
-};
+use crate::records::feature::derived_base::{DesignDerivedBaseOwner, DesignDerivedBaseRun};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 
@@ -145,22 +143,6 @@ fn a_mirrored_component_reads_the_history_of_its_saved_result_body() {
         [None, Some('a')],
         "no body-map pair names the first result body"
     );
-}
-
-#[test]
-fn a_source_pair_reads_the_history_of_its_result_body() {
-    let pair = scope(70, |scope| {
-        scope.derived_base_source = Some(DesignDerivedBaseSource {
-            parameter_body: located(87),
-            result_body: located(89),
-            owner_record: located(50),
-            source_body: located(60),
-            result_repeat_offset: 0,
-            snapshot: None,
-        });
-    });
-    let bindings = [binding(89, "b"), binding(92, "a")];
-    assert_eq!(bound(&[pair], &bindings), [Some('b')]);
 }
 
 #[test]

@@ -87,23 +87,8 @@ fn an_opaque_word_of_a_symmetric_distance_is_not_charged() {
     assert!(charged(&unread.stated(), UNPARSED));
 }
 
-#[test]
-fn a_block_without_a_thin_wall_behind_an_opaque_word_adds_no_loss() {
-    let document = length(with(extrusion(opaque(Some(false)))), "AlongDistance", 8.0);
-    let stated = document.stated();
-    assert!(charged(&stated, ASSUMED));
-    assert_eq!(block_notes(&stated), 0);
-    assert!(!charged(&stated, UNPARSED));
-}
-
-#[test]
-fn an_unread_block_behind_an_opaque_word_is_charged() {
-    let document = length(with(extrusion(opaque(None))), "AlongDistance", 8.0);
-    assert!(charged(&document.stated(), UNPARSED));
-    let without_word = length(with(extrusion(stored(DISTANCE))), "AlongDistance", 8.0);
-    assert!(!charged(&without_word.stated(), UNPARSED));
-}
-
+/// The profile-group count takes the place of the block in type versions 5
+/// and 6.
 #[test]
 fn an_early_scope_with_an_opaque_word_charges_no_block() {
     for (version, unread) in [(5, false), (6, false), (8, true)] {

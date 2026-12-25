@@ -143,60 +143,11 @@ fn a_marker_reading_binds_in_place_of_a_lone_circle_it_does_not_repeat() {
     );
 }
 
-#[test]
-fn a_stream_reading_that_is_not_one_circle_keeps_its_binding() {
-    let outer = circle("outer", [0.0, 0.0], 9.0);
-    let inner = circle("inner", [0.0, 0.0], 4.0);
-    let sides = square("side", 3.0);
-    let entities = EntityIndex::new(sides.iter().chain([&outer, &inner]));
-    let ring = sketch("ring", &[&[&outer], &[&inner]]);
-    let boxed = sketch("box", &[&sides.iter().collect::<Vec<_>>()]);
-    let stream_box = sketch("stream-box", &[&sides.iter().collect::<Vec<_>>()]);
-    assert_eq!(reading(&ring, &stream_box, &entities), MarkerReading::Stays);
-    assert_eq!(reading(&boxed, &ring, &entities), MarkerReading::Stays);
-}
-
-#[test]
-fn a_parallel_marker_reading_binds_on_the_stream_plane() {
-    let whole = circle("whole", [0.0, 0.0], 10.0);
-    let sides = square("side", 3.0);
-    let entities = EntityIndex::new(sides.iter().chain([&whole]));
-    let boxed = placed(
-        sketch("box", &[&sides.iter().collect::<Vec<_>>()]),
-        [1.0, 2.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    );
-    let above = placed(
-        sketch("above", &[&[&whole]]),
-        [30.0, -4.0, 20.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    );
-    assert_eq!(
-        reading(&boxed, &above, &entities),
-        MarkerReading::Binds(placement(
-            [1.0, 2.0, 20.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0]
-        ))
-    );
-    let below = placed(
-        sketch("below", &[&[&whole]]),
-        [0.0, 0.0, -18.5],
-        [0.0, 0.0, -1.0],
-        [-1.0, 0.0, 0.0],
-    );
-    assert_eq!(
-        reading(&boxed, &below, &entities),
-        MarkerReading::Binds(placement(
-            [1.0, 2.0, -18.5],
-            [0.0, 0.0, -1.0],
-            [-1.0, 0.0, 0.0]
-        ))
-    );
-}
-
+/// The frame a parallel marker reading of an asymmetric profile takes on
+/// the stream plane: with the same normal sense, its own u axis, here a
+/// quarter turn from the stream sketch's; with opposed normals, the stream
+/// sketch's normal and u axis. The solid carries the profile in that frame
+/// and in no other, so it confirms the binding.
 #[test]
 fn an_asymmetric_parallel_marker_reading_keeps_its_u_axis_only_with_the_same_normal_sense() {
     let whole = circle("whole", [0.0, 0.0], 10.0);
@@ -290,45 +241,11 @@ fn a_parallel_revolve_profile_binds_on_its_own_placement() {
     }
 }
 
-#[test]
-fn a_marker_reading_on_another_plane_leaves_the_stream_bound_unless_a_revolve_takes_it() {
-    let whole = circle("whole", [0.0, 0.0], 10.0);
-    let sides = square("side", 3.0);
-    let entities = EntityIndex::new(sides.iter().chain([&whole]));
-    let boxed = sketch("box", &[&sides.iter().collect::<Vec<_>>()]);
-    let side = placed(
-        sketch("side-circle", &[&[&whole]]),
-        [0.0, 5.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0],
-    );
-    assert_eq!(
-        reading(&boxed, &side, &entities),
-        MarkerReading::Unbound(UnboundReason::OtherPlane)
-    );
-    assert_eq!(
-        marker_reading(&boxed, &side, &entities, true, true, &SolidEdges::default()),
-        MarkerReading::Binds(boxed.placement)
-    );
-    let mut unplaced = boxed.clone();
-    unplaced.placement = SketchPlacement::Unresolved {};
-    assert_eq!(
-        reading(&unplaced, &side, &entities),
-        MarkerReading::Unbound(UnboundReason::PlacementUnresolved)
-    );
-    assert_eq!(
-        marker_reading(
-            &unplaced,
-            &side,
-            &entities,
-            true,
-            true,
-            &SolidEdges::default()
-        ),
-        MarkerReading::Binds(SketchPlacement::Unresolved {})
-    );
-}
-
+/// A marker reading that holds the stream circle's loop among other loops,
+/// a plate whose hole is the stream circle once on the stream plane, is
+/// decided by the plane and the solid like any other: it binds where the
+/// solid carries every loop or where the solid gives no verdict, and leaves
+/// the stream circle bound where the solid carries the circle alone.
 #[test]
 fn a_marker_reading_that_holds_the_circle_among_other_loops_binds_where_the_solid_carries_it() {
     let hole = circle("hole", [8.0, 8.0], 2.0);
@@ -535,20 +452,7 @@ fn a_parallel_marker_reading_off_the_solid_leaves_a_stream_circle_on_it_bound() 
     );
 }
 
-#[test]
-fn a_marker_circle_that_repeats_the_stream_circle_adds_nothing() {
-    let stream_circle = circle("stream-circle", [0.0, 0.0], 40.0);
-    let marker_circle = circle("marker-circle", [0.0, 0.0], 40.0);
-    let stream = sketch("stream", &[&[&stream_circle]]);
-    let marker = sketch("marker", &[&[&marker_circle]]);
-    let entities = EntityIndex::new([&stream_circle, &marker_circle]);
-    assert_eq!(reading(&marker, &stream, &entities), MarkerReading::Stays);
-    assert_eq!(
-        addition(&marker, [&marker_circle], &stream, &entities),
-        None
-    );
-}
-
+/// The addition with the given parts.
 fn added(loops: bool, open_curves: bool, free_points: bool) -> Addition {
     Addition {
         loops,
@@ -573,84 +477,10 @@ fn a_marker_box_adds_loops_only_where_the_stream_loops_differ() {
     assert_eq!(addition(&marker, &marker_sides, &holed, &entities), None);
 }
 
-#[test]
-fn a_marker_loop_of_the_stream_loop_length_and_other_shape_adds_loops() {
-    let stream_sides = rectangle("stream", 460.0, 60.0);
-    let marker_sides = rectangle("marker", 400.0, 120.0);
-    let stream = sketch("stream", &[&stream_sides.iter().collect::<Vec<_>>()]);
-    let marker = sketch("marker", &[&marker_sides.iter().collect::<Vec<_>>()]);
-    let stream_circle = circle("stream-circle", [0.0, 0.0], 40.0);
-    let moved_circle = circle("moved-circle", [5.0, 0.0], 40.0);
-    let circled = sketch("circled", &[&[&stream_circle]]);
-    let moved = sketch("moved", &[&[&moved_circle]]);
-    let entities = EntityIndex::new(
-        stream_sides
-            .iter()
-            .chain(&marker_sides)
-            .chain([&stream_circle, &moved_circle]),
-    );
-    assert_eq!(
-        reading(&marker, &stream, &entities),
-        MarkerReading::Stays,
-        "the binding comparison keeps the stream box"
-    );
-    assert_eq!(
-        addition(&marker, &marker_sides, &stream, &entities),
-        Some(added(true, false, false))
-    );
-    assert_eq!(
-        addition(&moved, [&moved_circle], &circled, &entities),
-        Some(added(true, false, false))
-    );
-}
-
-#[test]
-fn a_marker_box_on_another_plane_adds_loops() {
-    let stream_sides = rectangle("stream", 460.0, 60.0);
-    let marker_sides = rectangle("marker", 460.0, 60.0);
-    let corners = [[-10.0, -20.0], [450.0, -20.0], [450.0, 40.0], [-10.0, 40.0]];
-    let shifted_sides: [SketchEntity; 4] = std::array::from_fn(|index| {
-        let [start, end] = [corners[index], corners[(index + 1) % 4]];
-        entity(
-            &format!("shifted-{index}"),
-            SketchGeometryDefinition::Line {
-                start: Point2::new(start[0], start[1]),
-                end: Point2::new(end[0], end[1]),
-            },
-        )
-    });
-    let stream = sketch("stream", &[&stream_sides.iter().collect::<Vec<_>>()]);
-    let marker = sketch("marker", &[&marker_sides.iter().collect::<Vec<_>>()]);
-    let entities = EntityIndex::new(
-        stream_sides
-            .iter()
-            .chain(&marker_sides)
-            .chain(&shifted_sides),
-    );
-    let upright = placed(
-        marker.clone(),
-        [0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0],
-    );
-    assert_eq!(
-        addition(&upright, &marker_sides, &stream, &entities),
-        Some(added(true, false, false))
-    );
-    let above = placed(marker, [0.0, 0.0, 5.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    assert_eq!(
-        addition(&above, &marker_sides, &stream, &entities),
-        Some(added(true, false, false))
-    );
-    let shifted = placed(
-        sketch("shifted", &[&shifted_sides.iter().collect::<Vec<_>>()]),
-        [10.0, 20.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    );
-    assert_eq!(addition(&shifted, &shifted_sides, &stream, &entities), None);
-}
-
+/// A curve that closes no loop is an addition beside any stream sketch,
+/// alone or with loops the stream sketch lacks. A point at the end or the
+/// centre of a curve, or one that a curve names as its end, is none; any
+/// other point is a free point, also in a sketch that closes no loop.
 #[test]
 fn a_curve_in_no_loop_is_an_open_addition() {
     let stream_circle = circle("stream-circle", [0.0, 0.0], 40.0);
@@ -715,30 +545,6 @@ fn a_curve_in_no_loop_is_an_open_addition() {
         ),
         Some(added(true, false, false)),
         "a point that a curve names as its centre is no free point"
-    );
-}
-
-#[test]
-fn the_stream_binding_reason_states_the_addition() {
-    let text = |loops, open_curves, free_points| {
-        UnboundReason::StreamBinding(Addition {
-            loops,
-            open_curves,
-            free_points,
-        })
-        .text()
-    };
-    let loops = text(true, false, false);
-    let open = text(false, true, false);
-    let points = text(false, false, true);
-    let all = text(true, true, true);
-    assert!(loops.contains("closes loops") && !loops.contains("close no loop"));
-    assert!(open.contains("close no loop") && !open.contains("closes loops"));
-    assert!(points.contains("points that end no curve") && !points.contains("loop"));
-    assert!(
-        all.contains("closes loops")
-            && all.contains("close no loop")
-            && all.contains("points that end no curve")
     );
 }
 

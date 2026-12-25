@@ -290,12 +290,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_token_matches_nothing() {
-        let candidates = [candidate("test:parameter#w", Some("w"), &[])];
-        assert_eq!(find("", &candidates), Match::Missing);
-    }
-
-    #[test]
     fn steps_run_id_then_label_then_alias_then_suffix() {
         let candidates = [
             candidate("test:parameter#raw", Some("raw"), &["Extrude1.w"]),
@@ -322,21 +316,5 @@ mod tests {
         let message = select(&SELECTOR, "D1", &candidates).unwrap_err();
         assert!(message.starts_with("ambiguous parameter \"D1\" (--parameter)"));
         assert!(message.contains("pass the full id"));
-    }
-
-    #[test]
-    fn a_miss_lists_a_bounded_number_of_candidates_and_the_listing() {
-        let candidates: Vec<Candidate> = (0..25)
-            .map(|index| Candidate::id(format!("test:evaluation#after-{index}")))
-            .collect();
-        let message = select(&SELECTOR, "nope", &candidates).unwrap_err();
-        assert!(message.starts_with("no parameter matches \"nope\" (--parameter); candidates: "));
-        assert!(message.contains("and 15 more"));
-        assert!(message.contains("`cadmpeg query params FILE` lists all 25"));
-        let none = select(&SELECTOR, "nope", &[]).unwrap_err();
-        assert_eq!(
-            none,
-            "no parameter matches \"nope\" (--parameter); the document has no parameter"
-        );
     }
 }

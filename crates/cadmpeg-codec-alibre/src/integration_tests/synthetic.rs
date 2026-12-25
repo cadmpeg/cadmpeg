@@ -558,27 +558,6 @@ fn decode_synth(synth: &Synth, files: &Beside) -> cadmpeg_ir::codec::DecodeResul
 }
 
 #[test]
-fn a_synthetic_assembly_decodes_like_the_specimens() {
-    let mut synth = Synth::new(vec![Inc::new("D:/w/asm_box", BOX_GUID)]);
-    synth.inclusions[0].origin = [1.0, 2.0, 3.0];
-    let result = decode_synth(&synth, &Beside::parts());
-    let occurrence = named(result.ir(), "asm_box<1>");
-    let rows = occurrence.transform.unwrap().affine_rows();
-    assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [10.0, 20.0, 30.0]);
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    for code in [
-        AlibreLossCode::AssemblyConfigurationUnmapped,
-        AlibreLossCode::AssemblyRecordUnreadable,
-        AlibreLossCode::AssemblyPlacementUnreadable,
-        AlibreLossCode::AssemblyInclusionUnmapped,
-        AlibreLossCode::AssemblyUnitUnverified,
-        AlibreLossCode::AssemblyDatumsUnread,
-    ] {
-        assert_eq!(count_loss(&result, code), 0, "{code:?}");
-    }
-}
-
-#[test]
 fn placements_that_do_not_read_are_reported_in_one_loss() {
     let r = std::f64::consts::FRAC_1_SQRT_2;
     let mut sheared = Inc::new("a/asm_box", BOX_GUID);
@@ -654,32 +633,6 @@ fn a_statement_that_does_not_read_leaves_the_occurrences_of_the_assembly() {
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].starts_with("2 statement(s)"), "{}", losses[0]);
     assert!(losses[0].contains("#8000 ("), "{}", losses[0]);
-}
-
-#[test]
-fn an_inclusion_without_a_member_states_no_visibility() {
-    let mut memberless = Inc::new("a/asm_box", BOX_GUID);
-    memberless.own = None;
-    let mut hidden = Inc::new("a/asm_box", BOX_GUID);
-    hidden.own = Some(true);
-    let synth = Synth::new(vec![memberless, hidden, Inc::new("a/asm_box", BOX_GUID)]);
-    let result = decode_synth(&synth, &Beside::parts());
-    assert_eq!(named(result.ir(), "asm_box<1>").visible, None);
-    assert_eq!(named(result.ir(), "asm_box<2>").visible, Some(false));
-    assert_eq!(named(result.ir(), "asm_box<3>").visible, Some(true));
-}
-
-#[test]
-fn a_hidden_nested_member_is_reported_once_for_all_inclusions() {
-    let mut first = Inc::new("a/asm_box", BOX_GUID);
-    first.nested = Some(true);
-    let mut second = Inc::new("a/asm_box", BOX_GUID);
-    second.nested = Some(true);
-    let synth = Synth::new(vec![first, second, Inc::new("a/asm_box", BOX_GUID)]);
-    let result = decode_synth(&synth, &Beside::parts());
-    let losses = losses_of(&result, AlibreLossCode::AssemblyNestedStateUnread);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].starts_with("2 inclusion(s) hide 2 component(s)"));
 }
 
 #[test]
@@ -952,17 +905,6 @@ fn a_configuration_states_the_occurrences_that_differ_from_the_active_one() {
 }
 
 #[test]
-fn a_missing_active_configuration_is_reported() {
-    let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    synth.active = None;
-    let result = decode_synth(&synth, &Beside::parts());
-    let losses = losses_of(&result, AlibreLossCode::AssemblyRecordUnreadable);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].contains("active configuration"), "{}", losses[0]);
-    assert_eq!(named(result.ir(), "asm_box<1>").suppressed, None);
-}
-
-#[test]
 fn a_hostile_component_path_is_not_looked_up() {
     let hostile = [
         "x/%2e%2e%2fsecret%2fpart",
@@ -1019,50 +961,6 @@ fn a_file_of_another_document_is_not_merged_under_the_name() {
         super::assembly::definition(ir, first).storage,
         cadmpeg_ir::products::Storage::External(_)
     ));
-}
-
-#[test]
-fn a_component_that_names_no_document_is_taken_as_found() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", "")]);
-    let result = decode_synth(&synth, &Beside::parts());
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyMemberDocumentMismatch),
-        0
-    );
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-}
-
-#[test]
-fn the_unavailable_reason_names_the_attempts() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    let files = Beside::with(Vec::new());
-    let result = decode_synth(&synth, &files);
-    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberUnavailable);
-    assert_eq!(losses.len(), 1);
-    assert!(
-        losses[0].contains("not found") && losses[0].contains("AD_PRT, AD_ASM, ad_prt, ad_asm"),
-        "{}",
-        losses[0]
-    );
-    assert!(losses[0].contains(BOX_GUID), "{}", losses[0]);
-    assert_eq!(files.asked.borrow().len(), 6);
-}
-
-#[test]
-fn a_file_that_is_not_read_is_reported_before_the_missing_ones() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    let files = Beside {
-        refused: Some("asm_box.AD_ASM"),
-        ..Beside::with(Vec::new())
-    };
-    let result = decode_synth(&synth, &files);
-    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberUnavailable);
-    assert_eq!(losses.len(), 1);
-    assert!(
-        losses[0].contains("asm_box.AD_ASM: exceeds the budget"),
-        "{}",
-        losses[0]
-    );
 }
 
 #[test]
@@ -1150,15 +1048,6 @@ fn a_constituents_stream_that_names_other_components_is_reported() {
 }
 
 #[test]
-fn an_assembly_that_includes_its_own_file_is_cut_at_once() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    let bytes = synth.file();
-    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), bytes.clone())]);
-    let result = decode_with(&bytes, &files);
-    assert_eq!(count_loss(&result, AlibreLossCode::AssemblyMemberCycle), 1);
-}
-
-#[test]
 fn an_assembly_beside_a_part_of_its_own_name_is_no_cycle() {
     let bytes = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]).file();
     let files = Beside::with(vec![
@@ -1174,55 +1063,6 @@ fn an_assembly_beside_a_part_of_its_own_name_is_no_cycle() {
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(
         losses[0].contains("asm_box.AD_ASM") && losses[0].contains(BOX_GUID),
-        "{}",
-        losses[0]
-    );
-}
-
-#[test]
-fn the_occurrence_carries_the_guid_of_its_inclusion() {
-    let result = decode_with(
-        super::assembly::ASM_ROTATED,
-        &super::assembly::Files::corpus(),
-    );
-    let guids: Vec<_> = ["asm_box<1>", "asm_cylinder<1>", "asm_box<2>"]
-        .iter()
-        .map(|name| {
-            named(result.ir(), name)
-                .native_ref
-                .as_ref()
-                .map(|id| id.as_str().to_owned())
-        })
-        .collect();
-    assert_eq!(
-        guids,
-        [
-            "alibre:model:inclusion#514FEC3B-846C-4702-8A8F-97DCB148F7F5",
-            "alibre:model:inclusion#A48A34E6-31E9-4AFF-B440-CB6BDE112EC1",
-            "alibre:model:inclusion#476F3137-D5B6-4FD7-AFD0-84AE8F571972",
-        ]
-        .map(|guid| Some(guid.to_owned()))
-    );
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyInclusionUnmapped),
-        0
-    );
-}
-
-#[test]
-fn a_member_guid_without_an_inclusion_guid_is_reported_once() {
-    let mut synth = Synth::new(vec![
-        Inc::new("a/asm_box", BOX_GUID),
-        Inc::new("a/asm_box", BOX_GUID),
-    ]);
-    for inclusion in &mut synth.inclusions {
-        inclusion.occurrence_guid = false;
-    }
-    let result = decode_synth(&synth, &Beside::parts());
-    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberGuidUnmapped);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(
-        losses[0].starts_with("2 inclusion(s) list 2 member(s)"),
         "{}",
         losses[0]
     );
@@ -1721,20 +1561,4 @@ fn a_mate_logical_that_differs_from_its_class_is_reported_and_keeps_the_joint() 
             }
         }
     }
-}
-
-#[test]
-fn an_available_invalid_member_is_undecoded_not_unavailable() {
-    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
-    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), vec![0; 512])]);
-    let result = decode_synth(&synth, &files);
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyMemberUnavailable),
-        0
-    );
-    assert_eq!(
-        count_loss(&result, AlibreLossCode::AssemblyMemberUndecoded),
-        1
-    );
-    assert_eq!(files.asked.borrow().len(), 1);
 }

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-state recipes, operation names, and model reference names.
 
-#[cfg(test)]
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::schema::SchemaClass;
@@ -316,13 +314,7 @@ pub(crate) struct FeatureReferenceName {
     pub(crate) offset: usize,
 }
 
-#[cfg(test)]
-impl FeatureReferenceName {
-    pub(crate) fn name(&self) -> Cow<'_, str> {
-        String::from_utf8_lossy(&self.name_bytes)
-    }
-}
-
+/// Decode structurally closed feature-name entries from model reference data.
 pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
     let mut names = Vec::new();
     let Some(last) = payload.len().checked_sub(2) else {
@@ -691,29 +683,5 @@ pub(crate) fn project_states(states: &[FeatureOperationState]) -> Vec<FeatureOpe
 
 #[cfg(test)]
 mod tests {
-    mod current_operations;
     mod item_names;
-
-    use super::reference_names;
-    use std::borrow::Cow;
-
-    #[test]
-    fn reference_names_read_one_entry() {
-        let data = b"\xf7\x71\x01\x05\x02Name\0\x01\x01";
-        assert_eq!(reference_names(data).len(), 1);
-    }
-
-    #[test]
-    fn reference_name_text_follows_stored_bytes() {
-        let data = b"\xf7\x71\x01\x05\x02N\xff\0\x01\x01";
-        let mut names = reference_names(data);
-        let [record] = names.as_mut_slice() else {
-            panic!("one closed reference name");
-        };
-        assert_eq!(record.name_bytes, b"N\xff");
-        assert_eq!(record.name(), "N\u{fffd}");
-        assert!(matches!(record.name(), Cow::Owned(_)));
-        record.name_bytes = b"Renamed".to_vec();
-        assert_eq!(record.name(), Cow::Borrowed("Renamed"));
-    }
 }

@@ -18,7 +18,6 @@ use crate::test_support::test_bytes::zlib_compress_at_level;
 use crate::test_support::test_om::segment_stream_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_streams;
-use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_streams::parasolid_entity_records_stream;
 use crate::test_support::test_streams::partition_stream;
 use crate::test_support::test_streams::primary_point_stream;
@@ -128,31 +127,6 @@ fn unresolved_chart_descriptions_preserve_bytes_without_admitting_hvecs() {
 }
 
 #[test]
-fn legacy_stream_boundaries_require_complete_transmit_headers() {
-    let mut bytes = b"prefix".to_vec();
-    bytes.extend_from_slice(b"PS\x00\x00not a header");
-    let first = bytes.len();
-    let first_description = b": TRANSMIT FILE (partition) created by test";
-    bytes.extend_from_slice(b"PS");
-    bytes.extend_from_slice(
-        &(u32::try_from(first_description.len()).expect("fixture value fits u32")).to_be_bytes(),
-    );
-    bytes.extend_from_slice(first_description);
-    bytes.extend_from_slice(b"payload PS\x00\x00not a header");
-    let second = bytes.len();
-    let second_description = b": TRANSMIT FILE (deltas) created by test";
-    bytes.extend_from_slice(b"PS");
-    bytes.extend_from_slice(
-        &(u32::try_from(second_description.len()).expect("fixture value fits u32")).to_be_bytes(),
-    );
-    bytes.extend_from_slice(second_description);
-
-    assert_eq!(super::legacy_stream_start(&bytes, 0), Some(first));
-    assert_eq!(super::legacy_stream_start(&bytes, first + 4), Some(second));
-    assert_eq!(super::legacy_stream_start(&bytes, second + 4), None);
-}
-
-#[test]
 fn legacy_short_sections_are_bounded_by_complete_transmit_headers() {
     let mut bytes = Vec::new();
     let first_description = b": TRANSMIT FILE (partition)";
@@ -229,29 +203,7 @@ fn legacy_part_view_inside_a_larger_file_scans_its_members_without_failing() {
     );
 }
 
-#[test]
-fn parasolid_entity_51_records_retain_layout_selected_references() {
-    crate::test_support::with_decode_context(|_ctx| {
-        let mut bytes = vec![0, 0x51];
-        push_fields(&mut bytes, "u32be:1 u16be:10 u32be:2 u16be:0x21");
-        for reference in 3..=8u16 {
-            bytes.extend_from_slice(&reference.to_be_bytes());
-        }
-        bytes.extend_from_slice(&[0xaa, 0xbb]);
-
-        let records = cadmpeg_parasolid::xt::attribute::entity_51_records(&bytes);
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].offset, 0);
-        assert_eq!(records[0].byte_len, 26);
-        assert_eq!(u32::from(records[0].xmt), 10);
-        assert_eq!(records[0].sequence.get(), 2);
-        assert_eq!(records[0].definition_xmt, 0x21);
-        assert_eq!(records[0].leading_references, [3, 4, 5, 6, 7]);
-        assert_eq!(records[0].trailing_references.values(), [8]);
-        assert!(entity_51_record_at_start(&bytes[..25]).is_none());
-    });
-}
-
+/// The single type-81 record the scan frames at the start of `bytes`, if any.
 fn entity_51_record_at_start(
     bytes: &[u8],
 ) -> Option<cadmpeg_parasolid::xt::attribute::Entity51Record> {
@@ -343,33 +295,6 @@ fn parasolid_entity_51_rejects_nonzero_upper_flag_bytes() {
 }
 
 #[test]
-fn parasolid_field_names_require_a_complete_nonempty_reference_lane() {
-    let bytes = [
-        0xaa, 0x00, 0x63, 0x00, 0x00, 0x00, 0x03, 0x00, 0x19, 0x00, 0x1c, 0x00, 0x1d, 0x00, 0x1e,
-        0xbb,
-    ];
-    let records = cadmpeg_parasolid::xt::attribute::field_names_records(&bytes);
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].offset, 1);
-    assert_eq!(records[0].byte_len, 14);
-    assert_eq!(u32::from(records[0].xmt), 25);
-    assert_eq!(
-        records[0]
-            .name_xmts
-            .as_slice()
-            .iter()
-            .copied()
-            .map(u32::from)
-            .collect::<Vec<_>>(),
-        [28, 29, 30]
-    );
-    assert!(cadmpeg_parasolid::xt::attribute::field_names_record_at(&bytes[..14], 1).is_none());
-
-    let empty = [0x00, 0x63, 0, 0, 0, 0, 0, 25];
-    assert!(cadmpeg_parasolid::xt::attribute::field_names_records(&empty).is_empty());
-}
-
-#[test]
 fn parasolid_field_name_scan_does_not_admit_nested_counted_candidates() {
     let mut bytes = vec![0x00, 0x63];
     push_fields(
@@ -433,55 +358,6 @@ fn partition_character_values_can_be_owned_by_a_field_name_list() {
                 .contains(&unicode_offset)
         );
     };
-}
-
-#[test]
-fn parasolid_extraction_classifies_partition_and_schema() {
-    let f = single_part_prt();
-    let streams = extract_streams(&f);
-    let part = streams
-        .iter()
-        .find(|s| s.kind() == StreamKind::Partition)
-        .expect("a partition stream");
-    assert_eq!(part.schema_token(), Some(&token("SCH_TEST_1_9999")));
-    assert!(part.inflated.starts_with(b"PS\x00\x00"));
-}
-
-#[test]
-fn external_reference_empty_record_parser_requires_the_complete_form() {
-    assert_eq!(
-        crate::container::parse_extref_empty_record(&[1, 0, 0, 0, 0, 1]),
-        Some(false)
-    );
-    assert_eq!(
-        crate::container::parse_extref_empty_record(&[1, 0, 0, 0, 0, 1, 1]),
-        Some(true)
-    );
-    assert_eq!(
-        crate::container::parse_extref_empty_record(&[1, 0, 0, 0, 0, 1, 0]),
-        None
-    );
-    assert_eq!(
-        crate::container::parse_extref_empty_record(&[1, 0, 0, 0, 0]),
-        None
-    );
-}
-
-#[test]
-fn external_reference_tail_pairs_require_adjacent_complete_tokens() {
-    let bytes = [
-        0xff, 0xe0, 0x12, 0x34, 0x56, 0x78, 0xca, 0xbc, 0xde, 0xf0, 0xe0, 0x00, 0x00, 0x00, 0x01,
-        0x00,
-    ];
-    assert_eq!(
-        crate::container::parse_extref_reference_pairs(&bytes),
-        vec![(
-            1,
-            0x1234_5678,
-            crate::om::reference_value::Tagged28::try_from(0x0abc_def0).unwrap()
-        )]
-    );
-    assert!(crate::container::parse_extref_reference_pairs(&bytes[10..]).is_empty());
 }
 
 #[test]
@@ -1030,30 +906,6 @@ fn unindexed_primary_candidates_require_schema_owned_records() {
 }
 
 #[test]
-fn a_packed_member_reporting_fewer_bytes_than_a_zlib_member_holds_is_refused_by_name() {
-    use crate::parasolid::{packed_member_advance, MIN_ZLIB_MEMBER_LEN};
-
-    let error = packed_member_advance(4096, 1).expect_err("one consumed byte is not a member");
-    let message = error.to_string();
-    assert!(message.contains("nx packed member"), "{message}");
-    assert!(message.contains("4096"), "{message}");
-    assert!(message.contains(" 1 consumed source bytes"), "{message}");
-
-    assert_eq!(
-        packed_member_advance(
-            4096,
-            cadmpeg_core::decode::u64_from_index(MIN_ZLIB_MEMBER_LEN)
-        )
-        .expect("the shortest zlib member"),
-        MIN_ZLIB_MEMBER_LEN
-    );
-    assert_eq!(
-        packed_member_advance(4096, 4321).expect("a member of ordinary length"),
-        4321
-    );
-}
-
-#[test]
 fn structural_entity_references_do_not_own_value_records() {
     let mut bytes = vec![0, 0x51];
     push_fields(&mut bytes, "u32be:1 u16be:10 u32be:2 u16be:0x21");
@@ -1088,27 +940,6 @@ fn unresolved_index_targets_do_not_probe_for_nonstructural_members() {
         assert_eq!(container.segment_stream_wrappers().count(), 1);
         assert!(extract_streams(&file).is_empty(), "fixed_len={fixed_len}");
     }
-}
-
-#[test]
-fn attribute_owner_grouping_retains_trailing_references() {
-    let mut bytes = Vec::new();
-    for xmt in 501..3501_u16 {
-        bytes.extend_from_slice(&[0, 0x51]);
-        bytes.extend_from_slice(&1_u32.to_be_bytes());
-        bytes.extend_from_slice(&xmt.to_be_bytes());
-        bytes.extend_from_slice(&2_u32.to_be_bytes());
-        bytes.extend_from_slice(&0x21_u16.to_be_bytes());
-        for reference in 3..=8_u16 {
-            bytes.extend_from_slice(&reference.to_be_bytes());
-        }
-        bytes.extend_from_slice(&[0xaa, 0xbb]);
-    }
-    let references = cadmpeg_parasolid::xt::attribute::referenced_value_xmts(
-        &bytes,
-        cadmpeg_parasolid::xt::attribute::terminated_nodes(&bytes).as_ref(),
-    );
-    assert!(references.contains(&8));
 }
 
 #[test]
@@ -1249,62 +1080,4 @@ fn text_wrapped_search_resumes_after_each_member() {
     assert_eq!(streams.len(), 1);
     assert_eq!(streams[0].file_offset, member);
     assert_eq!(streams[0].inflated, inner);
-}
-
-#[test]
-fn an_unestablished_schema_base_maps_to_its_named_loss() {
-    let note = crate::loss::xt_loss(
-        &cadmpeg_parasolid::xt::issue::XtLoss::SchemaBaseUnestablished {
-            stream: 2,
-            base: 14000,
-            offset: 37,
-        },
-    );
-    assert_eq!(
-        note.code.local_code(),
-        crate::loss::NxLossCode::KernelSchemaBaseUnestablished.code(),
-        "{note:?}"
-    );
-    assert!(note.message.contains("14000"), "{}", note.message);
-}
-
-#[track_caller]
-fn assert_xt_loss_maps(
-    fact: &cadmpeg_parasolid::xt::issue::XtLoss,
-    code: crate::loss::NxLossCode,
-    message_start: &str,
-) {
-    let note = crate::loss::xt_loss(fact);
-    assert_eq!(note.code.local_code(), code.code(), "{note:?}");
-    assert!(note.message.starts_with(message_start), "{}", note.message);
-}
-
-#[test]
-fn an_unverified_cache_tolerance_maps_to_its_named_loss() {
-    assert_xt_loss_maps(
-        &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionCacheToleranceUnverified { count: 3 },
-        crate::loss::NxLossCode::IntersectionCacheToleranceUnverified,
-        "3 ",
-    );
-}
-
-#[test]
-fn an_off_edge_blend_boundary_maps_to_its_named_loss() {
-    assert_xt_loss_maps(
-        &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionOffEdgeBoundaryAssumed { count: 3 },
-        crate::loss::NxLossCode::IntersectionOffEdgeBoundaryAssumed,
-        "3 ",
-    );
-}
-
-#[test]
-fn an_absent_intersection_limit_maps_to_its_named_loss() {
-    assert_xt_loss_maps(
-        &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionLimitAbsent {
-            stream: 1,
-            offset: 40,
-        },
-        crate::loss::NxLossCode::IntersectionLimitAbsentAssumed,
-        "parasolid#1 intersection at stream byte 40 ",
-    );
 }

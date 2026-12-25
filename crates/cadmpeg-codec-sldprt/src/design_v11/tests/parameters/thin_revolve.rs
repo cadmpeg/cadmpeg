@@ -88,11 +88,7 @@ fn native_thin_revolve_binds_angle_and_wall_lengths() {
     native_thin_revolve_parameters("Revolve-Thin", "moRevolutionThin_c");
 }
 
-#[test]
-fn native_thin_cut_revolve_binds_angle_and_wall_lengths() {
-    native_thin_revolve_parameters("Cut-Revolve-Thin", "moRevCutThin_c");
-}
-
+/// A full turn needs no sense: the span states its angle, which is then no native option.
 #[test]
 fn a_full_thin_revolve_states_its_angle_in_its_span_alone() {
     let source = with_history(

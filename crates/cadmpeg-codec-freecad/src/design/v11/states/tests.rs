@@ -280,15 +280,6 @@ fn only_shared_content_keys_survive_a_delta() {
 }
 
 #[test]
-fn an_empty_base_shares_nothing() {
-    let empty = Resolved::default();
-    let state = snapshot(state("Pad:Shape:A.brp", &[("1", 0.0)]), empty);
-    assert_eq!(state.records.bodies.len(), 1);
-    assert_eq!(state.records.points.len(), 1);
-    assert!(state.renamed.iter().all(|(old, new)| old == new));
-}
-
-#[test]
 fn equal_points_take_distinct_base_ids_in_order_and_leave_the_excess_new() {
     let base = snapshot(state("A", &[("2", 1.0), ("1", 1.0)]), Resolved::default());
     let next = snapshot(

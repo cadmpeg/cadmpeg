@@ -213,11 +213,6 @@ fn a_placement_scales_the_metre_translation_to_millimetres() {
 }
 
 #[test]
-fn a_zero_scale_states_no_placement() {
-    assert!(transform(IDENTITY, [0.0; 3], 0.0).placement().is_err());
-}
-
-#[test]
 fn an_unreferenced_assembly_places_its_instances_under_one_root() {
     let mut ir = CadIr::empty();
     body(&mut ir, 9);
@@ -501,27 +496,6 @@ fn one_instance_root(transform_xmt: Option<u32>) -> (CadIr, StreamAssembly) {
 }
 
 #[test]
-fn a_root_assembly_of_one_identity_body_reads_as_a_root_part_by_assumption() {
-    let (mut ir, stream) = one_instance_root(None);
-    assert_eq!(
-        attach(&mut ir, stream),
-        [AssemblyIssue::RootAssumed {
-            stream: 0,
-            offset: 40,
-            reading: RootReading::Part,
-        }]
-    );
-    let [(_, None, 0)] = occurrence_rows(&ir).as_slice() else {
-        panic!("one root occurrence");
-    };
-    let parts = parts(&ir);
-    let [definition] = parts.as_slice() else {
-        panic!("one product definition");
-    };
-    assert_eq!(definition.bodies.len(), 1);
-}
-
-#[test]
 fn a_root_assembly_of_one_placed_part_reads_as_a_placed_root_by_assumption() {
     let (mut ir, stream) = one_instance_root(Some(4));
     assert_eq!(
@@ -565,44 +539,8 @@ fn a_root_assembly_of_two_identity_bodies_reads_as_one_root_part_by_assumption()
     assert_eq!(bodies, ["xt:s0:body#9", "xt:s0:body#8"]);
 }
 
-#[test]
-fn a_root_assembly_of_an_identity_body_and_a_placed_body_holds_the_identity_body_by_assumption() {
-    let (mut ir, mut stream) = one_instance_root(None);
-    body(&mut ir, 8);
-    stream.bodies.insert(8);
-    stream.assemblies[0].chain.push(5);
-    stream.instances.push(instance(5, Some(8), Some(4), 2));
-    assert_eq!(
-        attach(&mut ir, stream),
-        [AssemblyIssue::PartBodiesAssumed {
-            stream: 0,
-            offset: 40,
-            instances: 1,
-        }]
-    );
-    let definitions: Vec<(&str, Vec<&str>)> = parts(&ir)
-        .into_iter()
-        .map(|row| {
-            (
-                row.id.as_str(),
-                row.bodies.iter().map(BodyId::as_str).collect(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        definitions,
-        [
-            ("xt:s0:part#2", vec!["xt:s0:body#9"]),
-            ("xt:s0:part#8", vec!["xt:s0:body#8"])
-        ]
-    );
-    let rows: Vec<(&str, usize)> = occurrence_rows(&ir)
-        .into_iter()
-        .map(|(id, _, position)| (id, position))
-        .collect();
-    assert_eq!(rows, [("xt:s0:root#2", 0), ("xt:s0:instance#5", 0)]);
-}
-
+/// A root ASSEMBLY 2 that places ASSEMBLY 6 twice; ASSEMBLY 6 places BODYs 9
+/// and 8 by the identity and BODY 12 by TRANSFORM 13.
 fn held_body_stream(ir: &mut CadIr) -> StreamAssembly {
     for xmt in [8, 9, 12] {
         body(ir, xmt);

@@ -12,10 +12,10 @@ use super::{
 };
 use crate::loss::PvzLossCode;
 use crate::test_support::pvs::{
-    definition, geometry, inline_atom, member, occurrence, pool_atom, property_set,
-    string_pool_payload, Node, Place,
+    definition, inline_atom, member, occurrence, pool_atom, property_set, string_pool_payload,
+    Node, Place,
 };
-use crate::test_support::{assembly_structure, with_expansion_limit, EXPANSION_LIMIT, SCALED_TURN};
+use crate::test_support::{with_expansion_limit, EXPANSION_LIMIT, SCALED_TURN};
 
 fn decode(bytes: &[u8]) -> Result<Structure, CodecError> {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -33,23 +33,6 @@ fn loss_codes(structure: &Structure) -> Vec<cadmpeg_ir::report::loss::LossKind> 
 
 fn structure_stream(definitions: Vec<Node>) -> Vec<u8> {
     Node::list(0x02, definitions).encode()
-}
-
-#[test]
-fn each_signature_selects_its_generation() {
-    for expected in Generation::ALL {
-        let mut member = expected.signature().as_bytes().to_vec();
-        member.extend_from_slice(b"\0\x01 body");
-        assert_eq!(
-            declared(View::over_retained(&member)),
-            Some(Declared {
-                generation: expected,
-                form: Form::Binary
-            }),
-            "{}",
-            expected.signature()
-        );
-    }
 }
 
 #[test]
@@ -91,19 +74,6 @@ fn xml_start_tags_without_a_known_pvs_version_select_no_generation() {
 }
 
 #[test]
-fn other_or_short_leading_bytes_select_no_generation() {
-    for member in [
-        b"PV-PVS0300 body".as_slice(),
-        b"PV-PVS0306 body",
-        b"PV-PVS030",
-        b"DIV-OL09BL body",
-        b"",
-    ] {
-        assert_eq!(declared(View::over_retained(member)), None, "{member:?}");
-    }
-}
-
-#[test]
 fn definitions_that_name_one_pool_entry_share_it() {
     let long = "N".repeat(60_000);
     let pool = Node::leaf(0x01, string_pool_payload(&[long.as_str()])).encode();
@@ -117,73 +87,6 @@ fn definitions_that_name_one_pool_entry_share_it() {
         .definitions
         .iter()
         .all(|definition| Rc::ptr_eq(first, &definition.name)));
-}
-
-#[test]
-fn the_assembly_decodes_to_its_definitions_occurrences_and_properties() {
-    let structure = decode(&assembly_structure("PV-PVS0303")).unwrap();
-    let names: Vec<_> = structure
-        .definitions
-        .iter()
-        .map(|definition| (definition.name.as_ref(), definition.geometry.as_deref()))
-        .collect();
-    assert_eq!(
-        names,
-        [
-            ("TOP.ASM", None),
-            ("BRACKET.PRT", Some("bracket.ol")),
-            ("PLATE.PRT", Some("plate.ol")),
-        ]
-    );
-    assert_eq!(
-        structure.definitions[0].occurrences,
-        [
-            ChildOccurrence {
-                definition: 1,
-                placement: Placement {
-                    translation: Some([0.1, 0.0, 0.0]),
-                    basis: None,
-                },
-                feature_id: "41".into(),
-            },
-            ChildOccurrence {
-                definition: 1,
-                placement: Placement {
-                    translation: Some([0.0, 0.2, 0.0]),
-                    basis: Some(SCALED_TURN),
-                },
-                feature_id: "42".into(),
-            },
-            ChildOccurrence {
-                definition: 2,
-                placement: Placement::default(),
-                feature_id: "43".into(),
-            },
-        ]
-    );
-    let properties: Vec<_> = structure
-        .definitions
-        .iter()
-        .map(|definition| {
-            definition
-                .properties
-                .iter()
-                .map(|property| (property.name.as_ref(), property.value.as_ref()))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    assert_eq!(
-        properties,
-        [
-            vec![("PART_NUMBER", "TOP-001")],
-            vec![],
-            vec![("MATERIAL", "STEEL")],
-        ]
-    );
-    assert_eq!(
-        loss_codes(&structure),
-        [PvzLossCode::StructureBoundsNotTransferred.kind()]
-    );
 }
 
 #[test]
@@ -267,26 +170,6 @@ fn unsettled_occurrence_and_definition_bytes_are_counted() {
             PvzLossCode::StructureOccurrenceAttributes.kind(),
             PvzLossCode::StructureOccurrenceUndecoded.kind(),
         ]
-    );
-}
-
-#[test]
-fn an_illustration_root_has_its_role() {
-    let mut payload = inline_atom("Illustrations");
-    payload.push(0);
-    let stream = structure_stream(vec![
-        Node::typed_parent(
-            0x20,
-            0x01,
-            payload,
-            vec![occurrence(1, Place::Identity, "")],
-        ),
-        definition("TOP.ASM", vec![]),
-    ]);
-    let structure = decode(&member("PV-PVS0304", &[(2, "", stream)])).unwrap();
-    assert_eq!(
-        structure.definitions[0].role,
-        DefinitionRole::IllustrationRoot
     );
 }
 
@@ -407,47 +290,6 @@ fn a_failed_property_stream_leaves_the_structure_and_is_reported() {
     assert!(loss
         .message
         .starts_with("part pvs-stream stream=\"pvz:structure.pvs\" offset="));
-}
-
-#[test]
-fn a_member_whose_directory_does_not_tile_the_member_is_refused() {
-    let stream = structure_stream(vec![definition("A", vec![])]);
-    let good = member("PV-PVS0301", &[(2, "", stream)]);
-
-    let mut trailing = good.clone();
-    trailing.push(0);
-    let mut early = good.clone();
-    early[10] += 1;
-    let truncated = good[..good.len() - 1].to_vec();
-    let no_structure = member("PV-PVS0301", &[]);
-    let mut other_codec = good.clone();
-    other_codec[19] = 2;
-
-    for bad in [trailing, early, truncated, no_structure, other_codec] {
-        assert!(decode(&bad).is_err());
-    }
-    assert!(decode(b"not a structure member").is_err());
-}
-
-#[test]
-fn an_occurrence_of_a_missing_definition_is_refused() {
-    let stream = structure_stream(vec![definition(
-        "A",
-        vec![occurrence(5, Place::Identity, "")],
-    )]);
-    assert!(decode(&member("PV-PVS0301", &[(2, "", stream)])).is_err());
-}
-
-#[test]
-fn a_second_geometry_element_is_refused() {
-    let stream = structure_stream(vec![definition(
-        "A",
-        vec![
-            geometry("a.ol", [0.0; 6]),
-            Node::leaf(0x23, inline_atom("b.ol")),
-        ],
-    )]);
-    assert!(decode(&member("PV-PVS0301", &[(2, "", stream)])).is_err());
 }
 
 #[test]

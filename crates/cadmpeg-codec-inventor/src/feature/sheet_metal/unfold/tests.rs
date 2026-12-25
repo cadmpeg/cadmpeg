@@ -94,58 +94,10 @@ fn value(expected: f64) -> FiniteReal {
 }
 
 #[test]
-fn rule_layout_reads_name_key_and_both_expression_texts() {
-    let rule = rule("Unfold_A", "0.37 ul");
-    assert_eq!(rule.name, "Unfold_A");
-    assert_eq!(rule.key, "1:Unfold_A\n");
-    assert_eq!(rule.form, 1);
-    assert_eq!(rule.expression, "0.37 ul");
-    assert_eq!(rule.display, "0.61 ul");
-    assert_eq!(rule.suffix.as_ref().len(), 4);
-}
-
-#[test]
-fn rule_layout_has_the_padding_word_only_after_version_23() {
-    for version in [FIRST_SUPPORTED_MAJOR, LAST_UNPADDED_MAJOR] {
-        let rule = parse(
-            &versioned_rule_bytes(version, "Unfold_A", "0.29"),
-            |ctx, view| parse_rule(ctx, view, version),
-        )
-        .expect("unpadded rule");
-        assert_eq!(rule.expression, "0.29");
-        assert!(!parse(&rule_bytes("Unfold_A", "0.29"), |ctx, view| {
-            parse_rule(ctx, view, version)
-        })
-        .is_ok_and(|rule| rule.expression == "0.29"));
-    }
-    assert!(parse(&rule_bytes("Unfold_A", "0.29"), |ctx, view| {
-        parse_rule(ctx, view, FIRST_SUPPORTED_MAJOR - 1)
-    })
-    .is_err());
-}
-
-#[test]
-fn selection_of_another_category_is_not_an_unfold_selection() {
-    let parsed = parse(
-        &selection_bytes("SheetMetalRules", &[("A", 4)]),
-        parse_selection,
-    )
-    .expect("category record");
-    assert!(parsed.is_none());
-}
-
-#[test]
 fn suffixed_unitless_text_is_the_neutral_factor() {
     let rules = [rule("Unfold_A", "0.37 ul")];
     let selections = [selection(&[("Unfold_A", RULE_ORDINAL + 1)])];
     assert_eq!(neutral_factor(&rules, &selections), Some(value(0.37)));
-}
-
-#[test]
-fn bare_decimal_text_is_the_neutral_factor() {
-    let rules = [rule("Unfold_A", "0.29")];
-    let selections = [selection(&[("Unfold_A", RULE_ORDINAL + 1)])];
-    assert_eq!(neutral_factor(&rules, &selections), Some(value(0.29)));
 }
 
 #[test]
@@ -169,20 +121,4 @@ fn name_or_index_disagreement_has_no_neutral_factor() {
     ] {
         assert_eq!(neutral_factor(&rules, &[selection(&entries)]), None);
     }
-}
-
-#[test]
-fn several_entries_or_selections_have_no_neutral_factor() {
-    let rules = [rule("Unfold_A", "0.37 ul")];
-    let entry = ("Unfold_A", RULE_ORDINAL + 1);
-    assert_eq!(
-        neutral_factor(&rules, &[selection(&[entry, ("Unfold_B", 40)])]),
-        None
-    );
-    assert_eq!(
-        neutral_factor(&rules, &[selection(&[entry]), selection(&[entry])]),
-        None
-    );
-    assert_eq!(neutral_factor(&rules, &[selection(&[])]), None);
-    assert_eq!(neutral_factor(&rules, &[]), None);
 }

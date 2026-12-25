@@ -187,10 +187,9 @@ pub(crate) fn solid_with_cavity_partition() -> Vec<u8> {
     shell_regions_partition(b'V', false)
 }
 
-pub(crate) fn solid_regions_with_void_shell_partition() -> Vec<u8> {
-    shell_regions_partition(b'S', true)
-}
-
+/// A body with a region of type `S` owning shell 3 and a region of type
+/// `second` owning shell 6, each shell with one face, then the exterior void
+/// region, which owns shell 11 without a face when `exterior_shell` is set.
 fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     let mut bytes = body_partition(1, [1, 1, 1, 8, 1, 1]);
     for (shell, face, region) in [(3u16, 4u16, 8u16), (6, 7, 9)] {
@@ -547,19 +546,8 @@ pub(super) fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
     }
 }
 
-pub(crate) fn intersection_ring_partition() -> Vec<u8> {
-    intersection_ring_with(|bytes| {
-        node(bytes, 51, 10);
-        integer(bytes, 0);
-        pointers(bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(bytes, [0.0, 0.0, 0.0]);
-        vector(bytes, [0.0, 0.0, 1.0]);
-        real(bytes, 0.005);
-        vector(bytes, [1.0, 0.0, 0.0]);
-    })
-}
-
+/// `disc_partition` with a `SWEPT_SURF` (node 10) as an unused
+/// support: a line section (node 11) swept along +Z with a null scale.
 pub(crate) fn intersection_swept_support_partition() -> Vec<u8> {
     intersection_ring_with(|bytes| {
         node(bytes, 67, 10);

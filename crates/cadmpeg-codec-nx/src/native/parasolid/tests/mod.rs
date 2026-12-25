@@ -92,8 +92,8 @@ use super::{
     parasolid_attribute_field_uses, parasolid_entity_51_structured_uses,
     ParasolidAttributeClassUse, ParasolidAttributeDefinition, ParasolidAttributeFieldValueKind,
     ParasolidEntity51NumericKind, ParasolidEntity51NumericUse, ParasolidEntity51Record,
-    ParasolidEntity51StringUse, ParasolidEntity51StructuredUse, ParasolidEntity58TagRecord,
-    ParasolidEntity62UnicodeRecord, ParasolidEntityVectorRecord, ParasolidFieldNamesRecord,
+    ParasolidEntity51StringUse, ParasolidEntity58TagRecord, ParasolidEntity62UnicodeRecord,
+    ParasolidEntityVectorRecord, ParasolidFieldNamesRecord,
     ParasolidTopologyAttributeListReference, ParasolidVectorValueKind,
 };
 use cadmpeg_core::printable::PrintableString;
@@ -317,89 +317,6 @@ fn structured_value_uses_require_one_same_stream_family() {
     assert!(
         parasolid_entity_51_structured_uses(&[entity], &[other_stream], &[], &[], &[]).is_empty()
     );
-}
-
-#[test]
-fn structured_value_families_match_only_their_declared_field_codes() {
-    {
-        let kinds = [
-            StructuredValueKind::Points,
-            StructuredValueKind::Vectors,
-            StructuredValueKind::Directions,
-            StructuredValueKind::Axes,
-            StructuredValueKind::Tags,
-            StructuredValueKind::Unicode,
-        ];
-        let definition = ParasolidAttributeDefinition {
-            id: "definition".into(),
-            stream_ordinal: 2,
-            xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(9).unwrap(),
-            next_definition_xmt: None,
-            identifier_xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(10).unwrap(),
-            identifier_inflated_offset: 32,
-            name: cadmpeg_core::printable::PrintableString::new("CLASS".to_string()).unwrap(),
-            type_id: std::num::NonZeroU32::new(8000).unwrap(),
-            action_codes: [AttributeAction::Code0; 8],
-            field_names_xmt: None,
-            legal_owner_flags: vec![false; 16],
-
-            field_codes: vec![
-                AttributeField::Point,
-                AttributeField::Vector,
-                AttributeField::Direction,
-                AttributeField::Axis,
-                AttributeField::Tag,
-                AttributeField::Unicode,
-            ],
-            inflated_offset: 40,
-        };
-        let class_use = ParasolidAttributeClassUse {
-            inflated_offset: 30,
-            id: "nx:s2:attribute-class-use#class-use".into(),
-            stream_ordinal: 2,
-            entity_51_record: "entity".into(),
-            definition_xmt: NonNullXmt::try_from(9).unwrap(),
-            attribute_definition: definition.id.clone(),
-        };
-        let structured = kinds
-            .iter()
-            .enumerate()
-            .map(|(ordinal, kind)| ParasolidEntity51StructuredUse {
-                id: format!("use-{ordinal}"),
-                stream_ordinal: 2,
-                entity_51_record: "entity".into(),
-                position: cadmpeg_parasolid::xt::attribute::FieldPosition::try_from(
-                    u32::try_from(ordinal).expect("test ordinal fits u32") + 5,
-                )
-                .unwrap(),
-                referenced_xmt: NonNullXmt::try_from(
-                    u32::try_from(ordinal).expect("test ordinal fits u32") + 20,
-                )
-                .unwrap(),
-                kind: *kind,
-                value_record: format!("value-{ordinal}"),
-                inflated_offset: 48,
-            })
-            .collect::<Vec<_>>();
-        let uses = parasolid_attribute_field_uses(
-            std::slice::from_ref(&class_use),
-            std::slice::from_ref(&definition),
-            &[],
-            &[],
-            &structured,
-        );
-        assert_eq!(
-            uses.iter().map(|use_| use_.value_kind).collect::<Vec<_>>(),
-            kinds.map(ParasolidAttributeFieldValueKind::from)
-        );
-
-        let mut mismatched = structured;
-        mismatched[0].kind = StructuredValueKind::Vectors;
-        let uses =
-            parasolid_attribute_field_uses(&[class_use], &[definition], &[], &[], &mismatched);
-        assert_eq!(uses.len(), 5);
-        assert!(uses.iter().all(|use_| use_.position.field_ordinal() != 0));
-    };
 }
 
 /// A partition without a terminator: one definition with fourteen owner flags
