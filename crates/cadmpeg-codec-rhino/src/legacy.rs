@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino V1 flat geometry and direct-record decoding.
 
+mod annotations;
+mod preclass;
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -548,16 +551,20 @@ fn v1_annotation(
     }
 }
 
-/// The identity of the retained record of `chunk`.
-fn v1_record_id(chunk: &crate::chunks::Chunk) -> UnknownId {
+/// The type and the offset of `chunk`, which name its records.
+fn v1_record_key(chunk: &crate::chunks::Chunk) -> IdentityKey {
     let typecode = chunk.typecode.to_be_bytes();
     let header = chunk.header_start.to_be_bytes();
-    let key = IdentityKey::hex_byte(typecode[0])
+    IdentityKey::hex_byte(typecode[0])
         .with_hex_bytes(&typecode[1..])
-        .dash(IdentityKey::hex_byte(header[0]).with_hex_bytes(&header[1..]));
+        .dash(IdentityKey::hex_byte(header[0]).with_hex_bytes(&header[1..]))
+}
+
+/// The identity of the retained record of `chunk`.
+fn v1_record_id(chunk: &crate::chunks::Chunk) -> UnknownId {
     UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "legacy", "record"),
-        key,
+        v1_record_key(chunk),
     )
 }
 
@@ -1391,10 +1398,7 @@ fn v1_direct_record(
         }
     };
     Ok(V1DirectRecord {
-        id: format!(
-            "rhino:legacy:v1-record#{:08x}-{:016x}",
-            chunk.typecode, chunk.header_start
-        ),
+        id: format!("rhino:legacy:v1-record#{}", v1_record_key(chunk)),
         source_offset: cadmpeg_core::decode::u64_from_index(chunk.header_start),
         typecode: chunk.typecode,
         document_scale: document_scale.positive(),
@@ -1910,6 +1914,17 @@ fn legacy_brep(
     Ok((brep, warnings))
 }
 
+/// The source of an entity that the retained record `record` states.
+fn v1_association(record: &UnknownId) -> Result<SourceObjectAssociation, CodecError> {
+    Ok(SourceObjectAssociation {
+        geometry_role: None,
+        format: cadmpeg_ir::codec_id!("rhino"),
+        object_id: cadmpeg_core::text::NonBlankString::new(record.as_str().to_owned())
+            .ok_or_else(|| CodecError::malformed("V1 record identity is blank"))?,
+        instance_path: Vec::new(),
+    })
+}
+
 /// Adds the topology of `brep`, which the source record `record` states in
 /// millimetres, to `ir`, and returns its losses.
 fn transfer_brep(
@@ -1921,13 +1936,7 @@ fn transfer_brep(
     record: &UnknownId,
 ) -> Result<Vec<LossNote>, CodecError> {
     let ctx = expand.ctx();
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new(record.as_str().to_owned())
-            .ok_or_else(|| CodecError::malformed("V1 record identity is blank"))?,
-        instance_path: Vec::new(),
-    };
+    let association = v1_association(record)?;
     let staged = crate::decode::stage_brep(crate::decode::BrepTransferInput {
         expand,
         data: expand.data(),
@@ -2119,6 +2128,136 @@ fn legacy_mesh(
     .map_err(|err| CodecError::Malformed(err.to_string()))
 }
 
+/// Adds a body of one edge on `curve` to `ir`.
+fn push_wire_curve(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    key: &str,
+    curve: NurbsCurve,
+) -> Result<(), CodecError> {
+    ctx.charge_entities(9, "Rhino V1 curve topology")?;
+    let entity = legacy_identity_key(key)?;
+    let body = legacy_identity_key(format!("curve-{key}"))?;
+    let ends = [
+        legacy_identity_key(format!("{key}.start"))?,
+        legacy_identity_key(format!("{key}.end"))?,
+    ];
+    let curve_id = cadmpeg_ir::ids::CurveId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
+        entity.clone(),
+    );
+    let edge_id = cadmpeg_ir::ids::EdgeId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "edge"),
+        entity,
+    );
+    let vertices = ends.clone().map(|end| {
+        cadmpeg_ir::ids::VertexId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
+            end,
+        )
+    });
+    let points = ends.map(|end| {
+        cadmpeg_ir::ids::PointId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
+            end,
+        )
+    });
+    let carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some(curve_domain(&curve)?))
+            .map_err(CodecError::malformed)?;
+    let positions = curve_ends(ctx, &curve)?;
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: curve_id,
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        source_object: None,
+    });
+    for ((vertex, point), position) in vertices.iter().zip(points).zip(positions) {
+        ir.geometry
+            .points
+            .push(Point::new(point.clone(), position, None));
+        ir.geometry.vertices.push(Vertex {
+            id: vertex.clone(),
+            point,
+            tolerance: None,
+        });
+    }
+    let [start, end] = vertices;
+    ir.geometry.edges.push(Edge {
+        id: edge_id.clone(),
+        carrier,
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
+        tolerance: None,
+    });
+    ir.geometry.push_wire_body(
+        WireBodyIds {
+            body: cadmpeg_ir::ids::BodyId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
+                body.clone(),
+            ),
+            region: cadmpeg_ir::ids::RegionId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
+                body.clone(),
+            ),
+            shell: cadmpeg_ir::ids::ShellId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
+                body,
+            ),
+        },
+        vec![edge_id],
+        Vec::new(),
+    );
+    Ok(())
+}
+
+/// Adds what the direct record `record` states to `ir` under `key`, and returns
+/// its losses.
+fn transfer_direct(
+    expand: crate::mesh::MeshExpand<'_>,
+    ir: &mut CadIr,
+    annotations: &mut cadmpeg_ir::Annotations,
+    chunk: &crate::chunks::Chunk,
+    record: &V1DirectRecord,
+    key: &str,
+    scale: MillimeterScale,
+) -> Result<Vec<LossNote>, CodecError> {
+    let ctx = expand.ctx();
+    let offset = chunk.header_start;
+    match &record.payload {
+        V1DirectPayload::Annotation(payload) => annotations::transfer(
+            ctx,
+            ir,
+            annotations,
+            chunk,
+            (&record.id, &v1_record_key(chunk)),
+            payload,
+            scale,
+        ),
+        V1DirectPayload::NurbsCurve(curve) => {
+            let curve = preclass::curve(curve, scale, offset).map_err(geometry_error)?;
+            push_wire_curve(ctx, ir, key, curve)?;
+            Ok(Vec::new())
+        }
+        V1DirectPayload::NurbsSurface(surface) => {
+            let surface = preclass::surface(surface, scale, offset).map_err(geometry_error)?;
+            ctx.charge_entities(1, "Rhino V1 surface")?;
+            ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+                id: cadmpeg_ir::ids::SurfaceId::compose(
+                    &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+                    legacy_identity_key(key)?,
+                ),
+                geometry: TypedSurface::Nurbs(surface).into_geometry(),
+                source_object: Some(v1_association(&v1_record_id(chunk))?),
+            });
+            Ok(Vec::new())
+        }
+        V1DirectPayload::NurbsBrep(brep) => {
+            let brep = preclass::brep(brep, chunk, scale).map_err(geometry_error)?;
+            transfer_brep(expand, ir, annotations, &brep, key, &v1_record_id(chunk))
+        }
+    }
+}
+
 /// Decodes the V1 flat geometry stream.
 pub(crate) fn decode_v1(
     expand: crate::mesh::MeshExpand<'_>,
@@ -2176,6 +2315,8 @@ pub(crate) fn decode_v1(
     };
     let mut tolerance_losses = Vec::new();
     let mut brep_losses = Vec::new();
+    let mut direct_losses = Vec::new();
+    let mut direct_geometry = false;
     let mut annotations = cadmpeg_ir::Annotations::default();
     let mut scale = MillimeterScale::IDENTITY;
     while offset < data.len() {
@@ -2309,6 +2450,30 @@ pub(crate) fn decode_v1(
             match v1_direct_record(data, &chunk, scale) {
                 Ok(record) => {
                     ctx.charge_entities(1, "Rhino V1 direct record")?;
+                    match transfer_direct(
+                        expand,
+                        &mut ir,
+                        &mut annotations,
+                        &chunk,
+                        &record,
+                        &format!("legacy-direct-{:06}", direct_records.len()),
+                        scale,
+                    ) {
+                        Ok(mut losses) => {
+                            direct_losses.append(&mut losses);
+                            direct_geometry |=
+                                !matches!(record.payload, V1DirectPayload::Annotation(_));
+                        }
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(error) => {
+                            direct_losses.push(RhinoLossCode::ObjectFamilyNotTransferred.note(
+                                format_args!(
+                                    "V1 record {} is kept in native form only: {error}",
+                                    record.id
+                                ),
+                            ));
+                        }
+                    }
 
                     if matches!(
                         chunk.typecode,
@@ -2335,96 +2500,12 @@ pub(crate) fn decode_v1(
             match legacy_curve_segments(data, chunk.body().clone(), scale) {
                 Ok(segments) => {
                     for segment in segments {
-                        ctx.charge_entities(9, "Rhino V1 curve topology")?;
-
-                        let suffix = format!("legacy-{decoded_curves:06}");
-                        let suffix_key = legacy_identity_key(suffix.clone())?;
-                        let curve_id = {
-                            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::CurveId::compose(
-                                &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
-                                suffix_key.clone(),
-                            ))
-                        }?;
-                        let body_id = cadmpeg_ir::ids::BodyId::compose(
-                            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-                            legacy_identity_key(format!("curve-{suffix}"))?,
-                        );
-                        let region_id = cadmpeg_ir::ids::RegionId::compose(
-                            &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                            legacy_identity_key(format!("curve-{suffix}"))?,
-                        );
-                        let shell_id = cadmpeg_ir::ids::ShellId::compose(
-                            &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                            legacy_identity_key(format!("curve-{suffix}"))?,
-                        );
-                        let edge_id = {
-                            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::EdgeId::compose(
-                                &cadmpeg_ir::identity_namespace!("rhino", "object", "edge"),
-                                suffix_key.clone(),
-                            ))
-                        }?;
-                        let start_vertex = cadmpeg_ir::ids::VertexId::compose(
-                            &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
-                            legacy_identity_key(format!("{suffix}.start"))?,
-                        );
-                        let end_vertex = cadmpeg_ir::ids::VertexId::compose(
-                            &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
-                            legacy_identity_key(format!("{suffix}.end"))?,
-                        );
-                        let start_point = cadmpeg_ir::ids::PointId::compose(
-                            &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
-                            legacy_identity_key(format!("{suffix}.start"))?,
-                        );
-                        let end_point = cadmpeg_ir::ids::PointId::compose(
-                            &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
-                            legacy_identity_key(format!("{suffix}.end"))?,
-                        );
-                        let parameter_range = curve_domain(&segment)?;
-                        let [start, end] = curve_ends(ctx, &segment)?;
-                        ir.geometry.curves.push(Curve {
-                            parameter_range: None,
-                            id: curve_id.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(segment)),
-                            source_object: None,
-                        });
-                        ir.geometry.points.extend([
-                            Point::new(start_point.clone(), start, None),
-                            Point::new(end_point.clone(), end, None),
-                        ]);
-                        ir.geometry.vertices.extend([
-                            Vertex {
-                                id: start_vertex.clone(),
-                                point: start_point,
-                                tolerance: None,
-                            },
-                            Vertex {
-                                id: end_vertex.clone(),
-                                point: end_point,
-                                tolerance: None,
-                            },
-                        ]);
-                        ir.geometry.edges.push(Edge {
-                            id: edge_id.clone(),
-                            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                                Some(curve_id),
-                                Some(parameter_range),
-                            )
-                            .map_err(CodecError::malformed)?,
-                            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                                start_vertex,
-                                end_vertex,
-                            )),
-                            tolerance: None,
-                        });
-                        ir.geometry.push_wire_body(
-                            WireBodyIds {
-                                body: body_id,
-                                region: region_id,
-                                shell: shell_id,
-                            },
-                            vec![edge_id],
-                            Vec::new(),
-                        );
+                        push_wire_curve(
+                            ctx,
+                            &mut ir,
+                            &format!("legacy-{decoded_curves:06}"),
+                            segment,
+                        )?;
                         decoded_curves += 1;
                     }
                     records.keep_typed(&chunk)?;
@@ -2524,6 +2605,7 @@ pub(crate) fn decode_v1(
     }
     losses.append(&mut tolerance_losses);
     losses.append(&mut brep_losses);
+    losses.append(&mut direct_losses);
     let mut notes = Vec::new();
     notes.push(format!("decoded {decoded} V1 point records, {decoded_curves} curve segments, {decoded_meshes} meshes, and {decoded_breps} Breps"));
     if !direct_records.is_empty() {
@@ -2581,7 +2663,11 @@ pub(crate) fn decode_v1(
         body: {
             let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
-                decoded > 0 || decoded_curves > 0 || decoded_meshes > 0 || decoded_breps > 0,
+                direct_geometry
+                    || decoded > 0
+                    || decoded_curves > 0
+                    || decoded_meshes > 0
+                    || decoded_breps > 0,
             ));
             body.coverage = coverage;
             body.losses = losses;
@@ -2623,6 +2709,7 @@ mod tests {
     use crate::loss::RhinoLossCode;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::unknown::part::Cause;
     use cadmpeg_test_support::{wire, EditableDecodeResult};
@@ -3087,22 +3174,83 @@ mod tests {
     }
 
     fn rhinoio_curve_object() -> Vec<u8> {
+        rhinoio_line(false, &[&[0.0, 0.0, 0.0], &[1.0, 2.0, 3.0]])
+    }
+
+    /// A pre-class curve of order 2 with the stored `poles`. A rational pole
+    /// ends with its weight.
+    fn rhinoio_line(rational: bool, poles: &[&[f64]; 2]) -> Vec<u8> {
+        let dimension = poles[0].len() - usize::from(rational);
         let mut body = 100_i32.to_le_bytes().to_vec();
-        body.extend(3_i32.to_le_bytes());
-        body.extend(0_i32.to_le_bytes());
+        body.extend(
+            i32::try_from(dimension)
+                .expect("fixture value fits i32")
+                .to_le_bytes(),
+        );
+        body.extend(i32::from(rational).to_le_bytes());
         body.extend(2_i32.to_le_bytes());
         body.extend(2_i32.to_le_bytes());
         body.extend(0_i32.to_le_bytes());
         for value in [0.0_f64, 1.0] {
             body.extend(value.to_le_bytes());
         }
-        for point in [[0.0_f64, 0.0, 0.0], [1.0, 2.0, 3.0]] {
-            for value in point {
-                body.extend(value.to_le_bytes());
-            }
+        for value in poles.iter().copied().flatten() {
+            body.extend(value.to_le_bytes());
         }
         let data = chunk(TCODE_RHINOIO_OBJECT_DATA, &body);
         chunk(TCODE_RHINOIO_OBJECT_NURBS_CURVE, &data)
+    }
+
+    /// A pre-class Brep of one unit square on [`rhinoio_surface_object`], whose
+    /// edges run round the square.
+    fn rhinoio_square_brep() -> Vec<u8> {
+        let corners = [[0.0_f64, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let int = |body: &mut Vec<u8>, values: &[i32]| {
+            body.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+        };
+        let real = |body: &mut Vec<u8>, values: &[f64]| {
+            body.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+        };
+        let sides = || (0..4_usize).map(|side| (corners[side], corners[(side + 1) % 4]));
+        let mut body = 101_i32.to_le_bytes().to_vec();
+        int(&mut body, &[4]);
+        for ([a, b], [c, d]) in sides() {
+            int(&mut body, &[1]);
+            body.extend(rhinoio_line(false, &[&[a, b], &[c, d]]));
+        }
+        int(&mut body, &[4]);
+        for ([a, b], [c, d]) in sides() {
+            int(&mut body, &[1]);
+            body.extend(rhinoio_line(false, &[&[a, b, 0.0], &[c, d, 0.0]]));
+        }
+        int(&mut body, &[1]);
+        body.extend(rhinoio_surface_object());
+        int(&mut body, &[4]);
+        for (index, [x, y]) in (0_i32..).zip(corners) {
+            int(&mut body, &[index]);
+            real(&mut body, &[x, y, 0.0]);
+            int(&mut body, &[2, (index + 3) % 4, index]);
+            real(&mut body, &[0.001]);
+        }
+        int(&mut body, &[4]);
+        for index in 0_i32..4 {
+            int(&mut body, &[index, index]);
+            real(&mut body, &[0.0, 1.0]);
+            int(&mut body, &[index, (index + 1) % 4, 1, index]);
+            real(&mut body, &[0.002]);
+        }
+        int(&mut body, &[4]);
+        for index in 0_i32..4 {
+            int(&mut body, &[index, index]);
+            real(&mut body, &[0.0, 1.0]);
+            int(&mut body, &[index, index, (index + 1) % 4, 0, 1, 0, 0]);
+            real(&mut body, &[0.0; 10]);
+        }
+        int(&mut body, &[1, 0, 4, 0, 1, 2, 3, 1, 0]);
+        int(&mut body, &[1, 0, 1, 0, 0, 0]);
+        real(&mut body, &[0.0, 0.0, 0.0, 1.0, 1.0, 0.0]);
+        let data = chunk(TCODE_RHINOIO_OBJECT_DATA, &body);
+        chunk(TCODE_RHINOIO_OBJECT_BREP, &data)
     }
 
     fn rhinoio_surface_object() -> Vec<u8> {
@@ -3810,6 +3958,115 @@ mod tests {
             .any(|record| record
                 .data()
                 .is_some_and(|data| data.ends_with(&[0xde, 0xad]))));
+    }
+
+    #[test]
+    fn v1_preclass_curve_and_surface_give_neutral_geometry() {
+        let mut bytes = archive(&[]);
+        bytes.extend(rhinoio_line(
+            true,
+            &[&[0.0, 0.0, 0.0, 1.0], &[2.0, 4.0, 6.0, 2.0]],
+        ));
+        bytes.extend(rhinoio_surface_object());
+        let result = sealed_v1(&bytes, "V1 pre-class curve and surface");
+        let geometry = &result.ir().geometry;
+        assert_eq!(geometry.bodies.len(), 1, "{:?}", result.report());
+        assert_eq!(geometry.edges.len(), 1);
+        // The stored coordinates are multiplied by the weight.
+        assert_eq!(
+            geometry
+                .points
+                .iter()
+                .map(|point| point.position().get())
+                .collect::<Vec<_>>(),
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 2.0, 3.0)]
+        );
+        let [surface] = geometry.surfaces.as_slice() else {
+            panic!("one surface: {:?}", geometry.surfaces);
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &surface.geometry
+        else {
+            panic!("a NURBS surface");
+        };
+        assert_eq!((surface.u_degree(), surface.v_degree()), (1, 1));
+        assert!(result.report().losses.is_empty(), "{:?}", result.report());
+    }
+
+    #[test]
+    fn v1_preclass_brep_gives_neutral_topology() {
+        let mut bytes = archive(&[]);
+        bytes.extend(rhinoio_square_brep());
+        let result = sealed_v1(&bytes, "V1 pre-class Brep");
+        let geometry = &result.ir().geometry;
+        assert_eq!(geometry.bodies.len(), 1, "{:?}", result.report());
+        assert_eq!(geometry.faces.len(), 1);
+        assert_eq!(geometry.loops.len(), 1);
+        assert_eq!(geometry.coedges.len(), 4);
+        assert_eq!(geometry.edges.len(), 4);
+        assert_eq!(geometry.vertices.len(), 4);
+        assert_eq!(geometry.pcurves.len(), 4);
+        for edge in &geometry.edges {
+            assert_eq!(
+                edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
+                Some(0.002)
+            );
+        }
+        assert!(result.report().losses.is_empty(), "{:?}", result.report());
+        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
+        assert!(report.is_ok(), "{report:?}");
+    }
+
+    #[test]
+    fn v1_annotations_give_presentations_and_dimensions() {
+        use cadmpeg_ir::pmi::{PmiDefinition, PmiQuantity, PmiValue, PresentationForm};
+
+        let mut bytes = archive(&[]);
+        for record in v1_annotation_records() {
+            bytes.extend(record);
+        }
+        let result = sealed_v1(&bytes, "V1 annotations");
+        let pmi = &result.ir().model.pmi;
+        let presentations = pmi
+            .iter()
+            .filter_map(|annotation| match &annotation.definition {
+                PmiDefinition::Presentation(presentation) => Some(presentation),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(presentations.len(), 5, "{:?}", result.report());
+        assert!(presentations.iter().any(|shown| {
+            matches!(shown.form, Some(PresentationForm::Note))
+                && shown.text.as_deref() == Some("text")
+        }));
+        assert!(presentations.iter().any(|shown| matches!(
+            &shown.form,
+            Some(PresentationForm::Leader { path })
+                if path.iter().map(|point| point.get()).eq([[0.0, 0.0], [1.0, 2.0]])
+        )));
+        let nominals = pmi
+            .iter()
+            .filter_map(|annotation| match &annotation.definition {
+                PmiDefinition::Dimension(dimension) => Some(dimension.literal_nominal()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(nominals.len(), 3);
+        // The distance from point 1 to point 3, the angle, and the radius from
+        // point 0 to point 1.
+        for (value, quantity) in [
+            (2.0, PmiQuantity::Length),
+            (0.5, PmiQuantity::Angle),
+            (1.0, PmiQuantity::Length),
+        ] {
+            assert!(
+                nominals.contains(&PmiValue::new(value, quantity)),
+                "{value}: {nominals:?}"
+            );
+        }
+        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
+        assert!(report.is_ok(), "{report:?}");
     }
 
     #[test]

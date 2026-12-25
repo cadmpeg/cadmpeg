@@ -2282,6 +2282,22 @@ The annotation byte-count strings are not NUL-terminated in the payload. Any
 following V1 attribute or material chunks remain inside the containing direct
 chunk and follow the object-specific fields.
 
+A V1 annotation has the fields of an obsolete V2 annotation, with points of
+three coordinates in the entity plane; the third coordinate is ignored. In a
+linear dimension, the types `2`, `3`, `5`, and `10` measure along one direction
+of the plane, as V2 type `1` does. Every other type measures between the
+points, as V2 type `2` does. In a radial dimension, type `7` is a diameter and
+type `8` is a radius. The points have the roles of the V2 family. A plane
+coordinate whose absolute value is greater than `1.0e10` stands for the value
+of the default plane: origin `(0, 0, 0)`, x axis `(1, 0, 0)`, y axis
+`(0, 1, 0)`. The plane uses the unit vectors of the two stored axes, and its z
+axis is their unit product.
+
+CADIR decision: a V1 dimension is a dimension annotation, and a V1 text or
+leader is a presentation, as their V2 counterparts are. A text without
+characters and a leader of fewer than two points show nothing and have no
+annotation. The record stays in `native.rhino` with every stored field.
+
 Each pre-class NURBS curve or surface record contains one
 `TCODE_RHINOIO_OBJECT_DATA` child. Its wire version is `100` or `101` after
 clearing bit `0x100`. The curve child stores:
@@ -2296,6 +2312,9 @@ i32 flag (0)
 (order + control-point count - 2) × f64 knots
 control-point count × (dimension + rational form) × f64 control values
 ```
+
+The control values of a rational curve or surface are homogeneous: each
+coordinate is multiplied by the weight, which follows the coordinates.
 
 The surface child stores the same wire version, dimension, rational form, and
 flag, followed by U order, V order, U control-point count, and V control-point
@@ -2381,6 +2400,14 @@ face count × {
 }
 2 × 3 × f64 bounding-box points
 ```
+
+The curve of a 2D-curve or a 3D-curve entry joins its segments in stored order.
+The legacy isocurve flag and the old trim points repeat what the parameter
+curve states.
+
+CADIR decision: a pre-class curve is a wire body, a pre-class surface is a
+surface carrier, and a pre-class Brep is a body. A record that does not form
+its geometry stays in `native.rhino`, with a loss that states the reason.
 
 In this direct pre-class Brep record, the vertex table and the vertex-index
 fields on edges and trims identify shared vertices by their stored source

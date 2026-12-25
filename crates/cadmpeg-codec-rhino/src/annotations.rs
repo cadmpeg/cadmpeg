@@ -414,19 +414,96 @@ fn decode_legacy_annotation(
     Ok(value)
 }
 
-struct V2AnnotationPayload {
-    base: crate::dimensions::V2Annotation,
-    text: Option<V2Text>,
+pub(crate) struct V2AnnotationPayload {
+    pub(crate) base: crate::dimensions::V2Annotation,
+    pub(crate) text: Option<V2Text>,
 }
 
 #[derive(Debug, Serialize)]
-struct V2Text {
+pub(crate) struct V2Text {
     #[serde(rename = "v2_face_name")]
-    face_name: String,
+    pub(crate) face_name: String,
     #[serde(rename = "v2_font_weight")]
-    font_weight: i32,
+    pub(crate) font_weight: i32,
     #[serde(rename = "v2_text_height")]
-    text_height: FiniteReal,
+    pub(crate) text_height: FiniteReal,
+}
+
+/// The record `id` of an annotation of the V2 `class`, without the identity of
+/// its object.
+fn v2_record(
+    id: String,
+    source_offset: u64,
+    class: Uuid,
+    V2AnnotationPayload { base, text }: V2AnnotationPayload,
+) -> AnnotationRecord {
+    let general = class == crate::dimensions::V2_ANNOTATION;
+    let kind = if class == crate::dimensions::V2_LEADER || (general && base.kind == 6) {
+        AnnotationKind::Leader
+    } else if class == crate::dimensions::V2_TEXT_OBJECT || (general && base.kind == 7) {
+        AnnotationKind::Text
+    } else {
+        AnnotationKind::Annotation
+    };
+    let rich_text = crate::dimensions::v2_effective_text(&base);
+    let mut leader_points = Vec::new();
+    if matches!(kind, AnnotationKind::Leader) {
+        leader_points.extend(
+            base.points
+                .into_iter()
+                .map(cadmpeg_ir::units::FiniteVector::finite_components),
+        );
+    }
+    AnnotationRecord {
+        id,
+        source_offset,
+        source_uuid: String::new(),
+        kind,
+        rich_text,
+        plane_origin: base.plane.origin,
+        plane_x_axis: base.plane.xaxis,
+        plane_y_axis: base.plane.yaxis,
+        plane_z_axis: base.plane.zaxis,
+        plane_equation: base.plane.equation,
+        dimstyle_uuid: None,
+        annotation_type: base.kind,
+        text_rectangle_width: FiniteReal::ZERO,
+        text_rotation_radians: FiniteReal::ZERO,
+        horizontal_alignment: 0,
+        vertical_alignment: 0,
+        wrapped: false,
+        horizontal_direction: plane_horizontal_direction(base.plane),
+        allow_text_scaling: false,
+        legacy_text_display_mode: None,
+        legacy_user_text: Some(base.user_text),
+        legacy_user_positioned_text: Some(base.user_positioned_text),
+        legacy_style_index: None,
+        legacy_text_height: None,
+        legacy_justification: None,
+        v2_default_text: Some(base.default_text),
+        v2_text: text,
+        v5_text_extra: None,
+        leader_points,
+        links: Vec::new(),
+    }
+}
+
+/// The presentation of a text or a leader that the V1 record `id` states in the
+/// fields of the V2 `class`.
+pub(crate) fn v1_note(
+    id: String,
+    source_offset: u64,
+    class: Uuid,
+    payload: V2AnnotationPayload,
+) -> Result<pmi::Note, CodecError> {
+    pmi::Source {
+        order: 0,
+        name: "",
+        visible: None,
+        space: Space::Model,
+        layouts: &Layouts::without_pages(),
+    }
+    .annotation(&v2_record(id, source_offset, class, payload))
 }
 
 fn decode_v2_annotation(
@@ -664,7 +741,8 @@ pub(crate) fn install(
         let space = Space::of(&object.attributes);
         let source = pmi::Source {
             order: source_order,
-            identity,
+            name: &identity.name,
+            visible: identity.shown(),
             space,
             layouts,
         };
@@ -870,67 +948,15 @@ pub(crate) fn install(
                         continue;
                     }
                 };
-                let is_leader = object.class_uuid == crate::dimensions::V2_LEADER
-                    || (object.class_uuid == crate::dimensions::V2_ANNOTATION
-                        && value.base.kind == 6);
-                let is_text = object.class_uuid == crate::dimensions::V2_TEXT_OBJECT
-                    || (object.class_uuid == crate::dimensions::V2_ANNOTATION
-                        && value.base.kind == 7);
-                let kind = if is_leader {
-                    AnnotationKind::Leader
-                } else if is_text {
-                    AnnotationKind::Text
-                } else {
-                    AnnotationKind::Annotation
-                };
-                let rich_text = crate::dimensions::v2_effective_text(&value.base);
-                let leader_points = if is_leader {
-                    let mut points = Vec::new();
-                    points.extend(
-                        value
-                            .base
-                            .points
-                            .into_iter()
-                            .map(cadmpeg_ir::units::FiniteVector::finite_components),
-                    );
-                    points
-                } else {
-                    Vec::new()
-                };
-
                 let (links, key, source_uuid) = record_identity(identity);
-                let record = AnnotationRecord {
-                    id: format!("rhino:document:annotation#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
-                    source_uuid,
-                    kind,
-                    rich_text,
-                    plane_origin: value.base.plane.origin,
-                    plane_x_axis: value.base.plane.xaxis,
-                    plane_y_axis: value.base.plane.yaxis,
-                    plane_z_axis: value.base.plane.zaxis,
-                    plane_equation: value.base.plane.equation,
-                    dimstyle_uuid: None,
-                    annotation_type: value.base.kind,
-                    text_rectangle_width: FiniteReal::ZERO,
-                    text_rotation_radians: FiniteReal::ZERO,
-                    horizontal_alignment: 0,
-                    vertical_alignment: 0,
-                    wrapped: false,
-                    horizontal_direction: plane_horizontal_direction(value.base.plane),
-                    allow_text_scaling: false,
-                    legacy_text_display_mode: None,
-                    legacy_user_text: Some(value.base.user_text),
-                    legacy_user_positioned_text: Some(value.base.user_positioned_text),
-                    legacy_style_index: None,
-                    legacy_text_height: None,
-                    legacy_justification: None,
-                    v2_default_text: Some(value.base.default_text),
-                    v2_text: value.text,
-                    v5_text_extra: None,
-                    leader_points,
-                    links,
-                };
+                let mut record = v2_record(
+                    format!("rhino:document:annotation#{key}"),
+                    cadmpeg_core::decode::u64_from_index(object.range.start),
+                    object.class_uuid,
+                    value,
+                );
+                record.source_uuid = source_uuid;
+                record.links = links;
                 notes.push(source.annotation(&record)?);
                 annotations.push(record);
             }
