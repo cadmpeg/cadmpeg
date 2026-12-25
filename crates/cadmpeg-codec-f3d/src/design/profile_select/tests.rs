@@ -49,7 +49,7 @@ mod later_curve_boundary;
 mod loft_sketch_profile_binding;
 mod native_profile_picks;
 mod only_profile;
-mod resolution_rules;
+pub(super) mod resolution_rules;
 mod revolve_axis;
 mod selection_fixtures;
 mod spatial_transition;

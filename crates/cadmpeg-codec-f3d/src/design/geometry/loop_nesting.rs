@@ -3,10 +3,11 @@
 //! nesting.
 
 use super::{
-    nested_or_apart, profile_boundary, strict_nesting, CodecError, DecodeContext, ProfileEntities,
-    ProfileGeometryWork,
+    nested_or_apart, profile_boundary, strict_nesting, CodecError, DecodeContext, ProfileBoundary,
+    ProfileEntities, ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
 
 /// The atomic whole-loop regions that cover `regions`, when a region holds a
 /// sketch loop that its hole list does not account for.
@@ -109,6 +110,27 @@ pub(in crate::design) fn atomic_loop_regions(
         divided = true;
     }
     Ok(divided.then_some(atomic))
+}
+
+/// Whether every two of `loops`, closed loops of lines and arcs on one plane,
+/// provably lie apart: they do not meet, and neither is inside the other. One
+/// arc alone is a full circle.
+pub(in crate::design) fn loops_lie_apart(loops: Vec<Vec<PlanarSegment>>) -> bool {
+    let boundaries = loops
+        .into_iter()
+        .map(|segments| match segments.as_slice() {
+            [PlanarSegment::Arc { center, radius, .. }] => ProfileBoundary::Circle {
+                center: *center,
+                radius: *radius,
+            },
+            _ => ProfileBoundary::CircularArcLoop(segments),
+        })
+        .collect::<Vec<_>>();
+    boundaries.iter().enumerate().all(|(index, left)| {
+        boundaries[index + 1..]
+            .iter()
+            .all(|right| left.is_provably_disjoint(right))
+    })
 }
 
 fn index(profile: u32, len: usize) -> Option<usize> {

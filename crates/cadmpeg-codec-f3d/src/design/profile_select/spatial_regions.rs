@@ -2,9 +2,9 @@
 //! Resolve an Extrude sketch-profile frame on a spatial Sketch to spatial
 //! profile indices.
 //!
-//! The candidate profiles come from the stored selection: the scope's
-//! selection groups, the frame's nested region selection, or every profile
-//! when the frame has neither. Profiles whose boundaries trace the same
+//! The candidate profiles come from the stored selection: the frame's nested
+//! region selection, else the scope's selection groups, or every profile when
+//! the frame has neither. Profiles whose boundaries trace the same
 //! geometry as an earlier candidate are one region and are named once. When
 //! the far caps of the Extrude transition certify the union of the
 //! candidates, the candidates are stated as certified. Candidates from the
@@ -47,14 +47,14 @@ pub(super) enum SpatialFrameProfiles {
     Assumed(Vec<u32>),
 }
 
-/// The spatial profile indices of `frame`, from `grouped` when the scope's
-/// selection groups resolved them. `None` keeps the frame native.
+/// The spatial profile indices of `frame`, from `named` when its stored rings
+/// or the scope's selection groups resolved them. `None` keeps the frame native.
 pub(super) fn certified_profiles(
     frame: &SpatialFrame<'_>,
-    grouped: Option<Vec<u32>>,
+    named: Option<Vec<u32>>,
 ) -> Option<SpatialFrameProfiles> {
-    let (candidates, stored) = match grouped {
-        Some(grouped) => (grouped, true),
+    let (candidates, stored) = match named {
+        Some(named) => (named, true),
         None if frame.operand.region_selection.is_some() => (stored_region_profiles(frame)?, true),
         None => {
             let count = u32::try_from(frame.sketch.profiles.len()).ok()?;
@@ -86,7 +86,7 @@ pub(super) fn certified_profiles(
 /// must name exactly the curves of one spatial profile boundary. A selected
 /// region with hole rings, a member that names no curve of the Sketch, or a
 /// ring that is not one profile boundary leaves the selection unresolved.
-fn stored_region_profiles(frame: &SpatialFrame<'_>) -> Option<Vec<u32>> {
+pub(super) fn stored_region_profiles(frame: &SpatialFrame<'_>) -> Option<Vec<u32>> {
     let selection = frame.operand.region_selection.as_ref()?;
     let owner = u32::try_from(frame.operand.entity_id.suffix()).ok()?;
     let mut ordinals = Vec::new();

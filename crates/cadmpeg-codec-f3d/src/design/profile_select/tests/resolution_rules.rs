@@ -25,7 +25,9 @@ use crate::records::topology::extrude_selection::{
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-pub(super) fn extrude_group(members: Vec<u32>) -> DesignExtrudeSelectionGroup {
+pub(in crate::design::profile_select) fn extrude_group(
+    members: Vec<u32>,
+) -> DesignExtrudeSelectionGroup {
     let member_offsets = vec![37; members.len()];
     DesignExtrudeSelectionGroup::try_from(DesignExtrudeSelectionGroupWire {
         id: "f3d:Design/BulkStream.dat:selection-group#9".into(),
@@ -84,7 +86,7 @@ pub(super) fn circle_entity(
     )
 }
 
-pub(super) fn make_member(
+pub(in crate::design::profile_select) fn make_member(
     group_record_index: u32,
     ordinal: u32,
     record_index: u32,
