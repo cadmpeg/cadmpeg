@@ -16,7 +16,7 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
@@ -946,21 +946,16 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         if image.data.is_empty() {
             return Ok(None);
         }
-        self.ctx
-            .retain_bytes(u64_from_index(image.data.len()), RETAIN_DRAWING)?;
-        let Some(data) = AssetData::new(image.data.to_vec()) else {
-            return Ok(None);
-        };
         let id = self.alloc_asset();
-        let name = NonBlankString::new(latin1(image.name));
-        let media_type = NonBlankString::new(media);
-        self.assets.push(Asset {
-            id: id.clone(),
-            name,
-            media_type,
-            content: AssetContent::Embedded { data },
-            native_ref: None,
-        });
+        let name = latin1(image.name);
+        self.assets.extend(Asset::embed(
+            self.ctx,
+            RETAIN_DRAWING,
+            id.clone(),
+            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+            Some(media),
+            image.data,
+        )?);
         Ok(Some(id))
     }
 

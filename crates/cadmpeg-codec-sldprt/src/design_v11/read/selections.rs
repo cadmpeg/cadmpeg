@@ -447,6 +447,18 @@ impl Read<'_> {
         children.unwrap_or_default().to_vec()
     }
 
+    /// The faces that the components of the object of `record` name. `None`
+    /// where one names another kind of entity.
+    pub(in crate::design_v11) fn walked_faces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let faces = exact.entities_in(&lane.id, &span)?;
+        faces.iter().all(|face| face.names_face()).then_some(faces)
+    }
+
     /// The edges that the object of the planar surface `record` names.
     pub(in crate::design_v11) fn surface_edges(
         &self,
