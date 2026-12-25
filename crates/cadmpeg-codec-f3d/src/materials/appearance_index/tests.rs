@@ -7,8 +7,8 @@ use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::topology::Color;
 
 use super::{AppearanceIndex, Selection};
-use crate::records::identity::{DesignEntityId, RecordedValue};
-use crate::records::references::{DesignMaterialAssignment, DesignVisualToken};
+use cadmpeg_f3d_native::records::identity::{DesignEntityId, RecordedValue};
+use cadmpeg_f3d_native::records::references::{DesignMaterialAssignment, DesignVisualToken};
 
 const BASE: &str = "abcdef01-2222-3333-4444-555555555555";
 const UPPER: &str = "ABCDEF01-2222-3333-4444-555555555555";

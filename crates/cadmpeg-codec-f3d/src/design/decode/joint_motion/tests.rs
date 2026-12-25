@@ -68,8 +68,8 @@ fn motion(out: &mut Vec<u8>, class_tag: [u8; 3], index: u32, joint: u32, codes: 
 
 #[test]
 fn the_version_of_a_joint_record_is_that_of_its_own_stream() {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::identity::{Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
     let row = |stream: &str, guid: &str, version: u32| {
         SegmentType::try_new(
             format!("f3d:{stream}/MetaStream.dat:design-type#200"),
@@ -91,9 +91,9 @@ fn the_version_of_a_joint_record_is_that_of_its_own_stream() {
     };
     let joint = JOINT_TYPE_GUID;
     let scope = |record| {
-        crate::records::feature::scope::DesignParameterScope::try_empty(
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
             "f3d:Design1/BulkStream.dat:design-parameter-scope#100",
-            crate::records::feature::scope::DesignFeatureKind::AsBuilt,
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt,
             record,
         )
         .unwrap()
@@ -154,7 +154,7 @@ fn a_further_occurrence_of_a_joint_keeps_its_own_values() {
 
 #[test]
 fn malformed_rest_lanes_keep_limits() {
-    use crate::records::feature::{
+    use cadmpeg_f3d_native::records::feature::{
         assembly::{
             DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyAxialOperandTarget,
             DesignAssemblyOperandFrame, DesignAssemblyOperandQualifier,
@@ -194,9 +194,9 @@ fn malformed_rest_lanes_keep_limits() {
         let stored = json::to_value(&lanes).unwrap();
         assert_eq!(stored["rest_malformed"], true);
         assert_eq!(
-            json::from_value::<crate::records::feature::joint_motion::DesignJointLimitLanes>(
-                stored
-            )
+            json::from_value::<
+                cadmpeg_f3d_native::records::feature::joint_motion::DesignJointLimitLanes,
+            >(stored)
             .unwrap(),
             lanes
         );
@@ -209,7 +209,7 @@ fn malformed_rest_lanes_keep_limits() {
             )
             .unwrap();
             scope.with_joint_origin_transform(
-                crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             );
             scopes.push(scope);
         }
@@ -225,7 +225,7 @@ fn malformed_rest_lanes_keep_limits() {
                     DesignAssemblyAlignmentForm::qualified(
                         [1, 2].map(|index| DesignAssemblyOperandFrame {
                             reference_record_index: index, reference_offset: 0,
-                            transform: crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                            transform: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
                             transform_offset: 0,
                         }),
                         [1, 2].map(|scope_record_index| DesignAssemblyOperandQualifier::AxialTarget {
@@ -237,14 +237,14 @@ fn malformed_rest_lanes_keep_limits() {
         }).unwrap();
         scopes.push(scope);
         for code in [2, 8] {
-            let motion = crate::records::feature::joint_motion::DesignJointMotion {
+            let motion = cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion {
                 id: "f3d:Design/BulkStream.dat:design-joint-motion#12".into(),
                 activation: None,
                 joint_record_index: 10,
                 joint_byte_offset: 0,
                 motion_record_index: 12,
                 motion_byte_offset: cadmpeg_core::decode::u64_from_index(end),
-                freedoms: vec![crate::records::identity::Located {
+                freedoms: vec![cadmpeg_f3d_native::records::identity::Located {
                     value: code,
                     offset: 0,
                 }],
@@ -369,11 +369,11 @@ fn a_registered_motion_record_outside_the_grammar_is_named_by_a_loss() {
 
 #[test]
 fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
-    use crate::records::feature::assembly::DesignAssemblyAlignment;
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment;
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
-    use crate::records::feature::scope_joint::{Operand, ScopeJoint};
+    use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, ScopeJoint};
     let stream = "f3d:Design/BulkStream.dat";
     let scope = |record_index: u32| {
         let mut scope = DesignParameterScope::try_empty(

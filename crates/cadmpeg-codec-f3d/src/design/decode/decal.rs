@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse exact raster and face bindings owned by Design `Decal` scopes.
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::lp_utf16_bounded;
-use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::metastream::next_indexed_record_offset;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 
-use crate::ids;
 use crate::layout::design_decal_image_asset_record as decal_asset;
 use crate::layout::design_decal_image_name_prefix as decal_name;
 use crate::layout::design_decal_placement_prefix as decal_placement;
 use crate::layout::design_decal_placement_typed_prefix as decal_typed_placement;
 use crate::layout::design_decal_scope_extended_prefix as decal_extended_scope;
 use crate::loss::F3dLossCode;
-use crate::records::{
+use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids;
+use cadmpeg_f3d_native::records::{
     decal::{
         DesignDecalAsset, DesignDecalImage, DesignDecalPlacement, DesignDecalPrefix,
         DesignDecalScopeLayout, PLACEMENT_LAYOUTS,
@@ -26,8 +28,6 @@ use crate::records::{
     entity_header::SegmentType,
     feature::scope::DesignParameterScope,
 };
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::native::native_record_id;
 use std::collections::HashMap;
@@ -49,7 +49,7 @@ pub(crate) fn decode_decal_images(
     super::image::decode_scoped_images(
         scan,
         scopes,
-        &crate::records::feature::scope::DesignFeatureKind::Decal,
+        &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal,
         |bytes, stream, scope| {
             let class_types = class_types
                 .entry(stream.to_owned())
@@ -70,10 +70,9 @@ pub(crate) fn project_decal_images(
     let mut assets = Vec::new();
     let mut unresolved_images = 0usize;
     let mut unresolved_definitions = 0usize;
-    for scope in scopes
-        .iter()
-        .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Decal)
-    {
+    for scope in scopes.iter().filter(|scope| {
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal
+    }) {
         let image = images.iter().find(|image| {
             scope.record_index == image.scope_record_index()
                 && ids::native_stream(&scope.id) == ids::native_stream(&image.id)
@@ -267,7 +266,7 @@ fn parse_decal_image_frame(
         }
         let mut image = DesignDecalImage::new(
             ids::native_design_decal_image_id(stream, scope_at),
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: scope_record_index,
                 offset: u64::try_from(scope_at).ok()?,
             },
@@ -528,9 +527,9 @@ fn parse_decal_asset_record(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::parse_decal_image_frame;
-    use crate::records::decal::{DesignDecalImage, DesignDecalScopeLayout};
-    use crate::records::feature::scope::DesignParameterScope;
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::records::decal::{DesignDecalImage, DesignDecalScopeLayout};
+    use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
     use cadmpeg_ir::assets::{Asset, AssetContent};
     use cadmpeg_ir::report::loss::LossNote;
 
@@ -688,7 +687,7 @@ pub(crate) mod tests {
         bulk.splice(placement_at..placement_at, placement);
         header(&mut bulk, *b"303", 24);
         let mut scope = scope();
-        scope.id = format!("{}:scope#23", crate::ids::native_scope(BULK));
+        scope.id = format!("{}:scope#23", cadmpeg_f3d_native::ids::native_scope(BULK));
         for (guid, version, read) in [
             (PLACEMENT, 7, Some(7)),
             (PLACEMENT, 5, Some(5)),
@@ -769,7 +768,7 @@ pub(crate) mod tests {
     pub(crate) fn scope() -> DesignParameterScope {
         DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#23",
-            crate::records::feature::scope::DesignFeatureKind::Decal,
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal,
             23,
         )
         .unwrap()

@@ -3,10 +3,10 @@
 use super::*;
 use crate::design_v11::body::tests::{group, names, noted_with, scope, Document, Stated};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::read_emboss_construction;
 use crate::test_support::real;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 

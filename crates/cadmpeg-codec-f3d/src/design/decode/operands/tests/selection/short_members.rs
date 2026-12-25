@@ -2,7 +2,7 @@
 //! Region selections whose members end before their two last zero words.
 
 use super::{indexed_header, parse_sketch_profile_region_selection, region_member};
-use crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegionSelection;
 
 fn frame(kind: u32, lens: [usize; 3]) -> Vec<u8> {
     let mut bytes = Vec::new();

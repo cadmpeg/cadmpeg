@@ -4,20 +4,20 @@ use crate::design::extrude_travel::{TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::{Sketch, SketchFrame};
 use crate::history::extrude_target::Inputs;
-use crate::history_records::{
-    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense, AsmHistoricalPlane,
-};
-use crate::ids::brep_face_id;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::extrusion::{distance, extrusion, travel};
 use crate::test_support::history::{
     bounded_face_member, changed_boundary_operand, history_scope, linked_state, operand_group_wire,
     tetrahedron_topology,
 };
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense, AsmHistoricalPlane,
+};
+use cadmpeg_f3d_native::ids::brep_face_id;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the Design `DesignConfigurationRoot` record that names the active configuration row.
 
-use crate::bytes::lp_utf16_bounded;
 use crate::container::ContainerScan;
 use crate::layout::configuration_root_prefix as root;
 use crate::layout::indexed_design_record_header as header;
-use crate::records::configuration::{DesignConfigurationActiveRow, ID_WIDTH};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::configuration::{DesignConfigurationActiveRow, ID_WIDTH};
 
 pub(crate) const ROOT_KEY: &str = "DesignConfigurationRoot";
 

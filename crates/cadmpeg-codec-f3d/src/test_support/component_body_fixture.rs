@@ -21,9 +21,12 @@ pub(crate) fn append_body_owners(
         for (target, guid) in [
             (
                 350_u64,
-                crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
             ),
-            (*owner, crate::records::body_ownership::COMPONENT_GUID),
+            (
+                *owner,
+                cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
+            ),
         ] {
             bulk.push(1);
             bulk.extend_from_slice(&target.to_le_bytes());
@@ -38,8 +41,8 @@ type TypeRegistration<'a> = (&'a str, &'a str, u32, &'a str, &'a [u64]);
 
 pub(crate) fn container_type(containers: &[u64]) -> TypeRegistration<'_> {
     (
-        crate::records::body_ownership::CONTAINER_GUID,
-        crate::records::body_ownership::CONTAINER_BASE_GUID,
+        cadmpeg_f3d_native::records::body_ownership::CONTAINER_GUID,
+        cadmpeg_f3d_native::records::body_ownership::CONTAINER_BASE_GUID,
         4,
         "Body",
         containers,
@@ -48,8 +51,8 @@ pub(crate) fn container_type(containers: &[u64]) -> TypeRegistration<'_> {
 
 pub(crate) fn body_type() -> TypeRegistration<'static> {
     (
-        crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-        crate::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
+        cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+        cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_BASE_TYPE_GUID,
         15,
         "Body",
         &[350],
@@ -156,8 +159,8 @@ pub(crate) fn history_only_pairs_with_consumer(
         }
         bulk.extend_from_slice(&[0, 0]);
     };
-    let node_guid = crate::records::presentation::BROWSER_NODE_TYPE_GUID;
-    let body_guid = crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
+    let node_guid = cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
+    let body_guid = cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
     let mut bulk = Vec::new();
     let mut records = Vec::new();
     records.push((900, u64_from_index(bulk.len())));
@@ -234,10 +237,13 @@ pub(crate) fn history_only_pairs_with_consumer(
             .map(|body| {
                 (
                     *body,
-                    crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+                    cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                 )
             })
-            .chain([(COMPONENT, crate::records::body_ownership::COMPONENT_GUID)]);
+            .chain([(
+                COMPONENT,
+                cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
+            )]);
         for (target, guid) in references {
             bulk.push(1);
             bulk.extend_from_slice(&target.to_le_bytes());
@@ -276,9 +282,9 @@ pub(crate) fn history_only_pairs_with_consumer(
             &[900][..],
         ),
         (
-            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
             "Fusion",
             &nodes,
         ),
@@ -290,8 +296,8 @@ pub(crate) fn history_only_pairs_with_consumer(
             &entities,
         ),
         (
-            crate::records::body_ownership::COMPONENT_GUID,
-            crate::records::body_ownership::CONTAINER_BASE_GUID,
+            cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
+            cadmpeg_f3d_native::records::body_ownership::CONTAINER_BASE_GUID,
             1,
             "Body",
             &component_entities,
@@ -312,7 +318,7 @@ pub(crate) fn history_only_pairs_with_consumer(
         super::lp_utf16(&mut bulk, "00000000-0000-4000-8000-000000000300");
         types.extend([
             (
-                crate::records::body_ownership::COMPONENT_GUID,
+                cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
                 "",
                 2,
                 "Component",

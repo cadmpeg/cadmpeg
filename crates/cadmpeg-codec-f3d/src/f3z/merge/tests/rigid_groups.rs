@@ -12,9 +12,9 @@ use cadmpeg_ir::CadIr;
 use super::member_source;
 use crate::f3z::merge::MemberDefinition;
 use crate::loss::F3dLossCode;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use crate::test_support::rigid_group_fixture::rigid_scope;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 
 const ORIGIN: &str = "00000000-0000-0000-0000-000000000000";
 const SCOPE: &str = "f3d:k1@Design1/BulkStream.dat:design-parameter-scope#100";
@@ -47,7 +47,7 @@ fn archive(
     members: &[(&str, ProductDefinitionId, f64)],
 ) -> (CadIr, Vec<ScopeJoint>, BTreeMap<OccurrenceId, String>) {
     let ctx = service_decode_context();
-    let definition = crate::ids::member_definition_id(None, "k1").unwrap();
+    let definition = cadmpeg_f3d_native::ids::member_definition_id(None, "k1").unwrap();
     let mut occurrences = placements
         .iter()
         .enumerate()
@@ -135,7 +135,7 @@ fn archive(
     ];
     let mut scope = rigid_scope(SCOPE, None);
     scope.product_owner = Some(DesignScopeOwner::Component(component("sub")));
-    crate::native::set_parameter_scopes_arena(
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
         &ctx,
         ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         &[scope],

@@ -3,11 +3,11 @@
 
 use super::body_recipe_operands::{recipes_by_id, LastBodyLinks};
 use super::brep_source::{entity_in_brep_source, historical_brep_source};
-use crate::history_records::{AsmDeltaState, AsmHistory};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) fn operand_brep_history_state_pair<'a>(
@@ -26,12 +26,12 @@ pub(super) fn operand_brep_history_state_pair<'a>(
     }
     for require_direct in [true, false] {
         let mut pairs = histories.iter().filter_map(|history| {
-            let pair = crate::history_records::states::state_pair_by(
+            let pair = cadmpeg_f3d_native::history_records::states::state_pair_by(
                 history,
                 state_id,
                 previous_state_id,
                 require_direct,
-                crate::history_records::states::transition_or_header_previous_state_id,
+                cadmpeg_f3d_native::history_records::states::transition_or_header_previous_state_id,
             )?;
             let source = historical_brep_source(&pair.2.id)?;
             faces

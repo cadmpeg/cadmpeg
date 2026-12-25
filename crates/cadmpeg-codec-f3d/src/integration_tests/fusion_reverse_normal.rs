@@ -46,7 +46,7 @@ fn assert_reverse_selects_revolve_bodies(
     assert!(native
         .asm_histories
         .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
+        .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::states)
         .all(|state| state.transition.is_none()));
     native.asm_histories = crate::test_support::design_facts::source_histories(bytes);
     let graph = history_graph(&native);
@@ -70,8 +70,8 @@ fn assert_reverse_selects_revolve_bodies(
                 .find(|operand| {
                     operand.scope_record_index == reverse.record_index
                         && u64::from(operand.record_index()) == *record
-                        && crate::ids::native_stream(&operand.id)
-                            == crate::ids::native_stream(&reverse.id)
+                        && cadmpeg_f3d_native::ids::native_stream(&operand.id)
+                            == cadmpeg_f3d_native::ids::native_stream(&reverse.id)
                 })
                 .expect("body operand");
             operand.resolved_body_slot.expect("resolved body slot")

@@ -11,7 +11,7 @@
 
 use crate::history::face_resolution::cyclic_point_subsequence;
 use crate::history::selection::bind_edge_identity_bounded_face_rules;
-use crate::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
 #[test]
 fn the_deleted_faces_of_an_interval_are_absent_after_all_its_transitions() {
@@ -84,37 +84,39 @@ fn bounded_face_copy_matches_cyclic_boundary_with_split_vertices() {
 }
 
 fn bounded_face_rule_fixture() -> (
-    Vec<crate::records::topology::edge_identity::DesignEdgeIdentityOperand>,
-    crate::records::topology::face::DesignFaceOperand,
+    Vec<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand>,
+    cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
 ) {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         recipes::ConstructionRecipeKind,
         topology::{
-            edge_identity::DesignEdgeIdentityOperand, face::DesignFaceOperand,
-            historical_context::DesignHistoricalFaceBoundaryContext,
-            historical_context::DesignHistoricalFaceLoopContext,
-            historical_context::DesignHistoricalFaceSupportContext,
+            edge_identity::DesignEdgeIdentityOperand,
+            face::DesignFaceOperand,
+            historical_context::{
+                DesignHistoricalFaceBoundaryContext, DesignHistoricalFaceLoopContext,
+                DesignHistoricalFaceSupportContext,
+            },
         },
     };
 
     let identities = vec![DesignEdgeIdentityOperand::try_new(
-        crate::records::topology::edge_identity::DesignEdgeIdentityOperandDraft {
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperandDraft {
             id: "f3d:Design/BulkStream.dat:edge-identity#10".into(),
             scope_record_index: 1,
             group_record_index: 2,
             group_member_ordinal: 0,
             record_index: 10,
             byte_offset: 100,
-            class_tag: crate::records::references::DesignClassTag::try_from("297".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("297".to_owned())
                 .unwrap(),
-            layout: crate::records::topology::edge_identity::DesignEdgeIdentityLayout::Full,
+            layout: cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityLayout::Full,
             local_id: 13,
-            asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
             )
             .unwrap(),
             asset_id_offset: 142,
-            context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
             )
             .unwrap(),
@@ -128,19 +130,19 @@ fn bounded_face_rule_fixture() -> (
         },
     )
     .unwrap()];
-    let face = DesignFaceOperand::try_new(crate::records::topology::face::DesignFaceOperandDraft {
+    let face = DesignFaceOperand::try_new(cadmpeg_f3d_native::records::topology::face::DesignFaceOperandDraft {
         id: "f3d:Design/BulkStream.dat:design-face-operand#10".into(),
         scope_record_index: 1,
         scope_reference_ordinal: 0,
-        group: Some(crate::records::topology::body_recipe::DesignOperandGroup {
+        group: Some(cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandGroup {
             group_record_index: 2,
             group_member_ordinal: 0,
         }),
         record_index: 10,
         byte_offset: 100,
-        class_tag: crate::records::references::DesignClassTag::try_from("297".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("297".to_owned()).unwrap(),
         paired_byte_offset: 200,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("259".to_owned())
             .unwrap(),
         recipe_record_index: 13,
         recipe_record_byte_offset: 300,
@@ -166,17 +168,17 @@ fn bounded_face_rule_fixture() -> (
                 face_slot: 50,
                 loops: vec![DesignHistoricalFaceLoopContext {
                     loop_slot: 60,
-                    boundary: crate::records::topology::historical_context::DesignHistoricalLoopBoundary::Coedges(
+                    boundary: cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopBoundary::Coedges(
                         vec![
-                            crate::records::topology::historical_context::DesignHistoricalLoopCoedge {
+                            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge {
                                 coedge_slot: 70,
                                 edge_slot: 8,
                             },
-                            crate::records::topology::historical_context::DesignHistoricalLoopCoedge {
+                            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge {
                                 coedge_slot: 71,
                                 edge_slot: 6,
                             },
-                            crate::records::topology::historical_context::DesignHistoricalLoopCoedge {
+                            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge {
                                 coedge_slot: 72,
                                 edge_slot: 7,
                             },
@@ -218,8 +220,8 @@ fn face_context(
     active_face_slot: i64,
     face_slot: i64,
     loops: &[&[i64]],
-) -> crate::records::topology::historical_context::DesignHistoricalFaceSupportContext {
-    use crate::records::topology::historical_context::{
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext {
+    use cadmpeg_f3d_native::records::topology::historical_context::{
         DesignHistoricalFaceBoundaryContext, DesignHistoricalFaceLoopContext,
         DesignHistoricalFaceSupportContext, DesignHistoricalLoopBoundary,
         DesignHistoricalLoopCoedge,
@@ -258,11 +260,11 @@ fn face_context(
 fn named_face_member(
     ordinal: u32,
     transition: &[i64],
-    named: crate::records::topology::historical_context::DesignHistoricalFaceSupportContext,
-    support: crate::records::topology::historical_context::DesignHistoricalFaceSupportContext,
+    named: cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext,
+    support: cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext,
 ) -> (
-    crate::records::topology::edge_identity::DesignEdgeIdentityOperand,
-    crate::records::topology::face::DesignFaceOperand,
+    cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand,
+    cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
 ) {
     let (identities, face) = bounded_face_rule_fixture();
     let record_index = 10 + 10 * ordinal;
@@ -276,16 +278,20 @@ fn named_face_member(
     identity.local_id = u64::from(record_index) + 3;
     identity.transition_edge_candidates = transition.to_vec();
     let identity =
-        crate::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(identity)
-            .unwrap();
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(
+            identity,
+        )
+        .unwrap();
 
     let mut draft = face.into_draft();
     let byte_offset = 100 * u64::from(record_index);
     draft.id = format!("f3d:Design/BulkStream.dat:design-face-operand#{record_index}");
-    draft.group = Some(crate::records::topology::body_recipe::DesignOperandGroup {
-        group_record_index: 2,
-        group_member_ordinal: ordinal,
-    });
+    draft.group = Some(
+        cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandGroup {
+            group_record_index: 2,
+            group_member_ordinal: ordinal,
+        },
+    );
     draft.record_index = record_index;
     draft.byte_offset = byte_offset;
     draft.paired_byte_offset = byte_offset + 100;
@@ -294,27 +300,30 @@ fn named_face_member(
     draft.recipe_prefix_offset = byte_offset + 211;
     draft.next_record_index = record_index + 4;
     draft.next_byte_offset = byte_offset + 300;
-    draft.recipe_references = vec![crate::records::dimensions::DesignRecipeReference {
-        selector: 1,
-        selector_offset: byte_offset + 211,
-        token: "x".into(),
-        token_integer: 0,
-        discriminator: 0,
-        token_offset: byte_offset + 215,
-        design_reference: i64::from(record_index) + 3,
-        design_reference_offset: byte_offset + 216,
-        candidate_faces: vec![cadmpeg_ir::ids::FaceId::mint(format!(
-            "f3d:brep:entity#{}",
-            named.active_face_slot
-        ))
-        .unwrap()],
-        candidate_edges: Vec::new(),
-        alternate_selector_faces: Vec::new(),
-        alternate_selector_edges: Vec::new(),
-        operand_offset: None,
-    }];
+    draft.recipe_references = vec![
+        cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
+            selector: 1,
+            selector_offset: byte_offset + 211,
+            token: "x".into(),
+            token_integer: 0,
+            discriminator: 0,
+            token_offset: byte_offset + 215,
+            design_reference: i64::from(record_index) + 3,
+            design_reference_offset: byte_offset + 216,
+            candidate_faces: vec![cadmpeg_ir::ids::FaceId::mint(format!(
+                "f3d:brep:entity#{}",
+                named.active_face_slot
+            ))
+            .unwrap()],
+            candidate_edges: Vec::new(),
+            alternate_selector_faces: Vec::new(),
+            alternate_selector_edges: Vec::new(),
+            operand_offset: None,
+        },
+    ];
     draft.historical_support_contexts = vec![support];
-    let mut face = crate::records::topology::face::DesignFaceOperand::try_new(draft).unwrap();
+    let mut face =
+        cadmpeg_f3d_native::records::topology::face::DesignFaceOperand::try_new(draft).unwrap();
     face.first_reference_support_contexts = vec![named];
     (identity, face)
 }
@@ -396,7 +405,7 @@ fn unchanged_face_context(
     active_face_slot: i64,
     face_slot: i64,
     loops: &[&[i64]],
-) -> crate::records::topology::historical_context::DesignHistoricalFaceSupportContext {
+) -> cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext {
     let mut context = face_context(active_face_slot, face_slot, loops);
     context.changed_preceding_face_slots.clear();
     context
@@ -485,8 +494,8 @@ fn bounded_face_chamfer_identity_keeps_an_undetermined_loop_edge_with_a_loss() {
     );
 }
 
-fn state_change_chain_fixture() -> crate::history_records::AsmHistory {
-    use crate::history_records::{AsmDeltaState, AsmEntityVersion};
+fn state_change_chain_fixture() -> cadmpeg_f3d_native::history_records::AsmHistory {
+    use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion};
 
     let delta_state = |state_id, faces: &[i64], edges: &[i64], versions: &[(i64, i64)]| {
         (
@@ -597,11 +606,11 @@ fn state_chain_change_walkers_reject_inconsistent_and_incomplete_chains() {
     use crate::history::face_boundaries::{
         edge_changes_across_state_chain, face_changes_across_state_chain,
     };
-    use crate::history_records::AsmTransitionError;
+    use cadmpeg_f3d_native::history_records::AsmTransitionError;
 
     type BrokenChain = (
         AsmTransitionError,
-        fn(&mut crate::history_records::AsmHistory),
+        fn(&mut cadmpeg_f3d_native::history_records::AsmHistory),
     );
     let base = state_change_chain_fixture();
     let cases: &[BrokenChain] = &[

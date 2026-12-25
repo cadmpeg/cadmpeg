@@ -13,9 +13,9 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::design::feature_project::revolve::runs_against_plane;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
-use crate::history_records::face_points::FacePoints;
-use crate::history_records::keyed_rows::KeyedRows;
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::face_points::FacePoints;
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 
 const EPS_SAME_NORMAL: f64 = 1.0e-9;
 

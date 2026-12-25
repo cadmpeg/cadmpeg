@@ -294,11 +294,11 @@ fn null_keys_beside_a_base_feature(binding: Option<(u64, bool)>) -> Vec<bool> {
             cadmpeg_core::serde_erase::json::from_value(wire).expect("a wire-valid pair")
         })
         .into_iter()
-        .collect::<Vec<crate::records::bodies::DesignBodyBinding>>();
+        .collect::<Vec<cadmpeg_f3d_native::records::bodies::DesignBodyBinding>>();
     design_null_keys(
         &design.ir,
         &bindings,
-        crate::ids::document_prefix(PAIR_STREAM),
+        cadmpeg_f3d_native::ids::document_prefix(PAIR_STREAM),
         &["BREP.x", "BREP.y"],
         &[entry],
     )
@@ -542,7 +542,7 @@ fn consumed_pair_with(
         wire["consumers"] = cadmpeg_core::json!(consumers);
     }
     let bindings = [cadmpeg_core::serde_erase::json::from_value::<
-        crate::records::bodies::DesignBodyBinding,
+        cadmpeg_f3d_native::records::bodies::DesignBodyBinding,
     >(wire)
     .expect("a wire-valid history-only pair")];
     let current = design
