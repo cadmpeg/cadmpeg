@@ -84,8 +84,6 @@ fn compact_definition_rejects_other_prefix_shapes() {
     assert!(native.feature_containers.is_empty());
 }
 
-/// A prefix that is not the compact form names its class by the first token.
-/// The bytes after that token are not a second field.
 #[test]
 fn a_leading_class_token_names_a_record_the_compact_prefix_does_not() {
     let records = vec![

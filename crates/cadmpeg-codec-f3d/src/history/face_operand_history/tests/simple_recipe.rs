@@ -20,10 +20,6 @@ use crate::test_support::history::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::scalar::FiniteReal;
-/// The faces that a member with the partly named `candidates` selects in an
-/// `OffsetFaces` group of two members, and the losses of the member. The
-/// operation changes three plane faces and moves faces 10 and 20 by its
-/// distance.
 fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
     let topology = |carrier: i64, heights: [f64; 3]| {
         let faces = [10, 20, 30];

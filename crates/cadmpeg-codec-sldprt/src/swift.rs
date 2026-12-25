@@ -123,9 +123,6 @@ struct Entity {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct TopologyIdentityIndex {
     entries: BTreeMap<u64, Vec<PmiTarget>>,
-    /// `Some(target)` is an unambiguous sequence-to-primary-topology binding.
-    /// `None` records a known sequence with no emitted or unique target, so it
-    /// cannot fall through to an unrelated primary arena suffix.
     sequence_targets: BTreeMap<u64, Option<PmiTarget>>,
 }
 
@@ -415,9 +412,7 @@ impl WalkCaps {
 #[derive(Default)]
 struct WalkDepths<'a> {
     expanded: BTreeMap<&'a str, usize>,
-    /// Whether the walk met an expanded feature again.
     shared: bool,
-    /// Features met at `MAX_DEPTH`, where expansion stops.
     cut: Vec<&'a str>,
 }
 
@@ -1380,7 +1375,6 @@ fn project_datum(
 struct ProjectedTolerance {
     kind: GeometricToleranceKind,
     magnitude: Option<cadmpeg_ir::pmi::PmiMagnitude>,
-    /// `None` where a datum that the tolerance names does not transfer.
     references: Option<Vec<DatumReference>>,
 }
 
@@ -2651,8 +2645,6 @@ fn rendered_nominal(
     }
 }
 
-/// The bytes of the code units of a string that can render a dimension: 1 to
-/// 128 units.
 const RENDERED_BYTES: std::ops::RangeInclusive<usize> = 2..=256;
 
 fn rendered_projections(payload: &[u8]) -> (Vec<RenderedDimension>, Vec<SphericalDiameterDisplay>) {
@@ -3112,9 +3104,6 @@ const PRIMARY_DATUM_PRECEDENCE: NonZeroU32 = NonZeroU32::MIN;
 const SECONDARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(2);
 const TERTIARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(3);
 
-/// The datum references of `entity`, or `None` where one of the datums that it
-/// names is not in `datum_ids`, the datums of the part that transfer, or where
-/// two collections have one precedence.
 fn datum_references(
     entity: &Entity,
     datum_ids: &BTreeMap<&str, PmiId>,
@@ -3246,8 +3235,6 @@ impl CompoundHoleChildren {
 struct PositionTargetSelection {
     targets: Vec<PmiTarget>,
     unresolved: bool,
-    /// How many of `targets` the first of exactly two references names, where
-    /// each reference names targets and no feature is in both.
     first_side: Option<usize>,
 }
 
@@ -3480,9 +3467,7 @@ fn target_walk(
 #[derive(Default)]
 struct SeenFeatures<'a> {
     sides: BTreeMap<&'a str, usize>,
-    /// The reference being walked.
     side: usize,
-    /// Whether two references reach one feature.
     shared: bool,
 }
 

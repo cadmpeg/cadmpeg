@@ -442,13 +442,9 @@ struct Pieces {
 }
 
 struct MeetingGap {
-    /// The distance between the two ends.
     distance: f64,
-    /// The two ends lie within `JOIN_GAP`, relative to their size.
     closed: bool,
-    /// The midpoint of the two ends.
     midpoint: Point3,
-    /// The farther of the two ends from the midpoint.
     reach: f64,
 }
 
@@ -557,7 +553,6 @@ fn face_uses<'a>(
         .collect()
 }
 
-/// The interval of `pcurve` that `use_` runs over, else that of its edge.
 pub(super) fn use_interval(
     use_: &PcurveUse,
     pcurve: &Pcurve,
@@ -674,11 +669,8 @@ fn written_as_is(use_: &PcurveUse, pcurve: &Pcurve, edge_range: Option<[f64; 2]>
 }
 
 enum FaceSurface {
-    /// The stated solved plane or nonperiodic NURBS patch, as it is.
     AsIs,
-    /// A plane or a NURBS patch whose parameters are the stated ones.
     Same(SolvedSurfaceGeometry),
-    /// A NURBS patch whose parameters the maps give from the stated ones.
     Mapped(Box<SolvedSurfaceGeometry>, ParameterMap, ParameterMap),
 }
 
@@ -805,32 +797,21 @@ fn face_surface(
 }
 
 struct CoedgePcurve {
-    /// The pcurve record the coedge keeps.
     id: String,
     form: PcurveForm,
-    /// Whether the form is known to run the coedge's way. It is not where the
-    /// uses state no interval and the edge decides no direction.
     directed: bool,
 }
 
 enum PcurveForm {
-    /// The record as it is.
     AsIs,
-    /// A spline in the stated surface parameters.
     Stated(HomogeneousSpline),
-    /// A new record: a spline in the parameters of the face's NURBS patch,
-    /// running the coedge's way.
     Patch(HomogeneousSpline),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PcurveRule {
-    /// A plane: a pcurve is kept where it is written as it is over its
-    /// edge's range, and the trim is otherwise the edge's projection.
     Plane,
-    /// A nonperiodic NURBS patch written as it is.
     AsIs,
-    /// A surface written in another form: every pcurve is rebuilt.
     Rebuilt,
 }
 
@@ -1004,17 +985,13 @@ fn spans_fit<'a>(
 
 struct FacePlan {
     surface: FaceSurface,
-    /// For each coedge of the face, its pcurve.
     pcurves: Vec<(String, Option<CoedgePcurve>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Unjoin {
-    /// Its two uses run the same way.
     EqualSenses,
-    /// Its two uses are not each other's radial next.
     UnpairedRing,
-    /// It has three or more uses.
     ManyUses,
 }
 
@@ -1155,21 +1132,13 @@ pub(super) struct EdgeSplit {
 }
 
 struct EdgeCuts {
-    /// The edge parameter range.
     range: [f64; 2],
-    /// The edge parameters that bound each run of pieces, increasing.
     bounds: Vec<f64>,
-    /// The gap at each cut, in the order the edge runs.
     gaps: Vec<MeetingGap>,
 }
 
 struct TrimCuts {
-    /// For each coedge id and pcurve use index, the use's parameters in the
-    /// order the edge runs: its start, each cut, and its end.
     parameters: BTreeMap<(String, usize), Vec<f64>>,
-    /// For each cut, the farthest a piece end or a trim end at the cut can
-    /// lie from a piece curve end there: the gap's reach plus the farthest a
-    /// trim end lies from the vertex.
     reach: Vec<f64>,
 }
 
@@ -1180,7 +1149,6 @@ struct SplitPlan {
     curves: Vec<Curve>,
     points: Vec<cadmpeg_ir::topology::Point>,
     vertices: Vec<cadmpeg_ir::topology::Vertex>,
-    /// The coedges that replace each coedge of the edge, by its id.
     coedges: BTreeMap<String, Vec<Coedge>>,
     pcurves: Vec<Pcurve>,
     loops: Vec<cadmpeg_ir::topology::Loop>,

@@ -53,17 +53,11 @@ pub(super) struct StateJoin {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Unavailable {
-    /// The document has no selected active kernel carrier.
     Carrier,
-    /// The carrier schema is outside the joined schemas.
     Schema,
-    /// The `PmDc` feature records are not in exactly one segment.
     Segments,
-    /// No direct edge or face selector, and no flange corner, uses the joins.
     Selectors,
-    /// The construction-history archive does not frame.
     Archive,
-    /// The construction-history archive frames, but does not end at its terminator.
     ArchiveIncomplete,
 }
 
@@ -163,8 +157,6 @@ fn generated_candidate(record: &Record) -> bool {
             .any(|token| matches!(token, Token::SubIdent(name) if name == "NMx_Brep_Name_tag"))
 }
 
-/// Whether a record keeps the name of the history-section wrapper of an ASM
-/// or ACIS construction-history archive.
 pub(super) fn history_section(name: &str) -> bool {
     matches!(
         name,
@@ -172,12 +164,10 @@ pub(super) fn history_section(name: &str) -> bool {
     )
 }
 
-/// Whether an ASM carrier schema admits class-chain generated names.
 pub(super) const fn legacy_schema(schema: u32) -> bool {
     matches!(schema, 38 | 40 | 41 | 42)
 }
 
-/// The owner, the family and the feature sources of a generated-name attribute.
 pub(super) fn source_names(record: &Record, schema: u32) -> Option<(i64, &str, HashSet<u32>)> {
     let naming = NamingAttribute::of_record(record)?;
     if naming.custom {
@@ -295,8 +285,6 @@ pub(super) struct Matched {
 pub(super) struct MatchedOwners(HashMap<(u32, u32), HashMap<i64, Matched>>);
 
 impl MatchedOwners {
-    /// The owners that `admit` takes. `usual_qualifier` is the usual
-    /// qualifier of their kind.
     pub(super) fn of(
         records: &[Record],
         schema: u32,
@@ -368,12 +356,6 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
     ))
 }
 
-/// The owner and the generated name of a naming attribute with one source, and
-/// whether the name rests on a sweep tail outside the verified form: a role
-/// outside 10 and 18, or trailing integers other than seven zeros. A
-/// class-chain name of a schema-38, 40, 41, or 42 carrier has the same
-/// generator, associative identifier, and role as the custom name of a
-/// schema-44 carrier.
 fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
     let naming = NamingAttribute::of_record(record)?;
     let (plain, sweep) = if naming.custom {
@@ -484,9 +466,6 @@ const fn corner_names_joined(schema: u32, has_flange: bool) -> bool {
     has_flange && matches!(schema, 38 | 40 | 41 | 42 | 43 | 44)
 }
 
-/// Whether the selector-to-name join runs for a carrier schema. A schema-44
-/// carrier joins in every document; a schema-38, 40, 41, or 42 carrier joins in a
-/// document with a sheet-metal flange.
 const fn names_joined(schema: u32, has_flange: bool) -> bool {
     schema == 44 || (legacy_schema(schema) && has_flange)
 }
@@ -931,8 +910,6 @@ pub(crate) enum ItemReason {
     Unresolved,
 }
 
-/// The items an edge collection lists. `None` when the record is not an edge
-/// collection.
 pub(super) fn collection_items(
     kind: &PmDcFeaturePropertyKind,
 ) -> Option<&[crate::pmdc::PmDcReference]> {

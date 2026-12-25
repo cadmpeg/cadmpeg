@@ -42,9 +42,7 @@ fn leaf_path(record: u64, chain: &[u64], rows: [[f64; 4]; 4]) -> DesignComponent
 struct Decided {
     ir: cadmpeg_ir::CadIr,
     losses: Vec<LossNote>,
-    /// The number of tables that give their own pose.
     applied: usize,
-    /// The occurrences that a later step must not move.
     protected: BTreeSet<OccurrenceId>,
 }
 
@@ -271,7 +269,6 @@ fn a_table_without_the_present_outer_container_gives_no_pose() {
     }
 }
 
-/// Give the module the two-element record 900 with the pose `rows`.
 fn module_record(
     carriers: &mut [DesignComponentOccurrence],
     rows: [[f64; 4]; 4],
@@ -287,7 +284,6 @@ fn module_record(
     path
 }
 
-/// The module moved from its captured pose, that of `tabled`, to its record.
 fn moved_module() -> [[f64; 4]; 4] {
     pose(EYE, [5.0, 6.0, 7.0])
 }

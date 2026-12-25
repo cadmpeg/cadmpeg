@@ -91,7 +91,6 @@ fn datum(name: &str) -> Value {
     json!({"kind": "datum", "value": {"feature": format!("fcstd:design:feature#{name}")}})
 }
 
-/// A placement at height 12, turned about X by the quaternion `(x, w)`.
 fn turned(x: f64, w: f64) -> String {
     property(
         "Placement",
@@ -130,8 +129,6 @@ fn a_pad_ends_at_a_datum_plane_listed_after_it() {
     );
 }
 
-/// The author script of the fixture checks each end height against the solid
-/// that `FreeCAD` builds.
 #[test]
 fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
     let ir = super::decode(END_OFFSET, DecodeDepth::Design);

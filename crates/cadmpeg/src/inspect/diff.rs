@@ -49,14 +49,10 @@ impl DiffRun {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::inspect) struct DiffSummary {
-    /// Length of the first input.
     len_a: u64,
-    /// Length of the second input.
     len_b: u64,
-    /// Count of differing bytes inside the compared prefix.
     differing: u64,
     pub(super) run_count: usize,
-    /// Requested prefix of the coalesced spans, in offset order.
     runs: Vec<DiffRun>,
 }
 

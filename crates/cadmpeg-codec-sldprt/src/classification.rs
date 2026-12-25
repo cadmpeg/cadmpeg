@@ -7,11 +7,8 @@ use crate::records::{FeatureInputClassRole, FeatureInputRelationFamily};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrincipalPlane {
-    /// Front plane through the model origin.
     Front,
-    /// Top plane through the model origin.
     Top,
-    /// Right plane through the model origin.
     Right,
 }
 
@@ -65,9 +62,7 @@ pub(crate) enum FeatureClass {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeClassKind {
-    /// A native modeling operation identified by its semantic feature family.
     Operation(FeatureClass),
-    /// A native planar-surface construction feature with defining selections.
     PlanarSurface,
     Extrusion,
     SurfaceExtrusion,

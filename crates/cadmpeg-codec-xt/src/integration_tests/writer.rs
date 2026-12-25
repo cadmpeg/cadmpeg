@@ -77,8 +77,6 @@ fn a_whole_circle_in_a_wire_body_keeps_its_one_vertex_when_written() {
     }
 }
 
-/// The placement rows of every occurrence, by depth and position among the
-/// occurrences of the definition that owns it.
 fn placements(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3])> {
     occurrence_tree(ir)
         .into_iter()
@@ -234,12 +232,9 @@ fn a_root_part_occurrence_reads_back_as_the_root_part() {
     assert_eq!(roots.len(), 1);
 }
 
-/// A component that is out of the product states no INSTANCE, and its body
-/// reads back nowhere: a BODY that no INSTANCE places is a part of the root.
 #[test]
 fn a_suppressed_component_is_omitted_and_charged() {
     let mut ir = cadmpeg_test_support::assembly::two_cubes();
-    // The root that `place` states owns neither cube.
     ir.model.product_definitions.clear();
     let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
     let [shown, spare] = [bodies[0].clone(), bodies[1].clone()];
@@ -275,8 +270,6 @@ fn a_suppressed_component_is_omitted_and_charged() {
     assert_eq!(written(&ir, Some(&shown)), (0, 0, 0));
 }
 
-/// The override that one placement of an assembly states for a component
-/// below it changes that placement alone.
 #[test]
 fn a_nested_override_changes_one_placement() {
     let source = read(&assembly_file());
@@ -421,7 +414,6 @@ fn a_face_binding_colours_the_written_face() {
     assert_eq!(colors.flatten().collect::<Vec<_>>(), [color.unwrap()]);
 }
 
-/// A FACE states the colour that it shows from its body, without the opacity.
 #[test]
 fn a_body_colour_colours_the_written_faces() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -937,7 +929,6 @@ fn an_unparameterized_polyline_is_charged_and_reads_back_with_index_parameters()
     assert_one_polyline(decoded.ir().geometry.curves.iter(), &samples);
 }
 
-/// The pcurve uses of `decoded` and its FIN pcurve rejection notes.
 fn pcurve_uses_and_rejections(decoded: &DecodeResult) -> (usize, usize) {
     let uses = decoded
         .ir()

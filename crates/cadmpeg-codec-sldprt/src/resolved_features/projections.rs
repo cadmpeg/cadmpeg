@@ -42,7 +42,6 @@ fn reference_name(source_name: &str, offset: Option<u64>, suffix: Option<u32>) -
 #[derive(Default)]
 struct ReferenceNames {
     taken: HashMap<cadmpeg_ir::design::ids::FeatureId, HashSet<String>>,
-    /// Where the offset search for an owner, source name and offset resumes.
     next_suffixes: HashMap<(cadmpeg_ir::design::ids::FeatureId, String, u64), u32>,
 }
 
@@ -964,7 +963,6 @@ pub(crate) struct RadiusStation {
     pub(crate) radius: PositiveLength,
 }
 
-/// The edges of a variable fillet that share the dimensions of their radii.
 #[derive(Debug)]
 pub(crate) struct RadiusSelectionGroup<'a> {
     pub(crate) stations: Vec<RadiusStation>,
@@ -973,11 +971,7 @@ pub(crate) struct RadiusSelectionGroup<'a> {
 
 pub(crate) struct VariableFilletObjects<'a> {
     lanes: &'a [FeatureInputLane],
-    /// The first history holding each record id, and the first variable
-    /// fillet with that id in it.
     fillets: HashMap<&'a str, (usize, &'a crate::records::Feature)>,
-    /// The objects, in every lane, of each history that holds a variable
-    /// fillet.
     lane_objects: HashMap<usize, Vec<FeatureObjects<'a, 'a>>>,
 }
 

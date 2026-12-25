@@ -467,7 +467,6 @@ fn decode_types_view_list_with_required_back_pointers() {
     }));
 }
 
-/// The drawing record of `result` with the id `id`.
 fn drawing_record<'a>(result: &'a DecodeResult, id: &str) -> &'a Drawing {
     result
         .ir()

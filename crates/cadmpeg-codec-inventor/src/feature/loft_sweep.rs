@@ -56,10 +56,7 @@ pub(crate) fn retained_control_losses(
 
 #[derive(Clone)]
 pub(crate) enum ResolvedSelection {
-    /// The sketch profile that the selection's keyed wire bounds.
     Profile(super::maps::ProfileRead),
-    /// The path that the selection's keyed wire runs along: whole sketch
-    /// curves, or the stored straight wire edges.
     Path(super::operation::PathRead),
 }
 

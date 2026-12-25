@@ -49,7 +49,6 @@ const REFINED_CHORD_LIMIT_MM: f64 = 1.0e-3;
 const NEWTON_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 // resource-cap: MAX_NEWTON_STEPS = 4
 const MAX_NEWTON_STEPS: usize = 32;
-/// Smallest `|n1 × n2|²` of a transversal intersection.
 const MIN_TRANSVERSALITY: f64 = 1.0e-8;
 // resource-cap: MAX_SUBDIVISION_DEPTH = 4
 const MAX_SUBDIVISION_DEPTH: usize = 10;
@@ -204,11 +203,8 @@ fn hoist_feet(supports: [Support<'_, '_, '_>; 2]) -> [Option<evaluate::HoistedFo
 
 #[derive(Clone, Copy)]
 pub(crate) enum Support<'a, 'g, 'ctx> {
-    /// An analytic surface.
     Analytic(&'a SurfaceGeometry),
-    /// The pipe surface of a rolling ball.
     Pipe(&'a BlendGeometry<'g, 'ctx>),
-    /// The contact track of a rolling ball on its support of this index.
     Track(&'a BlendGeometry<'g, 'ctx>, usize),
 }
 

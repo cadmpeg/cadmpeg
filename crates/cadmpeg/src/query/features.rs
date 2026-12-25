@@ -39,19 +39,14 @@ const HEADER: &[&str] = &[
 
 #[derive(Debug, Args)]
 pub(crate) struct FeaturesArgs {
-    /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Product definition: exact id, label, source name, or unique id suffix.
     #[arg(long, value_name = "ID")]
     scope: Option<String>,
-    /// Configuration of the scope: exact id, name, or unique id suffix.
     #[arg(long, value_name = "ID")]
     config: Option<String>,
-    /// Native decode selection.
     #[command(flatten)]
     decode: super::load::QueryDecodeArgs,
 }

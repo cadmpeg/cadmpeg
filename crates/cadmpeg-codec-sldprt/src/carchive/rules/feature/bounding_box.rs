@@ -7,7 +7,6 @@ use super::{
 };
 
 const BODY_SELECTOR_IDS: u32 = 64;
-/// The most identifiers that can follow a bounding box's body list.
 const BODY_LIST_IDS: u32 = 4096;
 
 const BODY_LIST_WORDS: usize = 4;
@@ -36,7 +35,6 @@ pub(super) fn body_selector_at(r: &Reader<'_>, last: bool) -> bool {
         || (last && r.zeros(next - 8, 8) && body_list_end(r, next).is_some())
 }
 
-/// Reads the body selector that [`body_selector_at`] finds: its identifiers and its words.
 pub(super) fn body_selector(r: &mut Reader<'_>) -> Res<V> {
     let (ids, [word, second, third]) = super::body_selector(r)?;
     Ok(V::map([

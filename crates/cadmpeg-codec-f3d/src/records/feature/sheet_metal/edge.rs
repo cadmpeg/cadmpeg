@@ -275,7 +275,6 @@ impl DesignReferenceFlangeEdge {
             && self.second_boundary.is_none()
     }
 
-    /// Whether the wrapper of the edge states the complete edge as the width.
     pub(crate) fn spans_full_edge(&self) -> bool {
         self.wrapper_member_count
             .as_ref()

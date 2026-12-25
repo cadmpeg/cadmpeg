@@ -423,8 +423,6 @@ fn tested_decode_legacy_sketch_nurbs(
     crate::design::decode::sketch::decode_legacy_sketch_nurbs(payload, record_at)
 }
 
-/// The head of a reference-run NURBS record 1200: its curve record head and the
-/// paired header of class `paired_tag`.
 fn nurbs_record_head(class_tag: &str, paired_tag: &str) -> Vec<u8> {
     let mut bytes = curve_record_head(class_tag, 1200, 700);
     assert_eq!(bytes.len(), 133);
@@ -516,7 +514,6 @@ fn reference_run_sketch_nurbs_without_the_word_decodes() {
     }
 }
 
-/// The fourth plain reference is a u32 record index like the other three.
 #[test]
 fn legacy_sketch_nurbs_admits_a_large_fourth_reference() {
     let mut bytes = legacy_sketch_nurbs_payload();
@@ -668,10 +665,6 @@ fn typed_sketch_reference(bytes: &mut Vec<u8>, target: u32) {
     );
 }
 
-/// A compact planar line's z component is zero when it is at most 1024
-/// floating-point epsilons of the same vector's largest planar coordinate,
-/// floored at 1 cm. A larger z is no noise, and a line whose direction does not
-/// follow its displacement is rejected.
 #[test]
 fn compact_planar_line_reads_sub_resolution_z_noise_as_zero() {
     assert!(crate::design::decode::sketch::planar_z_is_zero(
@@ -734,8 +727,6 @@ fn compact_planar_line_reads_sub_resolution_z_noise_as_zero() {
     );
 }
 
-/// A compact line out of the sketch plane keeps its three stored components.
-/// Its normal is not stored, so the least aligned axis gives a perpendicular.
 #[test]
 fn compact_line_out_of_the_sketch_plane_keeps_its_z_components() {
     let line = |direction: [f64; 3]| {

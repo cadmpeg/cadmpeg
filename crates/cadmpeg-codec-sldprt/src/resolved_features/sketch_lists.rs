@@ -89,9 +89,7 @@ const CLOCKWISE: i32 = -1;
 const LINE_TYPE_MASK: i32 = 0xffff;
 /// A point record's coordinate masks: bit 4 set writes two coordinates.
 const PLANAR_POINT_MASKS: [u16; 6] = [0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f];
-/// A point record's coordinate masks that write three coordinates.
 pub(super) const SPATIAL_POINT_MASKS: [u16; 3] = [0x06, 0x0e, 0x0f];
-/// Where the u16 point type follows the two coordinates of a point record.
 const PLANAR_POINT_TYPE: usize = 18;
 const SPATIAL_POINT_TYPE: usize = 26;
 const SPLINE_SENSE: i32 = 2;
@@ -275,8 +273,10 @@ pub(super) fn spatial_coordinates_at(payload: &[u8], offset: usize) -> Option<us
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CurveForm {
-    /// Low half `0`: the segment from the first endpoint to the second.
-    Line { start: usize, end: usize },
+    Line {
+        start: usize,
+        end: usize,
+    },
     /// `1` or `-1`: the arc about `center` from `start` to `end`, swept
     /// counterclockwise for `1`; a full circle through `start` when the two
     /// endpoint indices are equal.
@@ -302,10 +302,7 @@ impl SketchRecordList {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ListedRecord<'a> {
-    /// A point record.
     Point,
-    /// A curve record of `sketch`; `later` when it follows the first curve
-    /// list.
     Curve {
         sketch: &'a SketchRecordList,
         later: bool,
@@ -322,12 +319,8 @@ enum RecordPlace {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SketchRecordLists {
     lists: Vec<SketchRecordList>,
-    /// Record offset to list index and place.
     records: BTreeMap<usize, (usize, RecordPlace)>,
-    /// The outcome of [`fit_point_records`] for each spline record offset,
-    /// computed once.
     fit_checks: RefCell<HashMap<usize, Result<[usize; 2], &'static str>>>,
-    /// The curve records whose head word no reader reads, with that word.
     unread_heads: Vec<(usize, u16)>,
 }
 
@@ -788,11 +781,8 @@ pub(super) fn point_coordinates(payload: &[u8], offset: usize) -> Option<[f64; 2
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FramedCurve {
-    /// Type `0`.
     Line,
-    /// Sense `1` or `-1` in its arc layout with equal endpoint indices.
     Circle,
-    /// Sense `1` or `-1` in its arc layout with distinct endpoint indices.
     Arc,
 }
 
@@ -856,7 +846,6 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
     (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
 }
 
-/// Where a curve record's chain identifier stands before its head.
 const CHAIN_IDENTIFIER: usize = 8;
 
 /// The chain identifier of the curve record at `offset`, by which a
@@ -890,7 +879,6 @@ pub(super) fn spatial_arc(payload: &[u8], offset: usize) -> Option<([usize; 4], 
     Some((points, sense == CLOCKWISE))
 }
 
-/// Why a curve handle states no curve: its slot holds no curve record.
 pub(super) const CURVE_RECORD_NOT_LISTED: &str = "sketch-curve-record-not-listed";
 
 pub(super) const CURVE_RECORD_OUTSIDE_ITS_LIST: &str = "sketch-curve-record-outside-its-list";
@@ -1069,9 +1057,7 @@ fn point_type(payload: &[u8], offset: usize) -> Option<u16> {
 struct SplineRecord {
     degree: u32,
     knots: Vec<f64>,
-    /// In metres in the sketch plane.
     poles: Vec<[f64; 2]>,
-    /// The point record index of each fit point, in order.
     fit: Vec<u16>,
 }
 
@@ -1120,8 +1106,6 @@ enum TypeOneList {
     /// `modifSplineList_c`, or a class reference that resolves to one of
     /// those names.
     Spline,
-    /// A class reference that the lane's class map does not resolve: read as
-    /// a spline list, the assumed reading ([`report_assumed_spline_lists`]).
     Unresolved,
     /// A class reference that resolves to another class, a mark that is not
     /// `0xffff`, or a point list the record does not lay out.
@@ -1365,8 +1349,6 @@ fn span_distance(
 }
 
 const SPAN_SAMPLES: u32 = 16;
-/// The golden-section steps of [`span_distance`]: they narrow two sample
-/// steps to less than `1e-12` of one.
 const GOLDEN_SECTION_STEPS: u32 = 64;
 
 pub(crate) fn report_unread_splines<'map>(
@@ -1476,13 +1458,8 @@ pub(super) struct ListedEntity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChordConflict {
-    /// A point record the record indexes writes no planar coordinates, or an
-    /// index lies past the point records.
     PointUnread,
-    /// The record's endpoints and centre define no arc.
     NoArc,
-    /// The record's arc, placed in the sketch, ends off its endpoint point
-    /// records.
     MissesChord,
     /// The record has a line or arc sense and selector bit 0 set (open item
     /// EV-27).
@@ -1490,16 +1467,11 @@ pub(crate) enum ChordConflict {
     /// The record has sense `1` or `-1`, no four i32 `-2` after its centre
     /// index and no spline list: an ellipse.
     Ellipse,
-    /// The record's sense word has a curve type other than `0` and is not
-    /// `1`, `-1` or `2`.
     OtherSense(i32),
-    /// The record states a spline ([`spline_record`]) that does not read.
     SplineUnread(&'static str),
     /// The record is a line of the 42-byte head whose 68 bytes no record,
     /// curve list header or closing zero bytes follow.
     LineUnbounded,
-    /// The record is an arc or a spline, and the line comes from a reading that does not
-    /// compare the two.
     Unchecked,
 }
 
@@ -1589,9 +1561,7 @@ pub(super) fn off_chord_arc(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChordTest {
-    /// An arc that ends off them is [`ChordConflict::MissesChord`].
     Required,
-    /// An arc that ends off them reads without endpoints.
     Waived,
 }
 
@@ -1870,7 +1840,6 @@ fn unread_form_conflict(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArcSweep {
-    /// Equal endpoint indices: the full circle through the start point.
     Full,
     Counterclockwise,
     Clockwise,

@@ -32,9 +32,7 @@ const MAX_PCURVE_CANDIDATES: usize = 256;
 const MAX_CHART_ENDPOINT_SLACK: f64 = 0.00001;
 const EDGE_DEGREE: usize = 5;
 const EDGE_HOLDOUT_STEPS: usize = 20;
-/// Fine fit tolerance of the profile of a swept surface.
 pub(in crate::families) const PROFILE_FIT_TOLERANCE_MM: f64 = 0.00015;
-/// Fit tolerance of a profile that misses its fine tolerance.
 const PROFILE_FALLBACK_TOLERANCE_MM: f64 = 0.001;
 const PROFILE_CHECK_STEPS: u8 = 64;
 // resource-cap: MAX_EDGE_ERROR_MM = N
@@ -243,9 +241,6 @@ pub(crate) fn fit_refusable_edge<E>(
     refusal.into_inner().map_or(Ok(curve), Err)
 }
 
-/// Fit the curve that a swept surface moves, with `tolerance` or else with
-/// [`PROFILE_FALLBACK_TOLERANCE_MM`]. The second value is the largest distance
-/// between the fit and `evaluate` at the check stations.
 pub(in crate::families) fn fit_profile<E>(
     range: [f64; 2],
     evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
@@ -534,7 +529,6 @@ pub(super) struct FittedRectangularPatch {
     pub(super) lower_curve: NurbsCurve,
 }
 
-/// The value at `t` of each of the `count` B-splines over `knots`.
 fn basis_row(knots: &[f64], count: usize, t: f64) -> Option<Vec<f64>> {
     let basis = eval::SpanBasis::at(knots, count, t)?;
     let mut values = basis.values().peekable();

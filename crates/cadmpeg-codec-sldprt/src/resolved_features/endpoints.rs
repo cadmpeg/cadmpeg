@@ -3292,7 +3292,6 @@ pub(super) fn sort_endpoint_markers(markers: &mut [&SketchInputEntity]) {
     markers.sort_unstable_by_key(|left| left.offset());
 }
 
-/// Whether `marker` is a point marker with coordinates.
 fn is_placed_point(marker: &SketchInputEntity) -> bool {
     marker.coordinates_m.is_some()
         && matches!(
@@ -3301,8 +3300,6 @@ fn is_placed_point(marker: &SketchInputEntity) -> bool {
         )
 }
 
-/// The one point marker with coordinates in the feature of `curve` that
-/// `admits` allows.
 pub(super) fn sole_point_marker<'a>(
     markers: &[&'a SketchInputEntity],
     curve: &SketchInputEntity,
@@ -3313,8 +3310,6 @@ pub(super) fn sole_point_marker<'a>(
     }))
 }
 
-/// The point markers with coordinates in the feature of `owner`, in stored
-/// order.
 pub(super) fn point_roster<'a>(
     markers: &[&'a SketchInputEntity],
     owner: &SketchInputEntity,
@@ -3324,8 +3319,6 @@ pub(super) fn point_roster<'a>(
     points
 }
 
-/// The point and curve markers with coordinates in the feature of `owner`, in
-/// stored order.
 fn locus_roster<'a>(
     markers: &[&'a SketchInputEntity],
     owner: &SketchInputEntity,
@@ -3344,8 +3337,6 @@ fn locus_roster<'a>(
     loci
 }
 
-/// The center and the radius of the circle about the marker `center` through
-/// the marker `rim`.
 fn circle_between(center: &SketchInputEntity, rim: &SketchInputEntity) -> Option<([f64; 2], f64)> {
     let [center, rim] = [center.coordinates_m?.get(), rim.coordinates_m?.get()];
     let radius = (rim[0] - center[0]).hypot(rim[1] - center[1]);
@@ -4680,9 +4671,6 @@ pub(super) fn minor_arc_angles(start_angle: f64, end_angle: f64) -> (f64, f64, b
     }
 }
 
-/// The smaller arc about `center` between `start` and `end`, and whether it
-/// runs from `end` to `start`. `None` where the radius is not above
-/// `least_radius`, or where the radii of the ends are not the same.
 pub(super) fn minor_arc(
     start: Point2,
     end: Point2,
@@ -4861,9 +4849,6 @@ pub(super) fn compact_legacy_code_one_line_endpoint_indices(
     compact_legacy_curve_endpoint_indices_for_code(payload, offset, 1)
 }
 
-/// Decode the zero-based feature-marker roster used by the long geometry-locus
-/// line form. These values are not object indices and must not enter the
-/// ordinary indexed-endpoint decoder chain.
 pub(super) fn compact_legacy_90_geometry_line_roster_indices(
     payload: &[u8],
     offset: usize,

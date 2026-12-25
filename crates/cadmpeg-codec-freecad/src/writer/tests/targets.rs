@@ -106,8 +106,6 @@ pub(crate) fn write_target_and_source_requirements_are_explicit() {
     }
 }
 
-/// A schema-2 `Document.xml`, in the `Features`/`FeatureData` vocabulary
-/// that schema declares, wrapped in an archive.
 fn schema_two_archive() -> Vec<u8> {
     archive(
         r#"<Document SchemaVersion="2" ProgramVersion="0.13">
@@ -125,10 +123,6 @@ fn inherit(
     Encoder::plan(&FcstdCodec, EncodeInput::new(ir, fidelity))
 }
 
-/// `Inherit` on a schema-4 source states schema 4 and writes every retained
-/// entry back byte for byte, `Document.xml` included.
-///
-/// This is the catalog dialect, and the report states it.
 #[test]
 fn inherit_preserves_a_schema_four_source_entry_for_entry() {
     let decoded = &*CORE_DESIGN;
@@ -250,9 +244,6 @@ fn inherit_preserves_a_schema_two_source_outside_the_catalog() {
     );
 }
 
-/// A declaration outside the registry remains writable when the retained
-/// document graph proves the exact residual identity. Preservation does not
-/// reinterpret `"04"` as the registered schema-4 declaration.
 #[test]
 fn inherit_preserves_an_unknown_schema_declaration_exactly() {
     let source = rewrite_schema_version(CORE_DESIGN_PRODUCT, "04");
@@ -298,9 +289,6 @@ fn inherit_preserves_an_unknown_schema_declaration_exactly() {
     assert_eq!(primary.declared()["schema_version"], "04");
 }
 
-/// The retained `Document.xml` is the baseline: a schema-2 source whose
-/// `document` record is gone still holds the bytes, which state its
-/// declaration, so the write preserves schema 2 entry for entry.
 #[test]
 fn inherit_writes_a_schema_two_source_without_its_document_record() {
     let source = schema_two_archive();
@@ -528,8 +516,6 @@ fn an_explicit_replay_row_writes_a_source_of_that_schema() {
     }
 }
 
-/// A schema-3 source is written as schema 3, under `Inherit` and under an
-/// explicit `fcstd:schema-3`, and charges no target loss.
 #[test]
 fn a_schema_three_source_is_written_as_schema_three() {
     let ir = FcstdCodec
@@ -647,9 +633,6 @@ fn inherit_writes_a_source_that_records_no_dialect_as_its_declared_dialect() {
     assert_eq!(entry_payloads(&written), entry_payloads(&source));
 }
 
-/// A sidecar that marks a retained record `untyped` patches as an unmarked
-/// one does, and the report carries both carried-source codes naming the
-/// record.
 #[test]
 fn an_untyped_retained_record_is_patched_and_reported() {
     let decoded = decode_at(DecodeDepth::Design);
@@ -750,10 +733,6 @@ fn export_losses(
         .collect()
 }
 
-/// A `Geometry` document with bodies and an included-file asset retains that
-/// asset's entry record (so `fcstd.entries` is non-empty) without retaining
-/// `Document.xml`. It still constructs from topology and reports omitted
-/// drawings, assets and retained native records through synthesis.
 #[test]
 fn a_geometry_document_with_an_asset_entry_is_written_from_its_topology() {
     const TECHDRAW: &[u8] = include_bytes!(concat!(
@@ -866,8 +845,6 @@ fn an_unedited_design_decode_is_patched_without_its_digest() {
         .contains(&("edit.unverified", cadmpeg_ir::report::Severity::Warning)));
 }
 
-/// The decode of a document whose one feature has no form in a schema-4
-/// construction and which stores no body.
 fn box_without_a_shape() -> cadmpeg_ir::DecodeResult {
     FcstdCodec
         .decode(

@@ -46,11 +46,6 @@ use cadmpeg_ir::unknown::part::Cause;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-/// The group parse of a scope reference. A record that the stream's type table
-/// registers with the point-data type is a point-data record and not a group.
-/// A record of the placement-construction type starts with its placement, whose
-/// zero words can pass for the fields of an empty group, so it is no unclosed
-/// group. Any other record, registered or not, is parsed.
 pub(super) fn reference_group_parse(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record_index: u32,
@@ -76,11 +71,6 @@ pub(super) fn reference_group_parse(
     }
 }
 
-/// Decode counted construction-operand groups named by feature scopes.
-///
-/// A scope reference member whose record opens the group grammar but does not
-/// close it is recorded on the owning scope, so a group the grammar cannot read
-/// is distinguishable from a reference member that is not a group at all.
 pub(crate) fn decode_construction_operand_groups(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -251,11 +241,8 @@ pub(super) fn push_construction_operand_group(
 }
 
 pub(crate) enum ConstructionOperandGroupParse {
-    /// The record does not open a construction-operand group.
     NotAGroup,
-    /// The record opens a group the grammar does not close.
     Unclosed,
-    /// A complete group.
     Complete(Box<DesignConstructionOperandGroup>),
 }
 
@@ -488,7 +475,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         }
         cursor += 1;
     }
-    // The role occupies the high word of a u64 whose low word is zero.
     let role_at = cursor;
     let (Some(0), Some(role)) = (
         View::u32_le_at(record_bytes, role_at),
@@ -1126,13 +1112,6 @@ pub(crate) fn decode_construction_operand_identities(
     Ok((out, untyped))
 }
 
-/// Bind a contiguous unresolved-edge run to the construction group whose
-/// first identity wrapper terminates that run.
-///
-/// A group binds only when it has one identity chain, one terminating run,
-/// and a run cardinality equal to its operand count. Any other group keeps no
-/// lost-edge references; its unresolved records stay unrepaired and are
-/// reported as lost edge references.
 pub(crate) fn bind_lost_edge_groups(
     groups: &mut [DesignConstructionOperandGroup],
     identities: &[DesignConstructionOperandIdentity],

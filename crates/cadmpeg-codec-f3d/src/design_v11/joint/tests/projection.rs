@@ -402,8 +402,6 @@ fn a_group_member_in_a_design_placed_twice_keeps_the_placement_its_path_names() 
         .any(|name| name.to_string().contains("unresolved_member")));
 }
 
-/// The linked design of [`linked_twice`], which also places the component
-/// `sub` as `s`.
 fn linked_with_component() -> (Vec<ProductDefinition>, Vec<Occurrence>) {
     let (mut definitions, mut occurrences) = linked_twice();
     definitions[1].occurrences.push(occurrence("s"));
@@ -699,8 +697,6 @@ fn an_origin_member_of_a_suppressed_group_is_assumed_with_a_loss() {
         .all(|row| row.id != occurrence("c") || row.transform.is_none()));
 }
 
-/// The origin in a linked design stands in the placement that the poses chose,
-/// also where another linked design holds that design.
 #[test]
 fn an_origin_member_of_a_linked_design_keeps_the_placement_of_its_group() {
     let (mut definitions, mut occurrences) = linked_with_component();

@@ -93,11 +93,6 @@ fn coil_scope_native_retained_limit_refuses_before_clone() {
     );
 }
 
-/// Every flattened coil reader names the key it refuses.
-///
-/// Serde buffers a flattened field's keys into its own content map before the
-/// reader runs, so no path a surrounding deserializer tracks reaches inside
-/// one. The key reaches the refusal because the reading declaration states it.
 #[test]
 fn a_flattened_coil_reader_names_the_null_key_it_refuses() {
     use cadmpeg_test_support::refusal::refusal;

@@ -107,21 +107,20 @@ enum Definition {
 
 #[derive(Debug, Clone, PartialEq)]
 enum DimensionFamily {
-    /// Pre-V5 dimension with a table index and inline text style.
     Legacy {
         dimstyle_index: i32,
         text_display_mode: i32,
         text_height: NonNegativeReal,
         justification: i32,
     },
-    /// V2 dimension with default text and definition points.
     V2 {
         default_text: String,
         points: Vec<FiniteVector<2>>,
         angular_radius: Option<PositiveReal>,
     },
-    /// Modern dimension referencing a dimstyle UUID.
-    Modern { dimstyle_id: Uuid },
+    Modern {
+        dimstyle_id: Uuid,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -895,8 +894,6 @@ pub(crate) enum V2Family {
 }
 
 impl V2Family {
-    /// The angular family of a dimension at `offset` that stores `angle`, and
-    /// `radius` at `radius_offset`.
     pub(crate) fn angular(
         angle: f64,
         radius: f64,
@@ -945,7 +942,6 @@ fn decode_v2(
     v2_dimension(annotation, family, range)
 }
 
-/// The dimension that a V2 `annotation` of `family` states.
 pub(crate) fn v2_dimension(
     annotation: V2Annotation,
     family: V2Family,

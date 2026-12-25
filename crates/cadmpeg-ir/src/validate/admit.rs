@@ -413,7 +413,6 @@ mod tests {
         accepted_empty, rejected_missing_point, rejected_missing_region,
     };
 
-    /// The yes-or-no admission agrees with the route's report.
     #[test]
     fn a_verdict_agrees_with_the_routes_report() {
         let fixtures = [

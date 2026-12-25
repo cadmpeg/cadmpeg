@@ -105,8 +105,6 @@ fn a_closing_gap_near_a_whole_period_at_one_vertex_is_a_wrap() {
     );
 }
 
-/// Bisect `curve` over `[0, 1]` under the default options, and give the
-/// parameters and points of the samples.
 #[track_caller]
 fn bisect_unit(
     curve: &dyn Fn(f64) -> Result<Point3, crate::face::Refusal>,

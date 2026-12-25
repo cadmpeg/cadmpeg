@@ -34,8 +34,6 @@ fn appearance(visual: &str, red: f64) -> Appearance {
     }
 }
 
-/// A record names occurrences of its own Design stream by their record index.
-/// An occurrence of another document can have the same index.
 #[test]
 fn a_record_names_no_occurrence_of_another_stream() {
     const NESTED: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#2";
@@ -84,8 +82,6 @@ fn a_record_names_no_occurrence_of_another_stream() {
     }
 }
 
-/// The occurrences of a design can be records of another Design stream than the
-/// record of the root component. Which bodies it reaches is then unknown.
 #[test]
 fn a_root_appearance_beside_occurrences_of_another_stream_is_counted() {
     const OTHER: &str = "f3d:Other/BulkStream.dat";

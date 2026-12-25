@@ -287,9 +287,6 @@ impl RetainedImage<'_> {
     }
 }
 
-/// Writes a patched document onto its retained source records, or
-/// synthesizes it where there are none. `digests` are the codec digests the
-/// decode recorded, and `source_image` is the retained source image.
 pub(crate) fn write_semantic_with_records(
     patch: patch::Patch,
     (annotations, digests): (&Annotations, &CodecDigests),
@@ -1011,26 +1008,6 @@ fn native_skeleton_losses(
     losses
 }
 
-/// What the semantic writer does with each model arena.
-/// `subds` are `Dropped`: `WriterSubdOmitted` names every subdivision surface.
-///
-/// `retained_brep` states that the retained Parasolid partition was replayed
-/// because `brep_local_sha256` still matches. Only that partition carries
-/// pcurves and procedural constructions: the generated and patched partitions
-/// do not encode them. `pmi` is `Reported`: the retained SWIFT block carries
-/// the PMI its baseline digests and the Keywords history its notes,
-/// `WriterPmiOmitted` names PMI that neither holds, and `export:edit.dropped`
-/// names PMI that differs from what they hold. Design
-/// records reach the output through the native history lanes, synchronized
-/// from the neutral arenas declared `Written`; the other document arenas are
-/// not read.
-/// `appearances`, `appearance_bindings` and `attributes` are `Reported` because
-/// `WriterUnboundAppearancesOmitted`, `WriterAppearanceBindingsOmitted`, and
-/// `WriterAttributesOmitted` with `export:edit.dropped` account for their
-/// withheld records, respectively.
-/// `curves` is `Reported` unless `retained_brep` is true because
-/// `WriterSphereSeamCurvesOmitted` accounts for withheld degenerate sphere-seam curves.
-/// `tessellations` is `Reported`: PMI meshes are omitted and named.
 fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let brep_carried = if retained_brep { Written } else { Omitted };
@@ -1294,14 +1271,6 @@ fn member_records<'a>(
     Ok(Some((records, annotations)))
 }
 
-/// The retained Parasolid partition to replay, when the decoded B-rep is
-/// untouched since the decode that recorded its baseline.
-///
-/// The comparison is bitwise against the `brep_local_sha256` codec digest,
-/// which is what an edit-detection question needs and all it can be; see
-/// [`crate::decode::brep_local_sha256`]. A document without the digest — one
-/// synthesized rather than decoded, or written without its sidecar — has no
-/// partition to replay and is written out in full.
 fn retained_partition(
     ir: &CadIr,
     configurations: &[Configuration],
@@ -1763,17 +1732,12 @@ fn retained_blocks<'a>(
 
 #[derive(Clone, Copy)]
 struct RetainedBlockPatches<'a> {
-    /// The active configuration name in the document XML.
     active_configuration: bool,
-    /// The PMI records of these parameters; other records keep their bytes.
     edited_parameters: &'a HashSet<cadmpeg_ir::design::ids::ParameterId>,
     configurations: &'a [Configuration],
     parameters: &'a [Parameter],
-    /// The native records of the output.
     native: Option<&'a SldprtNative>,
-    /// The configurations, by name, whose stale mark the write sets.
     stale: &'a BTreeSet<String>,
-    /// The encode session the patches parse in.
     source: Option<&'a RetainedImage<'a>>,
     member_reads: &'a default_properties::PropertyReads,
     ctx: &'a DecodeContext<'a>,
@@ -1902,17 +1866,10 @@ fn opaque_blocks(
 }
 
 struct OpaqueBlocks {
-    /// The blocks written as stored, with their streams.
     blocks: Vec<(String, Vec<u8>)>,
-    /// The ids of retained blocks of a generated stream past the number of
-    /// members the write generates for it.
     replaced: Vec<String>,
-    /// Each retained block whose bytes the source fidelity does not hold,
-    /// as its id and stream.
     unavailable: Vec<String>,
-    /// The losses of the edited records that keep their stored bytes.
     kept_edits: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The configurations whose stale mark the written blocks set.
     marked: BTreeSet<String>,
 }
 
@@ -1922,10 +1879,6 @@ struct MetadataMembers {
 }
 
 impl MetadataMembers {
-    /// Add `generated` as member `name`. Where the patch already wrote that
-    /// member, the generated payload replaces it unless it equals the
-    /// original or the patched payload; each attribute the patch wrote into a
-    /// replaced member is charged.
     fn push(
         &self,
         sections: &mut Vec<(String, Vec<u8>)>,
@@ -2060,8 +2013,6 @@ fn patch_retained_record(
     {
         return Ok(());
     }
-    // The retained record's token is checked once the values have the
-    // record's shape and before they are admitted.
     let retained = |token: &'static [u8]| require_token(payload, offset, token);
     let mismatch = |_: CodecError| Unwritten::RetainedMismatch;
     match MetadataRecord::project(attribute, length_scale, retained)? {
@@ -2616,11 +2567,11 @@ const TRANSFORMED_REFERENCE_PLANE_TOKEN: &[u8] = b"moTransRefPlaneData_c";
 const PART_RECORD_TOKEN: &[u8] = b"moPart_c";
 
 enum MetadataRecord {
-    /// Four envelope lengths in source units.
     BoundingEnvelope([f64; 4]),
-    /// The plane origin in source units and its six unitless frame values.
-    DefaultReferencePlane { origin: [f64; 3], frame: [f64; 6] },
-    /// Stored center, upper and lower corners, and radius in source units.
+    DefaultReferencePlane {
+        origin: [f64; 3],
+        frame: [f64; 6],
+    },
     TransformedReferenceEnclosure {
         center: [f64; 3],
         upper: [f64; 3],
@@ -2631,7 +2582,6 @@ enum MetadataRecord {
         first_word: u32,
         trailing_word: Option<u32>,
     },
-    /// Source linear unit code.
     SourceLinearUnitCode(i64),
 }
 
@@ -2992,11 +2942,8 @@ pub(crate) fn validate_feature_graph(
 }
 
 struct DisplayLists {
-    /// The member, empty when it holds no mesh.
     payload: Vec<u8>,
-    /// The written meshes whose auxiliary channels the member does not hold.
     omitted: Vec<String>,
-    /// The meshes the member cannot hold, by the reason.
     unwritable: BTreeMap<String, Vec<String>>,
 }
 

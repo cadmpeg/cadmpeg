@@ -608,16 +608,10 @@ fn doubled_area(
     Ok(Some(area))
 }
 
-/// The equal steps over which a line pcurve inside the knot rectangle of a
-/// B-spline surface is sampled for the parameter nearest a vertex.
 const LINE_VERTEX_SAMPLES: u32 = 64;
 
 const LINE_VERTEX_REFINEMENTS: u32 = 96;
 
-/// Whether each surface parameter of `surface` is an angle, which repeats
-/// with period 2π. A plane and a B-spline surface take lengths and knot
-/// parameters; a cylinder and a cone take an angle and a length; a sphere and
-/// a torus take two angles.
 fn angular_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
     match surface.solved() {
         Some(SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_)) => [true, false],

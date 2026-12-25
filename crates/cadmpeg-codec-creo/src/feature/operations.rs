@@ -8,29 +8,21 @@ use crate::psb;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureRecipe {
-    /// Additive linear section sweep named `protextrude`.
     ProtrudeExtrude,
-    /// Subtractive linear section sweep named `cutextrude`.
     CutExtrude,
-    /// Additive rotational section sweep named `protrevolve`.
     ProtrudeRevolve,
-    /// Subtractive rotational section sweep named `cutrevolve`.
     CutRevolve,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureRecipeKind {
-    /// Linear section sweep.
     Extrude,
-    /// Rotational section sweep.
     Revolve,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureRecipeEffect {
-    /// Material-adding operation.
     Protrude,
-    /// Material-removing operation.
     Cut,
 }
 
@@ -68,9 +60,7 @@ const FEATURE_RECIPES: &[(&[u8], FeatureRecipe)] = &[
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdKeyword {
-    /// Lowercase `id`.
     Id,
-    /// Uppercase `ID`.
     ID,
 }
 
@@ -93,14 +83,11 @@ impl IdKeyword {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperationName {
-    /// Stored `<Kind> id <N>` display name.
     Stored {
         /// Exact stored operation-name bytes excluding the NUL terminator.
         bytes: Vec<u8>,
-        /// Stored identifier keyword.
         keyword: IdKeyword,
     },
-    /// Derived operation name with no stored display name.
     Derived,
 }
 
@@ -132,13 +119,9 @@ impl OperationName {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperationKind {
-    /// Family name taken from a stored display name.
     Stored(String),
-    /// Linear section-sweep family.
     Extrude,
-    /// Rotational section-sweep family.
     Revolve,
-    /// Consensus or conflict fallback.
     Native,
 }
 
@@ -168,15 +151,9 @@ pub(crate) struct DepdbPrefix {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecipeState {
-    /// No recipe is stored.
     None,
-    /// One recipe is resolved.
     Resolved(FeatureRecipe),
-    /// Competing recipes prevent resolution.
-    Conflicting {
-        /// Candidate retained by this source state.
-        candidate: Option<FeatureRecipe>,
-    },
+    Conflicting { candidate: Option<FeatureRecipe> },
 }
 
 impl RecipeState {
@@ -209,11 +186,8 @@ impl From<Option<FeatureRecipe>> for RecipeState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecipeResolution {
-    /// No recipe is stored.
     None,
-    /// One recipe is resolved.
     Resolved(FeatureRecipe),
-    /// Competing recipes prevent resolution.
     Conflicting,
 }
 
@@ -314,7 +288,6 @@ pub(crate) struct FeatureReferenceName {
     pub(crate) offset: usize,
 }
 
-/// Decode structurally closed feature-name entries from model reference data.
 pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
     let mut names = Vec::new();
     let Some(last) = payload.len().checked_sub(2) else {

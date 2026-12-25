@@ -74,11 +74,6 @@ pub(super) struct States {
     pub(super) retired: BTreeMap<String, ConfigurationId>,
 }
 
-/// The states of each configuration that is not active. A configuration
-/// whose stored bodies share ids with the current bodies has no evaluation,
-/// because its records cannot be told from the current state's, and charges
-/// a note to `losses`; so does a configuration whose partition is not
-/// stored. Only a decode ceiling fails the projection.
 pub(super) fn configuration_states(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -162,13 +157,9 @@ pub(super) fn configuration_states(
     })
 }
 
-/// The geometry records of the configurations that are not active.
 #[derive(Default)]
 struct Inactive<'g> {
-    /// The index of the geometry, once a configuration needs it.
     reach: Option<Reach<'g>>,
-    /// Each record that a state holds, by id, with the first configuration
-    /// whose state holds it.
     held: BTreeMap<String, ConfigurationId>,
 }
 
@@ -190,7 +181,6 @@ impl<'g> Inactive<'g> {
         }
     }
 
-    /// The held records that no body of `current` reaches.
     fn retired(self, current: &[BodyId]) -> BTreeMap<String, ConfigurationId> {
         let mut held = self.held;
         if let Some(reach) = self.reach.filter(|_| !held.is_empty()) {
@@ -201,8 +191,6 @@ impl<'g> Inactive<'g> {
     }
 }
 
-/// The loss of a configuration that shares stored bodies with the current
-/// state, whose own records cannot be told from the current ones.
 fn shared_bodies(
     configuration: &ConfigurationId,
     bodies: &[BodyId],
@@ -222,9 +210,6 @@ fn shared_bodies(
     })
 }
 
-/// The geometry of inactive configurations that no current body reaches. A
-/// configuration whose stored bodies share ids with the current bodies keeps
-/// its geometry in the current shape and charges a note to `losses`.
 pub(super) fn retired_records(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -400,15 +385,10 @@ macro_rules! topology_arenas {
         struct Reach<'g> {
             geometry: &'g Topology,
             slots: HashMap<&'g str, usize>,
-            /// Each distinct id, and the arena kind and position of its first
-            /// record.
             ids: Vec<(&'g str, EntityKind, usize)>,
-            /// The slot of each record of `geometry`, in arena order.
             of_record: Vec<usize>,
-            /// The slots each slot references: `targets[starts[slot]..starts[slot + 1]]`.
             starts: Vec<usize>,
             targets: Vec<usize>,
-            /// The slots that reference each slot.
             referrers: Vec<Vec<usize>>,
         }
 
@@ -508,9 +488,6 @@ macro_rules! topology_arenas {
             }
         }
 
-        /// The records of `geometry` that belong to the state of `bodies`,
-        /// each arena sorted by id: [`Reach::state`], keeping the records of
-        /// `geometry` instead of copies.
         fn take_state(
             ctx: &DecodeContext<'_>,
             geometry: Topology,

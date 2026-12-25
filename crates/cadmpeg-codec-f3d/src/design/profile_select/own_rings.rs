@@ -27,18 +27,9 @@ pub(super) type Ring = Vec<(SketchEntityUse, [u32; 2])>;
 
 #[derive(Clone, Copy)]
 pub(super) enum Coincident {
-    /// Such a region has no reading.
     Refused,
-    /// The region is read, and the assumption on the traversal flags of these
-    /// curves is noted.
     Assumed,
-    /// As `Assumed`, for a profile with a ring of which a line was lengthened
-    /// after the pick. A circle with a coincident twin can also have the
-    /// assumed node at angle pi, which is noted. A profile without such a line
-    /// has no reading.
     AssumedWithLengthenedLines,
-    /// As `Assumed`, and the entries of fewer than half of the edges of a loop
-    /// can run against it, when these edges are lines.
     AssumedWithLinesAgainstFlags,
 }
 
@@ -308,11 +299,6 @@ fn with_lengthened_lines(
     lengthened.then_some(current)
 }
 
-/// The area that `rings` enclose, the exterior ring first. `None` when their
-/// curves do not close them with the stored pieces.
-///
-/// With [`Coincident::Refused`] the area is one face of the curves of the
-/// rings. Else it can also hold pieces of these curves that no entry names.
 pub(super) fn region(
     rings: &[Ring],
     sketch: &Sketch,
@@ -437,10 +423,6 @@ pub(super) fn sole_region(
     trimmed_region(outer_boundary, holes, sketch, entities, tolerance, work)
 }
 
-/// The region of an exterior loop and its hole loops, where a loop that one
-/// closed curve makes is one use of the whole curve. The arrangement divides
-/// such a curve at points that no curve cuts. `None` when a piece ends between
-/// two cuts of the complete Sketch: it has no neutral fragment.
 fn trimmed_region<'a>(
     outer: &[SketchProfileBoundaryUse],
     holes: impl Iterator<Item = &'a [SketchProfileBoundaryUse]>,

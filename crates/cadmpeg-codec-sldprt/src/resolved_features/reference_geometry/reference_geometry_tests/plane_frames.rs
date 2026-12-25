@@ -10,7 +10,6 @@ use crate::test_support::history::history;
 use crate::test_support::records::history_feature;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// A matrix frame at origin `(x, 0, 0)` m whose rows are `rows`.
 fn matrix_rows(x: f64, normal: [f64; 3], rows: [[f64; 3]; 3]) -> [u8; matrix_plane::LEN] {
     let mut frame = [0; matrix_plane::LEN];
     let values = [x, 0.0, 0.0]
@@ -98,9 +97,6 @@ fn ambiguous_tagged_plane() -> Vec<u8> {
     payload
 }
 
-/// A matrix frame whose first two rows, read as the u- and v-axes of the
-/// 97-byte fixed form, give u-axis `+y` where the matrix's first column is
-/// `-y`.
 fn matrix_and_fixed_differ() -> [u8; matrix_plane::LEN] {
     matrix_rows(
         0.0125,
@@ -188,8 +184,6 @@ fn a_frame_another_lane_reads_without_a_token_precedes_a_tagged_frame() {
     );
 }
 
-/// A plane object whose tagged plane-data object stores `frame`, followed by
-/// a second, different frame in its interval.
 fn ambiguous_plane_with(frame: &[u8]) -> Vec<u8> {
     let (mut payload, _) = tagged_plane_object(0x816d, frame);
     payload.extend([0xaa; 40]);

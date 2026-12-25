@@ -47,8 +47,6 @@ const MAX_COMPARE_PAIR_WORK_PER_BODY: usize = 1 << 12;
 // resource-cap: MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE = N
 const MAX_COMPARE_PAIR_WORK_PER_BODY_SERVICE: usize = 1 << 8;
 
-/// One face slice: traversal, resolver, regions, quadrature, extents, box and
-/// flux of one face.
 // resource-cap: MAX_FACE_MEASURE_WORK = 4
 const MAX_FACE_MEASURE_WORK: usize = 1 << 26;
 
@@ -239,10 +237,7 @@ pub(crate) fn idle_threads() -> usize {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Reusable {
-    /// The parameter-plane point of a pcurve.
     PcurvePoint(usize, u64),
-    /// The parameter-plane point and tangent of a pcurve, from one
-    /// evaluation.
     PcurvePointTangent(usize, u64),
 }
 
@@ -287,13 +282,9 @@ pub(crate) struct ItemBudget<'pass> {
     work: WorkBudget,
     truncated: bool,
     pass: &'pass PassAllowance,
-    /// Values computed under this slice.
     memo: RwLock<Memo>,
-    /// Times the slice forgot the canal columns it kept.
     clears: Cell<usize>,
-    /// The memos and records of a slice that measures ahead of an item.
     ahead: Option<Ahead<'pass>>,
-    /// Whether the slice counts in [`MEASURING`].
     measuring: bool,
 }
 
@@ -307,9 +298,7 @@ impl Drop for ItemBudget<'_> {
 
 #[derive(Default)]
 pub(crate) struct Memo {
-    /// Values of reusable calls.
     reused: FastMap<Reusable, Kept>,
-    /// Canal columns and foot grids.
     columns: ReusedColumns,
 }
 
@@ -342,12 +331,8 @@ impl Insert {
 struct Ahead<'a> {
     memo: &'a Memo,
     clears: usize,
-    /// Keys looked up that neither the item's memos nor this slice held.
     missed: RefCell<Vec<MemoKey>>,
-    /// Values this slice kept, in order.
     kept: RefCell<Vec<Insert>>,
-    /// Whether this slice declined to keep a value that the item slice
-    /// would keep.
     diverged: Cell<bool>,
 }
 
@@ -760,7 +745,6 @@ mod tests {
         assert!(!pass.exhausted());
     }
 
-    /// One pcurve point evaluation at `t`.
     fn pcurve_point(
         admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
         geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,

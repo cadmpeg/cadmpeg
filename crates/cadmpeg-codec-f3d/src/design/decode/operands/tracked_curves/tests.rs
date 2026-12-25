@@ -39,11 +39,8 @@ fn kind(registration: &Registration) -> SegmentTypeData {
 
 #[derive(Clone, Copy, Default)]
 struct Form {
-    /// The code units of the custom label.
     label: u32,
-    /// Whether references carry their type GUID.
     typed: bool,
-    /// Whether an entry stores `1` and a zero word before its reference.
     longer: bool,
 }
 

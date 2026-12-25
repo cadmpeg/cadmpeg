@@ -59,7 +59,6 @@ const RELIEF_ROUND: f64 = 52.0;
 
 struct Losses<'a> {
     notes: &'a mut Vec<LossNote>,
-    /// Whether the flange states a field that the feature does not.
     dropped: bool,
 }
 

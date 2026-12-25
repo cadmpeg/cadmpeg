@@ -489,7 +489,6 @@ fn every_parameter_record_closes_with_the_trailer_of_its_type_version() {
     }
 }
 
-/// The plane of each decoded face: a point on it and its normal.
 fn planes(decoded: &CadIr) -> Vec<(&cadmpeg_ir::ids::FaceId, [f64; 3], [f64; 3])> {
     decoded
         .geometry
@@ -874,7 +873,6 @@ fn the_walk_starts_at_the_last_line_and_runs_counterclockwise() {
     assert_eq!(ring(&circle), Ok(vec![entry(0, false)]));
 }
 
-/// The timeline context value of the written `bytes`.
 fn context_value(bytes: &[u8]) -> u64 {
     let design = segment(bytes, "FusionDesignSegmentType1");
     let context = design.record(198);

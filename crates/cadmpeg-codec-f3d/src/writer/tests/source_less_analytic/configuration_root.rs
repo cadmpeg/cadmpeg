@@ -434,7 +434,6 @@ fn a_document_read_from_cadir_writes_its_tables_with_and_without_the_sidecar() {
     );
 }
 
-/// A design with features and parameter scopes.
 const DESIGN: &[u8] =
     include_bytes!("../../../../tests/golden/fixtures/design_sketch_constraints.f3d");
 
@@ -495,8 +494,6 @@ fn an_active_configuration_row_is_kept_by_replay() {
     assert_eq!(f3d_native(round_trip.ir()).design_configurations, stored);
 }
 
-/// A table keeps its feature cells when the source-less Design stream omits
-/// the scope they name, and the omitted scope is charged.
 #[test]
 fn a_feature_column_keeps_its_cells_when_the_scope_is_omitted() {
     use crate::test_support::configuration_table::{bool_cell, object_target};

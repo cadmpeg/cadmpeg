@@ -8,24 +8,18 @@ use crate::legacy::{
     ValueIndex,
 };
 
-/// `feat_type_ptr.type` of a feature that places a component.
 const COMPONENT_FEATURE: i32 = 1000;
-/// Object that holds the component record of a feature.
 const COMPONENT_DATA: &str = "dat_ptr(comp_data)";
-/// Bit of `indep_attributes` that an active feature sets.
 const ACTIVE: i32 = 1;
 
-/// The component features of one legacy ASCII file, in source order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ComponentFeatures {
     pub(crate) members: Vec<Member>,
     pub(crate) unread: Vec<UnreadComponent>,
 }
 
-/// A component feature whose record does not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UnreadComponent {
-    /// Byte offset of the feature node.
     pub(crate) offset: usize,
     pub(crate) reason: &'static str,
 }
@@ -103,8 +97,6 @@ impl<'a> Index<'a> {
         self.integer(stated, "type")
     }
 
-    /// The component that `feature` places, or the reason why it does not
-    /// read.
     fn member(&self, feature: &ObjectRecord) -> Result<Member, &'static str> {
         if self.feature_type(feature) != Some(COMPONENT_FEATURE) {
             return Err("a feature of another type holds a component record");
@@ -163,9 +155,6 @@ impl<'a> Index<'a> {
     }
 }
 
-/// Read the component features of `persistence`.
-///
-/// `None` means that the file holds no single feature root.
 pub(crate) fn component_features(persistence: &Persistence) -> Option<ComponentFeatures> {
     let index = Index::build(persistence);
     let root = index
@@ -198,18 +187,11 @@ pub(crate) fn component_features(persistence: &Persistence) -> Option<ComponentF
     Some(features)
 }
 
-/// The columns of a `local_sys` matrix stored by rows: the child x, y, and z
-/// axes, then the origin that its last row states.
 fn column_axes(slots: [f64; 12]) -> [f64; 12] {
     let [x0, y0, z0, x1, y1, z1, x2, y2, z2, o0, o1, o2] = slots;
     [x0, x1, x2, y0, y1, y2, z0, z1, z2, o0, o1, o2]
 }
 
-/// The model name, the family name, and the family-table instance of a model
-/// reference: `<name>`, or `<instance><<generic>>`.
-///
-/// A generic that is itself an instance names no model file, so the instance
-/// stays the model name.
 fn model_reference(reference: &str) -> (&str, &str, Option<&str>) {
     match reference
         .strip_suffix('>')

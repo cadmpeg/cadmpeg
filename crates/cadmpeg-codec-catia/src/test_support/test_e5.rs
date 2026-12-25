@@ -553,7 +553,6 @@ pub(crate) fn affine_support(
     }
 }
 
-/// Appends one E5 NURBS axis of `degree` with two knots over `[0, 1]`.
 pub(crate) fn append_nurbs_axis(payload: &mut Vec<u8>, degree: u32) {
     payload.extend_from_slice(&degree.to_le_bytes());
     payload.extend_from_slice(&[0; 8]);

@@ -137,7 +137,6 @@ fn face(same_sense: bool, loops: Vec<Piece>) -> Brep {
     )
 }
 
-/// The `v` range that [`face_box`] gives the one face of `brep`.
 fn latitude_box(brep: &Brep) -> [f64; 2] {
     face_box(brep, 0, &sphere(1.0), brep, 1e-7).unwrap().0[1]
 }

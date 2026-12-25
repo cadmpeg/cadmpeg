@@ -20,7 +20,6 @@ fn decoded(bytes: &'static [u8]) -> serde_json::Value {
 struct Run {
     direction: Option<[f64; 3]>,
     count: u32,
-    /// The distance between adjacent instances.
     pitch: f64,
     symmetric: bool,
 }

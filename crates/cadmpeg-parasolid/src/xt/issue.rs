@@ -455,7 +455,6 @@ pub enum XtProjectIssue {
 }
 
 impl XtProjectIssue {
-    /// The face that this issue states partial, when it states one.
     #[must_use]
     pub(crate) fn partial_face(&self) -> Option<&FaceId> {
         match self {
@@ -631,23 +630,14 @@ impl XtStreamCensus {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LaneSupportClass {
-    /// A rolling-ball, variable, or vertex blend.
     Blend,
-    /// An offset of a spun surface.
     OffsetOfSpun,
-    /// An offset of another surface.
     Offset,
-    /// A spun surface.
     Spun,
-    /// A swept or extruded surface.
     Swept,
-    /// A B-spline surface.
     BSpline,
-    /// A plane, cylinder, cone, sphere, or torus.
     Analytic,
-    /// Another procedural surface.
     Procedural,
-    /// The lane names no support surface.
     Absent,
 }
 

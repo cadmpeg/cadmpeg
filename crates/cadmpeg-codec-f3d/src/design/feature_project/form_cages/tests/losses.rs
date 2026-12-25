@@ -18,7 +18,6 @@ const TRACKED_TYPE: &str = "C46D3EEB-40E1-43FA-83DC-9CB204335417";
 
 type Rows<'a> = &'a [(&'a str, u32, &'a [u64])];
 
-/// The types of the records of [`two_body_form_stream`].
 const TWO_BODY_ROWS: Rows<'static> = &[
     (BODY_TYPE, 11, &[500, 300]),
     (SERIALIZER_TYPE, 0, &[299, 499]),
@@ -28,8 +27,6 @@ const TWO_BODY_ROWS: Rows<'static> = &[
     (SCENE_TYPE, 1, &[301, 501]),
 ];
 
-/// `scope` read from an archive whose Design holds `bytes` and, when it has
-/// `rows`, a `MetaStream` with these types.
 fn read(
     bytes: &[u8],
     rows: Option<Rows<'_>>,
@@ -88,8 +85,6 @@ fn read(
     (construction, losses)
 }
 
-/// Whether `losses` are exactly `codes`, in the order of the reader, and each
-/// names `scope`.
 #[track_caller]
 fn assert_losses(
     losses: &[cadmpeg_ir::report::loss::LossNote],
@@ -125,8 +120,6 @@ fn committed(construction: &FormConstruction) -> Vec<&str> {
         .collect()
 }
 
-/// A version-0 tracking selection of record 226 with owner 220, `count`
-/// members stored as `members`, and the 52-byte tail of the frame.
 fn tracking_frame(count: u32, members: &[u8]) -> Vec<u8> {
     let mut frame = indexed_frame(b"429", 226, 36);
     frame[21] = 1;
@@ -138,8 +131,6 @@ fn tracking_frame(count: u32, members: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// The records that the list `role` of `construction` names, as the numbers
-/// after their `#`.
 fn list_members(construction: &FormConstruction, role: FormListRole) -> Vec<&str> {
     construction
         .inputs()
@@ -413,8 +404,6 @@ fn a_tracking_selection_of_another_owner_keeps_its_members() {
 
 #[test]
 fn a_sparse_tracking_run_assumes_eleven_byte_slots() {
-    // The second slot starts with a byte that is no reference marker, so the
-    // members after it are read only at their fixed places.
     let mut members = Vec::new();
     push_marked(&mut members, 228);
     members.extend_from_slice(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);

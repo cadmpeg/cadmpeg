@@ -54,12 +54,8 @@ fn model_class(arena: &str) -> bool {
 }
 
 struct Removal {
-    /// The features among the removed member and the members under it.
     features: BTreeSet<FeatureId>,
-    /// The id of every design record it deletes, evaluations aside.
     records: BTreeSet<String>,
-    /// Every position that names a deleted member, or the `Start` of a
-    /// deleted container.
     positions: Vec<Position>,
 }
 

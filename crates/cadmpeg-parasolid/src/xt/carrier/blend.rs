@@ -254,12 +254,9 @@ pub(crate) fn blend_surface_parameters_for_fit(
 
 #[derive(Clone, Copy)]
 pub(crate) enum BlendParameterGrid<'a> {
-    /// Build the grid from the surface domain.
     #[cfg(test)]
     Build,
-    /// Search without a stored grid.
     Disabled,
-    /// Use the caller's grid samples.
     Provided(&'a [(Point2, Point3)]),
 }
 
@@ -1271,11 +1268,8 @@ struct Slot<K, V> {
     key: K,
     key_hash: u64,
     value: V,
-    /// The insertion that created the entry.
     seq: u64,
-    /// The write that set the value.
     stamp: u64,
-    /// Next slot index in the same hash bucket.
     next: Option<usize>,
 }
 
@@ -1291,9 +1285,7 @@ struct Certificates<K, V> {
     slots: Vec<Option<Slot<K, V>>>,
     fifo: VecDeque<usize>,
     buckets: HashMap<u64, usize, FastBuildHasher>,
-    /// Insertions so far, the base's included.
     inserted: u64,
-    /// Writes so far, the base's included.
     written: u64,
     steps: Vec<Step<K, V>>,
 }
@@ -1550,33 +1542,20 @@ type SurfaceFitKey = (Arc<str>, [u64; 3], Option<[u64; 2]>, u64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SettledRailOrder {
-    /// The serialized ordinal of the `s = 0` support.
     Read(usize),
-    /// No section at the stations evaluates, or two sections disagree.
     Unread,
 }
 
 pub(super) struct BlendSurfaceFrameCache {
     frames: Arc<Certificates<FrameKey, BlendSectionFrame>>,
     boundary_points: Arc<Certificates<BoundaryPointKey, Point3>>,
-    /// The `s = 0` support ordinal of each blend at its last evaluated
-    /// section. A blend keeps one rail order along its spine.
     section_starts: Arc<Certificates<Arc<str>, usize>>,
     surface_fits: Arc<Certificates<SurfaceFitKey, SurfaceFit>>,
-    /// Blends whose rail order was read by assumption. Clearing the
-    /// certificates keeps this record.
     section_orders_assumed: BTreeSet<String>,
-    /// The rail orders each blend read from its sections, as serialized
-    /// ordinals of the `s = 0` support. Clearing the certificates keeps this
-    /// record.
     section_orders_read: BTreeMap<String, BTreeSet<usize>>,
-    /// The settled rail order of each blend.
     settled_section_starts: Arc<BTreeMap<Arc<str>, SettledRailOrder>>,
-    /// Blend surfaces with at least one cached certificate or settled rail order.
     warm_surfaces: Arc<HashSet<Arc<str>, FastBuildHasher>>,
-    /// The frozen cache a fork cache reads.
     base: Option<Arc<BlendSurfaceFrameCache>>,
-    /// The settled rail orders a fork cache read from its base.
     settled_reads: Vec<(Arc<str>, Option<SettledRailOrder>)>,
 }
 
@@ -2317,9 +2296,6 @@ pub(super) fn blend_support_section_boundary_with_index_and_budget(
     Ok(if ordinal == start { 0.0 } else { 1.0 })
 }
 
-/// The serialized ordinal of the support whose contact is the `s = 0` rail.
-/// The section arc from that contact to the other one turns against the
-/// spine tangent, so `Pu × Pv` points away from the ball centre.
 fn section_start_support(first: Vector3, second: Vector3, tangent: Vector3) -> usize {
     usize::from(first.cross(second).dot(tangent) > 0.0)
 }
@@ -2692,8 +2668,6 @@ fn exact_ball_contact_with_index_and_budget(
     Ok((at_radius && closest).then_some(current.point))
 }
 
-/// The length of the component of `offset` in the tangent plane that the
-/// partials `du` and `dv` span.
 fn tangential_offset(offset: Vector3, du: Vector3, dv: Vector3) -> Option<f64> {
     let normal = FiniteVector3::new(du.cross(dv)).and_then(FiniteVector3::unit_nonzero)?;
     let normal_distance = offset.dot(normal);
@@ -2707,7 +2681,6 @@ fn tangential_offset(offset: Vector3, du: Vector3, dv: Vector3) -> Option<f64> {
     )
 }
 
-/// A support point of the closest-point solve and its first partials.
 struct BallContactPoint {
     parameters: Point2,
     residual: Vector3,
@@ -5540,11 +5513,7 @@ type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
 /// which [`state_blend_supports_in_rail_order`] reads.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct CompletedRailOrders {
-    /// The blends whose rail order completion read from their sections only
-    /// as the serialized order.
     serialized: BTreeSet<String>,
-    /// The NURBS lanes that completion derived on each blend whose rail order
-    /// it assumed and did not read from a section.
     assumed: BTreeMap<SurfaceId, Vec<DerivedLane>>,
 }
 

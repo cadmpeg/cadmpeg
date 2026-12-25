@@ -177,9 +177,6 @@ fn procedural_round_trip_and_snapshot_keep_thousands_of_owner_rows() {
     ctx.finish_session().unwrap();
 }
 
-/// A carrier whose geometry nothing states has no cache once a construction
-/// defines it. A stated geometry, the link to a native record, and a cache
-/// whose fit the construction states stay.
 #[test]
 fn an_attached_construction_caches_only_what_its_carrier_states() {
     use crate::geometry::legacy_cache::{FitTolerance, LegacyCache};

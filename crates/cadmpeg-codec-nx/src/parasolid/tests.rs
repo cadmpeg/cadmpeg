@@ -203,7 +203,6 @@ fn legacy_part_view_inside_a_larger_file_scans_its_members_without_failing() {
     );
 }
 
-/// The single type-81 record the scan frames at the start of `bytes`, if any.
 fn entity_51_record_at_start(
     bytes: &[u8],
 ) -> Option<cadmpeg_parasolid::xt::attribute::Entity51Record> {

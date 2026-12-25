@@ -459,9 +459,6 @@ fn malformed_optional_ufrx_is_a_warning_without_weakening_required_links() {
         && loss.message.contains("ufrx")));
 }
 
-/// A schema-15 `UFRxDoc` whose section-version count passes the decoder's
-/// bound holds a form that the decoder does not read: the stream is given up
-/// as undecoded, which does not refuse a pinned decode.
 #[test]
 fn ufrx_count_above_the_decoder_bound_is_undecoded() {
     let mut ufrx = vec![15, 0];

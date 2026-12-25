@@ -53,8 +53,6 @@ fn item_that_crosses_its_node_end_is_rejected() {
     assert!(read(View::over_retained(&payload)).is_err());
 }
 
-/// A part pair: a child node that holds a feature record, then the result
-/// record.
 fn pair(result: &[u8]) -> [Vec<u8>; 2] {
     [
         node(&[node(&[node(&[])]), record(ACIS, b"feature")]),

@@ -325,11 +325,8 @@ pub(crate) fn nurbs_vertex_range_ref(
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum InverseResolution<T> {
-    /// No parameter lies within tolerance.
     NoMatch,
-    /// Exactly one parameter lies within tolerance.
     Unique(T),
-    /// More than one parameter lies within tolerance.
     Ambiguous,
 }
 
@@ -1260,7 +1257,6 @@ pub(crate) fn derive_revolved_pcurves_with_lookup(
     Ok(RevolvedPcurves { derived })
 }
 
-/// The admitted poles of one B-spline surface, in row-major order.
 pub(crate) fn admitted_surface_poles(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
 ) -> impl Iterator<Item = FinitePoint3> + '_ {

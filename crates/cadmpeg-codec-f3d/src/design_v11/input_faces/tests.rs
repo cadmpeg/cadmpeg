@@ -409,8 +409,6 @@ mod validated {
         assert_eq!(losses.len(), 1);
     }
 
-    /// A state that removes a face of its base and adds it again holds the face
-    /// once, and the witness still selects it.
     #[test]
     fn a_face_that_a_state_removes_and_adds_again_counts_once() {
         let (mut ir, _) = document(Some(true));

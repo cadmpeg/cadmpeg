@@ -23,10 +23,6 @@ pub(crate) fn curve_point(
 
 /// The derivative vector of a curve carrier at `parameter`, or `None` where
 /// the evaluator has no finite value.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn curve_tangent(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
@@ -149,8 +145,6 @@ const LOCAL_FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-13;
 /// Squared residual-to-tangent-scale ratio above which seeded NURBS surface
 /// foot projection switches to Hessian steps.
 const LOCAL_FOOT_OFF_SURFACE_RATIO_SQ: f64 = 1.0e-8;
-/// Model-space move magnitude below which seeded NURBS surface foot
-/// projection returns to first-order Gauss-Newton steps, mm.
 const LOCAL_FOOT_SETTLED_MOVE_MM: f64 = 1.0e-4;
 
 pub(super) fn local_nurbs_surface_foot(
@@ -426,10 +420,6 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted(
 
 /// [`nurbs_surface_foot_seeded_hinted`] selecting whether to start with
 /// second-order Hessian steps (for off-surface ball centers).
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
@@ -534,12 +524,6 @@ fn wrap_periodic_surface_uv(
     (u, v)
 }
 
-/// The point and first partials of a solved surface at `(u, v)`, or `None`
-/// where they have no finite value.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn solved_surface_partials(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
@@ -558,8 +542,6 @@ pub(crate) fn solved_surface_partials(
     ))
 }
 
-/// The point and first partials of an analytic surface in closed form, or
-/// `None` for any other surface or a non-finite value.
 #[cfg(test)]
 fn analytic_first_partials(
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,

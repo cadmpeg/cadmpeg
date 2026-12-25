@@ -15,8 +15,6 @@ use crate::design::units::{Quantity, ValueKind};
 use crate::scalar::FiniteReal;
 use crate::CadIr;
 
-/// The number that parameter 1 of definition `scope` states in the base and in
-/// each of `configured`, read through `keys`.
 fn width_through(
     document: &CadIr,
     scope: u32,
@@ -49,8 +47,6 @@ fn width_through(
     }
 }
 
-/// `assembly()` with a scope of definition 3 whose configurations are 31 and
-/// 32. Occurrence 2 selects 31 in the base and 32 in configuration 21.
 fn with_third_scope() -> CadIr {
     let mut document = assembly();
     document.design.scopes.push(scope(3, None));
@@ -103,7 +99,6 @@ fn a_parameter_reads_the_active_configuration_of_the_prototype_in_force() {
     assert_eq!(width_through(&document, 5, &widths, &[1]), Some(1.0));
     replace_in(&mut document, 11, Some(52));
     assert_eq!(width_through(&document, 5, &widths, &[1]), Some(2.0));
-    // The base selection names a configuration of the replaced prototype.
     replace_in(&mut document, 11, None);
     document.design.scopes[0].occurrences.insert(
         occurrence(1),

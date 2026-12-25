@@ -9,8 +9,6 @@ use super::projection;
 use crate::test_support::located;
 
 use super::*;
-/// A square sketch whose four lines are the sides of a polygon record about
-/// `center`, with a relation between each pair of adjacent sides and vertices.
 fn square_polygon_inventory(corners: [[f64; 2]; 4], center: [f64; 2]) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     for (index, entity) in inventory.entities.iter_mut().enumerate() {
@@ -122,7 +120,6 @@ fn polygon_control_bytes(ordinal: u32, references: [u32; 3], flags: [u8; 3]) -> 
     bytes
 }
 
-/// Adds a polygon-control relation at ordinal 11 on `references`.
 fn add_polygon_control(inventory: &mut SketchInventory, references: [u32; 3]) {
     let control = parse(
         &polygon_control_bytes(11, references, [0, 0, 1]),

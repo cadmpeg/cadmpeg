@@ -16,9 +16,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Sweep {
-    /// Extrusion along a unit direction.
     Along(Vector3),
-    /// Revolution about the Z direction through a point.
     About(Point3),
 }
 

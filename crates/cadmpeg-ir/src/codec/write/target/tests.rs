@@ -127,7 +127,6 @@ fn write_request_refuses_an_unknown_explicit_target_with_the_catalog() {
     );
 }
 
-/// The codes of the losses `report_target` charges, and the report target.
 fn charged(
     resolved: &impl TargetResolution,
     synthesized: bool,
@@ -149,8 +148,6 @@ fn charged(
     )
 }
 
-/// A catalog that declares no default resolves an `Inherit` request with no
-/// recorded dialect to its newest row, and the writer writes a file.
 #[test]
 fn write_request_inherit_with_no_default_takes_the_newest_row() {
     let catalog = crate::write_catalog!(CATALOG_WRITE_TARGETS, None);

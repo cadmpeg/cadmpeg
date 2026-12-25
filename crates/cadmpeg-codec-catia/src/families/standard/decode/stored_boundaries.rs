@@ -88,19 +88,14 @@ impl StoredBoundaries {
 
 struct Run {
     face: usize,
-    /// `None` for a cycle that passes no position.
     ends: Option<[usize; 2]>,
     interior: Vec<PointBits>,
-    /// Equal for runs and rows through the same points in either direction.
     path: usize,
-    /// The edge row the run is a use of, and whether it runs with the row.
     row: Option<(usize, Option<bool>)>,
 }
 
 struct RowUse {
     face: usize,
-    /// Whether the use runs with the row. `None` when the stored points of a
-    /// closed row read the same in both directions.
     forward: Option<bool>,
 }
 
@@ -108,22 +103,14 @@ type RowLoop = Vec<(usize, Option<bool>)>;
 
 struct RowUses {
     owners: Vec<[usize; 2]>,
-    /// The positions at the ends of each row.
     ends: Vec<[usize; 2]>,
-    /// The entries between the ends of each row.
     interiors: Vec<Vec<PointBits>>,
-    /// The path of each row, as in [`Run::path`].
     paths: Vec<usize>,
     runs: Vec<Run>,
-    /// The runs of each cycle of each face.
     cycles: Vec<Vec<Vec<usize>>>,
     uses: Vec<Vec<RowUse>>,
-    /// The rows that name a face without a run of their own on it.
     unplaced: Vec<Vec<usize>>,
-    /// The boundaries of the faces that their rows close.
     closed_by_rows: Vec<Option<Vec<RowLoop>>>,
-    /// Whether the second run of a row that repeats one face passes the points
-    /// of the row.
     second_run_through_points: Vec<bool>,
     inferred_runs: usize,
     undirected_boundaries: usize,
@@ -624,15 +611,11 @@ impl RowUses {
 struct RowChain {
     ends: [usize; 2],
     rows: ChainRows,
-    /// Whether the boundary runs from the first to the last end. `None` when
-    /// nothing states it.
     forward: Option<bool>,
 }
 
 enum ChainRows {
-    /// Rows with a run on the face, from the first to the last end.
     Placed(RowLoop),
-    /// One row without a run on the face.
     Unplaced(usize),
 }
 
@@ -643,7 +626,6 @@ struct Link {
 
 struct ChainCycle {
     links: Vec<Link>,
-    /// The chains whose direction runs against and along the cycle.
     votes: [usize; 2],
 }
 
@@ -683,12 +665,9 @@ impl ChainCycle {
 }
 
 struct OpenFace {
-    /// The boundaries whose runs all have a row.
     loops: Vec<RowLoop>,
     cycles: Vec<ChainCycle>,
-    /// Cycles whose chains state both directions.
     contradicted: usize,
-    /// Cycles whose chains state no direction.
     undirected: usize,
 }
 

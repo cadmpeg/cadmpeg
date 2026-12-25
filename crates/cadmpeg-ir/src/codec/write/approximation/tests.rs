@@ -456,7 +456,6 @@ fn a_trim_must_reach_both_vertices_of_its_edge() {
     }
 }
 
-/// The sampled residual limit of a model whose linear tolerance is `1e-6`.
 const RESIDUAL: f64 = 2.5e-7;
 
 #[test]
