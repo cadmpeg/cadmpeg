@@ -37,12 +37,7 @@ fn evaluation(key: &str) -> EvaluationId {
 }
 
 fn shift(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("finite translation")
+    cadmpeg_test_support::model::translate(x, 0.0, 0.0)
 }
 
 fn history(mut current: CadIr, state: &Topology) -> CadIr {

@@ -16,7 +16,6 @@ use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, ProceduralSurfaceId,
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Coedge, CoedgeUseCurve, ParameterInterval, PcurveUse, Sense};
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::model::id;
 
@@ -118,14 +117,7 @@ fn written(ir: &CadIr) -> (Vec<LossNote>, [f64; 2], usize) {
 }
 
 fn placed(mut ir: CadIr) -> CadIr {
-    ir.geometry.bodies[0].transform = Some(
-        Transform::affine([
-            [1.0, 0.0, 0.0, 30.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .unwrap(),
-    );
+    ir.geometry.bodies[0].transform = Some(cadmpeg_test_support::model::translate(30.0, 0.0, 0.0));
     ir
 }
 
