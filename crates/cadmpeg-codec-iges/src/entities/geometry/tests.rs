@@ -13,12 +13,13 @@ use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{
-    base_geometry_line_font_valid, base_geometry_use_flag_valid, declared_affine_progression,
-    is_finite_nonzero_vector, normal_matches_plane, validate_declared_transform_frame,
-    DeclaredInterval, DeclaredTransformFrameError, PlanarPairBudget,
+    base_geometry_line_font_valid, base_geometry_use_flag_valid, classify_control_point_plane,
+    declared_affine_progression, is_finite_nonzero_vector, normal_matches_plane,
+    validate_declared_transform_frame, ControlPointPlane, DeclaredInterval,
+    DeclaredTransformFrameError, PlanarPairBudget,
 };
 
 /// The circle carrier of the first curve of `result`.
@@ -32,6 +33,25 @@ fn first_circle(
         panic!("expected a circle carrier");
     };
     circle
+}
+
+#[test]
+fn close_control_points_do_not_tilt_the_plane_of_a_curve() {
+    let mut points = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.002, 0.0, 0.0009),
+        Point3::new(5.0, 5.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+    ];
+    let normal = |points: &[Point3]| match classify_control_point_plane(points, 1.0e-3) {
+        ControlPointPlane::Unique(normal) => normal,
+        ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => {
+            panic!("the points lie on one plane")
+        }
+    };
+    assert_eq!(normal(&points), Vector3::new(0.0, 0.0, -1.0));
+    points.reverse();
+    assert!(normal(&points).z > 1.0 - 1.0e-6);
 }
 
 #[test]
