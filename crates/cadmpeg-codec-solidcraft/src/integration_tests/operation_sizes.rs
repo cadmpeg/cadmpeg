@@ -48,8 +48,8 @@ fn a_parameter_that_names_a_size_drives_the_operation() {
     ]);
     let edge = json!([[20.0, 0.0, 10.0]]);
     let face = json!([[20.0, 10.0, 10.0]]);
-    let hole = |treatment: Value| {
-        json!({"id": 6, "name": "Hole", "suppressed": false, "type": "hole",
+    let hole = |id: u32, treatment: Value| {
+        json!({"id": id, "name": "Hole", "suppressed": false, "type": "hole",
             "position": ["10", "10", "10"], "direction": [0.0, 0.0, -1.0], "diameter": "size",
             "depth": "wide", "hole": treatment})
     };
@@ -64,8 +64,11 @@ fn a_parameter_that_names_a_size_drives_the_operation() {
                 "edges": edge, "distance": "size", "distance2": "wide"}),
             json!({"id": 5, "name": "Shell", "suppressed": false, "type": "shell",
                 "faces": face, "thickness": "size", "direction": "inside"}),
-            hole(json!({"type": "drilled", "tip_angle": "tip"})),
-            hole(json!({"type": "counterbore", "cb_diameter": "wide", "cb_depth": "size"})),
+            hole(6, json!({"type": "drilled", "tip_angle": "tip"})),
+            hole(
+                7,
+                json!({"type": "counterbore", "cb_diameter": "wide", "cb_depth": "size"}),
+            ),
             json!({"id": 8, "name": "Raise", "suppressed": false, "type": "offset_face",
                 "faces": face, "distance": "-size"}),
             json!({"id": 9, "name": "Move", "suppressed": false, "type": "move",
@@ -232,7 +235,7 @@ fn a_taper_is_the_draft_of_the_extrude_and_survives_a_write() {
         let source = extrude(&params, &extent);
         let read = operations(&source)[1]["value"].clone();
         assert_eq!(read["draft"], expected, "{extent}");
-        assert_eq!(read["output"]["body"], "solid", "{extent}");
+        assert_eq!(read["output"]["body"]["kind"], "solid", "{extent}");
         let mut ir = design_ir(&source);
         ir.source = None;
         let written = generate(&ir);

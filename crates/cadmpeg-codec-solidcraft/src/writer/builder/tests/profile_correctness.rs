@@ -638,6 +638,16 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
             ("Sketch-3", DefiningRole::Start),
         ],
     );
+    push_defining_point(
+        &mut ir,
+        "Sketch",
+        "corner",
+        [width, height],
+        &[
+            ("Sketch-1", DefiningRole::End),
+            ("Sketch-2", DefiningRole::Start),
+        ],
+    );
     coincident_origin(&mut ir, "Sketch", "origin");
     direction(&mut ir, "Sketch", "bottom", "Sketch-0", true);
     direction(&mut ir, "Sketch", "top", "Sketch-2", true);
