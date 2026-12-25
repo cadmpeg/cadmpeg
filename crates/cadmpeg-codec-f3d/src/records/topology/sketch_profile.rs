@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// Sketch-profile selection frame named by a profile-based feature scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignSketchProfileOperandWire")]
 pub(crate) struct DesignSketchProfileOperand {
     /// Zero-based position in the scope's ordered reference table.
@@ -49,35 +49,6 @@ pub(crate) struct DesignSketchProfileOperand {
     paired_class_tag: DesignClassTag,
     /// Byte offset of the same-index paired header.
     paired_byte_offset: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    static SKETCH_PROFILE_OPERAND_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignSketchProfileOperand {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        SKETCH_PROFILE_OPERAND_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            scope_reference_ordinal: self.scope_reference_ordinal,
-            record_index: self.record_index,
-            byte_offset: self.byte_offset,
-            class_tag: self.class_tag.clone(),
-            asset_id: self.asset_id.clone(),
-            asset_id_offset: self.asset_id_offset,
-            entity_id: self.entity_id.clone(),
-            entity_reference_offset: self.entity_reference_offset,
-            compact_tail_flags: self.compact_tail_flags,
-            region_selection: self.region_selection.clone(),
-            text_record_index: self.text_record_index,
-            selection_unread: self.selection_unread,
-            sketch_absent: self.sketch_absent,
-            paired_class_tag: self.paired_class_tag.clone(),
-            paired_byte_offset: self.paired_byte_offset,
-        }
-    }
 }
 
 impl DesignSketchProfileOperand {

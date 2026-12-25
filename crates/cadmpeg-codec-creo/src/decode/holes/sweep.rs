@@ -110,7 +110,7 @@ fn cap_corners(scan: &ContainerScan<'_>, surface_id: u32) -> Option<[[f64; 3]; 2
             .iter()
             .filter(|envelope| envelope.surface_id == surface_id),
     )?;
-    plane_envelope_corners(&envelope.envelope)
+    plane_envelope_corners(envelope)
 }
 
 fn has_exact_materialized_surface_roster(

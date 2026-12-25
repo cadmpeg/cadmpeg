@@ -12,6 +12,7 @@ mod weighted_plane;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
+use cadmpeg_core::text::NamedCount;
 
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
@@ -67,7 +68,7 @@ use crate::families::b5::graph::{
     parse_vertex_incidence_link, spline_pcurve, typed_records,
 };
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 
 const EPS_TORUS_FRAME: f64 = 1.0e-12;
 const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
@@ -1271,7 +1272,7 @@ pub(super) fn try_decode_freeform_surfaces(
                          not establish an outward shell. b5 03 5f face records, by object id \
                          ({}): {}.",
                         gauged.len(),
-                        identity_statement(&gauged)
+                        NamedCount::of(&gauged)
                     )));
                 }
                 if let Some(body) = body_groups.iter().find(|body| !body.shown) {
@@ -1289,7 +1290,7 @@ pub(super) fn try_decode_freeform_surfaces(
                          when none agree within 0.001 mm, and its tolerance is the gap. b5 03 5d \
                          vertex records, by object id ({}): {}.",
                         vertices.len(),
-                        identity_statement(&vertices)
+                        NamedCount::of(&vertices)
                     )));
                 }
                 let placed = b5_faces
@@ -1304,7 +1305,7 @@ pub(super) fn try_decode_freeform_surfaces(
                          translation. b5 03 5f face records on such a surface, by object id \
                          ({}): {}.",
                         placed.len(),
-                        identity_statement(&placed)
+                        NamedCount::of(&placed)
                     )));
                 }
                 losses.extend(unclosed_face_losses(unclosed_faces));
@@ -1331,7 +1332,7 @@ pub(super) fn try_decode_freeform_surfaces(
              face/loop/pcurve/edge graph did not close. Unclosed b5 03 5f face records, by object \
              id ({}): {}. The records stay inside retained record {payload_id}.",
                     unclosed_faces.len(),
-                    identity_statement(unclosed_faces)
+                    NamedCount::of(unclosed_faces)
                 )));
             } else {
                 losses.extend(unclosed_face_losses(unclosed_faces));

@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
+use crate::ids::BodyId;
 use crate::index::FastBuildHasher;
 use crate::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::products::ProductDefinition;
@@ -65,22 +66,12 @@ impl<'a> Context<'a> {
             }
         }
 
-        let mut region_body = FastMap::default();
-        for region in &geometry.regions {
-            region_body.insert(region.id.as_str(), region.body.as_str());
-        }
-        let mut shell_body = FastMap::default();
-        for shell in &geometry.shells {
-            if let Some(body) = region_body.get(shell.region.as_str()) {
-                shell_body.insert(shell.id.as_str(), *body);
-            }
-        }
-        let mut face_body = FastMap::default();
-        for face in &geometry.faces {
-            if let Some(body) = shell_body.get(face.shell.as_str()) {
-                face_body.insert(face.id.as_str(), Some(*body));
-            }
-        }
+        let owners = geometry.body_owners();
+        let face_body: FastMap<&str, Option<&str>> = owners
+            .of_faces(&geometry.faces)
+            .into_iter()
+            .map(|(face, body)| (face.as_str(), Some(body.as_str())))
+            .collect();
         let mut loop_body = FastMap::default();
         for loop_ in &geometry.loops {
             if let Some(body) = face_body.get(loop_.face.as_str()).copied().flatten() {
@@ -106,7 +97,7 @@ impl<'a> Context<'a> {
             }
         }
         for shell in &geometry.shells {
-            let body = shell_body.get(shell.id.as_str()).copied();
+            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
             for member in &shell.members {
                 let ShellMember::WireEdge { id } = member else {
                     continue;
@@ -149,7 +140,7 @@ impl<'a> Context<'a> {
             }
         }
         for shell in &geometry.shells {
-            let body = shell_body.get(shell.id.as_str()).copied();
+            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
             for member in &shell.members {
                 let ShellMember::FreeVertex { id } = member else {
                     continue;

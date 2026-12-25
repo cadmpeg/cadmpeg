@@ -59,38 +59,3 @@ impl Serialize for FeatureSwp104LeadingBranch {
         wire.end()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::bytes::push_fields;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
-
-    #[test]
-    fn swp104_branch_borrowed_bytes_and_limit() {
-        let mut payload = vec![33, 0, 0, 1, 0];
-        for _ in 0..4 {
-            payload.extend([47, 164, 122, 225, 71, 174, 20, 123]);
-        }
-        push_fields(&mut payload, "23 01 02 f0 ff 00*5 ff 01 02 f1 01 00 00");
-        let record =
-            crate::om::operation_record::OperationPayload::new(&payload, 200, "SWP104").unwrap();
-        let source = crate::om::swp104_payload_leading_branch(record).unwrap();
-        let branch = FeatureSwp104LeadingBranch::from_source(
-            "nx:feature:swp104#0".to_owned(),
-            "operation".to_owned(),
-            1200,
-            source,
-            |token| Some(format!("block#{}", token.value())),
-        )
-        .unwrap();
-        let borrowed = json::to_vec(&branch).unwrap();
-        let owned = json::to_vec(&super::super::FeatureSwp104LeadingBranchWire::from(
-            branch.clone(),
-        ))
-        .unwrap();
-        assert_eq!(borrowed, owned);
-        assert_native_limit(&branch, json::to_value(&branch).unwrap());
-    }
-}

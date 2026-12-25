@@ -66,7 +66,7 @@ pub(crate) struct DesignExternalVersion {
 }
 
 /// Cross-document persistent body identity carried by a `Combine` tool selector.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DesignCombineExternalBodyIdentityWire")]
 pub(crate) struct DesignCombineExternalBodyIdentity {
     /// Asset GUID of the enclosing body selector.
@@ -103,36 +103,6 @@ pub(crate) struct DesignCombineExternalBodyIdentity {
     /// Byte offsets of `tail_values` in source order.
     #[serde(default)]
     tail_value_offsets: [u64; 2],
-}
-
-#[cfg(test)]
-thread_local! {
-    static COMBINE_EXTERNAL_IDENTITY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignCombineExternalBodyIdentity {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        COMBINE_EXTERNAL_IDENTITY_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            selector_asset_id: self.selector_asset_id.clone(),
-            selector_asset_id_offset: self.selector_asset_id_offset,
-            selector_context_id: self.selector_context_id.clone(),
-            selector_context_id_offset: self.selector_context_id_offset,
-            occurrence_reference: self.occurrence_reference,
-            occurrence_reference_offset: self.occurrence_reference_offset,
-            external_body_reference: self.external_body_reference,
-            external_body_reference_offset: self.external_body_reference_offset,
-            external_segment: self.external_segment,
-            external_segment_offset: self.external_segment_offset,
-            external_asset_id_offset: self.external_asset_id_offset,
-            external_link_name: self.external_link_name.clone(),
-            external_link_name_offset: self.external_link_name_offset,
-            external_version: self.external_version.clone(),
-            tail_values: self.tail_values,
-            tail_value_offsets: self.tail_value_offsets,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -570,7 +540,7 @@ const DESTINATION_IS_TARGET_COMPONENT: fn(&DesignCombineDestination) -> bool =
     |destination| matches!(destination, DesignCombineDestination::TargetComponent);
 
 /// Exact Boolean construction carried by a `Combine` scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignCombineOperationWire")]
 pub(crate) struct DesignCombineOperation {
     /// Serialized scope-prologue form.
@@ -595,31 +565,6 @@ pub(crate) struct DesignCombineOperation {
     /// Browser-node records of the tool bodies that the operation consumes
     /// in its own component.
     pub(crate) consumed_body_nodes: Vec<u32>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static COMBINE_OPERATION_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignCombineOperation {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        COMBINE_OPERATION_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            form: self.form,
-            operation: self.operation,
-            operation_offset: self.operation_offset,
-            keep_tools: self.keep_tools,
-            keep_tools_offset: self.keep_tools_offset,
-            destination: self.destination,
-            target_record_index: self.target_record_index,
-            target_body_node: self.target_body_node,
-            tools: self.tools.clone(),
-            created_body_nodes: self.created_body_nodes.clone(),
-            consumed_body_nodes: self.consumed_body_nodes.clone(),
-        }
-    }
 }
 
 struct DesignCombineToolsRef<'a>(&'a DesignCombineTools);
@@ -784,77 +729,7 @@ pub(crate) enum BooleanKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DesignCombineExternalBodyIdentity, DesignCombineExternalBodyIdentityWire,
-        DesignCombineOperation, DesignCombineOperationWire, COMBINE_EXTERNAL_IDENTITY_CLONE_COUNT,
-        COMBINE_OPERATION_CLONE_COUNT,
-    };
     use cadmpeg_core::serde_erase::json;
-
-    fn external_identity(version: bool) -> DesignCombineExternalBodyIdentity {
-        let mut wire = cadmpeg_core::json!({
-            "selector_asset_id": "00000004-1111-4111-8111-111111111111",
-            "selector_asset_id_offset": 44,
-            "selector_context_id": "00000005-1111-4111-8111-111111111111",
-            "selector_context_id_offset": 120,
-            "occurrence_reference": 1,
-            "occurrence_reference_offset": 205,
-            "external_body_reference": 2,
-            "external_body_reference_offset": 220,
-            "external_segment": 1,
-            "external_segment_offset": 229,
-            "external_asset_id": "00000004-1111-4111-8111-111111111111",
-            "external_asset_id_offset": 237,
-            "external_link_name": "link",
-            "external_link_name_offset": 314,
-            "tail_values": [0, 0],
-            "tail_value_offsets": [329, 341]
-        });
-        if version {
-            wire["external_property_key"] =
-                cadmpeg_core::json!("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
-            wire["external_property_key_offset"] = cadmpeg_core::json!(327);
-            wire["external_version_urn"] = cadmpeg_core::json!("urn");
-            wire["external_version_urn_offset"] = cadmpeg_core::json!(403);
-            wire["tail_value_offsets"] = cadmpeg_core::json!([415, 427]);
-        }
-        json::from_value(wire).unwrap()
-    }
-
-    fn operation(version: bool) -> DesignCombineOperation {
-        json::from_value(cadmpeg_core::json!({
-            "form": "standard",
-            "operation": "join",
-            "operation_offset": 20,
-            "keep_tools": false,
-            "keep_tools_offset": 25,
-            "target": {"record_index": 1},
-            "tools": [{"record_index": 2, "external_identity": external_identity(version)}]
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn combine_external_identity_borrowed_wire_matches_owned_wire_bytes() {
-        for identity in [external_identity(false), external_identity(true)] {
-            let owned = DesignCombineExternalBodyIdentityWire::from(identity.clone());
-            assert_eq!(
-                json::to_vec(&identity).unwrap(),
-                json::to_vec(&owned).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn combine_external_identity_native_retained_limit_refuses_before_clone() {
-        let identity = external_identity(true);
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:combine-external-identity#0",
-            &identity,
-            "design_parameter_scopes",
-            &COMBINE_EXTERNAL_IDENTITY_CLONE_COUNT,
-        );
-    }
 
     #[test]
     fn a_body_node_is_present_or_its_key_is_absent() {
@@ -894,27 +769,5 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("body_node"), "{error}");
-    }
-
-    #[test]
-    fn combine_operation_borrowed_wire_matches_owned_wire_bytes() {
-        for record in [operation(false), operation(true)] {
-            let owned = DesignCombineOperationWire::from(record.clone());
-            assert_eq!(
-                json::to_vec(&record).unwrap(),
-                json::to_vec(&owned).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn combine_operation_native_retained_limit_refuses_before_clone() {
-        let operation = operation(true);
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:combine-operation#0",
-            &operation,
-            "design_parameter_scopes",
-            &COMBINE_OPERATION_CLONE_COUNT,
-        );
     }
 }

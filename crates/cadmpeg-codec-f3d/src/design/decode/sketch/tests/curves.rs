@@ -19,6 +19,7 @@ fn tested_decode_sketch_curve_geometry(
 > {
     crate::design::decode::sketch::decode_sketch_curve_geometry(
         payload,
+        payload.len(),
         geometry_shift,
         record_index,
         class,

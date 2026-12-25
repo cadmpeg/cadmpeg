@@ -22,10 +22,7 @@ fn a_native_option_frame_is_checked_in_a_nested_list() {
             )])]),
         );
     });
-    assert_finding(
-        &ir,
-        "native option frame is not right-handed and orthonormal",
-    );
+    assert_finding(&ir, "design.native-option-frame-orthonormal");
 }
 
 #[test]
@@ -40,12 +37,12 @@ fn an_operand_an_operation_needs_is_absent_only_on_a_marked_feature() {
         }))
     };
     let size = || Some(Dimension::Literal(positive(1.0)));
-    let absent = "PrimitiveShape::Box.size is absent";
-    assert_no_finding_containing(&with(sized([size(), size(), size()])), absent);
+    let absent = "design.operand-absent-feature-not-marked-unstated";
+    assert_no_finding(&with(sized([size(), size(), size()])), absent);
     let mut partial = with(sized([size(), None, size()]));
     assert_finding(&partial, absent);
     partial.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_no_finding_containing(&partial, absent);
+    assert_no_finding(&partial, absent);
 
     let configured = partial.design.features[0].definition.clone();
     partial.design.features[0].unstated = None;
@@ -60,7 +57,7 @@ fn an_operand_an_operation_needs_is_absent_only_on_a_marked_feature() {
     );
     assert_finding(&partial, absent);
     partial.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_no_finding_containing(&partial, absent);
+    assert_no_finding(&partial, absent);
 }
 
 #[test]
@@ -70,14 +67,19 @@ fn a_run_states_the_member_of_its_spacing_that_was_read() {
         layout.first.run.spacing = Spacing::Pitch { count, pitch };
         with(pattern(PatternLayout::Linear(layout), Vec::new()))
     };
+    let absent_rule = "design.operand-absent-feature-not-marked-unstated";
     let mut counted = spaced(Some(Dimension::Literal(3)), None);
-    assert_finding(&counted, "Spacing::Pitch.pitch is absent");
-    assert_no_finding_containing(&counted, "Spacing::Pitch.count is absent");
+    assert!(design_findings(&counted).iter().any(|finding| {
+        finding.rule.as_str() == absent_rule && finding.message.contains("Spacing::Pitch.pitch")
+    }));
+    assert!(!design_findings(&counted).iter().any(|finding| {
+        finding.rule.as_str() == absent_rule && finding.message.contains("Spacing::Pitch.count")
+    }));
     counted.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_no_finding_containing(&counted, "is absent");
+    assert_no_finding(&counted, absent_rule);
     let mut none = spaced(Some(Dimension::Literal(0)), None);
     none.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_finding(&none, "a count is at least 1");
+    assert_finding(&none, "design.bounded-value");
 }
 
 #[test]
@@ -96,7 +98,13 @@ fn a_datum_can_state_its_kind_with_an_unread_construction() {
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
-    assert_no_finding_containing(&with(datum), "construction has");
+    for rule in [
+        "design.construction-no-input-no-step-no",
+        "design.construction-input-neither-reference-nor-value",
+        "design.construction-subject",
+    ] {
+        assert_no_finding(&with(datum.clone()), rule);
+    }
 }
 
 #[test]
@@ -147,9 +155,12 @@ fn each_member_of_a_size_is_read_alone() {
         (listed, "Spacing::List is absent"),
     ] {
         let mut ir = with(operation);
-        assert_finding(&ir, absent);
+        assert!(design_findings(&ir).iter().any(|finding| {
+            finding.rule.as_str() == "design.operand-absent-feature-not-marked-unstated"
+                && finding.message.contains(absent)
+        }));
         ir.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-        assert_no_finding_containing(&ir, "is absent");
+        assert_no_finding(&ir, "design.operand-absent-feature-not-marked-unstated");
         let json = ir.to_canonical_json().expect("JSON");
         assert_eq!(CadIr::from_json(&json).expect("CADIR").design, ir.design);
     }
@@ -157,7 +168,7 @@ fn each_member_of_a_size_is_read_alone() {
 
 #[test]
 fn a_text_curve_leaves_its_placement_out_only_on_a_marked_feature() {
-    let absent = "TextCurve.placement is absent";
+    let absent = "design.operand-absent-feature-not-marked-unstated";
     let text = |placement| {
         FeatureOperation::Curve(Box::new(CurveFeature {
             definition: CurveDefinition::Text(TextCurve {
@@ -182,11 +193,11 @@ fn a_text_curve_leaves_its_placement_out_only_on_a_marked_feature() {
         }))
     };
     let on_curve = TextPlacement::OnCurve { path: unread() };
-    assert_no_finding_containing(&with(text(Some(on_curve))), absent);
+    assert_no_finding(&with(text(Some(on_curve))), absent);
     let mut unplaced = with(text(None));
     assert_finding(&unplaced, absent);
     unplaced.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_no_finding_containing(&unplaced, absent);
+    assert_no_finding(&unplaced, absent);
     let json = unplaced.to_canonical_json().expect("JSON");
     assert_eq!(
         CadIr::from_json(&json).expect("CADIR").design,
@@ -211,8 +222,8 @@ fn a_marked_draft_may_leave_its_sides_unread() {
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     })));
-    let sides = "states none of neutral";
+    let sides = "design.draft-states-none-neutral-parting-set";
     assert_warning(&drafted, sides);
     drafted.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_no_finding_containing(&drafted, sides);
+    assert_no_finding(&drafted, sides);
 }

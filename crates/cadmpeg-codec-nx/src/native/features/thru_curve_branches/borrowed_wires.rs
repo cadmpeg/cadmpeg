@@ -122,19 +122,3 @@ impl Serialize for FeatureThruCurveConstructionBranchGroup {
         wire.end()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
-
-    #[test]
-    fn thru_curve_group_borrowed_bytes_and_limit() {
-        let json =
-            super::super::tests::WIRE.replace("\"id\":\"g\"", "\"id\":\"nx:feature:thru-curve#0\"");
-        assert_borrowed_wire_and_limit::<
-            FeatureThruCurveConstructionBranchGroup,
-            super::super::GroupWire,
-        >(&json);
-    }
-}

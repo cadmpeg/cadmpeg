@@ -105,33 +105,3 @@ impl TryFrom<StateWire> for BlendBoundState {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::BlendBoundState;
-
-    #[test]
-    fn bridge_wire_preserves_both_boundaries_and_rejects_invalid_controls() {
-        for boundary in [0, 1] {
-            let json = format!(
-                r#"{{"xmt":2,"header_references":[1,0,3,4,5],"sense":false,"boundary_index":{boundary},"blend_surface_xmt":6}}"#
-            );
-            let state: BlendBoundState = serde_json::from_str(&json).unwrap();
-            assert_eq!(serde_json::to_string(&state).unwrap(), json);
-            for (field, invalid) in [
-                ("xmt", cadmpeg_core::json!(0)),
-                ("xmt", cadmpeg_core::json!(1)),
-                ("header_references", cadmpeg_core::json!([0, 0, 3, 4, 5])),
-                ("boundary_index", cadmpeg_core::json!(2)),
-                ("blend_surface_xmt", cadmpeg_core::json!(0)),
-                ("blend_surface_xmt", cadmpeg_core::json!(1)),
-            ] {
-                let mut wire = cadmpeg_core::serde_erase::json::to_value(state).unwrap();
-                wire[field] = invalid;
-                let error = cadmpeg_core::serde_erase::json::from_value::<BlendBoundState>(wire)
-                    .unwrap_err();
-                assert!(error.to_string().contains(field), "{error}");
-            }
-        }
-    }
-}

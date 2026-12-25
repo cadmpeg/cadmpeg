@@ -25,6 +25,7 @@ use super::{fit, losses, project_segment, Label, NeedsParameter, Outcome, Select
 use crate::loss::InventorLossCode;
 use crate::test_support::reference_list::push_reference_list;
 
+mod frames_and_leaders;
 mod thread_notes;
 
 const VALUE_TOLERANCE: f64 = 1.0e-12;

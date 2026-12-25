@@ -5,6 +5,7 @@
 pub mod arc;
 /// Homogeneous Bezier extraction and boundary certificates.
 pub mod bezier;
+mod border;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
 /// Crossings, direction, and area of planar curves.
@@ -22,7 +23,7 @@ pub mod swept;
 
 pub(super) mod admitted;
 
-use crate::math::Point3;
+use crate::math::{Point2, Point3};
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::units::FinitePoint3;
 use cadmpeg_derive::DeserializeName;
@@ -30,6 +31,31 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// The knots of the spline of degree one that has its poles at `parameters`:
+/// the parameters with both ends doubled.
+#[must_use]
+pub fn linear_knots(parameters: impl IntoIterator<Item = f64>) -> Vec<f64> {
+    let parameters = parameters.into_iter();
+    let mut knots = Vec::with_capacity(parameters.size_hint().0 + 2);
+    for parameter in parameters {
+        if knots.is_empty() {
+            knots.push(parameter);
+        }
+        knots.push(parameter);
+    }
+    if let Some(&last) = knots.last() {
+        knots.push(last);
+    }
+    knots
+}
+
+/// The [`linear_knots`] of `count` poles at their indexes.
+#[must_use]
+pub fn index_knots(count: usize) -> Vec<f64> {
+    let next = |index: &f64| Some(index + 1.0);
+    linear_knots(std::iter::successors(Some(0.0), next).take(count))
+}
 
 #[inline]
 pub(super) fn is_negative_zero(value: f64) -> bool {
@@ -1352,6 +1378,32 @@ impl NurbsSurface {
             NurbsPoleGrid::Polynomial { rows } => rows.get(u)?.get(v).copied(),
             NurbsPoleGrid::Rational { rows } => rows.get(u)?.get(v).map(|pole| pole.point),
         }
+    }
+
+    /// The abscissae of the pole nearest `point`: along each direction, the mean of
+    /// the knots inside the support of the pole. The surface stays close to its
+    /// poles, so they are a start for a nearest-point search.
+    #[must_use]
+    pub fn nearest_pole_parameters(&self, point: Point3) -> Option<Point2> {
+        let mut nearest: Option<(f64, [usize; 2])> = None;
+        for u in 0..self.u_count() {
+            for v in 0..self.v_count() {
+                let distance = self.pole(u, v)?.get().distance(point);
+                if nearest.is_none_or(|(least, _)| distance < least) {
+                    nearest = Some((distance, [u, v]));
+                }
+            }
+        }
+        let [u, v] = nearest?.1;
+        let abscissa = |knots: &[f64], degree: u32, pole: usize| {
+            let inner = knots.get(pole + 1..=pole + usize::try_from(degree).ok()?)?;
+            let mean = inner.iter().sum::<f64>() / f64::from(degree);
+            mean.is_finite().then_some(mean)
+        };
+        Some(Point2::new(
+            abscissa(self.u_knots(), self.u_degree(), u)?,
+            abscissa(self.v_knots(), self.v_degree(), v)?,
+        ))
     }
 
     /// Rational weight at grid position `(u, v)`, absent when non-rational.

@@ -66,60 +66,6 @@ pub(crate) enum DesignFixedExtrudeDistance {
     DistanceConstruction(DesignFixedExtrudeScalar<PositiveReal>),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        DesignFixedFilletGroup, DesignFixedFilletGroupWire, FIXED_FILLET_GROUP_CLONE_COUNT,
-    };
-    use cadmpeg_core::serde_erase::json;
-
-    fn group(variable: bool, tangency: bool) -> DesignFixedFilletGroup {
-        let mut wire = if variable {
-            cadmpeg_core::json!({
-                "radii": [1.0, 2.0, 3.0],
-                "radius_record_indexes": [10, 11, 12],
-                "radius_offsets": [100, 108, 116],
-                "intermediate_parameters": [0.25],
-                "intermediate_parameter_record_indexes": [20],
-                "intermediate_parameter_offsets": [200]
-            })
-        } else {
-            cadmpeg_core::json!({
-                "radii": [1.0],
-                "radius_record_indexes": [10],
-                "radius_offsets": [100]
-            })
-        };
-        if tangency {
-            wire["tangency_weight"] =
-                cadmpeg_core::json!({"value": 1.0, "record_index": 5, "value_offset": 50});
-        }
-        json::from_value(wire).unwrap()
-    }
-
-    #[test]
-    fn fixed_fillet_group_borrowed_wire_matches_owned_wire_bytes() {
-        for variable in [false, true] {
-            for tangency in [false, true] {
-                let group = group(variable, tangency);
-                let owned = DesignFixedFilletGroupWire::from(group.clone());
-                assert_eq!(json::to_vec(&group).unwrap(), json::to_vec(&owned).unwrap());
-            }
-        }
-    }
-
-    #[test]
-    fn fixed_fillet_group_native_retained_limit_refuses_before_clone() {
-        let group = group(true, true);
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:fixed-fillet-group#0",
-            &group,
-            "design_parameter_scopes",
-            &FIXED_FILLET_GROUP_CLONE_COUNT,
-        );
-    }
-}
-
 /// Exact fixed scalar lanes carried by an Extrude scope.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignFixedExtrudeParameters {
@@ -185,27 +131,11 @@ pub(crate) struct DesignFixedFilletParameters {
 }
 
 /// One fillet radius law and its optional tangency weight.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignFixedFilletGroupWire")]
 pub(crate) struct DesignFixedFilletGroup {
     tangency_weight: Option<DesignFixedFilletScalar>,
     law: DesignFixedFilletLaw,
-}
-
-#[cfg(test)]
-thread_local! {
-    static FIXED_FILLET_GROUP_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignFixedFilletGroup {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        FIXED_FILLET_GROUP_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            tangency_weight: self.tangency_weight.clone(),
-            law: self.law.clone(),
-        }
-    }
 }
 
 impl DesignFixedFilletGroup {

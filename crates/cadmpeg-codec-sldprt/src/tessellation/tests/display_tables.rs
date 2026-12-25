@@ -22,6 +22,7 @@ use crate::test_support::tessellation::{face_table, UNIT_TRIANGLE};
 use crate::SldprtCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::Codec;
 use cadmpeg_test_support::bytes::push_fields;
 use std::io::Cursor;
@@ -131,7 +132,22 @@ fn next_face_class_ends_face_table_sequence() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
 
-    assert_eq!(result.ir().model.tessellations.len(), 2);
+    let meshes = &result.ir().model.tessellations;
+    assert_eq!(meshes.len(), 2);
+    for mesh in meshes {
+        assert_eq!(
+            mesh.vertices()
+                .into_iter()
+                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .collect::<Vec<_>>(),
+            [
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1000.0, 0.0, 0.0),
+                Point3::new(0.0, 1000.0, 0.0),
+            ]
+        );
+        assert_eq!(mesh.triangles(), [[0, 1, 2]]);
+    }
 }
 
 #[test]
@@ -174,11 +190,14 @@ fn a_strip_span_past_the_vertex_lane_refuses_the_recognised_table() {
         DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
     let error =
         parse_table(&ctx, &payload, 0).expect_err("a recognised table refuses its lane error");
-    let text = error.to_string();
     assert!(
-        text.contains("sldprt display-list table at byte 0")
-            && text.contains("strip span(s) do not cut the vertex lane"),
-        "{text}"
+        matches!(
+            &error,
+            cadmpeg_core::CodecError::Malformed(detail)
+                if detail.contains("byte 0")
+                    && detail.contains("strip span(s) do not cut the vertex lane")
+        ),
+        "{error:?}"
     );
 }
 
@@ -283,6 +302,19 @@ fn a_zero_face_header_states_no_display_face_and_refuses_nothing() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("a zero display-face header states no mesh and refuses nothing");
     assert!(decoded.ir().model.tessellations.is_empty());
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("display-face")
+                && !loss.message.contains("display-list")),
+        "{:?}",
+        decoded.report().losses
+    );
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]

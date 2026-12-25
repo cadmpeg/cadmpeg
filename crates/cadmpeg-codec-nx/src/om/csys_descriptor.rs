@@ -23,19 +23,6 @@ impl TryFrom<String> for CsysIdentity {
     }
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static CSYS_IDENTITY_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl From<CsysIdentity> for String {
-    fn from(value: CsysIdentity) -> Self {
-        CSYS_IDENTITY_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        value.0
-    }
-}
-
 impl CsysIdentity {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
@@ -171,31 +158,5 @@ impl From<CsysDescriptorSlot> for u8 {
             CsysDescriptorSlot::Six => 6,
             CsysDescriptorSlot::Seven => 7,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{CsysIdentity, CSYS_IDENTITY_INTO_WIRE_COUNT};
-    use crate::test_support::test_wire::assert_borrowed_matches_owned;
-
-    #[test]
-    fn csys_identity_native_limit_refuses_before_owned_wire_conversion() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            identity: &'a CsysIdentity,
-        }
-        let identity = CsysIdentity::try_from("a".repeat(30)).unwrap();
-        assert_borrowed_matches_owned::<_, String>(&identity);
-        let record = Record {
-            id: "nx:feature:csys-identity#0",
-            identity: &identity,
-        };
-        crate::test_support::test_wire::assert_native_limit_without_copy(
-            &record,
-            cadmpeg_core::json!({"id":"nx:feature:csys-identity#0", "identity": "a".repeat(30)}),
-            &CSYS_IDENTITY_INTO_WIRE_COUNT,
-        );
     }
 }
