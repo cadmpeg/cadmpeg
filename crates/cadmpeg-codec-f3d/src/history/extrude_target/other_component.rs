@@ -273,12 +273,14 @@ impl Inputs<'_> {
                 .copied()
                 .filter(|slot| agrees(*slot).unwrap_or_default()),
         );
+        let recipe_index = std::cell::OnceCell::new();
+        let recipes = || recipe_index.get_or_init(|| FaceRecipeIndex::new(&topology));
         let slot = confirmed
             .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))
             .or_else(|| sole(named.iter().copied()))
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                FaceRecipeIndex::new(&topology)
+                recipes()
                     .resolve_own_name(&named_operand, &topology, &work)
                     .ok()?
             })
@@ -287,7 +289,7 @@ impl Inputs<'_> {
                     return None;
                 }
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                let closest = FaceRecipeIndex::new(&topology)
+                let closest = recipes()
                     .closest_named_faces(&named_operand, &named, &work)
                     .ok()?;
                 let tolerances = (self.linear_tolerance, self.angular_tolerance);

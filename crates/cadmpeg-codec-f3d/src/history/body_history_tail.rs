@@ -217,10 +217,12 @@ fn collect_with_work(
                         .is_empty()
                         .then(|| SlidingTopologies::new(history))
                         .flatten();
+                    let mut cached_closures = None;
                     let mut store = if window.is_some() {
                         TouchStore::Window {
                             cache: &mut touch_cache,
                             window: &mut window,
+                            closures: &mut cached_closures,
                         }
                     } else {
                         TouchStore::Local(&mut touch_cache)
@@ -273,9 +275,11 @@ fn collect_with_work(
                 let mut touch_cache = FastMap::default();
                 let mut revisions = None;
                 let mut group_tails = Vec::new();
+                let mut cached_closures = None;
                 let mut store = TouchStore::Window {
                     cache: &mut touch_cache,
                     window: &mut window,
+                    closures: &mut cached_closures,
                 };
                 for (job_index, body, change) in ordered_jobs {
                     if let Some(tail) = eval_job(
@@ -584,11 +588,18 @@ fn precompute_touch_cache<'h>(
     Some(cache)
 }
 
+type TopologyPair<'a> = (
+    Option<&'a AsmHistoricalTopology>,
+    Option<&'a AsmHistoricalTopology>,
+);
+type ClosureSlot = Option<(i64, CachedBodyClosures)>;
+
 enum TouchStore<'a, 'h> {
     Local(&'a mut TouchCache),
     Window {
         cache: &'a mut TouchCache,
         window: &'a mut Option<SlidingTopologies<'h>>,
+        closures: &'a mut ClosureSlot,
     },
 }
 
@@ -599,17 +610,19 @@ impl TouchStore<'_, '_> {
         }
     }
 
-    fn pair(
+    fn pair_and_closures(
         &mut self,
         before: &AsmDeltaState,
         after: &AsmDeltaState,
-    ) -> Option<(
-        Option<&AsmHistoricalTopology>,
-        Option<&AsmHistoricalTopology>,
-    )> {
+    ) -> (Option<TopologyPair<'_>>, Option<&mut ClosureSlot>) {
         match self {
-            TouchStore::Local(_) => None,
-            TouchStore::Window { window, .. } => window.as_mut()?.pair(before, after),
+            TouchStore::Local(_) => (None, None),
+            TouchStore::Window {
+                window, closures, ..
+            } => (
+                window.as_mut().and_then(|w| w.pair(before, after)),
+                Some(closures),
+            ),
         }
     }
 
@@ -624,6 +637,22 @@ impl TouchStore<'_, '_> {
         self.cache_mut()
             .insert((std::ptr::from_ref(state), deleted), value);
     }
+}
+
+fn bodies_touching_with_slot(
+    closures: &mut Option<(i64, CachedBodyClosures)>,
+    state: &AsmDeltaState,
+    topology: &AsmHistoricalTopology,
+    changed: &[i64],
+) -> Option<Vec<i64>> {
+    let entry = match closures {
+        Some((state_id, cached)) if *state_id == state.state_id => cached,
+        slot => {
+            *slot = Some((state.state_id, CachedBodyClosures::from_topology(topology)));
+            &slot.as_ref()?.1
+        }
+    };
+    entry.bodies_touching(topology, changed)
 }
 
 fn collect_group(
@@ -908,8 +937,10 @@ fn step_touch<'h>(
     if changed.is_empty() {
         return Some(CachedStateTouch::NoChange);
     }
+    let holder_state = if deleted { before } else { after };
+    let (window_pair, closures) = touch_store.pair_and_closures(before, after);
     let shared;
-    let (left, right) = match touch_store.pair(before, after) {
+    let (left, right) = match window_pair {
         Some(pair) => pair,
         None => {
             shared = [before, after].map(|state| history.topology(state));
@@ -920,8 +951,12 @@ fn step_touch<'h>(
     if !charge_slots(holder, work) {
         return None;
     }
-    let bodies = super::body_closures::bodies_touching(holder, &[&changed])
-        .and_then(|touched| touched.into_iter().next())
+    let bodies = closures
+        .and_then(|slot| bodies_touching_with_slot(slot, holder_state, holder, &changed))
+        .or_else(|| {
+            super::body_closures::bodies_touching(holder, &[&changed])
+                .and_then(|touched| touched.into_iter().next())
+        })
         .map(|bodies| match (left, right) {
             (Some(left), Some(right)) => changed_bodies(
                 history,
@@ -1298,6 +1333,78 @@ impl CachedBodyClosures {
         slots.sort_unstable();
         slots.dedup();
         Some(slots)
+    }
+
+    fn bodies_touching(
+        &self,
+        topology: &AsmHistoricalTopology,
+        changed: &[i64],
+    ) -> Option<Vec<i64>> {
+        let queried: crate::history_records::fast_map::FastSet<i64> =
+            changed.iter().copied().collect();
+        let mut bodies = Vec::new();
+        for &body in &topology.bodies {
+            let mut hit = queried.contains(&body);
+            let mut shell_edges = Vec::new();
+            let mut shell_vertices = Vec::new();
+            for &region in self.body_regions.get(&body)? {
+                hit |= queried.contains(&region);
+                for &shell in self.region_shells.get(&region)? {
+                    hit |= queried.contains(&shell);
+                    shell_edges.clear();
+                    shell_vertices.clear();
+                    for &e in self.shell_wire_edges.get(&shell)? {
+                        self.edges.get(&e)?;
+                        shell_edges.push(e);
+                    }
+                    for &v in self.shell_free_vertices.get(&shell)? {
+                        self.vertex_points.get(&v)?;
+                        shell_vertices.push(v);
+                    }
+                    for &face in self.shell_faces.get(&shell)? {
+                        hit |= queried.contains(&face);
+                        let surface = *self.face_surfaces.get(&face)?;
+                        hit |= queried.contains(&surface);
+                        for &loop_ in self.face_loops.get(&face)? {
+                            hit |= queried.contains(&loop_);
+                            for &c in self.loop_coedges.get(&loop_)? {
+                                hit |= queried.contains(&c);
+                                let e = *self.coedges.get(&c)?;
+                                self.edges.get(&e)?;
+                                shell_edges.push(e);
+                                if let Some(&pcurve) = self.coedge_pcurves.get(&c) {
+                                    hit |= queried.contains(&pcurve);
+                                }
+                            }
+                        }
+                    }
+                    for e in &shell_edges {
+                        let &[start, end] = self.edges.get(e)?;
+                        if !self.vertex_points.contains_key(&start)
+                            || !self.vertex_points.contains_key(&end)
+                        {
+                            return None;
+                        }
+                        hit |= queried.contains(e);
+                        shell_vertices.push(start);
+                        shell_vertices.push(end);
+                        if let Some(&curve) = self.edge_curves.get(e) {
+                            hit |= queried.contains(&curve);
+                        }
+                    }
+                    for v in &shell_vertices {
+                        let point = *self.vertex_points.get(v)?;
+                        hit |= queried.contains(v) || queried.contains(&point);
+                    }
+                }
+            }
+            if hit {
+                bodies.push(body);
+            }
+        }
+        bodies.sort_unstable();
+        bodies.dedup();
+        Some(bodies)
     }
 
     #[cfg(test)]
