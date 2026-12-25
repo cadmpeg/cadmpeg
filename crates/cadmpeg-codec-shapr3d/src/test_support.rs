@@ -3,6 +3,8 @@
 
 use std::io::{Cursor, Write};
 
+use cadmpeg_parasolid::test_support::mesh::profile;
+use cadmpeg_parasolid::xt::encode::write_transmit_stream;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -22,6 +24,22 @@ pub(crate) struct TableData<'a> {
     pub(crate) sql: &'a str,
     pub(crate) without_rowid: bool,
     pub(crate) rows: Vec<(u64, Vec<Field<'a>>)>,
+}
+
+pub(crate) fn cube_stream() -> Vec<u8> {
+    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    write_transmit_stream(&ir, &profile()).unwrap()
+}
+
+pub(crate) fn msgpack_transform_matrix(m: [f64; 16]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(1 + 16 * 9);
+    out.push(0xdc); // array 16
+    out.extend_from_slice(&16_u16.to_be_bytes());
+    for value in m {
+        out.push(0xcb); // float 64
+        out.extend_from_slice(&value.to_be_bytes());
+    }
+    out
 }
 
 pub(crate) fn sqlite_db(

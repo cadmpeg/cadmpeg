@@ -5,16 +5,13 @@ use cadmpeg_ir::codec::FormatId;
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, SketchConstraintId, SketchEntityId, SketchId,
 };
-use cadmpeg_ir::ids::{
-    Identity, IdentityComponent, IdentityKey, IdentityNamespace, ProductDefinitionId,
-};
+use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace};
 use cadmpeg_ir::{identity_component, identity_key};
 
 use crate::sqlite::SqliteValue;
 
 const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 const SCOPE_DESIGN: IdentityComponent = identity_component!("design");
-const SCOPE_MODEL: IdentityComponent = identity_component!("model");
 
 pub(super) fn raw_value_key(value: &SqliteValue<'_>) -> Option<String> {
     match value {
@@ -76,15 +73,6 @@ fn safe_identity_key(raw: &str) -> IdentityKey {
     }
     let encoded = format!("x{}", hex_encode(raw.as_bytes()));
     IdentityKey::try_new(encoded).unwrap_or_else(|_| identity_key!("item"))
-}
-
-pub(super) fn root_definition_id() -> ProductDefinitionId {
-    let ns = IdentityNamespace::from_components(
-        FORMAT,
-        &SCOPE_MODEL,
-        &identity_component!("product-definition"),
-    );
-    ProductDefinitionId::compose(&ns, identity_key!("part"))
 }
 
 pub(super) fn sketches_container_id() -> ContainerId {

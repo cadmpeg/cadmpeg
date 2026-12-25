@@ -24,7 +24,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
@@ -393,16 +393,15 @@ pub(crate) fn decode_into(
         return Ok(());
     }
 
-    let def_id = if let Some(existing) = ir.model.product_definitions.first() {
-        existing.id.clone()
-    } else {
-        let id = ids::root_definition_id();
-        ir.model.product_definitions.push(ProductDefinition::root(
-            id.clone(),
-            ExternalDocument::default(),
-        ));
-        id
+    let Some(root) = ir.state_root_definition(
+        ctx,
+        crate::decode::root_definition_id(),
+        ExternalDocument::default(),
+    )?
+    else {
+        return Ok(());
     };
+    let def_id = root.id.clone();
 
     if !sketches.is_empty() {
         let mut members = Vec::with_capacity(sketch_order.len());
