@@ -783,7 +783,6 @@ fn parse_gui_techdraw_integer(
         .map_err(|_| gui_techdraw_error(property_name, "GeomFormat has an invalid integer"))
 }
 
-/// A `TechDraw` `GeomType` this decoder has no reading for.
 fn unsupported_geometry_type(property_name: &str) -> CodecError {
     CodecError::NotImplemented(format!(
         "GUI property {property_name} TechDraw geometry has an unsupported GeometryType"

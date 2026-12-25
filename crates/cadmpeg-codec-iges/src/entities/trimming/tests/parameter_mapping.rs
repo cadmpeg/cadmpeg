@@ -81,7 +81,6 @@ fn repeated_parameter_charts_preserve_normalized_line_and_length_coordinates() {
                 factor: 2.0,
             };
             let source = procedural_source_parameter_map(&index, &support);
-            // The normalized source interval [0,1] maps to the retained [2,5].
             let ProceduralSourceParameterMap::Mapped(map) = source else {
                 panic!("missing chart")
             };

@@ -77,8 +77,6 @@ fn assigned(scope: &DesignParameterScope) -> [DesignConstructionOperandRole; 2] 
     groups.map(|group| group.operand_role)
 }
 
-/// Slots seven and five name the two termination groups whatever the result
-/// operation and travel direction.
 #[test]
 fn slotted_targets_are_terminations_for_every_operation() {
     let termination = DesignConstructionOperandRole::ExtrudeFaces {

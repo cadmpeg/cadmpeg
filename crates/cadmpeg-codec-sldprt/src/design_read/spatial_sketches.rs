@@ -11,31 +11,23 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::relations::SketchNativeOperand;
 
-/// A spatial sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketch {
     pub(crate) id: SpatialSketchId,
     pub(crate) name: Option<String>,
-    /// The configuration whose lane states the sketch.
     pub(crate) configuration: Option<String>,
-    /// The id of the lane that states the sketch.
     pub(crate) native_ref: Option<String>,
 }
 
-/// A point or a line of a spatial sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketchEntity {
     id: SpatialSketchEntityId,
     pub(crate) sketch: SpatialSketchId,
     pub(crate) construction: Option<bool>,
-    /// The id of the record that states the entity.
     pub(crate) native_ref: Option<String>,
-    /// The id of the curve carrier the entity lies on.
     pub(crate) geometry_ref: Option<String>,
-    /// The ids of the records of its ends, in its stored direction.
     pub(crate) endpoint_refs: Vec<String>,
     pub(crate) geometry: SpatialSketchGeometry,
-    /// Why the point record that states the entity is a helper, where it is.
     pub(crate) helper: Option<super::sketches::Helper>,
 }
 
@@ -86,7 +78,6 @@ impl SpatialSketchEntity {
     }
 }
 
-/// The geometry of a spatial sketch entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SpatialSketchGeometryDefinition<P = Point3> {
     Point { position: P },
@@ -138,10 +129,8 @@ impl SpatialArc {
     }
 }
 
-/// Least distance between the ends of a spatial line, in millimetres.
 const EPS_SPATIAL_LINE_LENGTH: f64 = 1.0e-12;
 
-/// A finite point, or a line of some length between finite points.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketchGeometry(SpatialSketchGeometryDefinition<FinitePoint3>);
 
@@ -189,17 +178,14 @@ impl TryFrom<SpatialSketchGeometryDefinition> for SpatialSketchGeometry {
     }
 }
 
-/// A relation or a dimension of a spatial sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketchConstraint {
     pub(crate) id: SpatialSketchConstraintId,
     pub(crate) sketch: SpatialSketchId,
     pub(crate) definition: SpatialSketchConstraintDefinition,
-    /// The id of the record that states the relation.
     pub(crate) native_ref: Option<String>,
 }
 
-/// What a relation of a spatial sketch says of its operands.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SpatialSketchConstraintDefinitionInput {
     PointLineDistance {
@@ -215,7 +201,6 @@ pub(crate) enum SpatialSketchConstraintDefinitionInput {
     },
 }
 
-/// A definition that names distinct operands.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpatialSketchConstraintDefinition(SpatialSketchConstraintDefinitionInput);
 

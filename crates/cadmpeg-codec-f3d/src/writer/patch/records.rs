@@ -286,7 +286,6 @@ pub(super) fn patch_body_visibilities(
     edits: &[super::edits::BodyVisibilityEdit],
 ) -> Result<(), CodecError> {
     for edit in edits {
-        // A shown body needs both flags. A settled display flag alone hides one.
         let node = (edit.hidden_flag, !edit.visible);
         let flags = match edit.display {
             Some(display) if edit.visible || !display.is_settled() => {
@@ -327,8 +326,6 @@ pub(super) fn patch_design_body_keys(
     Ok(())
 }
 
-/// Applies `patch` to the record of each edit. `family` names the edit in the
-/// refusal for a missing record.
 fn patch_asm_records<T>(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, T>,

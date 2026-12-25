@@ -27,7 +27,6 @@ fn make_offset(ir: &mut CadIr, surface: &SurfaceId, distance: f64) {
     });
 }
 
-/// Replaces `surface` by a construction over its former carrier.
 fn make_construction(
     ir: &mut CadIr,
     surface: &SurfaceId,
@@ -104,8 +103,6 @@ fn cacheless_nurbs_offsets_measure_curved_area_with_both_distance_signs() {
     }
 }
 
-/// A net that states its normal against the cross product of its partials
-/// carries its offsets on that side, for either offset construction.
 #[test]
 fn offsets_of_a_reversed_net_measure_on_its_oriented_side() {
     type Definition = fn(SurfaceId) -> ProceduralSurfaceDefinition;

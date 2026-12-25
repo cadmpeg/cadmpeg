@@ -12,19 +12,13 @@ const WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 const LOCATOR_MARKER: usize = 362;
 const LOCATOR: u32 = 64;
 const LOCATOR_AT: u64 = 64_000;
-/// The ordinary version-3 locator: scope backlink marker at 162, wrapper
-/// reference marker at 173.
 const LOCATOR_LEN: u64 = 190;
 const LOCATOR_SCOPE_REFERENCE: u64 = 163;
 const LOCATOR_WRAPPER_REFERENCE: u64 = 174;
-/// One path record with class tag `394`: the occurrence key at 25, four
-/// identity GUIDs at 101, 177, 261 and 337, the u32 value 2 and its pair word
-/// at 253 and 413, each GUID an LP-UTF16 string of 36 code units.
 const PATH_RECORD_LEN: u64 = 425;
 const PATH_OCCURRENCE: u64 = 29;
 const PATH_IDENTITIES: [u64; 4] = [105, 181, 265, 341];
 const PATH_PAIR_WORDS: [u64; 2] = [257, 417];
-/// The marker of the wrapper's first path reference.
 const WRAPPER_PATH_REFERENCE: u64 = 27;
 
 fn registered_scope() -> DesignParameterScope {
@@ -46,9 +40,6 @@ where
     }
 }
 
-/// A path over `records` typed path records after the locator, whose locator
-/// names the wrapper at record index `wrapper`. The wrapper record follows the
-/// last path record.
 fn path(scope: &DesignParameterScope, records: u64, wrapper: u32) -> DesignAssemblyOperandPath {
     path_of_class(scope, records, wrapper, "394", true)
 }
@@ -121,8 +112,6 @@ fn path_of_class(
     .unwrap()
 }
 
-/// The registered scope, its locator, `typed_paths` typed path records after
-/// the locator, and the wrapper at record index `wrapper`.
 fn types(typed_paths: u32, wrapper: u32) -> crate::design::decode::meta::StreamTypes<'static> {
     let mut types = crate::design::decode::meta::StreamTypes::from_iter([
         (
@@ -196,8 +185,6 @@ fn an_unregistered_assemble_path_keeps_its_wrapper_after_one_path_record() {
     assert!(!link(&path(&scope, 2, 67), 2, 67));
 }
 
-/// One typed path record at [`LOCATOR`] + 1 with `keys` occurrence keys, and
-/// the wrapper at record index `wrapper`.
 fn one_record_path(
     scope: &DesignParameterScope,
     keys: u64,
@@ -244,7 +231,6 @@ fn one_record_path(
 #[test]
 fn a_registered_assemble_wrapper_can_skip_an_index_after_one_path_record() {
     let mut scope = registered_scope();
-    // The class pair 283/264 has the wrapper rule of the registered type too.
     for (class, paired) in [("499", "498"), ("283", "264")] {
         scope.class_tag = class.to_owned().try_into().unwrap();
         scope.paired_class_tag = paired.to_owned().try_into().unwrap();
@@ -456,9 +442,6 @@ fn scope_with_adjacent_envelopes() -> crate::native::F3dNative {
     }
 }
 
-/// The wrapper of a path that skips an index has one path reference, so its
-/// envelope ends where the next locator starts. A record registered at the
-/// skipped index refuses the path.
 #[test]
 fn a_wrapper_that_skips_an_index_ends_before_the_adjacent_locator() {
     use crate::records::identity::ReferenceRun;
@@ -481,7 +464,6 @@ fn a_wrapper_that_skips_an_index_ends_before_the_adjacent_locator() {
         let accepted = findings(&native);
         assert!(accepted.is_empty(), "{accepted:?}");
 
-        // Only an alignment with a facing states what places its occurrences.
         let mut placing = scope_with_adjacent_envelopes();
         placing.design_parameter_scopes[0]
             .assembly_alignment_mut()

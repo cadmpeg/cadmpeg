@@ -22,13 +22,7 @@ use cadmpeg_ir::topology::Face;
 use super::face_emit::ModelTables;
 use super::{FastMap, FastSet};
 
-/// The spheres to write in another frame, by surface.
-///
-/// A sphere is turned only where no record depends on its stored parameters:
-/// it has one face, it supports no construction, and no loop of the face
-/// states a parameter-space curve.
 pub(super) fn turned_spheres<'a>(tables: &ModelTables<'a>) -> FastMap<&'a str, SphereSurface> {
-    // `None` marks a surface that more than one face uses.
     let mut faces: FastMap<&'a str, Option<&'a Face>> = FastMap::default();
     let stored = tables.ir.geometry.faces.iter();
     extend_unique(&mut faces, stored.map(|face| (face.surface.as_str(), face)));
@@ -56,8 +50,6 @@ pub(super) fn turned_spheres<'a>(tables: &ModelTables<'a>) -> FastMap<&'a str, S
         .collect()
 }
 
-/// The sphere of `face` in the frame of its first bounding circle, when each
-/// loop is a circle and none of them shares the sphere's axis.
 fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     let SolvedSurfaceGeometry::Sphere(sphere) = tables
         .surfaces
@@ -67,7 +59,6 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     else {
         return None;
     };
-    // A negative radius is normalized through the written chart of the sphere.
     if sphere.radius().get() < 0.0 {
         return None;
     }
@@ -87,9 +78,6 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     ))
 }
 
-/// The one circle that the loop `bound` runs on, when its axis passes through
-/// `center`, so that it is a circle of latitude of a sphere about `center`,
-/// and no coedge of the loop states a parameter-space curve.
 fn latitude_rim<'t>(
     tables: &'t ModelTables<'_>,
     center: Point3,
@@ -122,7 +110,6 @@ fn latitude_rim<'t>(
     (offset.cross(*rim.frame().axis().as_raw()).norm() <= linear).then_some(rim)
 }
 
-/// The largest sine of the angle between two axes taken as one.
 const PARALLEL_SINE: f64 = 1.0e-9;
 
 #[cfg(test)]

@@ -33,7 +33,6 @@ fn point_file_at_version_flag(flag: u8) -> Vec<u8> {
     point_file_with_global(global.as_bytes())
 }
 
-/// The dialect `report` names as its target.
 fn target_of(report: &ExportReport) -> Option<String> {
     wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(report, "identity/target")
         .as_ref()
@@ -47,13 +46,6 @@ fn inherit(
     IgesCodec.plan(EncodeInput::new(ir, fidelity))
 }
 
-/// The flagship case: `convert in.igs -o out.igs` on a file that is not the
-/// catalog default keeps the file it was handed.
-///
-/// The command line names no target for a same-format conversion, so the
-/// request inherits as `Inherit` does, the resolved dialect is the source's
-/// by construction, and the replay law admits byte replay. Under the catalog default this file would have been
-/// silently rewritten as 5.3.
 #[test]
 fn inherit_replays_a_non_default_version_verbatim() {
     let source = point_file_at_version_flag(9);
@@ -81,8 +73,6 @@ fn inherit_replays_a_non_default_version_verbatim() {
     assert_eq!(written, source);
 }
 
-/// With no retained image there is nothing to preserve, so `Inherit` falls to
-/// the semantic writer — at the source's own version, not the catalog default.
 #[test]
 fn inherit_synthesizes_the_source_version_when_the_image_is_gone() {
     let decoded = decode(point_file_at_version_flag(9));
@@ -164,8 +154,6 @@ fn inherit_writes_a_source_dialect_the_writer_cannot_synthesize_as_the_default()
     );
 }
 
-/// The same source written at an explicit catalog row states that row and
-/// charges the displacement of the source's dialect.
 #[test]
 fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
     let decoded = decode(point_file_at_version_flag(1));
@@ -193,10 +181,6 @@ fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
         )));
 }
 
-/// The catalog is the five Fixed ASCII rows the semantic writer emits, each
-/// reachable by its bare version as well as its id. Compressed ASCII and Binary
-/// are deliberately absent: no input makes the writer produce them, and they are
-/// written by preserving a source image instead.
 #[test]
 fn the_catalog_is_the_fixed_ascii_versions_the_writer_emits() {
     let targets = IgesCodec.targets();

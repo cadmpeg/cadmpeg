@@ -18,22 +18,16 @@ use super::{metres, node, Sink, Sources};
 use crate::records::node_type as kind;
 use crate::xt::encode::parts::{PartStructure, PartTarget};
 
-/// The null real of an absent TRANSFORM perspective vector.
 const NULL_REAL: f64 = crate::xt::driver::MISSING_TOLERANCE;
 
-/// The INSTANCE `type` of a positive instance.
 const POSITIVE_INSTANCE: u8 = 1;
 
-/// The ASSEMBLY `type` of a collective assembly.
 const COLLECTIVE_ASSEMBLY: u8 = 1;
 
-/// The ASSEMBLY `state` of a checked assembly.
 const CHECKED_ASSEMBLY: u8 = 1;
 
-/// The TRANSFORM `flag` word, which states no classification bit.
 const UNCLASSIFIED_TRANSFORM: u32 = 0;
 
-/// The XMT indices of one part structure.
 #[derive(Default)]
 pub(super) struct PartIndices {
     /// ASSEMBLY identity by structure index.
@@ -47,7 +41,6 @@ pub(super) struct PartIndices {
 }
 
 impl PartIndices {
-    /// The first INSTANCE that places one BODY, or the null index.
     pub(super) fn body_instance(&self, body: &BodyId) -> u32 {
         self.first_of(&PartTarget::Body(body.clone()))
     }
@@ -60,7 +53,6 @@ impl PartIndices {
             .unwrap_or(1)
     }
 
-    /// The INSTANCEs before and after `instance` among those placing `part`.
     fn neighbours_of_part(&self, part: &PartTarget, instance: u32) -> (u32, u32) {
         let Some(instances) = self.of_part.get(part) else {
             return (1, 1);
@@ -78,7 +70,6 @@ impl PartIndices {
     }
 }
 
-/// Assign the XMT indices of every part record.
 pub(super) fn allocate(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let parts: &PartStructure = sources.parts;
     let mut indices = PartIndices::default();
@@ -106,7 +97,6 @@ pub(super) fn allocate(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Write every ASSEMBLY, INSTANCE, and TRANSFORM record.
 pub(super) fn write(out: &mut Sink, sources: &Sources<'_>) -> Result<(), CodecError> {
     let highest = sources
         .indices

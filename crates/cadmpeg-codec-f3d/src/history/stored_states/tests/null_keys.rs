@@ -3,10 +3,7 @@
 
 use super::*;
 
-/// Stores a null key on each body record of `bytes` that `null` selects by
-/// its position among them.
 fn null_body_keys(bytes: &mut [u8], null: impl Fn(usize) -> bool) {
-    /// A body record's name, attribute reference, and key tag.
     const NAME: &[u8] = b"\x0d\x04body\x0c";
     const KEY: usize = NAME.len() + size_of::<i64>() + 1;
     let records = bytes
@@ -82,7 +79,6 @@ fn a_body_that_stores_a_key_in_an_earlier_state_is_apart_from_the_working_bodies
     let (all, _) = head_bodies_and_states(&keyed);
     for lost in [false, true] {
         let mut bytes = keyed.clone();
-        // The third record is the revision of the first before the head.
         null_body_keys(&mut bytes, |at| at == 0 || at == 2 && !lost);
         let read = crate::test_support::with_decode_context(|ctx| {
             let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);

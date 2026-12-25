@@ -11,7 +11,6 @@ use std::collections::{HashMap, HashSet};
 
 const REGISTERED: NullLocus = NullLocus(AssetSettingsRegistration::Record(4));
 const OTHER: NullLocus = NullLocus(AssetSettingsRegistration::Record(5));
-/// A registration that names a record the stream also types as sketch geometry.
 const GEOMETRY: NullLocus = NullLocus(AssetSettingsRegistration::Record(360));
 
 #[test]
@@ -26,7 +25,6 @@ fn the_null_locus_names_record_zero_and_the_registered_settings_record() {
     assert!(REGISTERED.names(0, &HashSet::from([4])));
 }
 
-/// An annotated three-operand frame whose first operand stores `null_slot`.
 fn annotation_frame(null_slot: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -124,7 +122,6 @@ fn an_annotation_operand_that_stores_registered_geometry_stays_geometry() {
     );
 }
 
-/// A two-operand null-locus pair whose null operand stores `null_slot`.
 fn null_locus_pair(null_slot: u32) -> Vec<u8> {
     let mut bytes = counted_reference_record(74, *b"277", 1394, 2, null_slot);
     bytes[35..39].copy_from_slice(&10u32.to_le_bytes());
@@ -153,7 +150,6 @@ fn a_null_locus_pair_reads_the_registered_settings_record_as_its_null_locus() {
     assert_eq!(parse(&null_locus_pair(1109), UNREGISTERED), None);
 }
 
-/// A three-operand locus pair whose null operand stores `null_slot`.
 fn locus_pair(null_slot: u32) -> Vec<u8> {
     let mut bytes = counted_reference_record(69, *b"280", 233, 3, null_slot);
     bytes[35..39].copy_from_slice(&4u32.to_le_bytes());

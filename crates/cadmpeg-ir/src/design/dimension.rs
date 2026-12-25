@@ -45,7 +45,6 @@ pub enum Dimension<T, P = ParameterId> {
 }
 
 impl<T: Copy, P> Dimension<T, P> {
-    /// The value, where the dimension states one.
     pub(crate) fn literal(&self) -> Option<T> {
         match self {
             Self::Literal(value) => Some(*value),

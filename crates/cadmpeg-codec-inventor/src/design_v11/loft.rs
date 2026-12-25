@@ -281,37 +281,23 @@ fn partial_body(source: &PmDcFeature, inventory: &FeatureInventory) -> Option<Bo
     (label.class_id() == crate::feature::loft_sweep::slots::LOFT_CLASS).then_some(BodyForm::Solid)
 }
 
-/// One decoded mapped point of a loft point map.
 pub(super) struct MappedPoint<'a> {
-    /// The mapped-point member record.
     pub(super) record: &'a PmDcFeatureProperty,
-    /// The endpoint selector: 0 the curve start, 1 the curve end.
     pub(super) endpoint: cadmpeg_ir::scalar::FiniteReal,
 }
 
-/// The retained operands of a partial loft.
 pub(super) struct PartialLoft<'a> {
-    /// The section records, in list order.
     pub(super) sections: Vec<&'a PmDcFeatureProperty>,
-    /// The native condition of each section; `None` is the free condition.
     pub(super) conditions: Vec<Option<SectionCondition>>,
-    /// Whether an interior condition is read as free under DE-54.
     pub(super) interior_condition_assumed: bool,
-    /// The part operation.
     pub(super) boolean: Boolean,
-    /// The guide-rail section records (slot 7 with construction value 0).
     pub(super) rails: Vec<&'a PmDcFeatureProperty>,
-    /// The centre-line section record (slot 7 with construction value 1).
     pub(super) centerline: Option<&'a PmDcFeatureProperty>,
-    /// Whether the closed-loop Boolean is true.
     pub(super) closed: bool,
-    /// The decoded mapped points of the slot-8 point map.
     pub(super) point_map: Vec<MappedPoint<'a>>,
-    /// Whether slot 8 selects a record that is not a decoded point map.
     pub(super) point_map_native: bool,
 }
 
-/// The native condition of an admitted section; `None` is the free condition.
 fn native_condition(value: u16, interior: bool) -> Option<SectionCondition> {
     match value {
         1 if interior => None,
@@ -495,8 +481,6 @@ pub(super) fn loft_sections<'a>(
                     family: PmDcFeatureReferenceFamily::MappedPoints,
                     items,
                 } => {
-                    // Any member failure keeps the whole operand native; no
-                    // partial point map is presented.
                     let mut decoded = Vec::new();
                     let mut failed = false;
                     for member in items.references() {

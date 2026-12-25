@@ -24,8 +24,6 @@ const BALL: f64 = 3.0;
 const LENGTH: f64 = 20.0;
 const RADIUS: f64 = 10.0;
 
-/// Replace the geometry of `surface` by the blend of radius `BALL` between
-/// `supports`, each with its reversal, along `spine`.
 fn make_blend(
     ir: &mut CadIr,
     surface: &SurfaceId,
@@ -62,11 +60,6 @@ fn make_blend(
     };
 }
 
-/// The corner material between the floor `z = 0`, the wall `x = 0` and the
-/// fillet of radius `BALL` along `+y` over `[0, LENGTH]`, whose ball
-/// centres run on `(BALL, y, BALL)`. The spine runs on
-/// `(BALL + shift[0], y, BALL + shift[1])`; with `nurbs_floor` the floor
-/// support is a bilinear NURBS patch.
 fn plane_corner(shift: [f64; 2], nurbs_floor: bool) -> (CadIr, String) {
     let b = BALL;
     let mut builder = Builder::new();
@@ -189,15 +182,6 @@ fn plane_corner(shift: [f64; 2], nurbs_floor: bool) -> (CadIr, String) {
     (ir, fillet_face.as_str().to_owned())
 }
 
-/// The corner material over the quarter turn from `+x` to `+y` between the
-/// floor `z = 0`, the inside of the wall of radius `RADIUS` about `+z` and
-/// the fillet of radius `BALL`, whose ball centres run on the circle of
-/// radius `RADIUS − BALL` at height `BALL`. The spine is the coaxial circle
-/// of radius `RADIUS − BALL + shift[0]` at height `BALL + shift[1]`. With
-/// `nurbs.support` the blend's wall support, and with `nurbs.face` the wall
-/// face's carrier, is a rational NURBS quarter cylinder. The fillet's
-/// edges lie `lift` outside the fillet along its normal, so that their foot
-/// points on the fillet are its exact rails and sections.
 fn ring_corner(shift: [f64; 2], nurbs: NurbsWall, lift: f64) -> (CadIr, String) {
     let (b, r) = (BALL, RADIUS);
     let rho = r - b;
@@ -367,8 +351,6 @@ fn ring_corner(shift: [f64; 2], nurbs: NurbsWall, lift: f64) -> (CadIr, String) 
     (ir, fillet_face.as_str().to_owned())
 }
 
-/// Which of the ring corner's wall support and wall face is a NURBS quarter
-/// cylinder.
 #[derive(Clone, Copy)]
 struct NurbsWall {
     support: bool,
@@ -380,15 +362,11 @@ const ANALYTIC: NurbsWall = NurbsWall {
     face: false,
 };
 
-/// The fillet's area and the body's volume of the plane corner.
 fn plane_corner_truth() -> (f64, f64) {
     let b = BALL;
     (FRAC_PI_2 * b * LENGTH, LENGTH * b * b * (1.0 - PI / 4.0))
 }
 
-/// The fillet's area and the body's volume of the ring corner: the
-/// quarter-tube of the torus with major radius `RADIUS − BALL`, and the
-/// quarter turn of the corner section by Pappus.
 fn ring_corner_truth() -> (f64, f64) {
     let (b, r) = (BALL, RADIUS);
     let area = FRAC_PI_2 * b * ((r - b) * FRAC_PI_2 + b);
@@ -405,7 +383,6 @@ fn all_faces() -> Selection {
 
 type Scalar = crate::value::Quantity<crate::value::Scalar>;
 
-/// The area of face `fillet` and the body's volume of `ir`.
 fn fillet_and_volume(ir: &CadIr, fillet: &str) -> (Scalar, Scalar) {
     let faces = measure(ir, &all_faces());
     let area = faces
@@ -419,11 +396,8 @@ fn fillet_and_volume(ir: &CadIr, fillet: &str) -> (Scalar, Scalar) {
     (area, volume)
 }
 
-/// A fixture's name, its document with the blend face's ID, and its
-/// closed-form `(area, volume)`.
 type Fixture = (&'static str, (CadIr, String), (f64, f64));
 
-/// Every fixture.
 fn fixtures() -> Vec<Fixture> {
     vec![
         (

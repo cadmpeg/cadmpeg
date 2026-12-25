@@ -349,9 +349,6 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
         [1215]
     );
 
-    // A Sketch scope may also carry the generic ordered reference table
-    // used by `EntityGenesis`-form streams; the table then has more than
-    // one member and the entity join happens by unique suffix match.
     let mut generic_reference = vec![1];
     generic_reference.extend_from_slice(&56u32.to_le_bytes());
     generic_reference.extend_from_slice(&[0; 6]);

@@ -373,8 +373,6 @@ fn each_joint_enum_writes_its_tag_form() {
     );
 }
 
-/// An unstated bound is omitted and refuses `null`; a coupling's radii are a
-/// pair that writes `null` for an unstated radius.
 #[test]
 fn bounds_and_radii_state_only_what_the_source_states() {
     let empty = Bounds::<Length> {
@@ -395,7 +393,6 @@ fn bounds_and_radii_state_only_what_the_source_states() {
     refuses::<Coupling>(r#"{"kind": "gear", "value": {"radii": [null]}}"#);
 }
 
-/// A width joint's pair holds exactly two connectors.
 #[test]
 fn a_width_pair_holds_two_connectors() {
     let width = JointKind::Width {

@@ -20,11 +20,6 @@
 //! `split_schema_identifier` serves the admission here, the DATA section and
 //! `FILE_POPULATION` schema-name match, and the AP242 edition report.
 
-/// One `FILE_SCHEMA` identifier that the header admits.
-///
-/// The header classifies each identifier once and keeps the result. The
-/// decoded text is owned: it comes from a string decode that has no home in the
-/// header record, so a borrow would have nothing to point at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct AdmittedSchemaIdentifier {
     state: AdmittedSchemaState,
@@ -50,7 +45,6 @@ enum AdmittedSchemaState {
 }
 
 impl AdmittedSchemaIdentifier {
-    /// Admit one decoded identifier, or reject it.
     pub(super) fn admit(identifier: String) -> Option<Self> {
         let out_of_range = match schema_identifier_form(&identifier) {
             SchemaIdentifierForm::Valid => None,
@@ -71,7 +65,6 @@ impl AdmittedSchemaIdentifier {
         })
     }
 
-    /// The decoded identifier text, as the source states it.
     pub(super) fn text(&self) -> &str {
         match &self.state {
             AdmittedSchemaState::Valid { text }
@@ -79,7 +72,6 @@ impl AdmittedSchemaIdentifier {
         }
     }
 
-    /// The proved schema name and first out-of-range component, when present.
     pub(super) fn out_of_range(&self) -> Option<(&str, &str)> {
         match &self.state {
             AdmittedSchemaState::Valid { .. } => None,
@@ -89,8 +81,6 @@ impl AdmittedSchemaIdentifier {
         }
     }
 
-    /// Numeric object-identifier components, with registered root names mapped
-    /// to their assigned number.
     pub(super) fn numeric_object_identifier(&self) -> Option<std::vec::Vec<u64>> {
         let Some((_, Some(object_identifier))) = split_schema_identifier(self.text()) else {
             return None;
@@ -112,7 +102,6 @@ impl AdmittedSchemaIdentifier {
     }
 }
 
-/// The admission form of one schema identifier.
 enum SchemaIdentifierForm<'a> {
     /// The schema name and the optional object identifier are both valid.
     Valid,
@@ -198,12 +187,9 @@ fn valid_schema_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// The position of the root component in an object identifier.
 const ROOT_INDEX: usize = 0;
-/// The position of the second component in an object identifier.
 const SECOND_INDEX: usize = 1;
 
-/// The admission form of one object identifier.
 enum ObjectIdentifierForm<'a> {
     /// Every component parses, and every component is in the range that its
     /// position permits.
@@ -238,7 +224,6 @@ fn schema_object_identifier_form(value: &str) -> ObjectIdentifierForm<'_> {
     })
 }
 
-/// The admission form of one object identifier component.
 enum ComponentForm<'a> {
     /// The component is an ASN.1 identifier, or an ASN.1 identifier followed
     /// by parentheses containing an ASN.1 identifier. Its text gives no number.
@@ -308,10 +293,6 @@ fn schema_oid_component_out_of_range(
         && matches!(*form, ComponentForm::Number(number) if !valid_schema_oid_second_arc(number))
 }
 
-/// True when a second component number is in `0..=39`.
-///
-/// The number has no leading zero, so one digit is at most `9`, and two digits
-/// are in the range when the first digit is at most `3`.
 fn valid_schema_oid_second_arc(number: &str) -> bool {
     number.len() < 2 || (number.len() == 2 && number.as_bytes()[0] <= b'3')
 }

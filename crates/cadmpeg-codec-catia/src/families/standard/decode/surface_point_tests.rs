@@ -19,7 +19,6 @@ fn point_at(surface: &NurbsSurface, u: f64, v: f64) -> Point3 {
     })
 }
 
-/// A sheet over the `[x, z]` profile poles, extruded from y = 0 to y = 1.
 fn extruded(
     degree: u32,
     knots: Vec<f64>,
@@ -58,13 +57,11 @@ fn a_rational_arch_holds_only_its_own_points() {
             );
         }
     }
-    // Inside the box of the poles, below the arch.
     assert!(!holds(&arch, Point3::new(1.5, 0.5, 0.2)));
 }
 
 #[test]
 fn the_tolerance_decides_a_point_beside_a_sheet() {
-    // The upright part of the sheet keeps the box of the poles open above it.
     let sheet = extruded(
         1,
         vec![0.0, 0.0, 1.0, 2.0, 2.0],
@@ -85,7 +82,6 @@ fn the_tolerance_decides_a_point_beside_a_sheet() {
 
 #[test]
 fn a_point_within_the_rounding_of_its_coordinates_lies_on_a_sheet() {
-    // 2^-6 is one unit in the last place of 1e14.
     for (height, above, expected) in [
         (1.0e10, 0.015_625, false),
         (1.0e14, 0.015_625, true),
@@ -113,7 +109,6 @@ fn a_chart_with_unequal_scales_holds_its_points() {
     assert!(holds(&sheet, Point3::new(0.3, 0.4, 0.0)));
 }
 
-/// A sheet over the poles `(u, v)`, with every second row of `u` raised by one.
 fn ridged(degree: u8, u_poles: u16, v_poles: u16) -> NurbsSurface {
     let axis = |poles: u16| {
         let spans = poles - u16::from(degree);
@@ -174,9 +169,6 @@ fn a_sheet_without_finite_derivatives_holds_its_corner() {
     assert!(holds(&sheet, Point3::new(f64::MAX, 0.0, 0.0)));
 }
 
-/// Two long flanks turn back beside a wall whose knot span is narrow. The
-/// poles nearest to the middle of the wall belong to the flanks, and no local
-/// search from a flank reaches the wall.
 #[test]
 fn a_point_on_a_wall_in_a_narrow_span_is_found() {
     let flank = |z: f64| (0..15_u8).map(move |step| [13.0 + f64::from(step), z]);

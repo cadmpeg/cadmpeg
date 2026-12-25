@@ -32,7 +32,6 @@ use crate::test_support::sketch_records::{
 use cadmpeg_core::decode::u64_from_index;
 use std::collections::HashMap;
 
-/// A point marker of the feature `"feature"`.
 fn point_marker(id: &str, offset: u64, coordinates_m: Option<[f64; 2]>) -> SketchInputEntity {
     lane_marker(
         id,

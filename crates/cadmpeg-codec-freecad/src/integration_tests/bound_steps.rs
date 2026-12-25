@@ -55,7 +55,6 @@ fn assert_number(parameter: &DesignParameter, expected: f64) {
     assert!((value.get() - expected).abs() < EPS, "{parameter:?}");
 }
 
-/// The parameters that the neutral expression of `parameter` names.
 fn references(parameter: &DesignParameter) -> Vec<String> {
     let wire = cadmpeg_core::serde_erase::json::to_value(&parameter.definition).unwrap();
     assert_eq!(wire["value"]["kind"], "neutral", "{wire}");
@@ -78,7 +77,6 @@ fn messages(result: &DecodeResult, code: FreecadLossCode) -> Vec<&str> {
         .collect()
 }
 
-/// No loss names a component of an attachment offset.
 fn assert_offsets_held(result: &DecodeResult) {
     for note in &result.report().losses {
         assert!(!note.message.contains("AttachmentOffset"), "{note:?}");
@@ -95,7 +93,6 @@ fn operation<'a>(ir: &'a CadIr, object: &str) -> &'a FeatureOperation {
         .operation
 }
 
-/// The offset steps of the datum plane `object`.
 fn plane_steps<'a>(ir: &'a CadIr, object: &str) -> &'a [PostStep] {
     let FeatureOperation::Datum(datum) = operation(ir, object) else {
         panic!("{object}: datum")
@@ -106,8 +103,6 @@ fn plane_steps<'a>(ir: &'a CadIr, object: &str) -> &'a [PostStep] {
     &plane.after
 }
 
-/// The distance of the translation of `steps` along `axis`: the parameter it
-/// names, or its number.
 fn translation(steps: &[PostStep], axis: FrameAxis) -> Result<&ParameterId, f64> {
     let distance = steps
         .iter()
@@ -126,8 +121,6 @@ fn translation(steps: &[PostStep], axis: FrameAxis) -> Result<&ParameterId, f64>
     }
 }
 
-/// F16d binds the Y offset of its datum plane to half a sketch dimension and
-/// stores a turn of 30 degrees about X that no expression binds.
 #[test]
 fn a_bound_offset_of_a_datum_plane_names_its_parameter() {
     let result = recipe("1.1.4-F16d");
@@ -159,8 +152,6 @@ fn a_bound_offset_of_a_datum_plane_names_its_parameter() {
     assert_offsets_held(&result);
 }
 
-/// F13b binds the height, pitch, and hand of a coil and the turn of its
-/// section to spreadsheet cells.
 #[test]
 fn a_coil_names_the_parameters_of_its_height_pitch_and_hand() {
     let result = recipe("1.1.4-F13b");
@@ -216,7 +207,6 @@ fn a_coil_names_the_parameters_of_its_height_pitch_and_hand() {
     assert_offsets_held(&result);
 }
 
-/// A plane is offset by half a sketch dimension, which a cell sets.
 #[test]
 fn a_bound_offset_follows_a_sketch_dimension_to_a_cell() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">

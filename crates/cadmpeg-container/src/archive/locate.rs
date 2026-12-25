@@ -12,7 +12,6 @@ use cadmpeg_core::decode::u64_from_index;
 use super::records::{directory_signature_len, EndRecord, Zip64End, Zip64Locator};
 use crate::layout::{digital_signature, end_record, zip64_end, zip64_locator};
 
-/// The most bytes from the start of a ZIP64 locator to the end of the ZIP.
 pub(crate) const FOOTER_WINDOW: usize = zip64_locator::LEN + end_record::LEN + 65_535;
 
 /// The bytes of a ZIP, read at an offset under the budget of the reader.
@@ -24,7 +23,6 @@ pub(crate) trait ZipBytes {
     fn read(&mut self, start: u64, length: usize) -> Result<Cow<'_, [u8]>, Self::Error>;
 }
 
-/// The bytes at `start` of a ZIP in memory.
 pub(crate) fn bytes_at(bytes: &[u8], start: u64) -> &[u8] {
     usize::try_from(start)
         .ok()
@@ -42,37 +40,28 @@ pub(crate) fn footer(bytes: &[u8]) -> (u64, &[u8]) {
     )
 }
 
-/// An end record whose comment ends the ZIP, with the ZIP64 locator before it.
 #[derive(Debug)]
 pub(crate) struct Candidate {
-    /// Offset of the end record.
     pub(crate) end: u64,
     record: EndRecord,
     locator: Option<Zip64Locator>,
 }
 
-/// The directory that a candidate declares.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DirectoryClaim {
     pub(crate) entries: u64,
     pub(crate) size: u64,
-    /// Position of the directory, from the start of the archive.
     pub(crate) position: u64,
-    /// Offset of the first end record after the directory.
     pub(crate) end: u64,
-    /// Whether each record states that one disk holds the whole directory.
     pub(crate) on_one_disk: bool,
 }
 
 impl Candidate {
-    /// Offset of the ZIP64 locator before the end record.
     pub(crate) fn locator(&self) -> Option<u64> {
         self.locator
             .map(|_| self.end - u64_from_index(zip64_locator::LEN))
     }
 
-    /// The stated directory: that of the ZIP64 record where a locator stands
-    /// before the end record. `None` when that record is absent.
     pub(crate) fn claim<S: ZipBytes>(
         &self,
         source: &mut S,
@@ -134,7 +123,6 @@ pub(crate) fn candidates(tail: &[u8], start: u64) -> (Vec<Candidate>, Zip64Recor
     (candidates, records)
 }
 
-/// What the candidates of one ZIP give.
 pub(crate) enum Sole<T, E> {
     /// One candidate declares a directory.
     One(T),
@@ -144,8 +132,6 @@ pub(crate) enum Sole<T, E> {
     Ambiguous,
 }
 
-/// The directory of the one candidate that `read` admits. The outer error of
-/// `read` ends the search, and the inner one refuses that candidate.
 pub(crate) fn sole<T, E>(
     candidates: &[Candidate],
     mut read: impl FnMut(&Candidate) -> Result<Result<T, E>, E>,
@@ -167,8 +153,6 @@ pub(crate) fn sole<T, E>(
     })
 }
 
-/// The start and the end of the entries of each directory of `size` bytes that
-/// a signature, which `size` leaves out, separates from `end`. Last first.
 pub(crate) fn before_signature<S: ZipBytes>(
     source: &mut S,
     size: u64,
@@ -195,13 +179,6 @@ pub(crate) fn before_signature<S: ZipBytes>(
         .collect())
 }
 
-/// The ZIP64 end records that end at the locator of a candidate end record.
-///
-/// Every candidate locator lies in the footer window, so all of them are
-/// known before the first lookup. Embedded archives can displace the
-/// locator's relative offset; one backward scan of the source, resumed by
-/// each lookup that needs it, proves the declared record boundary for every
-/// candidate.
 pub(crate) struct Zip64Records {
     locators: HashSet<u64>,
     found: HashMap<u64, u64>,
@@ -217,8 +194,6 @@ impl Zip64Records {
         }
     }
 
-    /// The record that ends at the locator at `end`: the one at `hint` when
-    /// it declares that end, else the last record before `end` that does.
     pub(super) fn find<S: ZipBytes>(
         &mut self,
         source: &mut S,
@@ -241,8 +216,6 @@ impl Zip64Records {
         Ok(self.found.get(&end).copied())
     }
 
-    /// Scan the window ending at `scan_end` backwards, keeping the last
-    /// record before each candidate locator that declares it as its end.
     fn scan_window<S: ZipBytes>(&mut self, source: &mut S, scan_end: u64) -> Result<(), S::Error> {
         let length =
             usize::try_from(scan_end).map_or(FOOTER_WINDOW, |scan_end| scan_end.min(FOOTER_WINDOW));
@@ -263,15 +236,12 @@ impl Zip64Records {
                 self.found.entry(end).or_insert(position);
             }
         }
-        // A record whose size field the window cuts is whole in the next one.
         self.scan_end =
             (start != 0).then_some(start + u64_from_index(zip64_end::PRODUCER_VERSION - 1));
         Ok(())
     }
 }
 
-/// The end that the ZIP64 record at the start of `bytes`, found at `position`,
-/// declares through its size field.
 fn stated_end(bytes: &[u8], position: u64) -> Option<u64> {
     Zip64End::stated_len(bytes)
         .filter(|length| *length >= u64_from_index(zip64_end::LEN))

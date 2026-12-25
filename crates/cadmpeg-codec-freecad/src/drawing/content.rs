@@ -167,8 +167,6 @@ pub(crate) fn enrich(
     Ok(())
 }
 
-/// The element of a list of curves a view stores, with the source its curves
-/// state and the loss of one that does not transfer.
 fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, FreecadLossCode)> {
     Some(match property.type_name.as_str() {
         "TechDraw::PropertyCosmeticEdgeList" => (
@@ -195,7 +193,6 @@ fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, F
     })
 }
 
-/// Whether [`enrich`] states or charges each entry of `property`.
 pub(super) fn is_curve_list(property: &PropertyRecord) -> bool {
     curve_list(property).is_some()
 }

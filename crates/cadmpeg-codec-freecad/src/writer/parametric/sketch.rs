@@ -75,8 +75,6 @@ fn refuse(reason: impl Into<String>) -> CodecError {
     unsupported(format!("sketch: {}", reason.into()))
 }
 
-/// Whether the plane is the XY plane of the document or of its `owner`, or
-/// lies at a fixed distance from it.
 fn xy_support(input: &ConstructionInput, owner: Option<&ContainerId>) -> bool {
     let Some(role) = &input.role else {
         return false;

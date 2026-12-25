@@ -121,9 +121,6 @@ fn a_member_past_the_archive_limits_is_left_out() {
     });
 }
 
-/// A root layer past the archive limits is not left out: the package holds
-/// the empty layer as its root, and `export:output.empty` names the root
-/// layer's size.
 #[test]
 fn a_root_layer_past_the_archive_limits_leaves_an_empty_package() {
     let root = "#usda 1.0\ndef Xform \"Root\"\n{\n    def Mesh \"Plate\"\n    {\n    }\n}\n";
@@ -156,8 +153,6 @@ fn a_root_layer_past_the_archive_limits_leaves_an_empty_package() {
     assert!(decoded.ir().model.tessellations.is_empty());
 }
 
-/// A texture member past the archive limits is left out with the asset path
-/// that names it; the other member and its asset path are kept.
 #[test]
 fn a_texture_member_left_out_takes_its_asset_path() {
     let long = format!("textures/{}.png", "a".repeat(usize::from(u16::MAX)));

@@ -18,9 +18,6 @@ fn parameter(class: &str, name: &str, value: f64) -> ParameterRecord {
     }
 }
 
-/// A walked circular pattern `CirPattern1` of seed `Cut-Extrude2` about the
-/// axis through (0, 0.5, 0) mm along +Y, with a count `D1` of 4 and an angle
-/// `D3` of `angle`, and a second direction `D4`, `D5`.
 fn pattern(name: &str, angle: f64) -> PatternSeeds {
     PatternSeeds {
         at: 0,

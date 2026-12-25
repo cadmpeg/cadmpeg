@@ -12,26 +12,19 @@ use serde_json::{Map, Value};
 use super::Edit;
 use crate::history::literals::dimension_display;
 
-/// The wire form of `design`.
 pub(super) fn json(design: &Design) -> Result<Value, CodecError> {
     to_json_value(design).map_err(|error| {
         CodecError::malformed(format_args!("a design record does not serialize: {error}"))
     })
 }
 
-/// The relative difference by which the write and the decode of a number
-/// round it.
 const WRITE_ROUNDING: f64 = 1.0e-9;
 
-/// A written part with the document it is written from: a change of unit and
-/// of a frame's coordinates rounds a number, and the decode derives the order
-/// of a timeline's members from their dependencies.
 const READ_BACK: Comparison = Comparison {
     tolerance: WRITE_ROUNDING,
     derived: &["members", "resolved", "resolved_in", "status"],
 };
 
-/// The arenas a written part is compared in.
 const COMPARED: [&str; 10] = [
     "configurations",
     "containers",
@@ -45,8 +38,6 @@ const COMPARED: [&str; 10] = [
     "spatial_sketches",
 ];
 
-/// Removes from `design` the value of each parameter that `replayed` states
-/// none of: the edit cleared the cache, and the decode computes it.
 fn without_cleared_values(design: &mut Value, replayed: &Value) {
     let parameters = |design: &Value| design["parameters"].as_array().map_or(0, Vec::len);
     for place in 0..parameters(design).min(parameters(replayed)) {
@@ -58,8 +49,6 @@ fn without_cleared_values(design: &mut Value, replayed: &Value) {
     }
 }
 
-/// The features that own a parameter whose value differs between `stored` and
-/// `replayed`, by their place.
 fn resized(stored: &Value, replayed: &Value) -> Vec<String> {
     let parameters = [stored, replayed].map(|design| design["parameters"].as_array());
     let [stored, replayed] = parameters.map(|records| records.into_iter().flatten());
@@ -74,8 +63,6 @@ fn resized(stored: &Value, replayed: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Removes from `design` the distance of each offset plane of `features`: a
-/// plane states its dimension's length with the sign of its side.
 fn without_offsets(design: &mut Value, features: &[String]) {
     for place in features {
         let pointer = format!("/features/{place}/definition/operation/value/element/value/inputs");
@@ -88,7 +75,6 @@ fn without_offsets(design: &mut Value, features: &[String]) {
     }
 }
 
-/// What a written part reads back as.
 pub(crate) struct Expected {
     stored: Value,
     replayed: Value,
@@ -105,7 +91,6 @@ pub(crate) struct Expected {
 }
 
 impl Expected {
-    /// `stored` with `edits` written, which make it `replayed`.
     pub(super) fn new(stored: &Value, replayed: &Value, edits: &[Edit], strict: bool) -> Self {
         let (mut stored, places) = canonical(stored);
         let (mut replayed, _) = canonical(replayed);
@@ -152,7 +137,6 @@ impl Expected {
         }
     }
 
-    /// Why `design`, the design of the written part, is not the expected one.
     pub(crate) fn unmet(&self, design: &Design) -> Result<Vec<String>, CodecError> {
         let (mut read, _) = canonical(&json(design)?);
         without_offsets(&mut read, &self.resized);
@@ -188,11 +172,7 @@ impl Expected {
     }
 }
 
-/// What the decode derives again from `edits`: the start of each such path,
-/// and the field it holds. The write keeps the stored solid and curves, which
-/// an edited value can contradict.
 fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, String)> {
-    /// What a feature states of its operation.
     const OPERATION: [&str; 2] = [".definition.operation", ".unstated"];
     let configurations = || "design.configurations[".to_owned();
     let mut derived = Vec::new();
@@ -208,7 +188,6 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, St
                     ));
                 }
             }
-            // Whether a body is there to join.
             Edit::Suppressed(_) => {
                 let boolean = || ".output.boolean".to_owned();
                 derived.extend([
@@ -216,7 +195,6 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, St
                     (configurations(), boolean()),
                 ]);
             }
-            // What a dimension of the stored curves measures.
             Edit::Parameter(_)
             | Edit::ConfigurationValue(..)
             | Edit::EntityGeometry(_)
@@ -230,9 +208,6 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, St
     derived
 }
 
-/// The start of each path to what the stored solid settles of the resized
-/// feature at `place` of `stored`: its direction or axis, the span of a
-/// revolve, and whether an operand of it stays unread.
 fn held_by_solid(stored: &Value, place: &str) -> Vec<(String, String)> {
     let feature = format!("design.features[features#{place}]");
     let operation = format!("{feature}.definition.operation.value");
@@ -251,16 +226,10 @@ fn held_by_solid(stored: &Value, place: &str) -> Vec<(String, String)> {
     held
 }
 
-/// The field of a configuration that holds the operation it states of the
-/// feature at `place`.
 fn overridden(place: &str) -> String {
     format!(".overrides.features.features#{place}.definition.operation")
 }
 
-/// `design` in the arenas a written part is compared in, with the place each
-/// record has in its arena. An id holds the offset of its record's block, so
-/// each id is replaced by the place of its record, and each other name of a
-/// native record is removed.
 fn canonical(design: &Value) -> (Value, HashMap<String, usize>) {
     let mut places = HashMap::new();
     let mut names = HashMap::new();
@@ -285,7 +254,6 @@ fn canonical(design: &Value) -> (Value, HashMap<String, usize>) {
     (canonical, places)
 }
 
-/// The runs of `id`, its numbers by value.
 fn ordered(id: &str) -> Vec<(u64, String)> {
     let mut runs = Vec::new();
     let mut rest = id;
@@ -304,8 +272,6 @@ fn ordered(id: &str) -> Vec<(u64, String)> {
     runs
 }
 
-/// Whether the wire form of an expression is a literal's: neutral text with
-/// no reference, or the text of a dimension with its display sign.
 fn literal(expression: &Value) -> bool {
     let Some(stated) = expression.get("value") else {
         return false;
@@ -341,8 +307,6 @@ fn rename(value: &mut Value, names: &HashMap<String, String>) {
         }
         Value::Array(values) => values.iter_mut().for_each(|value| rename(value, names)),
         Value::Object(fields) => {
-            // A literal's text states a value the parameter holds, in a unit
-            // and with a display sign the stored text need not keep.
             if fields.contains_key("value") {
                 fields.retain(|field, stated| match field.as_str() {
                     "definition" => !stated.get("value").is_some_and(literal),

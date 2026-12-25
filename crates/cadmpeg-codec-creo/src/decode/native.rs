@@ -8,7 +8,6 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use serde::Serialize;
 
-/// Closed arena domain of the Creo native namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CreoArena {
     ExpandedSections,
@@ -190,7 +189,6 @@ impl CreoArena {
     }
 }
 
-/// The annotation key of the native record `id`.
 pub(super) fn native_key(
     id: impl std::fmt::Display,
 ) -> Result<cadmpeg_ir::annotations::AnnotationKey, CodecError> {
@@ -199,11 +197,6 @@ pub(super) fn native_key(
         .map_err(CodecError::malformed)
 }
 
-/// Record one native-source provenance annotation.
-///
-/// Names the source stream `creo:{source_stream}`, tags the note at `offset`, and
-/// records the transfer exactness. Shared by the model-transfer path and every
-/// arena emission.
 pub(super) fn annotate(
     annotations: &mut AnnotationBuilder,
     key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
@@ -221,12 +214,6 @@ pub(super) fn annotate(
     )
 }
 
-/// Store `records` as native arena `key`, skipping empty input.
-///
-/// An empty slice returns without touching the namespace, so an arena that was
-/// absent for empty input stays absent — flipping it to present-but-empty would
-/// be an observable change. On non-empty input the records are serialized under
-/// `key`.
 pub(super) fn store_arena<T: Serialize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -242,7 +229,6 @@ pub(super) fn store_arena<T: Serialize>(
     Ok(())
 }
 
-/// Annotate each record with `annotate_each`, then store them as arena `key`.
 pub(super) fn emit_arena<T, F>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -262,11 +248,6 @@ where
     store_arena(ctx, token, ir, key, records)
 }
 
-/// Annotate each record with `annotate_each`, then store them as arena `key`
-/// from the canonical text `canonical` writes for each record.
-///
-/// When a record has no such text, the arena is stored through
-/// [`store_arena`], so no record is charged twice.
 pub(super) fn emit_canonical_arena<T, F>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -316,7 +297,6 @@ where
     Ok(())
 }
 
-/// Records and provenance fields for one native arena.
 pub(super) struct UniformArena<'a, T> {
     pub key: CreoArena,
     pub records: &'a [T],
@@ -327,7 +307,6 @@ pub(super) struct UniformArena<'a, T> {
     pub exactness: Exactness,
 }
 
-/// Emit an arena whose provenance comes entirely from each record's own fields.
 pub(super) fn emit_uniform<T: Serialize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,

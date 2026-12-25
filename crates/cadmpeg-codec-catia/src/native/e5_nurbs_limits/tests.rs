@@ -167,7 +167,6 @@ fn native_projection_refuses_class_aliases_wrong_families_and_malformed_cores() 
     for class in [0xaa, 0xe7] {
         let payload = if class == 0xaa { curve() } else { surface(1) };
         for length in 0..payload.len() {
-            // A surface program can end before its extrapolation suffix.
             let complete = class == 0xe7 && length + 6 == payload.len();
             assert_eq!(
                 records(&frame(class, 1, &payload[..length])).count(),

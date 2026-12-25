@@ -40,7 +40,6 @@ const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
 const SYM_SEL_LINE: u32 = 0x0;
 const SYM_SEL_CENTER: u32 = 0x4;
 
-/// Whole-entity selector tail stored at `fix_2d::TAIL` of `CLSID_JFix2d`.
 const FIX_WHOLE_ENTITY: [u8; 18] = [
     0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x40,
     0x00, 0x00,
@@ -51,7 +50,6 @@ const OFFSET_FIRST_ENTRY: usize = 40;
 const OFFSET_ENTRY_LEN: usize = offset_cns_2d_entry::LEN;
 const OFFSET_MIN_LEN: usize = 42;
 
-/// Distance tolerance in millimetres for fillet endpoint contact, tangency, and uniform offset.
 const EPS_DIST_MM: f64 = 1e-4;
 const EPS_TAN_MM: f64 = 1e-2;
 const EPS_OFFSET_MM: f64 = 1e-3;
@@ -615,7 +613,6 @@ fn project_fillet(
     Ok(MemberOutcome::Emitted)
 }
 
-/// Signed distance from `src` to `dst` along `src`'s left normal in millimetres.
 fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
     match (src, dst) {
         (PlanarCurve::Line { start: s0, end: s1 }, PlanarCurve::Line { start: d0, end: d1 }) => {

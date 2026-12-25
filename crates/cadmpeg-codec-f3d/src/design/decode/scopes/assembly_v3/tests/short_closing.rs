@@ -8,22 +8,16 @@ use crate::records::feature::scope_layout::OptionalTailReference;
 use cadmpeg_core::serde_erase::json;
 
 pub(super) const SCOPE: u32 = 30;
-/// The construction record of the fixture's second connector.
 pub(super) const SECOND_CONSTRUCTION: u32 = 20;
 
-/// The record that a reference in the tail's reference slot names.
 const SLOT_TARGET: u32 = 63;
 
-/// The plain version-3 fixture with its tail replaced by the short closing
-/// form whose associated references are `associated`.
 fn short_closing_fixture(
     associated: [u32; 2],
 ) -> (Vec<u8>, DesignParameterScope, StreamTypes<'static>) {
     short_closing_fixture_with_slot(associated, OptionalTailReference::Null)
 }
 
-/// The short closing form with the reference slot form `slot`. A present
-/// slot names [`SLOT_TARGET`], a record of the registered slot type.
 fn short_closing_fixture_with_slot(
     associated: [u32; 2],
     slot: OptionalTailReference,
@@ -32,7 +26,6 @@ fn short_closing_fixture_with_slot(
     (bytes, scope, types)
 }
 
-/// [`short_closing_fixture_with_slot`] with the alignment owners of the scope.
 pub(super) fn short_closing_fixture_with_owners(
     associated: [u32; 2],
     slot: OptionalTailReference,
@@ -114,9 +107,6 @@ fn the_short_closing_tail_refuses_associated_references_to_other_records() {
     }
 }
 
-/// The tail offset of the reference slot: the ordinal, eight zero bytes, the
-/// associated count, two associated references, three zero bytes and the
-/// first tail reference.
 const SLOT_AT: u64 = 4 + 8 + 4 + 2 * 11 + 3 + 11;
 
 fn parse_scope(bytes: &[u8], scope: &DesignParameterScope) -> Option<DesignParameterScope> {
@@ -293,8 +283,6 @@ fn the_slot_loss_needs_the_registered_assemble_class_type() {
     }
 }
 
-/// Label units that make a labeled 78-byte tail as long as the tail that
-/// omits its slot: `78 + 2 * 15 = 108`.
 const LABEL_UNITS: usize = 15;
 
 #[test]

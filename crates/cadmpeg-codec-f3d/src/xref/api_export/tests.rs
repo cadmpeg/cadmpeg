@@ -49,7 +49,6 @@ const ASSET: &str = "11111111-aaaa-4333-8444-555555555555";
 #[test]
 fn a_reference_of_a_derive_is_a_derived_reference_with_its_document() {
     let derived = api_derived_reference_extension(&[(ROLE, "Source", "source.f3d", ASSET)]);
-    // A run of one direct reference before the derived one.
     let mut mixed = api_reference_extension(&[(
         "11111111-2222-4333-8444-555555555555",
         "Target",
@@ -263,8 +262,6 @@ fn without_classification(bytes: &mut Vec<u8>, count: u32) {
     bytes[at..at + 4].copy_from_slice(&count.to_le_bytes());
 }
 
-/// Assert that `bytes` parse to one reference, whose target document has its
-/// identity and version and charges no loss.
 fn assert_target_identity_without_loss(bytes: &[u8]) {
     crate::test_support::with_decode_context(|ctx| {
         let table = parse(ctx, View::over_retained(bytes)).unwrap();

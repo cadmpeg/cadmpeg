@@ -44,7 +44,6 @@ fn losses(geometry: &MemberGeometry) -> Vec<cadmpeg_ir::report::loss::LossKind> 
         .collect()
 }
 
-/// A member whose surface stream holds `records` after its stream index.
 fn surface_member(attributes: &[Vec<u8>], records: &[Vec<u8>]) -> Vec<u8> {
     let mut attribute_stream = stream_index(STREAM_ATTRIBUTES);
     attribute_stream.extend(attributes.concat());
