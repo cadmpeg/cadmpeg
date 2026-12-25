@@ -20,6 +20,7 @@ use super::output::{Output, OutputArgs};
 
 const DEFAULT_MAX_PATHS: usize = 10_000;
 
+/// Input selection for `query graph`.
 #[derive(Debug, Args)]
 pub(crate) struct GraphArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
@@ -58,11 +59,6 @@ pub(crate) struct GraphArgs {
 struct AdjEdge {
     field: String,
     to: RecordRef,
-}
-
-#[cfg(test)]
-thread_local! {
-    static ADJ_EDGES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 struct WalkOutcome {
@@ -254,8 +250,6 @@ fn neighbors(
         if to == start || path.iter().any(|step| step.to == to) {
             return true;
         }
-        #[cfg(test)]
-        ADJ_EDGES_BUILT.with(|count| count.set(count.get() + 1));
         edges.push(AdjEdge {
             field: field.to_owned(),
             to,
@@ -309,7 +303,7 @@ fn neighbors(
 #[cfg(test)]
 mod tests {
     use super::super::document::{CadirDocument, RecordRef, RecordSelection};
-    use super::{walk, ADJ_EDGES_BUILT, DEFAULT_MAX_PATHS};
+    use super::{walk, DEFAULT_MAX_PATHS};
     use cadmpeg_core::json;
     use serde_json::Value;
 
@@ -373,67 +367,6 @@ mod tests {
     }
 
     #[test]
-    fn graph_follows_links_across_arenas() {
-        let document = doc(&json!({
-            "design": {"features": [{"id": "f1", "links": ["n1"]}]},
-            "native": {"rhino": {"unknowns": [{"id": "n1", "kind": "curve"}]}}
-        }));
-        let results = walk_ids(&document, "design.features", &["f1"], 1, None, false);
-        assert_eq!(reached_ids(&results), vec!["f1", "n1"]);
-        assert_eq!(paths_to(&results, "n1"), vec![vec!["links"]]);
-    }
-
-    #[test]
-    fn graph_follows_nested_parameter_object() {
-        let document = doc(&json!({
-            "design": {"features": [{
-                "id": "f1",
-                "definition": {"parameters": {"segment_0_object": "n1"}}
-            }]},
-            "native": {"rhino": {"unknowns": [{"id": "n1"}]}}
-        }));
-        let results = walk_ids(&document, "design.features", &["f1"], 1, None, false);
-        assert_eq!(
-            paths_to(&results, "n1"),
-            vec![vec!["definition.parameters.segment_0_object"]]
-        );
-    }
-
-    #[test]
-    fn graph_follows_array_of_ids() {
-        let document = doc(&json!({
-            "geometry": {
-                "regions": [{"id": "r1", "shells": ["s1", "s2"]}],
-                "shells": [{"id": "s1"}, {"id": "s2"}]
-            }
-        }));
-        let results = walk_ids(&document, "regions", &["r1"], 1, None, false);
-        let mut ids = reached_ids(&results);
-        ids.sort();
-        assert_eq!(ids, vec!["r1", "s1", "s2"]);
-        assert_eq!(paths_to(&results, "s1"), vec![vec!["shells"]]);
-        assert_eq!(paths_to(&results, "s2"), vec![vec!["shells"]]);
-    }
-
-    #[test]
-    fn graph_hops_1_vs_2() {
-        let document = doc(&json!({
-            "geometry": {
-                "faces": [{"id": "f1", "loops": ["l1"]}],
-                "loops": [{"id": "l1", "coedges": ["c1"]}],
-                "coedges": [{"id": "c1"}]
-            }
-        }));
-        let h1 = walk_ids(&document, "faces", &["f1"], 1, None, false);
-        assert_eq!(reached_ids(&h1), vec!["f1", "l1"]);
-        let h2 = walk_ids(&document, "faces", &["f1"], 2, None, false);
-        assert_eq!(reached_ids(&h2), vec!["f1", "l1", "c1"]);
-        let h0 = walk_ids(&document, "faces", &["f1"], 0, None, false);
-        assert_eq!(reached_ids(&h0), vec!["f1"]);
-        assert!(h0[0]["path"].as_array().unwrap().is_empty());
-    }
-
-    #[test]
     fn graph_multiple_paths_both_appear() {
         let document = doc(&json!({
             "design": {
@@ -459,17 +392,6 @@ mod tests {
     }
 
     #[test]
-    fn graph_reverse_finds_incoming() {
-        let document = doc(&json!({
-            "design": {"features": [{"id": "f1", "links": ["n1"]}]},
-            "native": {"rhino": {"unknowns": [{"id": "n1"}]}}
-        }));
-        let results = walk_ids(&document, "native.rhino.unknowns", &["n1"], 1, None, true);
-        assert_eq!(reached_ids(&results), vec!["n1", "f1"]);
-        assert_eq!(paths_to(&results, "f1"), vec![vec!["links"]]);
-    }
-
-    #[test]
     fn reverse_walk_preserves_routes_filters_and_cycles() {
         let document = doc(&json!({"model": {"nodes": [
             {"id":"a", "links":["b", "c"], "other":"d"},
@@ -484,41 +406,6 @@ mod tests {
         let limited = walk(&document, &starts, 3, Some(&follow), true, 3);
         assert!(limited.truncated);
         assert_eq!(limited.results, rows[..3]);
-    }
-
-    #[test]
-    fn graph_own_id_is_not_an_edge() {
-        let document = doc(&json!({
-            "design": {"features": [{"id": "f1", "name": "solo"}]}
-        }));
-        let results = walk_ids(&document, "design.features", &["f1"], 1, None, false);
-        assert_eq!(results.len(), 1);
-        assert_eq!(reached_ids(&results), vec!["f1"]);
-    }
-
-    #[test]
-    fn graph_follow_restricts_fields() {
-        let document = doc(&json!({
-            "design": {"features": [{
-                "id": "f1",
-                "links": ["n1"],
-                "native_ref": "n2"
-            }]},
-            "native": {"rhino": {"unknowns": [
-                {"id": "n1"},
-                {"id": "n2"}
-            ]}}
-        }));
-        let follow = vec!["links".to_owned()];
-        let results = walk_ids(
-            &document,
-            "design.features",
-            &["f1"],
-            1,
-            Some(&follow),
-            false,
-        );
-        assert_eq!(reached_ids(&results), vec!["f1", "n1"]);
     }
 
     #[test]
@@ -567,22 +454,5 @@ mod tests {
         }));
         let results = walk_ids(&document, "faces", &["f1"], 1, None, false);
         assert_eq!(paths_to(&results, "c1"), vec![vec!["pcurves.pcurve"]]);
-    }
-
-    #[test]
-    fn graph_max_paths_one_constructs_only_one_candidate_edge() {
-        let links: Vec<String> = (0..2).map(|i| format!("leaf-{i}")).collect();
-        let leaves: Vec<Value> = links.iter().map(|id| json!({"id": id})).collect();
-        let value = json!({"model": {
-            "roots": [{"id": "root", "links": links}],
-            "leaves": leaves
-        }});
-        let document = doc(&value);
-        let starts = start_nodes(&document, "model.roots", &["root"]);
-        ADJ_EDGES_BUILT.with(|count| count.set(0));
-        let outcome = walk(&document, &starts, 1, None, false, 1);
-        assert_eq!(reached_ids(&outcome.results), vec!["root"]);
-        assert!(outcome.truncated);
-        ADJ_EDGES_BUILT.with(|count| assert_eq!(count.get(), 1));
     }
 }

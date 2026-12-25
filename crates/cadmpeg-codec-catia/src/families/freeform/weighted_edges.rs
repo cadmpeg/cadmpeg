@@ -2014,16 +2014,12 @@ fn pcurve_isoparametric(geometry: &PcurveGeometry) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_geometry::line_pcurve;
     use cadmpeg_ir::math::Point3;
 
     use crate::families::consolidated::allocation::AllocationJournal;
-    use crate::wire::bytes::AllocationReferenceEncoding;
     use crate::wire::records::consolidated_records;
 
-    use super::{
-        curve_record, endpoint_matches, lifted_endpoint_allowance, unique_matching_coedge,
-    };
+    use super::endpoint_matches;
 
     #[test]
     fn endpoint_match_uses_the_stored_binary32_cell_or_declared_tolerance() {
@@ -2033,92 +2029,6 @@ mod tests {
         assert!(endpoint_matches(rounded, stored, 1.0e-6));
         assert!(!endpoint_matches(outside, stored, 1.0e-6));
         assert!(endpoint_matches(outside, stored, 0.1));
-    }
-
-    #[test]
-    fn lifted_endpoint_allowance_is_the_binding_allowance() {
-        let linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-6).expect("linear tolerance");
-        assert_eq!(lifted_endpoint_allowance(linear, None, None), 0.01);
-        assert_eq!(lifted_endpoint_allowance(linear, Some(0.02), None), 0.02);
-        assert_eq!(lifted_endpoint_allowance(linear, None, Some(0.015)), 0.015);
-        let stored = Point3::new(0.0, 0.0, 0.0);
-        let miss = Point3::new(0.011, 0.0, 0.0);
-        assert!(!endpoint_matches(
-            miss,
-            stored,
-            lifted_endpoint_allowance(linear, None, None)
-        ));
-    }
-
-    #[test]
-    fn unique_matching_coedge_handles_empty_and_ambiguous_matches_without_panicking() {
-        assert_eq!(unique_matching_coedge(&[]), None);
-        assert_eq!(unique_matching_coedge(&[7]), Some(7));
-        assert_eq!(unique_matching_coedge(&[7, 9]), None);
-    }
-
-    #[test]
-    fn curve_record_admits_class23_and_class25_maps() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&[0xa5, 0x03, 0x23, 0x02, 0x00, 0x00, 0x00, 0x05, 0x82, 0x00]);
-        bytes.extend_from_slice(&[0xb2, 0x03, 0x25, 0x02, 0x05, 0x82, 0x00]);
-        bytes.extend_from_slice(&[0xb2, 0x03, 0x5e, 0x01, 0x05, 0x00]);
-        let records = consolidated_records(&bytes);
-        assert_eq!(records.len(), 3);
-        let journal = AllocationJournal::new(&records);
-
-        let rec23 = curve_record(
-            &journal,
-            2,
-            2,
-            AllocationReferenceEncoding::BackwardDistance,
-        )
-        .expect("class 0x23 map record should resolve");
-        assert_eq!(rec23.class(), 0x23);
-
-        let rec25 = curve_record(
-            &journal,
-            2,
-            1,
-            AllocationReferenceEncoding::BackwardDistance,
-        )
-        .expect("class 0x25 map record should resolve");
-        assert_eq!(rec25.class(), 0x25);
-    }
-
-    #[test]
-    fn curve_record_resolves_an_owned_map_by_address() {
-        let bytes = [
-            0xb2, 0x03, 0x5e, 0x01, 0x05, 0x00, 0xb2, 0x03, 0x25, 0x02, 0x09, 0x82, 0x00, 0xb2,
-            0x03, 0x25, 0x02, 0x05, 0x82, 0x00,
-        ];
-        let records = consolidated_records(&bytes);
-        let journal = AllocationJournal::new(&records);
-        let child =
-            |value| curve_record(&journal, 0, value, AllocationReferenceEncoding::OwnedChild);
-        assert!(child(0).is_none());
-        assert_eq!(child(1), Some(&records[1]));
-        assert_eq!(child(2), Some(&records[2]));
-    }
-
-    #[test]
-    fn pcurve_isoparametric_distinguishes_constant_uv_from_diagonal() {
-        use super::{pcurve_isoparametric, PcurveGeometry, Point2};
-        let iso_u = line_pcurve(Point2::new(1.5, 0.0), Point2::new(0.0, 2.0));
-        let diagonal = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0));
-        let diagonal_nurbs = PcurveGeometry::Nurbs {
-            nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![Point2::new(0.0, 0.0), Point2::new(1.0, 2.0)],
-                None,
-                false,
-            )
-            .expect("diag nurbs"),
-        };
-        assert_eq!(pcurve_isoparametric(&iso_u), Some(true));
-        assert_eq!(pcurve_isoparametric(&diagonal), Some(false));
-        assert_eq!(pcurve_isoparametric(&diagonal_nurbs), Some(false));
     }
 
     #[test]

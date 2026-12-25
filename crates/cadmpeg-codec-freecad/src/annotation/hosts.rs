@@ -19,13 +19,8 @@ pub(crate) enum On {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Frame {
-    /// The stored position is not measured from the host.
     Elsewhere,
-    /// The stored position is measured from the host.
     Host,
-    /// No usable link names the frame of the stored position, so it is read
-    /// in the frame of the page or the clip that lists the annotation. The
-    /// decode charges a loss that names this assumption.
     Listing,
 }
 

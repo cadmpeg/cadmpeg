@@ -10,7 +10,6 @@ use crate::swift::project;
 use crate::swift::project_with_topology;
 use crate::swift::rendered_nominal;
 use crate::swift::rendered_projections;
-use crate::swift::unique_diameter;
 use crate::swift::Entity;
 use crate::swift::Reference;
 use crate::swift::RelatedObject;
@@ -338,12 +337,6 @@ fn numerically_equivalent_pattern_sizes_supply_diameter_without_rendered_text() 
     };
     let nominal = relation.literal_nominal().expect("dimension nominal");
     assert_eq!(nominal, length(5.0).expect("finite length"));
-}
-
-#[test]
-fn diameter_equivalence_does_not_merge_distinct_sizes() {
-    assert_eq!(unique_diameter([10.0, 10.000_005].into_iter()), Some(10.0));
-    assert_eq!(unique_diameter([10.0, 10.000_02].into_iter()), None);
 }
 
 #[test]

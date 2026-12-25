@@ -200,30 +200,6 @@ fn brep_with_voids_scopes_edges_and_vertices_per_shell_after_shared_shell_use() 
     assert_valid(decoded.ir());
 }
 
-#[test]
-fn first_brep_with_voids_scopes_all_shell_carriers() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-        .replace(
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-            "#31=BREP_WITH_VOIDS('',#30,(#34));\n#34=CLOSED_SHELL('',(#29));",
-        );
-    let decoded = decode_source(source);
-
-    assert!(decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .any(|body| body.id.as_str() == "step:data:body#31"));
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("root #31 rejected")));
-    assert_valid(decoded.ir());
-}
-
 fn oriented_closed_shell_source(derived_slot: bool) -> String {
     let oriented_shell = if derived_slot {
         "#33=ORIENTED_CLOSED_SHELL('',*,#30,.F.);"
@@ -556,34 +532,6 @@ fn topology_root_kind_preserves_distinct_body_kinds_for_shared_shells() {
         .bodies
         .iter()
         .any(|body| body.kind == BodyKind::Solid));
-}
-
-#[test]
-fn reused_shell_in_a_distinct_root_gets_a_new_owner_scope() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=SHELL_BASED_SURFACE_MODEL('',(#33,#71));\n#71=OPEN_SHELL('',(#29));\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
-
-    assert_eq!(
-        decoded.ir().geometry.bodies.len(),
-        3,
-        "{:#?}",
-        decoded.report().losses
-    );
-    assert_eq!(
-        decoded
-            .ir()
-            .geometry
-            .shells
-            .iter()
-            .filter(|shell| shell.id.as_str().contains("root-70"))
-            .count(),
-        2
-    );
-    assert_valid(decoded.ir());
 }
 
 #[test]

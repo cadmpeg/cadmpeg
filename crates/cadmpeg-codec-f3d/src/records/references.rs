@@ -43,16 +43,12 @@ pub(crate) struct PersistentReference {
     pub(crate) value: u64,
 }
 
-/// The class tag that selects the first type-table row.
 const FIRST_ROW_TAG: usize = 256;
 
-/// The type-table row that a three-digit class tag selects.
 pub(crate) fn tagged_row(tag: &str) -> Option<usize> {
     tag.parse::<usize>().ok()?.checked_sub(FIRST_ROW_TAG)
 }
 
-/// The class tag that selects the type-table row `row`, where three digits
-/// hold it.
 pub(crate) fn row_tag(row: usize) -> Option<DesignClassTag> {
     DesignClassTag::try_from(row.checked_add(FIRST_ROW_TAG)?.to_string()).ok()
 }

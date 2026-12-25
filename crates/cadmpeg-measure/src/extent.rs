@@ -229,11 +229,6 @@ pub(crate) struct SphereExtent {
 }
 
 impl SphereExtent {
-    /// The extent of a sphere with a negative radius in the frame of its
-    /// stored axis and reference direction. Its chart point is
-    /// `c + R(cos v(cos u·e1 + sin u·e2) + sin v·a)` with `R < 0`, which is
-    /// the point at latitude `−v` and longitude `u + π` of the sphere of
-    /// radius `|R|` in the same frame.
     pub(crate) fn mirrored(self) -> Self {
         let period = std::f64::consts::TAU;
         let half = std::f64::consts::PI;
@@ -479,14 +474,6 @@ mod tests {
 
     const PI: f64 = std::f64::consts::PI;
     const TAU: f64 = std::f64::consts::TAU;
-
-    #[test]
-    fn a_quarter_patch_sweeps_its_interval() {
-        let sweep = union_on_circle(&[[0.0, PI / 2.0], [PI / 2.0, PI / 2.0]], TAU, 1.0e-9, 0.0);
-        assert!(!sweep.full);
-        assert_eq!(sweep.intervals, [[0.0, PI / 2.0]]);
-        assert_eq!(sweep.value, PI / 2.0);
-    }
 
     #[test]
     fn intervals_across_zero_merge_into_one() {

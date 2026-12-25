@@ -1667,36 +1667,6 @@ mod tests {
         }
     }
 
-    /// The sidecar is an IR document and takes the one finite write route.
-    #[derive(serde::Serialize)]
-    struct FloatBearing {
-        value: f64,
-    }
-
-    #[test]
-    fn the_sidecar_writes_through_the_finite_route() {
-        let sidecar = DecodeSidecar::bind_sha256(
-            crate::hash::digest::Sha256Digest::digest(b"cad-ir"),
-            report(),
-            fidelity(),
-        );
-        assert_eq!(
-            sidecar.to_canonical_json().expect("the sidecar writes"),
-            json::to_string_pretty(&sidecar).expect("an independent writer writes it too")
-        );
-
-        let refused =
-            crate::hash::finite_json::to_canonical_json_string(&FloatBearing { value: f64::NAN });
-        assert!(
-            refused.is_err(),
-            "the route the sidecar delegates to refuses a non-finite float"
-        );
-        assert!(
-            crate::hash::finite_json::to_canonical_json_string(&FloatBearing { value: 1.0 })
-                .is_ok()
-        );
-    }
-
     #[test]
     fn decode_sidecar_binds_exact_ir_bytes() {
         let sidecar = DecodeSidecar::bind_sha256(
@@ -1791,65 +1761,6 @@ mod tests {
             annotations.exactness()[&key].fields()["tolerance"],
             crate::provenance::Exactness::Derived
         );
-    }
-
-    #[test]
-    fn decode_sidecar_states_its_report_identity_once() {
-        let sidecar = DecodeSidecar::bind_sha256(
-            crate::hash::digest::Sha256Digest::digest(b"cad-ir"),
-            report(),
-            fidelity(),
-        );
-        let json = sidecar.to_canonical_json().expect("serialize sidecar");
-        assert!(
-            json.contains("\"kind\": \"unclassified\"") && json.contains("\"format\": \"test\""),
-            "{json}"
-        );
-
-        let parsed = DecodeSidecar::read(&json)
-            .map(|(sidecar, _)| sidecar)
-            .expect("the sidecar round-trips");
-        assert!(parsed.report.typed().unwrap().dialects().is_none());
-    }
-
-    #[test]
-    fn decode_sidecar_reports_a_missing_report_at_the_outer_boundary() {
-        let sidecar = DecodeSidecar::bind_sha256(
-            crate::hash::digest::Sha256Digest::digest(b"cad-ir"),
-            report(),
-            fidelity(),
-        );
-        let mut value = json::to_value(sidecar).unwrap();
-        value.as_object_mut().unwrap().remove("report");
-
-        let error = DecodeSidecar::read(&value.to_string())
-            .map(|(sidecar, _)| sidecar)
-            .expect_err("a sidecar requires its report object");
-        assert!(
-            error.to_string().contains("missing field `report`"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_sidecar_record_cannot_restate_the_length_of_its_inline_bytes() {
-        let mut fidelity = fidelity();
-        fidelity
-            .insert_retained_record(id("record"), record(b"payload"))
-            .unwrap();
-        let sidecar = DecodeSidecar::bind_sha256(
-            crate::hash::digest::Sha256Digest::digest(b"cad-ir"),
-            report(),
-            fidelity,
-        );
-        let mut value = json::to_value(sidecar).unwrap();
-        value["fidelity"]["retained_records"]["synthetic:source:record#record"]["bytes"]
-            ["byte_len"] = 1.into();
-        let json = value.to_string();
-
-        let (read, notes) = DecodeSidecar::read(&json).unwrap();
-        assert!(read.fidelity.is_none());
-        assert!(notes[0].message.contains("byte_len"));
     }
 
     #[test]

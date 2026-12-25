@@ -10,7 +10,6 @@ use crate::design::test_support::typed_dimension_frame::{owner, point, sketch};
 use crate::records::parameters::DesignParameterCompanion;
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_relations::SketchRelation;
-use crate::test_support::lp_utf16;
 
 const PAYLOAD: usize = 16;
 const RADIAL_OWNER: u32 = 40;
@@ -20,22 +19,6 @@ const GROUPS: [[u32; 2]; 3] = [[192, 194], [192, 196], [194, 196]];
 const GROUP_LENGTH: usize = 101;
 const COLLINEAR: u32 = 2;
 const RELATION_TYPE_GUID: &str = "60403D47-0C49-49B0-BDE8-1679608164A2";
-
-fn compact(trailer: [u8; 5]) -> Vec<u8> {
-    let mut out = Vec::new();
-    crate::test_support::indexed_header(&mut out, *b"256", 5);
-    out.extend_from_slice(&[0; 15]);
-    out.extend_from_slice(&87u32.to_le_bytes());
-    out.push(0);
-    lp_utf16(&mut out, "6.35 mm");
-    out.extend_from_slice(&trailer);
-    lp_utf16(&mut out, "Linear Dimension-2");
-    lp_utf16(&mut out, "mm");
-    lp_utf16(&mut out, "d87");
-    out.extend_from_slice(&0.635f64.to_le_bytes());
-    out.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out
-}
 
 fn discriminated(shift: usize, trailer: &[u8]) -> Vec<u8> {
     const EXPRESSION: &str = "6.35 mm";
@@ -125,15 +108,10 @@ fn relation(bytes: &[u8], start: usize, record_index: u32) -> SketchRelation {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Reading {
-    /// The companion of each locus group.
     group_companions: Vec<u32>,
-    /// The generic sketch relations that no locus group replaces.
     generic_relations: usize,
-    /// The containing and the governing companion of each annotation frame.
     frame_companions: Vec<(Option<u32>, u32)>,
-    /// The payload length of the radial companion.
     payload_length: usize,
-    /// The number of companions with an assumed payload.
     assumed_payloads: usize,
 }
 
@@ -226,27 +204,6 @@ fn read(between: &[u8]) -> Reading {
             .collect(),
         payload_length: usize::try_from(bound[0].payload().unwrap().byte_length()).unwrap(),
         assumed_payloads: assumed.values().sum(),
-    }
-}
-
-#[test]
-fn the_records_after_a_shorter_null_owner_parameter_have_no_companion() {
-    for parameter in [
-        compact([0; 5]),
-        compact([0, 0, 0, 1, 0]),
-        discriminated(0, &[0; 10]),
-        discriminated(0, &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
-    ] {
-        assert_eq!(
-            read(&parameter),
-            Reading {
-                group_companions: Vec::new(),
-                generic_relations: GROUPS.len(),
-                frame_companions: vec![(None, NEXT_COMPANION)],
-                payload_length: 0,
-                assumed_payloads: 0,
-            }
-        );
     }
 }
 

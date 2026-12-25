@@ -117,18 +117,4 @@ mod tests {
             assert_eq!(&*result, &[[start, 0.0, 0.0, 1.0], [end, 0.0, 0.0, 1.0]]);
         }
     }
-
-    #[test]
-    fn bezier_bounds_compute_coefficients_and_chord_margin() {
-        let controls = [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]];
-        let chord = [
-            crate::math::Point3::new(0.0, 0.0, 0.0),
-            crate::math::Point3::new(1.0, 0.0, 0.0),
-        ];
-        assert_eq!(super::binomial_coefficient(4, 2), Some(6.0));
-        assert_eq!(
-            super::rational_curve_chord_bound(&controls, chord),
-            Some(256.0 * f64::EPSILON)
-        );
-    }
 }

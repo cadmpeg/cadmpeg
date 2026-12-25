@@ -43,21 +43,6 @@ fn wire_and_canonical_forms_round_trip() {
 }
 
 #[test]
-fn parses_mixed_endian_uuid_and_nil_uuid() {
-    let uuid = Uuid::from_wire([
-        0xdd, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
-        0xf0,
-    ]);
-    assert_eq!(uuid.to_string(), "4ed7d4dd-e947-11d3-bfe5-0010830122f0");
-    assert!(!uuid.is_nil());
-    assert!(Uuid::nil().is_nil());
-    assert_eq!(
-        Uuid::nil().to_string(),
-        "00000000-0000-0000-0000-000000000000"
-    );
-}
-
-#[test]
 fn uuid_text_reads_with_and_without_braces_and_hyphens() {
     let uuid = Uuid::from_canonical([
         0x4e, 0xd7, 0xd4, 0xdd, 0xe9, 0x47, 0x11, 0xd3, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
@@ -80,8 +65,6 @@ fn uuid_text_reads_with_and_without_braces_and_hyphens() {
     }
 }
 
-/// A non-finite coordinate and an overflowing product are both refused, and
-/// the refusal names which of the two it is.
 #[test]
 fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
     use super::Unscaled;

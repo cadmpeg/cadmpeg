@@ -5,8 +5,6 @@ use serde_json::Value;
 
 use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 
-/// The design of `bytes`, which passes the neutral check, and the sheet-metal
-/// operation of its feature `name`.
 fn sheet(bytes: &'static [u8], name: &str) -> (Value, Value) {
     let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -33,7 +31,6 @@ fn a_rip_between_two_edges_states_the_line_that_fusion_cuts() {
     assert_eq!(rip["width"]["side"], "centered", "{sheet}");
     let path = &rip["path"];
     assert_eq!(picks(&path["face"]).len(), 1, "{sheet}");
-    // The offset of 5 mm runs from the end of the left edge at y = 40 mm.
     for (end, at, offset) in [
         ("from", [0.0, 35.0, 2.0], 5.0),
         ("to", [60.0, 0.0, 2.0], 0.0),

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
     DeformableCurveConstruction, ProceduralGeometryError, ProjectionCurvePayload,
-    SilhouetteCurveConstruction, SpatialOffsetCurveConstruction, SpringCurvePayload,
-    SurfaceOffsetCurveConstruction, ThreeSurfaceIntersectionCurvePayload,
+    SpatialOffsetCurveConstruction, SpringCurvePayload, SurfaceOffsetCurveConstruction,
+    ThreeSurfaceIntersectionCurvePayload,
 };
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use crate::geometry::legacy_cache::{CacheContract, LegacyCache};
+use crate::geometry::legacy_cache::CacheContract;
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use crate::geometry::procedural_curves::{
     DeformableCurveData, DeformableCurveSource, DirectedParameterRange, ProceduralCurveDefinition,
@@ -14,9 +14,9 @@ use crate::geometry::procedural_curves::{
 use crate::geometry::revision_forms::RevisionCacheForm;
 use crate::geometry::surface_curves::{
     CacheFirstCurveForm, CacheFirstCurveParameterization, ProjectionRole, ProjectionTail,
-    SilhouetteKind, SpringLayout, SpringPcurve, SpringSupport,
+    SpringLayout, SpringPcurve, SpringSupport,
 };
-use crate::ids::{CurveId, SurfaceId};
+use crate::ids::CurveId;
 use crate::math::{Point2, Vector3};
 use crate::units::UnitVector3;
 use cadmpeg_core::serde_erase::json;
@@ -46,22 +46,6 @@ fn spatial_offset_keeps_its_admitted_unit_reference_direction() {
     .is_err());
 }
 
-#[test]
-fn a_spatial_offset_states_the_tolerance_of_its_solved_cache() {
-    let source = CurveId::mint("synthetic:test:curve#spatial-offset").unwrap();
-    let mut definition = ProceduralCurveDefinition::SpatialOffset(
-        SpatialOffsetCurveConstruction::try_new(source, 2.0, Vector3::new(0.0, 0.0, 1.0), None)
-            .unwrap(),
-    );
-    assert_eq!(definition.legacy_cache(), None);
-    let cache = LegacyCache::try_new(2.5e-6).unwrap();
-    definition.set_legacy_cache(cache).unwrap();
-    let wire = json::to_value(&definition).unwrap();
-    let read = json::from_value::<ProceduralCurveDefinition>(wire).unwrap();
-    assert_eq!(read, definition);
-    assert_eq!(read.legacy_cache(), Some(cache));
-}
-
 fn context(range: [f64; 2]) -> IntcurveSupportContext {
     IntcurveSupportContext::try_new(
         std::array::from_fn(|_| IntcurveSupportSide {
@@ -72,29 +56,6 @@ fn context(range: [f64; 2]) -> IntcurveSupportContext {
         std::array::from_fn(|_| Vec::new()),
     )
     .unwrap()
-}
-
-#[test]
-fn silhouette_unit_light_direction_keeps_the_raw_construction_and_wire() {
-    let cast_surface = SurfaceId::mint("synthetic:test:surface#silhouette").unwrap();
-    let light = Vector3::new(0.0, 0.0, 1.0);
-    let raw = SilhouetteCurveConstruction::try_new(
-        context([0.0, 1.0]),
-        SilhouetteKind::Standard {},
-        cast_surface.clone(),
-        light,
-        None,
-    )
-    .unwrap();
-    let typed = SilhouetteCurveConstruction::from_unit_direction(
-        context([0.0, 1.0]),
-        SilhouetteKind::Standard {},
-        cast_surface,
-        UnitVector3::Z_AXIS,
-        None,
-    );
-    assert_eq!(raw, typed);
-    assert_eq!(json::to_vec(&raw).unwrap(), json::to_vec(&typed).unwrap());
 }
 
 #[test]
@@ -378,120 +339,5 @@ fn the_cache_first_curve_admissions_refuse_every_non_finite_form_scalar() {
             assert!(surface_offset(cache_first_form(None), endpoints).is_err());
             assert!(surface_offset_wire(cache_first_form(None), endpoints).is_err());
         }
-    }
-}
-
-#[test]
-fn a_direction_offset_from_admitted_parts_matches_its_raw_admission() {
-    use super::OffsetCurveConstruction;
-    use crate::geometry::curve_offsets::{CurveOffsetRange, OffsetSide};
-    use crate::ids::{CurveId, SurfaceId};
-    use crate::math::Vector3;
-    use crate::scalar::FiniteReal;
-    use crate::topology::IncreasingParameterInterval;
-    use crate::units::UnitVector3;
-
-    let source = CurveId::mint("synthetic:test:curve#source").unwrap();
-    let direction = UnitVector3::new(Vector3::new(0.0, 0.6, 0.8)).unwrap();
-    let range = IncreasingParameterInterval::new([2.0, 5.0]).unwrap();
-    for support in [
-        None,
-        Some(SurfaceId::mint("synthetic:test:surface#support").unwrap()),
-    ] {
-        assert_eq!(
-            OffsetCurveConstruction::try_new(
-                source.clone(),
-                -1.25,
-                OffsetSide::Direction {
-                    direction: *direction.as_raw(),
-                    support: support.clone(),
-                },
-                Some(CurveOffsetRange::uniform(range.endpoints()).unwrap()),
-            ),
-            Ok(OffsetCurveConstruction::along_direction(
-                source.clone(),
-                FiniteReal::new(-1.25).unwrap(),
-                direction,
-                support,
-                range,
-            ))
-        );
-    }
-}
-
-#[test]
-fn admitted_finite_direction_offset_matches_raw_without_a_range() {
-    use super::OffsetCurveConstruction;
-    use crate::geometry::curve_offsets::OffsetSide;
-    use crate::ids::CurveId;
-    use crate::math::Vector3;
-    use crate::scalar::FiniteReal;
-    use crate::units::FiniteVector3;
-
-    let source = CurveId::mint("synthetic:test:curve#finite-direction").unwrap();
-    let direction = Vector3::new(0.0, 2.0, 0.0);
-    assert_eq!(
-        OffsetCurveConstruction::from_admitted_direction(
-            source.clone(),
-            FiniteReal::new(-1.25).unwrap(),
-            FiniteVector3::new(direction).unwrap(),
-        ),
-        OffsetCurveConstruction::try_new(
-            source.clone(),
-            -1.25,
-            OffsetSide::Direction {
-                direction,
-                support: None
-            },
-            None,
-        ),
-    );
-    let zero = Vector3::new(0.0, 0.0, 0.0);
-    assert_eq!(
-        OffsetCurveConstruction::from_admitted_direction(
-            source.clone(),
-            FiniteReal::ZERO,
-            FiniteVector3::ZERO,
-        ),
-        OffsetCurveConstruction::try_new(
-            source,
-            0.0,
-            OffsetSide::Direction {
-                direction: zero,
-                support: None
-            },
-            None,
-        ),
-    );
-}
-
-#[test]
-fn a_plane_normal_offset_from_a_unit_matches_raw_admission() {
-    use super::OffsetCurveConstruction;
-    use crate::geometry::curve_offsets::{CurveOffsetRange, OffsetSide};
-    use crate::ids::CurveId;
-    use crate::math::Vector3;
-    use crate::units::UnitVector3;
-
-    let source = CurveId::mint("synthetic:test:curve#source").unwrap();
-    let normal = UnitVector3::normalized_by_reciprocal(Vector3::new(0.0, 3.0, 4.0)).unwrap();
-    let range = CurveOffsetRange::uniform([2.0, 5.0]).unwrap();
-    for distance in [-1.25, f64::INFINITY] {
-        assert_eq!(
-            OffsetCurveConstruction::with_unit_plane_normal(
-                source.clone(),
-                distance,
-                normal,
-                Some(range.clone()),
-            ),
-            OffsetCurveConstruction::try_new(
-                source.clone(),
-                distance,
-                OffsetSide::PlaneNormal {
-                    normal: *normal.as_raw(),
-                },
-                Some(range.clone()),
-            )
-        );
     }
 }

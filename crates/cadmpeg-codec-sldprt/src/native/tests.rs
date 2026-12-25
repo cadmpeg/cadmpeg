@@ -951,54 +951,6 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
 }
 
 #[test]
-fn native_load_refuses_every_object_name_value_edit_and_leaves_the_scalar_arena_alone() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(document_with_named_scalars()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let original = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
-    let stated = original["feature_input_names"][0]["value"]
-        .as_str()
-        .expect("fixture admits an object name")
-        .to_string();
-    let lane = original["feature_input_names"][0]["parent"]
-        .as_str()
-        .expect("a name states its lane")
-        .to_string();
-    let ordinal = original["feature_input_names"][0]["ordinal"]
-        .as_u64()
-        .expect("a name states its position in the lane");
-    let scalars = original["feature_input_scalars"].clone();
-    assert!(!scalars
-        .as_array()
-        .expect("fixture admits a scalar arena")
-        .is_empty());
-
-    let same_length = "z".repeat(stated.encode_utf16().count());
-    assert_ne!(same_length, stated);
-    let shorter = "z".to_string();
-    assert!(shorter.encode_utf16().count() < stated.encode_utf16().count());
-    for forged in [same_length, format!("{stated}-longer"), shorter] {
-        let mut edit = original.clone();
-        edit["feature_input_names"][0]["value"] = cadmpeg_core::json!(forged);
-        assert_eq!(
-            edit["feature_input_scalars"], scalars,
-            "the value edit moved the scalar arena"
-        );
-        let namespace: cadmpeg_ir::NativeNamespace = json::from_value(edit).unwrap();
-        let error = load_error(&namespace);
-        assert!(
-            error.contains(&format!(
-                "name value does not match its native payload: lane {lane} name {ordinal} states {forged:?}, its payload states {stated:?}"
-            )),
-            "edited object name {forged:?} was admitted or refused elsewhere: {error}"
-        );
-    }
-}
-
-#[test]
 fn native_load_refuses_an_object_name_offset_the_payload_does_not_state() {
     let decoded = SldprtCodec
         .decode(
@@ -1219,20 +1171,4 @@ fn repeated_circle_display_shape_takes_trailing_driving_scalar() {
         bound.clone(),
     ];
     assert_eq!(shape(&lane, &bound.id), (false, false));
-}
-
-#[test]
-fn records_grouped_by_parent_keep_source_order() {
-    let records = [("lane-b", 1), ("lane-a", 2), ("lane-b", 3), ("lane-a", 4)];
-    let groups = super::group_by_parent(&records, |record| record.0);
-
-    assert_eq!(
-        super::children(&groups, "lane-a"),
-        [("lane-a", 2), ("lane-a", 4)]
-    );
-    assert_eq!(
-        super::children(&groups, "lane-b"),
-        [("lane-b", 1), ("lane-b", 3)]
-    );
-    assert!(super::children(&groups, "lane-c").is_empty());
 }

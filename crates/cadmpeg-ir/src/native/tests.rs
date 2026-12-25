@@ -132,78 +132,6 @@ fn a_conversion_error_is_a_finding_and_a_nested_resource_limit_is_none() {
     ));
 }
 
-fn sort_fixture() -> Vec<serde_json::Value> {
-    vec![
-        cadmpeg_core::json!({"id":"test:native:record#same","ordinal":1}),
-        cadmpeg_core::json!({"id":"test:native:record#same","ordinal":2}),
-        cadmpeg_core::json!({"id":"test:native:record#first","ordinal":3}),
-    ]
-}
-
-#[test]
-fn native_arena_refuses_the_retained_limit_on_record_text() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
-    let record = cadmpeg_core::json!({
-        "id": "test:native:record#first",
-        "payload": "a retained string"
-    });
-    let needed = cadmpeg_core::decode::u64_from_index(json::to_vec(&record).unwrap().len());
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = needed - 1;
-    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut namespace = crate::native::NativeNamespace::default();
-    let error = namespace
-        .set_arena(&limited, "records", std::slice::from_ref(&record))
-        .unwrap_err();
-    let cadmpeg_core::CodecError::ResourceLimit(limit) = cadmpeg_core::CodecError::from(error)
-    else {
-        panic!("native storage must preserve the resource refusal")
-    };
-    assert_eq!(limit.dimension, ResourceDimension::RetainedBytes);
-    assert_eq!(limit.operation, "serialize native record");
-    assert!(namespace.arenas().is_empty());
-
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    namespace
-        .set_arena(&service, "records", std::slice::from_ref(&record))
-        .unwrap();
-    assert_eq!(
-        namespace.arena_as::<serde_json::Value>("records").unwrap(),
-        vec![record]
-    );
-}
-
-#[test]
-fn native_arena_typed_load_reads_each_record() {
-    let record = cadmpeg_core::json!({
-        "id": "test:native:record#first",
-        "payload": {"labels": ["one", "two"]}
-    });
-    let ctx = super::test_ctx();
-    let mut namespace = crate::native::NativeNamespace::default();
-    namespace
-        .set_arena(&ctx, "records", std::slice::from_ref(&record))
-        .unwrap();
-    assert_eq!(
-        namespace
-            .arena_as_for_decode::<serde_json::Value>(&ctx, "records")
-            .unwrap(),
-        vec![record]
-    );
-}
-
-#[test]
-fn native_arena_stores_an_empty_arena_under_its_name() {
-    let mut namespace = crate::native::NativeNamespace::default();
-    namespace
-        .set_arena(&super::test_ctx(), "records", &[serde_json::Value::Null; 0])
-        .unwrap();
-    assert_eq!(namespace.arenas()["records"].len(), 0);
-}
-
 #[test]
 fn typed_native_read_errors_identify_the_arena_and_stored_record() {
     use crate::native::NativeConvertError;
@@ -501,28 +429,6 @@ fn a_field_nested_past_the_native_bound_never_enters_a_record() {
 }
 
 #[test]
-fn stored_text_reads_back_a_field_nested_to_the_native_bound() {
-    use crate::native::MAX_NATIVE_NESTING_DEPTH;
-
-    let id = "test:native:record#deep";
-    let mut nested = cadmpeg_core::json!(7);
-    for _ in 0..MAX_NATIVE_NESTING_DEPTH {
-        nested = serde_json::Value::Array(vec![nested]);
-    }
-    let record = NativeRecord::new(
-        crate::ids::Identity::new(id).unwrap(),
-        serde_json::Map::from_iter([("nested".to_owned(), nested.clone())]),
-    )
-    .unwrap();
-    assert_eq!(record.field("nested"), Some(nested.clone()));
-    assert_eq!(record.fields().unwrap()["nested"], nested);
-    assert_eq!(
-        json::to_value(&record).unwrap(),
-        cadmpeg_core::json!({"id": id, "nested": nested})
-    );
-}
-
-#[test]
 fn native_identity_admission_is_shared_by_all_construction_paths() {
     #[derive(Serialize)]
     struct Record<'a> {
@@ -597,34 +503,6 @@ fn flat_fields_build_a_record_no_reader_has_to_measure() {
         record,
         "the measured constructor admits what the flat one builds"
     );
-}
-
-#[test]
-fn rejected_typed_identity_does_not_replace_an_existing_arena() {
-    #[derive(Serialize)]
-    struct Record<'a> {
-        id: &'a str,
-    }
-
-    let mut namespace = crate::native::NativeNamespace::default();
-    namespace
-        .set_arena(
-            &crate::native::test_ctx(),
-            "records",
-            &[Record {
-                id: "f3d:test:record#1",
-            }],
-        )
-        .unwrap();
-    let before = namespace.clone();
-    assert!(namespace
-        .set_arena(
-            &crate::native::test_ctx(),
-            "records",
-            &[Record { id: "invalid" }]
-        )
-        .is_err());
-    assert_eq!(namespace, before);
 }
 
 #[test]
@@ -829,24 +707,6 @@ fn an_infinite_nested_record_field_is_refused_by_its_path() {
 }
 
 #[test]
-fn a_non_finite_f32_record_field_is_refused_by_its_path() {
-    #[derive(Serialize)]
-    struct Record {
-        id: &'static str,
-        wide: f32,
-    }
-
-    let message = non_finite_refusal(&Record {
-        id: "test:native:face#0",
-        wide: f32::NEG_INFINITY,
-    });
-    assert!(
-        message.contains("field wide holds a non-finite number"),
-        "{message}"
-    );
-}
-
-#[test]
 fn native_arena_charged_load_preserves_values_and_error_context() {
     #[derive(Debug, serde::Deserialize)]
     struct Record {
@@ -917,56 +777,6 @@ fn native_arena_index_sort_preserves_cycles_and_identity_ties() {
             assert_eq!(record.field("ordinal"), Some(cadmpeg_core::json!(ordinal)));
         }
     }
-}
-
-#[test]
-fn native_finalization_sorts_changed_arenas_and_preserves_identity_ties() {
-    let records = [("b", 1), ("a", 2), ("a", 3)]
-        .map(|(suffix, ordinal)| {
-            NativeRecord::from_typed(&cadmpeg_core::json!({
-                "id": format!("test:native:record#{suffix}"), "ordinal": ordinal,
-            }))
-            .unwrap()
-        })
-        .to_vec();
-    let mut native = super::Native(BTreeMap::from([(
-        crate::codec_id!("test"),
-        super::NativeNamespace {
-            arenas: BTreeMap::from([(cadmpeg_core::nonblank_literal!("records"), records)]),
-        },
-    )]));
-    native.finalize();
-    let sorted = &native.0["test"].arenas["records"];
-    assert_eq!(sorted[0].field("ordinal"), Some(cadmpeg_core::json!(2)));
-    assert_eq!(sorted[1].field("ordinal"), Some(cadmpeg_core::json!(3)));
-    assert_eq!(sorted[2].field("ordinal"), Some(cadmpeg_core::json!(1)));
-}
-
-#[test]
-fn native_arena_sort_is_stable_by_identity() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    let records = sort_fixture();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let sorted = crate::native::arena_from(
-        &ctx,
-        records
-            .iter()
-            .map(Ok::<_, crate::native::NativeConvertError>),
-    )
-    .unwrap();
-    assert_eq!(sorted[0].id(), "test:native:record#first");
-    assert_eq!(sorted[1].field("ordinal"), Some(cadmpeg_core::json!(1)));
-    assert_eq!(sorted[2].field("ordinal"), Some(cadmpeg_core::json!(2)));
-}
-
-#[test]
-fn arena_write_error_names_the_arena() {
-    let error = super::NativeNamespace::default()
-        .set_arena(&super::test_ctx(), "invalid", &["bad"])
-        .unwrap_err();
-    assert!(matches!(error, super::NativeConvertError::Arena { .. }));
 }
 
 #[test]

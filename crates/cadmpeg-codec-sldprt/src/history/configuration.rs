@@ -34,11 +34,7 @@ const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 pub(crate) enum HistoryEnrichment<'a> {
-    /// Decode path: includes `enrich_history_hole_constructions`, and reads
-    /// the start objects by the start class tags of the lane walks.
     Read(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
-    /// Configuration reprojection: omits hole constructions, and reads the
-    /// start objects by the same walked start class tags as the decode path.
     Write(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
 }
 

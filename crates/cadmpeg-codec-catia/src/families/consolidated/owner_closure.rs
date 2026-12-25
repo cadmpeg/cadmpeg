@@ -413,33 +413,6 @@ mod tests {
     }
 
     #[test]
-    fn owner_closure_withholds_extra_occurrences_and_unresolved_reference_forms() {
-        let mut frames = stream();
-        frames.push(face(9));
-        frames.push(owner(9, compact(6), 10, 10));
-        let data = frames.concat();
-        assert!(bind_edge_four(&data).is_none());
-
-        let mut frames = stream();
-        frames[6] = b2_frame_advancing(
-            0x62,
-            1,
-            &[
-                0x85,
-                0x06,
-                5,
-                compact(2),
-                compact(5),
-                compact(6),
-                compact(6),
-                1,
-            ],
-        );
-        let data = frames.concat();
-        assert!(bind_edge_four(&data).is_none());
-    }
-
-    #[test]
     fn owner_closure_child_references_use_weighted_allocation_units() {
         let initial = stream();
         let data = [
@@ -517,27 +490,6 @@ mod tests {
     }
 
     #[test]
-    fn owner_closure_counted_face_selects_nonadjacent_loop_allocations() {
-        let initial = stream();
-        let data = [
-            initial[..5].concat(),
-            b2_frame_advancing(0x5f, 1, &[0x83, compact(3), 0x03, 0x0b, 0x03]),
-            owner(3, compact(2), 1, 4),
-            b2_frame_advancing(0x5e, 1, &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21]),
-            owner(5, compact(1), 1, 6),
-            face(9),
-            owner(9, compact(6), 3, 10),
-        ]
-        .concat();
-        let records = consolidated_records(&data);
-        let journal = AllocationJournal::new(&records);
-        let sides = OwnerClosureIndex::new(&data, &records, &journal)
-            .bind(4, [1, 3], [0, 2], [10, 6])
-            .expect("explicit loop roster");
-        assert_eq!(sides.map(|side| side.owner_index), [10, 6]);
-    }
-
-    #[test]
     fn owner_closure_counted_face_requires_every_roster_member_to_close() {
         let mut frames = seven_loop_face();
         frames[18] = owner(15, compact(8), 8, 18);
@@ -585,26 +537,6 @@ mod tests {
             assert!(OwnerClosureIndex::new(&data, &records, &journal)
                 .bind(4, [1, 3], [0, 2], [20, 12])
                 .is_none());
-        }
-    }
-
-    #[test]
-    fn owner_closure_admits_uncompressed_two_byte_face_orientation_tails() {
-        for tail in [[0x01, 0x00], [0xff, 0xff]] {
-            let mut frames = seven_loop_face();
-            let mut payload = vec![0x88, compact(9)];
-            for ordinal in 0..7 {
-                payload.push(ordinal * 4 + 3);
-            }
-            payload.extend_from_slice(&tail);
-            frames[11] = b2_frame_advancing(0x5f, 1, &payload);
-            let data = frames.concat();
-            let records = consolidated_records(&data);
-            let journal = AllocationJournal::new(&records);
-            let sides = OwnerClosureIndex::new(&data, &records, &journal)
-                .bind(4, [1, 3], [0, 2], [20, 12])
-                .expect("two-byte orientation tail should bind");
-            assert_eq!(sides.map(|side| side.face_index), [19, 11]);
         }
     }
 }

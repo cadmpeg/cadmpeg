@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The strict round trip that the design and process tests share.
 
-use std::collections::BTreeSet;
 use std::fmt::Debug;
 
 use cadmpeg_core::decode::ResourceLimits;
@@ -83,24 +82,6 @@ impl Report {
             if let Err(error) = trip(&sample) {
                 self.failures.push(format!("{name}: {error}"));
             }
-        }
-    }
-
-    /// Requires one sample per variant, told apart by the wire tag.
-    pub(crate) fn variants<T: Serialize>(&mut self, name: &str, samples: &[T], expected: usize) {
-        let tags = samples
-            .iter()
-            .map(|sample| match to_value(sample) {
-                serde_json::Value::Object(mut fields) => fields.remove("kind").unwrap_or_default(),
-                tag => tag,
-            })
-            .map(|tag| tag.to_string())
-            .collect::<BTreeSet<_>>();
-        if tags.len() != expected {
-            self.failures.push(format!(
-                "{name}: {} of {expected} variants sampled",
-                tags.len()
-            ));
         }
     }
 

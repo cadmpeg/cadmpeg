@@ -29,17 +29,11 @@ const DIMENSION_ATTRIBUTES: &[&str] = &["Name"];
 
 #[derive(Default)]
 struct Changes {
-    /// Records with a character replaced.
     replaced: BTreeSet<String>,
-    /// Records with a text item or dimension value trimmed or left out.
     trimmed: BTreeSet<String>,
-    /// Records with properties left out, each with the names.
     left_out: Vec<String>,
-    /// Dimensions left out.
     dimensions_left_out: Vec<String>,
-    /// Features written under `Feature`, each with its tag.
     tags: Vec<String>,
-    /// History elements left out with their subtrees.
     elements: Vec<String>,
 }
 

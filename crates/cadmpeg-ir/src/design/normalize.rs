@@ -46,14 +46,6 @@ use crate::design::walk::{VisitMut, WalkMut};
 use crate::document::CadIr;
 use crate::schema::ArenaRecord;
 
-/// Puts every one-spelling rule the normalizer covers into its canonical
-/// form under the caller's ceilings, and returns the ids of the records it
-/// gave up part way, in walk order.
-///
-/// # Errors
-///
-/// A refusal that stops the session (a `ResourceLimit` of `scope:
-/// Session`); every other refusal gives up one record.
 pub(crate) fn normalize(ir: &mut CadIr, policy: &DecodePolicy) -> Result<Vec<String>, CodecError> {
     if ir.design.is_empty() && ir.process.is_empty() {
         return Ok(Vec::new());
@@ -117,7 +109,6 @@ fn normalize_in(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<String>, 
 struct Records<'f, 'c> {
     ctx: &'c DecodeContext<'c>,
     spellings: Spellings<'f>,
-    /// The records given up part way.
     given_up: Vec<String>,
 }
 

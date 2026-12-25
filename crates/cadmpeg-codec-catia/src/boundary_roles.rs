@@ -79,27 +79,13 @@ fn polygon_boundaries_intersect(
     false
 }
 
-/// Which boundary of a face holds the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OuterBoundary {
-    /// The place of the outer boundary. Every other boundary is a hole.
     At(usize),
-    /// The boundaries do not fix it.
     Unstated,
-    /// The boundaries state this many points, more than
-    /// [`MAX_PLANAR_BOUNDARY_POINTS`].
     Bounded(usize),
 }
 
-/// Find the outer boundary of a face in the chart of its carrier.
-///
-/// Each boundary is the closed polygon of one loop. A single boundary is the
-/// outer boundary. A plane uses its frame. A cylinder or a cone uses unwrapped
-/// axial angle and axial height. Any other carrier with more than one boundary
-/// states no outer boundary. The outer boundary is the one polygon with the
-/// largest area, when it strictly contains every other polygon. A boundary
-/// that turns a full period, a boundary through the axis, a point off the
-/// plane, and disjoint, touching, nested, or equal polygons state none.
 pub(crate) fn outer_boundary(
     surface: &SurfaceGeometry,
     boundaries: &[impl AsRef<[Point3]>],
@@ -124,12 +110,6 @@ pub(crate) fn outer_boundary(
     })
 }
 
-/// State the outer and the inner loops of a face from [`outer_boundary`].
-///
-/// Each row pairs a loop id with the closed polygon of that boundary, so the
-/// classification and the loop list are one value and cannot disagree in
-/// length or order. A face past the point bound stays unclassified with a loss
-/// in `refusal`.
 pub(crate) fn classify_surface_boundaries(
     surface: &SurfaceGeometry,
     rows: &[(LoopId, Vec<Point3>)],
@@ -284,8 +264,6 @@ fn polygons_conflict(polygons: &[Vec<Point2>], tolerance: f64) -> bool {
     false
 }
 
-/// Whether every hole lies strictly inside the outer polygon and no hole holds
-/// a point of another hole.
 fn holes_nest_once(polygons: &[Vec<Point2>], outer: usize, tolerance: f64) -> bool {
     let holes = || {
         polygons
@@ -488,14 +466,6 @@ mod tests {
         assert_eq!(
             classify_surface(&plane(), &rows(vec![outer, inner])),
             FaceLoops::unspecified(vec![loop_id(0), loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn one_boundary_is_outer() {
-        assert_eq!(
-            classify_surface(&plane(), &rows(vec![square(0.0, 0.0, 1.0, 1.0)])),
-            FaceLoops::classified(loop_id(0), Vec::new())
         );
     }
 

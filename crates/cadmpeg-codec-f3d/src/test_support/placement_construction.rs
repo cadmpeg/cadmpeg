@@ -181,7 +181,6 @@ pub(crate) fn grammar_placement(
     })
 }
 
-/// A version 9 construction at record 255, decoded from its frame bytes.
 pub(crate) fn placement() -> crate::records::placement_construction::DesignPlacementConstruction {
     let mut bytes = Vec::new();
     super::indexed_header(&mut bytes, *b"317", 255);

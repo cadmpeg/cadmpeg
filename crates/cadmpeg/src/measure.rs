@@ -40,11 +40,8 @@ use crate::loader;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Output {
-    /// Human-readable blocks.
     Text,
-    /// One tab-separated table.
     Tsv,
-    /// The JSON command report.
     Json,
 }
 
@@ -222,7 +219,6 @@ struct Session<'a> {
     options: &'a DecodeOptions,
     profile: WorkProfile,
     density: Option<cadmpeg_measure::Density>,
-    /// Refuse a measurement that charges `measure:output.empty`.
     reject_empty: bool,
 }
 

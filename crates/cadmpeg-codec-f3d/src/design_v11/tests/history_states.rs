@@ -89,8 +89,6 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
     }
 }
 
-/// The stored states of the design follow its own timeline, also where the name
-/// of the flat-pattern asset sorts before the name of the Design asset.
 #[test]
 fn the_timeline_of_a_flat_pattern_is_the_later_one() {
     use crate::loss::F3dLossCode;

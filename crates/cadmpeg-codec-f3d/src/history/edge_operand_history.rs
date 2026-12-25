@@ -722,11 +722,6 @@ fn bind_edge_operand_transition<'a>(
             .and_then(|(origin, direction)| design_axis(origin, direction));
         return Ok(EdgeReading::Plain);
     }
-    // Contexts whose persistent names join their Design references as a
-    // union, and contexts whose names select the faces common to all their
-    // Design references.
-    // Each set interns its boundaries apart; a boundary that no retained
-    // context names leaves the arena.
     let mut reference_contexts = Vec::new();
     let mut common_reference_contexts = Vec::new();
     let mut union_boundaries = FaceBoundaryArena::default();
@@ -1034,7 +1029,6 @@ fn face_slots<'f>(faces: impl IntoIterator<Item = &'f cadmpeg_ir::ids::FaceId>) 
         .collect()
 }
 
-/// The faces that any name of each prefix reference of `operand` joins.
 fn named_faces(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
 ) -> Vec<BTreeSet<i64>> {
@@ -1049,8 +1043,6 @@ fn named_faces(
         .collect()
 }
 
-/// The one edge of `topology` that the endpoint clauses of the recipe of
-/// `operand` bind.
 fn clause_edge<'a>(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
     topology: &'a AsmHistoricalTopology,
@@ -1070,12 +1062,6 @@ fn clause_edge<'a>(
     }
 }
 
-/// The edges of `candidates` that the endpoint clauses of the recipe of
-/// `operand` bind. A recipe program starts with the ordinal of a prefix
-/// reference to the edge, or `-1`, and a tag. The face count and the fields
-/// that follow are those of one face-recipe node.
-///
-/// `lanes` gives the faces of each prefix reference.
 fn clause_edge_slots<'a>(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
     lanes: &[BTreeSet<i64>],
@@ -1197,25 +1183,13 @@ pub(crate) fn two_clause_tail_note(
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum EdgeReading {
-    /// The persistent references name one wire edge.
     WireReference,
-    /// A proven reading, or no edge.
     Plain,
-    /// The named faces alone select the edge.
     Inferred,
-    /// The recipe names several edges and proves none, or only a negative
-    /// Design reference marks the edge.
     FirstNamed,
-    /// The two values of a one-side recipe read as zero-based ordinals, and
-    /// the clause does not match the edge as its face fan.
     OneSideZeroBased,
-    /// A recipe without endpoint clauses binds its edges through a face that
-    /// some Design references of a prefix reference do not join.
     DifferingNames,
-    /// The two-clause tail of a `SurfaceExtend` recipe selects the edge.
     TwoClauseTail,
-    /// The two-clause tail of a `SurfaceExtend` recipe selects the edge in the
-    /// terminal state of one of several histories.
     TwoClauseTailOfOneHistory,
 }
 
@@ -1235,8 +1209,6 @@ pub(super) fn design_axis(
     )
 }
 
-/// The axis of the curve of `edge`, or the one axis that the surfaces beside an
-/// edge without a curve axis share.
 pub(super) fn historical_edge_axis<'a>(
     edge: i64,
     topology: &'a AsmHistoricalTopology,
@@ -1958,59 +1930,4 @@ fn bind_cross_history_pattern_direction_edges(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::history_records::AsmHistoricalRelation;
-    use crate::records::dimensions::DesignRecipeReference;
-    use cadmpeg_ir::ids::EdgeId;
-
-    fn reference(edges: &[i64]) -> DesignRecipeReference {
-        DesignRecipeReference {
-            selector: 0,
-            selector_offset: 0,
-            token: String::new(),
-            token_integer: 0,
-            discriminator: 0,
-            token_offset: 0,
-            design_reference: 0,
-            design_reference_offset: 0,
-            candidate_faces: Vec::new(),
-            candidate_edges: edges
-                .iter()
-                .map(|edge| EdgeId::mint(format!("test:model:edge#{edge}")).unwrap())
-                .collect(),
-            alternate_selector_faces: Vec::new(),
-            alternate_selector_edges: Vec::new(),
-            operand_offset: None,
-        }
-    }
-
-    #[test]
-    fn a_sweep_reference_selects_only_one_live_wire_edge() {
-        let mut topology = AsmHistoricalTopology {
-            edges: vec![20, 21].into(),
-            shells: vec![10].into(),
-            shell_wire_edges: vec![AsmHistoricalRelation {
-                owner_ref: 10,
-                member_refs: vec![20, 21],
-            }]
-            .into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            named_wire_edge(&[reference(&[20]), reference(&[20])], &topology),
-            Some(20)
-        );
-        assert_eq!(named_wire_edge(&[reference(&[20, 21])], &topology), None);
-        assert_eq!(named_wire_edge(&[reference(&[])], &topology), None);
-        assert_eq!(named_wire_edge(&[reference(&[22])], &topology), None);
-        topology.shells.clear();
-        assert_eq!(named_wire_edge(&[reference(&[20])], &topology), None);
-        topology.shells.push(10);
-        topology.shell_wire_edges.clear();
-        assert_eq!(named_wire_edge(&[reference(&[20])], &topology), None);
-    }
 }

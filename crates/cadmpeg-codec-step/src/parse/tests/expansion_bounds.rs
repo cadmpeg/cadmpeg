@@ -26,7 +26,6 @@ fn doubling_anchors(last: usize) -> String {
 struct Doubling {
     source: String,
     exchange: Exchange,
-    /// Messages of the statements given up as undecoded at the bound.
     bounded: HashSet<String>,
 }
 

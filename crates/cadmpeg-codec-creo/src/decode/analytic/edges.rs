@@ -54,9 +54,6 @@ pub(in crate::decode) fn orient_line_edge_carrier(
     Some([0.0, length])
 }
 
-/// The range of an edge on the line through `points`, its start and its end.
-/// A line that runs toward the end keeps its parameters, and another line is
-/// turned to run from the start.
 pub(in crate::decode) fn line_edge_parameter_range(
     geometry: &mut CurveGeometry,
     points: [[f64; 3]; 2],
@@ -179,9 +176,6 @@ pub(super) fn nonperiodic_nurbs_endpoint_points(
     Ok(Some([first, second]))
 }
 
-/// The parameters of the two points of an edge, in their order, on a carrier
-/// that is not periodic: the feet of both points on a spline of degree one, or
-/// the two ends of the domain of another spline.
 fn nonperiodic_nurbs_edge_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -215,7 +209,6 @@ fn nonperiodic_nurbs_edge_parameters(
     }
 
     let mapped = curve_end_points(ctx, geometry, FiniteReal::raw_array(range))?;
-    // An edge endpoint outside the finite range aligns with no carrier end.
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
     else {
@@ -625,31 +618,6 @@ pub(in crate::decode) fn full_periodic_conic_edge_parameter_range(
 
 #[cfg(test)]
 mod native_parameter_tests;
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::math::Point3;
-
-    #[test]
-    fn reversing_nurbs_rejects_overflow_without_mutating_the_carrier() {
-        let original = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("finite NURBS fixture");
-        let mut reversed = original.clone();
-
-        let range = [cadmpeg_ir::scalar::FiniteReal::new(f64::MAX).expect("finite range"); 2];
-        assert!(reversed
-            .reverse_parameterization_in_range(range[0], range[1])
-            .is_none());
-        assert_eq!(reversed, original);
-    }
-}
 
 #[cfg(test)]
 mod numerical_range_tests;

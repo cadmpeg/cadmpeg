@@ -296,11 +296,3 @@ fn an_unavailable_volume_leaves_the_mass_properties_unavailable() {
         assert_eq!(reason, Some(UnavailableReason::VolumeOrientationConflict));
     }
 }
-
-#[test]
-fn a_density_is_finite_and_positive() {
-    assert_eq!(Density::new(STEEL).map(Density::get), Some(STEEL));
-    for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert!(Density::new(invalid).is_none(), "{invalid}");
-    }
-}

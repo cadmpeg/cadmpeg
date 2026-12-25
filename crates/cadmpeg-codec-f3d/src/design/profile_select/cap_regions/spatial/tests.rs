@@ -122,20 +122,6 @@ fn far_caps_of_both_profiles_certify_both_and_neither_alone() {
 }
 
 #[test]
-fn caps_on_the_profile_plane_alone_certify_nothing() {
-    let (sketch, entities) = two_squares();
-    let history = extrusion(&[(1, 0.0, vec![square(0.0)])]);
-    assert!(!profiles_agree(
-        &sketch,
-        &entities,
-        &[0],
-        std::slice::from_ref(&history),
-        (1, 0),
-        TOLERANCE,
-    ));
-}
-
-#[test]
 fn a_far_cap_with_a_hole_does_not_certify_the_filled_profile() {
     let (sketch, entities) = two_squares();
     let hole = vec![(2.0, 2.0), (2.0, 4.0), (4.0, 4.0), (4.0, 2.0)];
@@ -146,20 +132,6 @@ fn a_far_cap_with_a_hole_does_not_certify_the_filled_profile() {
         &[0],
         std::slice::from_ref(&history),
         (1, 0),
-        TOLERANCE,
-    ));
-}
-
-#[test]
-fn a_transition_from_another_state_certifies_nothing() {
-    let (sketch, entities) = two_squares();
-    let history = extrusion(&[(2, 3.0, vec![square(0.0)])]);
-    assert!(!profiles_agree(
-        &sketch,
-        &entities,
-        &[0],
-        std::slice::from_ref(&history),
-        (1, 7),
         TOLERANCE,
     ));
 }

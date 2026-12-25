@@ -69,9 +69,7 @@ impl From<XtKind> for StreamKind {
 pub(crate) enum StreamBody {
     /// Parasolid records.
     Parasolid {
-        /// Record subtype: any declared form but [`XtKind::Preview`].
         subtype: XtKind,
-        /// Schema token.
         schema: Option<cadmpeg_parasolid::OwnedSchemaToken>,
     },
     /// Non-Parasolid payload.

@@ -9,15 +9,6 @@ use super::{
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 
-/// The atomic whole-loop regions that cover `regions`, when a region holds a
-/// sketch loop that its hole list does not account for.
-///
-/// An atomic region is a loop minus the loops directly inside it. A
-/// whole-loop region covers each loop that is its exterior loop or lies
-/// inside it, except a hole loop and the loops inside a hole loop. Every hole
-/// lies inside its exterior loop, and every two loops that a divided region
-/// relates lie one inside the other or apart. `None` when every region is
-/// already atomic or when the loop boundaries do not decide the division.
 pub(in crate::design) fn atomic_loop_regions(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],

@@ -13,9 +13,7 @@ const MAX_VERSION_TOKEN: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Header {
-    /// A text layer: its cookie and the version token after it.
     Text { cookie: Cookie, version: String },
-    /// A binary layer and its major, minor, and patch version.
     Binary { version: [u8; 3] },
 }
 

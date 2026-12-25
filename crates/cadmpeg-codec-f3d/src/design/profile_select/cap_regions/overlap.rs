@@ -11,8 +11,6 @@ use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::Point2;
 
-/// The sampled rings of each region, the exterior ring first. `None` when a
-/// region is not trimmed or a boundary use cannot be evaluated.
 fn sampled_rings(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
@@ -63,14 +61,6 @@ pub(in crate::design::profile_select) fn regions_are_disjoint(
     Ok(interiors_are_disjoint(&rings, &[], tolerance))
 }
 
-/// Whether a point of the line, circle, or circular arc `curve` lies in the
-/// interior of one of the trimmed `regions`. The point is inside the sampled
-/// exterior ring, outside each sampled hole ring, and farther from every ring
-/// of that region than its longest sampled chord. A boundary arc stays within
-/// its chord length of the chord that samples it, so the sampled rings and
-/// the region boundary put such a point on the same side. `false` for any
-/// other curve, a region that is not trimmed, or a curve or boundary that
-/// cannot be evaluated.
 pub(in crate::design::profile_select) fn curve_enters_region_interior(
     curve: &SketchEntity,
     regions: &[SketchProfileRegion],

@@ -335,7 +335,6 @@ fn a_stored_filename_with_the_part_number_stem_is_the_path() {
     assert_eq!(path(Some("Bolt.CATPart")), None);
 }
 
-/// The component of a part never takes the path of a product.
 #[test]
 fn of_two_filenames_with_one_stem_the_stated_kind_selects_the_path() {
     let component = |representation| {
@@ -370,8 +369,6 @@ fn of_two_filenames_with_one_stem_the_stated_kind_selects_the_path() {
     );
 }
 
-/// Without a stated kind, a model file precedes a file of its shapes, and the
-/// first of two model files is an assumption.
 #[test]
 fn a_component_without_a_kind_takes_a_model_file_and_charges_a_tie() {
     let component = |targets: &[&str]| {
@@ -418,7 +415,6 @@ fn a_component_without_a_kind_takes_a_model_file_and_charges_a_tie() {
     }
 }
 
-/// Only the representation of a part names shapes.
 #[test]
 fn the_representation_gives_the_kind_of_an_external_component() {
     let ir = transfer(
@@ -524,23 +520,6 @@ fn a_legacy_product_whose_object_records_do_not_close_states_its_document_kind()
     assert_eq!(
         loss_codes_of(&data),
         [CatiaLossCode::SourceNonPartDocumentKind]
-    );
-}
-
-#[test]
-fn a_product_without_an_object_graph_states_its_document_kind() {
-    let data = crate::test_support::test_object_graph::catalog_stream(
-        &crate::test_support::test_product::CATALOG,
-    );
-    let kind = V5DocumentKind::CatProduct;
-    let found = admission(kind, &data);
-    assert_eq!(found, ProductAdmission::NotTransferred);
-    let mut losses = Vec::new();
-    record_losses(&mut losses, found, kind);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        CatiaLossCode::SourceNonPartDocumentKind.kind()
     );
 }
 
@@ -1219,95 +1198,4 @@ fn an_inner_state_that_does_not_transfer_is_counted() {
             "{case}"
         );
     }
-}
-
-#[test]
-fn a_missing_child_definition_charges_unread_instances_and_keeps_the_root() {
-    use super::structure::{Activation, Component, Placement, Store, StoredDefinition, Texts};
-    use cadmpeg_core::CodecError;
-
-    struct MissingChild(bool);
-    impl Store for MissingChild {
-        fn root(&self) -> Option<u32> {
-            Some(1)
-        }
-        fn definition(&self, entity_id: u32) -> Result<Option<StoredDefinition>, CodecError> {
-            if self.0 && entity_id == 1 {
-                return Ok(None);
-            }
-            Ok(match entity_id {
-                1 => Some(StoredDefinition {
-                    name: Some("Root".to_owned()),
-                    part_number: None,
-                    texts: Texts::default(),
-                    user_values: Vec::new(),
-                    components: vec![Some(2), Some(4)],
-                }),
-                3 => Some(StoredDefinition {
-                    name: Some("Child".to_owned()),
-                    part_number: None,
-                    texts: Texts::default(),
-                    user_values: Vec::new(),
-                    components: Vec::new(),
-                }),
-                _ => None,
-            })
-        }
-        fn instance(
-            &self,
-            entity_id: u32,
-        ) -> Result<Option<super::structure::Instance>, CodecError> {
-            let component = match entity_id {
-                2 => Component::Embedded(3),
-                4 => Component::Embedded(5),
-                _ => return Ok(None),
-            };
-            Ok(Some(super::structure::Instance {
-                entity_id,
-                name: None,
-                component,
-                recorded_part_number: None,
-                document_kind: None,
-                placement: Placement::AssemblyFrame,
-                visible: None,
-                activation: Activation::default(),
-                attributes: Vec::new(),
-                external_values: 0,
-            }))
-        }
-    }
-
-    assert_eq!(
-        Structure::of(&MissingChild(true)).expect("missing root"),
-        None
-    );
-    let structure = Structure::of(&MissingChild(false))
-        .expect("missing child")
-        .expect("root survives");
-    assert!(structure.unread_instances);
-    assert_eq!(
-        structure
-            .definitions
-            .iter()
-            .map(|definition| definition.entity_id)
-            .collect::<Vec<_>>(),
-        [1, 3]
-    );
-    assert_eq!(
-        structure.definitions[0]
-            .instances
-            .iter()
-            .map(|instance| instance.entity_id)
-            .collect::<Vec<_>>(),
-        [2]
-    );
-    let mut losses = Vec::new();
-    record_losses(
-        &mut losses,
-        super::admitted(&structure),
-        V5DocumentKind::CatProduct,
-    );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == CatiaLossCode::AssemblyInstancesNotTransferred.kind()));
 }

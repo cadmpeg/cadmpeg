@@ -286,15 +286,11 @@ fn clear_coarse_grids() {
 
 struct CoarseGrids {
     grids: HashMap<usize, Box<CoarseGrid>, FastBuildHasher>,
-    /// The poles of the surfaces in `grids`.
     poles: usize,
 }
 
 struct CoarseGrid {
-    /// A copy of the surface with its pole count, or `None` for a surface
-    /// too large to keep.
     surface: Option<(NurbsSurface, usize)>,
-    /// By node index; `None` for a node not evaluated yet.
     points: [Option<(FinitePoint3, SpanHint)>; COARSE_NODES],
     hull: CoarseHullState,
 }

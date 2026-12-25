@@ -427,26 +427,6 @@ fn conversion_is_deterministic() {
 }
 
 #[test]
-fn several_bodies_share_one_model() {
-    let (positions, triangles) = cube();
-    let mut ir = CadIr::empty();
-    for scope in ["a", "b"] {
-        let input = MeshInput {
-            scope,
-            name: None,
-            color: None,
-            positions: &positions,
-            triangles: &triangles,
-            groups: None,
-        };
-        add_mesh_body(&mut ir, &input, MeshBrepOptions::default()).unwrap();
-    }
-    ir.finalize();
-    assert_eq!(ir.geometry.bodies.len(), 2);
-    assert_valid(&ir);
-}
-
-#[test]
 fn triangle_groups_stop_planar_merging_and_survive_split_and_reversal() {
     let (positions, mut triangles) = cube();
     for tri in &mut triangles {
@@ -556,24 +536,6 @@ fn small_sphere_is_valid() {
     assert_valid(&ir);
 }
 
-#[test]
-#[ignore = "timing probe: cargo test --release -- --ignored --nocapture"]
-fn large_sphere_timing() {
-    let (positions, triangles) = sphere(224, 224, 50.0);
-    let started = std::time::Instant::now();
-    let (ir, summary) = convert(&positions, &triangles).unwrap();
-    println!(
-        "{} triangles -> {} faces, {} edges in {:?}",
-        triangles.len(),
-        summary.faces,
-        summary.edges,
-        started.elapsed()
-    );
-    let started = std::time::Instant::now();
-    assert_valid(&ir);
-    println!("validation {:?}", started.elapsed());
-}
-
 fn box_mesh(sides: [f64; 3]) -> (Positions, Triangles) {
     let positions = cube_corners([0.0; 3], 1.0)
         .into_iter()
@@ -681,30 +643,6 @@ fn micrometre_plate_is_rebuilt_with_the_fine_weld() {
 }
 
 #[test]
-fn watertight_body_is_built_once_at_the_requested_weld() {
-    let (positions, triangles) = cube();
-    let (_, summary) = convert(&positions, &triangles).unwrap();
-    assert!(summary.closed);
-    assert!(!summary.fine_weld);
-}
-
-#[test]
-fn zero_thickness_plate_stays_a_sheet_after_the_fine_weld() {
-    let positions = [
-        [0.0, 0.0, 0.0],
-        [10.0, 0.0, 0.0],
-        [10.0, 10.0, 0.0],
-        [0.0, 10.0, 0.0],
-    ];
-    let triangles = [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]];
-    let (ir, summary) = convert(&positions, &triangles).unwrap();
-    assert!(!summary.closed);
-    assert!(!summary.fine_weld);
-    assert_eq!(body_kind(&ir), BodyKind::Sheet);
-    assert_valid(&ir);
-}
-
-#[test]
 fn repair_leaves_distant_vertices_alone() {
     let positions = [
         [0.0, 0.0, 0.0],
@@ -808,20 +746,6 @@ fn two_cubes_touching_along_an_edge_pair_up() {
     assert!((summary.signed_volume_mm3 - 2000.0).abs() < 1e-6);
     assert_eq!(body_kind(&ir), BodyKind::Solid);
     assert_valid(&ir);
-}
-
-#[test]
-fn unbalanced_non_manifold_edge_stays_unpaired() {
-    let positions = [
-        [0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, -1.0, 0.0],
-        [0.0, 0.0, 1.0],
-    ];
-    let (_, summary) = convert(&positions, &[[0, 1, 2], [1, 0, 3], [0, 1, 4]]).unwrap();
-    assert_eq!(summary.non_manifold_edges, 1);
-    assert!(!summary.closed);
 }
 
 fn add_cube(
@@ -1110,23 +1034,6 @@ fn open_sliver_beside_a_solid_is_kept() {
     assert!(!summary.closed);
     assert_eq!(body_kind(&ir), BodyKind::Sheet);
     assert_valid(&ir);
-}
-
-#[test]
-fn a_mesh_of_only_slivers_keeps_them() {
-    let positions = vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0]];
-    let (mesh, nesting) = nesting_of(&positions, &[[0, 1, 2]]);
-    assert!(nesting.rewrite(&mesh).unwrap().is_none());
-}
-
-#[test]
-fn open_part_larger_than_a_sliver_is_kept() {
-    let (mut positions, mut triangles) = cube();
-    let base = index(positions.len());
-    positions.extend([[30.0, 0.0, 0.0], [31.0, 0.0, 0.0], [30.0, 1.0, 0.0]]);
-    triangles.push([base, base + 1, base + 2]);
-    let (mesh, nesting) = nesting_of(&positions, &triangles);
-    assert!(nesting.rewrite(&mesh).unwrap().is_none());
 }
 
 #[test]

@@ -19,16 +19,12 @@ use crate::feature::{
 };
 use crate::pmdc::PmDcReference;
 
-/// The property records that the references of one feature record name.
 pub(super) struct Operands<'a, P> {
     pub(super) source: &'a PmDcFeature,
-    /// The property record at a record ordinal.
     pub(super) property: P,
 }
 
 impl<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<'a, P> {
-    /// The record that a qualified reference names. It has the segment and the
-    /// segment version of the feature.
     pub(super) fn record(&self, reference: PmDcReference) -> Option<&'a PmDcFeatureProperty> {
         let ordinal = reference
             .record_ordinal()

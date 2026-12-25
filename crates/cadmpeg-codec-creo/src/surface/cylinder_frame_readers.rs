@@ -1864,9 +1864,7 @@ struct AxisAlignedCylinderAxes {
 struct AxisAlignedCorners {
     first: [f64; 3],
     second: [f64; 3],
-    /// Corner-to-corner extent per model axis.
     spans: [f64; 3],
-    /// The largest magnitude the body states, at least one. Every tolerance scales with it.
     scale: f64,
 }
 

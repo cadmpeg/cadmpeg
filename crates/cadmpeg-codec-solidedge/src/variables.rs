@@ -87,7 +87,6 @@ const MAX_ASSOC_TEXT_UNITS: usize = 4096;
 // resource-cap: MAX_JDIM_STR_UNITS = 1
 const MAX_JDIM_STR_UNITS: usize = 128;
 
-/// The tolerance within which two stored numbers are one value.
 const SAME_VALUE_TOLERANCE: f64 = 1e-9;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,14 +132,12 @@ impl BoundParam {
         }
     }
 
-    /// Whether the parameter holds the stored value `stored` of `quantity`.
     fn holds(&self, stored: f64, quantity: Quantity) -> bool {
         self.kind == Some(ValueKind::Quantity(quantity))
             && self.value.is_some_and(|value| same_value(stored, value))
     }
 }
 
-/// A variable entry retained for projection into `ir.design.parameters`.
 struct KeptEntry {
     ordinal: u32,
     entry: NameEntry,
@@ -148,12 +145,6 @@ struct KeptEntry {
     read: Option<ReadValue>,
 }
 
-/// Projects named document variables, feature/sketch dimensions, and formula
-/// relations from `cluster` into `ir.design.parameters`.
-///
-/// If the space map, type table, or cluster header fails to parse, returns
-/// `Ok(())` without emitting a duplicate loss (`feature.storage-unread`
-/// already reports unreadable cluster storage).
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -949,8 +940,6 @@ fn build_formula_expression(
     Expression::source(dialect.clone(), &formula.text, placed, [])
 }
 
-/// The input port, from 0, that `text` names as `$n` at its start, with the
-/// length of the name.
 fn port_name(text: &str) -> Option<(usize, usize)> {
     let digits = text.strip_prefix('$')?;
     let end = digits
@@ -962,7 +951,6 @@ fn port_name(text: &str) -> Option<(usize, usize)> {
     ))
 }
 
-/// The parameters that `text` names as input ports, each with its byte range.
 fn placed_references(
     text: &str,
     inputs: &[u32],
@@ -977,9 +965,6 @@ fn placed_references(
         .collect()
 }
 
-/// The tree of `text` as arithmetic of numbers and input ports, where its
-/// operands and its result have the quantities that a value of `kind` takes.
-/// A number has no unit.
 fn arithmetic(
     text: &str,
     inputs: &[u32],
@@ -1020,7 +1005,6 @@ fn arithmetic(
 
 mod links;
 
-/// The input port, from 0, that a formula of one port name states.
 fn single_port(text: &str) -> Option<usize> {
     let body = text.strip_prefix("0E")?.trim();
     let name = body.strip_prefix('=').unwrap_or(body).trim();
@@ -1028,8 +1012,6 @@ fn single_port(text: &str) -> Option<usize> {
     (length == name.len()).then_some(port)
 }
 
-/// Whether two stored numbers are one value: within a relative tolerance
-/// above a magnitude of 1, and within the same absolute one below it.
 fn same_value(left: f64, right: f64) -> bool {
     (left - right).abs() <= SAME_VALUE_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
@@ -1054,7 +1036,6 @@ fn apply_formula_to_dim<T>(
     }
 }
 
-/// The profile identifiers of each sketch that a feature of the scope owns.
 fn sketch_profiles_in_scope(
     ir: &CadIr,
     scope_features: &BTreeSet<FeatureId>,
@@ -1073,8 +1054,6 @@ fn sketch_profiles_in_scope(
         .collect()
 }
 
-/// The identifier of the member object that states `constraint`, a constraint
-/// of one of `scope_sketches`.
 fn constraint_member(
     constraint: &SketchConstraint<Planar>,
     scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
@@ -1087,8 +1066,6 @@ fn constraint_member(
         .then_some(member)
 }
 
-/// The diameter in millimetres that each diameter dimension of
-/// `scope_sketches` states, by its member object.
 fn sketch_diameters(
     ir: &CadIr,
     scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
@@ -1110,15 +1087,6 @@ fn sketch_diameters(
         .collect()
 }
 
-/// Binds each sketch dimension constraint whose member object identifier
-/// matches a named `CLSID_JDim` parameter in the same scope when its literal
-/// quantity and value agree.
-///
-/// For an emitted literal sketch dimension whose member object is not in the
-/// `Name Manager object`, binds a direct `0E$1` reference to a kept parameter
-/// when quantity and value agree; reports
-/// other formulas and `0M` external links with one grouped
-/// `parameters.expression-unread` loss per kind.
 fn link_sketch_dimensions(
     scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
     dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,

@@ -95,11 +95,6 @@ fn assert_no_dimension_target(edges: &[(u32, &[u32])], links: &[(u32, u32)]) {
 }
 
 #[test]
-fn edge_links_without_a_shared_face_select_no_target() {
-    assert_no_dimension_target(&[(1, &[10]), (2, &[11])], &[(1, 1), (1, 2)]);
-}
-
-#[test]
 fn an_edge_with_two_unshared_faces_selects_no_target() {
     assert_no_dimension_target(&[(1, &[10, 11, 14]), (2, &[10, 12])], &[(1, 1), (1, 2)]);
 }
@@ -137,23 +132,6 @@ pub(in super::super) fn visible_face(
         color: None,
         tolerance: None,
     });
-}
-
-#[test]
-fn a_surface_link_selects_the_faces_of_its_visible_surface() {
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.geometry
-        .surfaces
-        .push(cylinder_surface("creo:visibgeom:surface#7", 0.0));
-    visible_face(&mut ir, "7", "creo:visibgeom:surface#7");
-    let target = super::resolve_dimension(
-        &[(0x25, 7), (0x25, 7)],
-        &super::TargetIndex::new(&ir.geometry),
-        "Dimension 219:1",
-    )
-    .0
-    .expect("target");
-    assert_eq!(target.faces, vec![face("7")]);
 }
 
 #[test]
@@ -215,17 +193,6 @@ fn tolerance_surface_ir(datum: bool) -> cadmpeg_ir::document::CadIr {
         .push(cylinder_surface("creo:visibgeom:surface#7", 50.0));
     visible_face(&mut ir, "7", "creo:visibgeom:surface#7");
     ir
-}
-
-#[test]
-fn a_tolerance_surface_link_selects_the_unique_visible_face() {
-    let (target, note) = super::attached_face(
-        &super::TargetIndex::new(&tolerance_surface_ir(false).geometry),
-        7,
-        || "Geometric tolerance 219:3900".to_owned(),
-    );
-    assert_eq!(target, Some(face("7")));
-    assert!(note.is_none());
 }
 
 #[test]

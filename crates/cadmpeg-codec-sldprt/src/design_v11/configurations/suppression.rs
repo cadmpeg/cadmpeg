@@ -29,21 +29,15 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::suppression::{flags, Flag, WalkedFields};
 
 struct Record {
-    /// The object identifier of the feature's feature-input objects.
     object: Option<u32>,
-    /// Whether the feature tree states the feature suppressed.
     suppressed: bool,
 }
 
 pub(in crate::design_v11) struct Suppression {
     lanes: BTreeMap<ConfigurationId, BTreeMap<u32, Flag>>,
     records: HashMap<String, Record>,
-    /// Features in a configuration whose flag is not read.
     unread: NamedCount,
-    /// Configurations with no lane read.
     laneless: Vec<ConfigurationId>,
-    /// Features in a configuration whose lane states built what the feature
-    /// tree states suppressed.
     disagreeing: NamedCount,
 }
 
