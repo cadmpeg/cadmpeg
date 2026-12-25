@@ -427,7 +427,7 @@ fn a_sketch_line_reference_keeps_the_line_after_its_handle_block() {
             at: 70,
             sketch: 8,
             slot: 2,
-            held,
+            held: crate::axis_tail::AxisTail::of(held),
         }]
     );
     let mut short = held_line(held);

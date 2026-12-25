@@ -20,7 +20,7 @@ fn a_span_gives_the_sketch_lines_whose_references_start_in_it() {
         at,
         sketch: 8,
         slot: 2,
-        held: [0.01, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        held: crate::axis_tail::AxisTail::of([0.01, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
     };
     let mut exact = ExactProfiles::default();
     exact.insert_lines("lane", vec![line(10), line(40), line(90)]);

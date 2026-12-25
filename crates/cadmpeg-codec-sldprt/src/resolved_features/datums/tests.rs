@@ -487,6 +487,71 @@ fn an_offset_plane_between_two_planes_binds_neither_in_any_listing_order() {
     }
 }
 
+/// A later plane is offset from the first by the distance of the first, so the
+/// frame of the later one also lies at that distance from the first.
+#[test]
+fn a_plane_does_not_bind_a_later_plane_that_is_offset_from_it() {
+    let datums = read(
+        vec![
+            plane_record("first", 30, 0, Some("18mm")),
+            plane_record("later", 31, 1, Some("18mm")),
+        ],
+        [
+            ("first", storing(frame([25.0, 0.0, 0.0], X, Z))),
+            (
+                "later",
+                Plane {
+                    source: Some("first".into()),
+                    ..storing(frame([43.0, 0.0, 0.0], X, Z))
+                },
+            ),
+        ],
+    );
+    assert_eq!(datums.offsets["first"].reference, None);
+    assert_eq!(datums.offsets["later"], offset_from("first", 18.0));
+}
+
+#[test]
+fn a_support_frame_alone_shows_the_source_and_leaves_the_distance_as_it_is() {
+    for distance in ["6mm", "0mm"] {
+        let datums = read(
+            vec![
+                plane_record("reference", 30, 0, None),
+                plane_record("offset", 31, 1, Some(distance)),
+            ],
+            [
+                ("reference", storing(frame(ORIGIN, X, BACK))),
+                (
+                    "offset",
+                    Plane {
+                        support: Some(frame(ORIGIN, X, BACK)),
+                        ..Plane::default()
+                    },
+                ),
+            ],
+        );
+        let expected = if distance == "6mm" { 6.0 } else { 0.0 };
+        assert_eq!(datums.offsets["offset"], offset_from("reference", expected));
+    }
+}
+
+/// The first plane names no source, so no chain places it.
+#[test]
+fn a_plane_binds_a_preceding_plane_by_the_frame_which_that_plane_stores() {
+    let datums = read(
+        vec![
+            plane_record("first", 30, 0, Some("4mm")),
+            plane_record("second", 31, 1, Some("6mm")),
+        ],
+        [
+            ("first", storing(frame([20.0, 0.0, 0.0], X, Z))),
+            ("second", storing(frame([26.0, 0.0, 0.0], X, Z))),
+        ],
+    );
+    assert_eq!(datums.offsets["first"].reference, None);
+    assert_eq!(datums.offsets["second"], offset_from("first", 6.0));
+}
+
 /// The records of three planes and of the three axes in which they meet, with
 /// the consecutive source ids from 40.
 fn triad(tree: &str) -> Vec<Feature> {

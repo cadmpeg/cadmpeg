@@ -1,6 +1,7 @@
 //! Sketch projection from B-rep geometry.
 
 use super::assembly::contains_ascii_case_insensitive;
+use super::datums::{parallel_plane_offset, PARALLEL_NORMAL_SINE};
 use super::names::configuration;
 use super::sketch_edges::{
     nurbs_edge_trim_range, project_edge, project_endpoint_constraints, project_point,
@@ -27,10 +28,6 @@ use std::collections::{HashMap, HashSet};
 /// bounded ellipse at the same vertex over which the line end moves to that
 /// curve end.
 const LINE_END_JOIN_MM: f64 = 1.0e-2;
-
-/// Largest deviation of the direction of one axis from another axis parallel
-/// to it.
-const AXIS_ALONG: f64 = 1.0e-8;
 
 /// Largest distance from a point to a plane that holds it, as a fraction of the
 /// coordinate scale of the point and the plane origin.
@@ -70,14 +67,6 @@ impl FacePlane {
     /// Whether this plane holds the frame of `origin` and `normal`: the two
     /// normals are parallel, either way, and `origin` lies on this plane.
     pub(crate) fn holds(&self, origin: Point3, normal: Vector3) -> bool {
-        let axis = self.normal;
-        let alignment = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
-        if (alignment.abs() - 1.0).abs() > AXIS_ALONG {
-            return false;
-        }
-        let distance = (origin.x - self.origin.x) * axis.x
-            + (origin.y - self.origin.y) * axis.y
-            + (origin.z - self.origin.z) * axis.z;
         let scale = [
             self.origin.x,
             self.origin.y,
@@ -88,7 +77,14 @@ impl FacePlane {
         ]
         .into_iter()
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-        distance.abs() <= LINEAR_RESOLUTION_MM.max(ORIGIN_ON_PLANE * scale)
+        parallel_plane_offset(
+            (self.origin, self.normal),
+            (origin, normal),
+            PARALLEL_NORMAL_SINE,
+        )
+        .is_some_and(|(distance, _)| {
+            distance.abs() <= LINEAR_RESOLUTION_MM.max(ORIGIN_ON_PLANE * scale)
+        })
     }
 }
 

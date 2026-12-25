@@ -1604,7 +1604,7 @@ fn the_first_of_several_walked_lines_is_the_axis() {
         at,
         sketch: 23,
         slot: 0,
-        held,
+        held: crate::axis_tail::AxisTail::of(held),
     };
     let first = [0.01, 0.0, length(9), 0.0, 0.0, 0.0, -1.0];
     let other = [0.01, 0.0, length(9), 0.0, 0.0, 1.0, 0.0];
