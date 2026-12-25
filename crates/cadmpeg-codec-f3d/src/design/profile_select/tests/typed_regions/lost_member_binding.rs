@@ -5,7 +5,7 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
     let (group, placements, _, curves, entities, sketches) = two_circle_profile_fixture();

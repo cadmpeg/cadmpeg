@@ -19,9 +19,9 @@ use super::{
 };
 use crate::integration_tests::configuration_wire::{length_override, test_row};
 use crate::loss::F3dLossCode;
-use crate::records::configuration::table::{ColumnTarget, ConfiguredValue};
-use crate::records::configuration::DesignConfiguration as NativeConfiguration;
 use crate::test_support::native_fixture::f3d_native;
+use cadmpeg_f3d_native::records::configuration::table::{ColumnTarget, ConfiguredValue};
+use cadmpeg_f3d_native::records::configuration::DesignConfiguration as NativeConfiguration;
 
 const TOLERANCE: f64 = 1e-9;
 

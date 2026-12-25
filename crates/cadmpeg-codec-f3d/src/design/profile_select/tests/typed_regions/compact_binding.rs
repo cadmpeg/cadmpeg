@@ -3,14 +3,14 @@
 use super::*;
 use crate::design::profile_select::SketchCurveSelectionResolution;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 #[test]
 fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
-    use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
-    use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+    use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
@@ -59,7 +59,7 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
         .try_set_members(group.members()[..1].to_vec())
         .unwrap();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let groups = [group];

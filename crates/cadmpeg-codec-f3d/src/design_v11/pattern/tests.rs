@@ -5,13 +5,13 @@ use crate::design_v11::body::tests::{
     entity, group, names, occurrence, reference, scope_at, Document,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::patterns::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::patterns::{
     DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
     DesignRectangularPatternDirection,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::PatternInstances;
 use cadmpeg_ir::ids::OccurrenceId;
@@ -139,7 +139,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     let scope = scope([3, 2], [1.5, -1.0], 8, false);
     let feature = crate::record_ids::neutral_feature_id(&scope);
-    let stream = crate::ids::native_stream(&scope.id).unwrap();
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).unwrap();
     let mut places = HashMap::new();
     let mut legacy = Vec::new();
     for (ordinal, value) in [3.0, 2.0, 15.0, -10.0].into_iter().enumerate() {
@@ -259,7 +259,7 @@ fn value_string(ordinal: usize) -> String {
 
 #[test]
 fn circular_pattern_count_keeps_its_integer_kind() {
-    use crate::records::feature::patterns::{
+    use cadmpeg_f3d_native::records::feature::patterns::{
         DesignCircularPatternAxis, DesignCircularPatternConstruction,
     };
     use cadmpeg_ir::scalar::{FiniteReal, NonZeroAngle};
@@ -298,7 +298,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         seed_kind: None,
     });
     let feature_id = FeatureId::mint("f3d:model:feature#circular").unwrap();
-    let stream = crate::ids::native_stream(&scope.id).unwrap();
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).unwrap();
     let mut row = super::super::tests::parameter("count", Some(feature_id.as_str()), "3", "", 3.0);
     row.record = format!("{stream}:design-parameter#count");
     let places = HashMap::from([(
@@ -398,11 +398,13 @@ fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
 fn direction_targets(
     identities: [Option<u64>; 2],
     kind: u32,
-    entities: Vec<crate::records::topology::entity_selection::DesignEntitySelectionOperand>,
+    entities: Vec<
+        cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand,
+    >,
 ) -> ([PickTarget; 2], bool, bool) {
     use crate::design_v11::body::tests::picks;
-    use crate::records::identity::Located;
     use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_f3d_native::records::identity::Located;
     let scope = scope_with([3, 2], [1.5, -1.0], 8, false, |axis, direction| {
         direction.selection_kind = kind;
         direction.selection_identity = identities[axis].map(|value| Located { value, offset: 0 });
@@ -655,7 +657,7 @@ fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
             .try_set_instances(Some(component_instances([0.0, 0.5, last])))
             .unwrap();
         scope.placed_occurrences = Some(
-            crate::records::feature::assembly_features::DesignPlacedOccurrences {
+            cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences {
                 occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
                 unjoined: Vec::new(),
             },
@@ -693,7 +695,7 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             .try_set_instances(Some(component_instances([0.0, 0.5, 1.0])))
             .unwrap();
         scope.placed_occurrences = Some(
-            crate::records::feature::assembly_features::DesignPlacedOccurrences {
+            cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences {
                 occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
                 unjoined: Vec::new(),
             },
@@ -735,10 +737,10 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
 }
 
 fn list_components(scope: &mut DesignParameterScope, seeds: usize, keys: &[u32], held: &[&str]) {
-    use crate::records::feature::patterns::{
+    use cadmpeg_f3d_native::records::feature::patterns::{
         DesignComponentPatternCopy, DesignComponentPatternInstance, DesignComponentPatternRun,
     };
-    use crate::records::mesh::DesignOccurrenceKey;
+    use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
     let guid = DesignOccurrenceKey::try_from("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0".to_owned());
     let guid = guid.unwrap();
     let copy = DesignComponentPatternCopy {
@@ -756,7 +758,8 @@ fn list_components(scope: &mut DesignParameterScope, seeds: usize, keys: &[u32],
             .collect(),
         unlisted_steps: Vec::new(),
     });
-    let mut placed = crate::records::feature::assembly_features::DesignPlacedOccurrences::default();
+    let mut placed =
+        cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences::default();
     placed
         .occurrences
         .extend(held.iter().map(|key| occurrence(key)));
@@ -819,7 +822,7 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
     let held = ["seed", "a", "b"];
     let mut listed = circular_with(3, std::f64::consts::TAU, Some((false, vec![])), false);
     let construction = listed.circular_pattern_construction_mut().unwrap();
-    construction.compute_option = Some(crate::records::identity::Located {
+    construction.compute_option = Some(cadmpeg_f3d_native::records::identity::Located {
         value: 1,
         offset: 0,
     });
@@ -847,7 +850,7 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
 #[test]
 fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
     use super::super::body::tests::{circular_with, noted_with};
-    use crate::records::feature::patterns::DesignCircularPatternAxis;
+    use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis;
     let code = F3dLossCode::FeatureCircularPatternControlsAssumed;
     let names = ["seed", "a", "b", "c"];
     let stated = |count, degrees: f64, symmetric, keys: &[u32], placed: bool| {
@@ -891,7 +894,7 @@ fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
 #[test]
 fn bodies_b_face_operands_emit_face_seeds() {
     use crate::design_v11::body::tests::face_operand;
-    use crate::records::recipes::ConstructionRecipeKind;
+    use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 
     for recipe_kind in [
         ConstructionRecipeKind::Face,

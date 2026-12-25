@@ -16,6 +16,7 @@ members = [
   "crates/cadmpeg-test-support",
   "crates/cadmpeg-protein",
   "crates/cadmpeg-codec-f3d",
+  "crates/cadmpeg-f3d-native",
   "crates/cadmpeg-codec-inventor",
   "crates/cadmpeg-codec-solidedge",
   "crates/cadmpeg-codec-ironcad",
@@ -67,6 +68,7 @@ cadmpeg-test-features = { path = "crates/cadmpeg-test-features" }
 cadmpeg-test-support = { path = "crates/cadmpeg-test-support" }
 cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.17" }
 cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.17" }
+cadmpeg-f3d-native = { path = "crates/cadmpeg-f3d-native", version = "=0.7.17" }
 cadmpeg-codec-solidedge = { path = "crates/cadmpeg-codec-solidedge", version = "=0.7.17" }
 cadmpeg-codec-ironcad = { path = "crates/cadmpeg-codec-ironcad", version = "=0.7.17" }
 cadmpeg-codec-inventor = { path = "crates/cadmpeg-codec-inventor", version = "=0.7.17" }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::feature::scope::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::parameters::DesignParameterOwner;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 fn move_owner(record_index: u32, local_ordinal: u32, value: f64) -> DesignParameterOwner {
     owner_in("f3d:test", 12, record_index, local_ordinal, value)
@@ -36,11 +36,11 @@ fn owner_in(
 }
 
 fn move_scope(
-    form: crate::records::feature::direct_face::DesignMoveForm,
+    form: cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm,
     transform: [[f64; 4]; 4],
     codes: Option<[u32; 2]>,
 ) -> DesignParameterScope {
-    use crate::records::feature::direct_face::{
+    use cadmpeg_f3d_native::records::feature::direct_face::{
         DesignMoveOperation, DesignMovePrefix, DesignMoveReference,
     };
     let mut scope =
@@ -50,9 +50,10 @@ fn move_scope(
             draft.reference_count_offset = 50;
             draft.frame_length = 350;
             draft.paired_byte_offset = 350;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                100, 200, 71, 900, 901, 902,
-            ]);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    100, 200, 71, 900, 901, 902,
+                ]);
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })
@@ -109,7 +110,7 @@ const MOVE_TRANSLATION: [[f64; 4]; 4] = [
 
 #[test]
 fn translation_distance_owners_that_equal_the_matrix_translation_are_classified() {
-    use crate::records::feature::direct_face::DesignMoveForm;
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm;
     let owners = [
         move_owner(900, 0, 0.7),
         move_owner(901, 1, -0.3),
@@ -123,7 +124,7 @@ fn translation_distance_owners_that_equal_the_matrix_translation_are_classified(
 
 #[test]
 fn world_translation_distance_owners_agree_with_the_matrix_by_length() {
-    use crate::records::feature::direct_face::DesignMoveForm;
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm;
     let component = [
         [1., 0., 0., -0.3],
         [0., 1., 0., -0.7],
@@ -145,7 +146,7 @@ fn world_translation_distance_owners_agree_with_the_matrix_by_length() {
 
 #[test]
 fn translation_owners_that_disagree_with_the_matrix_stay_auxiliary() {
-    use crate::records::feature::direct_face::DesignMoveForm;
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm;
     let scope = move_scope(DesignMoveForm::Form0, MOVE_TRANSLATION, Some([0, 1]));
     for owners in [
         vec![
@@ -187,7 +188,7 @@ fn translation_owners_that_disagree_with_the_matrix_stay_auxiliary() {
 
 #[test]
 fn world_distances_of_a_rotated_component_agree_with_the_component_translation() {
-    use crate::records::feature::direct_face::DesignMoveForm;
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm;
     let component = [
         [1., 0., 0., 0.],
         [0., 1., 0., 0.],
@@ -205,7 +206,7 @@ fn world_distances_of_a_rotated_component_agree_with_the_component_translation()
 
 #[test]
 fn translation_owners_with_unknown_codes_or_outside_the_scope_stay_auxiliary() {
-    use crate::records::feature::direct_face::DesignMoveForm;
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm;
     let unknown = move_scope(DesignMoveForm::Form0, MOVE_TRANSLATION, Some([0, 2]));
     let owners = [
         move_owner(900, 0, 0.7),
@@ -229,7 +230,7 @@ fn translation_owners_with_unknown_codes_or_outside_the_scope_stay_auxiliary() {
 
 #[test]
 fn a_rotation_angle_owner_is_compared_in_radians_modulo_a_full_turn() {
-    use crate::records::feature::direct_face::DesignMoveForm;
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm;
     let (sine, cosine) = std::f64::consts::FRAC_PI_4.sin_cos();
     let rotation = [
         [cosine, -sine, 0., 0.],

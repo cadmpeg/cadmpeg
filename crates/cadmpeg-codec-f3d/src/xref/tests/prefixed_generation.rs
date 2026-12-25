@@ -134,7 +134,7 @@ fn prefixed_legacy_placements_keep_their_owner_key_and_insertion_frame() {
                 assert_eq!(
                     reference
                         .transform
-                        .map(crate::records::xref::XrefPlacementTransform::rows),
+                        .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows),
                     transform
                 );
                 let source = reference.placement_source.as_ref().unwrap();
@@ -597,7 +597,10 @@ fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
         "{unreadable:?}"
     );
     let stream = given_up_stream(unreadable[0], decoded.source_fidelity());
-    assert!(crate::ids::member_key(stream).is_some(), "{stream}");
+    assert!(
+        cadmpeg_f3d_native::ids::member_key(stream).is_some(),
+        "{stream}"
+    );
     assert!(decoded
         .ir()
         .model

@@ -15,9 +15,9 @@ use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
 use crate::design::sketches::SpatialSketchGeometry;
 use crate::design::test_support::parameter_record;
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -389,7 +389,10 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
         record_index,
         owner_reference: Some(100),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "301".to_owned(),
+        )
+        .unwrap(),
         byte_offset,
         geometry_offset: 0,
         entity_genesis: None,
@@ -416,19 +419,19 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
         curve(13, 120, -std::f64::consts::FRAC_PI_4),
     ];
     let point = |record_index, byte_offset, incident_curves| {
-        SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+        SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
             id: format!("{stream}:sketch-point#{record_index}"),
             record_index,
             owner_reference: Some(100),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned())
                 .unwrap(),
             byte_offset,
             coordinate_offset: 0,
-            companion: crate::records::sketch_geometry::SketchPointCompanion { incident_curves },
-            record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
+            companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion { incident_curves },
+            record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
                 std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
-                crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
                 None,
                 0.0,
             ),
@@ -618,7 +621,7 @@ fn radial_extension_annotations_require_a_point_on_the_line_carrier() {
     let mut linear = parameter;
     linear
         .try_set_source(
-            crate::records::parameters::DesignParameterSource::new(
+            cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Linear Dimension-2".into(),
                 linear.owner_record_index(),
                 linear.family_discriminator(),

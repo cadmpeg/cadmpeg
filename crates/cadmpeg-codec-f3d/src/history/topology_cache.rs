@@ -3,10 +3,10 @@
 use super::cache::SnapshotCache;
 use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
-use crate::history_records::face_points::FaceBoundaries;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, KeyedRows};
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology,
     PagedSlots, SharedVec,
 };
@@ -295,7 +295,7 @@ pub(super) fn endpoint_index(topology: &AsmHistoricalTopology) -> EdgeEndpoints 
 #[cfg(test)]
 mod tests {
     use super::{BoundaryEdges, FaceBoundaries};
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 #[test]

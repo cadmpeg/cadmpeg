@@ -1,11 +1,13 @@
 use super::{MeshOperationFraming, MeshOperationRecords, ScopeCursor, SourceRecord};
-use crate::bytes::{take_reference, Reference};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_separate_common_envelope as envelope;
 use crate::layout::mesh_separate_scope_tail as tail;
-use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{take_reference, Reference};
+use cadmpeg_f3d_native::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlotValue<'a> {
@@ -162,7 +164,7 @@ impl<'a> ScopeCursor<'a> {
             let after_target = 1 + std::mem::size_of::<u64>();
             let typed = View::u32_le_at(raw, after_target) == Some(36);
             let envelope = if typed {
-                crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 2
+                cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - 2
             } else {
                 after_target
             };

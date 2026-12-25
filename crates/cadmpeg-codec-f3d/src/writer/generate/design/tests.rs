@@ -720,27 +720,27 @@ fn edited_design_parameters_replace_the_native_records() {
     ir.design.parameters[0].definition = neutral(number(70.0, Some(UnitSymbol::Mm)));
     ir.design.parameters[0].value = Some(ParameterValue::Number(crate::test_support::real(70.0)));
     let record = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#0";
-    ir.design.parameters[0].id = crate::ids::neutral_parameter_id_of(record, 700);
+    ir.design.parameters[0].id = cadmpeg_f3d_native::ids::neutral_parameter_id_of(record, 700);
     f3d_native_mut(&mut ir).design_parameters.push(
-        crate::records::parameters::DesignParameter::try_from(
-            crate::records::parameters::DesignParameterDraft {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
                 id: record.into(),
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                     .expect("class tag"),
                 record_index: 700,
                 source_ordinal: 0,
-                source: crate::records::parameters::DesignParameterSource::User {
+                source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                     source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                    family_discriminator: Some(crate::records::identity::Located {
-                        value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                    family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                         offset: 22,
                     }),
                 },
                 expression: "60 mm".into(),
                 expression_offset: 36,
                 source_kind_offset: 70,
-                unit: Some(crate::records::identity::RecordedValue {
+                unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: "mm".into(),
                     offset: 110,
                 }),
@@ -1159,9 +1159,9 @@ fn a_base_feature_design_checks_a_body_visibility_before_it_rekeys_the_bodies() 
     let mut ir = scoped_cube();
     ir.geometry.bodies[0].visible = Some(true);
     let body = ir.geometry.bodies[0].id.clone();
-    f3d_native_mut(&mut ir).body_visibilities =
-        vec![crate::records::bodies::BodyVisibility::try_from(
-            crate::records::bodies::BodyVisibilityWire {
+    f3d_native_mut(&mut ir).body_visibilities = vec![
+        cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(
+            cadmpeg_f3d_native::records::bodies::BodyVisibilityWire {
                 id: "f3d:design:body-visibility#1".into(),
                 body,
                 stream: "FusionAssetName[Active]/Design1/BulkStream.dat".into(),
@@ -1174,7 +1174,8 @@ fn a_base_feature_design_checks_a_body_visibility_before_it_rekeys_the_bodies() 
                 display: None,
             },
         )
-        .unwrap()];
+        .unwrap(),
+    ];
     let mut bytes = Cursor::new(Vec::new());
     super::super::attempt(
         &cadmpeg_core::decode::test_support::service_decode_context(),
