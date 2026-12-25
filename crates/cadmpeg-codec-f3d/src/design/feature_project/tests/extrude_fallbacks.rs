@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::topology::construction::{
+use crate::test_support::operand_group_frame;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
     DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
 };
-use crate::test_support::operand_group_frame;
 
 pub(super) fn profile_group(index: u32, ordinal: u32) -> DesignConstructionOperandGroup {
     profile_group_with_members(index, ordinal, 1)

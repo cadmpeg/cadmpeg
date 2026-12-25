@@ -5,10 +5,10 @@ use cadmpeg_core::serde_erase::json;
 use super::{ordinals, read};
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
-use crate::records::feature::item_name::{DesignItemName, DesignRelationKind};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
-use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::feature::item_name::{DesignItemName, DesignRelationKind};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
@@ -93,10 +93,11 @@ fn the_active_row_supplies_the_suppression_that_the_records_do_not_store() {
         (Some(false), Some(true), false),
     ] {
         let mut thread = scope(STREAM, DesignFeatureKind::Thread, 20);
-        thread.companion_suppressed = stored.map(|value| crate::records::identity::Located {
-            value,
-            offset: thread.feature_ordinal_offset() + 62,
-        });
+        thread.companion_suppressed =
+            stored.map(|value| cadmpeg_f3d_native::records::identity::Located {
+                value,
+                offset: thread.feature_ordinal_offset() + 62,
+            });
         thread.configured_suppression = configured;
         let scopes = [thread];
         let timelines = synthetic_feature_timelines(&scopes);
@@ -165,8 +166,10 @@ fn an_assembly_item_takes_the_name_of_its_relation_record() {
 
 #[test]
 fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
-    use crate::records::feature::scope::DesignScopePayload;
-    use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+    use cadmpeg_f3d_native::records::feature::thread::{
+        DesignThreadConstruction, DesignThreadForm,
+    };
 
     let mut construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
         "form": "standard_extended", "class": "6H", "designation_offset": 100,
@@ -203,7 +206,7 @@ fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
 #[test]
 fn each_assumption_on_the_state_bytes_of_a_tail_is_a_loss_that_names_its_feature() {
     use crate::loss::F3dLossCode;
-    use crate::records::feature::scope::DesignScopeTailFlags;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
 
     let clear = DesignScopeTailFlags {
         suppression: [false; 2],

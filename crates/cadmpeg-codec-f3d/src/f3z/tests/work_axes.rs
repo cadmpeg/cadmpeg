@@ -106,7 +106,7 @@ fn work_axis_partial_evidence_and_literal_names_survive_real_f3z_merge() {
             panic!("unexpected branch")
         };
         assert!(axis.resolved.is_some());
-        let native = crate::native::F3dNative::load_inner(
+        let native = cadmpeg_f3d_native::native::F3dNative::load_inner(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             merged.ir().native.namespace_any("f3d").unwrap(),
         )

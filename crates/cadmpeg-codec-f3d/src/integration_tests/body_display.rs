@@ -11,11 +11,11 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
 use crate::loss::F3dLossCode;
-use crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION;
 use crate::test_support::body_display_fixture::{f3d_with_body_display, Display};
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION;
 
 const SHOWN: Display = Display {
     version: BODY_PRESENTATION_TYPE_VERSION,

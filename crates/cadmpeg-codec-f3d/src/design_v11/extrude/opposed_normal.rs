@@ -6,9 +6,9 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design_v11::body::Source;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
-use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
-use crate::records::feature::scope::DesignExtrudeScope;
+use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
+use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
 
 pub(super) fn direction(
     stored: &DesignExtrudeScope,

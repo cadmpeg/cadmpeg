@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::operands::sketch_profiles::bind_sketch_profiles;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::DesignEntityHeader;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::multiple_profiles::fixture;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::report::loss::LossNote;
 
 #[track_caller]
@@ -85,7 +85,7 @@ fn compact_profile_flags_are_retained_and_report_the_assumption() {
             assert_eq!(profile.compact_tail_flags, Some(flags));
             let native = json::to_value(profile).unwrap();
             assert_eq!(native["compact_tail_flags"], cadmpeg_core::json!(flags));
-            let decoded: crate::records::topology::sketch_profile::DesignSketchProfileOperand =
+            let decoded: cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand =
                 json::from_value(native).unwrap();
             assert_eq!(decoded.compact_tail_flags, Some(flags));
         }

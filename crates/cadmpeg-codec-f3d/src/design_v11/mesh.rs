@@ -16,9 +16,11 @@ use cadmpeg_ir::scalar::{FiniteReal, Fraction, PositiveLength};
 use super::body::Source;
 use super::{pattern, read};
 use crate::loss::F3dLossCode;
-use crate::records::feature::mesh_face_groups::DesignMeshFaceGroups;
-use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
-use crate::records::feature::mesh_sources::DesignMeshSource;
+use cadmpeg_f3d_native::records::feature::mesh_face_groups::DesignMeshFaceGroups;
+use cadmpeg_f3d_native::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings,
+};
+use cadmpeg_f3d_native::records::feature::mesh_sources::DesignMeshSource;
 
 pub(super) fn mesh(
     stored: &DesignMeshOperation,

@@ -4,12 +4,12 @@
 use super::body_closures::stable_ref;
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::HashSet;
 
 fn surface_rows_for<T>(
-    rows: &crate::history_records::SharedVec<T>,
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
     surface: i64,
     sorted: bool,
     key: impl Fn(&T) -> i64,
@@ -32,8 +32,10 @@ fn historical_surface_geometry(
     surface: i64,
     planes_sorted: bool,
     cylinders_sorted: bool,
-) -> Option<crate::records::topology::historical_context::DesignHistoricalSurfaceGeometry> {
-    use crate::records::topology::historical_context::DesignHistoricalSurfaceGeometry;
+) -> Option<
+    cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalSurfaceGeometry,
+> {
+    use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalSurfaceGeometry;
     let plane_rows = surface_rows_for(&topology.surface_planes, surface, planes_sorted, |row| {
         row.surface
     });
@@ -101,7 +103,7 @@ fn summarize_missing_carriers_from_history(
 
 fn summarize_missing_carriers_from_deltas(
     missing_faces: &FastSet<i64>,
-    states: &[crate::history_records::AsmDeltaState],
+    states: &[cadmpeg_f3d_native::history_records::AsmDeltaState],
     order: &[usize],
     head_topology: &AsmHistoricalTopology,
 ) -> FastMap<i64, CarrierSummary> {
@@ -195,7 +197,9 @@ pub(in crate::history) fn historical_face_support_contexts<'a>(
     preceding_topology: &'a AsmHistoricalTopology,
     changed_faces: &HashSet<i64>,
     topology_queries: &mut TopologyQueryCache<'a>,
-) -> Vec<crate::records::topology::historical_context::DesignHistoricalFaceSupportContext> {
+) -> Vec<
+    cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext,
+> {
     let mut preceding_faces = FastSet::default();
     preceding_faces.reserve(preceding_topology.faces.len());
     for face in &preceding_topology.faces {
@@ -278,7 +282,7 @@ pub(in crate::history) fn historical_face_support_contexts<'a>(
             cylinders_sorted,
         );
         contexts.push(
-            crate::records::topology::historical_context::DesignHistoricalFaceSupportContext {
+            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext {
                 active_face_slot,
                 surface_slot,
                 preceding_face_slots,

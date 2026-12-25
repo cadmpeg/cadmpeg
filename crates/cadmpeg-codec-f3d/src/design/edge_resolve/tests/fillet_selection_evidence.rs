@@ -3,12 +3,12 @@
 
 use super::super::group_edges;
 use super::{fixed_scope, group, identity, recipe_edge_operand, recipe_reference};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::construction::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
-use crate::records::topology::fillet::HistoricalBinding;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding;
 use std::collections::HashMap;
 
 #[test]
@@ -21,7 +21,8 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         wire["members"] = cadmpeg_core::json!([10, 11]);
         wire["member_offsets"] = cadmpeg_core::json!([0, 11]);
         wire["role"] = cadmpeg_core::json!(
-            crate::records::topology::extrude_selection::DesignOperandRole::BODIES_B.raw()
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B
+                .raw()
         );
         g = json::from_value(wire).unwrap();
         g
@@ -32,7 +33,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         None,
         false,
         vec![(
-            crate::history_records::AsmDeltaState {
+            cadmpeg_f3d_native::history_records::AsmDeltaState {
                 id: "f3d:test:state-7".into(),
                 parent: "f3d:test:history".into(),
                 byte_offset: 0,
@@ -209,7 +210,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
     let op0_missing = recipe_edge_operand(10, &[], &[]);
     let mut op1_ambig = recipe_edge_operand(11, &[], &[]);
     op1_ambig.recipe_selectors = vec![
-        crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
             selector: 0,
             clauses: Vec::new(),
             incidence_matching_edge_slots: vec![21, 22],

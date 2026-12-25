@@ -8,17 +8,21 @@ use cadmpeg_ir::design::units::Quantity;
 
 use crate::design::decode::operands::fillets::fillet_edge_and_face_groups;
 use crate::design::decode::scopes::chamfer_set::{ANGLE_KINDS, DISTANCE_KINDS};
-use crate::records::feature::chamfer_set::{
+use cadmpeg_f3d_native::records::feature::chamfer_set::{
     DesignChamferScope, DesignChamferSet, DesignChamferSetSpec,
 };
-use crate::records::feature::fillet_set::{DesignFilletScope, DesignFilletSet, DesignFilletSetLaw};
-use crate::records::feature::fixed_parameters::{
+use cadmpeg_f3d_native::records::feature::fillet_set::{
+    DesignFilletScope, DesignFilletSet, DesignFilletSetLaw,
+};
+use cadmpeg_f3d_native::records::feature::fixed_parameters::{
     DesignFixedChamferDistance, DesignFixedChamferParameters, DesignFixedFilletGroup,
     DesignFixedFilletLaw, DesignFixedFilletScalar,
 };
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadiusLaw};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::fillet::{
+    DesignFilletRadiusGroup, DesignFilletRadiusLaw,
+};
 
 type Group = DesignConstructionOperandGroup;
 

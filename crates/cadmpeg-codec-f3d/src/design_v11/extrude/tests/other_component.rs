@@ -7,8 +7,10 @@ use cadmpeg_ir::transform::Transform;
 
 use super::*;
 use crate::design_v11::body::tests::{noted_with, occurrence};
-use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeLimitFace, DesignOccurrencePlace,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const PLACEMENT: &str = "f3d:Side1TargetPlacement";
 const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;

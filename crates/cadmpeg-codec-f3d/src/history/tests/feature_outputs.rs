@@ -29,10 +29,10 @@ pub(super) fn state(
     state_id: i64,
     node_index: i64,
     next_ref: Option<i64>,
-    topology: crate::history_records::AsmHistoricalTopology,
+    topology: cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> crate::test_support::history::State {
     (
-        crate::history_records::AsmDeltaState {
+        cadmpeg_f3d_native::history_records::AsmDeltaState {
             next_ref,
             node_index,
             ..crate::test_support::history::delta_state(
@@ -49,8 +49,8 @@ pub(super) fn state(
 pub(super) fn scope_between(
     state_id: i64,
     previous_state_id: i64,
-) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut scope = DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{state_id}"),
         DesignFeatureKind::BaseFeature,
@@ -69,11 +69,11 @@ pub(super) fn scope_between(
 
 fn output_binding_inputs() -> (
     FeatureRow,
-    crate::records::feature::scope::DesignParameterScope,
-    crate::history_records::AsmHistory,
+    cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    cadmpeg_f3d_native::history_records::AsmHistory,
     cadmpeg_ir::topology::Body,
 ) {
-    use crate::history_records::AsmHistoricalTopology;
+    use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
     let mut feature = base_feature();
     let scope = scope_between(1, 0);
     feature.native_ref = Some(scope.id.clone());
@@ -98,7 +98,7 @@ fn split_outputs_bind_across_complete_transition_chains() {
     let mut scope = scope_between(3, 0);
     scope
         .try_edit(|draft| {
-            draft.payload = crate::records::feature::scope::DesignFeatureKind::Split
+            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Split
                 .try_into()
                 .unwrap();
         })
@@ -166,15 +166,16 @@ fn split_outputs_bind_across_complete_transition_chains() {
 
 #[test]
 fn split_output_chains_require_unique_bound_acyclic_states() {
-    let resolves = |history: &crate::history_records::AsmHistory, current, previous| {
-        super::super::output_chain::OutputChain::resolve(
-            std::slice::from_ref(history),
-            current,
-            previous,
-            None,
-        )
-        .is_some()
-    };
+    let resolves =
+        |history: &cadmpeg_f3d_native::history_records::AsmHistory, current, previous| {
+            super::super::output_chain::OutputChain::resolve(
+                std::slice::from_ref(history),
+                current,
+                previous,
+                None,
+            )
+            .is_some()
+        };
     let history = crate::test_support::history::history(
         "f3d:asm-history#1".into(),
         0,
@@ -221,8 +222,8 @@ fn split_output_chains_require_unique_bound_acyclic_states() {
 
 fn native_base_feature() -> (
     FeatureRow,
-    crate::records::feature::scope::DesignParameterScope,
-    crate::history_records::AsmHistory,
+    cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    cadmpeg_f3d_native::history_records::AsmHistory,
     cadmpeg_ir::topology::Body,
 ) {
     let (mut feature, scope, history, body) = output_binding_inputs();
@@ -230,7 +231,10 @@ fn native_base_feature() -> (
     (feature, scope, history, body)
 }
 
-fn history_in_source(source: &str, bodies: &[i64]) -> crate::history_records::AsmHistory {
+fn history_in_source(
+    source: &str,
+    bodies: &[i64],
+) -> cadmpeg_f3d_native::history_records::AsmHistory {
     let stream = format!("f3d:asset/Breps.BlobParts/BREP.{source}");
     let id = format!("{stream}:asm-history#1");
     let mut states = vec![
@@ -274,8 +278,8 @@ fn solid_box_topology(
     body: i64,
     min_pt: cadmpeg_ir::math::Point3,
     max_pt: cadmpeg_ir::math::Point3,
-) -> crate::history_records::AsmHistoricalTopology {
-    use crate::history_records::{
+) -> cadmpeg_f3d_native::history_records::AsmHistoricalTopology {
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
         AsmHistoricalRelation, AsmHistoricalTopology,
     };
@@ -359,7 +363,7 @@ fn solid_box_topology(
 
 #[test]
 fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
     use cadmpeg_ir::math::Point3;

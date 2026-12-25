@@ -5,8 +5,8 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::{design_stream, Ctx};
 use crate::layout::sketch_profile_region_selection_prefix as region_selection;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::sketch_profile::{
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     valid_member_form, DesignSketchProfileOperand, DesignSketchProfileRegion,
     DesignSketchProfileRegionSelection, MEMBER_LENS,
 };
@@ -43,7 +43,8 @@ pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) ->
                     && header.class_tag == placement.class_tag
             })
         && ctx.native.design_types.iter().any(|kind| {
-            crate::ids::design_segment(kind.id()) == crate::ids::design_segment(&scope.id)
+            cadmpeg_f3d_native::ids::design_segment(kind.id())
+                == cadmpeg_f3d_native::ids::design_segment(&scope.id)
                 && kind
                     .type_guid
                     .as_str()

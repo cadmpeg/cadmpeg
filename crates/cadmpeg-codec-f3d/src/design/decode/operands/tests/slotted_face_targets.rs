@@ -3,14 +3,14 @@
 
 use super::body_target_groups::{group, SCOPE};
 use crate::design::decode::operands::extrude_roles::assign_slotted_extrude_face_targets;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
-use crate::records::topology::extrude_selection::{
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
 
@@ -24,7 +24,7 @@ fn two_target_extrude(operation: DesignExtrudeOperation, reversed: bool) -> Desi
         SCOPE,
     )
     .unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
         scope.payload_mut()
     {
         slot.get_or_insert_with(Default::default).extrude_prologue =

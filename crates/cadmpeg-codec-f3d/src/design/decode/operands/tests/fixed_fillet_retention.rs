@@ -4,10 +4,10 @@ use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn fixed_fillet_unassigned_groups_emit_one_scope_loss() {
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
-    use crate::records::topology::construction::DesignConstructionOperandGroup;
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
     let mut scope =
         DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Fillet, 10)
             .unwrap();
@@ -50,10 +50,10 @@ fn fixed_fillet_unassigned_groups_emit_one_scope_loss() {
 
 #[test]
 fn fixed_fillet_laws_pair_with_the_edge_groups_and_not_with_all_groups() {
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
-    use crate::records::topology::construction::DesignConstructionOperandGroup;
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
     let mut scope =
         DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Fillet, 10)
             .unwrap();

@@ -19,13 +19,13 @@ use cadmpeg_ir::topology::BodyKind;
 
 use super::brep_source::is_history_of_blob;
 use crate::container::{self, ContainerScan};
-use crate::history_records::chain::CachedRecordArchive;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::history_records::chain::CachedRecordArchive;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 // resource-cap: MAX_HISTORY_BODIES = 4
 const MAX_HISTORY_BODIES: usize = 64;
@@ -45,10 +45,10 @@ pub(crate) fn derived_base_snapshots(
     scan: &ContainerScan<'_>,
     scopes: &mut [DesignParameterScope],
     histories: &[AsmHistory],
-    bindings: &[crate::records::bodies::DesignBodyBinding],
+    bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    use crate::records::feature::derived_base::DesignDerivedBaseSnapshot;
+    use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseSnapshot;
 
     if !scopes
         .iter()
@@ -65,7 +65,7 @@ pub(crate) fn derived_base_snapshots(
         let Some(source) = scope.derived_base_source.as_ref() else {
             continue;
         };
-        let Some(stream) = crate::ids::native_stream(&scope.id) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
             continue;
         };
         let (Some(_), Some(result)) = (
@@ -90,11 +90,13 @@ pub(crate) fn derived_base_snapshots(
         else {
             continue;
         };
-        let Some((_, state, _)) = crate::history_records::states::unique_history_state_pair(
-            std::slice::from_ref(history),
-            current,
-            previous,
-        ) else {
+        let Some((_, state, _)) =
+            cadmpeg_f3d_native::history_records::states::unique_history_state_pair(
+                std::slice::from_ref(history),
+                current,
+                previous,
+            )
+        else {
             continue;
         };
         let Some(topology) = history.topology(state) else {
@@ -109,11 +111,13 @@ pub(crate) fn derived_base_snapshots(
         };
         let source = *source_of_blob.entry(blob).or_insert_with(|| {
             let facts = container::history_breps(scan).find(|facts| {
-                history.id.starts_with(&crate::ids::native_scoped_id(
-                    &facts.name,
-                    "asm-history",
-                    "",
-                ))
+                history
+                    .id
+                    .starts_with(&cadmpeg_f3d_native::ids::native_scoped_id(
+                        &facts.name,
+                        "asm-history",
+                        "",
+                    ))
             })?;
             sources.push(history);
             entries.push(facts.name.as_str());
@@ -296,7 +300,7 @@ fn read_kinds(
 
 #[cfg(test)]
 pub(super) fn archive_subtypes(
-    archive: &crate::history_records::archive::HistoricalRecordArchive,
+    archive: &cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
     version: Option<u32>,
 ) -> cadmpeg_asm::nurbs::toks::SubtypeTable {
     let mut records = archive.values().collect::<Vec<_>>();
@@ -306,8 +310,8 @@ pub(super) fn archive_subtypes(
 }
 
 pub(super) fn materialize_hashed_table<'a>(
-    versions: &crate::history_records::fast_map::FastMap<i64, i64>,
-    archive: &'a crate::history_records::archive::HistoricalRecordArchive,
+    versions: &cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64>,
+    archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
 ) -> Option<Vec<&'a cadmpeg_asm::sab::Record>> {
     if versions.is_empty() {
         return None;
@@ -334,8 +338,8 @@ pub(super) fn materialize_hashed_table<'a>(
 }
 
 fn body_record_closure<'a>(
-    versions: &crate::history_records::fast_map::FastMap<i64, i64>,
-    archive: &'a crate::history_records::archive::HistoricalRecordArchive,
+    versions: &cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64>,
+    archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
     body_slot: i64,
 ) -> Option<Vec<&'a cadmpeg_asm::sab::Record>> {
     use cadmpeg_asm::brep::attributes::attribute_owner;
@@ -350,10 +354,14 @@ fn body_record_closure<'a>(
         return None;
     }
 
-    let mut incoming_containers: crate::history_records::fast_map::FastMap<i64, Vec<i64>> =
-        crate::history_records::fast_map::FastMap::default();
-    let mut incoming_attribs: crate::history_records::fast_map::FastMap<i64, Vec<i64>> =
-        crate::history_records::fast_map::FastMap::default();
+    let mut incoming_containers: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        i64,
+        Vec<i64>,
+    > = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    let mut incoming_attribs: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        i64,
+        Vec<i64>,
+    > = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     for (&slot, rev) in versions {
         let record = archive.get(*rev)?;
         if i64::try_from(record.index).ok() != Some(slot) {
@@ -392,8 +400,8 @@ fn body_record_closure<'a>(
         }
     }
 
-    let mut visited: crate::history_records::fast_map::FastSet<i64> =
-        crate::history_records::fast_map::FastSet::default();
+    let mut visited: cadmpeg_f3d_native::history_records::fast_map::FastSet<i64> =
+        cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     let mut queue: Vec<i64> = vec![body_slot];
     if let Some(rev0) = versions.get(&0) {
         if archive
@@ -454,8 +462,8 @@ fn body_record_closure<'a>(
 fn read_kind(
     ctx: &DecodeContext<'_>,
     (archive, versions): (
-        &crate::history_records::archive::HistoricalRecordArchive,
-        &crate::history_records::fast_map::FastMap<i64, i64>,
+        &cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
+        &cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64>,
     ),
     tables: (
         &cadmpeg_asm::kernel_header::KernelHeader,
@@ -471,7 +479,7 @@ fn read_kind(
                 table,
                 (Some(tables.0), tables.1),
                 "f3d:history",
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ) {
                 Ok(brep) => brep,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
