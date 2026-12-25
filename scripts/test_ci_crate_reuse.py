@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -63,6 +64,7 @@ class ReuseTests(unittest.TestCase):
         self.write(CODEC, '//! Changed.\n')
         self.write('README.md', 'Changed.\n')
         self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES='["f3d"]'), before)
+        self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES='["creo"]'), before)
         self.assertNotEqual(self.printed(reuse.key, CARGO_PROFILE_DEV_DEBUG='7'), before)
         for path in ('crates/low/src/lib.rs', 'crates/low/src/new.rs', 'crates/cadmpeg-codec-f3d/Cargo.toml'):
             with self.subTest(path=path):
@@ -72,7 +74,9 @@ class ReuseTests(unittest.TestCase):
                 before = after
 
     def test_a_codec_without_a_save_gets_no_key(self):
-        self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES='["creo"]'), '')
+        for value in ('[]', '', '["step"]', '["usd"]', '["f3d","sldprt"]'):
+            with self.subTest(CI_CODEC_FEATURES=value):
+                self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES=value), '')
 
     def test_a_save_is_built_without_the_files_outside_its_key(self):
         reuse.isolate()
@@ -119,6 +123,20 @@ class WorkflowTests(unittest.TestCase):
     def test_every_shared_input_exists(self):
         for path in reuse.SHARED:
             self.assertTrue(list(ROOT.glob(path)), path)
+
+    def test_codec_coverage_matches_registry(self):
+        features = tomllib.loads((ROOT / 'crates/cadmpeg-registry/Cargo.toml').read_text())['features']
+        registry_codecs = {
+            dep.removeprefix('dep:cadmpeg-codec-')
+            for deps in features.values()
+            for dep in deps
+            if dep.startswith('dep:cadmpeg-codec-')
+        }
+        self.assertEqual(set(reuse.CODECS), registry_codecs - {'step', 'usd'})
+        self.assertEqual(len(reuse.CODECS), 19)
+        self.assertEqual(reuse.BUILD_CODECS, ('f3d', 'sldprt'))
+        self.assertIn('cadmpeg-codec-usd', reuse.UNDER_TEST)
+        self.assertIn('cadmpeg-codec-solidcraft', reuse.UNDER_TEST)
 
 
 if __name__ == '__main__':

@@ -9,7 +9,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsCurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint3;
@@ -114,12 +114,7 @@ fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> 
 }
 
 fn rebuild(curve: &NurbsCurve, points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
-    let first = *parameters.first()?;
-    let last = *parameters.last()?;
-    let mut knots = Vec::with_capacity(parameters.len() + 2);
-    knots.push(first);
-    knots.extend_from_slice(parameters);
-    knots.push(last);
+    let knots = linear_knots(parameters.iter().copied());
     let closed = curve.periodic() && points.first() == points.last();
     NurbsCurve::from_lanes(1, knots, points, None, closed).ok()
 }
