@@ -317,7 +317,7 @@ fn a_cap_in_the_plane_of_the_named_face_at_its_stored_placement_confirms_it() {
         [EXTRUDE_RECORD, SOURCE_RECORD]
     )
     .is_empty());
-    assert!(no_prior_state.resolved_active_face.is_some());
+    assert_eq!(no_prior_state.resolved_active_face, None);
 
     let mut own_history = operand();
     own_history.recipe_references[0].candidate_faces = vec![crate::ids::brep_face_id(500)];
