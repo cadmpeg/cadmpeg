@@ -434,3 +434,80 @@ fn a_linked_solved_axis_record_states_the_axis_of_its_plain_form() {
     assert!(read(&linked, 195).is_none());
     assert!(read(&plain, 215).is_none());
 }
+
+/// `bytes` with a type GUID in each of the references at `references`.
+fn typed_references(mut bytes: Vec<u8>, mut references: Vec<usize>) -> Vec<u8> {
+    let mut type_guid = 36_u32.to_le_bytes().to_vec();
+    type_guid.extend_from_slice(b"5A1BF548-241F-46FD-9FB5-E4B05126EB9D");
+    references.sort_unstable();
+    for at in references.into_iter().rev() {
+        assert_eq!(bytes[at], 1, "reference at {at}");
+        bytes.splice(at + 9..at + 9, type_guid.iter().copied());
+    }
+    bytes
+}
+
+#[test]
+fn a_typed_solved_axis_record_states_the_axis_of_its_plain_form() {
+    let mut plain = rectangular_pattern_direction_frame(8, [0.0, -2.0, 0.0]);
+    plain.drain(93..117);
+    plain.remove(170);
+    let read = |bytes: &[u8], paired_at| {
+        super::super::exact_circular_pattern_axis(bytes, 0, paired_at, 20, 23, 10)
+    };
+    for entity_kind in [6_u32, 7, 9, 11] {
+        plain[89..93].copy_from_slice(&entity_kind.to_le_bytes());
+        let expected = read(&plain, 195).expect("plain solved axis");
+        let typed = typed_references(plain.clone(), vec![97, 114, 159, 172, 184]);
+        assert_eq!(read(&typed, 395), Some(with_record_length(expected, 395)));
+        assert!(read(&typed, 195).is_none());
+        assert!(read(&plain, 395).is_none());
+        for offset in [
+            93, 97, 98, 148, 150, 154, 205, 213, 223, 239, 240, 290, 292, 343, 344, 345,
+        ] {
+            let mut broken = typed.clone();
+            broken[offset] ^= 1;
+            assert!(read(&broken, 395).is_none(), "offset {offset}");
+        }
+    }
+}
+
+#[test]
+fn circular_pattern_payload_reads_its_typed_reference_spelling() {
+    let scope = payload_scope();
+    let parse = |bytes: &[u8]| {
+        super::super::exact_circular_pattern_symmetric(
+            bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+            &scope,
+            [50, 52, 20],
+            3,
+        )
+        .map(|(symmetric, suppressed)| (symmetric.value, suppressed.value))
+    };
+    // The older block with one reference before it. The references are the
+    // total-angle owner, the axis record, that reference, the three instances,
+    // the count owner, the scope, and the seed group.
+    let older = |symmetric, keys: &[u32]| {
+        let mut bytes = circular_payload_with_keys(symmetric, 1, keys);
+        bytes.drain(75..79);
+        bytes.drain(59..67);
+        bytes
+    };
+    let references = vec![22, 33, 48, 108, 119, 130, 141, 152, 163];
+    for (symmetric, keys) in [(0, &[][..]), (0, &[3][..]), (1, &[2][..])] {
+        let plain = older(symmetric, keys);
+        let stated = Some((symmetric == 1, keys.to_vec()));
+        assert_eq!(parse(&plain), stated);
+        assert_eq!(parse(&typed_references(plain, references.clone())), stated);
+    }
+    // A payload that spells one reference another way than the first one.
+    for skipped in 1..references.len() {
+        let mut mixed = references.clone();
+        mixed.remove(skipped);
+        assert!(
+            parse(&typed_references(older(0, &[]), mixed)).is_none(),
+            "reference {skipped}"
+        );
+    }
+}

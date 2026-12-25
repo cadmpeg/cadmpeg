@@ -393,44 +393,35 @@ impl<'a> Walker<'a> {
         self.version
     }
 
-    fn fail<T>(&self, reason: &'static str) -> Result<T, WalkError> {
+    fn stop<T>(
+        &self,
+        flag: Option<u32>,
+        reason: &'static str,
+        cause: Cause,
+    ) -> Result<T, WalkError> {
         Err(WalkError {
             offset: self.mark,
             opcode: self.opcode,
-            flag: None,
+            flag,
             reason,
-            cause: Cause::Unreadable,
+            cause,
         })
+    }
+
+    fn fail<T>(&self, reason: &'static str) -> Result<T, WalkError> {
+        self.stop(None, reason, Cause::Unreadable)
     }
 
     fn fail_flag<T>(&self, flag: u32, reason: &'static str) -> Result<T, WalkError> {
-        Err(WalkError {
-            offset: self.mark,
-            opcode: self.opcode,
-            flag: Some(flag),
-            reason,
-            cause: Cause::Unreadable,
-        })
+        self.stop(Some(flag), reason, Cause::Unreadable)
     }
 
     fn undecoded<T>(&self, reason: &'static str) -> Result<T, WalkError> {
-        Err(WalkError {
-            offset: self.mark,
-            opcode: self.opcode,
-            flag: None,
-            reason,
-            cause: Cause::Undecoded,
-        })
+        self.stop(None, reason, Cause::Undecoded)
     }
 
     fn undecoded_flag<T>(&self, flag: u32, reason: &'static str) -> Result<T, WalkError> {
-        Err(WalkError {
-            offset: self.mark,
-            opcode: self.opcode,
-            flag: Some(flag),
-            reason,
-            cause: Cause::Undecoded,
-        })
+        self.stop(Some(flag), reason, Cause::Undecoded)
     }
 
     fn u8(&mut self) -> Result<u8, WalkError> {

@@ -36,7 +36,11 @@ pub(super) fn is_settings_stream(
         _ => return false,
     };
     entry.role == role
-        && entry.name.strip_prefix("FlatPatternAssetSubType/Design1/") == Some(member)
+        && entry
+            .name
+            .strip_prefix(crate::ids::FLAT_PATTERN_FOLDER)
+            .and_then(|name| name.strip_prefix("Design1/"))
+            == Some(member)
 }
 
 pub(super) fn has_supported_settings(meta: &crate::metastream::MetaStream) -> bool {

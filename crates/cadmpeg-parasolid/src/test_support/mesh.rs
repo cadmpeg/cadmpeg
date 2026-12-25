@@ -23,6 +23,7 @@ pub fn profile() -> crate::xt::encode::EmitterProfile<'static> {
         refused_body_kinds: &[],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
+        inherited_face_colours: true,
         product_label: "XT",
         derived_seam_curve_prefix: None,
         line_edge_trims: true,

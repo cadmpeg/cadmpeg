@@ -18,7 +18,8 @@ use crate::brep::PersistentFaceIdentity;
 use crate::carchive::declaration::{declarations, Declaration};
 use crate::loss::SldprtLossCode;
 
-use super::{decode_rendered_utf16, short_class, suppressed, tolerance_kind, Entity};
+use super::{short_class, suppressed, tolerance_kind, Entity};
+use crate::framed_string::text_at;
 use crate::layout::named_object_header as named_header;
 use crate::layout::swift_feature_reference as feature_reference;
 use crate::layout::swift_gtol_display_head as gtol_head;
@@ -32,8 +33,6 @@ const NAME_TAG: u16 = 0x8003;
 const NO_OBJECT_ID: u32 = u32::MAX;
 // resource-cap: MAX_PATH_FEATURES = 1
 const MAX_PATH_FEATURES: u16 = 8;
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-const WIDE_STRING_COUNT: u8 = 0xff;
 const FRAME_TEMPLATE_TOKEN: &str = "<Gtol>";
 const MODIFIER_PREFIX: &str = "<MOD-";
 /// The most strings after the tolerance literal of a row with one datum in
@@ -512,23 +511,7 @@ fn texts(archive: &[u8]) -> Vec<Text> {
 }
 
 fn framed_text(archive: &[u8], offset: usize) -> Option<Text> {
-    if archive.get(offset..offset.checked_add(STRING_MARKER.len())?)? != STRING_MARKER {
-        return None;
-    }
-    let count_at = offset.checked_add(STRING_MARKER.len())?;
-    let first = *archive.get(count_at)?;
-    let (units, start) = if first == WIDE_STRING_COUNT {
-        let units = View::u16_le_at(archive, count_at.checked_add(1)?)?;
-        (usize::from(units), count_at.checked_add(3)?)
-    } else {
-        (usize::from(first), count_at.checked_add(1)?)
-    };
-    let end = start.checked_add(units.checked_mul(2)?)?;
-    if end > archive.len() {
-        return None;
-    }
-    let mut value = String::new();
-    decode_rendered_utf16(archive, start, units, &mut value)?;
+    let (value, end) = text_at(archive, offset)?;
     Some(Text { offset, end, value })
 }
 
