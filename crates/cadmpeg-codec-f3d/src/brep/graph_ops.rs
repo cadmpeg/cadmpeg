@@ -663,11 +663,11 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
                 by_region
             },
         );
-    let mut regions = HashSet::new();
+    let mut bodies = FastMap::<&BodyId, (bool, usize)>::default();
     for row in &asm.regions {
+        let (all_linked, edge_count) = bodies.entry(&row.body).or_insert((true, 0));
         let shells = shells.get(row.id.as_str()).map_or(&[][..], Vec::as_slice);
-        let mut edge_count = 0_usize;
-        let is_region = shells.iter().all(|shell| {
+        *all_linked &= shells.iter().all(|shell| {
             shell.wire_edges().next().is_none()
                 && faces_by_shell
                     .get(shell.id.as_str())
@@ -681,18 +681,17 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
                                 .flatten()
                                 .flat_map(|ring| edges_by_loop.get(ring).into_iter().flatten())
                                 .all(|edge| {
-                                    edge_count += 1;
+                                    *edge_count += 1;
                                     linked_edges.contains(edge)
                                 })
                     })
         });
-        if is_region && edge_count != 0 {
-            regions.insert(row.body.clone());
-        } else {
-            regions.remove(&row.body);
-        }
     }
-    regions
+    bodies
+        .into_iter()
+        .filter(|(_, (all_linked, edge_count))| *all_linked && *edge_count != 0)
+        .map(|(body, _)| body.clone())
+        .collect()
 }
 
 #[cfg(test)]
