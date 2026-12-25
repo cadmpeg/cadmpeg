@@ -94,6 +94,43 @@ fn a_suppressed_component_is_omitted() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("it is suppressed")));
+
+    // What it lacks says nothing about the document that is written.
+    let face = &mut ir.geometry.faces[0];
+    face.loops = cadmpeg_ir::topology::FaceLoops::PartialUnspecified {
+        loops: face.loops.stated().cloned().collect(),
+    };
+    let written = crate::writer::synthesis::plan_every_body(EncodeInput::new(&ir, None))
+        .expect("no body that is written lacks a face");
+    assert!(written
+        .losses
+        .iter()
+        .all(|loss| !["face.partial", "solid.partial"].contains(&loss.code.local_code())));
+}
+
+/// The outer shell holds a wire edge alone, so the void shell bounds no solid.
+#[test]
+fn a_void_shell_without_the_faces_of_its_outer_shell_is_no_solid() {
+    use cadmpeg_ir::topology::{BodyKind, Shell, ShellMember};
+
+    let mut ir = solid_cylinder();
+    let region = &mut ir.geometry.regions[0];
+    let mut outer = Shell::new(
+        "test:model:shell#outer".try_into().expect("a shell id"),
+        region.id.clone(),
+    );
+    let void = ir.geometry.shells[0].id.clone();
+    region.set_shells(vec![outer.id.clone(), void]);
+    let mut wire = ir.geometry.edges[0].clone();
+    wire.id = "test:model:edge#wire".try_into().expect("an edge id");
+    outer.members.push(ShellMember::WireEdge {
+        id: wire.id.clone(),
+    });
+    ir.geometry.edges.push(wire);
+    ir.geometry.shells.push(outer);
+    let read = read_back(&ir);
+    assert_eq!(read.faces.len(), ir.geometry.faces.len());
+    assert_ne!(read.bodies[0].kind, BodyKind::Solid);
 }
 
 /// The side and the upper cap share a circle, so a circle without a carrier

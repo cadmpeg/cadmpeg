@@ -230,11 +230,13 @@ fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
 
 #[test]
 fn an_offset_indicator_that_is_no_support_normal_selects_the_likely_side() {
-    for (indicator, height) in [
-        ("0,0,0", 2.0),
-        (".6,.8,0", 2.0),
-        ("0,0,.5", 2.0),
-        ("0,0,-.5", -2.0),
+    for (indicator, distance, height) in [
+        ("0,0,0", 2, 2.0),
+        (".6,.8,0", 2, 2.0),
+        ("0,0,.5", 2, 2.0),
+        ("0,0,-.5", 2, -2.0),
+        ("0,0,0", -2, -2.0),
+        ("0,0,-.5", -2, 2.0),
     ] {
         let result = decode(owned_test_file(&[
             OwnedTestEntity::new(128, 0, "SUPPORT", "00000000", UNIT_SQUARE),
@@ -243,7 +245,7 @@ fn an_offset_indicator_that_is_no_support_normal_selects_the_likely_side() {
                 0,
                 "OFFSET",
                 "00000000",
-                format!("140,{indicator},2,1;"),
+                format!("140,{indicator},{distance},1;"),
             ),
         ]));
 
@@ -251,11 +253,17 @@ fn an_offset_indicator_that_is_no_support_normal_selects_the_likely_side() {
         assert_eq!(
             point_on_surface(&result, &id, 0.0, 0.0).get(),
             Point3::new(0.0, 0.0, height),
-            "{indicator}"
+            "{indicator} {distance}"
         );
         let losses = &result.report().losses;
         assert_eq!(losses.len(), 1, "{losses:#?}");
         assert_eq!(losses[0].code, IgesLossCode::OffsetSideAssumed.kind());
+        let side = if height < 0.0 { "negative" } else { "positive" };
+        assert!(
+            losses[0].message.contains(&format!("the {side} side")),
+            "{}",
+            losses[0].message
+        );
         assert_valid_model(result.ir());
     }
 }
@@ -299,6 +307,33 @@ fn a_type_140_matrix_places_the_offset() {
     }
 }
 
+/// A Type 144 face at Directory sequence 15 on `second`, a Type 140 that the
+/// matrix moves by `shift` along z. Its support is `support` or the offset by 1
+/// from it. The boundary is a rectangle at `height` and states both curves as equal.
+fn face_on_an_offset(support: (i64, &str), second: &str, shift: i64, height: i64) -> DecodeResult {
+    let model = format!("106,1,5,{height},0.5,0.25,1.5,0.25,1.5,0.75,0.5,0.75,0.5,0.25;");
+    let pcurve = "106,1,5,0,0.25,0.25,0.75,0.25,0.75,0.75,0.25,0.75,0.25,0.25;";
+    let matrix = format!("124,1,0,0,0,0,1,0,0,0,0,1,{shift};");
+    decode(owned_test_file_with_fields(
+        &[
+            OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,0,0,0,2,0,0;"),
+            OwnedTestEntity::new(support.0, 0, "SUPPORT", "00010000", support.1),
+            OwnedTestEntity::new(140, 0, "FIRST", "00010000", "140,0,0,1,1,3;"),
+            OwnedTestEntity::new(140, 0, "SECOND", "00010000", second),
+            OwnedTestEntity::new(106, 63, "MODEL", "00010000", model),
+            OwnedTestEntity::new(106, 63, "PCURVE", "00010500", pcurve),
+            OwnedTestEntity::new(142, 0, "ON_SURF", "00010000", "142,0,7,11,9,3;"),
+            OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,7,1,0,13;"),
+            OwnedTestEntity::new(124, 0, "PLACE", "00010000", matrix),
+        ],
+        FIXTURE_GLOBAL,
+        DirectoryFields {
+            transforms: &[(7, 17)],
+            ..DirectoryFields::default()
+        },
+    ))
+}
+
 /// The rectangle from the origin to (2, 1), as a tabulated cylinder over a line
 /// and as a spline surface, both with source parameters from 0 to 1. A face on
 /// an offset of it, on an offset of that offset, and on a shifted offset states
@@ -310,35 +345,13 @@ fn a_boundary_on_an_offset_states_the_parameters_of_the_support() {
         128,
         "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,2,0,0,0,1,0,2,1,0,0,1,0,1;",
     );
-    let first = "140,0,0,1,1,3;";
     for (support, second, shift, height) in [
         (cylinder, "140,0,0,1,1,5;", 0, 2),
         (cylinder, "140,0,0,1,3,3;", 0, 3),
         (spline, "140,0,0,1,1,5;", 0, 2),
         (spline, "140,0,0,1,2,3;", 10, 12),
     ] {
-        let model = format!("106,1,5,{height},0.5,0.25,1.5,0.25,1.5,0.75,0.5,0.75,0.5,0.25;");
-        let pcurve = "106,1,5,0,0.25,0.25,0.75,0.25,0.75,0.75,0.25,0.75,0.25,0.25;";
-        let matrix = format!("124,1,0,0,0,0,1,0,0,0,0,1,{shift};");
-        let result = decode(owned_test_file_with_fields(
-            &[
-                OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,0,0,0,2,0,0;"),
-                OwnedTestEntity::new(support.0, 0, "SUPPORT", "00010000", support.1),
-                OwnedTestEntity::new(140, 0, "FIRST", "00010000", first),
-                OwnedTestEntity::new(140, 0, "SECOND", "00010000", second),
-                OwnedTestEntity::new(106, 63, "MODEL", "00010000", model),
-                OwnedTestEntity::new(106, 63, "PCURVE", "00010500", pcurve),
-                OwnedTestEntity::new(142, 0, "ON_SURF", "00010000", "142,0,7,11,9,3;"),
-                OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,7,1,0,13;"),
-                OwnedTestEntity::new(124, 0, "PLACE", "00010000", matrix),
-            ],
-            FIXTURE_GLOBAL,
-            DirectoryFields {
-                transforms: &[(7, 17)],
-                ..DirectoryFields::default()
-            },
-        ));
-
+        let result = face_on_an_offset(support, second, shift, height);
         let geometry = &result.ir().geometry;
         assert_eq!(
             geometry.faces.len(),
@@ -353,6 +366,70 @@ fn a_boundary_on_an_offset_states_the_parameters_of_the_support() {
             .iter()
             .all(|coedge| !coedge.pcurves.is_empty()));
         assert_lossless(&result);
+        assert_valid_model(result.ir());
+    }
+}
+
+/// The active parameters of the support start inside the boundary.
+#[test]
+fn a_boundary_on_a_placed_offset_stays_in_the_domain_of_the_support() {
+    let support = (
+        128,
+        "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,2,0,0,0,1,0,2,1,0,0.375,1,0,1;",
+    );
+    for (second, shift, height) in [("140,0,0,1,2,3;", 0, 2), ("140,0,0,1,2,3;", 10, 12)] {
+        let result = face_on_an_offset(support, second, shift, height);
+        assert!(result.ir().geometry.faces.is_empty());
+        assert!(reports_text(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain,
+            "declared support parameter bounds"
+        ));
+    }
+}
+
+/// A placed offset of a square with parameters from 1 to 2, and of a half
+/// cylinder. The indicator of the half cylinder points against the normal in
+/// the middle, and along the normal at the start.
+#[test]
+fn an_offset_of_a_placed_offset_reads_its_indicator_in_the_middle() {
+    let square = "128,1,1,1,1,0,0,1,0,0,1,1,2,2,1,1,2,2,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,1,2,1,2;";
+    let turn = "120,3,1,0,3.141592653589793;";
+    for (entity_type, support, indicator, side) in
+        [(128, square, "0,0,1", 1.0), (120, turn, "-1,2,0", -1.0)]
+    {
+        let result = decode(owned_test_file_with_fields(
+            &[
+                OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,5,0,0,5,0,1;"),
+                OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+                OwnedTestEntity::new(entity_type, 0, "SUPPORT", "00000000", support),
+                OwnedTestEntity::new(140, 0, "FIRST", "00000000", format!("140,{indicator},1,5;")),
+                OwnedTestEntity::new(
+                    140,
+                    0,
+                    "SECOND",
+                    "00000000",
+                    format!("140,{indicator},1,7;"),
+                ),
+                OwnedTestEntity::new(124, 0, "PLACE", "00010000", "124,1,0,0,0,0,1,0,0,0,0,1,9;"),
+            ],
+            FIXTURE_GLOBAL,
+            DirectoryFields {
+                transforms: &[(7, 11)],
+                ..DirectoryFields::default()
+            },
+        ));
+
+        let (_, definition) = constructed_surface(&result, "iges:model:surface#D9");
+        let ProceduralSurfaceDefinition::Offset(offset) = definition else {
+            panic!("{definition:?}");
+        };
+        assert_eq!(offset.distance().get(), side);
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == IgesLossCode::OffsetSideAssumed.kind()));
         assert_valid_model(result.ir());
     }
 }

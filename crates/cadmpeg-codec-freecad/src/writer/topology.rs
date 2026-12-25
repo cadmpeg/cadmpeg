@@ -557,6 +557,8 @@ pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<Written
         let mut shells = Vec::new();
         for (index, id) in region.stated_shells().enumerate() {
             let Some(shell) = shapes.shell(ir, id.as_str(), index != 0)? else {
+                // Void shells bound no solid without the outer one.
+                shapes.open |= index == 0;
                 continue;
             };
             let sense = if index == 0 {

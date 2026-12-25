@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 export from neutral bodies and product structure.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    lowering::lowering_report, output_empty, stale_current_geometry, without_partial_topology,
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
-    NativeDispositions,
+    lowering::lowering_report, output_empty, stale_current_geometry, without_faces_and_bodies,
+    without_partial_topology, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
+    ExportBody, NativeDispositions,
 };
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
@@ -165,7 +166,7 @@ pub(super) fn plan_without_history(
     let ir = input.ir;
     let mut body = plan(input)?;
     let mut losses = vec![FreecadLossCode::WriterHistoryOmitted.note(format!(
-        "FCStd export writes the evaluated bodies without their design history: {reason}"
+        "FCStd export leaves out the design history: {reason}"
     ))];
     losses.extend(stale_current_geometry(ir, "FCStd"));
     losses.append(&mut body.losses);
@@ -190,24 +191,38 @@ const OUT_OF_PRODUCT: &str = "every component that places it is out of the produ
 fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let ir = input.ir;
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
-    let (complete, mut losses) =
-        without_partial_topology(ir, "FCStd", "its shells are written as a compound")?
-            .map_or_else(|| (None, Vec::new()), |(ir, losses)| (Some(ir), losses));
-    let complete = complete.as_ref().unwrap_or(ir);
+    let presence = Presence::new(ir);
+    let absent = presence.absent_parts();
+    let absent_bodies: BTreeSet<&str> = absent.bodies.iter().map(|id| id.as_str()).collect();
+    let present = if absent_bodies.is_empty() {
+        Cow::Borrowed(ir)
+    } else {
+        Cow::Owned(without_faces_and_bodies(
+            ir,
+            &BTreeSet::new(),
+            &absent_bodies,
+            &mut None,
+        )?)
+    };
+    let (complete, mut losses) = match without_partial_topology(
+        &present,
+        "FCStd",
+        "its shells are written as a compound",
+    )? {
+        Some((complete, losses)) => (Cow::Owned(complete), losses),
+        None => (present, Vec::new()),
+    };
     let mut first_refused = losses.first().map(|loss| loss.message.clone());
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
-    let topology = super::topology::index(complete);
-    let presence = Presence::new(ir);
-    let absent = presence.absent_parts();
+    let topology = super::topology::index(&complete);
+    for id in &absent.bodies {
+        dropped(&mut losses, id.as_str(), OUT_OF_PRODUCT);
+    }
     for (index, body) in complete.geometry.bodies.iter().enumerate() {
-        if absent.bodies.contains(&body.id) {
-            dropped(&mut losses, body.id.as_str(), OUT_OF_PRODUCT);
-            continue;
-        }
-        let written = match super::topology::body(&topology, complete, body) {
+        let written = match super::topology::body(&topology, &complete, body) {
             Ok(result) => result,
             Err(error) => {
                 dropped(&mut losses, body.id.as_str(), &error.to_string());

@@ -1108,29 +1108,70 @@ fn inline_placement(
         .map(SolvedSurfaceGeometry::Transformed)
 }
 
-/// The support of an offset by `distance` under `transform`, and the distance
-/// from it. A reflection reverses the normal of the placed support.
+/// The placed copy of a support that an offset under a matrix names.
+struct PlacedSupport {
+    geometry: SolvedSurfaceGeometry,
+    /// The distance from the copy. A reflection reverses the normal of the
+    /// copy.
+    distance: FiniteReal,
+    /// The parameter bounds of the support, on the parameters of the copy.
+    bounds: Option<RecordBounds>,
+}
+
 fn placed_offset_support(
     index: &ModelIndex<'_>,
     support: &Surface,
     transform: cadmpeg_ir::transform::Transform,
     distance: FiniteReal,
-) -> Option<(SolvedSurfaceGeometry, FiniteReal)> {
-    let solved = support.geometry.solved()?;
-    let distance = FiniteReal::new(distance.get() * similarity_orientation(transform)?)?;
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<PlacedSupport>, CodecError> {
+    let Some((solved, orientation)) = support
+        .geometry
+        .solved()
+        .zip(similarity_orientation(transform))
+    else {
+        return Ok(None);
+    };
     let definition = index
         .procedural_surface_for_surface(support.id.as_str(), cadmpeg_ir::index::StandardIndex)
         .map(ProceduralSurface::definition);
-    let placed = match definition {
+    let (geometry, bounds) = match definition {
         // The solved form of a swept surface does not have the parameters of
         // its construction. An inline placement of it states no source
         // parameters to a boundary.
         Some(
             ProceduralSurfaceDefinition::Extrusion(_) | ProceduralSurfaceDefinition::Revolution(_),
-        ) => inline_placement(transform, solved),
-        _ => placed_carrier(transform, solved),
+        ) => (inline_placement(transform, solved), knot_bounds(solved)),
+        _ => (
+            placed_carrier(transform, solved),
+            super::trimming::surface_parameter_bounds(index, &support.id, ctx)?,
+        ),
     };
-    Some((placed?, distance))
+    let Some((geometry, distance)) = geometry.zip(FiniteReal::new(distance.get() * orientation))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(PlacedSupport {
+        geometry,
+        distance,
+        bounds: bounds.and_then(|bounds| RecordBounds::try_new(bounds).ok()),
+    }))
+}
+
+/// The parameters over which the knots of a spline surface define it.
+fn knot_bounds(solved: &SolvedSurfaceGeometry) -> Option<[Option<f64>; 4]> {
+    let SolvedSurfaceGeometry::Nurbs(surface) = solved else {
+        return None;
+    };
+    let ends = |knots: &KnotVector, degree: u32| {
+        let knots = knots.as_slice();
+        let degree = usize::try_from(degree).ok()?;
+        let last = knots.len().checked_sub(degree + 1)?;
+        Some([knots.get(degree).copied(), knots.get(last).copied()])
+    };
+    let [u0, u1] = ends(surface.u_knots(), surface.u_degree())?;
+    let [v0, v1] = ends(surface.v_knots(), surface.v_degree())?;
+    Some([u0, u1, v0, v1])
 }
 
 const TYPE128_CHUNK: usize = 16;
@@ -2967,10 +3008,11 @@ pub(super) fn project(
             };
             let mut offset_support = support_id;
             let mut offset_distance = signed_distance;
+            let mut offset_bounds = None;
             let mut placed_support = None;
             if transform != cadmpeg_ir::transform::Transform::identity() {
-                let Some((placed, distance)) =
-                    placed_offset_support(&index, support, transform, signed_distance)
+                let Some(placed) =
+                    placed_offset_support(&index, support, transform, signed_distance, ctx)?
                 else {
                     super::push_geometry_loss(
                         &mut losses,
@@ -2984,8 +3026,9 @@ pub(super) fn project(
                     &crate::ids::Stem::directory(entry.sequence)
                         .tail(crate::ids::Word::PlacedSource),
                 );
-                offset_distance = distance;
-                placed_support = Some(placed);
+                offset_distance = placed.distance;
+                offset_bounds = placed.bounds;
+                placed_support = Some(placed.geometry);
             }
             let construction =
                 crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence));
@@ -3029,7 +3072,7 @@ pub(super) fn project(
                     format_args!(
                         "the Type 140 offset indicator is not the unit support normal or its \
                          negation; the surface is offset to the {} side of its support",
-                        if orientation < 0.0 {
+                        if signed_distance.get() < 0.0 {
                             "negative"
                         } else {
                             "positive"
@@ -3069,7 +3112,7 @@ pub(super) fn project(
             let procedural = ProceduralSurface::new(
                 construction,
                 ProceduralSurfaceDefinition::Offset(admitted_payload),
-                None,
+                offset_bounds,
             );
             staged.push((surface, Some(procedural)));
             decoded.insert(entry.sequence);
