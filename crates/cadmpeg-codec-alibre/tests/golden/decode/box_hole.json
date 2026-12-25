@@ -4773,8 +4773,11 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "box_hole",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "7B1A3330-B157-4891-9F6A-2BF247292320"
+            },
             "kind": "file"
           },
           "units": {
@@ -5102,9 +5105,17 @@
     "source": {
       "attributes": {
         "acis_save_format_version": "3300",
+        "creation_author": "default user",
+        "creation_time": "23 Nov 2026 17:40:03 GMT",
         "kernel_family": "acis",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "23 Nov 2026 17:40:03 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "23 Nov 2026 17:40:03 GMT",
+        "minor_version_number": "1",
         "product_family": "Alibre, Inc",
-        "product_version": "ACIS 33.0.1 NT"
+        "product_version": "ACIS 33.0.1 NT",
+        "step_file_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
         "dialects": {
@@ -5183,7 +5194,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, LIGHT_CONFIGURATION_DATA",
+        "message": "streams without a decoder: HOLE_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -6145,7 +6156,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "41ad9a2a6c5503f9bdb9639d1fbb799552a889a3b85acc9be2ab54fd06635636",
+    "content_digest": "3e7b696c459bf672bc470d1a64c0255382df3e7e94216c335c3be3472b50eafd",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},
