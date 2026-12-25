@@ -15,6 +15,7 @@ mod component_copies;
 mod design_v11;
 mod display_precedence;
 mod distance_joints;
+mod draft_outlines;
 mod drawing_facts;
 mod edge_sizes;
 mod expressions;

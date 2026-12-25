@@ -292,6 +292,18 @@ sha256 = "6ffd425f911b2eac0cdfdc301a8ee8b0bdbeb03ffa8345ab0d180b16b74dd36f"
 notes = "Blank-document Draft wires, rectangle, circle, arc, polygons, B-spline, and point, each with a placement of its own, and Part extrusions of the filled rectangle and of the closed wire. The generator compares each shape with the one its properties state."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/draft_profiles.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_draft_profiles_fixture.py"
+license = "CC0-1.0"
+sha256 = "3fb5ba6f113490ffb70d9819cc2a85e6f7d8d6860f9af6988a36b2638b80f030"
+notes = "Blank-document extrusions, a revolution, and a pad of filled Draft rectangles, circles, wires, polygons, a B-spline, and a text of the DejaVu Sans font. The generator compares the volumes with arithmetic."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/draft_clones.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
