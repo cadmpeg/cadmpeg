@@ -704,6 +704,7 @@ fn a_spline_whose_knot_multiplicities_overflow_is_unread() {
 #[test]
 fn a_shared_sketch_goes_in_before_its_user_and_moves_the_folders() {
     use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
+    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
     use cadmpeg_ir::design::ids::ContainerId;
     use cadmpeg_ir::design::refs::Member;
     use cadmpeg_test_support::design::{bare_feature, feature_id, sketch_id};

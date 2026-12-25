@@ -279,6 +279,7 @@ fn extrude_with(state: impl Fn(&mut cadmpeg_ir::design::feature::Feature)) -> Ca
 
 #[test]
 fn an_extrude_with_a_state_that_no_item_holds_is_not_written_as_complete() {
+    use cadmpeg_ir::design::construction::Construction;
     use cadmpeg_ir::design::ops::assembly::AssemblyContext;
 
     let placement = Construction::new(Vec::new(), None);
