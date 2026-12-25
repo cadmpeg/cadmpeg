@@ -1560,3 +1560,83 @@ fn locked_node_without_colour_keeps_sub_transparency_over_body_colour() {
         assert_eq!(rgba, expected, "mismatch for as_assembly={as_assembly}");
     }
 }
+
+#[test]
+fn library_body_defined_in_inactive_config_builds_with_appearance_in_active_config() {
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config1")
+        .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart1")
+        .open("part")
+        .open("/include library/shared/body0")
+        .colour([255, 0, 0])
+        .open("body0sub0");
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close().open("body0sub1").colour([0, 0, 255]);
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close()
+        .close()
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .open("part")
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &[]);
+    s.separator().trailer_and_end();
+
+    let pkg = part_package(&s.into_bytes());
+    let result = EdrawingsCodec
+        .decode(&mut Cursor::new(&pkg), &DecodeOptions::default())
+        .expect("decode succeeds");
+    assert!(result.report().geometry_transferred());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|l| l.code != crate::loss::EdrawingsLossCode::ModelNoGeometry.kind()));
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.faces.len(), 6);
+    let body_color = ir.geometry.bodies[0].color.expect("body color");
+    assert_near(body_color.r(), 1.0);
+    assert_near(body_color.b(), 0.0);
+    let blue_faces = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|f| {
+            f.color
+                .is_some_and(|c| (c.b() - 1.0).abs() < 1e-3 && c.r() < 1e-3)
+        })
+        .count();
+    assert_eq!(blue_faces, 3);
+    assert!(validate_neutral(ir).expect("validate").is_ok());
+}
