@@ -54,6 +54,7 @@ pub(crate) fn ordinals<'a>(
             order.positions.extend(found.positions);
             order.datum_envelopes.extend(found.datum_envelopes);
             order.leaders.extend(found.leaders);
+            order.items.extend(found.items);
         }
     }
     order

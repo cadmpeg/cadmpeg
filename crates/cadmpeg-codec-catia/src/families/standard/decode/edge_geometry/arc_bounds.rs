@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic branch admission from face-local spatial bounds.
 
+use cadmpeg_ir::eval::edge_range::conic_angle_within;
+use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -34,32 +37,19 @@ pub(in crate::families::standard::decode) fn bounded_circle_branch(
     endpoints: [Point3; 2],
     bounds: &[Option<StandardFaceBounds>; 2],
 ) -> Option<(UnitVector3, Vector3, [f64; 2])> {
-    if !center.is_finite()
-        || !radius.is_finite()
-        || radius <= 0.0
-        || bounds.iter().all(Option::is_none)
-    {
-        return None;
-    }
-    if endpoints.into_iter().any(|point| {
-        let delta = point.vector_from(center);
-        !point.is_finite()
-            || delta.dot(*axis.as_raw()).abs() > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
-            || (delta.norm() - radius).abs() > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
-    }) {
+    if bounds.iter().all(Option::is_none) {
         return None;
     }
     let mut candidates = [None, None];
     for (slot, axis) in [axis, axis.reversed()].into_iter().enumerate() {
         let reference = cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw());
         let tangent = axis.as_raw().cross(reference);
-        let angle = |point: Point3| {
-            let delta = point.vector_from(center);
-            delta.dot(tangent).atan2(delta.dot(reference))
-        };
-        let start = angle(endpoints[0]);
-        let sweep = (angle(endpoints[1]) - start).rem_euclid(std::f64::consts::TAU);
-        if !start.is_finite() || !sweep.is_finite() || sweep <= 0.0 {
+        let circle = CircleCurve::try_new(center, *axis.as_raw(), reference, radius).ok()?;
+        let circle = SolvedCurveGeometry::Circle(circle);
+        let angle = |point| conic_angle_within(&circle, point, ANALYTIC_CURVE_ENDPOINT_TOLERANCE);
+        let start = angle(endpoints[0])?;
+        let sweep = (angle(endpoints[1])? - start).rem_euclid(std::f64::consts::TAU);
+        if sweep <= 0.0 {
             continue;
         }
         let Some(range) = crate::nurbs::canonical_periodic_range([start, start + sweep]) else {

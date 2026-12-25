@@ -379,68 +379,6 @@ pub(crate) enum DesignFormOrder {
     Unknown,
 }
 
-rewrite_native_scalar!(DesignFormReferenceRole);
-rewrite_native_scalar!(DesignFormListRole);
-rewrite_native_record!(DesignFormList, []; {source, role, declared_count, members});
-rewrite_native_record!(DesignFormListMember, []; {ordinal, reference});
-rewrite_native_record!(DesignFormPosition, []; {source, observation, ordinal});
-rewrite_native_record!(DesignFormOrderClaim, []; {order, members});
-rewrite_native_record!(DesignFormClosure, []; {members, order, certainty});
-rewrite_native_record!(DesignFormResourceState, []; {resource, availability});
-rewrite_native_scalar!(DesignFormAvailability);
-rewrite_native_scalar!(DesignFormKnownOrder);
-rewrite_native_scalar!(DesignFormOrder);
-rewrite_native_record!(DesignFormEvidence, []; {direct_references, reference_runs, lists, positions, orders, cardinalities, closures, resources, resource_states, references, observations, associations, membership});
-rewrite_native_record!(DesignFormReference, []; {source, role, ordinal, group, inline_type_guid, target, resource});
-rewrite_native_record!(DesignFormSegment, []; {target, segment, asset_guid});
-rewrite_native_record!(DesignFormDocument, []; {target, segment, asset_guid, target_type_guid, link_name, version});
-rewrite_native_record!(DesignFormVersion, []; {key, urn});
-rewrite_native_record!(DesignFormResource, []; {source, entry});
-rewrite_native_record!(DesignFormAssociation, []; {cage, resource});
-rewrite_native_record!(DesignFormObservation, []; {paths, binding});
-rewrite_native_record!(DesignFormDecoded, []; {cage, resource});
-rewrite_native_record!(DesignFormUndecoded, []; {resource, availability});
-rewrite_native_record!(DesignFormComplete, []; {members, order, certainty});
-rewrite_native_record!(DesignFormPartial, []; {cardinality, order, members});
-rewrite_native_record!(DesignFormMember, []; {observation, ordinal});
-rewrite_native_enum!(DesignFormTarget, []; {Null, Unreadable, Unvisited, Local(id), Segment(segment), Document(document)}; native target_value);
-rewrite_native_enum!(DesignFormBinding, []; {Decoded(decoded), Undecoded(undecoded), Unresolved}; native binding_value);
-rewrite_native_enum!(DesignFormMembership, []; {Complete(complete), Partial(partial)});
-
-fn target_value(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    value: &mut serde_json::Value,
-    map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
-    if value.get("kind").and_then(serde_json::Value::as_str) == Some("local") {
-        if let Some(value) = value.get_mut("value") {
-            NativeId::rewrite_native_value(ctx, value, map)?;
-        }
-    }
-    Ok(())
-}
-
-fn binding_value(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    value: &mut serde_json::Value,
-    map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
-    let kind = value
-        .get("kind")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    if let Some(value) = value.get_mut("value") {
-        match kind.as_deref() {
-            Some("decoded") => DesignFormDecoded::rewrite_native_value(ctx, value, map)?,
-            Some("undecoded") => DesignFormUndecoded::rewrite_native_value(ctx, value, map)?,
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -201,8 +201,9 @@ cadmpeg_ir::loss_codes! {
     /// A solid was written as unjoined trimmed surfaces for a version that
     /// defines no manifold solid B-rep.
     WriterSolidUnjoined => "writer.solid-unjoined",
-    /// The faces of a sheet shell that no shared edge or vertex joins were
-    /// written as one shell for each joined group.
+    /// The faces of a sheet body that has several shells, or whose one shell is
+    /// not all joined, were written as one shell for each group that shared
+    /// edges or vertices join.
     WriterShellSplit => "writer.shell-split",
     /// A loop was written with coedges that do not meet end to end, in the
     /// order the document lists them.

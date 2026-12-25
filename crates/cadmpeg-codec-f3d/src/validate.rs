@@ -97,6 +97,36 @@ fn design_stream(id: &str) -> &str {
     ids::native_stream(id).unwrap_or(ids::DEFAULT_STREAM)
 }
 
+/// The type table of the segment whose `BulkStream` is `stream`, in stored
+/// order.
+fn type_table<'a>(
+    native: &'a native::F3dNative,
+    stream: &str,
+) -> Vec<&'a records::entity_header::SegmentType> {
+    let segment = stream.strip_suffix("BulkStream.dat");
+    let mut rows = native
+        .design_types
+        .iter()
+        .filter(|row| design_stream(row.id()).strip_suffix("MetaStream.dat") == segment)
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.byte_offset);
+    rows
+}
+
+/// The row of the type table `rows` that `class_tag` selects, where it
+/// registers `entity`.
+fn registered_row<'a>(
+    rows: &[&'a records::entity_header::SegmentType],
+    class_tag: &records::references::DesignClassTag,
+    entity: u64,
+) -> Option<&'a records::entity_header::SegmentType> {
+    let row = *rows.get(class_tag.dynamic_ordinal()?)?;
+    row.entities
+        .values()
+        .any(|registered| *registered == entity)
+        .then_some(row)
+}
+
 /// Report whether a native `stream` scope contains the design `entry`, either
 /// directly or below the definition key of an archive member.
 fn design_stream_contains_entry(stream: &str, entry: &str) -> bool {

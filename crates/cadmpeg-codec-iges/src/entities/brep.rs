@@ -2,6 +2,7 @@
 //! Explicit IGES B-rep topology projection.
 
 use super::composite::CompositeIndex;
+use super::curve_uses::{agreed_range, AgreedRange};
 use super::geometry::{entry_transform, ProjectionOutcome};
 use super::pointer;
 use super::trimming::{chain_ends, mapped_pcurve_ends, pcurve_geometry};
@@ -13,12 +14,7 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
-use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
-use cadmpeg_ir::geometry::{
-    pcurve::{Pcurve, PcurveGeometry},
-    CurveGeometry,
-};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -95,13 +91,6 @@ struct SurfaceSupport<'a> {
     id: &'a SurfaceId,
     geometry: &'a cadmpeg_ir::geometry::SurfaceGeometry,
     factor: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SourceEdgeSelectionError {
-    NoMatch,
-    Ambiguous,
-    ResourceLimit(cadmpeg_core::decode::ResourceLimit),
 }
 
 #[derive(Debug)]
@@ -189,64 +178,6 @@ fn topology_vertex(
     Ok(Some(
         vertex_ids.entry((list, index)).or_insert(vertex_id).clone(),
     ))
-}
-
-fn source_edge_for_vertices<'a>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &'a CadIr,
-    candidates: &[usize],
-    curve_geometry: &CurveGeometry,
-    natural_start: Point3,
-    natural_end: Point3,
-    tolerance: f64,
-) -> Result<&'a Edge, SourceEdgeSelectionError> {
-    let mut matching = None;
-    for edge in candidates
-        .iter()
-        .filter_map(|position| ir.geometry.edges.get(*position))
-    {
-        let Some(range) = edge.param_range() else {
-            continue;
-        };
-        let Some(start) = finite_or_refusal(
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-                ctx,
-                curve_geometry,
-                range[0],
-            ))
-            .map_err(SourceEdgeSelectionError::ResourceLimit)?,
-        )
-        .map_err(SourceEdgeSelectionError::ResourceLimit)?
-        else {
-            continue;
-        };
-        let start_agrees =
-            cadmpeg_ir::math::Point3::distance(start.get(), natural_start) <= tolerance;
-        if !start_agrees {
-            continue;
-        }
-        let Some(end) = finite_or_refusal(
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-                ctx,
-                curve_geometry,
-                range[1],
-            ))
-            .map_err(SourceEdgeSelectionError::ResourceLimit)?,
-        )
-        .map_err(SourceEdgeSelectionError::ResourceLimit)?
-        else {
-            continue;
-        };
-        let endpoints_agree =
-            cadmpeg_ir::math::Point3::distance(end.get(), natural_end) <= tolerance;
-        if endpoints_agree {
-            if matching.is_some() {
-                return Err(SourceEdgeSelectionError::Ambiguous);
-            }
-            matching = Some(edge);
-        }
-    }
-    matching.ok_or(SourceEdgeSelectionError::NoMatch)
 }
 
 /// The neutral uses of one Type 508 parameter-curve collection, in the
@@ -862,17 +793,17 @@ fn stage_brep_body<'a, 'entry>(
                             valid = false;
                             break;
                         };
-                        let source_edge = match source_edge_for_vertices(
-                            ctx,
-                            ir,
-                            candidates,
-                            &curve.geometry,
-                            natural_start,
-                            natural_end,
-                            shared.tolerance,
-                        ) {
-                            Ok(source_edge) => source_edge,
-                            Err(SourceEdgeSelectionError::NoMatch) => {
+                        let edges = candidates
+                            .iter()
+                            .filter_map(|position| ir.geometry.edges.get(*position)?.param_range())
+                            .map(|range| (range, Some([natural_start, natural_end]), ()));
+                        let agreed = match curve.geometry.solved() {
+                            Some(geometry) => agreed_range(ctx, geometry, edges, shared.tolerance)?,
+                            None => AgreedRange::Unstated,
+                        };
+                        let range = match agreed {
+                            AgreedRange::Stated(range, ()) => range,
+                            AgreedRange::Unstated => {
                                 super::push_geometry_loss(
                                     &mut losses,
                                     entry,
@@ -884,7 +815,7 @@ fn stage_brep_body<'a, 'entry>(
                                 valid = false;
                                 break;
                             }
-                            Err(SourceEdgeSelectionError::Ambiguous) => {
+                            AgreedRange::Different => {
                                 super::push_geometry_loss(
                                     &mut losses,
                                     entry,
@@ -896,17 +827,12 @@ fn stage_brep_body<'a, 'entry>(
                                 valid = false;
                                 break;
                             }
-                            Err(SourceEdgeSelectionError::ResourceLimit(limit)) => {
-                                return Err(limit.into());
-                            }
                         };
                         let id = crate::ids::edge(&stem.child(edge_key.0).slot(edge_key.1 + 1));
                         added_curves.insert(curve_id.as_str().to_owned());
                         let carrier = match cadmpeg_ir::topology::EdgeCarrier::new(
                             Some(curve_id),
-                            source_edge
-                                .param_range()
-                                .map(cadmpeg_ir::units::FiniteVector::get),
+                            Some(range.get()),
                         ) {
                             Ok(carrier) => carrier,
                             Err(error) => {
@@ -1856,27 +1782,21 @@ pub(super) fn project(
         for (sequence, _) in &shell_uses {
             referenced_closed_shells.insert(*sequence);
         }
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => (entry.transform != 0).then_some(transform),
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => (entry.transform != 0).then_some(transform),
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    super::push_geometry_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
 
         body_definitions.push(BodyDefinition {
             entry,

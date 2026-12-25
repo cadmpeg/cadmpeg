@@ -55,6 +55,7 @@ mod selection_fixtures;
 mod spatial_transition;
 mod sweep_paths;
 mod typed_regions;
+mod unnamed_split;
 mod unprofiled_curves;
 mod whole_sketch;
 
@@ -1471,6 +1472,7 @@ fn deleted_profile_family_requires_one_complete_multi_face_carrier() {
 }
 
 mod after_state_picks;
+mod body_circle_rings;
 mod carrier_boundaries;
 
 fn linked_state(

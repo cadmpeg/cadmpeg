@@ -13,6 +13,7 @@ use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_fr
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
+use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::sketches::Sketch;
 use crate::history::body_closures::stable_ref;
 use crate::history::brep_source::historical_brep_source;
@@ -22,13 +23,14 @@ use crate::history::face_recipe::own_name::named_faces;
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::face_resolution::effective_faces;
 use crate::history::face_selections::extrude_selection_state;
-use crate::history::feature_states::{last_state_in, FeatureStates};
 use crate::history::recipe_index::RecipeTopologyCache;
+use crate::history_records::states::unique_history_state;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
 use crate::ids::{document_prefix, native_stream};
 use crate::records::entity_header::DesignFeatureTimeline;
+use crate::records::feature::component_item::can_change_bodies;
 use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 use crate::records::recipes::DesignComponentNamingSpace;
@@ -127,13 +129,7 @@ pub(crate) fn bind(
     if inputs.places.is_empty() {
         return Ok(found);
     }
-    let order = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
-    let features = FeatureStates::new(
-        inputs.scopes,
-        &order.positions,
-        inputs.histories,
-        inputs.scope_histories,
-    );
+    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
     for extrusion in extrusions {
         let ends = match &extrusion.travel.sides {
             TravelSides::One(end) => [Some(end), None],
@@ -156,7 +152,7 @@ pub(crate) fn bind(
             let Some(operand) = sole(members) else {
                 continue;
             };
-            let face = inputs.face(extrusion, (group, places, *offset), operand, &features)?;
+            let face = inputs.face(extrusion, (group, places, *offset), operand, &ordinals)?;
             if face.is_some() || places.same_component() {
                 clear(operand);
             }
@@ -186,7 +182,7 @@ impl Inputs<'_> {
         extrusion: &Extrusion<'_>,
         (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, Option<f64>),
         operand: &DesignFaceOperand,
-        features: &FeatureStates<'_>,
+        ordinals: &ScopeOrder<'_>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
         let names_own_face = operand
             .recipe_references
@@ -216,9 +212,11 @@ impl Inputs<'_> {
         )
         .and_then(|component| component.history(document_prefix(&group.id), self.histories))
         .and_then(|position| {
-            let (_, state) = last_state_in(features.before(extrusion.scope), position)?;
             let history = &self.histories[position];
-            Some((history, history.states().get(state)?))
+            Some((
+                history,
+                self.entered_state(extrusion.scope, history, ordinals)?,
+            ))
         });
         match entered {
             Some(entered) => {
@@ -315,6 +313,117 @@ impl Inputs<'_> {
             face: crate::history::input_states::face(sample),
             by_own_name: confirmed.is_none(),
         }))
+    }
+
+    /// The state of `history` before `scope`: that of the last timeline item
+    /// before it with a scope that commits to the history. The highest state of
+    /// the scopes of one item is the state after it. The state is open where a
+    /// scope of that item can commit to several histories, and where a scope
+    /// that is no timeline item stores no state or no current result, or has no
+    /// known position.
+    fn entered_state<'h>(
+        &self,
+        scope: &DesignParameterScope,
+        history: &'h AsmHistory,
+        ordinals: &ScopeOrder<'_>,
+    ) -> Option<&'h AsmDeltaState> {
+        let stream = native_stream(&scope.id)?;
+        let position = ordinals.item_position(stream, scope.record_index)?;
+        let mut last: Option<(u64, Option<i64>)> = None;
+        for other in self.in_stream(stream) {
+            let bound = self.history_of(stream, other);
+            if bound.is_some_and(|bound| bound != history.id) {
+                continue;
+            }
+            let Some(at) = self.position(stream, other, ordinals) else {
+                if other.component_unread && bound.is_some() {
+                    return None;
+                }
+                continue;
+            };
+            if at >= position || last.is_some_and(|(held, _)| held > at) {
+                continue;
+            }
+            let is_item = ordinals.is_item(stream, other.record_index);
+            let state = match other.history_state_id() {
+                Some(id) if history.states().iter().any(|state| state.state_id == id) => {
+                    let commits =
+                        bound.is_some() || unique_history_state(self.histories, id).is_some();
+                    let holds = other
+                        .tail_flags
+                        .is_none_or(|flags| !flags.no_result && !flags.rolled_back);
+                    (commits && (is_item || holds)).then_some(id)
+                }
+                _ if !is_item && bound.is_some() => None,
+                _ => continue,
+            };
+            last = Some(match last {
+                Some((held, highest)) if held == at => (
+                    at,
+                    highest
+                        .zip(state)
+                        .map(|(highest, state)| highest.max(state)),
+                ),
+                _ => (at, state),
+            });
+        }
+        let state_id = last?.1?;
+        sole(
+            history
+                .states()
+                .iter()
+                .filter(|state| state.state_id == state_id),
+        )
+    }
+
+    fn in_stream<'s>(&'s self, stream: &'s str) -> impl Iterator<Item = &'s DesignParameterScope> {
+        self.scopes
+            .iter()
+            .filter(move |scope| native_stream(&scope.id) == Some(stream))
+    }
+
+    /// The history that `scope` binds. The scopes of one component that an item
+    /// creates commit to one history, which any of them can bind.
+    fn history_of(&self, stream: &str, scope: &DesignParameterScope) -> Option<&str> {
+        let bound =
+            |scope: &DesignParameterScope| self.scope_histories.get(&scope.id).map(String::as_str);
+        bound(scope).or_else(|| {
+            let collection = scope.component_item?.collection.value;
+            let mut histories = self
+                .in_stream(stream)
+                .filter(|other| {
+                    other
+                        .component_item
+                        .is_some_and(|created| created.collection.value == collection)
+                })
+                .filter_map(bound);
+            let first = histories.next()?;
+            histories.all(|other| other == first).then_some(first)
+        })
+    }
+
+    /// The position of the timeline item to which `scope` belongs. A scope that
+    /// is no item belongs to the item that links it. One that changes bodies and
+    /// that no item links belongs to the item that creates its component.
+    fn position(
+        &self,
+        stream: &str,
+        scope: &DesignParameterScope,
+        ordinals: &ScopeOrder<'_>,
+    ) -> Option<u64> {
+        let listed = |record| ordinals.item_position(stream, record);
+        listed(scope.record_index).or_else(|| {
+            if !can_change_bodies(scope) {
+                return None;
+            }
+            self.in_stream(stream)
+                .filter(|other| other.linked_scopes.contains(&scope.record_index))
+                .find_map(|other| listed(other.record_index))
+                .or_else(|| {
+                    let item = u64::from(scope.component_item?.item.value);
+                    ordinals.items.get(&(stream, item)).copied()
+                })
+        })
     }
 
     /// The planes of the end caps of `extrusion`, in the frame of its component:

@@ -4417,8 +4417,7 @@ fn form_typed_serializers(
         let primary_type = bytes
             .get(offset + 4..offset + 7)
             .and_then(|tag| std::str::from_utf8(tag).ok())
-            .and_then(|tag| tag.parse::<usize>().ok())
-            .and_then(|tag| tag.checked_sub(256))
+            .and_then(crate::records::references::tagged_row)
             .and_then(|index| types.type_guids.get(index));
         if primary_type.is_some_and(|guid| guid.eq_ignore_ascii_case(FORM_SERIALIZER_TYPE_GUID)) {
             if let Some(record) = View::u32_le_at(bytes, offset + 7) {

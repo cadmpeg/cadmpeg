@@ -29,10 +29,10 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use super::owned_patch::surface_fit;
 use super::standard_carriers::rolling_ball_form;
-use crate::edge_sections::first_by_id;
 use crate::edge_sections::support::Support;
 use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL;
 use crate::loss::{identity_statement, CatiaLossCode};
+use crate::places::first_by_id;
 
 /// Intervals between the points of an edge that bound the used domain.
 const EDGE_STEPS: u32 = 8;

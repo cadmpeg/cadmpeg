@@ -1002,6 +1002,57 @@ impl DesignRectangularPatternConstruction {
     }
 }
 
+/// Instance key of the seed position of a pattern.
+pub(crate) const COMPONENT_PATTERN_SEED_KEY: u32 = 1;
+
+/// The occurrences that the prologue of a component pattern lists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentPatternRun {
+    pub(crate) seeds: Vec<DesignOccurrenceKey>,
+    /// The positions that hold copies, in stored order.
+    pub(crate) instances: Vec<DesignComponentPatternInstance>,
+    /// Occurrence steps of the scope that place no listed occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unlisted_steps: Vec<u32>,
+}
+
+/// The copies of the seeds at one position of a component pattern.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentPatternInstance {
+    /// Instance key, as in the suppressed-instance list of the payload.
+    pub(crate) key: u32,
+    /// One copy for each seed, in seed order.
+    pub(crate) copies: Vec<DesignComponentPatternCopy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentPatternCopy {
+    pub(crate) step_record_index: u32,
+    pub(crate) occurrence_guid: DesignOccurrenceKey,
+}
+
+impl DesignComponentPatternRun {
+    /// Whether each instance holds one copy for each seed at a distinct key.
+    pub(crate) fn is_consistent(&self) -> bool {
+        let mut keys = std::collections::HashSet::from([COMPONENT_PATTERN_SEED_KEY]);
+        !self.seeds.is_empty()
+            && self.instances.iter().all(|instance| {
+                instance.key != 0
+                    && keys.insert(instance.key)
+                    && instance.copies.len() == self.seeds.len()
+            })
+    }
+
+    /// The key of the instance at the one-based `position` of the run.
+    pub(crate) fn key(&self, position: u32) -> Option<u32> {
+        let position = usize::try_from(position).ok()?.checked_sub(1)?;
+        self.instances.get(position).map(|instance| instance.key)
+    }
+}
+
 /// Serialized placements of one linearized rectangular-pattern instance run.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(try_from = "DesignRectangularPatternInstancesWire")]
@@ -1699,8 +1750,6 @@ mod tests {
         assert!(DesignRectangularPatternConstruction::try_from(wire).is_err());
     }
 }
-
-mod identity_rewrite;
 
 /// Type GUID and version of the `PathPattern` settings record.
 pub(crate) const PATH_PATTERN_SETTINGS_TYPE: (&str, u32) =

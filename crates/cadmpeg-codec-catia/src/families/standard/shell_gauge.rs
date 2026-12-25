@@ -9,18 +9,14 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{
-    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{FaceId, LoopId, VertexId};
 use cadmpeg_ir::topology::reversal::reverse_uses;
-use cadmpeg_ir::topology::{Coedge, Face, LoopBoundary, PcurveUse, Sense};
+use cadmpeg_ir::topology::{Coedge, Face, PcurveUse, Sense};
+
+use crate::places::Places;
 
 const DISPLAY_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
 const MIN_DISPLAY_NORMAL_DOT: f64 = 0.3;
-const EDGE_SAMPLES: usize = 8;
-const EDGE_SAMPLE_LAST: u32 = 7;
-
-type SampledRing = Vec<[f64; 3]>;
 
 /// Direct every boundary component by its display triangles, or by the stored
 /// sense of its planar faces when it has none, and take each face sense from
@@ -30,7 +26,7 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     ir: &mut CadIr,
 ) -> Result<(), CodecError> {
     let admission = admission.into();
-    let index = IrIndex::new(ir);
+    let index = Places::new(ir);
     let triangles = face_triangle_map(ir);
     let mut votes = HashMap::new();
     for face in &ir.geometry.faces {
@@ -146,7 +142,7 @@ impl LoopVotes {
 fn planar_loop_readings<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     ir: &CadIr,
-    index: &IrIndex,
+    index: &Places,
     wanted: &HashSet<&LoopId>,
 ) -> Result<HashMap<LoopId, bool>, CodecError> {
     let mut readings = HashMap::new();
@@ -154,11 +150,9 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
         if !face.loops.stated().any(|loop_id| wanted.contains(loop_id)) {
             continue;
         }
-        let surface = index
-            .surfaces
-            .get(&face.surface)
-            .and_then(|&position| ir.geometry.surfaces[position].geometry.solved());
-        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface else {
+        let surface = index.surface(ir, &face.surface);
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.and_then(SurfaceGeometry::solved)
+        else {
             continue;
         };
         let normal = plane.frame().axis().as_raw();
@@ -168,10 +162,11 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
         };
         let mut rings = Vec::new();
         for loop_id in face.loops.stated() {
-            let Some(ring) = loop_ring(admission, ir, index, loop_id)? else {
+            let Some(ring) = index.loop_ring(admission, ir, loop_id)? else {
                 rings.clear();
                 break;
             };
+            let ring: Vec<[f64; 3]> = ring.points.into_iter().map(Into::into).collect();
             let doubled_area = dot(newell(&ring), normal);
             let width = doubled_area.abs() / perimeter(&ring);
             rings.push((loop_id, doubled_area, width));
@@ -202,7 +197,7 @@ struct DisplayBoundary {
 }
 
 impl DisplayBoundary {
-    fn new(ir: &CadIr, index: &IrIndex, face: &Face, triangles: &[Triangle]) -> Self {
+    fn new(ir: &CadIr, index: &Places, face: &Face, triangles: &[Triangle]) -> Self {
         let mut ordinals = HashMap::new();
         let mut points = Vec::new();
         let mut edges = HashSet::new();
@@ -229,7 +224,7 @@ impl DisplayBoundary {
         );
         let mut corners = HashMap::new();
         for vertex in loop_vertices(ir, index, face) {
-            let Some(position) = vertex_point(ir, index, vertex) else {
+            let Some(position) = index.vertex_point(ir, vertex).map(<[f64; 3]>::from) else {
                 continue;
             };
             let nearest = next
@@ -282,7 +277,7 @@ impl DisplayBoundary {
 
 fn loop_vertices<'ir>(
     ir: &'ir CadIr,
-    index: &'ir IrIndex,
+    index: &'ir Places,
     face: &'ir Face,
 ) -> impl Iterator<Item = &'ir VertexId> {
     face.loops
@@ -294,7 +289,7 @@ fn loop_vertices<'ir>(
 
 fn loop_coedges<'ir>(
     ir: &'ir CadIr,
-    index: &'ir IrIndex,
+    index: &'ir Places,
     loop_id: &LoopId,
 ) -> impl Iterator<Item = &'ir Coedge> {
     index
@@ -309,7 +304,7 @@ fn loop_coedges<'ir>(
 /// The start and end vertex of `coedge` in its own direction.
 fn coedge_ends<'ir>(
     ir: &'ir CadIr,
-    index: &IrIndex,
+    index: &Places,
     coedge: &Coedge,
 ) -> Option<(&'ir VertexId, &'ir VertexId)> {
     let edge = ir.geometry.edges.get(*index.edges.get(&coedge.edge)?)?;
@@ -319,7 +314,7 @@ fn coedge_ends<'ir>(
 fn display_loop_votes<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     ir: &CadIr,
-    index: &IrIndex,
+    index: &Places,
     boundary: &DisplayBoundary,
     loop_id: &LoopId,
 ) -> Result<LoopVotes, CodecError> {
@@ -340,10 +335,13 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
             (None, Some(_)) => votes.against += 1,
             (None, None) => {}
             (Some(with), Some(against)) => {
-                let Some((samples, true)) = sample_coedge(admission, ir, index, &coedge.id)? else {
+                let Some(&edge) = index.edges.get(&coedge.edge) else {
                     continue;
                 };
-                let middle = samples[samples.len() / 2];
+                let Some(middle) = index.point_along(admission, ir, edge, 0.5)? else {
+                    continue;
+                };
+                let middle = middle.into();
                 match boundary
                     .distance(with, middle)
                     .total_cmp(&boundary.distance(against, middle))
@@ -359,7 +357,7 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
 }
 
 /// The loops joined by shared edges, in loop order.
-fn loop_components(ir: &CadIr, index: &IrIndex) -> Vec<Vec<LoopId>> {
+fn loop_components(ir: &CadIr, index: &Places) -> Vec<Vec<LoopId>> {
     let loops = &ir.geometry.loops;
     let uses = loops.iter().enumerate().flat_map(|(position, loop_)| {
         loop_coedges(ir, index, &loop_.id).map(move |coedge| (position, &coedge.edge))
@@ -375,7 +373,7 @@ fn loop_components(ir: &CadIr, index: &IrIndex) -> Vec<Vec<LoopId>> {
 fn display_sense<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     ir: &CadIr,
-    index: &IrIndex,
+    index: &Places,
     face: &Face,
     triangles: &[Triangle],
 ) -> Result<Option<Sense>, CodecError> {
@@ -458,154 +456,10 @@ fn surface_normal_at<'ctx, 'arena: 'ctx>(
     Ok(unit([normal.x * side, normal.y * side, normal.z * side]))
 }
 
-struct IrIndex {
-    loops: HashMap<LoopId, usize>,
-    coedges: HashMap<CoedgeId, usize>,
-    edges: HashMap<EdgeId, usize>,
-    vertices: HashMap<VertexId, usize>,
-    points: HashMap<PointId, usize>,
-    curves: HashMap<CurveId, usize>,
-    surfaces: HashMap<SurfaceId, usize>,
-    pcurves: HashMap<PcurveId, usize>,
-}
+pub(crate) type Triangle = [[f64; 3]; 3];
 
-impl IrIndex {
-    fn new(ir: &CadIr) -> Self {
-        Self {
-            loops: ir
-                .geometry
-                .loops
-                .iter()
-                .enumerate()
-                .map(|(index, loop_)| (loop_.id.clone(), index))
-                .collect(),
-            coedges: ir
-                .geometry
-                .coedges
-                .iter()
-                .enumerate()
-                .map(|(index, coedge)| (coedge.id.clone(), index))
-                .collect(),
-            edges: ir
-                .geometry
-                .edges
-                .iter()
-                .enumerate()
-                .map(|(index, edge)| (edge.id.clone(), index))
-                .collect(),
-            vertices: ir
-                .geometry
-                .vertices
-                .iter()
-                .enumerate()
-                .map(|(index, vertex)| (vertex.id.clone(), index))
-                .collect(),
-            points: ir
-                .geometry
-                .points
-                .iter()
-                .enumerate()
-                .map(|(index, point)| (point.id.clone(), index))
-                .collect(),
-            curves: ir
-                .geometry
-                .curves
-                .iter()
-                .enumerate()
-                .map(|(index, curve)| (curve.id.clone(), index))
-                .collect(),
-            surfaces: ir
-                .geometry
-                .surfaces
-                .iter()
-                .enumerate()
-                .map(|(index, surface)| (surface.id.clone(), index))
-                .collect(),
-            pcurves: ir
-                .geometry
-                .pcurves
-                .iter()
-                .enumerate()
-                .map(|(index, pcurve)| (pcurve.id.clone(), index))
-                .collect(),
-        }
-    }
-}
-
-fn sample_coedge<'ctx, 'arena: 'ctx>(
-    admission: EvaluationAdmission<'ctx, 'arena>,
-    ir: &CadIr,
-    index: &IrIndex,
-    coedge_id: &CoedgeId,
-) -> Result<Option<(SampledRing, bool)>, CodecError> {
-    let Some(&coedge_index) = index.coedges.get(coedge_id) else {
-        return Ok(None);
-    };
-    let Some(coedge) = ir.geometry.coedges.get(coedge_index) else {
-        return Ok(None);
-    };
-    let Some(&edge_index) = index.edges.get(&coedge.edge) else {
-        return Ok(None);
-    };
-    let Some(edge) = ir.geometry.edges.get(edge_index) else {
-        return Ok(None);
-    };
-    let reversed = matches!(coedge.sense, Sense::Reversed);
-    if let (Some(curve_id), Some(range)) = (edge.curve(), edge.param_range()) {
-        if let Some(curve) = index.curves.get(curve_id).map(|&i| &ir.geometry.curves[i]) {
-            let [start, end] = range.get();
-            let mut samples = Vec::with_capacity(EDGE_SAMPLES);
-            let mut sampled = true;
-            for step in 0..EDGE_SAMPLES {
-                let Ok(step) = u32::try_from(step) else {
-                    sampled = false;
-                    break;
-                };
-                let fraction = f64::from(step) / f64::from(EDGE_SAMPLE_LAST);
-                let parameter = start + (end - start) * fraction;
-                match cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(admission, &curve.geometry, parameter),
-                )?) {
-                    Ok(Some(point)) => {
-                        let point = point.get();
-                        samples.push([point.x, point.y, point.z]);
-                    }
-                    Ok(None) => {
-                        sampled = false;
-                        break;
-                    }
-                    Err(limit) => return Err(limit.into()),
-                }
-            }
-            if sampled {
-                if reversed {
-                    samples.reverse();
-                }
-                return Ok(Some((samples, true)));
-            }
-        }
-    }
-    let Some(ends) = edge.ends.as_ref() else {
-        return Ok(None);
-    };
-    let (start, end) = ends.along(coedge.sense);
-    let (Some(start), Some(end)) = (vertex_point(ir, index, start), vertex_point(ir, index, end))
-    else {
-        return Ok(None);
-    };
-    Ok(Some((vec![start, end], false)))
-}
-
-fn vertex_point(ir: &CadIr, index: &IrIndex, vertex_id: &VertexId) -> Option<[f64; 3]> {
-    let vertex = ir.geometry.vertices.get(*index.vertices.get(vertex_id)?)?;
-    let point = ir.geometry.points.get(*index.points.get(&vertex.point)?)?;
-    let position = point.position().get();
-    Some([position.x, position.y, position.z])
-}
-
-type Triangle = [[f64; 3]; 3];
-
-fn face_triangle_map(ir: &CadIr) -> HashMap<FaceId, Vec<Triangle>> {
+/// The display triangles that name each face.
+pub(crate) fn face_triangle_map(ir: &CadIr) -> HashMap<FaceId, Vec<Triangle>> {
     let mut triangles = HashMap::<FaceId, Vec<Triangle>>::new();
     for tessellation in &ir.model.tessellations {
         let vertices = tessellation.vertices();
@@ -645,35 +499,7 @@ fn face_triangle_map(ir: &CadIr) -> HashMap<FaceId, Vec<Triangle>> {
     triangles
 }
 
-fn loop_ring<'ctx, 'arena: 'ctx>(
-    admission: EvaluationAdmission<'ctx, 'arena>,
-    ir: &CadIr,
-    index: &IrIndex,
-    loop_id: &LoopId,
-) -> Result<Option<SampledRing>, CodecError> {
-    let Some(&loop_index) = index.loops.get(loop_id) else {
-        return Ok(None);
-    };
-    let LoopBoundary::Ring(ring) = &ir.geometry.loops[loop_index].boundary else {
-        return Ok(None);
-    };
-    let mut points = Vec::new();
-    for coedge_id in ring.coedges() {
-        let Some((mut samples, _)) = sample_coedge(admission, ir, index, coedge_id)? else {
-            return Ok(None);
-        };
-        if !points.is_empty() {
-            samples.remove(0);
-        }
-        points.extend(samples);
-    }
-    if points.len() >= 2 && points.first() == points.last() {
-        points.pop();
-    }
-    Ok((points.len() >= 3).then_some(points))
-}
-
-fn reverse_loop(ir: &mut CadIr, index: &IrIndex, loop_id: &LoopId) -> Result<(), CodecError> {
+fn reverse_loop(ir: &mut CadIr, index: &Places, loop_id: &LoopId) -> Result<(), CodecError> {
     let Some(&loop_index) = index.loops.get(loop_id) else {
         return Ok(());
     };
@@ -757,9 +583,55 @@ fn segment_distance(start: [f64; 3], end: [f64; 3], point: [f64; 3]) -> f64 {
 use super::point_run::{dot, sub};
 use cadmpeg_ir::math::array::cross;
 
+/// Display triangles over the first loop of each face, in the direction of that
+/// loop.
+#[cfg(test)]
+pub(crate) fn attach_loop_mesh(ir: &mut CadIr) {
+    use cadmpeg_ir::tessellation::{
+        Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
+    };
+
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    let mut groups = Vec::new();
+    let index = Places::new(ir);
+    for face in &ir.geometry.faces {
+        let loop_id = face.loops.stated().next().expect("cube loop");
+        let ring = index
+            .loop_ring(EvaluationAdmission::Standard, ir, loop_id)
+            .expect("cube ring")
+            .expect("cube ring")
+            .points;
+        let start = u32::try_from(triangles.len()).expect("triangle ordinal");
+        let base = u32::try_from(vertices.len()).expect("vertex ordinal");
+        vertices.extend_from_slice(&ring);
+        let count = u32::try_from(ring.len()).expect("ring length");
+        for offset in 1..count - 1 {
+            triangles.push([base, base + offset, base + offset + 1]);
+        }
+        let end = u32::try_from(triangles.len()).expect("triangle ordinal");
+        groups.push(
+            TessellationTriangleGroup::new(None, (start..end).collect()).with_face(face.id.clone()),
+        );
+    }
+    let mesh = TessellationMesh::from_list_lanes(vertices, triangles, None).expect("mesh");
+    let tessellation = Tessellation::new(
+        TessellationId::mint("catia:standard:tessellation#cube").expect("tessellation identity"),
+        mesh,
+        Vec::new(),
+    )
+    .expect("tessellation")
+    .with_triangle_groups(groups)
+    .expect("triangle groups");
+    ir.model.tessellations.push(tessellation);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{orient_shells, reverse_loop, IrIndex, DISPLAY_VERTEX_TOLERANCE_MM};
+    use super::{
+        attach_loop_mesh, orient_shells, reverse_loop, Places, DISPLAY_VERTEX_TOLERANCE_MM,
+    };
+    use crate::test_support::test_geometry::line_pcurve;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::examples::unit_cube;
@@ -787,7 +659,7 @@ mod tests {
     }
 
     fn reverse_faces(ir: &mut CadIr, faces: std::ops::Range<usize>) {
-        let index = IrIndex::new(ir);
+        let index = Places::new(ir);
         let loops: Vec<LoopId> = ir.geometry.faces[faces]
             .iter()
             .flat_map(|face| face.loops.stated().cloned())
@@ -811,7 +683,7 @@ mod tests {
 
     #[test]
     fn a_reversed_loop_traverses_each_pcurve_backwards() {
-        use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+        use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
         use cadmpeg_ir::ids::PcurveId;
         use cadmpeg_ir::math::Point2;
         use cadmpeg_ir::topology::PcurveUse;
@@ -827,9 +699,7 @@ mod tests {
         let id = PcurveId::mint("catia:test:pcurve#0").expect("pcurve id");
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
-            geometry: PcurveGeometry::Line(
-                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("line"),
-            ),
+            geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
             metadata: PcurveMetadata::general(
                 None,
                 cadmpeg_ir::units::FiniteVector::new([0.25, 0.75]),
@@ -848,7 +718,7 @@ mod tests {
                 .map(super::DirectedParameterRange::endpoints)
         };
 
-        let lookup = IrIndex::new(&ir);
+        let lookup = Places::new(&ir);
         reverse_loop(&mut ir, &lookup, &loop_id).expect("reverse loop");
         assert_ne!(ir.geometry.coedges[index].sense, sense);
         assert_eq!(traversed(&ir), Some([0.75, 0.25]));
@@ -1104,44 +974,6 @@ mod tests {
         ir.geometry.coedges.extend(extra.geometry.coedges);
         ir.geometry.loops.extend(extra.geometry.loops);
         ir.geometry.faces.extend(extra.geometry.faces);
-    }
-
-    fn attach_loop_mesh(ir: &mut CadIr) {
-        let mut vertices = Vec::new();
-        let mut triangles = Vec::new();
-        let mut groups = Vec::new();
-        let index = IrIndex::new(ir);
-        for face in &ir.geometry.faces {
-            let loop_id = face.loops.stated().next().expect("cube loop");
-            let ring = super::loop_ring(EvaluationAdmission::Standard, ir, &index, loop_id)
-                .expect("cube ring")
-                .expect("cube ring");
-            let start = u32::try_from(triangles.len()).expect("triangle ordinal");
-            let base = u32::try_from(vertices.len()).expect("vertex ordinal");
-            for point in &ring {
-                vertices.push(Point3::new(point[0], point[1], point[2]));
-            }
-            let count = u32::try_from(ring.len()).expect("ring length");
-            for offset in 1..count - 1 {
-                triangles.push([base, base + offset, base + offset + 1]);
-            }
-            let end = u32::try_from(triangles.len()).expect("triangle ordinal");
-            groups.push(
-                TessellationTriangleGroup::new(None, (start..end).collect())
-                    .with_face(face.id.clone()),
-            );
-        }
-        let mesh = TessellationMesh::from_list_lanes(vertices, triangles, None).expect("mesh");
-        let tessellation = Tessellation::new(
-            TessellationId::mint("catia:standard:tessellation#cube")
-                .expect("tessellation identity"),
-            mesh,
-            Vec::new(),
-        )
-        .expect("tessellation")
-        .with_triangle_groups(groups)
-        .expect("triangle groups");
-        ir.model.tessellations.push(tessellation);
     }
 
     /// One face over `points` with one loop through the edges of each entry of

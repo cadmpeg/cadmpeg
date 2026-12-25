@@ -73,8 +73,9 @@ fn typed_from_bare_display(parameter: &crate::design_read::parameters::Parameter
     else {
         return false;
     };
-    crate::design_v11::bare_display_number(&parameter.expression).is_some_and(|number| {
-        (length.get() - number).abs() <= BARE_DISPLAY_MATCH_TOLERANCE * number.abs().max(1.0)
+    crate::history::literals::DisplayNumber::of(&parameter.expression).is_some_and(|shown| {
+        (length.get() - shown.number).abs()
+            <= BARE_DISPLAY_MATCH_TOLERANCE * shown.number.abs().max(1.0)
     })
 }
 
@@ -523,7 +524,7 @@ pub(crate) fn apply_to_parameters(
                 PmiDimensionSubtype::Diameter | PmiDimensionSubtype::Radial
             );
             let text = if round {
-                crate::design_v11::display_body(&parameter.expression)
+                crate::history::literals::DimensionText::of(&parameter.expression).number
             } else {
                 parameter.expression.as_str()
             };
@@ -1025,18 +1026,9 @@ fn candidate_maps(payload: &[u8]) -> impl Iterator<Item = (&str, usize)> {
 fn guid_before(payload: &[u8], offset: usize) -> Option<&str> {
     let start = offset.checked_sub(36)?;
     let bytes = payload.get(start..offset)?;
-    if bytes.get(8) != Some(&b'-')
-        || bytes.get(13) != Some(&b'-')
-        || bytes.get(18) != Some(&b'-')
-        || bytes.get(23) != Some(&b'-')
-        || !bytes
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| matches!(index, 8 | 13 | 18 | 23) || byte.is_ascii_hexdigit())
-    {
-        return None;
-    }
-    std::str::from_utf8(bytes).ok()
+    std::str::from_utf8(bytes)
+        .ok()
+        .filter(|text| cadmpeg_core::text::is_guid_hyphenated(text))
 }
 
 /// `Ok(None)` rejects the value, including when `parse.work` runs out; the

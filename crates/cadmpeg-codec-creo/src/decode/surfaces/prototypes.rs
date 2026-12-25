@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface prototype parameters and first-instance prototype surfaces.
 
+use crate::decode::source_carriers::SurfaceRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
 use crate::lane_refusal::JoinedLaneRecords;
@@ -16,7 +17,6 @@ use crate::legacy_geometry::LegacySurfaceNamespace;
 use crate::surface::cylinder_frame_readers::CylinderRotationFrame;
 use crate::surface::SurfaceParameterRecord;
 
-use super::super::native::annotate;
 use super::super::sweep::nurbs::interpolation_spline_surface;
 use crate::vecmath::{dot, local_system_lanes};
 
@@ -752,31 +752,17 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
         if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(record.offset),
-            "first_instance_surface_prototype",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}:{}",
-                        section.name(),
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            SurfaceRecord {
+                section: section.name(),
+                offset: record.offset,
+                tag: "first_instance_surface_prototype",
+                object: format_args!("{}:{}", section.name(), row.id),
             },
         )?;
         transferred += 1;
@@ -884,8 +870,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
         else {
             continue;
         };
-        let cache =
-            cache.get_or_insert_with(|| crate::scalar::ScalarCache::from_section_checked(payload));
+        let cache = cache.get_or_insert_with(|| crate::scalar::ScalarCache::from_section(payload));
         let Some(replay) =
             crate::surface::decode_positional_spline_replay(&parameter.body, prototype, cache)?
         else {
@@ -925,31 +910,17 @@ pub(in super::super) fn transfer_positional_spline_replays(
         if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(parameter.body_offset),
-            "positional_spline_prototype_replay",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}:{}",
-                        section.name(),
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            SurfaceRecord {
+                section: section.name(),
+                offset: parameter.body_offset,
+                tag: "positional_spline_prototype_replay",
+                object: format_args!("{}:{}", section.name(), row.id),
             },
         )?;
         transferred += 1;
@@ -1102,31 +1073,21 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
         if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            "legacy_ascii",
-            cadmpeg_core::decode::u64_from_index(carrier.offset),
-            "legacy_surface_prototype_carrier",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}{}",
-                        carrier.namespace.source_prefix(),
-                        carrier.surface_id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            SurfaceRecord {
+                section: "legacy_ascii",
+                offset: carrier.offset,
+                tag: "legacy_surface_prototype_carrier",
+                object: format_args!(
+                    "{}{}",
+                    carrier.namespace.source_prefix(),
+                    carrier.surface_id
+                ),
             },
         )?;
         transferred += 1;

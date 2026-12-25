@@ -299,24 +299,27 @@ fn path_maps_onto_once(
     forward != reverse
 }
 
-struct MappedGeneratorPaths {
+struct MappedFacePaths {
+    /// A stored path of the edge names one of its faces.
     supplied: bool,
     paths: Vec<[[f64; 3]; 2]>,
 }
 
-/// The first and last chart point of each constant-`u` path of `row` in a
-/// placed cylindrical face chart, mapped to model space.
-fn mapped_cylinder_generator_paths(
+/// The first and the last chart point of each stored path of `row`, mapped to
+/// model space through the placed chart of its face. `admits` selects the face
+/// charts and the chart paths. The endpoints of a path that stores samples
+/// between them state no chord, so only its samples count.
+fn mapped_face_paths(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     model_surfaces: &ModelSurfaceIndex<'_>,
     source_carriers: &SourceUnitCarriers,
     row: &crate::curve::CurveTopologyRow,
-) -> Result<MappedGeneratorPaths, CodecError> {
-    let sampled = scan.curves.stores_interior_samples(row.id);
-    let mut chart_paths = Vec::<(u32, Vec<[f64; 2]>)>::new();
-    for (curve_id, faces, face_0_endpoints, face_1_endpoints) in scan
-        .curves
+    admits: impl Fn(&SolvedSurfaceGeometry, &[[f64; 2]]) -> bool,
+) -> Result<MappedFacePaths, CodecError> {
+    let curves = &scan.curves;
+    let sampled = curves.stores_interior_samples(row.id);
+    let endpoint_records = curves
         .pcurves
         .iter()
         .map(|pcurve| {
@@ -327,70 +330,49 @@ fn mapped_cylinder_generator_paths(
                 pcurve.face_1_endpoints,
             )
         })
-        .chain(scan.curves.bound_prototype_pcurves.iter().map(|pcurve| {
+        .chain(curves.bound_prototype_pcurves.iter().map(|pcurve| {
             (
                 pcurve.curve_id,
                 pcurve.faces,
                 pcurve.face_0_endpoints,
                 pcurve.face_1_endpoints,
             )
-        }))
+        }));
+    let mut chart_paths = Vec::<(std::num::NonZeroU32, Vec<[f64; 2]>)>::new();
+    for (_, faces, face_0_endpoints, face_1_endpoints) in
+        endpoint_records.filter(|(curve_id, ..)| *curve_id == row.id && !sampled)
     {
-        if curve_id != row.id || sampled {
-            continue;
-        }
         let endpoint_sets =
             canonicalized_pcurve_endpoints(scan, faces, face_0_endpoints, face_1_endpoints);
         for (face, endpoints) in faces.into_iter().zip(endpoint_sets) {
-            if let Some(face) = face {
-                chart_paths.push((face.get(), endpoints.to_vec()));
-            }
+            chart_paths.extend(face.map(|face| (face, endpoints.to_vec())));
         }
     }
-    for pcurve in scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .filter(|pcurve| pcurve.curve_id == row.id)
-    {
-        for (side, face) in pcurve.faces.into_iter().enumerate() {
-            chart_paths.push((
-                face,
-                pcurve.samples.iter().map(|sample| sample[side]).collect(),
-            ));
-        }
-    }
-    let mut paths_supplied = false;
-    let mut paths = Vec::new();
-    for (face, samples) in chart_paths {
-        if !row.faces.contains(&std::num::NonZeroU32::new(face)) {
+    for pcurve in &curves.two_chart_pcurves {
+        if pcurve.curve_id != row.id {
             continue;
         }
-        paths_supplied = true;
-        let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
+        for (side, face) in pcurve.faces.into_iter().enumerate() {
+            let samples = || pcurve.samples.iter().map(|sample| sample[side]).collect();
+            chart_paths.extend(std::num::NonZeroU32::new(face).map(|face| (face, samples())));
+        }
+    }
+    chart_paths.retain(|(face, _)| row.faces.contains(&Some(*face)));
+    let mut paths = Vec::new();
+    for (face, samples) in &chart_paths {
+        let [first, .., last] = samples.as_slice() else {
             continue;
         };
-        if samples.len() < 2
-            || !samples.iter().all(|sample| {
-                (sample[0] - first[0]).abs()
-                    <= EPS_GENERATOR_PATH_PARAMETER * sample[0].abs().max(first[0].abs()).max(1.0)
-            })
-        {
-            continue;
-        }
-        let Some(surface) = model_surfaces.unique(face) else {
+        let Some(surface) = model_surfaces.unique(face.get()) else {
             continue;
         };
         let geometry = source_carriers.surface_geometry(surface);
-        if !matches!(
-            geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
-        ) {
+        if !matches!(geometry, SurfaceGeometry::Solved(solved) if admits(solved, samples)) {
             continue;
         }
         let mut mapped = [[0.0; 3]; 2];
         let mut complete = true;
-        for (slot, uv) in mapped.iter_mut().zip([*first, *last]) {
+        for (slot, uv) in mapped.iter_mut().zip([first, last]) {
             match cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, geometry, uv[0], uv[1]),
             )?)? {
@@ -402,9 +384,39 @@ fn mapped_cylinder_generator_paths(
             paths.push(mapped);
         }
     }
-    Ok(MappedGeneratorPaths {
-        supplied: paths_supplied,
+    Ok(MappedFacePaths {
+        supplied: !chart_paths.is_empty(),
         paths,
+    })
+}
+
+/// Whether a chart path runs along one generator of a cylinder.
+fn is_cylinder_generator_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]) -> bool {
+    matches!(surface, SolvedSurfaceGeometry::Cylinder(_))
+        && path.first().is_some_and(|first| {
+            path.iter().all(|sample| {
+                (sample[0] - first[0]).abs()
+                    <= EPS_GENERATOR_PATH_PARAMETER * sample[0].abs().max(first[0].abs()).max(1.0)
+            })
+        })
+}
+
+/// Whether a chart path is straight on a plane.
+fn is_straight_plane_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]) -> bool {
+    let (SolvedSurfaceGeometry::Plane(_), [first, inner @ .., last]) = (surface, path) else {
+        return false;
+    };
+    let chord = [last[0] - first[0], last[1] - first[1]];
+    let length = chord[0].hypot(chord[1]);
+    let scale = path
+        .iter()
+        .flatten()
+        .map(|value| value.abs())
+        .fold(1.0, f64::max);
+    inner.iter().all(|sample| {
+        let offset = [sample[0] - first[0], sample[1] - first[1]];
+        (chord[0] * offset[1] - chord[1] * offset[0]).abs()
+            <= EPS_GENERATOR_PATH_PARAMETER * scale * length
     })
 }
 
@@ -437,76 +449,6 @@ fn one_plane([first, second]: [PlaneEquation; 2]) -> bool {
         .map(f64::abs)
         .fold(1.0, f64::max);
     offset.abs() <= EPS_COPLANAR_OFFSET * scale
-}
-
-/// Each native pcurve endpoint pair of `row` mapped through its placed planar
-/// face chart. A path with samples between its endpoints is not a chord and
-/// maps to no pair.
-fn mapped_planar_face_paths(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    model_surfaces: &ModelSurfaceIndex<'_>,
-    source_carriers: &SourceUnitCarriers,
-    row: &crate::curve::CurveTopologyRow,
-) -> Result<Vec<[[f64; 3]; 2]>, CodecError> {
-    let records = scan
-        .curves
-        .pcurves
-        .iter()
-        .map(|pcurve| {
-            (
-                pcurve.curve_id,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            )
-        })
-        .chain(scan.curves.bound_prototype_pcurves.iter().map(|pcurve| {
-            (
-                pcurve.curve_id,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            )
-        }));
-    let sampled = scan.curves.stores_interior_samples(row.id);
-    let mut paths = Vec::new();
-    for (curve_id, faces, face_0_endpoints, face_1_endpoints) in records {
-        if curve_id != row.id || sampled {
-            continue;
-        }
-        let endpoint_sets =
-            canonicalized_pcurve_endpoints(scan, faces, face_0_endpoints, face_1_endpoints);
-        for (face, endpoints) in faces.into_iter().zip(endpoint_sets) {
-            let Some(face) = face.filter(|face| row.faces.contains(&Some(*face))) else {
-                continue;
-            };
-            let Some(surface) = model_surfaces.unique(face.get()) else {
-                continue;
-            };
-            let geometry = source_carriers.surface_geometry(surface);
-            if !matches!(
-                geometry,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-            ) {
-                continue;
-            }
-            let mut mapped = [[0.0; 3]; 2];
-            let mut complete = true;
-            for (slot, uv) in mapped.iter_mut().zip(endpoints) {
-                match cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::surface_point(ctx, geometry, uv[0], uv[1]),
-                )?)? {
-                    Some(point) => *slot = [point.x, point.y, point.z],
-                    None => complete = false,
-                }
-            }
-            if complete {
-                paths.push(mapped);
-            }
-        }
-    }
-    Ok(paths)
 }
 
 /// The identities of the curves of `ir`.
@@ -576,18 +518,25 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             };
             let line = match shared {
                 SharedCarrier::Plane(faces) => {
-                    let paths =
-                        mapped_planar_face_paths(ctx, scan, &model_surfaces, source_carriers, row)?;
-                    coplanar_face_edge_line(faces, points, &paths)
-                        .map(|line| (line, "coplanar_face_pcurve_line"))
-                }
-                SharedCarrier::Cylinder(faces) => {
-                    let mapped = mapped_cylinder_generator_paths(
+                    let mapped = mapped_face_paths(
                         ctx,
                         scan,
                         &model_surfaces,
                         source_carriers,
                         row,
+                        is_straight_plane_path,
+                    )?;
+                    coplanar_face_edge_line(faces, points, &mapped.paths)
+                        .map(|line| (line, "coplanar_face_pcurve_line"))
+                }
+                SharedCarrier::Cylinder(faces) => {
+                    let mapped = mapped_face_paths(
+                        ctx,
+                        scan,
+                        &model_surfaces,
+                        source_carriers,
+                        row,
+                        is_cylinder_generator_path,
                     )?;
                     shared_cylinder_generator_line(faces, points, mapped.supplied, &mapped.paths)
                         .map(|line| (line, "shared_cylinder_generator_line"))
@@ -1025,15 +974,17 @@ mod tests {
         });
         let paths = |scan: &crate::container::ContainerScan<'_>| {
             crate::decode::with_service_context(|ctx| {
-                super::mapped_planar_face_paths(
+                super::mapped_face_paths(
                     ctx,
                     scan,
                     &ModelSurfaceIndex::new(&surfaces),
                     &SourceUnitCarriers::default(),
                     &row,
+                    super::is_straight_plane_path,
                 )
             })
             .expect("bounded chart evaluation")
+            .paths
         };
         assert_eq!(paths(&scan).len(), 2);
         scan.curves.two_chart_pcurves = vec![curve::TwoChartPcurveSamples {
@@ -1217,12 +1168,13 @@ mod tests {
             )
         }));
         let mapped = crate::decode::with_service_context(|ctx| {
-            super::mapped_cylinder_generator_paths(
+            super::mapped_face_paths(
                 ctx,
                 &scan,
                 &crate::decode::analytic::pcurves::ModelSurfaceIndex::new(&ir.geometry.surfaces),
                 &crate::decode::source_carriers::SourceUnitCarriers::default(),
                 &row,
+                super::is_cylinder_generator_path,
             )
         })
         .expect("bounded chart evaluation");
@@ -1235,6 +1187,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn plane_paths_keep_straight_chart_paths() {
+        let mut scan = crate::test_support::empty_container_scan();
+        let samples = |middle| {
+            let point = |uv| [uv, uv];
+            vec![point([0.0, 0.0]), point(middle), point([4.0, 2.0])]
+        };
+        scan.curves.two_chart_pcurves = [[2.0, 1.0], [2.0, 1.5]]
+            .into_iter()
+            .map(|middle| curve::TwoChartPcurveSamples {
+                curve_id: 10,
+                faces: [1, 3],
+                samples: samples(middle),
+                offset: 0,
+            })
+            .collect();
+        let row = curve::CurveTopologyRow {
+            id: 10,
+            type_byte: 1,
+            feature_id: 0,
+            directions: [0x01, 0xf6],
+            faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
+            next_edges: [10, 10],
+            offset: 0,
+        };
+        let mut ir = CadIr::empty();
+        ir.geometry
+            .surfaces
+            .push(crate::test_support::xy_plane_surface(1));
+        let mapped = crate::decode::with_service_context(|ctx| {
+            super::mapped_face_paths(
+                ctx,
+                &scan,
+                &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+                &SourceUnitCarriers::default(),
+                &row,
+                super::is_straight_plane_path,
+            )
+        })
+        .expect("bounded chart evaluation");
+        assert_eq!(mapped.paths, [[[0.0, 0.0, 0.0], [4.0, 2.0, 0.0]]]);
     }
 
     #[test]
@@ -1569,12 +1564,13 @@ mod tests {
             offset: 0,
         };
         let mapped = crate::decode::with_service_context(|ctx| {
-            super::mapped_cylinder_generator_paths(
+            super::mapped_face_paths(
                 ctx,
                 &scan,
                 &ModelSurfaceIndex::new(&[]),
                 &SourceUnitCarriers::default(),
                 &row,
+                super::is_cylinder_generator_path,
             )
         })
         .expect("bounded chart evaluation");

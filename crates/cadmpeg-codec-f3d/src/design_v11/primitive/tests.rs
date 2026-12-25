@@ -10,7 +10,9 @@ use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
-use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
+use crate::design_v11::body::tests::{
+    group, names, noted_with, reference, referring, scope, Document, Stated,
+};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::primitives::{
@@ -430,6 +432,72 @@ fn a_box_reads_its_placement_before_its_owners_whatever_the_target_group_positio
     }
 }
 
+/// A 2 by 3 by 4 box offset by `offset_x` along the x axis of a stored frame
+/// that lies in the support frame of `placement`, whose record is 255.
+fn supported_box(offset_x: f64, placement: Option<DesignPlacementConstruction>) -> Stated {
+    let mut stored: DesignBoxPrimitive = json::from_value(cadmpeg_core::json!({
+        "length":2.0,"length_record_index":61,"length_offset":0,
+        "width":3.0,"width_record_index":62,"width_offset":0,
+        "height":4.0,"height_record_index":63,"height_offset":0,
+        "offset_x":offset_x,"offset_x_record_index":64,"offset_x_offset":0,
+        "offset_y":0.0,"offset_y_record_index":65,"offset_y_offset":0,
+        "operation":"new_body","operation_offset":0
+    }))
+    .unwrap();
+    stored.transform = Some(SketchPlacementMatrix::IDENTITY);
+    let mut scope = scope(DesignFeatureKind::BoxPrimitive);
+    if let DesignScopePayloadMut::BoxPrimitive(slot) = scope.payload_mut() {
+        *slot = Some(stored);
+    }
+    let mut document = Document::new([referring(scope, &[255, 61, 62, 63, 64, 65])]);
+    document
+        .records
+        .design_placement_constructions
+        .extend(placement);
+    document.stated()
+}
+
+#[test]
+fn each_assumption_on_the_frame_of_a_box_is_a_loss() {
+    use crate::test_support::placement_construction::placement;
+    let offset = F3dLossCode::FeatureBoxOffsetFrameAssumed;
+    let support = F3dLossCode::FeatureBoxSupportFrameAssumed;
+    let flags = F3dLossCode::FeatureBoxSupportFlagsAssumed;
+    let mut inferred = placement();
+    inferred.fields.inferred_x_axis.value = 1;
+    let at = |x, y, z| Point3::new(x, y, z);
+    for (offset_x, record, expected, corner) in [
+        (0.0, Some(placement()), &[][..], at(1.0, 2.0, 3.0)),
+        (1.0, Some(placement()), &[offset][..], at(11.0, 2.0, 3.0)),
+        (0.0, Some(inferred), &[flags][..], at(1.0, 2.0, 3.0)),
+        (0.0, None, &[support][..], at(0.0, 0.0, 0.0)),
+    ] {
+        let stated = supported_box(offset_x, record);
+        for code in [offset, support, flags] {
+            assert_eq!(stated.noted(code), expected.contains(&code), "{code:?}");
+        }
+        if !expected.contains(&offset) {
+            for code in expected {
+                assert!(noted_with(&stated, *code, "(DR-123)"));
+            }
+        }
+        let found = origin(&stated).unwrap();
+        for (found, expected) in [
+            (found.x, corner.x),
+            (found.y, corner.y),
+            (found.z, corner.z),
+        ] {
+            assert!((found - expected).abs() < 1e-9, "{found} at {corner:?}");
+        }
+        assert_eq!(
+            primitive(&stated).shape,
+            PrimitiveShape::Box {
+                size: [length(20.0), length(30.0), length(40.0)],
+            }
+        );
+    }
+}
+
 #[test]
 fn a_box_of_negative_height_runs_against_the_z_axis_of_its_frame() {
     let stated = stated_box(-4.0, 0.0, 0.0);
@@ -441,4 +509,28 @@ fn a_box_of_negative_height_runs_against_the_z_axis_of_its_frame() {
         }
     );
     assert_eq!(origin(&stated), Some(Point3::new(0.0, 0.0, -40.0)));
+}
+
+#[test]
+fn a_placed_primitive_whose_frame_is_left_handed_loses_its_frame() {
+    let mirrored = [
+        [-1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    .try_into()
+    .unwrap();
+    for (transform, lost) in [(matrix(), false), (mirrored, true)] {
+        let construction = DesignCylinderConstruction {
+            placement_record_index: 44,
+            bodies: Some(DesignCylinderBodies::default()),
+            local_frame: None,
+        };
+        let stated = cylinder(2.0, Some(construction), Some(transform));
+        assert_eq!(stated.lost("the placement frame"), lost);
+        assert_eq!(origin(&stated).is_none(), lost);
+        let placement = primitive(&stated).placement.as_ref().unwrap();
+        assert_eq!(names(reference(&placement.inputs[0])), [44]);
+    }
 }

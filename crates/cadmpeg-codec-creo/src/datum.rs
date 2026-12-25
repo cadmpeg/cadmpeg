@@ -144,7 +144,7 @@ pub(crate) struct DatumCylinder {
 /// This promotion applies only to model-space `ActDatums` outlines.
 pub(crate) fn planes(payload: &[u8]) -> Vec<DatumPlaneRecord> {
     let rows = crate::surface::counted_row_bounds(payload);
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let mut planes = Vec::new();
     for (index, (row, frame_end)) in rows.iter().enumerate().filter(|(_, (row, _))| {
         row.id != 0
@@ -175,7 +175,7 @@ pub(crate) fn cylinders(
 ) -> Result<Vec<DatumCylinder>, CodecError> {
     let rows = crate::surface::rows(payload);
     let parameters = crate::surface::parameter_records_with_losses(ctx, payload, losses)?;
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let mut refusals = crate::lane_refusal::LaneRefusals::new();
     let prototypes = crate::surface::named_cylinder_prototype_records(ctx, payload, &mut refusals)?;
     for refusal in refusals.take_records() {
@@ -401,7 +401,7 @@ pub(crate) fn named_plane(payload: &[u8]) -> Option<DatumPlaneRecord> {
         (feature_end <= outline_field_start).then_some(())?;
         Some((outline, id, feature_id))
     })()?;
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let cache = scalar::ScalarCache::from_section(payload);
     let slots = named_outline_slots(payload, outline + marker.len(), &cache)?;
     let standalone_zero = |slot: &DatumSlot<'_>| matches!(slot.token, [0x18 | 0x0f]);
     let mut zero_axes = [Axis::X, Axis::Y, Axis::Z].into_iter().filter(|axis| {

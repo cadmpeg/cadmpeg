@@ -15,7 +15,6 @@ use std::collections::BTreeSet;
 use crate::container::Container;
 
 use super::binary64_lane_from_wire;
-use super::joined_payload::JoinedPayload;
 use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
 use super::FeatureConstructionOwner;
@@ -40,9 +39,12 @@ use std::num::NonZeroU8;
 
 mod borrowed_wires;
 
+use super::construction_payload_frames;
+use super::construction_payload_strings;
 use super::format_feature_child_id;
 use super::format_feature_history_id;
 use super::offset_data_block_bytes;
+use super::printable_strings;
 
 use super::construction_records::resolved_feature_payload_references;
 use super::unique_offset_data_block_id;
@@ -1042,88 +1044,59 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
 pub(in crate::native) fn feature_pattern_construction_strings(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
-) -> Result<Vec<FeaturePatternConstructionString>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut strings = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, value) in crate::om::string_values(joined.bytes(), 0)
-            .into_iter()
-            .enumerate()
-        {
-            let payload_offset = cadmpeg_core::decode::u64_from_index(value.offset);
-            let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
-            };
-            let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-                cadmpeg_core::CodecError::malformed("NX pattern string ordinal exceeds u32")
-            })?;
-            let id = format_feature_child_id(&payload.id, "-string-", ordinal);
-            let value = value.value.as_str().to_owned();
-            let value = PrintableString::new(value)
-                .map_err(|error| cadmpeg_core::CodecError::Malformed(error.to_owned()))?;
-            let operation_label = payload.operation_label.clone();
-            let construction_payload = payload.id.clone();
-
-            strings.push(FeaturePatternConstructionString {
-                id,
-                operation_label,
-                construction_payload,
-                ordinal: ordinal_u32,
-                value,
-                payload_offset,
-                source_offset,
-            });
-        }
-    }
-    Ok(strings)
+) -> Result<Vec<FeaturePatternConstructionString>, CodecError> {
+    construction_payload_strings(
+        container,
+        payloads,
+        |payload| payload.content.block_ids(),
+        printable_strings,
+        |payload| &payload.id,
+        |payload, string| {
+            Ok(FeaturePatternConstructionString {
+                id: string.id,
+                operation_label: payload.operation_label.clone(),
+                construction_payload: payload.id.clone(),
+                ordinal: string.ordinal,
+                value: PrintableString::new(string.text)
+                    .map_err(|error| CodecError::Malformed(error.into()))?,
+                payload_offset: string.payload_offset,
+                source_offset: string.source_offset,
+            })
+        },
+    )
 }
 
 /// Decode complete shifted-binary64 lanes from reconstructed pattern payloads.
 pub(in crate::native) fn feature_pattern_construction_binary64_lanes(
-    _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
     payloads: &[FeatureConstructionPayload],
-) -> Result<Vec<FeaturePatternConstructionBinary64Lane>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut lanes = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, lane) in crate::om::construction_binary64_lanes(joined.bytes())
-            .into_iter()
-            .enumerate()
-        {
-            let payload_offset = lane.offset();
+) -> Result<Vec<FeaturePatternConstructionBinary64Lane>, CodecError> {
+    construction_payload_frames(
+        container,
+        payloads,
+        |payload| payload.content.block_ids(),
+        crate::om::construction_binary64_lanes,
+        |payload, ordinal, lane, joined| {
+            let Some(source_offset) = joined.source_offset(lane.offset()) else {
+                return Ok(None);
+            };
             let Some(lane) = lane.map_locations(|offset, ()| joined.source_offset(offset)) else {
-                continue;
+                return Ok(None);
             };
-            let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
-            };
-            let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "{} exceeds its local bound",
-                    "NX pattern binary64 lane ordinal"
-                ))
-            })?;
-            let id = format_feature_child_id(&payload.id, "-binary64-lane-", ordinal);
-            let operation_label = payload.operation_label.clone();
-            let construction_payload = payload.id.clone();
-            lanes.push(FeaturePatternConstructionBinary64Lane {
-                id,
-                operation_label,
-                construction_payload,
-                ordinal: ordinal_u32,
+            Ok(Some(FeaturePatternConstructionBinary64Lane {
+                id: format_feature_child_id(&payload.id, "-binary64-lane-", ordinal),
+                operation_label: payload.operation_label.clone(),
+                construction_payload: payload.id.clone(),
+                ordinal: u32::try_from(ordinal).map_err(|_| {
+                    CodecError::malformed(
+                        "NX pattern binary64 lane ordinal exceeds its local bound",
+                    )
+                })?,
                 lane,
                 source_offset,
-            });
-        }
-    }
-    Ok(lanes)
+            }))
+        },
+    )
 }
 
 /// Decode exact counted transform lanes from bounded pattern payloads.

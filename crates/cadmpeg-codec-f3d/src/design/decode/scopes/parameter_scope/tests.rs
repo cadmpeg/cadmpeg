@@ -8,6 +8,7 @@ use crate::test_support::{
 use cadmpeg_core::serde_erase::json;
 
 mod assemble_tail;
+mod unread_constructions;
 
 fn marked_named_combine(
     label: &str,

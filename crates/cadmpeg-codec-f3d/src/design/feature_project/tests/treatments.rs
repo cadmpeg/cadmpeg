@@ -201,7 +201,9 @@ fn named_fillet_parameter(
 
 #[test]
 fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
-    use crate::design::decode::operands::fillets::fillet_set_list_is_unadmitted;
+    use crate::design::decode::operands::fillets::{
+        fillet_set_list_is_unadmitted, fillet_set_list_losses,
+    };
     let scope = localized_fillet_scope();
     let groups = [
         localized_fillet_group(100, 0, vec![200]),
@@ -225,6 +227,14 @@ fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
         &assignments,
         &owners
     ));
+    let losses =
+        fillet_set_list_losses(std::slice::from_ref(&scope), &groups, &assignments, &owners);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::FeatureFilletSetListNative.kind()
+    );
+    assert!(losses[0].message.contains(&scope.id), "{losses:?}");
     // Without owned parameters nothing is retained for lack of a set list.
     assert!(!fillet_set_list_is_unadmitted(
         &scope,

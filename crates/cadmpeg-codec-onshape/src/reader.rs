@@ -131,18 +131,6 @@ fn mapping_loss_code(
         OnshapeLossCode::LoftNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("cPlane") {
         planes::loss_code(feature, cause)
-    } else if valid_suppression
-        && feature.get("featureType").and_then(Value::as_str) == Some("shell")
-        && features::shell_record_valid(feature)
-        && matches!(
-            cause,
-            refusal::Cause::ShellForm
-                | refusal::Cause::Control(
-                    refusal::Control::HollowShell | refusal::Control::OutwardShell
-                )
-        )
-    {
-        OnshapeLossCode::ShellNotSupported
     } else {
         OnshapeLossCode::HistoryNotSupported
     }
@@ -1064,7 +1052,6 @@ fn studio_in(
         if dependencies.producers.is_empty() && dependencies.identities.is_empty() {
             let operation = match feature.get("featureType").and_then(Value::as_str) {
                 Some("sweep") if sweep::validate_record(feature).is_ok() => Some(Operation::Sweep),
-                Some("shell") if features::shell_record_valid(feature) => Some(Operation::Shell),
                 Some("split" | "splitPart") => Some(Operation::Sweep),
                 _ => None,
             };
@@ -1187,9 +1174,7 @@ fn studio_in(
             )
             && !variables::is_reference(feature)
         {
-            if let Err(reason) =
-                features::report_evaluated_variables(feature, &history, &source.parameters, report)
-            {
+            if let Err(reason) = source.report_evaluated_variables(&history, report) {
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }

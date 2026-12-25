@@ -21,6 +21,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use super::{omitted_fields, unsupported};
 use crate::builder::FcstdDocumentBuilder;
 use crate::design::cell_content::formula;
+use crate::design::cell_content::neutral::unit_factors;
 use crate::writer::synthesis::value;
 
 #[derive(Clone, Debug)]
@@ -68,24 +69,8 @@ enum Unstated {
 /// The formula content of a stored value: a number in the canonical units of
 /// its quantity.
 fn literal(value: FiniteReal, quantity: Quantity) -> String {
-    let units = [
-        ("mm", quantity.length),
-        ("kg", quantity.mass),
-        ("rad", quantity.angle),
-        ("s", quantity.time),
-    ]
-    .into_iter()
-    .filter(|(_, power)| *power != 0)
-    .map(|(unit, power)| {
-        if power == 1 {
-            unit.to_owned()
-        } else {
-            format!("{unit}^{power}")
-        }
-    })
-    .collect::<Vec<_>>();
     let number = value.get();
-    match units.as_slice() {
+    match unit_factors(quantity, "rad").as_slice() {
         [] => number.to_string(),
         [unit] => format!("{number} {unit}"),
         units => format!("{number} ({})", units.join("*")),

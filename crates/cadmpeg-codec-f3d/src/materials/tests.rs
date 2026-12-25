@@ -186,6 +186,35 @@ fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
     crate::test_support::assert_pinned_acceptance(bytes);
 }
 
+#[test]
+fn protein_members_recovered_from_local_headers_are_charged() {
+    use cadmpeg_test_support::zip_fixture::{local_members, stored_archive};
+    const MEMBER: &str = "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein";
+    let protein = stored_archive(&[
+        (
+            "Schemas/KnownSchema.xml",
+            br#"<Schema><UID val="KnownSchema"/></Schema>"#,
+        ),
+        ("AssetData/InstanceProperties.bin", &three_record_instance()),
+    ]);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut archive, stored);
+    archive.start_file(MEMBER, stored).unwrap();
+    archive.write_all(local_members(&protein)).unwrap();
+    let bytes = archive.finish().unwrap().into_inner();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
+    assert_eq!(decoded.ir().model.appearances.len(), 2);
+    let recovered: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::ContainerDirectoryRecovered.kind())
+        .collect();
+    assert_eq!(recovered.len(), 1);
+    assert!(recovered[0].message.starts_with(MEMBER));
+}
+
 /// A Protein ZIP whose members are Zstandard (method 93) is decoded and patched.
 ///
 /// `zip` cannot expand or write method 93. The schema member is expanded by
@@ -965,6 +994,53 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
             && appearance.textures.is_empty()
     }));
     crate::test_support::assert_pinned_refusal(f3d, PROTEIN_ENTRY_HEAD);
+}
+
+/// A damaged definition catalog or schema member costs what it states: the
+/// instance records of the same library still decode.
+#[test]
+fn a_damaged_catalog_or_schema_member_keeps_the_instance_records() {
+    let instance = generated_instance_properties_for("11111111-2222-3333-4444-555555555555");
+    for (member, bytes) in [
+        (
+            "AssetData/DefinitionIteratorProperties.bin",
+            &b"no page framing"[..],
+        ),
+        ("Schemas/KnownSchema.xml", &b"<Schema><UID val=\"Known"[..]),
+    ] {
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+        let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in [
+            ("AssetData/InstanceProperties.bin", instance.as_slice()),
+            (member, bytes),
+        ] {
+            protein.start_file(name, stored).unwrap();
+            protein.write_all(content).unwrap();
+        }
+        let protein = protein.finish().unwrap().into_inner();
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        write_synthetic_manifests(&mut archive, stored);
+        archive
+            .start_file(
+                "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+                stored,
+            )
+            .unwrap();
+        archive.write_all(&protein).unwrap();
+        let decoded = crate::test_support::native_fixture::decode_full(
+            &archive.finish().unwrap().into_inner(),
+        );
+        crate::test_support::charged_part(
+            decoded.ir(),
+            &decoded.report().losses,
+            (
+                cadmpeg_ir::unknown::part::Cause::Unreadable,
+                PROTEIN_ENTRY_HEAD,
+            ),
+            "",
+        );
+        assert_eq!(decoded.ir().model.appearances.len(), 1, "{member}");
+    }
 }
 
 #[test]

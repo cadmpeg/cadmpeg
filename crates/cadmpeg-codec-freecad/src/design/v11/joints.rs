@@ -555,10 +555,8 @@ const CONNECTOR_PROPERTIES: [&str; 7] = [
 fn driven(held: &[&PropertyRecord]) -> BTreeSet<String> {
     held.iter()
         .filter(|property| property.name == "ExpressionEngine")
-        .flat_map(|engine| engine.values())
-        .filter(|value| value.tag == "Expression")
-        .filter_map(|value| value.attributes.get("path"))
-        .filter_map(|path| path.trim_start_matches('.').split('.').next())
+        .flat_map(|engine| engine.bindings())
+        .filter_map(|binding| binding.path.split('.').next())
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .collect()

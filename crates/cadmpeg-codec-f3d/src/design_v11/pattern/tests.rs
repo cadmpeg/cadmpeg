@@ -14,6 +14,7 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::PatternInstances;
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::Vector3;
 
 fn scope(
@@ -870,6 +871,159 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
         let stated = document(scope).stated();
         assert!(stated.marked && stated.lost("the seed component, an instance of the pattern"));
     }
+}
+
+/// Give `scope` a run of copies with `keys`, and place the occurrences `held`.
+fn list_components(scope: &mut DesignParameterScope, seeds: usize, keys: &[u32], held: &[&str]) {
+    use crate::records::feature::patterns::{
+        DesignComponentPatternCopy, DesignComponentPatternInstance, DesignComponentPatternRun,
+    };
+    use crate::records::mesh::DesignOccurrenceKey;
+    let guid = DesignOccurrenceKey::try_from("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0".to_owned());
+    let guid = guid.unwrap();
+    let copy = DesignComponentPatternCopy {
+        step_record_index: 41,
+        occurrence_guid: guid.clone(),
+    };
+    scope.component_pattern = Some(DesignComponentPatternRun {
+        seeds: vec![guid; seeds],
+        instances: keys
+            .iter()
+            .map(|key| DesignComponentPatternInstance {
+                key: *key,
+                copies: vec![copy.clone(); seeds],
+            })
+            .collect(),
+        unlisted_steps: Vec::new(),
+    });
+    let mut placed = crate::records::feature::assembly_features::DesignPlacedOccurrences::default();
+    placed
+        .occurrences
+        .extend(held.iter().map(|key| occurrence(key)));
+    scope.placed_occurrences = Some(placed);
+}
+
+/// The index and the occurrences of each instance of a component pattern.
+fn component_instances_of(operation: &FeatureOperation) -> Vec<(Vec<i32>, Vec<OccurrenceId>)> {
+    let FeatureOperation::ComponentPattern(pattern) = operation else {
+        panic!("component pattern");
+    };
+    pattern
+        .instances
+        .iter()
+        .map(|instance| (instance.index.0.clone(), instance.occurrences.clone()))
+        .collect()
+}
+
+#[test]
+fn the_keys_of_a_component_pattern_place_its_copies_on_the_grid() {
+    // Keys 2, 3 and 5 are the positions [0, 1], [1, 0] and [1, 1].
+    let held = ["seed", "a", "b", "c"];
+    let mut listed = scope([2, 2], [1.0, 1.0], 8, false);
+    list_components(&mut listed, 1, &[2, 3, 5], &held);
+    let stated = document(listed.clone()).occurrences(&held).stated();
+    assert!(!stated.marked);
+    assert!(!stated.noted(F3dLossCode::FeaturePatternPayloadSeedUnconfirmed));
+    assert_eq!(
+        component_instances_of(&stated.operation),
+        [
+            (vec![0, 1], vec![occurrence("a")]),
+            (vec![1, 0], vec![occurrence("b")]),
+            (vec![1, 1], vec![occurrence("c")])
+        ]
+    );
+    // A key past the counts gives no instance.
+    list_components(&mut listed, 1, &[2, 3, 6], &held);
+    let stated = document(listed).occurrences(&held).stated();
+    assert_eq!(component_instances_of(&stated.operation).len(), 2);
+    assert!(stated.lost("an instance of the pattern"));
+}
+
+#[test]
+fn a_component_pattern_repeats_several_seeds_together() {
+    use super::super::body::tests::picks;
+    let held = ["seed", "other", "a", "b"];
+    let mut listed = scope([2, 1], [1.0, 0.0], 8, false);
+    list_components(&mut listed, 2, &[3], &held);
+    let stated = document(listed).occurrences(&held).stated();
+    let FeatureOperation::ComponentPattern(pattern) = &stated.operation else {
+        panic!("component pattern");
+    };
+    assert_eq!(picks(&pattern.seeds).len(), 2);
+    assert_eq!(
+        component_instances_of(&stated.operation),
+        [(vec![1, 0], vec![occurrence("a"), occurrence("b")])]
+    );
+}
+
+#[test]
+fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
+    use super::super::body::tests::circular_with;
+    let held = ["seed", "a", "b"];
+    let mut listed = circular_with(3, std::f64::consts::TAU, Some((false, vec![])), false);
+    list_components(&mut listed, 1, &[2, 3], &held);
+    let stated = Document::new([listed]).occurrences(&held).stated();
+    assert!(stated.complete());
+    assert_eq!(
+        component_instances_of(&stated.operation),
+        [
+            (vec![1], vec![occurrence("a")]),
+            (vec![2], vec![occurrence("b")])
+        ]
+    );
+    // A copy at a suppressed position is charged.
+    let mut listed = circular_with(3, std::f64::consts::TAU, Some((false, vec![3])), false);
+    list_components(&mut listed, 1, &[2, 3], &held);
+    let stated = Document::new([listed]).occurrences(&held).stated();
+    assert!(stated.lost("a suppressed instance"));
+}
+
+/// The pattern tells its copies apart, so the assumed sense of travel decides
+/// where each one stands, except at half a turn from the seed.
+#[test]
+fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
+    use super::super::body::tests::{circular_with, noted_with};
+    use crate::records::feature::patterns::DesignCircularPatternAxis;
+    let code = F3dLossCode::FeatureCircularPatternControlsAssumed;
+    let names = ["seed", "a", "b", "c"];
+    let stated = |count, degrees: f64, symmetric, keys: &[u32], placed: bool| {
+        let payload = Some((symmetric, Vec::new()));
+        let mut listed = circular_with(count, degrees.to_radians(), payload, false);
+        let construction = listed.circular_pattern_construction_mut().unwrap();
+        let DesignCircularPatternAxis::Inline { record_length, .. } = &mut construction.axis else {
+            panic!("expected a stored line")
+        };
+        *record_length = Some(241);
+        let held = &names[..=keys.len()];
+        list_components(&mut listed, 1, keys, held);
+        let document = Document::new([listed]);
+        if placed {
+            document.occurrences(held).stated()
+        } else {
+            document.stated()
+        }
+    };
+    for (count, degrees, symmetric, keys, charged) in [
+        (4, 360.0, false, vec![2, 3, 4], true),
+        (3, 360.0, false, vec![2, 3], true),
+        (3, 240.0, false, vec![2, 3], true),
+        (3, 90.0, true, vec![2, 3], true),
+        (2, 90.0, false, vec![2], true),
+        (2, 360.0, false, vec![2], false),
+        (2, 180.0, false, vec![2], false),
+        (4, 360.0, false, vec![3], false),
+        // The keys of a symmetric full turn give no place.
+        (4, 360.0, true, vec![2, 3, 4], false),
+    ] {
+        let label = format!("{count} over {degrees}, {symmetric}, {keys:?}");
+        let pattern = stated(count, degrees, symmetric, &keys, true);
+        let text = "counterclockwise about the direction of the axis";
+        assert_eq!(noted_with(&pattern, code, text), charged, "{label}");
+        let alternate = noted_with(&pattern, code, "alternate between the two sides");
+        assert_eq!(alternate, symmetric && charged, "{label}");
+    }
+    // Copies that no occurrence of the design holds have no place.
+    assert!(!stated(4, 360.0, false, &[2, 3, 4], false).noted(code));
 }
 
 #[test]

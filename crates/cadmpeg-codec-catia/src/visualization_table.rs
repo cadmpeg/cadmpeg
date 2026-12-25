@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Indexed visualization-point tables and the trim chains they declare.
 
-use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 
 use crate::families::standard::point_run::parse_count;
 use crate::families::standard::trim_packet::{trim_sequence, TRIM_KINDS};
@@ -73,6 +73,12 @@ impl VisualizationTable {
         };
         self.rows.len() == other.rows.len() && bits(self) == bits(other)
     }
+}
+
+/// The position that `handle` selects in a coordinate table.
+pub(crate) fn coordinate(rows: &[[f32; 3]], handle: u32) -> Option<[f64; 3]> {
+    rows.get(index_from_u32(handle))
+        .map(|row| row.map(f64::from))
 }
 
 /// The coordinate tables that the handles of a face run can select.

@@ -4169,10 +4169,9 @@ curve table of that view. When no unique relation names the view, a
 class-qualified direct reference from the drawing view can select the table,
 and the decoder charges an ownership assumption. If both are absent and
 document counts match, the decoder pairs tables and drawing views in
-object-index order. This route charges `drawing.curve-owner-assumed`. A decoded
-view direction or X direction must equal the corresponding table vector before
-curves attach. Unequal counts or vectors leave the curves unattached and charge
-`drawing.curve-owner-unread`.
+object-index order. This route charges `drawing.curve-owner-assumed`. The view
+takes its direction and X direction from the same table. Unequal counts leave
+the curves unattached and charge `drawing.curve-owner-unread`.
 
 Curves attach also when the view position or scale is unread. The view fields
 charge their own loss codes.
@@ -4963,7 +4962,13 @@ immediately before `0x01 0x00 <kind: 0x01|0x0F> <string_flags>`, followed by
 counted UTF-16LE strings for each set bit in order `0x10`, `0x04`, `0x02`,
 `0x01`, `0x08` (bit `0x10` is a comment string) and a zero-filled tail
 starting with a `u32` word in `0..=3`. When both header and tail carry a
-value, the §7.1 header value is authoritative.
+value, the §7.1 header value is authoritative, except for kinds `4` and `5`.
+Their trailing value is the diameter, and their header value is the radius or
+the diameter (§5.5). Without a trailing value, the variable has the diameter
+that the sketch dimension of the same object states, where the header value
+agrees with its circle. Without such a dimension, the decoder takes the header
+value as the diameter. No field that tells a radius from a diameter there is
+known.
 
 ### 17.3 Relation formulas
 

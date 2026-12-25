@@ -11,10 +11,20 @@ use crate::test_support::tokens_fixture::{t_dbl, t_ident, t_long};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
 pub(crate) fn push_revision_surface_tail(surface: &mut Vec<u8>) {
+    push_solved_revision_surface_tail(surface, &generated_surface_block(), 0.002);
+}
+
+/// The shared revision-gated surface tail in cache form `0` over the surface
+/// block `cache` with `fit_tolerance`.
+pub(crate) fn push_solved_revision_surface_tail(
+    surface: &mut Vec<u8>,
+    cache: &[u8],
+    fit_tolerance: f64,
+) {
     surface.push(0x15);
     surface.extend_from_slice(&0i64.to_le_bytes());
-    surface.extend_from_slice(&generated_surface_block());
-    t_dbl(surface, 0.002);
+    surface.extend_from_slice(cache);
+    t_dbl(surface, fit_tolerance);
     for _ in 0..6 {
         t_long(surface, 0);
     }

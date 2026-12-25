@@ -44,15 +44,14 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Turn};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector, FiniteVector3};
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::assemble::{
-    annotate, circle_parameter_range_from_surface_branch, clear_trial_topology, give_up_faces,
-    insert_unresolved_carrier_loss, link_payload_carriers, neutral_model_is_admissible,
-    ordered_range, preserve_raw_payload, quintic_jet_pcurve,
+    annotate, give_up_faces, insert_unresolved_carrier_loss, link_payload_carriers, ordered_range,
+    preserve_raw_payload, quintic_jet_pcurve, try_topology,
 };
 use crate::container::ContainerScan;
 use crate::face_groups::face_groups;
@@ -370,14 +369,6 @@ parameter_range: None,
                 source_object: None,
             });
         }
-        let mut topology_ir = std::mem::replace(&mut ir, CadIr::empty());
-        let mut topology_annotations = annotations.copy_transaction();
-        let original_curves = if topology.is_some() {
-            topology_ir.geometry.curves.clone()
-        } else {
-            Vec::new()
-        };
-        let mut unused_surfaces = Vec::new();
         let cofacet_curves = boundary.as_ref().map_or(0, |plan| plan.cofacet_curves);
         let widened_vertices = boundary.as_ref().map_or(0, |plan| plan.vertex_tolerances.len());
         let widest_vertex = boundary
@@ -385,45 +376,39 @@ parameter_range: None,
             .flat_map(|plan| plan.vertex_tolerances.values().copied())
             .fold(0.0, f64::max);
         let topology_transferred = if let (Some(topology), Some(boundary)) = (topology, boundary) {
-            for circle in topology_ir.geometry.curves.drain(..circles.len()) {
-                topology_annotations.remove_entity(circle.id.as_str());
-            }
-            let transferred = admitted!(transfer_e5_topology(
+            admitted!(try_topology(
                 ctx,
-                (&mut topology_ir, &mut topology_annotations),
-                topology,
-                boundary,
-                &surface_for_ref,
-                &mut admission,
-                &mut unused_surfaces,
-            ));
-            if transferred {
-                match neutral_model_is_admissible(ctx, &mut topology_ir, &unknowns) {
-                    Ok(admissible) => admissible,
-                    Err(limit) => return Some(Err(limit)),
-                }
-            } else {
-                false
-            }
+                &mut ir,
+                &mut annotations,
+                &unknowns,
+                |trial, trial_annotations| {
+                    for circle in trial.geometry.curves.drain(..circles.len()) {
+                        trial_annotations.remove_entity(circle.id.as_str());
+                    }
+                    let mut unused_surfaces = Vec::new();
+                    if !transfer_e5_topology(
+                        ctx,
+                        (&mut *trial, &mut *trial_annotations),
+                        topology,
+                        boundary,
+                        &surface_for_ref,
+                        &mut admission,
+                        &mut unused_surfaces,
+                    )? {
+                        return Ok(None);
+                    }
+                    drop_unowned_e5_constructions(trial, trial_annotations, &unused_surfaces);
+                    Ok(Some(()))
+                },
+            ))
+            .is_some()
         } else {
             false
         };
-        if topology_transferred {
-            drop_unowned_e5_constructions(
-                &mut topology_ir,
-                &mut topology_annotations,
-                &unused_surfaces,
-            );
-            ir = topology_ir;
-            annotations = topology_annotations.into_retained();
-        } else {
+        if !topology_transferred {
             if topology.is_some() {
-                clear_trial_topology(&mut topology_ir);
-                topology_ir.geometry.procedural_curves.clear();
-                topology_ir.geometry.curves = original_curves;
-                topology_ir.geometry.surfaces.append(&mut unused_surfaces);
                 // A surface without a reading belongs only to a transferred face.
-                topology_ir.geometry.surfaces.retain(|surface| {
+                ir.geometry.surfaces.retain(|surface| {
                     let read = !matches!(
                         surface.geometry,
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
@@ -433,18 +418,14 @@ parameter_range: None,
                     }
                     read
                 });
-                topology_ir.geometry.surfaces.sort_unstable_by_key(|left| e5_source_ordinal(left.id.as_str()));
                 // A parsed result graph that does not transfer is not a wire of its vertices.
-                for point in &topology_ir.geometry.points {
+                for point in ir.geometry.points.drain(..) {
                     annotations.remove_entity(point.id.as_str());
                 }
-                for vertex in &topology_ir.geometry.vertices {
+                for vertex in ir.geometry.vertices.drain(..) {
                     annotations.remove_entity(vertex.id.as_str());
                 }
-                topology_ir.geometry.points.clear();
-                topology_ir.geometry.vertices.clear();
             }
-            ir = topology_ir;
             if !ir.geometry.vertices.is_empty() {
                 if let Err(error) = attach_e5_free_vertices(&mut ir, &mut annotations, &mut admission) {
                     return Some(Err(error));
@@ -671,16 +652,6 @@ fn e5_face_identity(record_id: u32) -> cadmpeg_ir::ids::Identity {
         &cadmpeg_ir::identity_namespace!("catia", "e5", "face"),
         record_id,
     )
-}
-
-fn e5_source_ordinal(id: &str) -> (bool, usize) {
-    match id
-        .rsplit_once('#')
-        .and_then(|(_, ordinal)| ordinal.parse().ok())
-    {
-        Some(ordinal) => (false, ordinal),
-        None => (true, 0),
-    }
 }
 
 /// Coordinate roster for `vertex_count` distinct edge endpoints.
@@ -3962,70 +3933,33 @@ fn e5_boundary_curve(
             )
             .transpose();
         }
-        let at = match fixed {
-            SurfaceParameterAxis::U => start_uv.as_raw().u,
-            SurfaceParameterAxis::V => start_uv.as_raw().v,
+        let (at, ends) = match fixed {
+            SurfaceParameterAxis::U => (
+                start_uv.as_raw().u,
+                [start_uv, end_uv].map(|uv| uv.as_raw().v),
+            ),
+            SurfaceParameterAxis::V => (
+                start_uv.as_raw().v,
+                [start_uv, end_uv].map(|uv| uv.as_raw().u),
+            ),
         };
-        let Isoline::Conic {
-            center,
-            frame,
-            semiaxes: [radius, other_radius],
-        } = Isoline::of(solved, fixed, at)?
-        else {
+        let isoline = Isoline::of(solved, fixed, at)?;
+        if matches!(isoline, Isoline::Line { .. }) {
             return e5_line_through(endpoints).map(Ok);
-        };
-        if radius != other_radius {
+        }
+        let mut stated = ends.into_iter().zip(endpoints);
+        if !stated.all(|(at, end)| isoline.point(at).distance(end) <= E5_ENDPOINT_MATCH_TOLERANCE) {
             return None;
         }
-        let radius = radius.abs();
-        let axis = *frame.axis().as_raw();
-        let span_direction = FinitePoint2::new(Point2::new(
-            end_uv.as_raw().u - start_uv.as_raw().u,
-            end_uv.as_raw().v - start_uv.as_raw().v,
-        ))?;
-        let mut choices = [None, None];
-        for (index, axis) in [axis, axis.scale(-1.0)].into_iter().enumerate() {
-            let ref_direction = cadmpeg_ir::geometry::derive_reference_direction(axis);
-            let range = match circle_parameter_range_from_surface_branch(
-                ctx,
-                crate::assemble::CircleParameterRangeFromSurfaceBranchInputs {
-                    surface,
-                    center,
-                    radius,
-                    axis,
-                    ref_direction,
-                    start: endpoints[0],
-                    end: endpoints[1],
-                    pcurve_origin: start_uv,
-                    pcurve_direction: span_direction,
-                },
-            ) {
-                Ok(Some(range)) => range,
-                Ok(None) => continue,
-                Err(limit) => return Some(Err(limit.into())),
-            };
-            let Some(range) = crate::nurbs::canonical_periodic_range(range) else {
-                continue;
-            };
-            choices[index] = Some((axis, ref_direction, range));
-        }
-        let [first, second] = choices;
-        let ((Some((axis, ref_direction, curve_range)), None)
-        | (None, Some((axis, ref_direction, curve_range)))) = (first, second)
-        else {
-            return None;
-        };
-        let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            center,
-            axis,
-            ref_direction,
-            radius,
+        let circle = isoline.curve(0.0)?;
+        let range = ends.map(|at| circle.parameter(at));
+        e5_curve_from_to(
+            CurveGeometry::Solved(circle.geometry),
+            range,
+            refusal,
+            "e5 circular boundary of a surface of revolution",
         )
-        .ok()?;
-        Some(Ok((
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-            curve_range,
-        )))
+        .map(Ok)
     })()
     .transpose()
 }
@@ -4421,6 +4355,7 @@ fn e5_ownership_plan(
 
 #[cfg(test)]
 mod route_tests {
+    use crate::test_support::test_geometry::{self, cylinder_surface, line_pcurve};
     mod body_ownership;
     mod edge_carriers;
     mod loop_admission;
@@ -4705,14 +4640,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -4818,14 +4746,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -4890,14 +4811,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5050,14 +4964,7 @@ mod route_tests {
         let plane = |record_id, normal, u_axis| E5Surface {
             pos: 0,
             record_id,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    normal,
-                    u_axis,
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::plane(Point3::new(0.0, 0.0, 0.0), normal, u_axis),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5193,14 +5100,7 @@ mod route_tests {
         let plane = |record_id, normal, u_axis| E5Surface {
             pos: 0,
             record_id,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    normal,
-                    u_axis,
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::plane(Point3::new(0.0, 0.0, 0.0), normal, u_axis),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5439,14 +5339,7 @@ mod route_tests {
         let surface = crate::families::e5::records::E5Surface {
             pos: 0,
             record_id: 100,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5615,21 +5508,15 @@ mod route_tests {
 
     #[test]
     fn e5_cylinder_isoparametric_boundary_lifts_to_circle_carrier() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 3.0),
-                cadmpeg_ir::math::Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
+        let surface = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        );
+        let pcurve = line_pcurve(
+            cadmpeg_ir::math::Point2::new(0.0, 3.0),
+            cadmpeg_ir::math::Point2::new(1.0, 0.0),
         );
         let native = crate::families::e5::graph::E5Pcurve::Line {
             surface: 0,
@@ -5667,24 +5554,66 @@ mod route_tests {
     }
 
     #[test]
+    fn a_circular_boundary_has_the_turn_and_the_direction_of_its_chart_line() {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        let axis = Vector3::new(0.0, 0.0, 1.0);
+        let cylinder = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            axis,
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("cylinder");
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder));
+        let boundary = |turn: f64, end: Point3| {
+            let direction = Point2::new(turn.signum(), 0.0);
+            let line =
+                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(Point2::new(0.0, 3.0), direction);
+            let native = crate::families::e5::graph::E5Pcurve::Line {
+                surface: 0,
+                origin: finite_pair([0.0, 3.0]),
+                direction: finite_pair([direction.u, 0.0]),
+                range: finite_pair([0.0, turn.abs()]),
+            };
+            crate::test_support::with_service_context(|ctx| {
+                e5_boundary_curve(
+                    ctx,
+                    &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
+                    &native,
+                    &PcurveGeometry::Line(line.expect("chart line")),
+                    ([0.0, turn.abs()], [Point3::new(2.0, 0.0, 3.0), end]),
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
+            })
+            .expect("no limit")
+        };
+        for (turn, end) in [
+            (TAU, Point3::new(2.0, 0.0, 3.0)),
+            (-TAU, Point3::new(2.0, 0.0, 3.0)),
+            (3.0 * FRAC_PI_2, Point3::new(0.0, -2.0, 3.0)),
+            (-FRAC_PI_2, Point3::new(0.0, -2.0, 3.0)),
+        ] {
+            let (curve, range) = boundary(turn, end).expect("circle");
+            let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = curve else {
+                panic!("circular boundary: {curve:?}");
+            };
+            assert_eq!(circle.radius().get(), 2.0);
+            assert_eq!(*circle.frame().axis().as_raw(), axis.scale(turn.signum()));
+            assert!((range[1] - range[0] - turn.abs()).abs() < EPS_E5_DECODE_EXACT_GEOMETRY);
+        }
+        assert!(boundary(PI, Point3::new(2.0, 0.0, 3.0)).is_none());
+    }
+
+    #[test]
     fn e5_nearly_isoparametric_boundary_lifts_to_circle_carrier() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
-        let transverse_noise = f64::EPSILON;
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 3.0),
-                Point2::new(1.0, transverse_noise),
-            )
-            .expect("valid LinePcurve fixture"),
+        let surface = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
         );
+        let transverse_noise = f64::EPSILON;
+        let pcurve = line_pcurve(Point2::new(0.0, 3.0), Point2::new(1.0, transverse_noise));
         let native = crate::families::e5::graph::E5Pcurve::Line {
             surface: 0,
             origin: finite_pair([0.0, 3.0]),
@@ -5739,10 +5668,7 @@ mod route_tests {
             ),
         ] {
             let direction = Point2::new(f64::EPSILON, 1.0);
-            let pcurve = PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(Point2::new(0.0, 0.0), direction)
-                    .expect("valid LinePcurve fixture"),
-            );
+            let pcurve = line_pcurve(Point2::new(0.0, 0.0), direction);
             let native = crate::families::e5::graph::E5Pcurve::Line {
                 surface: 0,
                 origin: finite_pair([0.0, 0.0]),
@@ -5773,28 +5699,19 @@ mod route_tests {
 
     #[test]
     fn e5_boundary_classification_is_scale_independent() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
+        let surface = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        );
         let direction = 1e-200;
         let parameter_end = 1e200;
         assert!(matches!(
             super::e5_constant_parameter(Point2::new(direction, 0.0)),
             Some(super::SurfaceParameterAxis::V)
         ));
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 3.0),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let pcurve = line_pcurve(Point2::new(0.0, 3.0), Point2::new(1.0, 0.0));
         let native = crate::families::e5::graph::E5Pcurve::Line {
             surface: 0,
             origin: finite_pair([0.0, 3.0]),
@@ -5823,21 +5740,8 @@ mod route_tests {
             matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) if { circle_curve.radius().get() == 2.0 })
         );
 
-        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ));
-        let plane_pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
+        let plane_pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         let plane_native = crate::families::e5::graph::E5Pcurve::Line {
             surface: 0,
             origin: finite_pair([0.0, 0.0]),
@@ -5887,14 +5791,7 @@ mod route_tests {
                     &cadmpeg_ir::identity_namespace!("catia", "e5", "surf"),
                     0usize,
                 ),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid test plane"),
-                )),
+                geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
                 source_object: None,
             });
             let mut unused = Vec::new();
@@ -5919,14 +5816,7 @@ mod route_tests {
         let surface = E5Surface {
             pos: 0,
             record_id: 7,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid plane fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,
@@ -5959,14 +5849,7 @@ mod route_tests {
         E5Surface {
             pos: 0,
             record_id: 7,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid plane fixture"),
-            )),
+            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
             uv_scale: finite_pair([1.0, 1.0]),
             procedure: None,
             assumed_form: false,

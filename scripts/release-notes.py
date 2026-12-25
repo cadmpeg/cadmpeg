@@ -73,6 +73,8 @@ AREAS = {
     "edrawings": "eDrawings",
     "alibre": "Alibre",
     "solidcraft": "SolidCraft",
+    "shapr3d": "Shapr3D",
+    "shapr": "Shapr3D",
     "nx": "NX",
     "rhino": "Rhino",
     "catia": "CATIA",

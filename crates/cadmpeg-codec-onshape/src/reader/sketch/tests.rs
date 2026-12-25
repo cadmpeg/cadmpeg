@@ -50,15 +50,21 @@ fn dummy_plane_query_resolves_default_planes_without_a_face() {
             json!({"x":0.0,"y":1.0,"z":0.0}),
         ),
     ] {
-        let query = format!("query=dummyQuery(id+\"{name}.planeOp\",EntityType.FACE);");
-        let result = frame(
-            &dummy_feature(&query),
-            &|_| Err("absent face".into()),
-            &|_| Err("unresolved datum".into()),
-        )
-        .unwrap();
-        assert_eq!(result["normal"], normal, "{name}");
-        assert_eq!(result["u_axis"], x, "{name}");
+        for query in [
+            format!("query=dummyQuery(id+\"{name}.planeOp\",EntityType.FACE);"),
+            format!("dummyQuery(id+\"{name}.planeOp\",EntityType.FACE);"),
+            format!("query=qCreatedBy(makeId(\"{name}\"),EntityType.FACE);"),
+            format!("qCreatedBy(makeId(\"{name}\"), EntityType.FACE);"),
+        ] {
+            let result = frame(
+                &dummy_feature(&query),
+                &|_| Err("absent face".into()),
+                &|_| Err("unresolved datum".into()),
+            )
+            .unwrap();
+            assert_eq!(result["normal"], normal, "{query}");
+            assert_eq!(result["u_axis"], x, "{query}");
+        }
     }
 }
 

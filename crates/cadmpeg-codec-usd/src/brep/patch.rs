@@ -4,7 +4,7 @@
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::regions::nesting::Nesting;
-use cadmpeg_ir::math::planar::encloses;
+use cadmpeg_ir::math::planar::{bounds, encloses};
 use cadmpeg_ir::math::portable::Portable;
 
 use super::lift::lifted;
@@ -250,19 +250,6 @@ fn area(polygon: &[Uv]) -> f64 {
         .sum()
 }
 
-/// The bounds of `polygon`.
-fn reach(polygon: &[Uv]) -> [Uv; 2] {
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
-    for point in polygon {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    [low, high]
-}
-
 /// Whether `point` is outside the box from `low` to `high`.
 fn outside([low, high]: [Uv; 2], point: Uv) -> bool {
     (0..2).any(|axis| point[axis] < low[axis] || point[axis] > high[axis])
@@ -304,7 +291,7 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
         .iter()
         .map(|polygon| polygon[SPAN_SAMPLES / 2 % polygon.len()])
         .collect();
-    let reaches: Vec<[Uv; 2]> = polygons.iter().map(|polygon| reach(polygon)).collect();
+    let reaches: Vec<[Uv; 2]> = polygons.iter().map(|polygon| bounds(polygon)).collect();
     let nesting = Nesting::new(loops.len(), |outer, inner| {
         !outside(reaches[outer], probes[inner])
             && encloses(polygons[outer].iter().copied(), probes[inner])

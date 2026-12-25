@@ -880,55 +880,40 @@ pub(crate) mod operation_pose {
             .iter()
             .map(|reference| (reference.id.as_str(), reference))
             .collect::<BTreeMap<_, _>>();
-        let parents = crate::tree::parent_ids(&model.product_definitions, &model.occurrences);
-        let occ_index: BTreeMap<&str, usize> = model
-            .occurrences
-            .iter()
-            .enumerate()
-            .map(|(i, o)| (o.id.as_str(), i))
-            .collect();
+        let tree = InstanceTree::new(
+            &model.product_definitions,
+            &model.occurrences,
+            &BTreeMap::new(),
+        );
         let mut selection = PoseSelection {
             by_target,
             ..Default::default()
         };
         let mut path_records = PathRecords::new(paths, components)?;
-        for o in &model.occurrences {
+        for (position, o) in model.occurrences.iter().enumerate() {
             let Some(ref_id) = o.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str) else {
                 continue;
             };
             let Some((&ref_id, &(stream, target))) = occ_records.get_key_value(ref_id) else {
                 continue;
             };
-            let mut chain = vec![target];
-            let mut world = Some(o.transform.unwrap_or_default());
-            let mut at = parents.get(&o.id);
-            let mut steps = 0;
-            while let Some(parent_id) = at {
-                steps += 1;
-                if steps > model.occurrences.len() {
-                    break;
-                }
-                let Some(&parent_idx) = occ_index.get(parent_id.as_str()) else {
-                    break;
-                };
-                let parent = &model.occurrences[parent_idx];
-                let record = parent
-                    .native_ref
-                    .as_ref()
-                    .and_then(|id| occ_records.get(id.as_str()))
-                    .filter(|(parent_stream, _)| *parent_stream == stream);
-                let Some(&(_, parent_rec)) = record else {
-                    // The root occurrence has no record.
-                    if parent.native_ref.is_some() || parents.contains_key(parent_id) {
-                        selection.incomplete.insert(ref_id);
-                    }
-                    break;
-                };
-                chain.push(parent_rec);
-                world = world
-                    .and_then(|world| parent.transform.unwrap_or_default().compose(world).ok());
-                at = parents.get(parent_id);
+            let owners = tree.owner_records(&model.occurrences, position, None, |owner| {
+                let (owner_stream, record) =
+                    occ_records.get(owner.native_ref.as_ref()?.as_str())?;
+                (*owner_stream == stream).then_some(*record)
+            });
+            if !owners.complete {
+                selection.incomplete.insert(ref_id);
             }
+            let world = tree
+                .owners(position)
+                .take(owners.records.len())
+                .filter_map(|owner| model.occurrences.get(owner))
+                .try_fold(o.transform.unwrap_or_default(), |world, owner| {
+                    owner.transform.unwrap_or_default().compose(world).ok()
+                });
+            let mut chain = vec![target];
+            chain.extend(owners.records);
             if let (1, Some(reference)) = (chain.len(), references.get(ref_id)) {
                 let owner = reference
                     .placement_source

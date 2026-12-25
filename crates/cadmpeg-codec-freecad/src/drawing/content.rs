@@ -18,7 +18,7 @@ use cadmpeg_ir::scalar::{Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::loss::FreecadLossCode;
-use crate::native::PropertyRecord;
+use crate::native::{parse_finite, PropertyRecord};
 
 pub(crate) fn enrich(
     ctx: &DecodeContext<'_>,
@@ -235,11 +235,7 @@ pub(super) fn child<'a, 'input>(
 }
 
 fn scalar(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {
-    child(node, name)?
-        .attribute("value")?
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
+    parse_finite(child(node, name)?.attribute("value")?)
 }
 
 fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {

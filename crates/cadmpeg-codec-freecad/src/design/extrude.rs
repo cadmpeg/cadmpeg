@@ -69,10 +69,41 @@ pub(super) enum ReadTermination {
     },
 }
 
+/// The properties that state one side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SideNames {
+    pub(super) length: &'static str,
+    pub(super) offset: &'static str,
+    pub(super) taper: &'static str,
+}
+
+const PAD_FIRST: SideNames = SideNames {
+    length: "Length",
+    offset: "Offset",
+    taper: "TaperAngle",
+};
+const PAD_SECOND: SideNames = SideNames {
+    length: "Length2",
+    offset: "Offset2",
+    taper: "TaperAngle2",
+};
+/// A part extrusion has no offset, so its `offset` names no property.
+const PART_FORWARD: SideNames = SideNames {
+    length: "LengthFwd",
+    offset: "",
+    taper: "TaperAngle",
+};
+const PART_REVERSE: SideNames = SideNames {
+    length: "LengthRev",
+    offset: "",
+    taper: "TaperAngleRev",
+};
+
 /// One side: its termination and its draft, where the taper property is not
 /// the stored zero.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSide {
+    pub(super) names: SideNames,
     pub(super) termination: ReadTermination,
     pub(super) draft: Option<SlopeAngle>,
 }
@@ -109,12 +140,6 @@ pub(crate) struct ReadExtrude {
     pub(super) inner_wire_taper: Option<ReadInnerTaper>,
     pub(super) along_profile_normal: Option<bool>,
     pub(super) allow_multi_profile_faces: Option<bool>,
-}
-
-/// The drafts of a part extrusion.
-struct Drafts {
-    taper: Option<SlopeAngle>,
-    reverse: Option<SlopeAngle>,
 }
 
 /// The profile and the document facts both extent readers share.
@@ -176,10 +201,10 @@ fn part_extrusion(
     carried: Carried,
 ) -> Result<Option<ReadExtrude>, CodecError> {
     let Carried { profile_normal, .. } = &carried;
-    let drafts = Drafts {
-        taper: draft(required!(taper_angle(ctx, properties, "TaperAngle")?)),
-        reverse: draft(required!(taper_angle(ctx, properties, "TaperAngleRev")?)),
-    };
+    let drafts = [
+        draft(required!(taper_angle(ctx, properties, PART_FORWARD.taper)?)),
+        draft(required!(taper_angle(ctx, properties, PART_REVERSE.taper)?)),
+    ];
     let stored_class = match super::property(properties, "FaceMakerClass") {
         Some(property) => super::string_property_value(ctx, property)?,
         None => None,
@@ -214,83 +239,22 @@ fn part_extrusion(
         ),
         _ => return Ok(None),
     };
-    let signed_length = |name| -> Result<_, CodecError> {
+    let length = |name| -> Result<_, CodecError> {
         Ok(match super::scalar_named(ctx, properties, name)? {
             Some(value) => Some(value),
             None => Some(FiniteReal::ZERO),
         })
     };
-    let mut forward = required!(signed_length("LengthFwd")?).get();
-    let reverse = required!(signed_length("LengthRev")?).get();
-    if forward == 0.0 && reverse == 0.0 {
-        forward = required!(direction_magnitude.filter(|value| value.is_finite() && *value > 0.0));
-    }
+    let forward = required!(length("LengthFwd")?).get();
+    let reverse = required!(length("LengthRev")?).get();
     let symmetric = required!(super::bool_selector(ctx, properties, "Symmetric", false)?);
-    let (extent, reverse_direction) = if symmetric {
-        (
-            ReadExtent::Symmetric {
-                side: ReadSide {
-                    termination: ReadTermination::Blind(required!(NonZeroLength::new(required!(
-                        (forward != 0.0).then_some(forward.abs())
-                    )))),
-                    draft: drafts.taper,
-                },
-            },
-            false,
-        )
-    } else {
-        let forward_travel = (forward != 0.0).then_some((forward, drafts.taper));
-        let reverse_travel = (reverse != 0.0).then_some((-reverse, drafts.reverse));
-        let same_side = forward_travel
-            .zip(reverse_travel)
-            .is_some_and(|((first, _), (second, _))| first.signum() == second.signum());
-        if same_side && drafts.taper != drafts.reverse {
-            return Ok(None);
-        }
-        let farthest = |positive: bool| {
-            [forward_travel, reverse_travel]
-                .into_iter()
-                .flatten()
-                .filter(|(travel, _)| (*travel > 0.0) == positive)
-                .max_by(|left, right| left.0.abs().total_cmp(&right.0.abs()))
-        };
-        match (farthest(true), farthest(false)) {
-            (Some((length, draft)), None) => (
-                ReadExtent::OneSided {
-                    side: ReadSide {
-                        termination: ReadTermination::Blind(required!(NonZeroLength::new(length))),
-                        draft,
-                    },
-                },
-                false,
-            ),
-            (None, Some((length, draft))) => (
-                ReadExtent::OneSided {
-                    side: ReadSide {
-                        termination: ReadTermination::Blind(required!(NonZeroLength::new(-length))),
-                        draft,
-                    },
-                },
-                true,
-            ),
-            (Some((first, first_draft)), Some((second, second_draft))) => (
-                ReadExtent::TwoSided {
-                    first: ReadSide {
-                        termination: ReadTermination::Blind(required!(NonZeroLength::new(first))),
-                        draft: first_draft,
-                    },
-                    second: ReadSide {
-                        termination: ReadTermination::Blind(required!(NonZeroLength::new(-second))),
-                        draft: second_draft,
-                    },
-                },
-                false,
-            ),
-            (None, None) => return Ok(None),
-        }
-    };
-    let reversed =
-        reverse_direction ^ required!(super::bool_selector(ctx, properties, "Reversed", false)?);
+    let (extent, turned) = required!(part_extent(
+        [forward, reverse],
+        direction_magnitude,
+        symmetric,
+        drafts,
+    ));
+    let reversed = turned ^ required!(super::bool_selector(ctx, properties, "Reversed", false)?);
     let direction = match vector {
         Some(vector) => ReadDirection::Explicit {
             vector: if reversed { vector.reversed() } else { vector },
@@ -342,6 +306,87 @@ fn part_extrusion(
             allow_multi_profile_faces: None,
         },
     )))
+}
+
+/// Length in millimetres below which `FreeCAD` takes a part extrusion length
+/// for zero.
+const PART_LENGTH_CONFUSION: f64 = 1e-7;
+
+/// The extent that `LengthFwd` and `LengthRev` state, and whether it runs
+/// against the stored direction. `drafts` are the tapers in the same order.
+///
+/// The body is the prism from `-LengthRev` to `LengthFwd` along the direction.
+/// Where the sum of the lengths is negative, the prism runs against the
+/// direction: the same body has the opposite direction, lengths and tapers.
+/// Where the lengths have opposite signs, both ends are on one side of the
+/// profile, and `FreeCAD` drafts a loft that does not go through the profile;
+/// that draft has no neutral form.
+fn part_extent(
+    [forward, reverse]: [f64; 2],
+    direction_magnitude: Option<f64>,
+    symmetric: bool,
+    [draft, reverse_draft]: [Option<SlopeAngle>; 2],
+) -> Option<(ReadExtent, bool)> {
+    let zero = |length: f64| length.abs() < PART_LENGTH_CONFUSION;
+    let forward = if zero(forward) && zero(reverse) {
+        direction_magnitude?
+    } else {
+        forward
+    };
+    let [first, second] = if symmetric {
+        [forward / 2.0; 2]
+    } else {
+        [forward, reverse]
+    };
+    let total = first + second;
+    if zero(total) {
+        return None;
+    }
+    let turned = total < 0.0;
+    let side = |names, length: f64, draft: Option<SlopeAngle>| {
+        let length = if turned { -length } else { length };
+        Some(ReadSide {
+            names,
+            termination: ReadTermination::Blind(NonZeroLength::new(length)?),
+            draft: match draft {
+                Some(draft) if turned => Some(SlopeAngle::new(-draft.get())?),
+                draft => draft,
+            },
+        })
+    };
+    let extent = if symmetric && draft == reverse_draft {
+        ReadExtent::Symmetric {
+            side: side(PART_FORWARD, total, draft)?,
+        }
+    } else if symmetric {
+        let mirrored = SideNames {
+            length: PART_FORWARD.length,
+            ..PART_REVERSE
+        };
+        ReadExtent::TwoSided {
+            first: side(PART_FORWARD, first, draft)?,
+            second: side(mirrored, second, reverse_draft)?,
+        }
+    } else if zero(second) {
+        ReadExtent::OneSided {
+            side: side(PART_FORWARD, first, draft)?,
+        }
+    } else if zero(first) {
+        return Some((
+            ReadExtent::OneSided {
+                side: side(PART_REVERSE, second, reverse_draft)?,
+            },
+            !turned,
+        ));
+    } else if (first < 0.0) != (second < 0.0) && (draft.is_some() || reverse_draft.is_some()) {
+        return None;
+    } else {
+        ReadExtent::TwoSided {
+            first: side(PART_FORWARD, first, draft)?,
+            second: side(PART_REVERSE, second, reverse_draft)?,
+        }
+    };
+    Some((extent, turned))
 }
 
 fn pad(
@@ -504,17 +549,14 @@ fn pad_side(
         side,
         legacy_two_lengths
     )?);
-    let key = if side == 1 {
-        "TaperAngle"
-    } else {
-        "TaperAngle2"
-    };
-    let angle = match (taper_angle(ctx, properties, key)?, &termination) {
+    let names = if side == 1 { PAD_FIRST } else { PAD_SECOND };
+    let angle = match (taper_angle(ctx, properties, names.taper)?, &termination) {
         // `FreeCAD` takes the taper only of a side that has a length or goes through all.
         (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return Ok(None),
         (angle, _) => angle,
     };
     Ok(Some(ReadSide {
+        names,
         termination,
         draft: angle.and_then(draft),
     }))

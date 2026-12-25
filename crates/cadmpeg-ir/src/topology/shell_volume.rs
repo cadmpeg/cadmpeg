@@ -31,18 +31,22 @@ impl ShellVolume {
     /// their inside points, so a point of the ring does not serve. A face
     /// without `inside` takes the mean of its first ring. `None` where a ring
     /// has fewer than three points or the face has no ring.
-    pub fn add_face(&mut self, rings: &[Vec<Point3>], inside: Option<Point3>) -> Option<()> {
-        if rings.iter().any(|ring| ring.len() < 3) {
+    pub fn add_face<Ring: AsRef<[Point3]>>(
+        &mut self,
+        rings: &[Ring],
+        inside: Option<Point3>,
+    ) -> Option<()> {
+        if rings.iter().any(|ring| ring.as_ref().len() < 3) {
             return None;
         }
-        let first = rings.first()?;
+        let first = rings.first()?.as_ref();
         let origin = *self.origin.get_or_insert(first[0]);
         let apex = match inside {
             Some(point) => point,
             None => mean_point(first)?,
         }
         .vector_from(origin);
-        for ring in rings {
+        for ring in rings.iter().map(Ring::as_ref) {
             for (index, point) in ring.iter().enumerate() {
                 let next = ring[(index + 1) % ring.len()];
                 let turn = point.vector_from(origin).cross(next.vector_from(origin));
@@ -170,7 +174,7 @@ mod tests {
         let mut volume = ShellVolume::default();
         let ring = square().into_iter().take(2).collect::<Vec<_>>();
         assert_eq!(volume.add_face(&[square(), ring], None), None);
-        assert_eq!(volume.add_face(&[], None), None);
+        assert_eq!(volume.add_face::<Vec<Point3>>(&[], None), None);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! decode/transfer paths: knot expansion and pole counting, degree-5 jet to
 //! B-spline conversion, and circular interval canonicalization.
 
-use cadmpeg_ir::eval::edge_range::{self, snap_to_domain};
+use cadmpeg_ir::eval::edge_range::{self, within_domain};
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
@@ -1316,23 +1316,6 @@ fn non_finite_knots() -> NurbsError {
     NurbsError::Structure("knots contains a non-finite value".to_owned())
 }
 
-/// State one trim endpoint inside the carrier domain, or refuse it.
-///
-/// The record states the interval and the IR carrier states the domain, so the
-/// two agree only inside the parameter rounding the knot lane carries.
-/// `tolerance` names that band. An endpoint beyond the band states a different
-/// interval rather than a rounded one, so it is refused; only the excess the
-/// band admits is mapped onto the domain end.
-fn domain_endpoint(
-    parameter: f64,
-    domain: IncreasingParameterInterval,
-    tolerance: f64,
-) -> Option<f64> {
-    let parameter = snap_to_domain(parameter, domain, [tolerance; 2]);
-    let [lower, upper] = domain.endpoints();
-    (lower..=upper).contains(&parameter).then_some(parameter)
-}
-
 /// Normalize the parameter interval for a model-space carrier.
 ///
 /// The interval is a value the record states, so a non-finite bound, a bound
@@ -1382,8 +1365,8 @@ pub(crate) fn canonical_model_curve_range(
                 // Correct only endpoints outside the domain; retain interior trims.
                 let [start, end] = range;
                 Some([
-                    domain_endpoint(start, domain, tolerance)?,
-                    domain_endpoint(end, domain, tolerance)?,
+                    within_domain(start, domain, tolerance)?,
+                    within_domain(end, domain, tolerance)?,
                 ])
             }
         }
@@ -1391,22 +1374,18 @@ pub(crate) fn canonical_model_curve_range(
     })()
 }
 
-/// Reverse a cone-helix construction over its complete angular domain.
+/// Reverse a curve construction, and map an increasing `range` onto it.
 ///
-/// The construction uses the angle itself as the curve parameter. Reversing
-/// the interval therefore changes the radial frame, axial rise, and handedness
-/// while preserving the same increasing parameter range. Other procedural
-/// curve families require family-specific support-side mappings and are not
-/// admitted here.
-pub(crate) fn reverse_helix_definition(
+/// A helix uses the angle itself as the curve parameter. It is reversed over
+/// its complete angular domain, which changes the radial frame, axial rise, and
+/// handedness and keeps the domain. A surface curve is reversed as `-t` with its
+/// support pcurves. Other procedural curve families return `None`.
+pub(crate) fn reverse_procedural_definition(
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
     refusal: &mut LaneRefusals,
     record: &str,
 ) -> Option<(ProceduralCurveDefinition, [f64; 2])> {
-    let ProceduralCurveDefinition::Helix(helix_payload) = definition else {
-        return None;
-    };
     if !readable_range(range, true, refusal, record) {
         return None;
     }
@@ -1414,6 +1393,15 @@ pub(crate) fn reverse_helix_definition(
         refusal.push_range(record, range);
         return None;
     }
+    let helix_payload = match definition {
+        ProceduralCurveDefinition::Helix(helix) => helix,
+        ProceduralCurveDefinition::SurfaceCurve { .. } => {
+            let mut reversed = definition.clone();
+            reversed.reverse_support_contexts()?;
+            return Some((reversed, [-range[1], -range[0]]));
+        }
+        _ => return None,
+    };
     (|| {
         let angle_range = helix_payload.angle_range();
         let center = helix_payload.center().as_raw();
@@ -1423,10 +1411,17 @@ pub(crate) fn reverse_helix_definition(
         let apex_factor = helix_payload.apex_factor();
         let axis = helix_payload.axis();
 
-        if range != angle_range.get() {
-            return None;
-        }
-        let angle_sum = range[0] + range[1];
+        let [first, last] = angle_range.get();
+        let angle_sum = first + last;
+        let mirrored = |angle: f64| {
+            if angle == first {
+                last
+            } else if angle == last {
+                first
+            } else {
+                angle_sum - angle
+            }
+        };
         let sum_revolutions = angle_sum / std::f64::consts::TAU;
         let radial_scale_at_sum = 1.0 + apex_factor.get() * sum_revolutions;
         if !angle_sum.is_finite() || !radial_scale_at_sum.is_finite() || radial_scale_at_sum == 0.0
@@ -1468,7 +1463,7 @@ pub(crate) fn reverse_helix_definition(
                 )
                 .ok()?,
             ),
-            range,
+            [mirrored(range[1]), mirrored(range[0])],
         ))
     })()
 }
@@ -1621,6 +1616,9 @@ pub(crate) fn pole_count(multiplicities: &[u32], degree: u32) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::{
+        circle_curve, ellipse_curve, line_curve, line_pcurve,
+    };
     mod floating_point_extremes;
 
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -1631,7 +1629,7 @@ mod tests {
 
     use super::{
         canonical_model_curve_range, quintic_jet_bspline, reverse_curve_geometry,
-        reverse_helix_definition, reverse_pcurve_geometry, LaneRefusals,
+        reverse_pcurve_geometry, reverse_procedural_definition, LaneRefusals,
     };
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
@@ -1708,13 +1706,7 @@ mod tests {
 
     #[test]
     fn reversed_surface_pcurve_preserves_domain_and_swaps_endpoints() {
-        let geometry = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(2.0, -1.0),
-                Point2::new(3.0, 4.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let geometry = line_pcurve(Point2::new(2.0, -1.0), Point2::new(3.0, 4.0));
         let range = [5.0, 9.0];
         let reversed = reverse_pcurve_geometry(
             &geometry,
@@ -1744,7 +1736,6 @@ mod tests {
     #[test]
     fn reversed_section_carriers_preserve_every_parameter() {
         use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
-        use cadmpeg_ir::geometry::analytic::EllipseCurve;
         use cadmpeg_ir::geometry::pcurve::{
             PolarNurbsPole, PolarPcurveNurbs, SphericalGreatCirclePcurve,
         };
@@ -1785,16 +1776,13 @@ mod tests {
             }
         }
 
-        let ellipse = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-            EllipseCurve::try_new(
-                Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                4.0,
-                2.0,
-            )
-            .expect("ellipse"),
-        ));
+        let ellipse = ellipse_curve(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            4.0,
+            2.0,
+        );
         let (reversed, reversed_range) =
             reverse_curve_geometry(&ellipse, range, &mut LaneRefusals::new(), "test record")
                 .expect("reversible ellipse");
@@ -1813,24 +1801,18 @@ mod tests {
 
     #[test]
     fn reversed_model_carriers_preserve_endpoint_geometry() {
-        let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(2.0, -1.0, 4.0),
-                Vector3::new(3.0, 4.0, -2.0)
-                    .unit()
-                    .expect("nonzero fixture direction"),
-            )
-            .expect("valid LineCurve fixture"),
-        ));
-        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(2.0, -1.0, 4.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                3.0,
-            )
-            .expect("valid CircleCurve fixture"),
-        ));
+        let line = line_curve(
+            Point3::new(2.0, -1.0, 4.0),
+            Vector3::new(3.0, 4.0, -2.0)
+                .unit()
+                .expect("nonzero fixture direction"),
+        );
+        let circle = circle_curve(
+            Point3::new(2.0, -1.0, 4.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            3.0,
+        );
         for (geometry, range) in [(line, [5.0, 9.0]), (circle, [0.25, 2.0])] {
             let (reversed, reversed_range) = reverse_curve_geometry(
                 &geometry,
@@ -1918,7 +1900,7 @@ mod tests {
         );
         let mut refusal = LaneRefusals::new();
         let (reversed, reversed_range) =
-            { reverse_helix_definition(&definition, range, &mut refusal, "test helix") }
+            { reverse_procedural_definition(&definition, range, &mut refusal, "test helix") }
                 .expect("reversible helix");
         assert!(refusal.take_notes().is_empty());
         let evaluate = |definition: &ProceduralCurveDefinition, angle: f64| {
@@ -2251,13 +2233,7 @@ mod tests {
 
     #[test]
     fn a_reversed_parameter_range_states_a_named_refusal() {
-        let geometry = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(2.0, -1.0),
-                Point2::new(3.0, 4.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
+        let geometry = line_pcurve(Point2::new(2.0, -1.0), Point2::new(3.0, 4.0));
         let mut refusal = LaneRefusals::new();
         assert_eq!(
             reverse_pcurve_geometry(&geometry, [9.0, 5.0], &mut refusal, "e5 pcurve at byte 64"),
@@ -2280,15 +2256,12 @@ mod tests {
         let mut refusal = LaneRefusals::new();
         assert_eq!(
             reverse_curve_geometry(
-                &CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0)
-                            .unit()
-                            .expect("nonzero fixture direction"),
-                    )
-                    .expect("valid LineCurve fixture"),
-                )),
+                &line_curve(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0)
+                        .unit()
+                        .expect("nonzero fixture direction"),
+                ),
                 [f64::NAN, 1.0],
                 &mut refusal,
                 "e5 curve at byte 128"

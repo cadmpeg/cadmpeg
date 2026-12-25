@@ -4,7 +4,9 @@
 use super::super::sketch_ids::model_sketch_id;
 use super::super::uniqueness::{exactly_one, unique_feature_profile_definition};
 use super::axes::model_feature_ids;
-use super::dependencies::{surface_merge_quilt_ids, surface_merge_quilt_state_offset};
+use super::dependencies::{
+    preceding_producers, surface_merge_quilt_ids, surface_merge_quilt_state_offset,
+};
 use super::outputs::CommaList;
 use super::round::unique_positive_length;
 use super::selections::{faces_by_id, generated_entity_refs};
@@ -57,30 +59,12 @@ pub(in super::super) fn knit_class_100_operand_entity_ids(
             }
             seen.insert(entry.entity_id);
             let consumer_position = (table.offset, entry.offset, table_index, entry_index);
-            let mut producer = None;
-            for (source_index, source_table) in tables.iter().enumerate() {
-                if source_table.feature_id == feature_id {
-                    continue;
-                }
-                for (source_entry_index, source_entry) in source_table.entries.iter().enumerate() {
-                    let source_position = (
-                        source_table.offset,
-                        source_entry.offset,
-                        source_index,
-                        source_entry_index,
-                    );
-                    if source_position < consumer_position
-                        && source_entry.class_id() == 200
-                        && source_entry.entity_id == entry.entity_id
-                    {
-                        if producer.is_some() {
-                            return None;
-                        }
-                        producer = Some(source_table.feature_id);
-                    }
-                }
-            }
-            producer?;
+            exactly_one(
+                preceding_producers(tables, entry.entity_id, move |position| {
+                    position < consumer_position
+                })
+                .filter(|producer| *producer != feature_id),
+            )?;
             ids.push(entry.entity_id);
         }
     }
@@ -125,21 +109,12 @@ pub(in super::super) fn knit_operand_surface_ids(
     let mut surface_ids = Vec::new();
     let mut seen = BTreeSet::new();
     for quilt_id in quilt_ids {
-        let mut producer = None;
-        for table in &scan.features.entity_tables {
-            for entry in &table.entries {
-                if entry.class_id() == 200
-                    && entry.entity_id == *quilt_id
-                    && entry.offset < consumer_offset
-                {
-                    if producer.is_some() {
-                        return None;
-                    }
-                    producer = Some(table.feature_id);
-                }
-            }
-        }
-        let producer = producer.filter(|producer| *producer != feature_id)?;
+        let producer = exactly_one(preceding_producers(
+            &scan.features.entity_tables,
+            *quilt_id,
+            |(_, entry_offset, _, _)| entry_offset < consumer_offset,
+        ))
+        .filter(|producer| *producer != feature_id)?;
         let mut surface_id = None;
         for table in &scan.features.entity_tables {
             if table.feature_id != producer

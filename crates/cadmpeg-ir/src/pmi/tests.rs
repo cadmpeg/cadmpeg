@@ -5,6 +5,7 @@ use cadmpeg_core::serde_erase::json;
 use std::num::NonZeroU32;
 
 use super::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
+use super::stated::StatedTolerance;
 use super::{
     AngleSelection, DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier,
     FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
@@ -983,4 +984,75 @@ fn a_datum_target_states_the_size_of_its_form_its_datum_and_its_placement() {
     assert_eq!(wire["datum"], "test:model:pmi#datum");
     assert_eq!(wire["movable"], json!({"direction": [0.0, 1.0, 0.0]}));
     assert_eq!(round_trip(&Movable::default()), json!({}));
+}
+
+#[test]
+fn stated_limits_and_deviations_admit_one_tolerance() {
+    let limits = |lower, upper| StatedTolerance::Limits {
+        lower: length(lower),
+        upper: length(upper),
+    };
+    let deviations = |lower, upper| StatedTolerance::Deviations {
+        lower: length(lower),
+        upper: length(upper),
+    };
+    let tolerance = |nominal: Option<f64>, stated| {
+        PmiDimension::admit(PmiDimensionKind::Linear, nominal.map(length), Some(stated))
+            .map(|dimension| dimension.tolerance)
+    };
+    let expected = |lower, upper| {
+        Ok(Some(Tolerance::Deviations(Deviations {
+            lower: real(lower),
+            upper: real(upper),
+        })))
+    };
+    assert_eq!(
+        tolerance(Some(10.0), limits(10.1, 10.3)),
+        expected(0.1, 0.3)
+    );
+    assert_eq!(
+        tolerance(Some(10.0), deviations(-0.1, 0.3)),
+        expected(-0.1, 0.3)
+    );
+    assert_eq!(
+        tolerance(Some(10.0), deviations(0.3, -0.1)),
+        expected(-0.1, 0.3)
+    );
+    for (nominal, stated) in [
+        (Some(10.0), limits(10.1, 10.1)),
+        (Some(10.0), deviations(0.1, 0.1)),
+        (None, limits(10.1, 10.3)),
+    ] {
+        assert_eq!(tolerance(nominal, stated), Ok(None));
+    }
+    assert_eq!(
+        tolerance(Some(10.0), limits(10.3, 10.1)),
+        Err("dimension lower limit exceeds its upper limit")
+    );
+    let angle = PmiValue::new(0.1, PmiQuantity::Angle).expect("finite angle");
+    for (kind, nominal, stated, reason) in [
+        (
+            PmiDimensionKind::Linear,
+            Some(angle),
+            None,
+            "dimension nominal quantity disagrees with its kind",
+        ),
+        (
+            PmiDimensionKind::Linear,
+            None,
+            Some(StatedTolerance::Limits {
+                lower: length(1.0),
+                upper: angle,
+            }),
+            "dimension tolerance quantities disagree",
+        ),
+        (
+            PmiDimensionKind::Native(named("span")),
+            Some(angle),
+            Some(deviations(-0.1, 0.1)),
+            "dimension tolerance quantity disagrees with its kind or nominal",
+        ),
+    ] {
+        assert_eq!(PmiDimension::admit(kind, nominal, stated), Err(reason));
+    }
 }

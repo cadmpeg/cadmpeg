@@ -1043,6 +1043,37 @@ fn only_a_keyless_body_with_fully_linked_edges_and_unattributed_faces_is_a_sketc
     }
 }
 
+/// A body is a sketch region only when each of its lumps is one, whatever the
+/// order of the lumps.
+#[test]
+fn a_body_with_an_ordinary_lump_beside_a_sketch_region_is_a_model_body() {
+    // A full sphere has no edge.
+    const SPHERE: RegionBody = RegionBody {
+        edges: 0,
+        linked_edges: 0,
+        ..SKETCH_REGION
+    };
+    for lumps in [
+        [SOLID, SKETCH_REGION],
+        [SKETCH_REGION, SOLID],
+        [SPHERE, SKETCH_REGION],
+        [SKETCH_REGION, SPHERE],
+    ] {
+        let mut brep = sketch_region_brep(&lumps, None);
+        let body = brep.asm.bodies[0].id.clone();
+        brep.asm.bodies.truncate(1);
+        brep.asm.body_native_keys.truncate(1);
+        for region in &mut brep.asm.regions {
+            region.body = body.clone();
+        }
+        assert_eq!(
+            with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0)).unwrap(),
+            0
+        );
+        assert_eq!(brep.asm.bodies.len(), 1);
+    }
+}
+
 #[test]
 fn a_blob_of_only_sketch_regions_keeps_no_model_body() {
     let mut brep = sketch_region_brep(&[SKETCH_REGION], None);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_test_support::losses::charged;
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -75,6 +76,55 @@ fn the_faces_on_an_unwritable_edge_are_dropped_and_the_rest_is_written() {
     }
     assert!(charged(&synthesis.losses, "export/output.empty").is_empty());
     assert_eq!(synthesis.counts.get("510_face"), Some(&4));
+}
+
+#[test]
+fn one_pass_finds_every_face_it_refuses_and_each_keeps_its_own_reason() {
+    let mut ir = cube();
+    let users = |ir: &CadIr, edge: usize| {
+        Uses::new(ir).faces[ir.geometry.edges[edge].id.as_str()]
+            .iter()
+            .map(|face| (*face).to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let first = users(&ir, 0);
+    let opposite = (1..ir.geometry.edges.len())
+        .find(|edge| users(&ir, *edge).is_disjoint(&first))
+        .expect("a cube has an edge that shares no face with the first");
+    let second = users(&ir, opposite);
+    let edges = [0, opposite].map(|edge| ir.geometry.edges[edge].id.as_str().to_owned());
+    for edge in [0, opposite] {
+        ir.geometry.edges[edge]
+            .set_curve(None)
+            .expect("an edge may state no curve");
+    }
+
+    let refused = desktop(|ctx| {
+        crate::writer::synthesize(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+            &ir,
+            IgesVersion::V5_3,
+        )
+    })
+    .err()
+    .expect("four faces are refused");
+    assert_eq!(1 + refused.also.len(), 4, "{refused:?}");
+
+    let synthesis = dropping(&ir);
+    let omitted = charged(&synthesis.losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), 4, "{omitted:?}");
+    for (faces, edge) in [(first, &edges[0]), (second, &edges[1])] {
+        for face in faces {
+            assert!(
+                omitted
+                    .iter()
+                    .any(|message| message.contains(&face) && message.ends_with(edge.as_str())),
+                "{face} {edge}: {omitted:?}"
+            );
+        }
+    }
+    assert_eq!(synthesis.counts.get("510_face"), Some(&2));
 }
 
 #[test]

@@ -29,13 +29,13 @@ use crate::nurbs::proc_surface::{
     EmbeddedScaledCompoundLoft, EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape,
     EmbeddedSkinSurface, EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface,
     EmbeddedSweepSurfaceLayout, EmbeddedVariableBlend, EmbeddedVertexBlend,
-    EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData,
+    EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData, OffsetSupport,
     ProceduralSurfaceCache, SweepLawOrFormula, TaperReference,
 };
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
+use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, BlendRadiusLaw, BlendSupport, RollingBallConstruction,
     RollingBallRadiusSelector, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
@@ -593,9 +593,10 @@ fn emit_carrier_surface_dense(
                     "procedural_surface",
                     brep_key!(i, ":support")
                 );
+                let geometry = emit_offset_support(out, i, &support_id, support, format);
                 out.surfaces.push(Surface {
                     id: support_id.clone(),
-                    geometry: support,
+                    geometry,
                     source_object: None,
                 });
                 let asm = match layout {
@@ -1965,6 +1966,51 @@ fn emit_net_surface(
         )
         .map_err(cadmpeg_core::CodecError::malformed)?,
     ))
+}
+
+/// The geometry of the offset support `support_id`. A helix support is stated
+/// as a construction that the support surface owns.
+fn emit_offset_support(
+    out: &mut AsmBrep,
+    i: i64,
+    support_id: &SurfaceId,
+    support: OffsetSupport,
+    format: IdFormat,
+) -> SurfaceGeometry {
+    match support {
+        OffsetSupport::Surface(geometry) => geometry,
+        OffsetSupport::Helix(construction) => {
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_surface",
+                brep_key!(i, ":support:construction")
+            );
+            helix_support_geometry(out, support_id, construction_id, construction)
+        }
+    }
+}
+
+/// The geometry of a `helix_spl_line` support surface. The helix stores no
+/// cache, so `support_id` owns its construction as `construction_id`.
+fn helix_support_geometry(
+    out: &mut AsmBrep,
+    support_id: &SurfaceId,
+    construction_id: ProceduralSurfaceId,
+    construction: Box<cadmpeg_ir::geometry::helix::HelixSurfaceConstruction>,
+) -> SurfaceGeometry {
+    out.procedural_surfaces.push((
+        support_id.clone(),
+        ProceduralSurface::new(
+            construction_id.clone(),
+            ProceduralSurfaceDefinition::Helix { construction },
+            None,
+        ),
+    ));
+    SurfaceGeometry::Procedural {
+        construction: construction_id,
+        cache: None,
+    }
 }
 
 fn emit_sweep_surface(
@@ -3762,18 +3808,7 @@ fn emit_support_slot(
                 "procedural_curve",
                 brep_key!(key, ":construction")
             );
-            out.procedural_surfaces.push((
-                id.clone(),
-                ProceduralSurface::new(
-                    construction_id.clone(),
-                    ProceduralSurfaceDefinition::Helix { construction },
-                    None,
-                ),
-            ));
-            SurfaceGeometry::Procedural {
-                construction: construction_id,
-                cache: None,
-            }
+            helix_support_geometry(out, &id, construction_id, construction)
         }
     };
     out.surfaces.push(Surface {
@@ -5601,25 +5636,15 @@ pub fn clamp_to_knot_domain(
     interval: cadmpeg_ir::topology::ParameterInterval,
     curve: &NurbsCurve,
 ) -> cadmpeg_ir::topology::ParameterInterval {
-    let Some([lower, upper]) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
+    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve) else {
         return interval;
     };
-    let near = |value: f64, knot: f64| {
-        (value - knot).abs() <= EPS_TOLERANT_COEDGE_KNOT_END * knot.abs().max(1.0)
-    };
+    let [below, above] = domain
+        .endpoints()
+        .map(|knot| EPS_TOLERANT_COEDGE_KNOT_END * knot.abs().max(1.0));
     let [start, end] = interval.endpoints();
-    let start = if start < lower && near(start, lower) {
-        lower
-    } else {
-        start
-    };
-    let end = if end > upper && near(end, upper) {
-        upper
-    } else {
-        end
-    };
+    let start = snap_to_domain(start, domain, [below, 0.0]);
+    let end = snap_to_domain(end, domain, [0.0, above]);
     cadmpeg_ir::units::FiniteVector::new([start, end])
         .and_then(|endpoints| {
             cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(endpoints).ok()

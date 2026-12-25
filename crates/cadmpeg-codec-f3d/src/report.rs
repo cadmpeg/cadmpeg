@@ -157,6 +157,11 @@ pub(crate) fn header_losses(
     scan: &ContainerScan<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    losses.extend(
+        scan.directory_recovery
+            .as_deref()
+            .map(|note| crate::loss::F3dLossCode::ContainerDirectoryRecovered.note(note)),
+    );
     losses.extend(scan.given_up.iter().map(GivenUpPart::loss));
     for (name, run, stored) in &scan.unindexed_record_runs {
         let retained = stored.checked_sub(run.start).ok_or_else(|| {
@@ -324,6 +329,52 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(report.coverage, expected);
+    }
+
+    #[test]
+    fn a_shadowed_asset_folder_is_a_loss_that_names_both_folders() {
+        let bytes = synthetic_f3d(true);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let mut scan = crate::container::scan(&ctx, root).unwrap();
+        let inferred = |scan: &crate::container::ContainerScan<'_>| {
+            build_decode_report(
+                scan,
+                cadmpeg_ir::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                    true,
+                ),
+                Vec::new(),
+            )
+            .unwrap()
+            .losses
+            .into_iter()
+            .filter(|loss| {
+                loss.code == crate::loss::F3dLossCode::ManifestAssetFolderInferred.kind()
+            })
+            .collect::<Vec<_>>()
+        };
+        assert!(inferred(&scan).is_empty());
+        let crate::container::F3dContainerKind::Document {
+            shadowed_asset_folder,
+            ..
+        } = &mut scan.kind
+        else {
+            panic!("the fixture is one document");
+        };
+        *shadowed_asset_folder = Some("FusionAssetName".to_owned());
+        let losses = inferred(&scan);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert!(
+            loss.message.contains(
+                "resolves to \"FusionAssetName[Active]\" and \"FusionAssetName\"; the folder"
+            ),
+            "{}",
+            loss.message
+        );
     }
 
     #[test]

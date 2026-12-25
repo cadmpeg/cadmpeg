@@ -227,53 +227,50 @@ pub(crate) fn decode_joint_motions(
     Ok(out)
 }
 
-/// The loss of the registered motion records whose freedoms are read by a
-/// search for the bytes of an entry.
-pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<LossNote> {
-    (!ungrammatical.is_empty()).then(|| {
-        F3dLossCode::AssemblyJointMotionRecordAssumed.note(format!(
-            "{} joint motion record(s) do not follow the member grammar; the freedoms, and the joint kind, are those of the entries found by their bytes, and a freedom that is driven or limited can be missing: {}",
-            ungrammatical.len(),
-            ungrammatical
+/// The loss `code` that names `records`; `what` states what they have in common.
+fn skipped_loss(records: &[SkippedMotion], code: F3dLossCode, what: &str) -> Option<LossNote> {
+    (!records.is_empty()).then(|| {
+        code.note(format!(
+            "{} joint motion record(s) {what}: {}",
+            records.len(),
+            records
                 .iter()
                 .map(|record| format!("{}#{}", record.stream, record.record_index))
                 .collect::<Vec<_>>()
                 .join(", ")
         ))
     })
+}
+
+/// The loss of the registered motion records whose freedoms are read by a
+/// search for the bytes of an entry.
+pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<LossNote> {
+    skipped_loss(
+        ungrammatical,
+        F3dLossCode::AssemblyJointMotionRecordAssumed,
+        "do not follow the member grammar; the freedoms, and the joint kind, are those of the entries found by their bytes, and a freedom that is driven or limited can be missing",
+    )
 }
 
 /// The loss of the registered motion records without a joint among their
 /// parents whose base level names no joint, or one for which they store
 /// different values.
 pub(crate) fn unnamed_motion_loss(unnamed: &[SkippedMotion]) -> Option<LossNote> {
-    (!unnamed.is_empty()).then(|| {
-        F3dLossCode::AssemblyJointMotionRecordUnbound.note(format!(
-            "{} joint motion record(s) have no joint among their parents, and their base level names no joint that is read, or one for which such records store different freedoms or states; their freedoms, suppression, lock, and light bulb are not read: {}",
-            unnamed.len(),
-            unnamed
-                .iter()
-                .map(|record| format!("{}#{}", record.stream, record.record_index))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))
-    })
+    skipped_loss(
+        unnamed,
+        F3dLossCode::AssemblyJointMotionRecordUnbound,
+        "have no joint among their parents, and their base level names no joint that is read, or one for which such records store different freedoms or states; their freedoms, suppression, lock, and light bulb are not read",
+    )
 }
 
 /// The loss of the registered motion records that store a state, a limit or a
 /// freedom value for a joint of another document.
 pub(crate) fn external_motion_loss(external: &[SkippedMotion]) -> Option<LossNote> {
-    (!external.is_empty()).then(|| {
-        F3dLossCode::AssemblyJointMotionRecordUnbound.note(format!(
-            "{} joint motion record(s) store a limit, a freedom value, a lock, a suppression, a light bulb that is off, or an unknown state for a joint of another document; the values of these records are not read: {}",
-            external.len(),
-            external
-                .iter()
-                .map(|record| format!("{}#{}", record.stream, record.record_index))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))
-    })
+    skipped_loss(
+        external,
+        F3dLossCode::AssemblyJointMotionRecordUnbound,
+        "store a limit, a freedom value, a lock, a suppression, a light bulb that is off, or an unknown state for a joint of another document; the values of these records are not read",
+    )
 }
 
 /// The loss of the joint scopes that bind no motion record and take the

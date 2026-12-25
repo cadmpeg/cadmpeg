@@ -397,6 +397,10 @@ impl Reader<'_, '_> {
         presentation.assets = self
             .facts
             .assets(self.sources.entries, &mut stated.assets)?;
+        if presentation.form == Some(PresentationForm::Symbol) {
+            let picture = self.facts.symbol_picture(&mut stated.assets)?;
+            presentation.assets.extend(picture);
+        }
         let mut annotation = PmiAnnotation::new(
             annotation_id(&self.record.object, "presentation")?,
             Vec::new(),

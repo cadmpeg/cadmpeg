@@ -150,13 +150,7 @@ pub(super) fn is_command(
     matches!(
         object.type_name.as_str(),
         "PartDesign::FeaturePython" | "Part::FeaturePython"
-    ) && property(properties, "Proxy").is_some_and(|proxy| {
-        proxy.type_name == "App::PropertyPythonObject"
-            && proxy.values().iter().any(|value| {
-                value.attributes.get("class").map(String::as_str) == Some(class)
-                    && value.attributes.get("module").map(String::as_str) == Some(module)
-            })
-    })
+    ) && property(properties, "Proxy").is_some_and(|proxy| proxy.is_python_class(module, class))
 }
 
 pub(super) fn read(
@@ -707,7 +701,7 @@ fn agrees(
 }
 
 impl<'a> StoredShapes<'a> {
-    fn new(
+    pub(super) fn new(
         ir: &'a CadIr,
         properties: &'a [PropertyRecord],
         occurrences: &'a [TopologyOccurrence],

@@ -238,7 +238,8 @@ impl InputCatalog {
                             feature = "alibre",
                             feature = "usd",
                             feature = "onshape",
-                            feature = "solidcraft"
+                            feature = "solidcraft",
+                            feature = "shapr3d"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -483,6 +484,7 @@ mod tests {
         feature = "inventor",
         feature = "ironcad",
         feature = "pvz",
+        feature = "shapr3d",
         feature = "solidedge",
         feature = "usd"
     ))]
@@ -567,6 +569,9 @@ mod tests {
         if cfg!(feature = "solidcraft") {
             expected.push("solidcraft");
         }
+        if cfg!(feature = "shapr3d") {
+            expected.push("shapr3d");
+        }
         assert_eq!(
             tie.candidates()
                 .iter()
@@ -649,6 +654,17 @@ mod tests {
         let descriptor = registered_descriptor(&catalog, "ironcad", &["ics"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("ironcad")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "shapr3d")]
+    #[test]
+    fn shapr3d_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "shapr3d", &["shapr"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("shapr3d")
             .expect("registry loads")
             .is_none());
     }

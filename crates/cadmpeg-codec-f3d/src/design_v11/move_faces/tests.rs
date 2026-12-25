@@ -205,7 +205,14 @@ fn references_outside_the_group_and_the_transform_mark_the_operation() {
     rows[2][3] = 0.1;
     let (_, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD, 300]);
     assert!(marked);
-    assert!(losses.len() > 1);
+    let assumed = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureMoveFaceScopeReferencesAssumed.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(assumed.len(), 1);
+    assert!(assumed[0]
+        .message
+        .contains("the references [300] are assumed to leave the stored motion unchanged"));
 }
 
 #[test]

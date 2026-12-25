@@ -99,48 +99,62 @@ fn repeat_scalar_slots(values: &mut [f64], slot: &mut usize, token: u8) -> Optio
 pub(crate) const COMPACT_PLANE_ORIGIN_REFUSAL: &str =
     "compact plane rotation requires exactly twelve finite slots and no trailing bytes";
 
-/// Expand the leading compact rotation image into the three direction rows,
-/// with the origin left zero for the caller's separate origin production.
-/// Returns the consumed prefix length.
-pub(crate) fn decode_compact_rotation_frame_prefix(
+/// The nine matrix slots that lead a compact rotation image of `N` slots.
+struct CompactRotation<const N: usize> {
+    /// Stored slots; a repeat can fill slots after the matrix.
+    slots: [f64; N],
+    filled: usize,
+    u: [f64; 3],
+    v: [f64; 3],
+    normal: [f64; 3],
+    /// Whether `normal` is `u` cross `v`, not its negative.
+    right_handed: bool,
+}
+
+/// Reads the matrix of the compact rotation image at the start of `body`, whose
+/// axes are unit and orthogonal, and leaves `view` after it. A matrix without a
+/// repeated slot is no compact image. `zero_run_ends_at` tests the slot and the
+/// body offset where an `e7` run of zeros ends.
+fn compact_rotation<const N: usize>(
     body: &[u8],
-) -> Option<(FiniteVector<12>, usize)> {
-    let mut values = [0.0; 9];
-    let mut slot = 0usize;
+    view: &mut View<'_>,
+    zero_run_ends_at: impl Fn(usize, usize) -> bool,
+) -> Option<CompactRotation<N>> {
+    let mut slots = [0.0; N];
+    let mut filled = 0usize;
     let mut repeated = false;
-    let mut view = View::over_retained(body);
-    while slot < 9 {
+    while filled < 9 {
         match view.u8()? {
             token @ 0xe4..=0xe6 => {
-                repeat_scalar_slots(&mut values, &mut slot, token)?;
+                repeat_scalar_slots(&mut slots, &mut filled, token)?;
                 repeated = true;
             }
             0xe7 => {
                 let (count, end) = crate::psb::reference_id(body, view.read_len()).ok()?;
                 let count = usize::try_from(count).ok()?;
                 (count > 0).then_some(())?;
-                let previous = *values.get(slot.checked_sub(1)?)?;
-                let next = slot.checked_add(count)?;
-                (previous == 0.0 && next <= values.len()).then_some(())?;
-                values.get_mut(slot..next)?.fill(previous);
-                slot = next;
+                let previous = *slots.get(filled.checked_sub(1)?)?;
+                let next = filled.checked_add(count)?;
+                (previous == 0.0 && zero_run_ends_at(next, end)).then_some(())?;
+                slots.get_mut(filled..next)?.fill(previous);
+                filled = next;
                 view.seek(end)?;
                 repeated = true;
             }
             token @ (0x18 | 0x0f | 0x10) => {
-                values[slot] = match token {
+                slots[filled] = match token {
                     0x0f => 1.0,
                     0x10 => -1.0,
                     _ => 0.0,
                 };
-                slot += 1;
+                filled += 1;
             }
             _ => return None,
         }
     }
     repeated.then_some(())?;
     let [u, v, normal] =
-        [0, 1, 2].map(|column| [values[column], values[column + 3], values[column + 6]]);
+        [0, 1, 2].map(|column| [slots[column], slots[column + 3], slots[column + 6]]);
     if ![u, v, normal]
         .into_iter()
         .all(|axis| axis.into_iter().map(|value| value * value).sum::<f64>() == 1.0)
@@ -150,12 +164,27 @@ pub(crate) fn decode_compact_rotation_frame_prefix(
     {
         return None;
     }
-    if <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
-    ) != normal
-    {
-        return None;
-    }
+    let cross = cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v));
+    Some(CompactRotation {
+        slots,
+        filled,
+        u,
+        v,
+        normal,
+        right_handed: <[f64; 3]>::from(cross) == normal,
+    })
+}
+
+/// Expand the leading compact rotation image into the three direction rows,
+/// with the origin left zero for the caller's separate origin production.
+/// Returns the consumed prefix length.
+pub(crate) fn decode_compact_rotation_frame_prefix(
+    body: &[u8],
+) -> Option<(FiniteVector<12>, usize)> {
+    let mut view = View::over_retained(body);
+    let CompactRotation { u, v, normal, .. } =
+        compact_rotation::<9>(body, &mut view, |slot, _| slot <= 9)
+            .filter(|rotation| rotation.right_handed)?;
     let slots = FiniteVector::new([
         u[0], u[1], u[2], v[0], v[1], v[2], normal[0], normal[1], normal[2], 0.0, 0.0, 0.0,
     ])?;
@@ -186,56 +215,19 @@ fn decode_compact_plane_rotation_impl(
             Ok((supports, end))
         }));
     }
-    let mut values = [0.0; 12];
-    let mut slot = 0usize;
-    let mut repeated = false;
     let mut view = View::over_retained(body);
-    while slot < 9 {
-        match view.u8()? {
-            token @ 0xe4..=0xe6 => {
-                repeat_scalar_slots(&mut values, &mut slot, token)?;
-                repeated = true;
-            }
-            0xe7 => {
-                let (count, end) = crate::psb::reference_id(body, view.read_len()).ok()?;
-                let count = usize::try_from(count).ok()?;
-                (count > 0).then_some(())?;
-                let previous = *values.get(slot.checked_sub(1)?)?;
-                let next = slot.checked_add(count)?;
-                (previous == 0.0 && next == values.len() && (!require_full || end == body.len()))
-                    .then_some(())?;
-                values.get_mut(slot..next)?.fill(previous);
-                slot = next;
-                view.seek(end)?;
-                repeated = true;
-            }
-            token @ (0x18 | 0x0f | 0x10) => {
-                values[slot] = match token {
-                    0x0f => 1.0,
-                    0x10 => -1.0,
-                    _ => 0.0,
-                };
-                slot += 1;
-            }
-            _ => return None,
-        }
-    }
-    repeated.then_some(())?;
-    let [u, v, normal] =
-        [0, 1, 2].map(|column| [values[column], values[column + 3], values[column + 6]]);
-    if ![u, v, normal]
-        .into_iter()
-        .all(|axis| axis.into_iter().map(|value| value * value).sum::<f64>() == 1.0)
-        || crate::vecmath::dot(u, v) != 0.0
-        || crate::vecmath::dot(u, normal) != 0.0
-        || crate::vecmath::dot(v, normal) != 0.0
-    {
-        return None;
-    }
-    if <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
-    ) != normal
-    {
+    // A zero run completes the twelve slots, origin included.
+    let CompactRotation {
+        slots: mut values,
+        filled: mut slot,
+        u,
+        v,
+        normal,
+        right_handed,
+    } = compact_rotation::<12>(body, &mut view, |slot, end| {
+        slot == 12 && (!require_full || end == body.len())
+    })?;
+    if !right_handed {
         return Some(Err(
             "compact plane rotation requires a right-handed signed basis",
         ));
@@ -292,45 +284,7 @@ pub(crate) struct ScalarCache {
 impl ScalarCache {
     /// Build the dictionary in first-appearance order from every complete
     /// eight-byte sequence beginning with `0x46` in one section.
-    #[cfg(test)]
     pub(crate) fn from_section(section: &[u8]) -> Self {
-        let mut entries = Vec::<f64>::new();
-        let mut seen = HashSet::<[u8; 8]>::new();
-        let mut paired_byte_1_by_tail = BTreeMap::new();
-        for offset in 0..section.len() {
-            if section[offset] != 0x46 {
-                continue;
-            }
-            let Some(&[byte_0, byte_1, byte_2, byte_3, byte_4, byte_5, byte_6, byte_7]) =
-                section.get(offset..offset + 8)
-            else {
-                continue;
-            };
-            let raw = [
-                byte_0, byte_1, byte_2, byte_3, byte_4, byte_5, byte_6, byte_7,
-            ];
-            if !seen.insert(raw) {
-                continue;
-            }
-            let mut ieee = raw;
-            ieee[0] = 0x40;
-            let tail = [raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]];
-            let paired_byte_1 = paired_byte_1_by_tail.entry(tail).or_insert(Some(raw[1]));
-            if let Some(existing) = *paired_byte_1 {
-                if existing != raw[1] {
-                    *paired_byte_1 = None;
-                }
-            }
-            entries.push(f64::from_be_bytes(ieee));
-        }
-        Self {
-            entries,
-            paired_byte_1_by_tail,
-        }
-    }
-
-    /// Build the scalar dictionary of one section.
-    pub(crate) fn from_section_checked(section: &[u8]) -> Self {
         let mut entries = Vec::<f64>::new();
         let mut seen = HashSet::<[u8; 8]>::new();
         let mut paired_byte_1_by_tail = BTreeMap::new();
@@ -972,7 +926,7 @@ pub(crate) fn decode_positional_torus_local_system_prefix(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Option<(FiniteVector<12>, usize)> {
-    let prefix = decode_local_system_slot_prefix(body, cache, LocalSystemVariant::PositionalTorus)?;
+    let prefix = decode_positional_torus_local_system_slots(body, cache)?;
     Some((finite_local_system_slots(prefix.values)?, prefix.cursor))
 }
 
@@ -1956,7 +1910,6 @@ enum LocalSystemVariant {
     Feature,
     PositionalPlane,
     PositionalCylinder,
-    PositionalTorus,
     PlaneSupport,
 }
 
@@ -2039,9 +1992,6 @@ fn decode_local_system_slot_prefix(
     cache: &ScalarCache,
     variant: LocalSystemVariant,
 ) -> Option<LocalSystemSlotPrefix> {
-    if matches!(variant, LocalSystemVariant::PositionalTorus) {
-        return decode_positional_torus_local_system_slots(body, cache);
-    }
     if matches!(variant, LocalSystemVariant::PlaneSupport) {
         if let Some(frame) = decode_plane_support_special_prefix(body, cache) {
             return Some(LocalSystemSlotPrefix {
@@ -2122,18 +2072,6 @@ fn decode_local_system_slot_prefix(
             cursor += 1;
             continue;
         }
-        if matches!(variant, LocalSystemVariant::PositionalTorus)
-            && body.get(cursor) == Some(&0x18)
-            && count < 11
-            && (decode_tabulated_cylinder_first_coordinate(body, cursor + 1, cache).is_some()
-                || surface_row_tiny_literal(body, cursor + 1).is_some())
-        {
-            saw_zero_slot_prefix = true;
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
-        }
         if body.get(cursor) == Some(&0x10) {
             values[count] = 0.0;
             count += 1;
@@ -2169,14 +2107,6 @@ fn decode_local_system_slot_prefix(
                 decode_positional_cylinder_support_coordinate(body, cursor, count, cache)?
             }
             (LocalSystemVariant::PositionalCylinder, 9..=11) => {
-                decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
-                    .or(row)
-                    .or_else(|| surface_row_tiny_literal(body, cursor))?
-            }
-            (LocalSystemVariant::PositionalTorus, _) if body.get(cursor) == Some(&0x41) => {
-                ieee8(body, cursor, 0xbf)?
-            }
-            (LocalSystemVariant::PositionalTorus, 0..=11) => {
                 decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
                     .or(row)
                     .or_else(|| surface_row_tiny_literal(body, cursor))?

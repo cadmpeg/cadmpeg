@@ -75,7 +75,7 @@ fn two_edge_links_select_each_edge_face_the_other_edge_does_not_bound() {
     let ir = edge_ir(&[(1, &[10, 11]), (2, &[10, 12])]);
     let target = super::resolve_dimension(
         &[(1, 1), (1, 2)],
-        &super::TargetIndex::new(&ir),
+        &super::TargetIndex::new(&ir.geometry),
         "Dimension 219:1",
     )
     .0
@@ -87,8 +87,11 @@ fn two_edge_links_select_each_edge_face_the_other_edge_does_not_bound() {
 #[track_caller]
 fn assert_no_dimension_target(edges: &[(u32, &[u32])], links: &[(u32, u32)]) {
     let ir = edge_ir(edges);
-    let resolved =
-        super::resolve_dimension(links, &super::TargetIndex::new(&ir), "Dimension 219:1");
+    let resolved = super::resolve_dimension(
+        links,
+        &super::TargetIndex::new(&ir.geometry),
+        "Dimension 219:1",
+    );
     assert!(resolved.0.is_none());
 }
 
@@ -107,7 +110,7 @@ fn one_edge_linked_twice_selects_no_target() {
     assert_no_dimension_target(&[(1, &[10, 11])], &[(1, 1), (1, 1)]);
 }
 
-fn cylinder_surface(id: &str, center_x: f64) -> cadmpeg_ir::geometry::Surface {
+pub(in super::super) fn cylinder_surface(id: &str, center_x: f64) -> cadmpeg_ir::geometry::Surface {
     cadmpeg_ir::geometry::Surface {
         id: cadmpeg_ir::ids::SurfaceId::try_from(id.to_owned()).expect("surface id"),
         ..model_surface(
@@ -117,7 +120,11 @@ fn cylinder_surface(id: &str, center_x: f64) -> cadmpeg_ir::geometry::Surface {
     }
 }
 
-fn visible_face(ir: &mut cadmpeg_ir::document::CadIr, face_id: &str, surface: &str) {
+pub(in super::super) fn visible_face(
+    ir: &mut cadmpeg_ir::document::CadIr,
+    face_id: &str,
+    surface: &str,
+) {
     use cadmpeg_ir::ids::{ShellId, SurfaceId};
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
@@ -142,7 +149,7 @@ fn a_surface_link_selects_the_faces_of_its_visible_surface() {
     visible_face(&mut ir, "7", "creo:visibgeom:surface#7");
     let target = super::resolve_dimension(
         &[(0x25, 7), (0x25, 7)],
-        &super::TargetIndex::new(&ir),
+        &super::TargetIndex::new(&ir.geometry),
         "Dimension 219:1",
     )
     .0
@@ -166,7 +173,7 @@ fn a_datum_cylinder_link_selects_the_visible_faces_on_its_carrier() {
     visible_face(&mut ir, "9", "creo:visibgeom:surface#9");
     let target = super::resolve_dimension(
         &[(0x25, 7), (0x25, 7)],
-        &super::TargetIndex::new(&ir),
+        &super::TargetIndex::new(&ir.geometry),
         "Dimension 219:1",
     )
     .0
@@ -186,7 +193,7 @@ fn a_link_that_names_a_visible_and_a_datum_surface_selects_no_target() {
     visible_face(&mut ir, "7", "creo:visibgeom:surface#7");
     let (target, notes) = super::resolve_dimension(
         &[(0x25, 7), (0x25, 7)],
-        &super::TargetIndex::new(&ir),
+        &super::TargetIndex::new(&ir.geometry),
         "Dimension 219:1",
     );
     assert!(target.is_none());
@@ -215,29 +222,23 @@ fn tolerance_surface_ir(datum: bool) -> cadmpeg_ir::document::CadIr {
 
 #[test]
 fn a_tolerance_surface_link_selects_the_unique_visible_face() {
-    let (target, note) = super::surface_tolerance_target(
-        &super::TargetIndex::new(&tolerance_surface_ir(false)),
+    let (target, note) = super::attached_face(
+        &super::TargetIndex::new(&tolerance_surface_ir(false).geometry),
         7,
-        (3900, 219),
+        || "Geometric tolerance 219:3900".to_owned(),
     );
-    assert!(matches!(
-        target,
-        Some(super::ToleranceTarget::Surface(selected)) if selected == face("7")
-    ));
+    assert_eq!(target, Some(face("7")));
     assert!(note.is_none());
 }
 
 #[test]
 fn a_tolerance_link_that_names_both_sections_keeps_the_visible_face_and_charges_the_loss() {
-    let (target, note) = super::surface_tolerance_target(
-        &super::TargetIndex::new(&tolerance_surface_ir(true)),
+    let (target, note) = super::attached_face(
+        &super::TargetIndex::new(&tolerance_surface_ir(true).geometry),
         7,
-        (3900, 219),
+        || "Geometric tolerance 219:3900".to_owned(),
     );
-    assert!(matches!(
-        target,
-        Some(super::ToleranceTarget::Surface(selected)) if selected == face("7")
-    ));
+    assert_eq!(target, Some(face("7")));
     assert_eq!(
         note.expect("ambiguity note").code,
         crate::loss::CreoLossCode::PmiTargetNamespaceAmbiguous.kind()
@@ -248,8 +249,9 @@ fn a_tolerance_link_that_names_both_sections_keeps_the_visible_face_and_charges_
 fn a_tolerance_link_that_names_both_sections_without_a_unique_face_is_withheld() {
     let mut ir = tolerance_surface_ir(true);
     visible_face(&mut ir, "8", "creo:visibgeom:surface#7");
-    let (target, note) =
-        super::surface_tolerance_target(&super::TargetIndex::new(&ir), 7, (3900, 219));
+    let (target, note) = super::attached_face(&super::TargetIndex::new(&ir.geometry), 7, || {
+        "Geometric tolerance 219:3900".to_owned()
+    });
     assert!(target.is_none());
     assert_eq!(
         note.expect("ambiguity note").code,

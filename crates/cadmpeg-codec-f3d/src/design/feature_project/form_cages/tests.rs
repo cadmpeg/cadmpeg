@@ -18,6 +18,7 @@ use crate::metastream::IndexedRecordOffsets;
 
 mod empty_form;
 mod final_boundaries;
+mod losses;
 mod reference_groups;
 mod resource_associations;
 mod review;

@@ -525,7 +525,10 @@ fn blind_holes_require_drill_point_and_depth_reference_and_read_thread_facts() {
             }
         } else if matches!(
             case,
-            "missing-angle" | "missing-thread-hand" | "missing-thread-mode"
+            "missing-angle"
+                | "missing-depth-reference"
+                | "missing-thread-hand"
+                | "missing-thread-mode"
         ) {
             let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
             assert_eq!(hole["kind"], "hole", "{case}: {:?}", result.report().losses);
@@ -540,6 +543,9 @@ fn blind_holes_require_drill_point_and_depth_reference_and_read_thread_facts() {
                 assert_eq!(bottom["value"]["depth_to"], "shoulder");
                 let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
                 assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9);
+            } else if case == "missing-depth-reference" {
+                let bottom = &hole["value"]["shape"]["bottom"];
+                assert_eq!(bottom["value"]["depth_to"], "shoulder");
             } else if case == "missing-thread-hand" {
                 assert_eq!(hole["value"]["thread"]["hand"], "right");
             } else {

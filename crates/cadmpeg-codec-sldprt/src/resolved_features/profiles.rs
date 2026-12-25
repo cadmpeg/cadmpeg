@@ -165,6 +165,8 @@ pub(crate) struct ExactProfiles {
     extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
     /// The curves of the contacts of the fill surfaces of each lane.
     curve_contacts: HashMap<String, Vec<crate::carchive::reader::WalkedCurveContact>>,
+    /// The solid lofts that the walk of each lane read, with their merge words.
+    loft_merges: HashMap<String, Vec<(String, u32)>>,
     /// The body mirrors that the walk of each lane read.
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
@@ -467,6 +469,22 @@ impl ExactProfiles {
         span: &std::ops::Range<usize>,
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         use crate::carchive::reader::WalkedEntity;
+        let edges = self.entities_in(lane, span)?;
+        let edge = |entity: &&WalkedEntity| match entity {
+            WalkedEntity::Edge(_) | WalkedEntity::Beside(_) => true,
+            WalkedEntity::Identity(hop) => hop.names_edge(),
+            _ => false,
+        };
+        edges.iter().all(edge).then_some(edges)
+    }
+
+    /// What the components in `span` of the lane `lane` name. `None` where the
+    /// walk did not read one of them, or stopped before the end of the span.
+    pub(crate) fn entities_in(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         if self.stopped_in(lane, span) {
             return None;
         }
@@ -475,13 +493,6 @@ impl ExactProfiles {
         let held = entities[first..].iter();
         held.take_while(|(end, _)| *end <= span.end)
             .map(|(_, entity)| entity.as_ref())
-            .map(|entity| {
-                entity.filter(|entity| match entity {
-                    WalkedEntity::Edge(_) | WalkedEntity::Beside(_) => true,
-                    WalkedEntity::Identity(hop) => hop.names_edge(),
-                    _ => false,
-                })
-            })
             .collect()
     }
 
@@ -539,6 +550,19 @@ impl ExactProfiles {
         let [first, last] =
             [span.start, span.end].map(|at| contacts.partition_point(|contact| contact.end <= at));
         contacts.get(first..last).unwrap_or_default()
+    }
+
+    /// Keep the merge words of the solid lofts that the walk of the lane `lane`
+    /// read.
+    pub(crate) fn insert_loft_merges(&mut self, lane: &str, merges: Vec<(String, u32)>) {
+        self.loft_merges.insert(lane.to_owned(), merges);
+    }
+
+    /// The merge word of the one solid loft named `name` that the walk of the
+    /// lane `lane` read.
+    pub(crate) fn loft_merge(&self, lane: &str, name: &str) -> Option<u32> {
+        let merges = self.loft_merges.get(lane)?.iter();
+        sole::sole(merges.filter(|(loft, _)| loft == name)).map(|(_, word)| *word)
     }
 
     /// Keep the body mirrors that the walk of the lane `lane` read.

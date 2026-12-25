@@ -1103,8 +1103,6 @@ cadmpeg_core::named_optional_field!(
 #[cfg(test)]
 mod tests;
 
-mod identity_rewrite;
-
 cadmpeg_core::named_optional_field!(deserialize_assumed_kind, u32, "assumed_kind");
 /// One curve entry of a profile identity record.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

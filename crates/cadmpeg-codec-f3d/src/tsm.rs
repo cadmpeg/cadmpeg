@@ -1775,6 +1775,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
 
 #[cfg(test)]
 mod tests {
+    mod entry_losses;
     mod sharp_lists;
     mod user_knots;
 

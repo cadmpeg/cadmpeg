@@ -425,7 +425,7 @@ fn decoded_text_brep_facts_keep_text_dialects_and_exclude_binary_routes() {
                 if stream.terminator == expected_terminator
         ));
         let mut given_up = Vec::new();
-        let (facts, brep) = crate::decode::try_decode_text_model(&ctx, &scan, &mut given_up)
+        let (facts, brep, _) = crate::decode::try_decode_text_model(&ctx, &scan, &mut given_up)
             .unwrap()
             .expect("text sphere supplies model geometry");
         assert!(given_up.is_empty());
@@ -450,19 +450,53 @@ fn decoded_text_brep_facts_keep_text_dialects_and_exclude_binary_routes() {
 }
 
 #[test]
-fn malformed_text_brep_returns_an_entry_named_error() {
-    let entry = "FusionAssetName[Active]/Breps.BlobParts/BREP0.sat";
-    let archive = f3d_with_text_brep_stream(&[entry], b"invalid SAT stream");
-    let error = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-    ));
-    assert!(error
-        .to_string()
-        .contains(&format!("text BREP entry {entry} failed to parse:")));
+fn a_malformed_text_brep_entry_is_given_up_alone() {
+    use cadmpeg_ir::unknown::part::Cause;
+
+    let folder = "FusionAssetName[Active]/Breps.BlobParts";
+    let damaged = format!("{folder}/BREP0.sat");
+    let head = format!("part archive-entry \"{damaged}\" ");
+    let only = f3d_with_text_brep_stream(&[&damaged], b"invalid SAT stream");
+    let decoded = crate::test_support::native_fixture::decode_full(&only);
+    crate::test_support::charged_part(
+        decoded.ir(),
+        &decoded.report().losses,
+        (Cause::Unreadable, &head),
+        "",
+    );
+    assert!(decoded.ir().geometry.bodies.is_empty());
+
+    let sphere = concat!(
+        "21800 0 2 3\n",
+        "16 Autodesk Neutron 23 ASM 218.0.1.400 Unknown 9 Synthetic\n",
+        "1 0.000001 0.0000000001\n",
+        "asmheader $-1 -1 @11 218.0.1.400 #\n",
+        "body $-1 -1 $-1 $2 $-1 $-1 #\n",
+        "lump $-1 -1 $-1 $-1 $3 $1 #\n",
+        "shell $-1 -1 $-1 $-1 $-1 $4 $-1 $2 #\n",
+        "face $-1 -1 $-1 $-1 $-1 $3 $-1 $5 forward single #\n",
+        "sphere-surface $-1 -1 $-1 0 0 0 25 1 0 0 0 0 1 forward_v I I I I #\n",
+        "End-of-ASM-data\n",
+    );
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    for (name, bytes) in [
+        (damaged.clone(), &b"invalid SAT stream"[..]),
+        (format!("{folder}/BREP1.sat"), sphere.as_bytes()),
+    ] {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    let beside = zip.finish().unwrap().into_inner();
+    let decoded = crate::test_support::native_fixture::decode_full(&beside);
+    crate::test_support::charged_part(
+        decoded.ir(),
+        &decoded.report().losses,
+        (Cause::Unreadable, &head),
+        "",
+    );
+    assert_eq!(decoded.ir().geometry.faces.len(), 1);
 }
 
 #[test]
@@ -621,6 +655,51 @@ fn a_parameter_only_design_stream_decodes_as_an_empty_design() {
         assert!(!codes.contains(&absent), "{absent:?}: {codes:?}");
     }
     assert!(decoded.report().geometry_transferred());
+}
+
+/// The final byte of the compact owner trailer has no known meaning. The owner
+/// still binds its parameter, companion and scope.
+#[test]
+fn a_flagged_parameter_owner_binds_its_parameter_with_a_loss() {
+    let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
+    let decode = |archive| {
+        F3dCodec
+            .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+            .unwrap()
+    };
+    let flagged = decode(
+        crate::test_support::body_map_fixture::f3d_with_a_flagged_parameter_owner(&snapshot),
+    );
+    let plain = decode(
+        crate::test_support::body_map_fixture::f3d_with_empty_model_maps_and_parameters(
+            &snapshot,
+            &[],
+        ),
+    );
+    let charged = |decoded: &cadmpeg_ir::codec::DecodeResult| {
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::ParameterOwnerTrailerFlagUninterpreted.kind())
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(charged(&plain).is_empty());
+    let [message] = charged(&flagged)
+        .try_into()
+        .expect("one flagged-owner loss");
+    assert!(message.starts_with("1 decoded parameter owner(s) in "));
+    let native = crate::test_support::native_fixture::f3d_native(flagged.ir());
+    let [owner] = native.design_parameter_owners.as_slice() else {
+        panic!("the flagged owner is read");
+    };
+    assert_eq!(owner.record_index(), 1200);
+    assert_eq!(owner.scope_record_index(), 1100);
+    assert_eq!(owner.parameter_record_index(), 1201);
+    assert_eq!(owner.companion_record_index(), 1202);
+    assert_eq!(native.design_parameters.len(), 1);
+    assert_eq!(native.design_parameter_companions.len(), 1);
 }
 
 fn source_image_marks(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<ArenaClass> {

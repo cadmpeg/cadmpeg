@@ -292,8 +292,9 @@ fn edge_group(group: u32, edge: u32) -> Vec<u8> {
     out
 }
 
-/// The `Fillet` scope whose reference table is `references`.
-fn scope(count: u32, references: &[u64]) -> Vec<u8> {
+/// The `Fillet` scope whose reference table is `references`. `run_flag` is the
+/// flag of its flag run whose meaning is open.
+fn scope(count: u32, references: &[u64], run_flag: bool) -> Vec<u8> {
     let column = |place: usize| {
         (0..count)
             .map(|ordinal| u64::from(set_records(ordinal)[place]))
@@ -304,7 +305,7 @@ fn scope(count: u32, references: &[u64]) -> Vec<u8> {
     out.extend_from_slice(&[0; 10]);
     run(&mut out, &column(0));
     out.extend_from_slice(&0_u32.to_le_bytes());
-    out.extend_from_slice(&[1, 0, 1]);
+    out.extend_from_slice(&[1, 0, u8::from(run_flag)]);
     out.extend_from_slice(&[0; 9]);
     run(&mut out, &column(1));
     lp_utf16(&mut out, "00000000-0000-0000-0000-000000000000");
@@ -320,16 +321,22 @@ fn scope(count: u32, references: &[u64]) -> Vec<u8> {
 
 /// An archive whose one timeline item is a `Fillet` with `sets`.
 pub(crate) fn f3d_with_fillet(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
-    archive(smbh, sets, false)
+    archive(smbh, sets, true, false)
+}
+
+/// [`f3d_with_fillet`] whose flag run stores zero in the flag whose meaning is
+/// open.
+pub(crate) fn f3d_with_clear_run_flag(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
+    archive(smbh, sets, false, false)
 }
 
 /// [`f3d_with_fillet`] with the edge recipe of the first set, whose records a
 /// Position scope without ordered references divides.
 pub(crate) fn f3d_with_fillet_edge_past_a_position(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
-    archive(smbh, sets, true)
+    archive(smbh, sets, true, true)
 }
 
-fn archive(smbh: &[u8], sets: &[Set], edge_past_a_position: bool) -> Vec<u8> {
+fn archive(smbh: &[u8], sets: &[Set], run_flag: bool, edge_past_a_position: bool) -> Vec<u8> {
     let (bytes, records) = generated_design_bulkstream();
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> =
         generated_design_types(GeneratedDesignMetastreamVariant::BaseFeature);
@@ -350,7 +357,7 @@ fn archive(smbh: &[u8], sets: &[Set], edge_past_a_position: bool) -> Vec<u8> {
     let count = u32::try_from(sets.len()).expect("set count");
     let offset = u64::try_from(stream.bytes.len()).expect("scope offset");
     stream.records.push((u64::from(SCOPE), offset));
-    let scope = scope(count, &stream.references);
+    let scope = scope(count, &stream.references, run_flag);
     stream.bytes.extend_from_slice(&scope);
     for (guid, entities) in TYPES.into_iter().zip(&stream.entities) {
         types.push((guid, BASE_TYPE, 1, "Fusion", entities));

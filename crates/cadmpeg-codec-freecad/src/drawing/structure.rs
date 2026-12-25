@@ -84,7 +84,7 @@ pub(crate) fn transfer(
     for record in records {
         let owned = owned(&record.object);
         if super::read_properties(record.kind.as_str(), owned).len() == owned.len() {
-            placements.insert(record.object.as_str(), placement(ctx, record, owned)?);
+            placements.insert(record.object.as_str(), placement(record, owned)?);
         }
     }
     let graph = Graph::new(ctx, records, targets, owned)?;
@@ -409,15 +409,8 @@ struct Placement {
 
 /// The stored position and rotation of `record`. A projection group does not
 /// turn on its page.
-fn placement(
-    ctx: &DecodeContext<'_>,
-    record: &DrawingRecord,
-    owned: &[&PropertyRecord],
-) -> Result<Placement, CodecError> {
-    let position = match (
-        scalar_property(ctx, owned, "X")?,
-        scalar_property(ctx, owned, "Y")?,
-    ) {
+fn placement(record: &DrawingRecord, owned: &[&PropertyRecord]) -> Result<Placement, CodecError> {
+    let position = match (scalar_property(owned, "X")?, scalar_property(owned, "Y")?) {
         (Some(x), Some(y)) => Some(FiniteVector::from([x, y])),
         (None, None) => None,
         _ => {
@@ -427,26 +420,23 @@ fn placement(
             )));
         }
     };
-    let rotation = scalar_property(ctx, owned, "Rotation")?
+    let rotation = scalar_property(owned, "Rotation")?
         .map(|degrees| {
             Angle::new(degrees.get().to_radians())
                 .ok_or_else(|| CodecError::malformed("drawing rotation must be finite"))
         })
         .transpose()?
         .filter(|_| role_of(record.kind.as_str()) != Some(Role::Group));
-    scale(ctx, owned)?;
-    if let Some(direction) = vector_property(ctx, owned, "Direction")? {
+    scale(owned)?;
+    if let Some(direction) = vector_property(owned, "Direction")? {
         NonzeroVector::from_finite(direction)
             .ok_or_else(|| CodecError::malformed("drawing direction must be finite and nonzero"))?;
     }
     Ok(Placement { position, rotation })
 }
 
-fn scale(
-    ctx: &DecodeContext<'_>,
-    owned: &[&PropertyRecord],
-) -> Result<Option<PositiveReal>, CodecError> {
-    scalar_property(ctx, owned, "Scale")?
+fn scale(owned: &[&PropertyRecord]) -> Result<Option<PositiveReal>, CodecError> {
+    scalar_property(owned, "Scale")?
         .map(|value| {
             PositiveReal::from_finite(value)
                 .ok_or_else(|| CodecError::malformed("drawing scale must be positive and finite"))
@@ -508,7 +498,7 @@ impl<'a> Graph<'a> {
             let owned = owned(&record.object);
             let own = neutral_drawing_id(&record.object)?;
             if matches!(role, Some(Role::Sheet | Role::Group | Role::View)) {
-                let scales = (scale(ctx, owned)?, scale_from(ctx, owned)?);
+                let scales = (scale(owned)?, scale_from(ctx, owned)?);
                 graph.scales.insert(own.clone(), scales);
             }
             let views = record.relationships.get("Views").into_iter().flatten();
@@ -681,8 +671,8 @@ impl Reader<'_, '_> {
                 .filter(|property| super::content::is_curve_list(property))
                 .map(|property| property.name.as_str()),
         );
-        let direction = vector_property(self.facts.ctx, self.facts.owned, "Direction")?
-            .and_then(NonzeroVector::from_finite);
+        let direction =
+            vector_property(self.facts.owned, "Direction")?.and_then(NonzeroVector::from_finite);
         if direction.is_some() {
             self.facts.consumed.insert("Direction");
         }
@@ -888,7 +878,7 @@ impl Reader<'_, '_> {
         if from == Some(ScaleFrom::Sheet) {
             return Ok(None);
         }
-        let scale = scale(self.facts.ctx, self.facts.owned)?;
+        let scale = scale(self.facts.owned)?;
         if scale.is_some() {
             self.facts.consumed.insert("Scale");
         }

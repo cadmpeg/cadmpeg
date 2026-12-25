@@ -55,7 +55,7 @@ use crate::design::{
     EXTERNAL_GEOMETRY_DEFINING_FLAG, EXTERNAL_GEOMETRY_FROZEN_FLAG, EXTERNAL_GEOMETRY_MISSING_FLAG,
 };
 use crate::loss::FreecadLossCode;
-use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
+use crate::native::{Binding, LinkTarget, ObjectRecord, PropertyRecord};
 use crate::placement::TurnAxis;
 
 /// The `ExternalGeometryExtension` flags that the definition of an external
@@ -694,7 +694,7 @@ fn sketch(
         solve: SketchSolve {
             state: object
                 .and_then(|object| scope.source.property(object, "FullyConstrained"))
-                .and_then(stored_bool)
+                .and_then(PropertyRecord::sole_flag)
                 .map(|full| {
                     if full {
                         SolveState::Full
@@ -1186,10 +1186,10 @@ fn typed(
                 return None;
             }
         }
-        (6, [_, second]) => SketchRelation::Distance {
+        (6, [_, _]) => SketchRelation::Distance {
             a: at(0)?,
             b: at(1)?,
-            along: (*second != 0).then_some(DistanceAxis::Aligned),
+            along: Some(DistanceAxis::Aligned),
             doubled: None,
             value: bind(parameter)?,
         },
@@ -1639,8 +1639,8 @@ fn origins(scope: &Scope<'_>) -> HashMap<String, PickTarget> {
             let role = scope
                 .source
                 .property(object, "Role")
-                .and_then(stored_text)
-                .unwrap_or(object);
+                .and_then(|property| property.sole_value("String")?.attributes.get("value"))
+                .map_or(object, String::as_str);
             let entity = [
                 ("XY_Plane", PrincipalEntity::XyPlane),
                 ("XZ_Plane", PrincipalEntity::XzPlane),
@@ -1917,7 +1917,7 @@ pub(super) fn attachment(
     }
     construction.inputs = support(scope, targets, attached, &links, mode, losses);
     let reversed = property("MapReversed")
-        .and_then(stored_bool)
+        .and_then(PropertyRecord::sole_flag)
         .map(|value| map_reversed(scope, attached.feature, value));
     let mut source_settings = NativeOptions::new();
     match (mode, reversed) {
@@ -2229,13 +2229,9 @@ fn binds_offset(scope: &Scope<'_>, object: &str) -> bool {
         .source
         .property(object, "ExpressionEngine")
         .is_some_and(|engine| {
-            engine.values().iter().any(|value| {
-                value.tag == "Expression"
-                    && value
-                        .attributes
-                        .get("path")
-                        .is_some_and(|path| path.starts_with(".AttachmentOffset"))
-            })
+            engine
+                .bindings()
+                .any(|binding| binding.path.starts_with("AttachmentOffset"))
         })
 }
 
@@ -2277,19 +2273,11 @@ fn offset_bindings(
         .property(object, "ExpressionEngine")
         .map(|engine| {
             engine
-                .values()
-                .iter()
-                .filter(|value| value.tag == "Expression")
-                .filter_map(|value| {
-                    let path = value.attributes.get("path")?;
-                    let component = path.strip_prefix(".AttachmentOffset")?;
-                    (component.is_empty() || component.starts_with('.')).then(|| {
-                        (
-                            path.as_str(),
-                            component.trim_start_matches('.'),
-                            value.attributes.get("expression").map(String::as_str),
-                        )
-                    })
+                .bindings()
+                .filter_map(|binding| {
+                    let component = binding.path.strip_prefix("AttachmentOffset")?;
+                    (component.is_empty() || component.starts_with('.'))
+                        .then(|| (component.trim_start_matches('.'), binding))
                 })
                 .collect::<Vec<_>>()
         })
@@ -2305,7 +2293,7 @@ fn offset_bindings(
     let mut unbound = Vec::new();
     let rotations = paths
         .iter()
-        .map(|(_, component, _)| *component)
+        .map(|(component, _)| *component)
         .filter(|component| component.starts_with("Rotation"))
         .collect::<Vec<_>>();
     let euler = rotations.iter().all(|component| {
@@ -2325,7 +2313,13 @@ fn offset_bindings(
         None => (None, false, None),
     };
     let mut other_angle = None;
-    for (path, component, expression) in &paths {
+    for (
+        component,
+        Binding {
+            path, expression, ..
+        },
+    ) in &paths
+    {
         let slot = match *component {
             "Base.x" => Some(&mut bindings.base[0]),
             "Base.y" => Some(&mut bindings.base[1]),
@@ -2344,10 +2338,10 @@ fn offset_bindings(
         // expression; the charge names the text of one with no parameter.
         match (slot, parameter(component)) {
             (Some(slot), Some(parameter)) => *slot = Some(parameter),
-            (None, Some(parameter)) => unbound.push(format!("{path} (parameter {parameter})")),
+            (None, Some(parameter)) => unbound.push(format!(".{path} (parameter {parameter})")),
             (_, None) => unbound.push(match expression {
-                Some(expression) => format!("{path} = {expression}"),
-                None => (*path).to_owned(),
+                Some(expression) => format!(".{path} = {expression}"),
+                None => format!(".{path}"),
             }),
         }
     }
@@ -2435,22 +2429,6 @@ fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep>
         }
     }
     steps
-}
-
-/// The value of an `App::PropertyBool`.
-pub(super) fn stored_bool(property: &PropertyRecord) -> Option<bool> {
-    match property.values() {
-        [value] if value.tag == "Bool" => crate::native::parse_bool(value.attributes.get("value")?),
-        _ => None,
-    }
-}
-
-/// The value of an `App::PropertyString`.
-fn stored_text(property: &PropertyRecord) -> Option<&str> {
-    match property.values() {
-        [value] if value.tag == "String" => value.attributes.get("value").map(String::as_str),
-        _ => None,
-    }
 }
 
 /// Insert `value` under the `fcstd` key `key`.

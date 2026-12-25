@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Placement property admission and quaternion frames.
 use crate::native::frame::FiniteFrame;
-use crate::native::PropertyRecord;
+use crate::native::{parse_finite, PropertyRecord};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -138,14 +138,7 @@ pub(crate) fn placement_axis_angle(property: &PropertyRecord) -> Option<([f64; 3
     let [value] = property.values() else {
         return None;
     };
-    let number = |name: &str| {
-        value
-            .attributes
-            .get(name)?
-            .parse::<f64>()
-            .ok()
-            .filter(|number| number.is_finite())
-    };
+    let number = |name: &str| parse_finite(value.attributes.get(name)?);
     Some(([number("Ox")?, number("Oy")?, number("Oz")?], number("A")?))
 }
 

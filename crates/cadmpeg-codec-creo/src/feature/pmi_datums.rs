@@ -2,7 +2,7 @@
 //! Bounded identities from datum-tag and datum-definition array rows.
 
 use super::pmi_framing::unique_field;
-use crate::psb::compact;
+use crate::psb::{annotation_array, compact, expect, ArrayHeader};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{BoundedCount, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -118,7 +118,7 @@ pub(crate) fn datum_tags(
             populated_slots: None,
         });
     };
-    let Some(populated_slots) = header.slots.checked_sub(leading_nulls) else {
+    let Some(populated_slots) = header.count.checked_sub(leading_nulls) else {
         return Ok(DatumTagOutcome::Unresolved {
             populated_slots: None,
         });
@@ -138,7 +138,7 @@ pub(crate) fn datum_tags(
     }
 
     let first_row = array.position();
-    let Some(row_end) = first_row_end(array, first_row, header.class_id) else {
+    let Some(row_end) = first_row_end(array, first_row, header.class) else {
         return Ok(DatumTagOutcome::Unresolved {
             populated_slots: Some(populated_slots),
         });
@@ -148,7 +148,7 @@ pub(crate) fn datum_tags(
             populated_slots: Some(populated_slots),
         });
     };
-    let Some(first_tag) = first_datum_tag(row, header.class_id) else {
+    let Some(first_tag) = first_datum_tag(row, header.class) else {
         return Ok(DatumTagOutcome::Unresolved {
             populated_slots: Some(populated_slots),
         });
@@ -235,11 +235,6 @@ pub(crate) fn datum_tags(
     })
 }
 
-struct ArrayHeader {
-    slots: usize,
-    class_id: u32,
-}
-
 struct DatumTagPrototype {
     source_offset: usize,
     definition_id: Option<u32>,
@@ -258,8 +253,8 @@ enum PositionalDefinitionId {
 
 fn first_datum_slot(section: View<'_>, field: usize, bound: usize) -> Option<u32> {
     let (array, header, leading_nulls) = array_at(section, field, GTOL_DATUM_ARRAY, bound)?;
-    (leading_nulls < header.slots).then_some(())?;
-    let row_end = first_row_end(array, array.position(), header.class_id)?;
+    (leading_nulls < header.count).then_some(())?;
+    let row_end = first_row_end(array, array.position(), header.class)?;
     let mut row = array.child(array.position(), row_end)?;
     expect(&mut row, &[0xe3])?;
     expect(&mut row, DATUM_TYPE_FIELD)?;
@@ -338,8 +333,7 @@ fn array_at<'a>(
 ) -> Option<(View<'a>, ArrayHeader, usize)> {
     let mut view = section.child(field, bound)?;
     view.seek(field.checked_add(name.len())?)?;
-    let header = array_header(&mut view)?;
-    let leading_nulls = leading_null_slots(&mut view, header.slots)?;
+    let (header, leading_nulls) = annotation_array(&mut view)?;
     Some((view, header, leading_nulls))
 }
 
@@ -361,8 +355,8 @@ fn leader_attachment(
 ) -> Option<DatumAttachment> {
     let (array, header, leading_nulls) =
         array_at(section, datum_array, GTOL_DATUM_ARRAY, tag_array)?;
-    (leading_nulls < header.slots).then_some(())?;
-    let row_end = first_row_end(array, array.position(), header.class_id)?;
+    (leading_nulls < header.count).then_some(())?;
+    let row_end = first_row_end(array, array.position(), header.class)?;
     let mut row = array.child(array.position(), row_end)?;
     expect(&mut row, &[0xe3])?;
     expect(&mut row, DATUM_TYPE_FIELD)?;
@@ -424,8 +418,8 @@ fn later_definition_attachments(
 ) -> Option<Vec<(u32, Option<DatumAttachment>)>> {
     let (array, header, leading_nulls) =
         array_at(section, datum_array, GTOL_DATUM_ARRAY, tag_array)?;
-    let later_slots = header.slots.checked_sub(leading_nulls)?.checked_sub(1)?;
-    let row_start = first_row_end(array, array.position(), header.class_id)?;
+    let later_slots = header.count.checked_sub(leading_nulls)?.checked_sub(1)?;
+    let row_start = first_row_end(array, array.position(), header.class)?;
     let lane = array.child(row_start, tag_array)?;
     let mut rows = Vec::new();
     for offset in find_iter(lane.window(), &[0xe3]) {
@@ -450,30 +444,6 @@ fn later_definition_attachments(
         .zip(1_u32..)
         .map(|(attachment, ordinal)| Some((prototype_slot.checked_add(ordinal)?, attachment)))
         .collect()
-}
-
-fn array_header(view: &mut View<'_>) -> Option<ArrayHeader> {
-    match view.unread() {
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        [0xf4, 0x04, ..] => view.skip(2)?,
-        _ => {}
-    }
-    expect(view, &[0xf8])?;
-    let slots = view.counted(u64::from(compact(view)?), 1)?.get();
-    expect(view, &[0xf7])?;
-    let class_id = compact(view)?;
-    expect(view, &[0xfb])?;
-    Some(ArrayHeader { slots, class_id })
-}
-
-fn leading_null_slots(view: &mut View<'_>, slots: usize) -> Option<usize> {
-    let mut slot = 0_usize;
-    while view.unread().first() == Some(&0xe1) {
-        view.skip(1)?;
-        slot = slot.checked_add(1)?;
-        (slot <= slots).then_some(())?;
-    }
-    Some(slot)
 }
 
 fn positional_tag_rows(
@@ -608,10 +578,6 @@ fn write_compact(value: u32, output: &mut [u8]) -> Option<usize> {
         }
         _ => None,
     }
-}
-
-fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
 }
 
 fn find_from(view: View<'_>, needle: &[u8], from: usize) -> Option<usize> {

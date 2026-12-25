@@ -221,7 +221,9 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
     for (name, pointer, expected) in [
         ("Revolution", "/value/span/kind", "symmetric"),
         ("Revolution", "/value/output/body/kind", "sheet"),
-        ("SymmetricExtrusion", "/value/span/kind", "symmetric"),
+        // Only its forward half has a taper.
+        ("SymmetricExtrusion", "/value/span/kind", "between"),
+        ("SymmetricExtrusion", "/value/draft/end/kind", "negated"),
         ("SymmetricExtrusion", "/value/output/body/kind", "solid"),
         ("Sweep", "/value/controls/orientation/kind", "frenet"),
         ("Sweep", "/value/transition/kind", "carried"),
@@ -241,7 +243,8 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
     }
     for (name, pointer, expected) in [
         ("Revolution", "/value/axis/resolved/direction/y", 1.0),
-        ("SymmetricExtrusion", "/value/span/amount/value", 12.0),
+        ("SymmetricExtrusion", "/value/span/start/value/value", 6.0),
+        ("SymmetricExtrusion", "/value/span/end/value/value", 6.0),
         (
             "SymmetricExtrusion",
             "/value/direction/direction/resolved/z",
@@ -287,6 +290,10 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
             "{name}: {pointer}"
         );
     }
+    assert_eq!(
+        operation("SymmetricExtrusion").pointer("/value/draft/start"),
+        None
+    );
     for (owner, name, expected) in [
         ("Revolution", "Angle", 225_f64.to_radians()),
         ("SymmetricExtrusion", "TaperAngle", 3_f64.to_radians()),

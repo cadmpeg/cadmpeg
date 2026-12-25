@@ -44,7 +44,7 @@ use cadmpeg_ir::native::Native;
 use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_test_support::design;
 use roxmltree::Node;
 use zip::ZipArchive;
@@ -1690,6 +1690,50 @@ fn parametric_unread_support_reports_the_assumed_xy_plane() {
     };
     plane.resolved = Some(frame_at_z(1.0));
     assert_unsupported(&ir);
+}
+
+#[test]
+fn an_infinite_line_is_a_construction_segment_with_a_reported_length() {
+    let mut ir = single_profile();
+    ir.design.sketch_entities.push(design::entity(
+        &ir.design.sketches[0].id.clone(),
+        "axis",
+        PlanarCurve::InfiniteLine {
+            through: design::point(3.0, 4.0),
+            direction: UnitVector2::new([0.6, 0.8]).unwrap(),
+        },
+    ));
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(plan.report().losses.iter().any(|note| {
+        note.code.local_code() == "writer.line-length-assumed"
+            && note.message.contains(design::entity_id("axis").as_str())
+    }));
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(encoded(&ir)),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let segment = decoded
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .find_map(|entity| {
+            let EntityDefinition::Free(PlanarCurve::Line { start, end }) = &entity.definition
+            else {
+                return None;
+            };
+            let (start, end) = (start.get(), end.get());
+            (entity.construction == Some(true) && start.v != end.v).then_some((start, end))
+        });
+    let (start, end) = segment.expect("a construction line");
+    assert!((start.u + end.u - 6.0).abs() < 1.0e-12 && (start.v + end.v - 8.0).abs() < 1.0e-12);
+    let across = (end.u - start.u) * 0.8 - (end.v - start.v) * 0.6;
+    assert!(across.abs() < 1.0e-12 && end.u > start.u);
 }
 
 #[test]

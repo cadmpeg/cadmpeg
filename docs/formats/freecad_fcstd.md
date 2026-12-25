@@ -725,9 +725,11 @@ takes `Suppressed`. Where the parameter has no place in the operation, such as `
 the feature keeps the stored value and emits `feature.operand-not-transferred` with the property,
 its expression, and the parameter.
 
-A formula can name a stored value that has no parameter of its own. CADIR decision: an
-`App::PropertyBool` of a design object, and a `Base` component of the `AttachmentOffset` of a sketch
-or a datum, then becomes a parameter whose expression is its stored value.
+A formula can name, or an expression can bind, a stored value that has no parameter of its own.
+CADIR decision: an `App::PropertyBool` of an object that the design reads as a feature, a clone
+included, a `Base` component of its `Placement` or `AttachmentOffset`, and a `Rotation` component of
+its `AttachmentOffset` then becomes a parameter. Its expression is the binding, or the stored value
+where nothing binds it.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -1149,18 +1151,20 @@ folded feature. Its stored shape is the evaluation of its state and is no part o
 The decoder states the flat pattern only where the stored shape agrees (Rule H1), within `1e-6` mm.
 The fixed face is planar, and each of its vertices that is on no curved face is a vertex of the flat
 shape; the vertices on a bend line go when the flat state joins the planes. Each vertex of the flat
-shape lies in the plane of the fixed face or at one depth from it. At each bend that starts at
-the fixed face, that depth is the thickness, and each vertex of the wall beyond the bend that is on
-no curved face is in the flat shape: a vertex at height `d` above the end of the bend is at
-`a (r + KFactor t) + d` from the start line, with its position along the line kept. A bend further
-from the fixed face is not compared.
+shape lies in the plane of the fixed face or at one depth from it. The decoder follows each chain of
+bends from the fixed face. At each bend, that depth is the thickness, and each vertex of the wall
+beyond the bend that is on no curved face is in the flat shape: a vertex at height `d` above the end
+of the bend is at `a (r + KFactor t) + d` from the start line of the bend in the flat state, with its
+position along the line kept. A wall between two bends can have no such vertex; the walls beyond it
+are compared. `sheet-chains.FCStd` has two strips with two such bends in a row. With `KFactor` 0.44,
+`r` 1 and `t` 2, straight lengths of 50, 10 and 20 mm give a flat length of 85.9061942 mm.
 
 Each other flat pattern stays a native member of its Body with blocking loss
 `feature.sheet-metal-flat-pattern-not-transferred`, which names the object and the reason:
 `GenerateBendCuts` is set; `MaterialSheet` is not `_manual`; `KFactorStandard` is not `ansi`; no Body
 holds it, it is the `Tip`, or it unfolds no feature of its Body; another feature of its Body names it
 in `BaseFeature` or `baseObject`, so it is a step of the folded history; a surface other than a plane
-or a cylinder joins the fixed face; or the shape does not agree.
+or a cylinder joins the fixed face; a bend of a chain is not read; or the shape does not agree.
 
 ## 9. Product structure
 
@@ -1946,7 +1950,14 @@ nested, or unsupported index does not select a neutral extrusion; the operation 
 Part `Extrusion` boolean carriers `Solid`, `Reversed`, and `Symmetric` are `App::PropertyBool`
 values with absent defaults `false`. `Solid` selects solid construction, `Reversed` reverses the
 resolved direction, and `Symmetric` uses `LengthFwd` as the total mirrored extent and ignores
-`LengthRev`. A present carrier with another runtime type, without exactly one direct `Bool`, or
+`LengthRev`. `LengthFwd` and `LengthRev` are signed: the body is the prism from `-LengthRev` to
+`LengthFwd` along the direction, so a negative length places its end on the other side of the
+profile. Two lengths below `1e-7` mm stand for a `LengthFwd` equal to the length of `Dir`, and
+lengths whose sum is below `1e-7` mm make no body. `TaperAngle` moves the wires at the `LengthFwd`
+end by `tan(TaperAngle) * LengthFwd` and `TaperAngleRev` those at the `LengthRev` end by
+`tan(TaperAngleRev) * LengthRev`, each half length in a symmetric extrusion, so a negative length
+inverts its taper. With a taper and lengths of opposite signs, the loft does not go through the
+profile, and the operation remains native. A present carrier with another runtime type, without exactly one direct `Bool`, or
 with any other value does not select a neutral extrusion; the operation remains native.
 Part `Revolution` uses `Symmetric` and `Solid`; PartDesign `Revolution` and `Groove` use
 `Midplane`, `Reversed`, and `AllowMultiFace`. These are `App::PropertyBool` values with direct
@@ -2142,7 +2153,9 @@ increasing. Nested elements in these roots or their value records are malformed.
 respectively, `FloatList`, `VectorList`, and `PlacementList` with one `file` attribute. Their named
 side entries begin with a little-endian `u32` count and contain, respectively, `f64` values,
 three `f64` values per vector, or position `x y z` followed by quaternion `Q0 Q1 Q2 Q3` as seven
-little-endian `f64` values per placement. These side entries have no trailing bytes.
+little-endian `f64` values per placement. These side entries have no trailing bytes. A document that
+stores its lists in single precision has `f32` values in the same places, and the exact entry length
+distinguishes the two widths for every property that uses these lists.
 `App::PropertyColorList` uses `ColorList` with the same
 direct `file` carrier; its side entry is a little-endian `u32` count followed by that many packed
 `u32` colors and no trailing bytes. `App::PropertyMaterialList` uses `MaterialList` with the same
@@ -2704,7 +2717,9 @@ A file that an annotation includes (a picture, the files of a symbol) is an asse
 presentation names. A file that a drawing record includes (a template's file, the pattern of a
 hatch) is an asset, which the drawing names. A file that the archive does not hold, or that is
 inline, is not an asset and stays with its property. A symbol's `Symbol` text
-that holds SVG markup is named in `drawing.fact-unstated`. A text without markup, such as
+that is an SVG document, as in `techdraw-distances.FCStd`, is an `image/svg+xml` asset without a file
+name, which the presentation names. Markup that is no SVG document is named in
+`drawing.fact-unstated`. A text without markup, such as
 `cc0_template.svg` in `techdraw_annotations.FCStd`, is a native option.
 
 Neither a persisted TechDraw dimension nor its presentation has a scalar measurement property; the
@@ -2985,7 +3000,8 @@ use `Float`; and `App::PropertyVector`, `App::PropertyVectorDistance`,
 `valueX`, `valueY`, and `valueZ`. `App::PropertyFloatList` and `App::PropertyVectorList` use one
 direct `FloatList` or `VectorList` root. A non-empty `file` names exactly one side entry; an empty
 `file` names an empty list and no side entry. A named side entry begins with a little-endian `u32`
-count followed by that many `f64` values or XYZ triples and has no trailing bytes.
+count followed by that many `f64` values or XYZ triples and has no trailing bytes; the values are
+`f32` where the exact entry length matches that width.
 `Part::PropertyGeometryList` and
 `Sketcher::PropertyConstraintList` use one direct `GeometryList` or `ConstraintList` root; its
 `count` equals the number of direct `Geometry` or `Constrain` records, and no nested or other
@@ -3607,6 +3623,8 @@ rule, and the decoder reads past it:
 - `fcstd/metadata.persistence-side-entry-unresolved`: a property names an optional side entry that
   the archive directory does not list. A side entry that the decoder gives up records no such loss;
   its give-up states the loss.
+- `fcstd/container.directory-recovered`: the ZIP central directory does not read. The decoder reads
+  the members from their local headers.
 - `fcstd/element-map.string-reference-dangling`: a shape's `HasherIndex` names no document string
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 
@@ -3649,7 +3667,9 @@ repeated identity or container member, or a member, owner, sketch or parameter t
 names and the document does not hold. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
-`fcstd/writer.plane-assumed`. Omitted metadata fields in the represented design arenas
+`fcstd/writer.plane-assumed`. An infinite sketch line becomes a construction line segment
+of 100 mm about its stated point, and `fcstd/writer.line-length-assumed` names it.
+Omitted metadata fields in the represented design arenas
 (`scopes`, `containers`, `spreadsheets`, `parameters`, `features`, `sketches`,
 `sketch_entities`, and `sketch_constraints`) are reported with
 `fcstd/writer.record-omitted`; unrepresented arenas are reported through the export

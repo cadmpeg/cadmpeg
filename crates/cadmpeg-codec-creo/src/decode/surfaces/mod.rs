@@ -15,12 +15,13 @@ pub(super) mod prototypes;
 pub(super) mod transfer_curves;
 
 use crate::axis::{Axis, Sign};
+use crate::decode::source_carriers::SurfaceRecord;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProductDefinitionId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -601,34 +602,17 @@ pub(super) fn transfer_fc05_cap_circles(
         ) else {
             continue;
         };
-        annotate(
-            annotations,
-            &surface_id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(circle.offset),
-            "fc05_axis_cylinder",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id: surface_id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cylinder_surface,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "VisibGeom:{cylinder_id}"
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            surface_id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
+            SurfaceRecord {
+                section: "VisibGeom",
+                offset: circle.offset,
+                tag: "fc05_axis_cylinder",
+                object: format_args!("VisibGeom:{cylinder_id}"),
             },
         )?;
     }

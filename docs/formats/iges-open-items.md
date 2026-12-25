@@ -93,11 +93,11 @@ from a conformant file.
 
 ### DIR-4065C. Receiver tolerance for non-orthonormal Type 124 transformations
 
-**Question.** What receiver tolerance or repair rule applies when a Type 124 transformation matrix has a 3×3 linear part that fails orthonormality under declared-real interval arithmetic?
+**Question.** What repair rule applies when a Type 124 linear part fails orthonormality under declared-real interval arithmetic and its canonical frame can move a model point by the Global minimum resolution or more?
 
-**Known.** `iges.md` notes that IGES 5.3 §4.21 requires an orthonormal linear part (determinant `+1` for Form 0, `-1` for Form 1) and does not prescribe a receiver tolerance. `crates/cadmpeg-codec-iges/src/entities/geometry.rs:899-920,1014-1018` admits a matrix only when column squared norms contain `1.0` and pairwise column dot products contain `0.0` within declared-real precision intervals; otherwise every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `iges.md` admits a matrix by its declared-real precision intervals, or when Global fields 19 and 20 show that the canonical frame moves no model point by the minimum resolution. The second rule needs a nonzero field 20 and a matrix without a parent. In all other cases every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
 
-**Need.** Producer files whose rounded Type 124 matrices miss declared-real intervals, compared against receiving systems to establish whether receivers admit a wider tolerance, re-orthonormalize the basis, or reject referencing entities.
+**Need.** Producer files with an unspecified maximum coordinate or a larger deviation, compared against receiving systems to establish whether receivers admit a wider tolerance, re-orthonormalize the basis, or reject referencing entities.
 
 ## 4. Geometry carriers and tolerances
 
@@ -113,11 +113,11 @@ from a conformant file.
 
 ### BND-01. Boundary pcurve outside support domain
 
-**Question.** What disposition applies when a boundary parameter curve leaves the finite parameter domain of its support surface?
+**Question.** What disposition applies when a boundary parameter curve leaves the finite parameter domain of its support surface by a step that is discernible in model space?
 
-**Known.** The decoder charges `iges/topology.boundary-pcurve-outside-support-domain` on both paths (`trimming.rs:2864,2878`). An authoritative pcurve outside the declared support bounds fails the boundary. An alternate pcurve outside the bounds retains the model-space curve.
+**Known.** `iges.md` admits an excess that moves the support by less than the Global minimum resolution. For a larger excess the decoder charges `iges/topology.boundary-pcurve-outside-support-domain`. An authoritative pcurve then fails the boundary, and an alternate pcurve is omitted and the model-space curve is kept.
 
-**Need.** Producer files with out-of-domain pcurves must establish the correct disposition for each path.
+**Need.** Producer files with such pcurves must establish the correct disposition for each path.
 
 ### NUR-01. Non-finite NURBS transform result
 
@@ -129,19 +129,19 @@ from a conformant file.
 
 ### NUR-4065. Type 126 and Type 128 redundant spline claims disagreeing with carrier data
 
-**Question.** When a Type 126 B-spline curve or Type 128 B-spline surface stores `PROP1`–`PROP3` or planarity flags that disagree with its serialized knots, poles, and weights, which representation governs downstream evaluation and export?
+**Question.** When a Type 126 B-spline curve or Type 128 B-spline surface stores `PROP1`–`PROP3` flags or a plane normal that its serialized knots, poles, and weights contradict, which representation governs downstream evaluation and export?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/splines.rs` checks planarity, endpoint closure, surface U/V closure, and equal-weight rationality claims against the serialized control geometry. On disagreement it retains the serialized knots, poles, weights, and active bounds, recomputes the property from the carrier, and charges `iges/geometry.spline-claim-recovered`. Disagreement commonly occurs for planarity flags, closure flags, and equal-weight rational flags (`PROP3`).
+**Known.** `iges.md` admits a Type 126 planarity or closure flag that is correct at the Global minimum resolution or at the declared precision of the stored digits. On any other disagreement the decoder retains the serialized knots, poles, weights, and active bounds, recomputes the property from the carrier, and charges `iges/geometry.spline-claim-recovered`. The remaining disagreements are planar curves that state `PROP1 = 0`, plane normals that are zero or not normal to the curve, and equal weights that state `PROP3 = 0`.
 
 **Need.** Producer documentation or controlled files with conflicting `PROP` flags opened in receiving CAD systems to confirm whether receivers trust the serialized mathematics over the declared flags.
 
 ### BND-4065. Curve-on-surface boundary carrier disagreement beyond Global minimum resolution
 
-**Question.** What agreement tolerance and carrier precedence apply when a Type 144 or Type 143 boundary curve's parameter-space image and model-space curve disagree past the Global minimum resolution?
+**Question.** Which carrier governs a boundary segment when its parameter-space image and its model-space curve disagree past the Global minimum resolution and the preference field selects neither of them?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/trimming.rs:2972-2983` drops the trimmed face with `record.undecoded` and `iges/geometry.not-projected` when the parameter-space curve and model-space curve disagree past the Global minimum resolution.
+**Known.** `iges.md` gives the rule for a segment whose preference field selects one representation. For `PREF` values `0` and `3`, and for a parameter-preferred Type 141 item with sense `2`, the decoder drops the trimmed face with `record.undecoded` and `iges/geometry.not-projected`.
 
-**Need.** Exports where the 3D and 2D boundary curves separate slightly past Global minimum resolution, checked in receiving systems to establish whether the parameter-space curve, the model-space curve, or a wider tolerance governs trimming.
+**Need.** Exports with these preference values where the 3D and 2D boundary curves separate past the Global minimum resolution, checked in receiving systems to establish whether the parameter-space curve, the model-space curve, or a wider tolerance governs trimming.
 
 ### BND-4065A. Winding of Type 144 boundaries with open or zero-area images
 

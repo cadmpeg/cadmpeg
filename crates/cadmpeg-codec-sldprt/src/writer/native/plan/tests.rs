@@ -18,6 +18,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
 };
@@ -184,6 +185,39 @@ fn a_second_feature_of_the_body_leaves_the_extrusion_out() {
 fn an_extrusion_whose_result_the_design_does_not_state_is_written_stale() {
     let mut ir = cube_with_extrusion();
     ir.design.scopes[0].current.clear();
+    let plan = Plan::of(&ir);
+    assert_eq!(extrusions(&plan).len(), 1);
+    assert!(plan.stale);
+    assert_eq!(
+        codes_naming(&ir, "synthetic:test:feature#Boss"),
+        ["evaluation.missing"]
+    );
+}
+
+/// The state of a root with an unstated rollback is the state after the
+/// extrusion in its child container.
+#[test]
+fn an_extrusion_in_a_nested_container_with_an_unstated_rollback_is_written_stale() {
+    let mut ir = cube_with_extrusion();
+    let inner = ContainerId::mint("synthetic:test:container#inner").expect("an id");
+    let mut child = ir.design.containers[0].clone();
+    let Container::Ordered { id, .. } = &mut child else {
+        panic!("the timeline is ordered");
+    };
+    *id = inner.clone();
+    let Container::Ordered {
+        id,
+        members,
+        rollback,
+        ..
+    } = &mut ir.design.containers[0]
+    else {
+        panic!("the timeline is ordered");
+    };
+    *members = vec![Member::Container(inner)];
+    *rollback = None;
+    ir.design.scopes[0].current[0].at = Position::After(Member::Container(id.clone()));
+    ir.design.containers.push(child);
     let plan = Plan::of(&ir);
     assert_eq!(extrusions(&plan).len(), 1);
     assert!(plan.stale);

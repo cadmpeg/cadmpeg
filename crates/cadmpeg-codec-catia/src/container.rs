@@ -31,7 +31,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::families::e5::early_form::{self, EarlyRecords};
-use crate::families::standard::point_run::PointRunSolid;
+use crate::families::standard::point_run::{parse_count, PointRunSolid};
 use crate::layout::extent_struct as extent;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::outer_header as outer_hdr;
@@ -1869,17 +1869,6 @@ const VERTEX_TABLE_HEADER: [u8; 2] = [0x01, 0x06];
 const VERTEX_RECORD_BYTES: usize = 15;
 const UTF16_MAIN_DATA_STREAM: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
 
-fn compact_count_at(data: &[u8], position: &mut usize) -> Option<usize> {
-    let first = *data.get(*position)?;
-    *position += 1;
-    if first != 0xff {
-        return Some(usize::from(first));
-    }
-    let value = View::u32_le_at(data, *position)?;
-    *position += 4;
-    usize::try_from(value).ok()
-}
-
 fn has_fbb_face_run(data: &[u8]) -> bool {
     fbb_run_ranges(data)
         .iter()
@@ -1894,7 +1883,7 @@ fn has_counted_vertex_table(data: &[u8]) -> bool {
         };
         let header = search + relative;
         let mut position = header + VERTEX_TABLE_HEADER.len();
-        if compact_count_at(data, &mut position).is_some_and(|count| {
+        if parse_count(data, &mut position).is_some_and(|count| {
             count >= 1
                 && data
                     .get(position..position + 3)
@@ -1940,7 +1929,7 @@ pub(crate) fn counted_vertex_tables(data: &[u8]) -> Vec<Vec<FinitePoint3>> {
         let header = search + relative;
         search = header + 1;
         let mut position = header + VERTEX_TABLE_HEADER.len();
-        let Some(rows) = compact_count_at(data, &mut position)
+        let Some(rows) = parse_count(data, &mut position)
             .filter(|count| *count > 0)
             .and_then(|count| {
                 let end = count

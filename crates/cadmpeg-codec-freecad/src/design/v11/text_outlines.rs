@@ -38,6 +38,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use super::{History, Source};
+use crate::design::draft;
 use crate::design::feature::ReadFeature;
 use crate::design::operand::ReadProfile;
 use crate::design::operation::ReadOperation;
@@ -239,19 +240,11 @@ fn drawn(feature: &ReadFeature, source: &Source<'_>) -> Option<Drawn> {
     {
         return None;
     }
-    source
-        .property(&feature.object, "Proxy")
-        .filter(|proxy| proxy.type_name == "App::PropertyPythonObject")?
-        .values()
-        .iter()
-        .find_map(|value| {
-            let attribute = |name| value.attributes.get(name).map(String::as_str);
-            let module = attribute("module")?.strip_prefix("draftobjects.")?;
-            Some(match (module, attribute("class")) {
-                ("shapestring", Some("ShapeString")) => Drawn::Text,
-                _ => Drawn::Curves,
-            })
-        })
+    let class = draft::class(source.property(&feature.object, "Proxy")?)?;
+    Some(match class {
+        ("shapestring", Some("ShapeString")) => Drawn::Text,
+        _ => Drawn::Curves,
+    })
 }
 
 /// The one object that an extrusion or a revolution takes whole as its

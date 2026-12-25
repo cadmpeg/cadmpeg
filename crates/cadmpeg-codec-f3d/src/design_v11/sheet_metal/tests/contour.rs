@@ -126,6 +126,103 @@ fn an_earlier_contour_flange_whose_settings_override_the_radius_states_no_rule_r
     }
 }
 
+#[test]
+fn a_contour_owner_of_an_assumed_role_states_the_distance_with_a_loss() {
+    for assumed in [false, true] {
+        let stored: DesignContourFlangeOperation = json::from_value(cadmpeg_core::json!({
+            "operation": {"value": 3, "offset": 0},
+            "travel": {
+                "owner": {"value": 20, "offset": 0},
+                "owner_role_assumed": assumed,
+            },
+        }))
+        .unwrap();
+        let stated = flange_document(DesignScopePayload::ContourFlange(Some(stored))).stated();
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::ContourVectorOwnerDistanceRoleAssumed,
+                "AlongDistance owner"
+            ),
+            assumed
+        );
+        assert_eq!(
+            sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:contour_flange_distance")],
+            NativeOption::Length(mm(40.0, Length::new).unwrap())
+        );
+    }
+}
+
+#[test]
+fn a_contour_rule_that_no_settings_record_names_is_the_linked_rule_with_a_loss() {
+    for assumed in [false, true] {
+        let stored: DesignContourFlangeOperation = json::from_value(cadmpeg_core::json!({
+            "operation": {"value": 3, "offset": 0},
+            "rule": {
+                "record_index": 160,
+                "reference_assumed": assumed,
+                "bend_radius": {"value": 0.5, "offset": 0},
+                "thickness": {"value": 0.2, "offset": 0},
+                "k_factor": {"value": 0.44, "offset": 0},
+            },
+        }))
+        .unwrap();
+        let stated = flange_document(DesignScopePayload::ContourFlange(Some(stored))).stated();
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::ContourSettingsRuleReferenceAssumed,
+                "registered rule 160 "
+            ),
+            assumed
+        );
+        assert_eq!(
+            sheet(&stated).native_options
+                [&cadmpeg_ir::codec_name!("f3d:contour_flange_rule_radius")],
+            NativeOption::Length(mm(5.0, Length::new).unwrap())
+        );
+    }
+}
+
+#[test]
+fn a_flange_owner_with_an_untyped_parameter_reports_the_unit_assumption() {
+    let untyped = |payload| {
+        let document = flange_document(payload).parameter(
+            "Height",
+            ValueKind::Integer,
+            ParameterValue::Integer(4),
+        );
+        place_last_parameter(document, 20, 4.0).stated()
+    };
+    let edge = untyped(flange_scope(flange_operation("full_edge", 1, &[])));
+    assert!(noted_with(
+        &edge,
+        F3dLossCode::EdgeParameterUnitAssumed,
+        "owner record 20 "
+    ));
+    assert_eq!(
+        flange(&edge).height,
+        Some(FlangeHeight::Distance(length_mm(40.0).unwrap()))
+    );
+
+    let stored: DesignContourFlangeOperation = json::from_value(cadmpeg_core::json!({
+        "operation": {"value": 3, "offset": 0},
+        "travel": {"owner": {"value": 20, "offset": 0}},
+    }))
+    .unwrap();
+    let contour = untyped(DesignScopePayload::ContourFlange(Some(stored)));
+    assert!(noted_with(
+        &contour,
+        F3dLossCode::ContourDistanceDatabaseUnitAssumed,
+        "owner record 20 "
+    ));
+    assert!(!contour.noted(F3dLossCode::ContourCachedOwnerDistanceAssumed));
+    assert_eq!(
+        sheet(&contour).native_options[&cadmpeg_ir::codec_name!("f3d:contour_flange_distance")],
+        NativeOption::Length(mm(40.0, Length::new).unwrap())
+    );
+}
+
 /// The document of `stored` with one curve of sketch 42 as its profile.
 fn typed_document(mut stored: DesignContourFlangeOperation) -> Document {
     use crate::records::sketch_geometry::SketchCurveIdentity;

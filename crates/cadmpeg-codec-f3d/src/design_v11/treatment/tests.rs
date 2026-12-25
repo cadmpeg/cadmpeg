@@ -22,7 +22,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
+mod chamfer_groups;
 mod chamfer_sides;
+mod fillet_set_order;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 

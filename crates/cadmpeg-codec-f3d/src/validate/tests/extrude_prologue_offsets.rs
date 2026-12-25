@@ -443,6 +443,26 @@ fn scope_frame_rejects_a_target_word_on_a_side_without_a_target() {
 }
 
 #[test]
+fn scope_frame_rejects_an_opposed_normal_at_another_offset() {
+    use crate::records::feature::extrude::opposed_normal::DesignExtrudeOpposedNormal;
+
+    for (behind_operation, invalid) in [(18, false), (17, true)] {
+        let mut scope = plain_one_sided_scope(28);
+        let operation = scope
+            .extrude_prologue()
+            .expect("an Extrude prologue")
+            .operation_offset();
+        let extrude = scope.extrude_mut().expect("an Extrude scope");
+        extrude.extrude_opposed_normal = Some(DesignExtrudeOpposedNormal {
+            normal: cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0),
+            normal_offset: operation + behind_operation,
+            caps: None,
+        });
+        assert_eq!(has_invalid_frame(scope), invalid);
+    }
+}
+
+#[test]
 fn typed_scope_starts_its_operation_at_22_or_26() {
     assert!(direct_extrude_operation_valid(100, true, 122));
     assert!(direct_extrude_operation_valid(100, true, 126));

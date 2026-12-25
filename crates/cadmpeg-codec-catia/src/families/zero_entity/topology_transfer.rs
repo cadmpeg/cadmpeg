@@ -28,7 +28,7 @@ use crate::nurbs::canonical_model_curve_range;
 
 use super::allocation::AllocationTopology;
 use super::records::{ZeroEntityLoopClass, ZeroEntityOwnershipRoot, ZeroEntitySupportRun};
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
 const MODEL_POINT_TOLERANCE: cadmpeg_ir::scalar::PositiveLength =
     match cadmpeg_ir::scalar::PositiveLength::new(2e-3) {
@@ -170,6 +170,12 @@ pub(super) fn transfer_closed_face_topology(
         for (index, curve) in ir.geometry.curves.iter().enumerate() {
             curves.entry(curve.id.as_str().to_owned()).or_insert(index);
         }
+        let mut constructions = HashMap::new();
+        for (index, construction) in ir.geometry.procedural_curves.iter().enumerate() {
+            constructions
+                .entry(construction.id.clone())
+                .or_insert(index);
+        }
         for run in support_runs {
             let face = run.face.as_ref()?;
             let surface_id = surface_ids_by_position.get(&run.carrier_pos)?;
@@ -294,11 +300,17 @@ pub(super) fn transfer_closed_face_topology(
                     return None;
                 }
             }
-            let direct_orientation = if matches!(
-                &curve_geometry,
-                cadmpeg_ir::geometry::CurveGeometry::Procedural { .. }
-            ) {
-                source_range.map(|range| (range, false))
+            let construction = match curve_geometry {
+                CurveGeometry::Procedural { construction, .. } => {
+                    Some(*constructions.get(construction)?)
+                }
+                CurveGeometry::Solved(_) => None,
+            };
+            let direct_orientation = if construction.is_some() {
+                let runs_backwards = occurrence
+                    .model_parameters
+                    .is_some_and(|[start, end]| end < start);
+                source_range.map(|range| (range, runs_backwards))
             } else {
                 match source_range {
                     Some(range) => match curve_orientation(
@@ -317,56 +329,33 @@ pub(super) fn transfer_closed_face_topology(
             let (oriented_curve, oriented_curve_parameter_range) =
                 if let Some((parameter_range, reversed)) = direct_orientation {
                     let needs_reverse = reversed == raw_is_oriented;
-                    if needs_reverse
-                        && !matches!(
-                            &curve_geometry,
-                            cadmpeg_ir::geometry::CurveGeometry::Procedural { .. }
-                        )
-                    {
-                        let reversed_geometry = crate::nurbs::reverse_curve_geometry(
-                            curve_geometry,
+                    if needs_reverse {
+                        let reversed_range = reverse_support_curve(
+                            ir,
+                            curve_index,
+                            construction,
                             parameter_range,
                             refusal,
-                            "zero-entity edge curve reversed onto its coedge",
                         );
-                        let curve = &mut ir.geometry.curves[curve_index];
-                        match reversed_geometry {
-                            Some((geometry, parameter_range)) => {
-                                let canonical_range = canonical_model_curve_range(
-                                    &geometry,
-                                    parameter_range,
-                                    refusal,
-                                    "zero-entity edge curve reversed parameter range",
-                                );
-                                if let Some(parameter_range) = canonical_range {
-                                    curve.geometry = geometry;
-                                    admitted!(annotations
-                                        .derived(&occurrence.curve, "geometry")
-                                        .map(|_| ())
-                                        .map_err(cadmpeg_core::CodecError::from));
-                                    (copied_id!(occurrence.curve, CurveId), parameter_range)
-                                } else {
-                                    curve.geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
-                                        SolvedCurveGeometry::Unknown { record: None },
-                                    );
-                                    admitted!(annotations
-                                        .derived(&occurrence.curve, "geometry")
-                                        .map(|_| ())
-                                        .map_err(cadmpeg_core::CodecError::from));
-                                    (copied_id!(occurrence.curve, CurveId), parameter_range)
-                                }
+                        if reversed_range.is_none() {
+                            // A construction must keep the curve that it
+                            // defines, so its loops stay wires.
+                            if construction.is_some() {
+                                return None;
                             }
-                            None => {
-                                curve.geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
-                                    SolvedCurveGeometry::Unknown { record: None },
-                                );
-                                admitted!(annotations
-                                    .derived(&occurrence.curve, "geometry")
-                                    .map(|_| ())
-                                    .map_err(cadmpeg_core::CodecError::from));
-                                (copied_id!(occurrence.curve, CurveId), parameter_range)
-                            }
+                            ir.geometry.curves[curve_index].geometry =
+                                CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                                    record: None,
+                                });
                         }
+                        admitted!(annotations
+                            .derived(&occurrence.curve, "geometry")
+                            .map(|_| ())
+                            .map_err(cadmpeg_core::CodecError::from));
+                        (
+                            copied_id!(occurrence.curve, CurveId),
+                            reversed_range.unwrap_or(parameter_range),
+                        )
                     } else {
                         (copied_id!(occurrence.curve, CurveId), parameter_range)
                     }
@@ -378,13 +367,9 @@ pub(super) fn transfer_closed_face_topology(
                             .map(|pcurve| pcurve.parameter_range)
                     })?;
                     let curve = &mut ir.geometry.curves[curve_index];
-                    if !matches!(
-                        &curve.geometry,
-                        cadmpeg_ir::geometry::CurveGeometry::Procedural { .. }
-                    ) {
-                        curve.geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
-                            SolvedCurveGeometry::Unknown { record: None },
-                        );
+                    if construction.is_none() {
+                        curve.geometry =
+                            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
                     }
                     admitted!(annotations
                         .derived(&occurrence.curve, "geometry")
@@ -1006,9 +991,45 @@ fn pcurve_parameter_range(pcurve: &PcurveGeometry) -> Option<[f64; 2]> {
         .filter(|[lower, upper]| lower < upper)
 }
 
+/// Reverse the carrier of one support in place, and map `range` onto it.
+fn reverse_support_curve(
+    ir: &mut CadIr,
+    curve: usize,
+    construction: Option<usize>,
+    range: [f64; 2],
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Option<[f64; 2]> {
+    if let Some(construction) = construction {
+        let construction = &mut ir.geometry.procedural_curves[construction];
+        let (definition, range) = crate::nurbs::reverse_procedural_definition(
+            construction.definition(),
+            range,
+            refusal,
+            "zero-entity procedural edge curve reversed onto its coedge",
+        )?;
+        construction.replace_definition(definition);
+        return Some(range);
+    }
+    let curve = &mut ir.geometry.curves[curve];
+    let (geometry, range) = crate::nurbs::reverse_curve_geometry(
+        &curve.geometry,
+        range,
+        refusal,
+        "zero-entity edge curve reversed onto its coedge",
+    )?;
+    let range = canonical_model_curve_range(
+        &geometry,
+        range,
+        refusal,
+        "zero-entity edge curve reversed parameter range",
+    )?;
+    curve.geometry = geometry;
+    Some(range)
+}
+
 fn curve_orientation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    geometry: &cadmpeg_ir::geometry::CurveGeometry,
+    geometry: &CurveGeometry,
     parameter_range: [f64; 2],
     endpoints: [Point3; 2],
 ) -> Result<Option<bool>, cadmpeg_core::CodecError> {
@@ -1043,13 +1064,17 @@ fn increasing_range(parameters: [f64; 2]) -> Option<[f64; 2]> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::{line_curve, xy_plane};
     use cadmpeg_core::decode::WorkBudget;
     use std::collections::HashMap;
 
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
     use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, Surface,
     };
-    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::math::{Point2, Vector3};
 
     use super::super::records::ZeroEntityLoopClass;
     use super::super::records::ZeroEntityOwnershipRoot;
@@ -1072,15 +1097,12 @@ mod tests {
             face_local_slot: ordinal,
             uv_endpoints: None,
             pcurve: None,
-            model_curve: Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    start,
-                    end.vector_from(start)
-                        .unit()
-                        .expect("non-degenerate test edge"),
-                )
-                .expect("valid LineCurve fixture"),
-            ))),
+            model_curve: Some(line_curve(
+                start,
+                end.vector_from(start)
+                    .unit()
+                    .expect("non-degenerate test edge"),
+            )),
             model_curve_construction: None,
             model_parameters: Some(crate::test_support::test_b5::finite_pair([
                 0.0,
@@ -1268,14 +1290,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(Surface {
             id: SurfaceId::mint("catia:test:surface#0").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    points[0],
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: xy_plane(points[0]),
             source_object: None,
         });
         for run in &runs {
@@ -1287,15 +1302,12 @@ mod tests {
                 ir.geometry.curves.push(Curve {
                     parameter_range: None,
                     id: curve_ids[&support.record_ordinal].clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                            start,
-                            end.vector_from(start)
-                                .unit()
-                                .expect("non-degenerate test edge"),
-                        )
-                        .expect("valid LineCurve fixture"),
-                    )),
+                    geometry: line_curve(
+                        start,
+                        end.vector_from(start)
+                            .unit()
+                            .expect("non-degenerate test edge"),
+                    ),
                     source_object: None,
                 });
             }
@@ -1451,111 +1463,132 @@ mod tests {
         .expect("check that the neutral model is admissible"));
     }
 
-    #[test]
-    fn a_parabola_that_runs_against_its_coedge_is_reversed() {
-        let points = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(0.0, 1.0, 0.0),
-        ];
-        let mut runs = vec![run(10, 1, points, false), run(11, 4, points, true)];
+    /// The corners of the shared triangle of [`against_coedge`].
+    const TRIANGLE: [Point3; 3] = [
+        Point3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        Point3 {
+            x: 1.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        Point3 {
+            x: 0.0,
+            y: 1.0,
+            z: 0.0,
+        },
+    ];
+
+    fn test_surface_id() -> SurfaceId {
+        SurfaceId::mint("catia:test:surface#0").expect("identity grammar")
+    }
+
+    fn test_curve_id(ordinal: u32) -> CurveId {
+        CurveId::mint(format!("catia:test:curve#{ordinal}")).expect("identity grammar")
+    }
+
+    /// Two triangle faces. Support 5 has `carrier` over `parameters`, from
+    /// corner 1 to corner 2, and its coedge runs from corner 2 to corner 1.
+    fn against_coedge(
+        carrier: &CurveGeometry,
+        parameters: [f64; 2],
+    ) -> (CadIr, Vec<ZeroEntitySupportRun>) {
+        let mut runs = vec![run(10, 1, TRIANGLE, false), run(11, 4, TRIANGLE, true)];
+        runs[1].supports[1].model_curve = Some(carrier.clone());
         runs[1].supports[1].model_parameters =
-            Some(crate::test_support::test_b5::finite_pair([0.0, 2.0]));
+            Some(crate::test_support::test_b5::finite_pair(parameters));
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(Surface {
+            id: test_surface_id(),
+            geometry: xy_plane(TRIANGLE[0]),
+            source_object: None,
+        });
+        for support in runs.iter().flat_map(|run| &run.supports) {
+            ir.geometry.curves.push(Curve {
+                parameter_range: None,
+                id: test_curve_id(support.record_ordinal),
+                geometry: support.model_curve.clone().expect("fixture carrier"),
+                source_object: None,
+            });
+        }
+        (ir, runs)
+    }
+
+    fn transfer(
+        ir: &mut CadIr,
+        runs: &[ZeroEntitySupportRun],
+        allocation: &super::AllocationTopology,
+    ) -> Option<super::ZeroEntityTopologyCounts> {
         let curve_ids = runs
             .iter()
-            .flat_map(|run| run.supports.iter())
+            .flat_map(|run| &run.supports)
             .map(|support| {
                 (
                     support.record_ordinal,
-                    CurveId::mint(format!("catia:test:curve#{}", support.record_ordinal))
-                        .expect("identity grammar"),
+                    test_curve_id(support.record_ordinal),
                 )
             })
-            .collect::<HashMap<_, _>>();
-        let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("catia:test:surface#0").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    points[0],
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        });
-        for run in &runs {
-            for support in &run.supports {
-                let [start, end] = support
-                    .model_endpoints
-                    .expect("test endpoints")
-                    .map(FinitePoint3::get);
-                let geometry = if support.record_ordinal == 5 {
-                    CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
-                        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-                            points[1],
-                            Vector3::new(0.0, 0.0, -1.0),
-                            Vector3::new(-1.0, 0.0, 0.0),
-                            0.25,
-                        )
-                        .expect("valid ParabolaCurve fixture"),
-                    ))
-                } else {
-                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                            start,
-                            end.vector_from(start)
-                                .unit()
-                                .expect("non-degenerate test edge"),
-                        )
-                        .expect("valid LineCurve fixture"),
-                    ))
-                };
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: curve_ids[&support.record_ordinal].clone(),
-                    geometry,
-                    source_object: None,
-                });
-            }
-        }
-        let mut annotations = AnnotationBuilder::new();
-        let counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-            transfer_closed_face_topology(
-                &mut admission,
-                &mut ir,
-                &mut annotations,
-                ZeroEntityClosedTopology {
-                    allocation_topology: &allocation(&runs),
-                    support_runs: &runs,
-                    surface_ids_by_position: &HashMap::from([(
-                        100,
-                        SurfaceId::mint("catia:test:surface#0").expect("identity grammar"),
-                    )]),
-                    support_curve_ids: &curve_ids,
-                    ownership_root: None,
+            .collect();
+        crate::test_support::with_service_context(|ctx| {
+            crate::assemble::try_topology(
+                ctx,
+                ir,
+                &mut AnnotationBuilder::new(),
+                &[],
+                |trial, annotations| {
+                    transfer_closed_face_topology(
+                        &mut crate::families::FamilyEntityAdmission::new(ctx),
+                        trial,
+                        annotations,
+                        ZeroEntityClosedTopology {
+                            allocation_topology: allocation,
+                            support_runs: runs,
+                            surface_ids_by_position: &HashMap::from([(100, test_surface_id())]),
+                            support_curve_ids: &curve_ids,
+                            ownership_root: None,
+                        },
+                        &mut crate::nurbs::LaneRefusals::new(),
+                    )
                 },
-                &mut crate::nurbs::LaneRefusals::new(),
             )
-            .expect("transfer the closed face topology")
         })
-        .expect("topology remains transferable");
+        .expect("transfer the closed face topology")
+    }
+
+    fn test_parabola() -> CurveGeometry {
+        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+            cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
+                TRIANGLE[1],
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+                0.25,
+            )
+            .expect("valid ParabolaCurve fixture"),
+        ))
+    }
+
+    #[test]
+    fn a_parabola_that_runs_against_its_coedge_is_reversed() {
+        let (mut ir, runs) = against_coedge(&test_parabola(), [0.0, 2.0]);
+        let counts =
+            transfer(&mut ir, &runs, &allocation(&runs)).expect("topology remains transferable");
 
         assert_eq!(counts.edges, 3);
         let curve = &ir
             .geometry
             .curves
             .iter()
-            .find(|curve| curve.id == curve_ids[&5])
+            .find(|curve| curve.id == test_curve_id(5))
             .expect("reversed carrier")
             .geometry;
         assert!(matches!(
             curve,
             CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_))
         ));
-        for (parameter, end) in [(-2.0, points[2]), (0.0, points[1])] {
+        for (parameter, end) in [(-2.0, TRIANGLE[2]), (0.0, TRIANGLE[1])] {
             let on_curve = cadmpeg_ir::eval::decode::curve_point(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
                 curve,
@@ -1564,12 +1597,124 @@ mod tests {
             .expect("a point of the parabola");
             assert!(on_curve.distance(end) < 1.0e-12);
         }
-        assert!(crate::assemble::neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut ir,
-            &[]
+    }
+
+    #[test]
+    fn a_surface_curve_that_runs_against_its_coedge_is_reversed() {
+        let construction_id = cadmpeg_ir::ids::ProceduralCurveId::mint("catia:test:construction#5")
+            .expect("identity grammar");
+        let carrier = CurveGeometry::Procedural {
+            construction: construction_id.clone(),
+            cache: None,
+        };
+        let (mut ir, runs) = against_coedge(&carrier, [3.0, 5.0]);
+        let pcurve = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
+            nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                1,
+                vec![3.0, 3.0, 5.0, 5.0],
+                vec![Point2::new(1.0, 0.0), Point2::new(0.0, 1.0)],
+                None,
+                false,
+            )
+            .expect("valid pcurve fixture"),
+        };
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            construction_id,
+            ProceduralCurveDefinition::SurfaceCurve {
+                family: SurfaceCurveFamily::Parametric {
+                    context: IntcurveSupportContext::without_discontinuities(
+                        [
+                            IntcurveSupportSide {
+                                surface: Some(test_surface_id()),
+                                pcurve: Some(pcurve.into()),
+                            },
+                            IntcurveSupportSide {
+                                surface: None,
+                                pcurve: None,
+                            },
+                        ],
+                        [3.0, 5.0],
+                    )
+                    .expect("valid support context"),
+                    tail: None,
+                },
+                fit_tolerance: None,
+            },
+        ));
+        transfer(&mut ir, &runs, &allocation(&runs)).expect("topology remains transferable");
+
+        let range = ir
+            .geometry
+            .coedges
+            .iter()
+            .find_map(|coedge| {
+                let used = coedge.use_curve.as_ref()?;
+                (used.curve == test_curve_id(5)).then(|| used.parameter_range.endpoints())
+            })
+            .expect("the coedge states its own curve");
+        let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
+            ir.geometry.procedural_curves[0].definition()
+        else {
+            panic!("the construction stays a surface curve")
+        };
+        let context = family.context();
+        assert_eq!(context.parameter_range().endpoints(), range);
+        let pcurve = context.sides()[0].pcurve.as_ref().expect("support pcurve");
+        for (parameter, [u, v]) in [(range[0], [0.0, 1.0]), (range[1], [1.0, 0.0])] {
+            let uv = cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &pcurve.geometry,
+                parameter,
+            )
+            .expect("a point of the pcurve")
+            .get();
+            assert!((uv.u - u).abs() < 1.0e-12 && (uv.v - v).abs() < 1.0e-12);
+        }
+    }
+
+    /// The radius of this helix is zero at its last angle, so the reversed
+    /// helix has no frame at the angle zero.
+    #[test]
+    fn a_construction_that_cannot_be_reversed_refuses_the_transfer() {
+        use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
+        let turn = [0.0, std::f64::consts::TAU];
+        let construction = cadmpeg_ir::ids::ProceduralCurveId::mint("catia:test:construction#5")
+            .expect("identity grammar");
+        let carrier = CurveGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        };
+        let (mut ir, runs) = against_coedge(&carrier, turn);
+        let helix = HelixCurveConstruction::try_new(
+            turn,
+            HelixFrame {
+                center: Point3::new(0.0, 0.0, 0.0),
+                major: Vector3::new(1.0, 0.0, 0.0),
+                minor: Vector3::new(0.0, 1.0, 0.0),
+                pitch: Vector3::new(0.0, 0.0, 1.0),
+                axis: Vector3::new(0.0, 0.0, 1.0),
+            },
+            -1.0,
+            None,
         )
-        .expect("check that the neutral model is admissible"));
+        .expect("valid helix fixture");
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            construction,
+            ProceduralCurveDefinition::Helix(helix),
+        ));
+        let source = ir.clone();
+        assert_eq!(transfer(&mut ir, &runs, &allocation(&runs)), None);
+        assert_eq!(ir.geometry, source.geometry);
+    }
+
+    #[test]
+    fn a_refused_transfer_keeps_the_support_curves() {
+        let (mut ir, runs) = against_coedge(&test_parabola(), [0.0, 2.0]);
+        let source = ir.clone();
+        let mut incomplete = allocation(&runs);
+        incomplete.edges.pop();
+        assert_eq!(transfer(&mut ir, &runs, &incomplete), None);
+        assert_eq!(ir.geometry, source.geometry);
     }
 
     #[test]
@@ -1590,14 +1735,7 @@ mod tests {
             let mut ir = CadIr::empty();
             ir.geometry.surfaces.push(Surface {
                 id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        points[0],
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid plane"),
-                )),
+                geometry: xy_plane(points[0]),
                 source_object: None,
             });
             let mut annotations = AnnotationBuilder::new();
@@ -1629,17 +1767,14 @@ mod tests {
 
 #[cfg(test)]
 mod orientation_admission_tests {
+    use crate::test_support::test_geometry::line_curve;
     #[test]
     fn zero_entity_curve_orientation_propagates_caller_depth_refusal() {
-        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::math::{Point3, Vector3};
-        let curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0).unit().expect("unit direction"),
-            )
-            .expect("line"),
-        ));
+        let curve = line_curve(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0).unit().expect("unit direction"),
+        );
         crate::test_support::with_depth_limit(0, |ctx| {
             let error = super::curve_orientation(
                 ctx,

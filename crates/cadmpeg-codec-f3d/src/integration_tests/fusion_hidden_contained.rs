@@ -112,3 +112,49 @@ fn a_part_hidden_inside_one_linked_insertion_hides_only_that_part() {
     assert_ne!(at(&parts, [0.0, -60.0, 0.0]).visible, Some(false));
     assert_eq!(at(&parts, [50.0, -60.0, 0.0]).visible, Some(false));
 }
+
+/// Each text of `value` that has the form of an identity.
+fn identity_texts<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
+    match value {
+        serde_json::Value::String(text) if text.starts_with("f3d:") => found.push(text),
+        serde_json::Value::Array(values) => {
+            for value in values {
+                identity_texts(value, found);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for value in fields.values() {
+                identity_texts(value, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn each_identity_in_a_record_of_a_linked_design_names_that_design() {
+    let result =
+        decode(include_bytes!("../../../../corpus/f3d/hidden_part_in_linked_design.f3z").to_vec());
+    let native = result.ir().native.namespace_any("f3d").unwrap();
+    let mut checked = 0;
+    for (arena, records) in native.arenas() {
+        for record in records {
+            let Some((member, _)) = record.id().split_once('@') else {
+                continue;
+            };
+            let fields = serde_json::Value::Object(record.fields().unwrap());
+            let mut found = Vec::new();
+            identity_texts(&fields, &mut found);
+            for text in found {
+                assert_eq!(
+                    text.split_once('@').map(|(scope, _)| scope),
+                    Some(member),
+                    "{arena} {} states {text}",
+                    record.id()
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0, "the linked designs hold identities");
+}

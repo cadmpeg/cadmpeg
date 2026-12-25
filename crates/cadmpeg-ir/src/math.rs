@@ -21,6 +21,9 @@ pub mod planar;
 /// Points held in a grid of cells.
 #[doc(hidden)]
 pub mod point_grid;
+/// The plane through a set of points.
+#[doc(hidden)]
+pub mod point_plane;
 #[doc(hidden)]
 pub mod portable;
 

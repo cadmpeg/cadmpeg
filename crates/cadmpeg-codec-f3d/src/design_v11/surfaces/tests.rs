@@ -3,8 +3,8 @@
 use super::*;
 use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
-    assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, picks, reference,
-    referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
+    assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, noted_with, picks,
+    reference, referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::direction_frame::DesignDirectionFrame;
@@ -464,6 +464,54 @@ fn a_manual_untrim_extends_the_edges_of_its_loops() {
     assert_eq!(seeds(&extend.edges, &SelectionRule::LoopEdges), [111]);
     let stated = untrimmed(Some(untrimming(DesignSurfaceUntrimLoops::Manual)));
     assert!(stated.lost("the removed loops"));
+}
+
+#[test]
+fn an_untrim_names_the_loop_groups_beside_its_choice_of_loops_in_a_loss() {
+    for (groups, assumed) in [(Vec::new(), false), (vec![110], true)] {
+        let stated = untrimmed(Some(DesignSurfaceUntrimOperation {
+            loop_group_record_indices: groups,
+            ..untrimming(DesignSurfaceUntrimLoops::Internal)
+        }));
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::SurfaceUntrimStoredLoopGroupsAssumed,
+                "the loop groups "
+            ),
+            assumed
+        );
+        let FeatureOperation::Extend(extend) = &stated.operation else {
+            panic!("expected an extension")
+        };
+        let rule = SelectionRule::Of {
+            kind: NameKind::Edge,
+        };
+        assert_eq!(seeds(&extend.edges, &rule), [101]);
+    }
+}
+
+#[test]
+fn an_untrim_by_a_negative_distance_keeps_its_sign_with_a_loss() {
+    for (extension, assumed) in [(0.5, false), (-0.5, true)] {
+        let stated = untrimmed(Some(DesignSurfaceUntrimOperation {
+            extension: Some(real(extension)),
+            ..untrimming(DesignSurfaceUntrimLoops::External)
+        }));
+        assert_eq!(
+            stated.noted(F3dLossCode::SurfaceUntrimNegativeExtensionAssumed),
+            assumed
+        );
+        let FeatureOperation::Extend(extend) = &stated.operation else {
+            panic!("expected an extension")
+        };
+        assert_eq!(
+            extend.native_options[&cadmpeg_ir::codec_name!("f3d:untrim_extension")],
+            NativeOption::Length(Dimension::Literal(
+                Length::new(if assumed { -5.0 } else { 5.0 }).unwrap()
+            ))
+        );
+    }
 }
 
 #[test]

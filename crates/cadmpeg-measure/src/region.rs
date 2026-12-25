@@ -18,7 +18,7 @@ mod periodic;
 pub(crate) use finite::FiniteContext;
 pub(crate) use membership::Indicator;
 
-use cadmpeg_ir::math::planar::ray_crosses;
+use cadmpeg_ir::math::planar::{bounds, ray_crosses};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
@@ -65,7 +65,7 @@ pub(crate) fn loop_shape_with_bases(
     for piece in &resolved.pieces {
         coarse.extend(piece.polyline(eval, chart, f64::INFINITY)?);
     }
-    let (low, high) = bounds(&coarse);
+    let [low, high] = bounds(&coarse);
     let size = (high[0] - low[0]).hypot(high[1] - low[1]);
     let deviation = NESTING_SAMPLE_RELATIVE_DEVIATION * size;
     let mut points: Vec<[f64; 2]> = Vec::new();
@@ -110,18 +110,6 @@ pub(crate) fn loop_shape_with_bases(
         integral,
         integral_exact,
     })
-}
-
-fn bounds(points: &[[f64; 2]]) -> ([f64; 2], [f64; 2]) {
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
-    for point in points {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    (low, high)
 }
 
 /// The winding number of a closed polyline around `point`.
@@ -393,9 +381,26 @@ fn degenerate(shape: &LoopShape) -> bool {
 }
 
 fn contains_sample(a: &LoopShape, b: &LoopShape) -> bool {
-    b.points
-        .first()
-        .is_some_and(|point| winding_number(&a.points, *point) != 0)
+    loop_sample(&b.points, true).is_some_and(|point| winding_number(&a.points, point) != 0)
+}
+
+/// The midpoint of the longest segment of a loop's polyline: a point of the
+/// loop away from the vertices where other loops meet it. An open chain runs
+/// once around a period and does not close.
+fn loop_sample(points: &[[f64; 2]], closed: bool) -> Option<[f64; 2]> {
+    let next = points
+        .iter()
+        .skip(1)
+        .chain(points.first().filter(|_| closed));
+    points
+        .iter()
+        .zip(next)
+        .max_by(|(a, b), (c, d)| {
+            let first = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let second = (d[0] - c[0]).hypot(d[1] - c[1]);
+            first.total_cmp(&second)
+        })
+        .map(|(a, b)| [a[0].midpoint(b[0]), a[1].midpoint(b[1])])
 }
 
 /// Test each directed pair once. A non-outer loop may contain only the

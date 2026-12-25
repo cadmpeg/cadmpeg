@@ -5855,7 +5855,13 @@ fn records_from_frames(
     frames: &[ObjectFrame],
     budget: Option<&WorkBudget>,
 ) -> Vec<B5Record> {
-    let (mut records, candidates) = framed_records_and_dependency_candidates(bytes, frames, budget);
+    if budget.is_some_and(|budget| !budget.charge_by(frames.len())) {
+        return Vec::new();
+    }
+    let Some((mut records, candidates)) = topology_records_and_candidates(bytes, frames, None)
+    else {
+        return Vec::new();
+    };
     admit_dependency_records(bytes, &mut records, &candidates, budget)
 }
 
@@ -5868,8 +5874,7 @@ fn records_from_indexed_frames(
     frames: &[ObjectFrame],
     budget: Option<&WorkBudget>,
 ) -> Option<Vec<B5Record>> {
-    let (mut records, candidates) =
-        indexed_topology_records_and_dependency_candidates(bytes, frames, budget)?;
+    let (mut records, candidates) = topology_records_and_candidates(bytes, frames, budget)?;
     let records = admit_dependency_records(bytes, &mut records, &candidates, budget);
     if budget.is_some_and(WorkBudget::exhausted) {
         None
@@ -5935,18 +5940,17 @@ fn admit_dependency_records(
     std::mem::take(records)
 }
 
-/// Build the topology records and the exact dependency index in one frame
-/// pass. The two views used to scan the same frame slice independently, which
-/// spent the bounded selection budget twice before dependency closure began.
-fn framed_records_and_dependency_candidates(
+/// Topology records of a frame list, children before their wrapper, and the
+/// exact dependency index, in one frame pass.
+///
+/// Each topology frame spends one unit of `record_budget`; `None` means that
+/// the budget ran out. Candidate identity conflicts remain ambiguous until the
+/// dependency is requested.
+fn topology_records_and_candidates(
     bytes: &[u8],
     frames: &[ObjectFrame],
-    budget: Option<&WorkBudget>,
-) -> (Vec<B5Record>, DependencyCandidates) {
-    if budget.is_some_and(|budget| !budget.charge_by(frames.len())) {
-        return (Vec::new(), HashMap::new());
-    }
-
+    record_budget: Option<&WorkBudget>,
+) -> Option<(Vec<B5Record>, DependencyCandidates)> {
     let mut records = Vec::<(usize, B5Record)>::new();
     let mut seen = HashMap::<u32, ObjectFrame>::new();
     let mut candidates = DependencyCandidates::with_capacity(frames.len());
@@ -5958,6 +5962,9 @@ fn framed_records_and_dependency_candidates(
             || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62)))
         {
             continue;
+        }
+        if record_budget.is_some_and(|budget| !budget.charge()) {
+            return None;
         }
         if let Some(previous) = seen.get(&frame.object_id) {
             if previous.class == frame.class {
@@ -5980,60 +5987,10 @@ fn framed_records_and_dependency_candidates(
             .cmp(right_end)
             .then_with(|| right.offset.cmp(&left.offset))
     });
-    let mut ordered = Vec::new();
-    for (_, record) in records {
-        ordered.push(record);
-    }
-    (ordered, candidates)
-}
-
-/// Build topology records and dependency candidates from an existing frame
-/// index without charging a second frame walk. Candidate identity conflicts
-/// remain ambiguous until the dependency is requested.
-fn indexed_topology_records_and_dependency_candidates(
-    bytes: &[u8],
-    frames: &[ObjectFrame],
-    budget: Option<&WorkBudget>,
-) -> Option<(Vec<B5Record>, DependencyCandidates)> {
-    let mut records = Vec::<(usize, B5Record)>::new();
-    let mut seen = HashMap::<u32, ObjectFrame>::new();
-    let mut candidates = DependencyCandidates::new();
-    for frame in frames {
-        if is_reference_dependency_class(frame.family, frame.class) {
-            insert_frame(&mut candidates, bytes, *frame);
-        }
-        if !((frame.family == 0xb5 && is_topology_class(frame.class))
-            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62)))
-        {
-            continue;
-        }
-        if budget.is_some_and(|budget| !budget.charge()) {
-            return None;
-        }
-        if let Some(previous) = seen.get(&frame.object_id) {
-            if previous.class == frame.class {
-                let left = previous.payload(bytes);
-                let right = frame.payload(bytes);
-
-                if left == right {
-                    continue;
-                }
-            }
-        }
-        let record = record_from_frame(bytes, frame)?;
-        seen.insert(frame.object_id, *frame);
-        records.push((frame.end, record));
-    }
-    records.sort_unstable_by(|(left_end, left), (right_end, right)| {
-        left_end
-            .cmp(right_end)
-            .then_with(|| right.offset.cmp(&left.offset))
-    });
-    let mut ordered = Vec::new();
-    for (_, record) in records {
-        ordered.push(record);
-    }
-    Some((ordered, candidates))
+    Some((
+        records.into_iter().map(|(_, record)| record).collect(),
+        candidates,
+    ))
 }
 
 /// The records of the `admitted` frames by object id. An id with two different
@@ -6067,40 +6024,6 @@ fn record_from_frame(bytes: &[u8], frame: &ObjectFrame) -> Option<B5Record> {
         object_id: frame.object_id,
         payload: payload.to_vec(),
     })
-}
-
-#[cfg(test)]
-fn framed_records(bytes: &[u8], frames: &[ObjectFrame]) -> Vec<B5Record> {
-    let mut records = Vec::new();
-    let mut seen = HashMap::<u32, (u8, Vec<u8>)>::new();
-    for frame in frames {
-        if !((frame.family == 0xb5 && is_topology_class(frame.class))
-            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62)))
-        {
-            continue;
-        }
-        let Some(record) = record_from_frame(bytes, frame) else {
-            continue;
-        };
-        if seen
-            .get(&frame.object_id)
-            .is_some_and(|(seen_class, seen_payload)| {
-                *seen_class == record.class && *seen_payload == record.payload
-            })
-        {
-            continue;
-        }
-        seen.insert(frame.object_id, (record.class, record.payload.clone()));
-        records.push((frame.end, record));
-    }
-    // Preserve the historical child-before-wrapper order for records nested in
-    // an A8 frame while retaining the walker's bounded admission rules.
-    records.sort_unstable_by(|(left_end, left), (right_end, right)| {
-        left_end
-            .cmp(right_end)
-            .then_with(|| right.offset.cmp(&left.offset))
-    });
-    records.into_iter().map(|(_, record)| record).collect()
 }
 
 /// Return runs that declare at least one face or loop topology root.

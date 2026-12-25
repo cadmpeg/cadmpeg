@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, scope, scope_at, Document, Stated, SCOPE, STREAM,
+    group, names, noted_with, place_last_parameter, scope, scope_at, Document, Stated, SCOPE,
+    STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -1355,8 +1356,21 @@ fn an_unfold_charges_the_rule_reference_only_when_it_states_the_factor() {
         value: real(0.4),
         offset: 0,
     });
-    let with = flange_document(DesignScopePayload::Unfold(Some(stored))).stated();
+    let with = flange_document(DesignScopePayload::Unfold(Some(stored.clone()))).stated();
     assert!(with.noted(F3dLossCode::UnfoldSettingsRuleReferenceAssumed));
+    assert!(!with.noted(F3dLossCode::UnfoldMaterialScalarFactorAssumed));
+
+    stored.rule_values_assumed = true;
+    let scalar = flange_document(DesignScopePayload::Unfold(Some(stored))).stated();
+    assert!(noted_with(
+        &scalar,
+        F3dLossCode::UnfoldMaterialScalarFactorAssumed,
+        "neutral-axis factor"
+    ));
+    assert_eq!(
+        sheet(&scalar).native_options[&cadmpeg_ir::codec_name!("f3d:unfold_k_factor")],
+        NativeOption::Real(Dimension::Literal(real(0.4)))
+    );
 }
 
 #[test]

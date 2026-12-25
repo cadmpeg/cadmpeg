@@ -10,6 +10,7 @@ use crate::card::{
 use crate::directory::{DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex};
 use crate::global::{GlobalTable, NumericLimits, RealPrecision, ResolvedGlobal};
 use crate::loss::IgesLossCode;
+use crate::profile::general_note_form_admitted;
 use cadmpeg_core::decode::bounded_len;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -1349,7 +1350,9 @@ fn entity_primary_end_for_global_table_in(
         (302, 5001..=9999) => Some(associativity_definition_primary_end(record)),
         (208, 0) => Some(list_end(record, declared_count(record, 6), 7, 1)),
         (210, 0) => Some(list_end(record, positive_count(record, 2), 3, 1)),
-        (212, 0..=8 | 100..=102 | 105) => Some(list_end(record, positive_count(record, 1), 2, 12)),
+        (212, form) if general_note_form_admitted(form) => {
+            Some(list_end(record, positive_count(record, 1), 2, 12))
+        }
         (213, 0) => Some(list_end(record, positive_count(record, 12), 13, 20)),
         (143, 0) => Some(bounded_surface_primary_end(record)),
         (144, 0) => Some(trimmed_surface_primary_end(record)),
