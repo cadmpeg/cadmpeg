@@ -14,7 +14,7 @@ use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
 use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
-use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -379,42 +379,33 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
     }
 }
 
-/// The NURBS form of a curve carrier that [`solved_curve`] reads, on its IR
-/// parameter range `range`, with its range on that form.
+/// The NURBS form of a curve carrier over its IR parameter range `range`, with
+/// the range on that form.
 ///
-/// A NURBS record keeps its form. An analytic record has the exact form of
-/// [`analytic_curve`](crate::brep::convert::analytic_curve). A circle or
-/// ellipse spans at most one turn, and every control point and weight is
-/// finite.
+/// A NURBS curve keeps its form, and any other curve has the form of
+/// [`SolvedCurveGeometry::to_nurbs`]. A circle or ellipse spans at most one
+/// turn.
 pub(super) fn wire_nurbs(
     geometry: &SolvedCurveGeometry,
     range: [f64; 2],
 ) -> Option<(NurbsCurveRecord<3>, [f64; 2])> {
-    let (record, map) = solved_curve(geometry)?;
-    let ordered =
-        |[start, end]: [f64; 2]| start.partial_cmp(&end) == Some(std::cmp::Ordering::Less);
-    let range = range.map(|value| map.apply(value));
-    let (curve, range) = match record {
-        CurveRecord::Nurbs(curve) => (curve, range),
-        CurveRecord::Analytic(curve) => {
-            let sweep = range[1] - range[0];
-            let periodic = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse);
-            if !ordered(range)
-                || (periodic && sweep > std::f64::consts::TAU && !is_full_turn(sweep))
-            {
-                return None;
-            }
-            let (curve, form) =
-                crate::brep::convert::analytic_curve(&curve, range[0], range[1]).ok()?;
-            (curve, range.map(|value| form.apply(value)))
-        }
-    };
-    let finite = curve.points.iter().flatten().all(|value| value.is_finite())
-        && curve
-            .weights
-            .iter()
-            .all(|weight| weight.is_finite() && *weight > 0.0);
-    (finite && ordered(range)).then_some((curve, range))
+    let unplaced = geometry.unplaced();
+    if let SolvedCurveGeometry::Nurbs(_) = unplaced {
+        let (CurveRecord::Nurbs(curve), _) = solved_curve(geometry)? else {
+            return None;
+        };
+        return (range[0] < range[1]).then_some((curve, range));
+    }
+    let sweep = range[1] - range[0];
+    let turns = matches!(
+        unplaced,
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)
+    );
+    if turns && sweep > std::f64::consts::TAU && !is_full_turn(sweep) {
+        return None;
+    }
+    let curve = nurbs_curve_record(&geometry.to_nurbs(range, MAX_ARC_SPANS).ok()?)?;
+    Some((curve, range))
 }
 
 /// The part of a curve carrier over its IR parameter `range`, as a record
@@ -1053,7 +1044,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.placed_skipped = true;
             return None;
         }
-        let range = use_range(use_, &pcurve.geometry, None);
+        let range = use_range(use_, pcurve, Sense::Forward, None);
         let curve = pcurve_nurbs(&pcurve.geometry, range)?.map(|point| chart.apply(point));
         let vertex = self.vertex(&pole.vertex)?;
         let position = *self.brep.vertices.get(vertex)?;
@@ -1094,14 +1085,8 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return None;
         };
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-        let edge_range = self.edge_ranges.get(&coedge.edge).map(|[start, end]| {
-            if coedge.sense == Sense::Forward {
-                [*start, *end]
-            } else {
-                [*end, *start]
-            }
-        });
-        let range = use_range(use_, &pcurve.geometry, edge_range);
+        let edge_range = self.edge_ranges.get(&coedge.edge).copied();
+        let range = use_range(use_, pcurve, coedge.sense, edge_range);
         // On a plane, the edge curve in the plane frame is the trim of a
         // placed pcurve.
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
@@ -1675,24 +1660,31 @@ fn export_from<'ir>(
     })
 }
 
-/// The directed range of `geometry` on which a use runs: the range that it
-/// states, or else `edge`, the range of its edge in the coedge direction. The
-/// range of an edge that leaves the domain of the pcurve is on another
-/// parameter, and the use has no range.
+/// The directed range on which `use_`, a use of `pcurve`, runs: the range that
+/// the use states, else that of the pcurve, else `edge`, the range of its edge.
+/// The last two turn with the `sense` of the coedge. The range of an edge that
+/// leaves the domain of the pcurve is on another parameter, and the use has no
+/// range.
 pub(super) fn use_range(
     use_: &PcurveUse,
-    geometry: &PcurveGeometry,
+    pcurve: &Pcurve,
+    sense: Sense,
     edge: Option<[f64; 2]>,
 ) -> Option<[f64; 2]> {
-    let stated = use_
-        .parameter_range
-        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
-    stated.or_else(|| {
+    let stated = pcurve.stated_range_of(use_);
+    if use_.parameter_range.is_some() {
+        return stated;
+    }
+    let [start, end] = stated.or_else(|| {
         edge.filter(|[start, end]| {
-            bounded_domain(geometry).is_none_or(|[first, last]| {
+            bounded_domain(&pcurve.geometry).is_none_or(|[first, last]| {
                 first.min(last) <= start.min(*end) && start.max(*end) <= first.max(last)
             })
         })
+    })?;
+    Some(match sense {
+        Sense::Forward => [start, end],
+        Sense::Reversed => [end, start],
     })
 }
 

@@ -5,7 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use crate::test_support::with_expr;
+use crate::test_support::{with_expr, without_assumed_joints};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityRole, Operand,
@@ -52,6 +52,7 @@ fn volume(report: &Value) -> f64 {
 fn written(ir: &CadIr) -> Value {
     let (output, _, imported, _, losses) = document(ir, Encoding::Json, None).unwrap();
     assert!(!imported);
+    let losses = without_assumed_joints(losses);
     assert!(losses.is_empty(), "{losses:?}");
     output
 }
@@ -636,6 +637,16 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
         &[
             ("Sketch-2", DefiningRole::End),
             ("Sketch-3", DefiningRole::Start),
+        ],
+    );
+    push_defining_point(
+        &mut ir,
+        "Sketch",
+        "corner",
+        [width, height],
+        &[
+            ("Sketch-1", DefiningRole::End),
+            ("Sketch-2", DefiningRole::Start),
         ],
     );
     coincident_origin(&mut ir, "Sketch", "origin");

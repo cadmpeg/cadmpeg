@@ -188,6 +188,10 @@ fn a_closed_circle_edge_states_the_turn_from_its_vertex() {
     ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new(interval);
     let from_the_top = [FRAC_PI_2, FRAC_PI_2 + TAU];
     assert_range(planned_range(ir, true), from_the_top, false);
+    // The circle states half a turn, so no whole turn lies on it.
+    let mut ir = unranged(unit_circle(), &[on_circle(0.0)]);
+    ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new([0.0, PI]);
+    assert_eq!(planned_range(ir, true), None);
 }
 
 #[test]
