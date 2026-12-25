@@ -123,7 +123,7 @@ from a conformant file.
 
 **Question.** What disposition applies when a NURBS coordinate or parameter transformation produces a non-finite value?
 
-**Known.** When reversed second-rail knots of a Type 118 ruled surface are non-finite, the decoder gives up the surface with one `record.undecoded` whose message names the non-finite knots. When the placement of a Type 122 directrix or a Type 120 generatrix produces a non-finite pole, the decoder gives up the surface in the same way.
+**Known.** When reversed second-rail knots of a Type 118 ruled surface are non-finite, the decoder gives up the surface with one `record.undecoded` whose message names the non-finite knots. When the placement of a Type 122 directrix or a Type 120 generatrix produces a non-finite pole, or the placement of a Type 120 axis produces a non-finite origin, the decoder gives up the surface in the same way. When the length unit or the placement makes a Type 128 pole non-finite, the decoder gives up that Type 128 surface in the same way.
 
 **Need.** A source file that produces a non-finite knot or pole under transformation must show whether the stored values state a finite surface that a different evaluation order reaches. Such a file lets the decoder keep the surface; otherwise the give-up stays.
 
@@ -147,9 +147,17 @@ from a conformant file.
 
 **Question.** Which side of a Type 144 boundary encloses the trimmed face when the boundary has no closed parameter-space image and no planar model-space image, or encloses zero area at the sampling resolution?
 
-**Known.** `iges.md` describes how the decoder orients closed parameter-space images, planar model-space images, and turning boundaries on single-periodic supports. For any remaining open, seam-crossing, or zero-area boundary, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
+**Known.** `iges.md` describes how the decoder orients closed parameter-space images, planar model-space images, and turning boundaries on single-periodic supports. For any remaining open, seam-crossing, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
 
 **Need.** Controlled Type 144 faces with seam-crossing or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
+
+### OFF-01. Parameter curves on an offset without a solved carrier
+
+**Question.** Which parameter values do boundary parameter curves on a Type 140 surface carry when its support is a Type 118, 120, 122, or 128 surface?
+
+**Known.** The decoder keeps such an offset as a construction without a solved carrier and reads no parameter curve on it (`procedural_source_parameter_map` in `trimming.rs`). A Type 143 or Type 144 face that needs the parameter curve is given up with `iges/geometry.not-projected`. A face that prefers its model-space curve stays without parameter curves.
+
+**Need.** Exports with trimmed Type 140 surfaces must establish that the parameters of the offset are the source parameters of its support, also through a chain of offsets.
 
 ## 6. Product structure, annotation, and presentation
 

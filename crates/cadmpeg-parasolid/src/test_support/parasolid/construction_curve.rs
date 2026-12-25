@@ -98,7 +98,7 @@ pub fn spline_body(
 
 pub fn stream(points_mm: &[[f64; 3]]) -> Vec<u8> {
     super::parasolid_with_body(
-        "construction curve",
+        ": TRANSMIT FILE created by test",
         "SCH_3201255_32001_13006",
         &linear_spline_body(points_mm),
     )
