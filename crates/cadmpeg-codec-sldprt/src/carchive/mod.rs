@@ -98,6 +98,10 @@ pub(crate) struct Walk {
     pub(crate) thread_values: Vec<reader::ThreadValues>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// Where each end of a revolution starts, and its end condition.
+    pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// Where the data of each revolved surface starts, and its reverse byte.
+    pub(crate) surface_turns: Vec<(usize, u32)>,
     /// The counted lists of references read, in stream order.
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// The chamfers read.
@@ -505,6 +509,8 @@ fn read<'b>(
         thread_values: r.thread_values,
         reference_lists,
         thin_walls: r.thin_walls,
+        turn_ends: r.turn_ends,
+        surface_turns: r.surface_turns,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
