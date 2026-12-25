@@ -277,6 +277,29 @@ fn warm_history_checkpoints(all: &[AsmHistory], checkpoint_warm: &FastMap<usize,
 /// chunk, advancing one cloned topology in place per shared chunk.
 pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
     histories: BindingHistories<'_>,
+    jobs: Vec<(usize, usize, J)>,
+    independent: bool,
+    visit: impl Fn(
+            &[AsmHistory],
+            usize,
+            usize,
+            &crate::history_records::AsmHistoricalTopology,
+            Vec<J>,
+            &mut R,
+        ) + Sync,
+) -> Vec<R> {
+    visit_histories_with_topology_workers(
+        cadmpeg_core::parallelism(),
+        histories,
+        jobs,
+        independent,
+        visit,
+    )
+}
+
+fn visit_histories_with_topology_workers<J: Send, R: Send + Default>(
+    workers: usize,
+    histories: BindingHistories<'_>,
     mut jobs: Vec<(usize, usize, J)>,
     independent: bool,
     visit: impl Fn(
@@ -288,7 +311,6 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
             &mut R,
         ) + Sync,
 ) -> Vec<R> {
-    let workers = cadmpeg_core::parallelism();
     if let BindingHistories::Shared(all) = histories {
         if independent && workers > 1 && jobs.len() > 1 {
             let PlannedTopologyChunks {
@@ -457,6 +479,32 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
 pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     histories: &[AsmHistory],
+    jobs: Vec<(usize, usize, J)>,
+    independent: bool,
+    visit: impl Fn(
+            &cadmpeg_core::decode::DecodeContext<'_>,
+            &[AsmHistory],
+            usize,
+            usize,
+            &crate::history_records::AsmHistoricalTopology,
+            &[&J],
+            &mut R,
+        ) + Sync,
+) -> Vec<R> {
+    visit_histories_with_topology_ctx_workers(
+        cadmpeg_core::parallelism(),
+        ctx,
+        histories,
+        jobs,
+        independent,
+        visit,
+    )
+}
+
+fn visit_histories_with_topology_ctx_workers<J: Sync, R: Send + Default>(
+    workers: usize,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    histories: &[AsmHistory],
     mut jobs: Vec<(usize, usize, J)>,
     independent: bool,
     visit: impl Fn(
@@ -515,7 +563,6 @@ pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
         });
     };
 
-    let workers = cadmpeg_core::parallelism();
     if independent && workers > 1 && jobs.len() > 1 {
         let PlannedTopologyChunks {
             chunks,
@@ -995,6 +1042,625 @@ pub(crate) fn bind_related_history_sweep(
     }
 }
 
+pub(crate) struct PostRelatedHistoryInputs<'a> {
+    pub(crate) scan: &'a crate::container::ContainerScan<'a>,
+    pub(crate) scopes: &'a mut [crate::records::feature::scope::DesignParameterScope],
+    pub(crate) groups:
+        &'a mut [crate::records::topology::construction::DesignConstructionOperandGroup],
+    pub(crate) entity_operands:
+        &'a [crate::records::topology::entity_selection::DesignEntitySelectionOperand],
+    pub(crate) face_operands: &'a [crate::records::topology::face::DesignFaceOperand],
+    pub(crate) identities:
+        &'a [crate::records::topology::construction::DesignConstructionOperandIdentity],
+    pub(crate) datum_picks: Vec<crate::design::decode::operands::datum_inputs::DatumInputPick>,
+    pub(crate) sketch_derivations: &'a mut [crate::records::sketch_geometry::SketchDerivation],
+    pub(crate) sketch_points: &'a [crate::records::sketch_geometry::SketchPoint],
+    pub(crate) sketch_curves: &'a [crate::records::sketch_geometry::SketchCurveIdentity],
+    pub(crate) sketch_placements: &'a [crate::records::sketch_placement::DesignSketchPlacement],
+    pub(crate) foot_origins: &'a std::collections::BTreeSet<String>,
+    pub(crate) linear_tolerance: f64,
+    pub(crate) timelines: &'a [crate::records::entity_header::DesignFeatureTimeline],
+    pub(crate) headers: &'a [crate::records::decal::DesignRecordHeader],
+    pub(crate) recipes: &'a [crate::records::recipes::ConstructionRecipe],
+    pub(crate) design_types: &'a [crate::records::entity_header::SegmentType],
+    pub(crate) histories: &'a [AsmHistory],
+    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+}
+
+pub(crate) struct PostRelatedHistoryOutputs {
+    pub(crate) shell_wall_selections: Vec<super::shell_walls::ShellWallSelection>,
+    pub(crate) vertex_losses:
+        Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError>,
+    pub(crate) datum_inputs: Result<(), cadmpeg_core::CodecError>,
+    pub(crate) sketch_derivations: Result<(), cadmpeg_core::CodecError>,
+}
+
+/// Run shell-wall selections, vertex-recipe history (`WorkPoint` + `WorkPlane`),
+/// datum-input selection, mirror face-operand planes, and sketch derivation
+/// primary resolution in one shared [`visit_histories_with_topology_ctx`] sweep,
+/// reusing materialized topologies and stepped transitions across consumers.
+pub(crate) fn bind_post_related_history_sweep(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    inputs: PostRelatedHistoryInputs<'_>,
+) -> Result<PostRelatedHistoryOutputs, cadmpeg_core::CodecError> {
+    bind_post_related_history_sweep_workers(cadmpeg_core::parallelism(), ctx, inputs)
+}
+
+fn bind_post_related_history_sweep_workers(
+    workers: usize,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    inputs: PostRelatedHistoryInputs<'_>,
+) -> Result<PostRelatedHistoryOutputs, cadmpeg_core::CodecError> {
+    enum PostJob<'a> {
+        ShellWall(super::shell_walls::ShellWallJob),
+        Vertex(Box<super::vertex_recipes::VertexRecipeJob>),
+        Datum(super::datum_inputs::DatumInputJob<'a>),
+        MirrorFace(super::selection::MirrorFacePlaneJob),
+        Derivation(super::sketch_derivations::SketchDerivationPrimaryJob),
+    }
+
+    #[derive(Default)]
+    struct PostBatch {
+        shell_walls: Vec<(usize, super::shell_walls::ShellWallSelection)>,
+        vertices: Vec<super::vertex_recipes::VertexRecipeOutcome>,
+        datums: Vec<Result<super::datum_inputs::Found, cadmpeg_core::CodecError>>,
+        mirrors: Vec<super::selection::MirrorFacePlaneOutcome>,
+        derivations: Vec<super::sketch_derivations::SketchDerivationPrimaryOutcome>,
+    }
+
+    let PostRelatedHistoryInputs {
+        scan,
+        scopes,
+        groups,
+        entity_operands,
+        face_operands,
+        identities,
+        datum_picks,
+        sketch_derivations,
+        sketch_points,
+        sketch_curves,
+        sketch_placements,
+        foot_origins,
+        linear_tolerance,
+        timelines,
+        headers,
+        recipes,
+        design_types,
+        histories,
+        scope_histories,
+    } = inputs;
+
+    let (shell_plan, shell_jobs) = super::shell_walls::prepare_shell_wall_selections(
+        scopes,
+        groups,
+        scope_histories,
+        histories,
+    );
+    let (vertex_plan, vertex_jobs) =
+        super::vertex_recipes::prepare_vertex_recipe_history(scopes, timelines, histories);
+    let datum_jobs = super::datum_inputs::prepare_datum_inputs(
+        scopes,
+        &datum_picks,
+        timelines,
+        histories,
+        scope_histories,
+    );
+    let (mirror_plan, mirror_jobs) = super::selection::prepare_mirror_selection_planes(
+        scopes,
+        groups,
+        entity_operands,
+        face_operands,
+        identities,
+        (histories, scope_histories),
+        design_types,
+    );
+    let derivation_inputs = super::sketch_derivations::SourceResolutionInputs {
+        scopes,
+        timelines,
+        headers,
+        recipes,
+        histories,
+        scope_histories,
+        sketch_points,
+        sketch_curves,
+        sketch_placements,
+        foot_origins,
+        linear_tolerance,
+    };
+    let derivation_prep = super::sketch_derivations::prepare_sketch_derivation_sources(
+        scan,
+        sketch_derivations,
+        &derivation_inputs,
+    )?;
+    let (derivation_plan, derivation_jobs) = match derivation_prep {
+        Some(super::sketch_derivations::PreparedSketchDerivations { plan, requests }) => {
+            (Some(plan), requests)
+        }
+        None => (None, Vec::new()),
+    };
+
+    let mut fused_jobs = Vec::with_capacity(
+        shell_jobs.len()
+            + vertex_jobs.len()
+            + datum_jobs.len()
+            + mirror_jobs.len()
+            + derivation_jobs.len(),
+    );
+    for (h, s, job) in shell_jobs {
+        fused_jobs.push((h, s, PostJob::ShellWall(job)));
+    }
+    for (h, s, job) in vertex_jobs {
+        fused_jobs.push((h, s, PostJob::Vertex(Box::new(job))));
+    }
+    for (h, s, job) in datum_jobs {
+        fused_jobs.push((h, s, PostJob::Datum(job)));
+    }
+    for (h, s, job) in mirror_jobs {
+        fused_jobs.push((h, s, PostJob::MirrorFace(job)));
+    }
+    for (h, s, job) in derivation_jobs {
+        fused_jobs.push((h, s, PostJob::Derivation(job)));
+    }
+
+    let batches = visit_histories_with_topology_ctx_workers(
+        workers,
+        ctx,
+        histories,
+        fused_jobs,
+        true,
+        |local_ctx, all, history_index, previous_index, topology, group, out: &mut PostBatch| {
+            let mut shell_group = Vec::new();
+            let mut vertex_group = Vec::new();
+            let mut datum_group = Vec::new();
+            let mut mirror_group = Vec::new();
+            let mut derivation_group = Vec::new();
+            for &item in group {
+                match item {
+                    PostJob::ShellWall(job) => shell_group.push(job),
+                    PostJob::Vertex(job) => vertex_group.push(job.as_ref()),
+                    PostJob::Datum(job) => datum_group.push(job),
+                    PostJob::MirrorFace(job) => mirror_group.push(job),
+                    PostJob::Derivation(job) => derivation_group.push(job),
+                }
+            }
+            if !shell_group.is_empty() {
+                if let Some(history) = all.get(history_index) {
+                    let previous_state_id =
+                        history.states().get(previous_index).map(|s| s.state_id);
+                    let mut stepped_by_state = FastMap::default();
+                    for job in shell_group {
+                        let output_opt = if let Some(prev_id) = previous_state_id {
+                            stepped_by_state
+                                .entry(job.state_index)
+                                .or_insert_with(|| {
+                                    history
+                                        .states()
+                                        .get(job.state_index)
+                                        .and_then(|s| s.transition.as_ref())
+                                        .filter(|t| t.previous_state_id == Some(prev_id))
+                                        .and_then(|transition| {
+                                            let mut next = topology.clone();
+                                            transition
+                                                .apply_topology_without_envelopes(&mut next)
+                                                .ok()?;
+                                            (history.topology_scope
+                                                != crate::history_records::AsmTopologyScope::Retained
+                                                || next.has_retained_rows())
+                                            .then(|| Box::new(next))
+                                        })
+                                })
+                                .as_deref()
+                        } else {
+                            None
+                        };
+                        if let Some(found) = super::shell_walls::visit_shell_wall_job(
+                            history, topology, output_opt, job,
+                        ) {
+                            out.shell_walls.push(found);
+                        }
+                    }
+                }
+            }
+            if !vertex_group.is_empty() {
+                super::vertex_recipes::visit_vertex_recipe_refs(
+                    topology,
+                    &vertex_group,
+                    &mut out.vertices,
+                );
+            }
+            if !datum_group.is_empty() {
+                super::datum_inputs::visit_datum_input_group(
+                    all,
+                    history_index,
+                    previous_index,
+                    topology,
+                    &datum_group,
+                    &mut out.datums,
+                );
+            }
+            if !mirror_group.is_empty() {
+                for job in mirror_group {
+                    out.mirrors
+                        .push(super::selection::visit_mirror_face_plane_job(topology, job));
+                }
+            }
+            if !derivation_group.is_empty() {
+                if let Some(plan) = derivation_plan.as_ref() {
+                    super::sketch_derivations::visit_sketch_derivation_primary_group(
+                        (local_ctx, all),
+                        (history_index, previous_index),
+                        topology,
+                        plan,
+                        &derivation_group,
+                        &mut out.derivations,
+                    );
+                }
+            }
+        },
+    );
+
+    let mut shell_outcomes = Vec::new();
+    let mut vertex_outcomes = Vec::new();
+    let mut datum_outcomes = Vec::new();
+    let mut mirror_outcomes = Vec::new();
+    let mut derivation_outcomes = Vec::new();
+    for batch in batches {
+        shell_outcomes.extend(batch.shell_walls);
+        vertex_outcomes.extend(batch.vertices);
+        datum_outcomes.extend(batch.datums);
+        mirror_outcomes.extend(batch.mirrors);
+        derivation_outcomes.extend(batch.derivations);
+    }
+
+    let shell_wall_selections = super::shell_walls::finish_shell_wall_selections(
+        &shell_plan,
+        shell_outcomes,
+        groups,
+        face_operands,
+    );
+    let sketch_derivations_out = match derivation_plan {
+        Some(plan) => super::sketch_derivations::finish_sketch_derivation_sources(
+            ctx,
+            plan,
+            derivation_outcomes,
+            sketch_derivations,
+        ),
+        None => Ok(()),
+    };
+    let vertex_losses =
+        super::vertex_recipes::finish_vertex_recipe_history(vertex_plan, vertex_outcomes, scopes);
+    let datum_inputs =
+        super::datum_inputs::finish_datum_inputs(datum_picks, datum_outcomes, scopes);
+    super::selection::finish_mirror_selection_planes(
+        mirror_plan,
+        mirror_outcomes,
+        scopes,
+        entity_operands,
+        identities,
+        (histories, scope_histories),
+    );
+
+    Ok(PostRelatedHistoryOutputs {
+        shell_wall_selections,
+        vertex_losses,
+        datum_inputs,
+        sketch_derivations: sketch_derivations_out,
+    })
+}
+
+pub(crate) struct TailHistoryInputs<'a> {
+    pub(crate) trim_operations:
+        &'a mut [crate::records::feature::surface_ops::DesignSurfaceTrimOperation],
+    pub(crate) scopes: &'a mut [crate::records::feature::scope::DesignParameterScope],
+    pub(crate) face_operands: &'a mut [crate::records::topology::face::DesignFaceOperand],
+    pub(crate) groups:
+        &'a [crate::records::topology::construction::DesignConstructionOperandGroup],
+    pub(crate) edge_operands: &'a [crate::records::topology::edge_identity::DesignEdgeOperand],
+    pub(crate) edge_identities:
+        &'a [crate::records::topology::edge_identity::DesignEdgeIdentityOperand],
+    pub(crate) entity_operands:
+        &'a [crate::records::topology::entity_selection::DesignEntitySelectionOperand],
+    pub(crate) histories: &'a [AsmHistory],
+    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+}
+
+/// Run surface-trim partitions, direct hole start faces, silhouette cuts,
+/// hole placement faces, and input-state entity sampling in one shared
+/// [`visit_histories_with_topology`] sweep.
+pub(crate) fn bind_tail_history_sweep(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    inputs: TailHistoryInputs<'_>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    bind_tail_history_sweep_workers(cadmpeg_core::parallelism(), ctx, inputs)
+}
+
+fn bind_tail_history_sweep_workers(
+    workers: usize,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    inputs: TailHistoryInputs<'_>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    enum TailJob {
+        Trim(super::trim_pieces::TrimPieceJob),
+        Silhouette(super::silhouette_cut::SilhouetteCutJob),
+        DirectHole(super::input_states::PlacementPlaneJob),
+        PlacementFace(super::input_states::PlacementPlaneJob),
+        InputState(super::input_states::InputStateJob),
+    }
+
+    #[derive(Default)]
+    struct TailBatch {
+        trims: Vec<super::trim_pieces::TrimPieceOutcome>,
+        silhouettes: Vec<(usize, bool)>,
+        direct_holes: Vec<(usize, crate::records::feature::hole::DesignPlacementFace)>,
+        placement_faces: Vec<(usize, crate::records::feature::hole::DesignPlacementFace)>,
+        input_states: Vec<super::input_states::StagedInputState>,
+    }
+
+    let TailHistoryInputs {
+        trim_operations,
+        scopes,
+        face_operands,
+        groups,
+        edge_operands,
+        edge_identities,
+        entity_operands,
+        histories,
+        scope_histories,
+    } = inputs;
+
+    for operand in face_operands.iter_mut() {
+        operand.placement_face = None;
+    }
+    let trim_jobs = super::trim_pieces::prepare_trim_pieces(
+        trim_operations,
+        scopes,
+        histories,
+        scope_histories,
+    );
+    let direct_hole_jobs = super::input_states::prepare_direct_hole_start_faces(
+        scopes,
+        face_operands,
+        histories,
+        scope_histories,
+    );
+    let silhouette_jobs =
+        super::silhouette_cut::prepare_silhouette_cuts(scopes, histories, scope_histories);
+    let placement_jobs =
+        super::input_states::prepare_placement_faces(scopes, histories, scope_histories);
+    let input_sources = super::input_states::Sources {
+        groups,
+        faces: face_operands,
+        edges: edge_operands,
+        identities: edge_identities,
+        entities: entity_operands,
+    };
+    let input_jobs = super::input_states::prepare_input_state_jobs(
+        scopes,
+        &input_sources,
+        histories,
+        scope_histories,
+    );
+    for scope in scopes.iter_mut() {
+        scope.input_states.clear();
+    }
+
+    let mut fused_jobs = Vec::with_capacity(
+        trim_jobs.len()
+            + direct_hole_jobs.len()
+            + silhouette_jobs.len()
+            + placement_jobs.len()
+            + input_jobs.len(),
+    );
+    for (h, s, job) in trim_jobs {
+        fused_jobs.push((h, s, TailJob::Trim(job)));
+    }
+    for (h, s, job) in silhouette_jobs {
+        fused_jobs.push((h, s, TailJob::Silhouette(job)));
+    }
+    for (h, s, job) in direct_hole_jobs {
+        fused_jobs.push((h, s, TailJob::DirectHole(job)));
+    }
+    for (h, s, job) in placement_jobs {
+        fused_jobs.push((h, s, TailJob::PlacementFace(job)));
+    }
+    for (h, s, job) in input_jobs {
+        fused_jobs.push((h, s, TailJob::InputState(job)));
+    }
+
+    let batches = visit_histories_with_topology_workers(
+        workers,
+        BindingHistories::Shared(histories),
+        fused_jobs,
+        true,
+        |all, history_index, previous_index, topology, group, out: &mut TailBatch| {
+            let mut trim_group = Vec::new();
+            let mut silhouette_group = Vec::new();
+            let mut direct_hole_group = Vec::new();
+            let mut placement_group = Vec::new();
+            let mut input_group = Vec::new();
+            for item in group {
+                match item {
+                    TailJob::Trim(job) => trim_group.push(job),
+                    TailJob::Silhouette(job) => silhouette_group.push(job),
+                    TailJob::DirectHole(job) => direct_hole_group.push(job),
+                    TailJob::PlacementFace(job) => placement_group.push(job),
+                    TailJob::InputState(job) => input_group.push(job),
+                }
+            }
+            if let Some(history) = all.get(history_index) {
+                fn ensure_stepped<'a>(
+                    map: &'a mut FastMap<
+                        usize,
+                        Option<Box<crate::history_records::AsmHistoricalTopology>>,
+                    >,
+                    history: &AsmHistory,
+                    previous_state_id: Option<i64>,
+                    topology: &crate::history_records::AsmHistoricalTopology,
+                    state_index: usize,
+                ) -> Option<&'a crate::history_records::AsmHistoricalTopology> {
+                    let prev_id = previous_state_id?;
+                    map.entry(state_index)
+                        .or_insert_with(|| {
+                            history
+                                .states()
+                                .get(state_index)
+                                .and_then(|s| s.transition.as_ref())
+                                .filter(|t| t.previous_state_id == Some(prev_id))
+                                .and_then(|transition| {
+                                    let mut next = topology.clone();
+                                    transition
+                                        .apply_topology_without_envelopes(&mut next)
+                                        .ok()?;
+                                    (history.topology_scope
+                                        != crate::history_records::AsmTopologyScope::Retained
+                                        || next.has_retained_rows())
+                                    .then(|| Box::new(next))
+                                })
+                        })
+                        .as_deref()
+                }
+                let previous_state_id = history.states().get(previous_index).map(|s| s.state_id);
+                let mut stepped_by_state = FastMap::default();
+                for job in &trim_group {
+                    let after_opt = ensure_stepped(
+                        &mut stepped_by_state,
+                        history,
+                        previous_state_id,
+                        topology,
+                        job.state_index,
+                    );
+                    if let Some(outcome) =
+                        super::trim_pieces::visit_trim_piece_job(history, topology, after_opt, job)
+                    {
+                        out.trims.push(outcome);
+                    }
+                }
+                for job in &silhouette_group {
+                    let after_opt = ensure_stepped(
+                        &mut stepped_by_state,
+                        history,
+                        previous_state_id,
+                        topology,
+                        job.state_index,
+                    );
+                    if let Some(outcome) = super::silhouette_cut::visit_silhouette_cut_job(
+                        history, topology, after_opt, job,
+                    ) {
+                        out.silhouettes.push(outcome);
+                    }
+                }
+                for job in &direct_hole_group {
+                    let after_opt = (job.result_history_index == history_index)
+                        .then(|| {
+                            ensure_stepped(
+                                &mut stepped_by_state,
+                                history,
+                                previous_state_id,
+                                topology,
+                                job.result_state_index,
+                            )
+                        })
+                        .flatten();
+                    if let Some(face) = super::input_states::visit_placement_plane_job(
+                        all,
+                        history_index,
+                        topology,
+                        after_opt,
+                        job,
+                    ) {
+                        out.direct_holes.push((job.target_index, face));
+                    }
+                }
+                for job in &placement_group {
+                    let after_opt = (job.result_history_index == history_index)
+                        .then(|| {
+                            ensure_stepped(
+                                &mut stepped_by_state,
+                                history,
+                                previous_state_id,
+                                topology,
+                                job.result_state_index,
+                            )
+                        })
+                        .flatten();
+                    if let Some(face) = super::input_states::visit_placement_plane_job(
+                        all,
+                        history_index,
+                        topology,
+                        after_opt,
+                        job,
+                    ) {
+                        out.placement_faces.push((job.target_index, face));
+                    }
+                }
+            }
+            if !input_group.is_empty() {
+                let refs: Vec<&super::input_states::InputStateJob> = input_group.iter().collect();
+                super::input_states::visit_input_state_group(
+                    topology,
+                    &refs,
+                    &mut out.input_states,
+                );
+            }
+        },
+    );
+
+    let mut trim_outcomes = Vec::new();
+    let mut silhouette_outcomes = Vec::new();
+    let mut direct_hole_outcomes = Vec::new();
+    let mut placement_outcomes = Vec::new();
+    let mut input_outcomes = Vec::new();
+    for batch in batches {
+        trim_outcomes.extend(batch.trims);
+        silhouette_outcomes.extend(batch.silhouettes);
+        direct_hole_outcomes.extend(batch.direct_holes);
+        placement_outcomes.extend(batch.placement_faces);
+        input_outcomes.extend(batch.input_states);
+    }
+
+    super::trim_pieces::finish_trim_pieces(trim_outcomes, trim_operations);
+    super::input_states::finish_direct_hole_start_faces(direct_hole_outcomes, face_operands);
+    super::silhouette_cut::finish_silhouette_cuts(silhouette_outcomes, scopes);
+    super::input_states::finish_placement_faces(placement_outcomes, scopes);
+    super::input_states::finish_input_states(input_outcomes, scopes, ctx)?;
+
+    let hole_sources = super::input_states::Sources {
+        groups,
+        faces: face_operands,
+        edges: edge_operands,
+        identities: edge_identities,
+        entities: entity_operands,
+    };
+    let followup_jobs = super::input_states::collect_hole_followup_jobs(
+        scopes,
+        &hole_sources,
+        histories,
+        scope_histories,
+    );
+    if !followup_jobs.is_empty() {
+        let followup_batches = visit_histories_with_topology(
+            BindingHistories::Shared(histories),
+            followup_jobs,
+            true,
+            |_all,
+             _h,
+             _s,
+             topology,
+             group,
+             out: &mut Vec<super::input_states::StagedInputState>| {
+                let refs: Vec<&super::input_states::InputStateJob> = group.iter().collect();
+                super::input_states::visit_input_state_group(topology, &refs, out);
+            },
+        );
+        super::input_states::merge_hole_followup_states(
+            followup_batches.into_iter().flatten(),
+            scopes,
+            ctx,
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1042,5 +1708,127 @@ mod tests {
         );
         let merged: Vec<(usize, Vec<usize>)> = parallel_chunks.into_iter().flatten().collect();
         assert_eq!(merged, expected);
+    }
+
+    #[test]
+    fn post_related_and_tail_sweeps_match_serial_across_worker_counts() {
+        use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+        use crate::test_support::with_decode_context;
+        use std::collections::{BTreeSet, HashMap};
+
+        let state_count = 72usize;
+        let mut states = Vec::with_capacity(state_count);
+        for step in (1..=state_count).rev() {
+            let state_id = i64::try_from(step).unwrap();
+            let prev = (step > 1).then_some(state_id - 1);
+            let mut s = crate::test_support::history::linked_state(state_id, prev);
+            s.1 = Some(AsmHistoricalTopology {
+                faces: (1..=state_id).collect::<Vec<_>>().into(),
+                ..Default::default()
+            });
+            states.push(s);
+        }
+        let history =
+            crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
+        let histories = [history];
+        let scope_histories = HashMap::new();
+        let archive = crate::test_support::zip_fixture::synthetic_f3d(false);
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let empty_roots = BTreeSet::new();
+            let run_post = |workers| {
+                with_decode_context(|ctx| {
+                    let mut scopes = vec![DesignParameterScope::empty(
+                        "f3d:scope#1",
+                        DesignFeatureKind::WorkPlane,
+                        1,
+                    )];
+                    let mut groups = Vec::new();
+                    let mut derivations = Vec::new();
+                    let out = bind_post_related_history_sweep_workers(
+                        workers,
+                        ctx,
+                        PostRelatedHistoryInputs {
+                            scan,
+                            scopes: &mut scopes,
+                            groups: &mut groups,
+                            entity_operands: &[],
+                            face_operands: &[],
+                            identities: &[],
+                            datum_picks: Vec::new(),
+                            sketch_derivations: &mut derivations,
+                            sketch_points: &[],
+                            sketch_curves: &[],
+                            sketch_placements: &[],
+                            foot_origins: &empty_roots,
+                            linear_tolerance: 1.0e-6,
+                            timelines: &[],
+                            headers: &[],
+                            recipes: &[],
+                            design_types: &[],
+                            histories: &histories,
+                            scope_histories: &scope_histories,
+                        },
+                    )
+                    .unwrap();
+                    let losses = out.vertex_losses.unwrap();
+                    out.datum_inputs.unwrap();
+                    out.sketch_derivations.unwrap();
+                    (scopes, groups, out.shell_wall_selections.len(), losses)
+                })
+            };
+            let baseline_post = run_post(1);
+            for workers in [2, 4, 8, 16] {
+                let actual = run_post(workers);
+                assert_eq!(actual.0, baseline_post.0);
+                assert_eq!(actual.1, baseline_post.1);
+                assert_eq!(actual.2, baseline_post.2);
+                assert_eq!(actual.3, baseline_post.3);
+            }
+
+            let run_tail = |workers| {
+                with_decode_context(|ctx| {
+                    let mut trim_ops = Vec::new();
+                    let mut scopes = Vec::new();
+                    for step in 2..=state_count {
+                        let mut scope = DesignParameterScope::empty(
+                            &format!("f3d:scope#{step}"),
+                            DesignFeatureKind::Extrude,
+                            u32::try_from(step).unwrap(),
+                        );
+                        scope
+                            .try_edit(|draft| {
+                                draft.history_state_id = Some(i64::try_from(step).unwrap());
+                            })
+                            .unwrap();
+                        scopes.push(scope);
+                    }
+                    let mut face_operands = Vec::new();
+                    bind_tail_history_sweep_workers(
+                        workers,
+                        ctx,
+                        TailHistoryInputs {
+                            trim_operations: &mut trim_ops,
+                            scopes: &mut scopes,
+                            face_operands: &mut face_operands,
+                            groups: &[],
+                            edge_operands: &[],
+                            edge_identities: &[],
+                            entity_operands: &[],
+                            histories: &histories,
+                            scope_histories: &scope_histories,
+                        },
+                    )
+                    .unwrap();
+                    (trim_ops, scopes, face_operands)
+                })
+            };
+            let baseline_tail = run_tail(1);
+            for workers in [2, 4, 8, 16] {
+                let actual = run_tail(workers);
+                assert_eq!(actual.0, baseline_tail.0);
+                assert_eq!(actual.1, baseline_tail.1);
+                assert_eq!(actual.2, baseline_tail.2);
+            }
+        });
     }
 }

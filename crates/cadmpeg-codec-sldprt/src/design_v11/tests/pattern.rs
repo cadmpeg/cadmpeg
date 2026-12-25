@@ -33,6 +33,7 @@ use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 
 mod axis_reference;
+mod body_list;
 mod direction_reference;
 mod sketch_lines;
 
@@ -74,6 +75,8 @@ struct Stored<'a> {
     mirror: Option<WalkedEntity>,
     /// The sketch lines that its references hold.
     lines: Vec<[f64; 7]>,
+    /// The numbers of the features whose bodies its body list names.
+    bodies: Vec<u32>,
 }
 
 /// The pattern of a part whose sketch `Sketch1` precedes it, with the
@@ -157,12 +160,14 @@ fn pattern(
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
-    let mut exact = sketch_lines::exact(&native.feature_input_lanes[0], &stored.lines);
+    let lane = &native.feature_input_lanes[0];
+    let mut exact = sketch_lines::exact(lane, &stored.lines);
+    body_list::insert(&mut exact, lane, &stored.bodies);
     let mirrors = stored.mirror.iter().map(|plane| WalkedMirror {
         name: "Pattern1".into(),
         plane: plane.clone(),
     });
-    exact.insert_mirrors(&native.feature_input_lanes[0].id, mirrors.collect());
+    exact.insert_mirrors(&lane.id, mirrors.collect());
     objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
@@ -227,7 +232,7 @@ fn pattern(
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
             if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })))
-        || stored.body_sources.is_some()
+        || stored.body_sources.is_some() && !stored.bodies.contains(&8)
         || stored.axis_reference.is_some()
             && !(stored.plane_source && stored.axis_entity == Some(WalkedEntity::Datum(8)));
     // A stored face the pattern's object names by its native local identity

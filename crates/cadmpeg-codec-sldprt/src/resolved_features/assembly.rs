@@ -565,6 +565,7 @@ fn type_scalars_from_archive(
         .texts
         .insert(lane.id.clone(), std::mem::take(&mut walk.texts));
     exact.insert_hole_scopes(&lane.id, std::mem::take(&mut walk.hole_scopes));
+    exact.insert_hole_targets(&lane.id, std::mem::take(&mut walk.hole_targets));
     exact.insert_face_details(
         &lane.id,
         std::mem::take(&mut walk.face_refs),
@@ -573,6 +574,7 @@ fn type_scalars_from_archive(
     );
     exact.insert_sweeps(&lane.id, std::mem::take(&mut walk.sweeps));
     exact.insert_threads(&lane.id, std::mem::take(&mut walk.threads));
+    exact.insert_thread_values(&lane.id, std::mem::take(&mut walk.thread_values));
     exact.insert_flat_faces(&lane.id, std::mem::take(&mut walk.flat_faces));
     exact.insert_contexts(&lane.id, std::mem::take(&mut walk.contexts));
     exact.insert_entities(&lane.id, std::mem::take(&mut walk.entities));
@@ -580,6 +582,7 @@ fn type_scalars_from_archive(
     exact.insert_reference_lists(&lane.id, std::mem::take(&mut walk.reference_lists));
     exact.insert_chamfers(&lane.id, std::mem::take(&mut walk.chamfers));
     exact.insert_mesh_sources(&lane.id, std::mem::take(&mut walk.mesh_sources));
+    exact.insert_displayed(&lane.id, std::mem::take(&mut walk.displayed));
     exact.insert_mirrors(&lane.id, std::mem::take(&mut walk.mirrors));
     exact.insert_combine_words(&lane.id, std::mem::take(&mut walk.combine_words));
     exact.insert_lines(&lane.id, std::mem::take(&mut walk.lines));
