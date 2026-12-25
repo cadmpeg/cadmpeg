@@ -224,6 +224,26 @@ impl ProductDefinition {
         matches!(self.storage, Storage::File { source: None, .. })
     }
 
+    /// Whether this is the definition of a component file of the decode set.
+    #[must_use]
+    pub const fn is_component_file(&self) -> bool {
+        matches!(
+            self.storage,
+            Storage::File {
+                source: Some(_),
+                ..
+            }
+        )
+    }
+
+    /// The key that qualifies the ids of the records of this component file
+    /// (§2.2); `None` for a definition that is no component file.
+    #[must_use]
+    pub fn component_key(&self) -> Option<&str> {
+        let (_, key) = self.id.as_str().split_once('#')?;
+        self.is_component_file().then_some(key)
+    }
+
     /// Whether this is a root definition that states nothing beyond its kind
     /// and the bodies and meshes its file holds at its top: the document
     /// itself, which a writer of one document writes as that document and not

@@ -25,9 +25,14 @@ pub(crate) fn native_stream(id: &str) -> Option<&str> {
 /// the key of the `File` definition of the archive member `id` was read from;
 /// `None` for an identity of the root file.
 pub(crate) fn member_key(id: &str) -> Option<&str> {
-    let local = id.strip_prefix(SCHEME_PREFIX)?;
-    let scope = local.split_once(':').map_or(local, |(scope, _)| scope);
-    scope.split_once('@').map(|(key, _)| key)
+    id.starts_with(SCHEME_PREFIX)
+        .then(|| cadmpeg_ir::ids::component::key(id))
+        .flatten()
+}
+
+/// Whether `id` is an identity of the root file.
+pub(crate) fn is_root_identity(id: &str) -> bool {
+    id.starts_with(SCHEME_PREFIX) && member_key(id).is_none()
 }
 
 /// The native stream of the record `id`, `f3d:<scope>`: the text up to the
@@ -41,20 +46,9 @@ pub(crate) fn record_stream(id: &str) -> Option<&str> {
 /// `id` read from the archive member whose `File` definition has key `key`:
 /// the key, `@`, and the scope `id` has when the member is decoded alone.
 pub(crate) fn qualify(id: &str, key: &str) -> Option<String> {
-    id.strip_prefix(SCHEME_PREFIX)
-        .map(|local| format!("{SCHEME_PREFIX}{key}@{local}"))
-}
-
-/// The definition key of the archive member that `native` was read from, and
-/// `native` as the member states it alone.
-fn member_scope(native: &str) -> (Option<&str>, std::borrow::Cow<'_, str>) {
-    match member_key(native) {
-        Some(key) => {
-            let alone = &native[SCHEME_PREFIX.len() + key.len() + 1..];
-            (Some(key), format!("{SCHEME_PREFIX}{alone}").into())
-        }
-        None => (None, native.into()),
-    }
+    id.starts_with(SCHEME_PREFIX)
+        .then(|| cadmpeg_ir::ids::component::qualify(id, key))
+        .flatten()
 }
 
 /// `namespace` for a record that the record `source` states, and `source` as
@@ -67,15 +61,10 @@ pub(crate) fn derived(
     cadmpeg_ir::ids::IdentityNamespace,
     std::borrow::Cow<'_, str>,
 ) {
-    let (key, alone) = member_scope(source);
+    let (key, alone) = cadmpeg_ir::ids::component::split(source);
     let namespace = key
         .and_then(|key| {
-            cadmpeg_ir::ids::IdentityNamespace::new(
-                namespace.format(),
-                format!("{key}@{}", namespace.scope()),
-                namespace.kind(),
-            )
-            .ok()
+            cadmpeg_ir::ids::component::qualify_namespace(&namespace, key).ok()
         })
         .unwrap_or(namespace);
     (namespace, alone)
@@ -88,11 +77,12 @@ pub(crate) fn member_definition_id(
     placing: Option<&str>,
     key: &str,
 ) -> Result<cadmpeg_ir::ids::ProductDefinitionId, cadmpeg_ir::ids::IdentityError> {
-    let local = format!("{MEMBER_DEFINITION_SCOPE}{key}");
-    cadmpeg_ir::ids::ProductDefinitionId::mint(match placing {
-        Some(placing) => format!("{SCHEME_PREFIX}{placing}@{local}"),
-        None => format!("{SCHEME_PREFIX}{local}"),
-    })
+    let id = format!("{SCHEME_PREFIX}{MEMBER_DEFINITION_SCOPE}{key}");
+    cadmpeg_ir::ids::ProductDefinitionId::mint(
+        placing
+            .and_then(|placing| qualify(&id, placing))
+            .unwrap_or(id),
+    )
 }
 
 /// The scope and kind of an archive member's `File` definition, up to its

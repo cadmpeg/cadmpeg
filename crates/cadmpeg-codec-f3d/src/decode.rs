@@ -5434,9 +5434,7 @@ pub(crate) fn compact_root_source_backed_except(
             }
             records.retain(|record| {
                 let id = record.id();
-                let is_root = id
-                    .strip_prefix("f3d:")
-                    .is_some_and(|rest| !rest.contains('@'));
+                let is_root = crate::ids::is_root_identity(id);
                 if is_root && !linked.contains(id) {
                     if let Some(annotations) = annotations.as_deref_mut() {
                         annotations.remove_record(id);
@@ -5482,13 +5480,9 @@ pub(crate) fn compact_source_backed_native(
         return;
     }
     let is_retained = |record_id: &str| -> bool {
-        let Some(rest) = record_id.strip_prefix("f3d:") else {
-            return false;
-        };
-        if let Some((key, _)) = rest.split_once('@') {
-            member_prefixes.contains(key)
-        } else {
-            root_retained
+        match crate::ids::member_key(record_id) {
+            Some(key) => member_prefixes.contains(key),
+            None => root_retained,
         }
     };
     let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
@@ -5502,9 +5496,7 @@ pub(crate) fn compact_source_backed_native(
             let standalone_only = F3dNative::is_standalone_only_source_backed(arena_name);
             records.retain(|record| {
                 let id = record.id();
-                let is_root = id
-                    .strip_prefix("f3d:")
-                    .is_some_and(|rest| !rest.contains('@'));
+                let is_root = crate::ids::is_root_identity(id);
                 let can_omit = if standalone_only {
                     is_root && root_retained
                 } else {
@@ -5565,17 +5557,13 @@ pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, ref
             if supplied_arenas.contains(name.as_str()) {
                 records.retain(|record| {
                     let id = record.id();
-                    let is_root = id
-                        .strip_prefix("f3d:")
-                        .is_some_and(|rest| !rest.contains('@'));
+                    let is_root = crate::ids::is_root_identity(id);
                     !is_root || linked.contains(id)
                 });
             } else {
                 records.retain(|record| {
                     let id = record.id();
-                    let is_root = id
-                        .strip_prefix("f3d:")
-                        .is_some_and(|rest| !rest.contains('@'));
+                    let is_root = crate::ids::is_root_identity(id);
                     !is_root
                 });
             }

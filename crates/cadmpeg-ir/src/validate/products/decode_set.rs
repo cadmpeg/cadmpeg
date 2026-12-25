@@ -5,16 +5,11 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::document::CadIr;
+use crate::ids::component;
 use crate::products::{ProductDefinition, Storage};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::source_fidelity::SourceFidelity;
-
-/// The definition key of an id: the key of a `File` definition's id is the
-/// text after its `#`.
-fn definition_key(definition: &ProductDefinition) -> Option<&str> {
-    definition.id.as_str().split_once('#').map(|(_, key)| key)
-}
 
 /// The keys of the document's component files: the `File` definitions with
 /// a source. The root definition qualifies no record (§2.2).
@@ -22,27 +17,8 @@ pub(in crate::validate) fn file_keys(ir: &CadIr) -> BTreeSet<&str> {
     ir.model
         .product_definitions
         .iter()
-        .filter(|definition| is_component_file(definition))
-        .filter_map(definition_key)
+        .filter_map(ProductDefinition::component_key)
         .collect()
-}
-
-/// Whether `definition` is read from a component file of the decode set.
-fn is_component_file(definition: &ProductDefinition) -> bool {
-    matches!(
-        definition.storage,
-        Storage::File {
-            source: Some(_),
-            ..
-        }
-    )
-}
-
-/// The definition key that qualifies an id's `<scope>`: the text before the
-/// scope's `@`, where it holds one.
-fn qualifier(id: &str) -> Option<&str> {
-    let scope = id.split(':').nth(1)?;
-    scope.split_once('@').map(|(key, _)| key)
 }
 
 /// Every scope that holds `@` begins with the key of a `File` definition of
@@ -52,7 +28,7 @@ pub(in crate::validate) fn check_qualified_scope(
     id: &str,
     findings: &mut Vec<Finding>,
 ) {
-    if let Some(key) = qualifier(id) {
+    if let Some(key) = component::key(id) {
         if !file_keys.contains(key) {
             crate::validate::record_finding(
                 findings,
@@ -80,8 +56,7 @@ pub(in crate::validate) fn check_component_records(
         .model
         .product_definitions
         .iter()
-        .filter(|definition| is_component_file(definition))
-        .filter_map(|definition| Some((definition, definition_key(definition)?)))
+        .filter_map(|definition| Some((definition, definition.component_key()?)))
         .collect::<Vec<_>>();
     if files.is_empty() {
         return;
@@ -101,7 +76,7 @@ pub(in crate::validate) fn check_component_records(
             if definition.id != file.id {
                 owned.push(definition.id.as_str());
                 // A file the component file places owns its own records.
-                if is_component_file(definition) {
+                if definition.is_component_file() {
                     continue;
                 }
             }
@@ -110,7 +85,7 @@ pub(in crate::validate) fn check_component_records(
         owned.design_scope(&design, records, file);
         topology.extend(&mut owned);
         for id in owned.ids {
-            if qualifier(id) != Some(key) {
+            if component::key(id) != Some(key) {
                 crate::validate::record_finding(
                     findings,
                     Check::Identity,
