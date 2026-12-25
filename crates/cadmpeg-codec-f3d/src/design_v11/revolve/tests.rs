@@ -10,8 +10,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, edge_at, entity, group, names, noted_with, picks, scope, state, work_plane, Document,
-    Stated,
+    datum, edge_at, entity, group, names, noted_with, picks, reference, scope, state, work_plane,
+    Document, Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -244,3 +244,5 @@ fn two_targets_are_unread_limits_and_native_options() {
     let two = target(cadmpeg_ir::codec_name!("f3d:side_two_target"));
     assert_eq!(names(two), [131]);
 }
+
+mod operand_places;

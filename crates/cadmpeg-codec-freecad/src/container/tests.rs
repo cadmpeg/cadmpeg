@@ -578,6 +578,22 @@ fn inspects_and_closes_physical_ledger() {
 }
 
 #[test]
+fn members_recovered_from_local_headers_are_charged() {
+    let bytes = archive(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#,
+    );
+    let cut = cadmpeg_test_support::zip_fixture::local_members(&bytes);
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(cut), &DecodeOptions::default())
+        .expect("decode");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code.to_string() == "fcstd/container.directory-recovered" }));
+}
+
+#[test]
 fn decode_refuses_when_max_entities_is_below_object_cardinality() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">

@@ -8,14 +8,26 @@ use cadmpeg_ir::design::ops::surface::BoundaryFill;
 use cadmpeg_ir::design::options::{Boolean, NativeOption};
 
 use crate::design_v11::body::tests::{
-    datum, entity, group, picks, scope, state, work_plane, Document, Stated,
+    datum, entity, group, names, noted_with, picks, scope, state, work_plane, Document, Stated,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::boundary_fill::{
     DesignBoundaryFill, DesignBoundaryFillOperands, DesignBoundaryFillRemoval,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+
+fn filled(
+    prefix: Option<DesignBoundaryFill>,
+    groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
+) -> Stated {
+    let mut scope = scope(DesignFeatureKind::BoundaryFill);
+    if let DesignScopePayloadMut::BoundaryFill(stored) = scope.payload_mut() {
+        stored.prefix = prefix;
+    }
+    Document::new([scope]).groups(groups).stated()
+}
 
 fn fill(stated: &Stated) -> &BoundaryFill {
     let FeatureOperation::BoundaryFill(fill) = &stated.operation else {
@@ -84,4 +96,32 @@ fn a_plane_tool_is_the_work_plane_that_the_member_of_its_group_names() {
         .stated();
     let tools = picks(&fill(&stated).tools);
     assert_eq!(tools.iter().filter(|pick| pick.target == target).count(), 1);
+}
+
+#[test]
+fn a_record_that_the_removal_lists_alone_name_is_charged() {
+    let charged = |record: u32| {
+        let mut lists = operands(vec![NonZeroU32::new(140)]);
+        lists.removal = Some(DesignBoundaryFillRemoval {
+            references: [vec![None], vec![NonZeroU32::new(record)]],
+            remove_tools: false,
+        });
+        let stated = filled(
+            Some(DesignBoundaryFill {
+                operation_word: 4,
+                operands: Some(lists),
+            }),
+            tools(),
+        );
+        assert_eq!(names(&fill(&stated).tools), [101, 111, 121]);
+        noted_with(
+            &stated,
+            F3dLossCode::FeatureBoundaryFillToolsAssumed,
+            "name the records",
+        )
+    };
+    assert!(charged(170));
+    // The fill states record 100 as a body tool and record 140 as a cell.
+    assert!(!charged(100));
+    assert!(!charged(140));
 }

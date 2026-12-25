@@ -36,6 +36,8 @@ pub(crate) enum FreecadLossCode {
     WriterIntervalAssumed,
     /// A sketch with unread support uses the origin XY plane.
     WriterPlaneAssumed,
+    /// An infinite sketch line has a length that the source does not state.
+    WriterLineLengthAssumed,
     /// The stored horizontal view axis has no nonzero neutral direction.
     DrawingViewAxisNotTransferred,
     /// Projected model-view edges have no persisted curve collection.
@@ -236,6 +238,9 @@ pub(crate) enum FreecadLossCode {
     FileVersionNoncanonical,
     /// Persistence file-version declaration cannot select a legacy map encoding.
     FileVersionUnverified,
+    /// The ZIP central directory did not read, and the members come from
+    /// their local headers.
+    ContainerDirectoryRecovered,
     /// Nonempty inline legacy map has no verified file-version interpretation.
     ElementMapVersionUnresolved,
     /// A sketch's attachment support names an object no design record
@@ -291,6 +296,7 @@ impl FreecadLossCode {
             Self::WriterHistoryOmitted => "writer.history-omitted",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterPlaneAssumed => "writer.plane-assumed",
+            Self::WriterLineLengthAssumed => "writer.line-length-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
@@ -395,6 +401,7 @@ impl FreecadLossCode {
             Self::ProgramVersionNoncanonical => "metadata.program-version-noncanonical",
             Self::FileVersionNoncanonical => "metadata.file-version-noncanonical",
             Self::FileVersionUnverified => "metadata.file-version-unverified",
+            Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::ElementMapVersionUnresolved => "element-map.version-unresolved",
             Self::DesignComponentUnstated => "design.component-unstated",
             Self::DesignSketchSupportUnread => "design.sketch-support-unread",
@@ -439,6 +446,7 @@ impl FreecadLossCode {
             | Self::WriterHistoryOmitted
             | Self::WriterIntervalAssumed
             | Self::WriterPlaneAssumed
+            | Self::WriterLineLengthAssumed
             | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -506,6 +514,7 @@ impl FreecadLossCode {
             | Self::ProgramVersionNoncanonical
             | Self::FileVersionNoncanonical
             | Self::FileVersionUnverified
+            | Self::ContainerDirectoryRecovered
             | Self::ElementMapVersionUnresolved
             | Self::DesignComponentUnstated
             | Self::DesignSketchSupportUnread
@@ -531,7 +540,9 @@ impl FreecadLossCode {
             }
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
+            Self::WriterRecordOmitted
+            | Self::WriterIntervalAssumed
+            | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -613,7 +624,8 @@ impl FreecadLossCode {
             | Self::PersistencePropertyRepeated
             | Self::ProgramVersionNoncanonical
             | Self::FileVersionNoncanonical
-            | Self::FileVersionUnverified => LossTaxonomy::NoncanonicalSourceSyntax,
+            | Self::FileVersionUnverified
+            | Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ElementMapVersionUnresolved => LossTaxonomy::RecordNotTyped,
             Self::DesignComponentUnstated
             | Self::DesignSketchSupportUnread
@@ -645,7 +657,8 @@ impl FreecadLossCode {
             | Self::PersistenceCountNoncanonical
             | Self::ElementMapStringReferenceDangling
             | Self::ProgramVersionNoncanonical
-            | Self::FileVersionNoncanonical => Some(Severity::Warning),
+            | Self::FileVersionNoncanonical
+            | Self::ContainerDirectoryRecovered => Some(Severity::Warning),
             _ => None,
         }
     }
@@ -684,6 +697,7 @@ mod tests {
                 "writer.history-omitted",
                 "writer.interval-assumed",
                 "writer.plane-assumed",
+                "writer.line-length-assumed",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",
@@ -768,6 +782,7 @@ mod tests {
                 "metadata.program-version-noncanonical",
                 "metadata.file-version-noncanonical",
                 "metadata.file-version-unverified",
+                "container.directory-recovered",
                 "element-map.version-unresolved",
                 "design.sketch-support-unread",
                 "design.component-unstated",
@@ -816,6 +831,7 @@ mod tests {
                 ("element-map.string-reference-dangling", Severity::Warning),
                 ("metadata.program-version-noncanonical", Severity::Warning),
                 ("metadata.file-version-noncanonical", Severity::Warning),
+                ("container.directory-recovered", Severity::Warning),
             ]
         );
     }

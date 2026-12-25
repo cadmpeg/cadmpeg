@@ -3,14 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::json;
 use cadmpeg_core::schema_docs::check_descriptions;
 use cadmpeg_core::serde_erase::json;
 
 use cadmpeg_ir::annotations::{FieldName, NonEmptyMap};
 use cadmpeg_ir::assets::AssetData;
 use cadmpeg_ir::container::ContainerSummary;
-use cadmpeg_ir::document::{SourceMeta, Topology};
+use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, HistoricalBodyId, Identity};
@@ -171,7 +170,10 @@ fn schema_constrains_version_and_requires_subd_arena() {
             .unwrap(),
         None => version_property,
     };
-    assert_eq!(version_schema.get("const"), Some(&json!(IR_VERSION)));
+    assert_eq!(
+        version_schema.get("const"),
+        Some(&cadmpeg_core::json!(IR_VERSION))
+    );
     assert!(schema
         .pointer("/properties/geometry/$ref")
         .and_then(serde_json::Value::as_str)
@@ -182,7 +184,7 @@ fn schema_constrains_version_and_requires_subd_arena() {
         .pointer("/required")
         .and_then(serde_json::Value::as_array)
         .unwrap()
-        .contains(&json!("subds")));
+        .contains(&cadmpeg_core::json!("subds")));
     assert!(schema.pointer("/properties/byte_ledger").is_none());
 
     let mut value = json::to_value(unit_cube().expect("valid unit cube fixture")).unwrap();

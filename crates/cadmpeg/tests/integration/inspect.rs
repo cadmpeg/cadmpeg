@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inspect and dump: detection, forced readers, and container listings.
 
+#[cfg(any(feature = "iges", feature = "rhino"))]
 use std::fs;
 
 use cadmpeg_ir::examples::unit_cube;

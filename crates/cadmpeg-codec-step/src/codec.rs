@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP codec backend and encoder.
 
+use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
 use std::collections::{btree_map::Entry, BTreeMap};
@@ -66,13 +67,12 @@ impl CodecBackend for StepCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         prefix: cadmpeg_core::decode::View<'_>,
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        let view = prefix;
         let prefix = prefix.window();
 
         if starts_with_step_magic(prefix) {
             return Ok(Confidence::High);
         }
-        if archive::has_root_marker(ctx, view)? {
+        if ArchiveSnapshot::footer_lists(ctx, prefix, archive::is_root_name)? {
             return Ok(Confidence::Medium);
         }
 
@@ -87,7 +87,7 @@ impl CodecBackend for StepCodec {
             return Ok(Confidence::Medium);
         }
 
-        Ok(if archive::has_zip_magic(prefix) {
+        Ok(if ArchiveSnapshot::starts_with_member(prefix) {
             Confidence::Low
         } else {
             Confidence::No
@@ -104,10 +104,7 @@ impl CodecBackend for StepCodec {
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
         let bytes = root.window();
-        if archive::has_zip_magic(bytes)
-            || (!starts_with_step_magic(bytes)
-                && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
-        {
+        if ArchiveSnapshot::is_archive(bytes, starts_with_step_magic) {
             return inspect_zip(ctx, cadmpeg_ir::codec::Codec::native_token(self), root);
         }
         let inspected = inspect_exchange(
@@ -131,10 +128,7 @@ impl CodecBackend for StepCodec {
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Option<DialectLayers>, CodecError> {
         let bytes = root.window();
-        let exchange = if archive::has_zip_magic(bytes)
-            || (!starts_with_step_magic(bytes)
-                && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
-        {
+        let exchange = if ArchiveSnapshot::is_archive(bytes, starts_with_step_magic) {
             let archive::OpenedRoot {
                 view: root_view, ..
             } = archive::open_root(ctx, root)?;
@@ -180,10 +174,7 @@ impl StepCodec {
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Decoded, CodecError> {
         let bytes = root.window();
-        if archive::has_zip_magic(bytes)
-            || (!starts_with_step_magic(bytes)
-                && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
-        {
+        if ArchiveSnapshot::is_archive(bytes, starts_with_step_magic) {
             return decode_zip(ctx, token, root);
         }
         refuse_alternate_encoding(bytes)?;
@@ -467,10 +458,9 @@ fn inspect_zip(
         return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
     }
     let (mut exchange, diagnostics) = parse::parse(root_bytes, ctx)?;
-    let resource_notes = archive::root_reference_notes(&archive, &exchange);
+    let references = archive::root_references(&archive, &exchange);
     let mut inspected =
         inspect_parsed_exchange(root_bytes, ctx, token, &mut exchange, &diagnostics)?;
-    let resource_notes = resource_notes?;
     let entry_count = archive.entries().len();
     let logical_entries = inspected
         .entries
@@ -495,7 +485,8 @@ fn inspect_zip(
     notes.extend(std::mem::take(&mut inspected.notes));
     let mut losses = std::mem::take(&mut inspected.losses);
     losses.extend(archive::recovery::losses(&archive));
-    notes.extend(resource_notes);
+    losses.extend(references.losses);
+    notes.extend(references.notes);
     // ZIP packaging is a container fact, not an identity axis: the
     // `ISO-10303.p21` root carries the FILE_SCHEMA that classifies the
     // document, so the root's own match is this summary's match.
@@ -519,7 +510,7 @@ fn decode_zip(
         ..
     } = archive::open_root(ctx, root)?;
     let (exchange, diagnostics) = parse::parse(root_view.window(), ctx)?;
-    let resource_notes = archive::root_reference_notes(&archive, &exchange)?;
+    let references = archive::root_references(&archive, &exchange);
     let entry_count = archive.entries().len();
     let mut decoded = reader::decode_exchange(
         root_view.window(),
@@ -534,11 +525,12 @@ fn decode_zip(
         "container root {}; archive entries={entry_count}",
         archive::ROOT_NAME
     ));
-    decoded.body.notes.extend(resource_notes);
+    decoded.body.notes.extend(references.notes);
     decoded
         .body
         .losses
         .extend(archive::recovery::losses(&archive));
+    decoded.body.losses.extend(references.losses);
     archive::recovery::retain(ctx, &archive, root, &mut decoded)?;
     Ok(decoded)
 }

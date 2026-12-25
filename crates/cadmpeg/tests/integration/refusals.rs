@@ -14,11 +14,13 @@ use predicates::prelude::PredicateBooleanExt;
 use tempfile::tempdir;
 
 use crate::binary_support::{assert_refused, cadmpeg, read_json};
+#[cfg(any(all(feature = "iges", feature = "step"), feature = "rhino"))]
+use crate::support::cube_fixture;
 #[cfg(all(feature = "creo", any(feature = "step", feature = "iges")))]
 use crate::support::geometryless_creo;
 #[cfg(feature = "rhino")]
 use crate::support::rhino_archive_with_unreadable_point;
-use crate::support::{cube_fixture, fixture, invalid_cube};
+use crate::support::{fixture, invalid_cube};
 
 #[test]
 fn garbage_reports_supported_formats() {

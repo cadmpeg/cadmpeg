@@ -812,6 +812,13 @@ fn container_list(args: &ContainerArgs) -> Result<()> {
     if args.json {
         print!("{}", container::render_json(&listing)?);
     } else {
+        if let container::Listing::Zip {
+            recovered: Some(note),
+            ..
+        } = &listing
+        {
+            eprintln!("note: {note}");
+        }
         print!("{}", container::render(&listing));
     }
     Ok(())
