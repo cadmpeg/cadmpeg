@@ -481,7 +481,7 @@ fn decode_counted_lists_read_a_final_entry_present_in_part() {
     let cases = [
         (
             "decode_units_data_reads_a_final_unit_present_in_part",
-            only(316, 0, "UNITS", "316,2,2HIN,4HINCH,25.4,2HFT;").to_vec(),
+            vec![entity(316, 0, "UNITS", "316,2,2HIN,4HINCH,25.4,2HFT;")],
             "units_data",
             Some("declared_count"),
             "units",
@@ -523,7 +523,7 @@ fn decode_counted_lists_read_a_final_entry_present_in_part() {
         ),
         (
             "decode_text_score_reads_a_final_range_present_in_part",
-            only(406, 34, "UNDER", "406,7,2,1,1,2,1,1;").to_vec(),
+            vec![entity(406, 34, "UNDER", "406,7,2,1,1,2,1,1;")],
             "properties",
             None,
             "ranges",
@@ -532,7 +532,12 @@ fn decode_counted_lists_read_a_final_entry_present_in_part() {
         ),
         (
             "decode_leader_reads_a_final_segment_present_in_part",
-            only(214, 1, "LEADER", "214,2,1.0,1.0,0.0,0.0,0.0,5.0,5.0,7.0;").to_vec(),
+            vec![entity(
+                214,
+                1,
+                "LEADER",
+                "214,2,1.0,1.0,0.0,0.0,0.0,5.0,5.0,7.0;",
+            )],
             "annotations",
             Some("declared_segment_count"),
             "segment_tails",
@@ -541,7 +546,7 @@ fn decode_counted_lists_read_a_final_entry_present_in_part() {
         ),
         (
             "decode_copious_data_reads_a_final_tuple_present_in_part",
-            only(106, 1, "COPIOUS", "106,1,2,0.5,1,2,3;").to_vec(),
+            vec![entity(106, 1, "COPIOUS", "106,1,2,0.5,1,2,3;")],
             "copious_data",
             Some("declared_tuple_count"),
             "tuples",

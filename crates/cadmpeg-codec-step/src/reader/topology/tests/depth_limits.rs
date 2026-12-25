@@ -78,6 +78,7 @@ fn face_attribute_recursion_refuses_depth_limit() {
                 &mut BTreeSet::new(),
                 ctx,
             )
+            .map(|_| ())
         },
     );
 }

@@ -109,7 +109,7 @@ fn decode_tessellation(
 fn mesh_by_id<'a>(
     decoded: &'a cadmpeg_ir::codec::DecodeResult,
     id: &str,
-) -> &'a cadmpeg_ir::tessellation::TessellationMesh {
+) -> &'a cadmpeg_ir::tessellation::Tessellation {
     decoded
         .ir()
         .model

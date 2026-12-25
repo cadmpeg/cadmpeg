@@ -191,7 +191,7 @@ pub(crate) fn assert_recursion_limit(error: cadmpeg_core::CodecError, operation:
 /// The error that `walk` returns on the exchange of `source` under the
 /// recursion depth limit `depth_limit`.
 #[track_caller]
-pub(crate) fn depth_refusal<T: std::fmt::Debug>(
+pub(crate) fn depth_refusal<T>(
     source: &[u8],
     depth_limit: u64,
     walk: impl FnOnce(
@@ -201,15 +201,16 @@ pub(crate) fn depth_refusal<T: std::fmt::Debug>(
 ) -> cadmpeg_core::CodecError {
     let (exchange, _) =
         with_service_context(source, crate::parse::parse_inner).expect("valid exchange");
-    with_depth_limit(source, depth_limit, |ctx| {
-        walk(&exchange, ctx).expect_err("the walk exceeds the limit")
+    with_depth_limit(source, depth_limit, |ctx| match walk(&exchange, ctx) {
+        Err(error) => error,
+        Ok(_) => panic!("the walk exceeds the limit"),
     })
 }
 
 /// Fail unless `walk` on the exchange of `source` refuses at `depth_limit`
 /// with a recursion-depth error naming `operation`.
 #[track_caller]
-pub(crate) fn assert_depth_refusal<T: std::fmt::Debug>(
+pub(crate) fn assert_depth_refusal<T>(
     source: &[u8],
     depth_limit: u64,
     operation: &str,
