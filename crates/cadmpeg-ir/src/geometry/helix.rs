@@ -578,25 +578,21 @@ impl HelixSurfaceConstruction {
     /// `helix_spl_circ` stores the profile angle as `u`, measured from the
     /// side that faces the path axis toward the stored axis direction. That
     /// chart is settled for a positive radius, a zero stored angle, a zero
-    /// apex factor, and a path that starts at angle zero, both in the interval
-    /// of the surface and in that of the path itself.
+    /// apex factor, and a path that starts at angle zero and does not run
+    /// downward, both in the interval of the surface and in that of the path
+    /// itself.
     #[must_use]
     pub fn chart_is_settled(&self) -> bool {
         let HelixSurfaceProfile::Circle(circle) = self.profile() else {
             return true;
         };
         let path = self.path();
-        let [surface_start, _] = self.dimension_range().get();
-        let [path_start, _] = path.angle_range().get();
+        let runs_up_from_zero = |[start, end]: [f64; 2]| start == 0.0 && end >= 0.0;
         circle.radius().get() > 0.0
-            && [
-                circle.angle().get(),
-                path.apex_factor().get(),
-                surface_start,
-                path_start,
-            ]
-            .iter()
-            .all(|&value| value == 0.0)
+            && circle.angle().get() == 0.0
+            && path.apex_factor().get() == 0.0
+            && runs_up_from_zero(self.dimension_range().get())
+            && runs_up_from_zero(path.angle_range().get())
     }
 
     /// Return the native profile parameter interval.

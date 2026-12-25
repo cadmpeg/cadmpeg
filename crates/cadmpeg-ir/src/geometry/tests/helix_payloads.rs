@@ -400,11 +400,11 @@ fn a_helix_line_profile_holds_its_admitted_direction() {
 
 fn helix_surface(
     profile: HelixSurfaceProfile,
-    [surface_start, path_start]: [f64; 2],
+    [surface_range, path_range]: [[f64; 2]; 2],
     apex_factor: f64,
 ) -> HelixSurfaceConstruction {
     let path = HelixPathConstruction::try_new(
-        [path_start, 7.0],
+        path_range,
         HelixFrame {
             center: Point3::new(1.0, 2.0, 3.0),
             major: Vector3::new(4.0, 0.0, 0.0),
@@ -415,7 +415,7 @@ fn helix_surface(
         apex_factor,
     )
     .expect("admitted helix path");
-    HelixSurfaceConstruction::try_new([-1.0, 1.0], [surface_start, 7.0], path, profile)
+    HelixSurfaceConstruction::try_new([-1.0, 1.0], surface_range, path, profile)
         .expect("admitted helix surface")
 }
 
@@ -426,15 +426,21 @@ fn circular_helix_chart_is_settled_only_at_the_zero_values() {
             HelixCircleProfile::try_new(angle, radius).expect("admitted circle profile"),
         )
     };
-    let settled = |profile, starts, apex_factor| {
-        helix_surface(profile, starts, apex_factor).chart_is_settled()
+    let settled = |profile, ranges, apex_factor| {
+        helix_surface(profile, ranges, apex_factor).chart_is_settled()
     };
-    assert!(settled(circle(0.0, 0.5), [0.0, 0.0], 0.0));
-    assert!(!settled(circle(std::f64::consts::PI, 0.5), [0.0, 0.0], 0.0));
-    assert!(!settled(circle(0.0, -0.5), [0.0, 0.0], 0.0));
-    assert!(!settled(circle(0.0, 0.5), [1.0, 0.0], 0.0));
-    assert!(!settled(circle(0.0, 0.5), [0.0, 1.0], 0.0));
-    assert!(!settled(circle(0.0, 0.5), [0.0, 0.0], 0.25));
+    let up = [0.0, 7.0];
+    assert!(settled(circle(0.0, 0.5), [up, up], 0.0));
+    assert!(!settled(circle(std::f64::consts::PI, 0.5), [up, up], 0.0));
+    assert!(!settled(circle(0.0, -0.5), [up, up], 0.0));
+    assert!(!settled(circle(0.0, 0.5), [up, up], 0.25));
+    // Each interval alone: one that starts elsewhere, and one that runs
+    // downward from zero or to it.
+    let turn = std::f64::consts::TAU;
+    for other in [[1.0, 7.0], [0.0, -turn], [turn, 0.0]] {
+        assert!(!settled(circle(0.0, 0.5), [other, up], 0.0), "{other:?}");
+        assert!(!settled(circle(0.0, 0.5), [up, other], 0.0), "{other:?}");
+    }
 }
 
 #[test]
@@ -442,5 +448,5 @@ fn linear_helix_chart_is_settled_at_any_path_start() {
     let line = HelixSurfaceProfile::Line(
         HelixLineProfile::try_new(Vector3::new(0.0, 0.0, 1.0)).expect("admitted line profile"),
     );
-    assert!(helix_surface(line, [1.0, 1.0], 0.25).chart_is_settled());
+    assert!(helix_surface(line, [[1.0, 7.0], [1.0, 7.0]], 0.25).chart_is_settled());
 }

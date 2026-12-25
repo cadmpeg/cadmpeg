@@ -245,11 +245,11 @@ the record grammar does not identify one construction.
 
 ### GC-42. Profile angle of a `helix_spl_circ`
 
-**Question.** What does the angle stored before the path of a `helix_spl_circ` control, and does the profile angle keep its origin when that angle, the apex factor, or the path start is not zero?
+**Question.** What does the angle stored before the path of a `helix_spl_circ` control, and does the profile angle keep its origin when that angle, the apex factor, or the path start is not zero, or when the path runs downward?
 
-**Known.** `asm.md` §6.3 `helix_spl_circ` gives the chart `S(u,t)` for a stored angle of zero, a positive radius, a zero apex factor, and `0` as the lower bound of both path intervals, on right-handed and left-handed paths. The stored angle is `0`, `π`, or `-π`. The map `u ↦ C(t)+r·(-cos(u+a)·ρ̂(t)+sin(u+a)·n)`, with `a` the stored angle, puts the pcurves of helix and spline edges on their edges. Outside the conditions of the chart it puts some pcurves of circular cap edges a quarter or half turn away from their edges.
+**Known.** `asm.md` §6.3 `helix_spl_circ` gives the chart `S(u,t)` for a stored angle of zero, a positive radius, a zero apex factor, and an interval `[0,b]` with `b≥0` for both path intervals, on right-handed and left-handed paths. The stored angle is `0`, `π`, or `-π`. The map `u ↦ C(t)+r·(-cos(u+a)·ρ̂(t)+sin(u+a)·n)`, with `a` the stored angle, puts the pcurves of helix and spline edges on their edges. Outside the conditions of the chart it puts some pcurves of circular cap edges a quarter or half turn away from their edges.
 
-**Need.** A surface with a stored angle of `π` or `-π`, one with a nonzero path start, and one with a nonzero apex factor, each with the other two values zero and with its cap-edge pcurves and edges, separate the three effects. A negative radius needs the same evidence.
+**Need.** A surface with a stored angle of `π` or `-π`, one with a path that starts at a nonzero angle or runs downward, and one with a nonzero apex factor, each with the other two values zero and with its cap-edge pcurves and edges, separate the three effects. A negative radius needs the same evidence.
 
 ### GC-43. Tangential and apex terms of a `helix_spl_line` profile
 
