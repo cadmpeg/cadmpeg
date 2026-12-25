@@ -332,6 +332,7 @@ fn parameters_with_scalars_and_records(
         numbered: std::collections::HashSet::new(),
         shown: std::collections::HashSet::new(),
         loose: std::collections::HashSet::new(),
+        by_name: std::collections::HashMap::new(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {
@@ -1318,6 +1319,7 @@ fn scalars_one_number_apart_state_one_length_and_further_apart_none() {
 
 mod display_rounded;
 mod enriched;
+mod held_elsewhere;
 mod literal_cache;
 mod outside_timeline;
 mod pmi_bounds;
