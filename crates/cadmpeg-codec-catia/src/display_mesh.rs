@@ -794,10 +794,7 @@ fn face_surface(
     {
         return None;
     }
-    index
-        .surfaces
-        .get(&face.surface)
-        .map(|surface| surface.geometry.clone())
+    index.surface(face).cloned()
 }
 
 fn face_loop_aabb(
@@ -815,23 +812,21 @@ fn face_loop_aabb(
     let mut maximum = [f64::NEG_INFINITY; 3];
     let mut any = false;
     for loop_id in face.loops.stated() {
-        let loop_ = index.loops.get(loop_id)?;
+        let loop_ = index.records.loops(loop_id.as_str())?;
         let cadmpeg_ir::topology::LoopBoundary::Ring(ring) = &loop_.boundary else {
             continue;
         };
         for coedge_id in ring.coedges() {
-            let coedge = index.coedges.get(coedge_id)?;
-            let edge = index.edges.get(&coedge.edge)?;
+            let coedge = index.records.coedges(coedge_id.as_str())?;
+            let edge = index.records.edges(coedge.edge.as_str())?;
             let ends = edge.ends.as_ref()?;
             for vertex_id in [&ends.start, &ends.end] {
-                let vertex = index.vertices.get(vertex_id)?;
-                let point = index.points.get(&vertex.point)?;
-                expand_aabb(&mut minimum, &mut maximum, point.position().get());
+                expand_aabb(&mut minimum, &mut maximum, index.position(vertex_id)?);
                 any = true;
             }
             if let (Some(curve_id), Some(range)) = (edge.curve(), edge.param_range()) {
-                let curve = index.curves.get(curve_id)?;
-                if let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = &curve.geometry
+                if let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+                    index.curve(curve_id)?
                 {
                     let [start, end] = *range.as_raw();
                     expand_circle_aabb(circle, start, end, &mut minimum, &mut maximum);
@@ -919,8 +914,7 @@ fn face_plane(
     {
         return None;
     }
-    let surface = index.surfaces.get(&face.surface)?;
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = index.surface(face)? else {
         return None;
     };
     let origin = plane.origin().get();

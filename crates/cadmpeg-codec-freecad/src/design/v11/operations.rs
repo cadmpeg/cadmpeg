@@ -52,7 +52,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, DatumPart, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
 };
-use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
@@ -267,7 +267,7 @@ pub(super) struct Context<'a> {
     pub(super) targets: &'a super::sketches::Targets,
     pub(super) texts: &'a super::text_outlines::TextOutlines,
     /// The current geometry, which holds the body that a feature stores.
-    pub(super) geometry: TopologyRecords<'a>,
+    pub(super) geometry: &'a Topology,
 }
 
 impl Context<'_> {

@@ -2646,12 +2646,12 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
 
 /// The identities of `bodies` and of every record of `geometry` that they
 /// use, with what the carriers of these are built from.
-fn used_by<'a>(
+fn used_by<'a: 'g, 'g>(
     ctx: &DecodeContext<'_>,
     index: &BodyIndex<'a>,
-    geometry: &'a Topology,
+    geometry: &'g Topology,
     bodies: impl IntoIterator<Item = &'a BodyId>,
-) -> Result<ReachedIds<'a>, CodecError> {
+) -> Result<ReachedIds<'g>, CodecError> {
     let mut used = ReachedIds::default();
     for body in bodies {
         index.walk(UsedRecord::Body(body), |record| {
