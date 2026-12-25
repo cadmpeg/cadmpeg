@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
-use super::super::expr::is_full_turn;
+use super::super::expr::{is_full_turn, pitch_total};
 use super::{
     configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld,
     welded, Construct, EntityIndices, SketchEntityMap,
@@ -150,13 +150,11 @@ fn layout(
                 Some(a) => dimension(ctx, a, Angle::get, " rad")?,
                 None => (std::f64::consts::TAU, None),
             };
+            let unspoken =
+                || refuse("circular pattern span cannot represent the specified spacing");
             if pitch {
-                if expression.is_some() || binding.is_some() {
-                    let pitch = expression.unwrap_or_else(|| format!("{total} rad"));
-                    let quantity = binding.clone().unwrap_or_else(|| n.to_string());
-                    expression = Some(format!("({pitch}) * ({quantity} - 1)"));
-                }
-                total *= f64::from(n - 1);
+                (total, expression) = pitch_total((n, binding.as_deref()), (total, expression))
+                    .ok_or_else(unspoken)?;
             }
             if expression.is_none() && is_full_turn(total) {
                 total = std::f64::consts::TAU.copysign(total);
@@ -166,10 +164,8 @@ fn layout(
             if full {
                 degrees = 360.0_f64.copysign(degrees);
             }
-            if degrees.abs() <= MIN_SPAN_DEG || degrees.abs() > 360.0 || (full && pitch) {
-                return Err(refuse(
-                    "circular pattern span cannot represent the specified spacing",
-                ));
+            if degrees.abs() <= MIN_SPAN_DEG || degrees.abs() > 360.0 {
+                return Err(unspoken());
             }
             if let Some(name) = binding {
                 record["count_expression"] = json!(name);

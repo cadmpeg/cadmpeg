@@ -540,6 +540,23 @@ fn face_name(
     }
 }
 
+/// Whether `name` is the set of faces that a feature makes, and `list` does not
+/// name that set (§5.7): it is the list of one face, which stands for the body
+/// whose faces the set holds.
+pub(super) fn is_face_set_of_body(name: &TopoName, list: &[i64]) -> bool {
+    let set = matches!(
+        name,
+        TopoName::Generated {
+            kind: NameKind::Face,
+            role: None,
+            generator: None,
+            index: None,
+            ..
+        }
+    );
+    set && list.first() != Some(&i64::from(class::SURFACE))
+}
+
 pub(super) fn native(values: &[u32]) -> NativeName {
     NativeName {
         codec: cadmpeg_ir::codec_id!("sldprt"),

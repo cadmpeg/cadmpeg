@@ -58,10 +58,40 @@ use join::JoinArgs;
 use params::ParamsArgs;
 use schema::SchemaArgs;
 
+/// One named projection over a cadmpeg JSON artifact.
 #[derive(Debug, Subcommand)]
 pub(crate) enum QueryView {
+    /// Aggregate artifact projections with common input and output arguments.
     #[command(flatten)]
     Aggregate(AggregateView),
+    /// Records of one arena, by id or by field value.
+    ///
+    /// Arena names are the dotted keys from `query counts --json`
+    /// (`<home>.<arena>` or `native.<codec>.<arena>`; a unique bare `<arena>`
+    /// resolves to its home, including `names` for `design.names`; ambiguous
+    /// bare names `features`, `parameters`, and `programs` require
+    /// `design.<name>` or `process.<name>`). IDs match exactly, or as a unique
+    /// suffix of the JSON-string `id` field. With no IDs, prints the first
+    /// record (with a stderr note when more exist), or every record that
+    /// matches `--where`; `--head N` prints the first N and `--all` prints every
+    /// record.
+    /// `--where PATH=VALUE` keeps records whose field equals VALUE and applies
+    /// before that limit. Repeat `--where` to require every predicate. `null`,
+    /// `true`, `false`, and a finite JSON number are typed (`1` matches
+    /// `1.0`). Any other unquoted text is a string. A double-quoted value is a
+    /// JSON string (`"true"`, `"null"`, `"42"`). A missing field matches
+    /// nothing, including `null`. A path step through an array reads that key
+    /// of each element, and the predicate holds when one of the values
+    /// matches. A path that reaches no value in any record of the arena is an
+    /// error that lists the fields. An ID that exists and fails `--where` is
+    /// an error that names the record. An unknown ID keeps the miss error.
+    /// Default output is pretty-printed JSON (blank-line separated), not TSV —
+    /// nested records do not fit the other views' table convention.
+    /// `--fields a,b.c` projects those paths as TSV (null/absent → empty cell;
+    /// arrays/objects and paths through arrays → compact JSON; backslash, tab,
+    /// newline, and carriage return → `\\`, `\t`, `\n`, `\r`). No match
+    /// prints the header and `(no matching records)` on standard error.
+    /// Alias: `record` (also `get`).
     #[command(
         visible_alias = "record",
         alias = "get",
@@ -73,53 +103,215 @@ pub(crate) enum QueryView {
           cadmpeg query item --arena faces doc.json --head 5"
     )]
     Item(ItemArgs),
+    /// Count records in one arena by the value at `--by PATH`.
+    ///
+    /// Accepts a CADIR document, a native CAD file, or `-` for a JSON document
+    /// on standard input. Arena names match `query item` (positional ARENA or
+    /// `--arena ARENA`). A string, number, boolean, and JSON null are
+    /// separate groups. `1` and `1.0` share a number group. The string `"1"`
+    /// does not. A missing field is `<missing>` (kind `missing`). An array is
+    /// `<array>`. An object is `<object>`. A path step through an array reads
+    /// that key of each element; a record counts once in each distinct value
+    /// it reaches. A path that reaches no value in any record is an error that
+    /// lists the fields. Rows sort by count descending, then by kind
+    /// (`missing`, `null`, `boolean`, `number`, `string`, `array`, `object`),
+    /// then by the value text. `--where` uses the same predicates as
+    /// `query item`. TSV columns are `value`, `kind`, and `count`, escaped as
+    /// in `query item --fields`. No match prints the header and
+    /// `(no matching records)` on standard error. `--json` adds
+    /// `total_records`, `matched_records`, and one `groups` entry per value
+    /// with `value`, `kind`, and `count`.
     #[command(after_help = "Examples:\n  \
           cadmpeg query group doc.json geometry.coedges --by sense\n  \
           cadmpeg query group doc.json --arena coedges --by sense\n  \
           cadmpeg query group --arena design.features doc.json --by definition.operation.kind")]
     Group(GroupArgs),
+    /// Fields of an entity type.
+    ///
+    /// `query schema types ARENA` prints what this binary's IR types allow — every
+    /// field of an arena's element type, which fields are optional, and
+    /// every variant of a tagged union; the discriminator of a feature's
+    /// operation is `.definition.operation.kind`. Bare `query schema` lists every
+    /// `<home>.<arena>` and its element type; `sidecar` prints the
+    /// `<stem>.fidelity.json` decode-sidecar shape.
+    ///
+    /// `--raw` prints the compiled JSON Schema for the neutral document or the
+    /// decode sidecar, with no report envelope. It conflicts with `--json`.
+    /// An arena filter and `schema file` refuse it.
+    ///
+    /// Native arena records are per-document. `query schema file FILE [ARENA]`
+    /// (or `--arena ARENA`) infers each dotted path's presence, JSON type, an
+    /// example, and a `relation` column (`id` / `ref` / `refs`) from the
+    /// records (`name  3/4  string`). Unknown arena names list every
+    /// addressable arena and its entry count. Which arenas a given document
+    /// actually has also comes from `query counts FILE`.
     Schema(SchemaArgs),
+    /// Walk identity references from start records.
+    ///
+    /// Accepts a CADIR document or a native CAD file. Arena names and ID selection match
+    /// `query item` (positional ARENA or `--arena ARENA`; `<home>.<arena>`,
+    /// `native.<codec>.<arena>`, or a unique bare `<arena>`; suffix IDs;
+    /// `--head` when IDs are omitted; omitting IDs and `--head` starts from the
+    /// first record with a stderr note when more exist). `--hops N` (default 1) is the
+    /// maximum edge length from a start; `0` emits only the starts.
+    /// Default walk follows every string that equals another record's `id`
+    /// in this document. The record's own `id` is not an outgoing edge.
+    /// Array members use the array's path (`links`), not `links.0`; an
+    /// array of objects uses the nested field path without indices
+    /// (`pcurves.pcurve`). `--follow PATH,...` keeps only those field
+    /// paths (exact match). `--reverse` walks incoming references.
+    /// Discover follow paths with `query schema file FILE ARENA` (`relation`
+    /// column). Arena names come from `query counts`. `--max-paths`
+    /// (default 10000) caps explosion: a truncated walk prints a note on
+    /// standard error and still exits 0. A record with no string `id`
+    /// uses `ARENA#<index>` as its locator and cannot be selected by id.
+    ///
+    /// `--fields start,path,record.id` projects paths relative to each walk result.
     #[command(after_help = "Examples:\n  \
           cadmpeg query graph doc.json design.features ID --hops 1\n  \
           cadmpeg query graph doc.json --arena faces ID --hops 2\n  \
           cadmpeg query graph doc.json --arena geometry.bodies --head 5 --reverse")]
     Graph(GraphArgs),
+    /// Join two arenas on named key paths.
+    ///
+    /// Accepts one or two CADIR documents or native CAD files. `--left-key` and `--right-key` are
+    /// required dotted paths (no default). `--mode matched` (default) is
+    /// an inner join (one row per pair). `--mode unmatched` is a left
+    /// anti-join. `--mode all` keeps every left record with matching
+    /// rights as an array. `--right-file` joins two documents by key
+    /// value only. Arena names match `query item`. Discover key paths
+    /// with `query schema file FILE ARENA`. This is not SQL: no expressions,
+    /// no WHERE, no three-way join.
+    ///
+    /// `--fields left.id,right.links` projects paths relative to each joined row.
     #[command(after_help = "Examples:\n  \
           cadmpeg query join doc.json model.occurrences model.product_definitions --left-key prototype --right-key id\n  \
           cadmpeg query join doc.json occurrences product_definitions --left-key prototype --right-key id\n  \
           cadmpeg query join left.json design.features native.rhino.unknowns --left-key native_ref --right-key name --right-file right.json")]
     Join(JoinArgs),
+    /// One row per parameter.
+    ///
+    /// `--scope` matches an exact product-definition id, a unique definition
+    /// name, or a unique id suffix. `--config` matches an exact configuration
+    /// id, a unique configuration name, or a unique id suffix. A configuration
+    /// in force supplies the values it states. With none, an arrangement in
+    /// force supplies a stated value or expression, and the base parameter
+    /// values supply the rest. `driver` is `expression`, `driven`,
+    /// `assigned`, or `unset`. `overridden` is `yes` when the selected
+    /// configuration or an arrangement in force states the parameter.
     Params(ParamsArgs),
+    /// Timeline features in timeline order.
+    ///
+    /// A feature that no container places is omitted. `suppressed` is `yes`,
+    /// `no`, or `unknown`. `status` is `current`, `stale`, `failed`,
+    /// `stateless`, or `none`.
     Features(FeaturesArgs),
+    /// Current states and stored evaluations.
+    ///
+    /// Rows follow scope order, then timeline position. `kind` is
+    /// `current_state` or `evaluation`. `name` is the name of the feature the
+    /// row's position follows. `base_depth` is the length of an evaluation's
+    /// base chain, `0` for a current state or an evaluation with no content,
+    /// and empty (`null` in JSON) on a cycle or a missing evaluation.
     History(HistoryArgs),
+    /// Placed occurrences, or a bill of materials with `--bom`.
+    ///
+    /// The walk starts at each root product definition, or at the `--scope`
+    /// definition. `--config` resolves one configuration and applies to
+    /// occurrences whose owner scope holds it. `path` joins the occurrences of
+    /// a path with ` > `. `name` is the occurrence name. `transform_kind` is
+    /// `identity`, `rigid`, `similarity`, or `affine`. `--bom` prints `count`
+    /// and `active_count`.
     Assembly(AssemblyArgs),
+    /// What reads a parameter or a feature, or what that seed reads.
+    ///
+    /// `--parameter` and `--feature` name the seed. Exactly one is required.
+    /// `--upstream` lists what the seed reads. The default lists what reads the
+    /// seed. `via` is `expression_ref`, `feature_ref`, `state_read`,
+    /// `override_ref`, `program_ref`, `transitive`, or `seed`.
+    ///
+    /// `query graph` walks raw JSON ID fields. `query dependents` resolves
+    /// canonical expression `$i` and `@i` references, `StateRead` anchors,
+    /// timeline order, owned sketch and sheet rollup, and configuration and
+    /// occurrence overrides.
     Dependents(DependentsArgs),
+    /// Retained source bytes.
+    ///
+    /// Validates the sidecar before listing or extracting anything.
+    ///
+    /// The bare view lists `retained_records` as a table (stream, offset,
+    /// bytes, whether the bytes are retained, untyped classes, id) with
+    /// annotation counts on standard error. `--stream NAME` reassembles that stream's
+    /// retained bytes byte-exactly into `-o FILE` (or stdout with
+    /// `--binary-stdout`) — replacing the
+    /// `jq '.fidelity.retained_records[].data' | base64 -d` pipeline.
     Fidelity(FidelityArgs),
 }
 
+/// Aggregate query views.
 #[derive(Debug, Subcommand)]
 pub(crate) enum AggregateView {
+    /// What this file is.
+    ///
+    /// Accepts every JSON artifact kind, and a native CAD file. A native file
+    /// is decoded at design depth and summarized from that document. Each
+    /// source, decode, inspect, or refusal identity is one `*_dialects` JSON
+    /// value; export identity is `export_target`. Sidecar summaries state
+    /// whether fidelity validation ran. A `measure` report adds its rows per
+    /// level and its unavailable values per category.
     Summary(CadirQueryArgs),
+    /// Decode coverage counts.
+    ///
+    /// Accepts a command report or a decode sidecar. Empty coverage is not an error.
     Coverage(QueryArgs),
+    /// Check errors and warnings.
+    ///
+    /// Accepts a command report written by `check` or `convert`. `index` is
+    /// the finding's position in the report, the value `repro --finding`
+    /// takes.
     Findings(QueryArgs),
+    /// What was dropped or reduced.
+    ///
+    /// Accepts a command report or a decode sidecar.
     Losses(QueryArgs),
+    /// Feature lowering rows of an export.
+    ///
+    /// Reads `export.lowering` from a command report written by `convert` or
+    /// `edit`, including a dry-run report. `-` reads standard input. Unknown
+    /// keys are ignored. A report with no export section exits 2 and states
+    /// the refusal of a refused report. A writer that reports no lowering
+    /// prints the header and a note that names the writer. The table is one
+    /// row per source feature. `--freeze-boundaries` prints one row per freeze
+    /// boundary instead. JSON carries both, with `report_status` and
+    /// `report_refusal` of the read report.
     Lowering(lowering::LoweringArgs),
+    /// Entity counts.
+    ///
+    /// Accepts a CADIR document or a native CAD file (arena lengths, including
+    /// `native.<codec>` arenas) or a command report (`entity_counts`).
     #[command(visible_alias = "arenas")]
     Counts(CadirQueryArgs),
 }
 
+/// Input selection and output format for one report or sidecar view.
 #[derive(Debug, Args)]
 pub(crate) struct QueryArgs {
+    /// JSON file, or `-` for standard input.
     file: PathBuf,
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
 }
 
+/// Input selection for `summary` and `counts`, which also decode a native CAD file.
 #[derive(Debug, Args)]
 pub(crate) struct CadirQueryArgs {
+    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: PathBuf,
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
+    /// Native decode selection.
     #[command(flatten)]
     decode: load::QueryDecodeArgs,
 }

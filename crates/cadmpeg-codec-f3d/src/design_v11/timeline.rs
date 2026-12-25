@@ -81,8 +81,8 @@ impl Projected {
                                 .map_or(Rollback::End, Rollback::Before),
                         );
                     }
+                    (*folders, _) = Folder::keep_members(folders.iter(), members.iter().map(keep));
                     members.retain(keep);
-                    folders.clear();
                 }
                 Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
                     members.retain(keep);

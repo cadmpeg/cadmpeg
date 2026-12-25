@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Privacy projection of fragment records.
 use super::{record, rows};
-use cadmpeg_core::text::is_guid_hyphenated;
+use crate::native::privacy::{NativeFields, RecordFields};
+use cadmpeg_core::text::{hex_value, is_guid_hyphenated};
 use cadmpeg_core::CodecError;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +17,7 @@ struct Tokens {
 pub(super) fn strip(
     mut value: Value,
     roots: Vec<String>,
-    native_enum_fields: &crate::native::privacy::EnumFields,
+    native_fields: &NativeFields,
     lexical: &BTreeMap<String, String>,
     source_codec: Option<&str>,
 ) -> Result<(Value, Vec<String>), CodecError> {
@@ -87,13 +88,13 @@ pub(super) fn strip(
     if let (Some(source), Some(codec)) = (value.get_mut("source"), source_codec) {
         *source = cadmpeg_core::json!({"identity": {"kind": "unclassified", "format": codec}, "attributes": {}});
     }
-    let empty = BTreeSet::new();
+    let empty = RecordFields::default();
     if let Some(native) = value.get_mut("native").and_then(Value::as_object_mut) {
         for namespace in native.values_mut().filter_map(Value::as_object_mut) {
             for records in namespace.values_mut().filter_map(Value::as_array_mut) {
                 for record in records {
                     let original = record["id"].as_str().unwrap_or_default();
-                    let fields = native_enum_fields.get(original).unwrap_or(&empty);
+                    let fields = native_fields.get(original).unwrap_or(&empty);
                     sanitize_native(record, "", "", false, fields, &mut replacements);
                 }
             }
@@ -328,11 +329,16 @@ fn sanitize_native(
     path: &str,
     key: &str,
     private: bool,
-    enum_fields: &BTreeSet<String>,
+    fields: &RecordFields,
     replacements: &mut BTreeMap<String, String>,
 ) {
     let private = private || private_field(key);
     match value {
+        Value::String(text) if fields.payloads.contains(path) => {
+            if private || holds_text(text) {
+                *text = "0".repeat(text.len());
+            }
+        }
         Value::String(text) => {
             if crate::ids::is_valid_identity(text)
                 || matches!(
@@ -347,7 +353,7 @@ fn sanitize_native(
             }
             if text.is_empty()
                 || (!private
-                    && (enum_fields.contains(path)
+                    && (fields.tokens.contains(path)
                         || text.bytes().all(|byte| byte.is_ascii_digit())
                         || is_guid_hyphenated(text)))
             {
@@ -373,7 +379,7 @@ fn sanitize_native(
                     &format!("{path}/{index}"),
                     key,
                     private,
-                    enum_fields,
+                    fields,
                     replacements,
                 );
             }
@@ -390,7 +396,7 @@ fn sanitize_native(
                         &format!("{path}/{pointer}"),
                         &field,
                         true,
-                        enum_fields,
+                        fields,
                         replacements,
                     );
                     values.insert(format!("key{ordinal}"), value);
@@ -404,12 +410,68 @@ fn sanitize_native(
                     &format!("{path}/{pointer}"),
                     field,
                     private,
-                    enum_fields,
+                    fields,
                     replacements,
                 );
             }
         }
         _ => {}
+    }
+}
+
+/// Whether the hexadecimal payload `hex` can hold text other than GUIDs: three
+/// adjacent letters or digits, one of them a letter, as UTF-8 or as UTF-16LE.
+fn holds_text(hex: &str) -> bool {
+    let digits: Vec<u8> = hex.bytes().filter_map(hex_value).collect();
+    let mut bytes: Vec<u8> = digits
+        .chunks_exact(2)
+        .map(|pair| (pair[0] << 4) | pair[1])
+        .collect();
+    clear_guids(&mut bytes);
+    let wide = |from: usize| -> String {
+        let units = bytes
+            .get(from..)
+            .unwrap_or_default()
+            .chunks_exact(2)
+            // endian-exception: reconstructed-scalar
+            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]));
+        char::decode_utf16(units)
+            .map(|unit| unit.unwrap_or('\0'))
+            .collect()
+    };
+    [
+        String::from_utf8_lossy(&bytes).into_owned(),
+        wide(0),
+        wide(1),
+    ]
+    .iter()
+    .flat_map(|text| text.split(|unit: char| !unit.is_alphanumeric()))
+    .any(|word| word.chars().nth(2).is_some() && word.chars().any(char::is_alphabetic))
+}
+
+/// Clears each hyphenated GUID that `bytes` holds as ASCII or as UTF-16LE.
+fn clear_guids(bytes: &mut [u8]) {
+    const LENGTH: usize = 36;
+    for width in [1, 2] {
+        let mut at = 0;
+        while let Some(window) = bytes.get_mut(at..at + width * LENGTH) {
+            let guid = window[8 * width] == b'-' && {
+                let text: String = window
+                    .chunks_exact(width)
+                    .map(|unit| match unit {
+                        [byte] | [byte, 0] => char::from(*byte),
+                        _ => '\0',
+                    })
+                    .collect();
+                is_guid_hyphenated(&text)
+            };
+            if guid {
+                window.fill(0);
+                at += width * LENGTH;
+            } else {
+                at += 1;
+            }
+        }
     }
 }
 
