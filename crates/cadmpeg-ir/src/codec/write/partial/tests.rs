@@ -254,7 +254,7 @@ fn a_carrier_stays_while_a_record_outside_the_geometry_names_its_construction() 
     super::remove_unreferenced(
         &mut geometry,
         &removed,
-        &NamedOutside(BTreeSet::from([construction.clone()])),
+        &super::NamedOutside(BTreeSet::from([construction.clone()])),
     )
     .unwrap();
     let curves = geometry.curves.iter().map(|curve| curve.id.as_str());
