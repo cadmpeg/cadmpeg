@@ -147,23 +147,22 @@ pub(crate) struct MeshBody {
     pub(crate) unresolved_attributes: BTreeMap<MeshAttributeDomain, usize>,
 }
 
-impl MeshAffineTransform {
-    fn parse(bytes: &[u8], at: usize) -> Option<Self> {
-        Self::new(View::f64s_le_at(bytes, at)?).ok()
-    }
+fn parse_mesh_affine_transform(bytes: &[u8], at: usize) -> Option<MeshAffineTransform> {
+    MeshAffineTransform::new(View::f64s_le_at(bytes, at)?).ok()
+}
 
-    fn placement(self) -> Option<Transform> {
-        Transform::affine(
-            self.transform().affine_rows().map(|row| {
-                row.map(|centimetres| centimetres * cadmpeg_asm::nurbs::reader::LEN_TO_MM)
-            }),
-        )
-    }
+fn mesh_affine_placement(transform: MeshAffineTransform) -> Option<Transform> {
+    Transform::affine(
+        transform
+            .transform()
+            .affine_rows()
+            .map(|row| row.map(|centimetres| centimetres * cadmpeg_asm::nurbs::reader::LEN_TO_MM)),
+    )
 }
 
 fn mesh_body_transform(payload: &[u8], layout: MeshBodyLayout) -> Option<MeshAffineTransform> {
-    let first = MeshAffineTransform::parse(payload, layout.first_transform)?;
-    let second = MeshAffineTransform::parse(payload, layout.second_transform)?;
+    let first = parse_mesh_affine_transform(payload, layout.first_transform)?;
+    let second = parse_mesh_affine_transform(payload, layout.second_transform)?;
     (first == second).then_some(first)
 }
 
@@ -314,8 +313,7 @@ impl MeshBody {
             texture_ids,
             attributes,
         } = container;
-        let placement = transform
-            .placement()
+        let placement = mesh_affine_placement(transform)
             .ok_or_else(|| CodecError::malformed("the placement in millimetres is not finite"))?;
         let mut unresolved_attributes = BTreeMap::new();
         let channels = mesh_attribute_channels(
@@ -917,7 +915,7 @@ fn parse_variable_mesh_body_at(
             at = at.checked_add(1)?;
             transforms[ordinal] = Some(match marker {
                 0 => {
-                    let transform = MeshAffineTransform::parse(record, at)?;
+                    let transform = parse_mesh_affine_transform(record, at)?;
                     at = at.checked_add(16 * 8)?;
                     transform
                 }
@@ -1431,7 +1429,7 @@ fn parse_scene_node_record(
         {
             (
                 parse_scene_bounds_payload(record, placed_scene_node::FOOTER_MASK),
-                Some(MeshAffineTransform::parse(
+                Some(parse_mesh_affine_transform(
                     record,
                     placed_scene_node::TRANSFORM,
                 )?),

@@ -45,7 +45,8 @@ fn limit() -> DesignExtrudeLimitFace {
 
 fn hold(limits: Vec<DesignExtrudeLimitFace>, usage: DesignExtrudeFaceRole) -> bool {
     let mut scope =
-        DesignParameterScope::empty("f3d:test:scope#42", DesignFeatureKind::Extrude, 42);
+        DesignParameterScope::try_empty("f3d:test:scope#42", DesignFeatureKind::Extrude, 42)
+            .unwrap();
     let DesignScopePayloadMut::Extrude(payload) = scope.payload_mut() else {
         panic!("an Extrude scope");
     };

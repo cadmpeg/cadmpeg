@@ -93,11 +93,12 @@ mod tests {
     const STREAM: &str = "f3d:Design/BulkStream.dat";
 
     fn work_plane(stream: &str, record: u32, entity: Option<u32>) -> DesignParameterScope {
-        let mut plane = DesignParameterScope::empty(
+        let mut plane = DesignParameterScope::try_empty(
             &format!("{stream}:design-parameter-scope#{record}"),
             DesignFeatureKind::WorkPlane,
             record,
-        );
+        )
+        .unwrap();
         plane.with_work_plane_transform(
             [
                 [1.0, 0.0, 0.0, 0.0],
@@ -151,7 +152,7 @@ mod tests {
     #[test]
     fn an_axis_identity_names_the_work_axis_that_references_it() {
         let work_axis = |record: u32, axis_entity: Option<u32>| {
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &format!("{STREAM}:design-parameter-scope#{record}"),
                 DesignScopePayload::WorkAxis(Some(DesignWorkAxisConstruction {
                     axis_entity,
@@ -159,6 +160,7 @@ mod tests {
                 })),
                 record,
             )
+            .unwrap()
         };
         let scopes = EntityScopes::new(&[
             work_axis(42, Some(40)),
@@ -174,11 +176,12 @@ mod tests {
 
     #[test]
     fn an_identity_names_a_scope_of_its_own_stream_and_kind() {
-        let sketch = DesignParameterScope::empty(
+        let sketch = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#52"),
             DesignFeatureKind::Sketch,
             52,
-        );
+        )
+        .unwrap();
         let scopes = EntityScopes::new(&[work_plane(STREAM, 42, Some(40)), sketch]);
         assert_eq!(scopes.work_plane("f3d:Other/BulkStream.dat", 40), None);
         assert_eq!(scopes.work_plane(STREAM, 51), None);

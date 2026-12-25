@@ -362,11 +362,12 @@ fn annotation_metadata_interval_findings(
         native.design_dimension_annotation_frames.push(frame);
         if prefix {
             native.design_parameter_scopes.push(
-                crate::records::feature::scope::DesignParameterScope::empty(
+                crate::records::feature::scope::DesignParameterScope::try_empty(
                     "f3d:Design/BulkStream.dat:scope#4",
                     crate::records::feature::scope::DesignFeatureKind::Sketch,
                     4,
-                ),
+                )
+                .unwrap(),
             );
         }
         let mut ctx = super::validation_ctx(&ir, &native, decode);
