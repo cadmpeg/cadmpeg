@@ -3,9 +3,9 @@
 use super::*;
 use crate::test_support::{indexed_header, lp_utf16};
 
-fn placed(bound: Option<Bound>) -> DesignCoilPlacement {
+fn placed(bound: Option<(Bound, &DesignPlacementConstruction)>) -> DesignCoilPlacement {
     match bound {
-        Some(Bound::Placement(placement)) => *placement,
+        Some((Bound::Placement(placement), _)) => *placement,
         other => panic!("expected a placement with its selection, found {other:?}"),
     }
 }
@@ -300,7 +300,7 @@ fn a_version_twelve_coil_without_a_persistent_selection_binds_its_frame_alone() 
     let (_, scope, header, _) = fixture();
     let placement = version_twelve_placement();
     let scope = version_twelve(scope, 444, vec![100, 41, 300, 301, 302, 303, 304, 305]);
-    let Some(Bound::Frame(frame)) = resolved_placement(
+    let Some((Bound::Frame(frame), _)) = resolved_placement(
         &[],
         &scope,
         std::slice::from_ref(&header),
@@ -362,7 +362,7 @@ fn version_sixteen_coils_bind_the_placement_after_their_leading_support_selectio
             resolved.transform().rows(),
             crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
         );
-        let Some(Bound::Frame(frame)) = resolved_placement(
+        let Some((Bound::Frame(frame), _)) = resolved_placement(
             &[],
             scope,
             std::slice::from_ref(&header),
@@ -410,7 +410,7 @@ fn a_long_coil_matrix_lies_in_the_frame_of_its_placement_construction() {
                     .sum()
             })
         });
-        let placed = supported_long_frame(&long, std::slice::from_ref(&placement))
+        let (placed, _) = supported_long_frame(&long, std::slice::from_ref(&placement))
             .expect("the composed frame");
         assert_eq!(placed.rows(), expected);
         assert!(supported_long_frame(&long, &[]).is_none());
@@ -446,7 +446,8 @@ fn a_matrix_beside_an_extent_word_needs_the_frame_of_its_support() {
                 transform_offset: 241,
             });
         }
-        place_stored_matrix(&mut scope, placements);
+        let support = place_stored_matrix(&mut scope, placements);
+        assert_eq!(support.is_some(), !placements.is_empty());
         scope.coil_transform().map(|frame| frame.transform.rows())
     };
     let extent = DesignCoilExtent::RevolutionsPitch;
@@ -478,8 +479,11 @@ fn version_four_coils_bind_the_placement_after_their_support_selection() {
                 std::slice::from_ref(&header),
                 std::slice::from_ref(placement),
             )
+            .map(|(bound, _)| bound)
         };
-        let resolved = placed(read(&bytes, &placement));
+        let Some(Bound::Placement(resolved)) = read(&bytes, &placement) else {
+            panic!("expected a placement with its selection")
+        };
         assert_eq!(resolved.selection_record_index, 100);
         assert_eq!(resolved.transform_record_index, 41);
         assert_eq!(resolved.transform().rows(), rows);
@@ -495,33 +499,115 @@ fn version_four_coils_bind_the_placement_after_their_support_selection() {
     }
 }
 
+/// The losses of [`bind`] for `scope` in a design whose stream holds `stream`.
+fn bind_losses(
+    stream: &[u8],
+    scope: &mut DesignParameterScope,
+    header: &DesignRecordHeader,
+    placements: &[DesignPlacementConstruction],
+) -> Vec<LossNote> {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let archive =
+        crate::test_support::body_map_fixture::f3d_with_breps_and_design(&[], stream, &[]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&archive, &arena, &policy).unwrap();
+    let scan = crate::container::scan(&ctx, root).unwrap();
+    bind(
+        &scan,
+        std::slice::from_mut(scope),
+        std::slice::from_ref(header),
+        placements,
+    )
+    .unwrap()
+}
+
+/// [`version_four_placement`] with the given inferred-axis bytes.
+fn inferred(x: u8, z: u8) -> DesignPlacementConstruction {
+    let mut placement = version_four_placement();
+    placement.fields.inferred_x_axis.value = x;
+    placement.fields.inferred_z_axis.value = z;
+    placement
+}
+
 #[test]
 fn a_version_four_frame_with_an_inferred_axis_places_the_coil_and_is_charged() {
+    const DESIGN: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
     let (bytes, scope, header, _) = fixture();
     let mut scope = version_twelve(scope, 426, vec![100, 41, 300, 301, 302, 303, 304, 305]);
-    let plain = version_four_placement();
-    let mut inferred_x = plain.clone();
-    inferred_x.fields.inferred_x_axis.value = 1;
-    let mut inferred_z = plain.clone();
-    inferred_z.fields.inferred_z_axis.value = 1;
-    for (placement, charged) in [(plain, false), (inferred_x, true), (inferred_z, true)] {
-        let placements = std::slice::from_ref(&placement);
-        assert!(inferred_axis_loss(&scope, placements).is_none());
-        let resolved = placed(resolved_placement(
+    scope.id = format!("{DESIGN}:design-parameter-scope#1");
+    let mut header = header;
+    header.id = format!("{DESIGN}:design-record-header#0");
+    for (x, z, charged) in [(0, 0, false), (1, 0, true), (0, 1, true)] {
+        let mut placement = inferred(x, z);
+        placement.id = format!("{DESIGN}:design-placement-construction#0");
+        let mut scope = scope.clone();
+        let losses = bind_losses(
             &bytes,
-            &scope,
-            std::slice::from_ref(&header),
-            placements,
-        ));
-        if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
-            slot.get_or_insert_with(Default::default).placement = Some(resolved);
-        }
-        assert_eq!(
-            inferred_axis_loss(&scope, placements).map(|loss| loss.code),
-            charged.then(|| F3dLossCode::CoilInferredAxisAssumed.kind())
+            &mut scope,
+            &header,
+            std::slice::from_ref(&placement),
         );
-        if let DesignScopePayloadMut::CoilPrimitive(Some(coil)) = scope.payload_mut() {
-            coil.placement = None;
+        assert!(scope.coil_placement().is_some() || scope.coil_transform().is_some());
+        let codes = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
+        let code = F3dLossCode::CoilInferredAxisAssumed.kind();
+        assert_eq!(
+            codes,
+            charged.then_some(code).into_iter().collect::<Vec<_>>()
+        );
+    }
+}
+
+/// A Coil that keeps its own matrix takes no frame of the placements that its
+/// references list.
+#[test]
+fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
+    let (bytes, scope, header, _) = fixture();
+    let local = [
+        [1.0, 0.0, 0.0, -1.5],
+        [0.0, 1.0, 0.0, 2.5],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut flipped = inferred(1, 0);
+    flipped.fields.z_flip.value = 1;
+    let mut second = inferred(1, 0);
+    second.record_index = 101;
+    let mut plain = version_four_placement();
+    plain.record_index = 101;
+    let used = vec![100, 41, 300, 301, 302, 303, 304, 305];
+    let both = vec![100, 41, 300, 101, 302, 303, 304, 305];
+    let elsewhere = vec![100, 300, 301, 302, 41, 303, 304, 305];
+    // The frame of the placement at ordinal 1 is used beside a listed one.
+    let beside = vec![100, 101, 300, 301, 41, 303, 304, 305];
+    for (references, placements, placed, charged) in [
+        (used.clone(), vec![inferred(1, 0)], true, true),
+        (used, vec![flipped], false, false),
+        (both, vec![inferred(1, 0), second], false, false),
+        (elsewhere, vec![inferred(1, 0)], false, false),
+        (beside, vec![inferred(1, 0), plain], true, false),
+    ] {
+        let label = format!("{references:?}");
+        let mut scope = version_twelve(scope.clone(), 578, references);
+        if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+            slot.get_or_insert_with(Default::default).transform = Some(DesignCoilTransform {
+                transform: local.try_into().unwrap(),
+                transform_offset: 77,
+            });
         }
+        let losses = bind_losses(&bytes, &mut scope, &header, &placements);
+        let rows = scope.coil_transform().unwrap().transform.rows();
+        if placed {
+            assert_ne!(rows, local, "{label}");
+        } else {
+            assert_eq!(rows, local, "{label}");
+        }
+        let codes = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
+        let code = F3dLossCode::CoilInferredAxisAssumed.kind();
+        assert_eq!(
+            codes,
+            charged.then_some(code).into_iter().collect::<Vec<_>>(),
+            "{label}"
+        );
     }
 }

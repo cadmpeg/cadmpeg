@@ -37,43 +37,28 @@ fn admits_inferred_axes(placement: &DesignPlacementConstruction) -> bool {
     placement.type_version == 4 || !has_inferred_axis(placement)
 }
 
-/// The assumption of a placed Coil scope whose support placement stores a
-/// nonzero inferred-axis byte.
+/// The assumption of a Coil scope that takes the frame of `support`, where that
+/// placement stores a nonzero inferred-axis byte.
 fn inferred_axis_loss(
     scope: &DesignParameterScope,
-    placements: &[DesignPlacementConstruction],
+    support: &DesignPlacementConstruction,
 ) -> Option<LossNote> {
-    if scope.kind() != DesignFeatureKind::CoilPrimitive
-        || (scope.coil_placement().is_none() && scope.coil_transform().is_none())
-    {
-        return None;
-    }
-    let stream = native_stream(&scope.id)?;
-    placements
-        .iter()
-        .any(|placement| {
-            placement.type_version == 4
-                && has_inferred_axis(placement)
-                && native_stream(&placement.id) == Some(stream)
-                && scope
-                    .reference_members()
-                    .values()
-                    .any(|record_index| u64::from(*record_index) == placement.record_index)
-        })
-        .then(|| {
-            F3dLossCode::CoilInferredAxisAssumed.note(format!(
-                "CoilPrimitive {} takes the stored frame of a support placement whose inferred-axis bytes are nonzero (DR-813).",
-                scope.id
-            ))
-        })
+    has_inferred_axis(support).then(|| {
+        F3dLossCode::CoilInferredAxisAssumed.note(format!(
+            "CoilPrimitive {} takes the stored frame of a support placement whose inferred-axis bytes are nonzero (DR-813).",
+            scope.id
+        ))
+    })
 }
 
-fn resolved_placement(
+/// The placement that a Coil scope without one binds, and the placement
+/// construction that supplies its frame.
+fn resolved_placement<'a>(
     bytes: &[u8],
     scope: &DesignParameterScope,
     headers: &[DesignRecordHeader],
-    placements: &[DesignPlacementConstruction],
-) -> Option<Bound> {
+    placements: &'a [DesignPlacementConstruction],
+) -> Option<(Bound, &'a DesignPlacementConstruction)> {
     if scope.kind() != DesignFeatureKind::CoilPrimitive
         || scope.coil_placement().is_some()
         || scope.coil_transform().is_some()
@@ -135,10 +120,13 @@ fn resolved_placement(
     if candidates.next().is_some() {
         return None;
     }
-    let frame = matches!(version, 4 | 12 | 16).then_some(Bound::Frame(DesignCoilTransform {
-        transform: transform.value,
-        transform_offset: transform.offset,
-    }));
+    let frame = matches!(version, 4 | 12 | 16).then_some((
+        Bound::Frame(DesignCoilTransform {
+            transform: transform.value,
+            transform_offset: transform.offset,
+        }),
+        placement,
+    ));
     let Some(selection) = parse_entity_selection_frame(
         bytes,
         selection_index,
@@ -153,7 +141,7 @@ fn resolved_placement(
     ) else {
         return frame;
     };
-    Some(Bound::Placement(Box::new(DesignCoilPlacement {
+    let bound = Bound::Placement(Box::new(DesignCoilPlacement {
         selection_record_index: selection_index,
         selection_record_byte_offset: header.byte_offset,
         selection_class_tag: header.class_tag.clone(),
@@ -174,17 +162,18 @@ fn resolved_placement(
         transform_record_byte_offset: placement.byte_offset,
         transform_class_tag: placement.class_tag.clone(),
         explicit_transform: placement.fields.matrix.map(|_| transform),
-    })))
+    }));
+    Some((bound, placement))
 }
 
 /// The frame of a long Coil whose stored matrix lies in the
-/// frame of a registered placement construction: the construction at
-/// ordinal 3, or at ordinal 1 where the target group follows the other
+/// frame of a registered placement construction, and that construction: the one
+/// at ordinal 3, or at ordinal 1 where the target group follows the other
 /// references.
-fn supported_long_frame(
+fn supported_long_frame<'a>(
     scope: &DesignParameterScope,
-    placements: &[DesignPlacementConstruction],
-) -> Option<SketchPlacementMatrix> {
+    placements: &'a [DesignPlacementConstruction],
+) -> Option<(SketchPlacementMatrix, &'a DesignPlacementConstruction)> {
     let local = scope.coil_transform()?;
     if scope.kind() != DesignFeatureKind::CoilPrimitive
         || !matches!(scope.reference_members().len(), 8 | 10)
@@ -215,27 +204,29 @@ fn supported_long_frame(
                 .sum()
         })
     });
-    SketchPlacementMatrix::try_from(rows).ok()
+    Some((SketchPlacementMatrix::try_from(rows).ok()?, placement))
 }
 
 /// Compose the matrix that a Coil scope stores with the frame of its support
 /// placement. A scope that stores a matrix and an extent word loses the matrix
 /// where that frame does not read: the matrix alone does not place the Coil.
-fn place_stored_matrix(
+/// Returns the support placement whose frame the Coil takes.
+fn place_stored_matrix<'a>(
     scope: &mut DesignParameterScope,
-    placements: &[DesignPlacementConstruction],
-) {
+    placements: &'a [DesignPlacementConstruction],
+) -> Option<&'a DesignPlacementConstruction> {
     let placed = supported_long_frame(scope, placements);
     let DesignScopePayloadMut::CoilPrimitive(Some(coil)) = scope.payload_mut() else {
-        return;
+        return None;
     };
-    if let Some(placed) = placed {
-        if let Some(frame) = coil.transform.as_mut() {
-            frame.transform = placed;
-        }
-    } else if matches!(coil.extent, Some(MaybeRecordedValue::Located(_))) {
+    if let Some((placed, support)) = placed {
+        coil.transform.as_mut()?.transform = placed;
+        return Some(support);
+    }
+    if matches!(coil.extent, Some(MaybeRecordedValue::Located(_))) {
         coil.transform = None;
     }
+    None
 }
 
 pub(crate) fn bind(
@@ -244,8 +235,11 @@ pub(crate) fn bind(
     headers: &[DesignRecordHeader],
     placements: &[DesignPlacementConstruction],
 ) -> Result<Vec<LossNote>, CodecError> {
+    let mut losses = Vec::new();
     for scope in scopes.iter_mut() {
-        place_stored_matrix(scope, placements);
+        if let Some(support) = place_stored_matrix(scope, placements) {
+            losses.extend(inferred_axis_loss(scope, support));
+        }
         if scope.kind() != DesignFeatureKind::CoilPrimitive
             || scope.coil_placement().is_some()
             || scope.coil_transform().is_some()
@@ -264,19 +258,19 @@ pub(crate) fn bind(
         };
         let placement =
             resolved_placement(scan.entry_bytes(&entry.name)?, scope, headers, placements);
-        let Some(placement) = placement else { continue };
+        let Some((placement, support)) = placement else {
+            continue;
+        };
         if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
             let coil = slot.get_or_insert_with(Default::default);
             match placement {
                 Bound::Placement(placement) => coil.placement = Some(*placement),
                 Bound::Frame(frame) => coil.transform = Some(frame),
             }
+            losses.extend(inferred_axis_loss(scope, support));
         }
     }
-    Ok(scopes
-        .iter()
-        .filter_map(|scope| inferred_axis_loss(scope, placements))
-        .collect())
+    Ok(losses)
 }
 
 #[cfg(test)]
