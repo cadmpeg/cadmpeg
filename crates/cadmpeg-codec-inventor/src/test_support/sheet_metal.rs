@@ -99,7 +99,7 @@ impl Fixture {
             property(3, &boolean(false)),
             property(
                 5,
-                &sheet(Sheet::Attachment {
+                &sheet(Sheet::Attachment(crate::feature::sheet_metal::Attachment {
                     control: reference(20),
                     thickness: reference(4),
                     first_mode: reference(21),
@@ -112,7 +112,7 @@ impl Fixture {
                     states: cadmpeg_ir::native::bytes::NativeBytes::new([1, 1, 1]),
                     second_option: reference(24),
                     extension: None,
-                }),
+                })),
             ),
             property(
                 6,
@@ -308,18 +308,20 @@ impl ContourFixture {
         base.edit(5, |kind| {
             *kind = Kind::SheetMetal {
                 definition: Sheet::ContourAttachment {
-                    control: reference(20),
-                    thickness: reference(4),
-                    first_mode: reference(21),
-                    directions: [reference(2), reference(34)],
-                    radius: reference(25),
-                    second_mode: reference(22),
-                    relief_width: reference(26),
-                    minimum_remnant: reference(28),
-                    first_option: reference(23),
-                    states: cadmpeg_ir::native::bytes::NativeBytes::new([1, 1, 1]),
-                    second_option: reference(24),
-                    extension: Some(reference(51)),
+                    attachment: crate::feature::sheet_metal::Attachment {
+                        control: reference(20),
+                        thickness: reference(4),
+                        first_mode: reference(21),
+                        directions: [reference(2), reference(34)],
+                        radius: reference(25),
+                        second_mode: reference(22),
+                        relief_width: reference(26),
+                        minimum_remnant: reference(28),
+                        first_option: reference(23),
+                        states: cadmpeg_ir::native::bytes::NativeBytes::new([1, 1, 1]),
+                        second_option: reference(24),
+                        extension: Some(reference(51)),
+                    },
                     value: 0,
                 },
             };
@@ -406,7 +408,7 @@ impl ContourFixture {
         &self,
     ) -> Result<
         crate::feature::sheet_metal::contour::ContourOperands,
-        crate::feature::sheet_metal::contour::ContourRefusal,
+        crate::feature::sheet_metal::refusal::PlateRefusal,
     > {
         crate::feature::sheet_metal::contour::operands(
             self.children(),

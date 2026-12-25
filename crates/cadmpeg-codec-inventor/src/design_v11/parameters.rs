@@ -131,8 +131,7 @@ fn kind_of(dimension: PmDcUnitDimension) -> ValueKind {
     })
 }
 
-/// The parameters that drive the instance counts of the linear patterns of
-/// `nodes`.
+/// The parameters that drive the instance counts of the patterns of `nodes`.
 pub(super) fn count_parameters(nodes: crate::feature::node::Nodes<'_>) -> BTreeSet<&ParameterId> {
     use crate::feature::operation::{Operation, PatternLaw};
     nodes
@@ -152,6 +151,13 @@ pub(super) fn count_parameters(nodes: crate::feature::node::Nodes<'_>) -> BTreeS
                     .as_ref()
                     .and_then(|axis| axis.count_parameter.as_ref()),
             ]),
+            Operation::Pattern {
+                law:
+                    PatternLaw::Circular {
+                        count_parameter, ..
+                    },
+                ..
+            } => Some([count_parameter.as_ref(), None]),
             _ => None,
         })
         .flatten()

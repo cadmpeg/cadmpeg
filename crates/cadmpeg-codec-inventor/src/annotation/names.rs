@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+use cadmpeg_ir::attributes::AttributeTarget;
 
+use crate::feature::naming_attribute::NamingAttribute;
 use crate::layout::{
     pm_dc_blend_name_tail as blend_tail, pm_dc_generated_name_tail as generated_tail,
     pm_dc_hole_name_tail as hole_tail,
@@ -159,8 +160,14 @@ impl<'m> BodyNames<'m> {
                 AttributeTarget::Edge(edge) => (EntityKind::Edge, edge.as_str()),
                 _ => continue,
             };
-            let Some((family, pairs, tail)) = attribute_name(&attribute.name, &attribute.values)
-            else {
+            let named = NamingAttribute::of_attribute(attribute).and_then(|naming| {
+                Some((
+                    NameFamily::attribute(naming.family)?,
+                    naming.pairs()?,
+                    naming.tail()?,
+                ))
+            });
+            let Some((family, pairs, tail)) = named else {
                 continue;
             };
             names
@@ -220,43 +227,6 @@ impl<'m> BodyNames<'m> {
         let edge = shared.next()?;
         shared.next().is_none().then_some(*edge)
     }
-}
-
-/// The family, pairs, and tail of a generated-name attribute.
-pub(super) type AttributeNameParts = (NameFamily, Vec<(i64, i64)>, Vec<i64>);
-
-/// The family, pairs, and tail of a generated-name attribute.
-pub(super) fn attribute_name(
-    name: &str,
-    values: &[Option<AttributeValue>],
-) -> Option<AttributeNameParts> {
-    let fields = values.get(5..)?;
-    let (family, counted) = match fields {
-        [Some(AttributeValue::String(family)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(44)), rest @ ..]
-            if name.starts_with("ATTRIB_CUSTOM") =>
-        {
-            (NameFamily::attribute(family)?, rest)
-        }
-        [Some(AttributeValue::Integer(_)), rest @ ..] => {
-            (NameFamily::attribute(name.split('-').next()?)?, rest)
-        }
-        _ => return None,
-    };
-    let integers = counted
-        .iter()
-        .map(|value| match value {
-            Some(AttributeValue::Integer(value)) => Some(*value),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let (&count, rest) = integers.split_first()?;
-    let count = usize::try_from(count).ok().filter(|count| *count > 0)?;
-    let pair_values = rest.get(..count.checked_mul(2)?)?;
-    let pairs = pair_values
-        .chunks_exact(2)
-        .map(|pair| (pair[0], pair[1]))
-        .collect();
-    Some((family, pairs, rest.get(count * 2..)?.to_vec()))
 }
 
 /// The common prefix of a name record, up to its first list.

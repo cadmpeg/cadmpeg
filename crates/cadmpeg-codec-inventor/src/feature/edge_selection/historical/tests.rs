@@ -193,6 +193,35 @@ fn selector_forms_check_array_counts_secondary_names_and_suffix() {
     }
 }
 
+#[test]
+fn a_direct_selector_that_differs_in_a_control_stays_unparsed() {
+    type Edit = fn(&mut DirectSelector);
+    let edits: [(&str, Edit); 4] = [
+        ("state is zero", |fields| fields.state = 0),
+        ("topology and naming words differ", |fields| {
+            fields.naming = 3;
+        }),
+        ("qualifier", |fields| fields.qualifier = 1),
+        ("suffix", |fields| fields.suffix = 1),
+    ];
+    for version in [16, 19, 23, 29] {
+        for (label, edit) in edits {
+            // A qualifier word exists only outside versions 16, 17 and 19 to 21.
+            if label == "qualifier" && matches!(version, 16 | 19) {
+                continue;
+            }
+            let mut fields = DirectSelector::new();
+            edit(&mut fields);
+            assert!(
+                parse(View::over_retained(&fields.bytes(version)), version)
+                    .expect("framed refusal")
+                    .is_none(),
+                "{label} in version {version}"
+            );
+        }
+    }
+}
+
 fn attribute(index: usize, owner: i64, schema: u32, family: &str, suffix: &[i64]) -> Record {
     let mut tokens = vec![
         Token::Ref(-1),
