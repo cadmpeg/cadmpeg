@@ -444,7 +444,9 @@ current levels require those matrices and representative fixtures.
   stays native, and the sketch reports `design.sketch-constraints-unstated`.
   The first octet of the `MngFlgs` property states the construction and axis
   marks of a curve, and `CurrentCenterLine` also marks its line as a
-  centerline.
+  centerline and as construction. A feature that selects a whole profile sketch
+  holding a curve with an unsettled `MngFlgs` mark (DI-20) reports
+  `design.profile-marks-unread`.
 - A body, a set, and a feature transfer with the display name of their record
   (`catia.md` §7.3.2). A body transfers with the visibility that the scene tree
   or its `VPGlobal` value states (`catia.md` §3.6 and §7.4).

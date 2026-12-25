@@ -2652,6 +2652,38 @@ impl<'a> Read<'a> {
         plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
     }
 
+    /// The plane of the neutral faces that `group` selects: the plane of its one
+    /// face, or the plane of several faces that lie in it and have one outward
+    /// side.
+    pub(super) fn neutral_face_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> Option<PlaneValue> {
+        if let Some(plane) = self.face_plane(scope, group) {
+            return Some(plane);
+        }
+        let [member] = group.members() else {
+            return None;
+        };
+        let state = scope.previous_history_state_id()?;
+        let faces = self.face(scope, member.value)?;
+        let mut planes = faces
+            .resolved_face_slots
+            .iter()
+            .map(|slot| plane_outward(Self::input(scope, state, DesignGroupEntity::Face, *slot)?));
+        let first = planes.next()??;
+        let normal = Vector3::from(first.normal);
+        planes
+            .all(|plane| {
+                plane.is_some_and(|plane| {
+                    super::coil::coplanar(&first, &plane)
+                        && normal.dot(Vector3::from(plane.normal)) > 0.0
+                })
+            })
+            .then_some(first)
+    }
+
     pub(super) fn input(
         scope: &'a DesignParameterScope,
         state: i64,
