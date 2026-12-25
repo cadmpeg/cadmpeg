@@ -292,6 +292,18 @@ sha256 = "922f7c9ed827bae7173feecb6dea227a78c06708b98b5550f83a2051a46e3a00"
 notes = "Blank-document PartDesign box with a two-distance chamfer (1.5 and 2.5) on its four vertical edges, two of which the first face goes along backward."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/turned_offsets.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turned_offsets_fixture.py"
+license = "CC0-1.0"
+sha256 = "921c032208ef32ae58a9b965e1eeac30030ab78544fe3aaf49d2f83831a0cd8d"
+notes = "Blank-document datum planes whose offset angle an expression binds to 30, -30, and 200 degrees about Z, -Z, -X, and a tilted axis, and a helix with a bound segment length."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/normal_planes.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -314,6 +326,18 @@ generator = "freecad_fcstd/author_draft_objects_fixture.py"
 license = "CC0-1.0"
 sha256 = "6ffd425f911b2eac0cdfdc301a8ee8b0bdbeb03ffa8345ab0d180b16b74dd36f"
 notes = "Blank-document Draft wires, rectangle, circle, arc, polygons, B-spline, and point, each with a placement of its own, and Part extrusions of the filled rectangle and of the closed wire. The generator compares each shape with the one its properties state."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/draft_profiles.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_draft_profiles_fixture.py"
+license = "CC0-1.0"
+sha256 = "3fb5ba6f113490ffb70d9819cc2a85e6f7d8d6860f9af6988a36b2638b80f030"
+notes = "Blank-document extrusions, a revolution, and a pad of filled Draft rectangles, circles, wires, polygons, a B-spline, and a text of the DejaVu Sans font. The generator compares the volumes with arithmetic."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/draft_clones.FCStd"
@@ -1321,6 +1345,18 @@ acquisition_date = "2026-12-23"
 license = "CC0-1.0"
 sha256 = "b4dd3fab860d0e54cc0043cf50eb18eb11d376334e176e4593fdccbbef8bac3d"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block and an inclined body above it; a Split Face of the top face of the block with an edge of that body, included as 3D geometry in a Sketch on the XY plane, method Surface Intersection without tool extension."
+
+[[file]]
+filename = "f3d/mirror_bodies_root_origin_plane.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "5afa9bcb311dcf22eb6b6f6679d603954b18e5a78be2048b5f8de899e7db31d5"
+notes = "CC0 Fusion save. One Mirror reflects a box of the root component, a box of the moved component A, and a box of the turned component B across the XZ origin plane of the root component."
 
 [[file]]
 filename = "f3d/mirror_body_combine.f3d"
@@ -4761,6 +4797,30 @@ acquisition_date = "2026-12-24"
 license = "CC0-1.0"
 sha256 = "e7abb796c4e2b1d34233707042b144d20759b9a24c0ae8418cdb5f2831dbc550"
 notes = "CC0 Fusion API save. Two Sketch texts 'AB' and 'CD' in Arial, 10 mm high, left and top aligned in 40 x 14 mm frames, and a 3 mm New Body Extrude of 'CD' alone."
+
+[[file]]
+filename = "f3d/extrude_root_sketch_nested_moved.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "b7d11db41803f894128db835ae10b1a986515c1aada6bdb3a537302fd7afe17e"
+notes = "CC0 Fusion API save. Component B, a 10 mm box, stands at (5, 3, 0) mm in component S, which is turned 90 degrees about Z. An Extrude in B cuts a 3 x 4 mm rectangle of a root Sketch 5 mm deep, 940 mm³ left. A captured position then moves S from (0, 40, 0) to (20, 60, 0) mm."
+
+[[file]]
+filename = "f3d/extrude_root_sketch_pasted_moved.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "d2ca72ebd6ac958d60c4bd6ac02f7e4906d15d4a693e171a7d65a1132cd79190"
+notes = "CC0 Fusion API save. An Extrude in component B, a 10 mm box at (50, 0, 0) mm, cuts a 4 x 4 mm rectangle of a root Sketch 5 mm deep, 920 mm³ left. B is then cut and pasted into component A, and a captured position turns A 90 degrees about Z and moves it to (10, 20, 0) mm."
 
 [[file]]
 filename = "f3d/extrude_sketch_redefined.f3d"

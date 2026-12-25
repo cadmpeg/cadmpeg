@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native Rhino 3DM archive writing.
 
-use crate::mesh::FaceIndexWidth;
+use crate::mesh::{
+    FaceIndexWidth, CHANNEL_COLOR, CHANNEL_CURVATURE, CHANNEL_SURFACE_PARAMETERS, CHANNEL_UV,
+};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
@@ -126,10 +128,6 @@ const MESH_CLASS: [u8; 16] = [
 const LAYER_CLASS: [u8; 16] = [
     0x13, 0x98, 0x80, 0x95, 0x85, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22, 0xf0,
 ];
-const CHANNEL_UV: &str = "rhino:uv";
-const CHANNEL_COLOR: &str = "rhino:color";
-const CHANNEL_SURFACE_PARAMETERS: &str = "rhino:surface-parameters";
-const CHANNEL_CURVATURE: &str = "rhino:curvature";
 const DEFAULT_RELATIVE_TOLERANCE: f64 = 0.01;
 /// The angular tolerance openNURBS states by default, written where the
 /// document states one above pi.
@@ -3083,7 +3081,7 @@ fn face_array(
         body.extend(&Sha256::digest(face.id.as_str().as_bytes())[..16]);
     }
     if version_two {
-        if let Some(color_bytes) = materials::encode_face_colors(faces, face_styles)? {
+        if let Some(color_bytes) = materials::encode_face_colors(faces, face_styles) {
             body.push(1);
             body.extend(color_bytes);
         } else {
@@ -3202,12 +3200,7 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
         if usable {
             vertex_colors.reserve(colors.values.len() * 4);
             for color in &colors.values {
-                vertex_colors.extend([
-                    unit_color_channel(color.r())?,
-                    unit_color_channel(color.g())?,
-                    unit_color_channel(color.b())?,
-                    unit_color_channel(1.0 - color.a())?,
-                ]);
+                vertex_colors.extend(color.invert_alpha().to_rgba8());
             }
         }
     }
@@ -4114,12 +4107,7 @@ fn object_attributes_payload_styled(
     }
     if let Some(color) = style.color {
         payload.push(6);
-        payload.extend([
-            unit_color_channel(color.r())?,
-            unit_color_channel(color.g())?,
-            unit_color_channel(color.b())?,
-            unit_color_channel(1.0 - color.a())?,
-        ]);
+        payload.extend(color.invert_alpha().to_rgba8());
     }
     if let Some(visible) = style.visible {
         payload.extend([11, u8::from(visible)]);
@@ -4167,11 +4155,6 @@ fn is_singular_edge(edge: &cadmpeg_ir::topology::Edge) -> bool {
             .ends
             .as_ref()
             .is_some_and(|ends| ends.start == ends.end)
-}
-
-fn unit_color_channel(value: f64) -> Result<u8, CodecError> {
-    cadmpeg_core::convert::truncate_f64_to_u8((value * 255.0).round())
-        .ok_or_else(|| CodecError::Malformed("color channel is outside byte range".into()))
 }
 
 fn utf16(value: &str) -> Result<Vec<u8>, CodecError> {

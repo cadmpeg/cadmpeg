@@ -26,8 +26,8 @@ use super::{
 
 mod record;
 pub(in crate::reader) use record::{
-    find, find_entity, spline, Aligned, Locus, LocusKind, ModelVertex, Operand, Relation,
-    SketchFrame, SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
+    find, find_entity, Aligned, Locus, LocusKind, ModelVertex, Operand, Relation, SketchFrame,
+    SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) fn frame(
@@ -799,14 +799,19 @@ impl DimensionScope<'_, '_> {
     }
 
     /// The feature that made the body holding the vertex or edge `id`, where the stored states
-    /// show it.
+    /// show it: one feature made each body that can hold it.
     fn maker(&self, id: &str) -> Option<FeatureId> {
-        let body = self.state().ok()?.owner(id)?;
-        let native = self
-            .inputs
-            .producer(self.ordinal, body, topology::OperandKind::Body)
-            .ok()?;
-        FeatureId::mint(super::id("feature", &native)).ok()
+        let maker = |body: &String| {
+            self.inputs
+                .producer(self.ordinal, body, topology::OperandKind::Body)
+                .ok()
+        };
+        let (first, rest) = self.state().ok()?.holders(id).split_first()?;
+        let native = maker(first)?;
+        rest.iter()
+            .all(|body| maker(body).as_ref() == Some(&native))
+            .then(|| FeatureId::mint(super::id("feature", &native)).ok())
+            .flatten()
     }
 }
 
@@ -889,7 +894,15 @@ fn locus_position(locus: &Locus, entities: &[SolvedEntity]) -> Mapping<Point2> {
     if matches!(entity.geometry, SolvedGeometry::Arc { .. })
         && matches!(locus.kind, LocusKind::Start | LocusKind::End)
     {
-        return entity.geometry.arc_end(locus.kind == LocusKind::Start);
+        let [start, end] = entity
+            .geometry
+            .ends()?
+            .ok_or("the sketch point's position is missing")?;
+        return Ok(if locus.kind == LocusKind::Start {
+            start
+        } else {
+            end
+        });
     }
     let key = match (locus.kind, entity.geometry.kind()) {
         (LocusKind::Entity, "point") => "position",
