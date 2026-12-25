@@ -66,7 +66,7 @@ fn an_edge_recipe_that_a_position_divides_is_read_with_the_assumption_reported()
             native
                 .design_edge_operands
                 .iter()
-                .map(crate::records::topology::edge_identity::DesignEdgeOperand::record_index)
+                .map(cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand::record_index)
                 .collect::<Vec<_>>(),
             losses.iter().filter(|loss| loss.code == code).count(),
         )

@@ -7,7 +7,7 @@ use crate::design::decode::joint_motion::entries::{skip_properties, skip_referen
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const FRAME_MATRIX_LEN: usize = 128;
 const SLOTS: usize = 6;

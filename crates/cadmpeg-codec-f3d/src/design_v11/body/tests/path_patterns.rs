@@ -18,9 +18,9 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use super::{entity, group, path_document, path_settings, Document, STREAM};
 use crate::loss::F3dLossCode;
-use crate::records::identity::Located;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 #[derive(Clone, Copy)]
 enum Follow {

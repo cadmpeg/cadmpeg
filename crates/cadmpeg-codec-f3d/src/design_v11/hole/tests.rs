@@ -5,22 +5,24 @@ use crate::design_v11::body::tests::{
     edge_at, entity, face_operand_draft, group, names, reference, scope, scope_at, state, Document,
     Stated, SCOPE, STREAM,
 };
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::hole::{DesignHoleEdge, DesignHoleExtent, DesignHoleStandard};
-use crate::records::feature::scope::{
+use crate::test_support::design_type_row;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::hole::{
+    DesignHoleEdge, DesignHoleExtent, DesignHoleStandard,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::thread::DesignThreadConstruction;
-use crate::records::identity::Located;
-use crate::records::topology::body_recipe::{
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandGroup, DesignOperandOwner,
 };
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
-use crate::records::topology::historical_context::DesignHistoricalFaceSupportContext;
-use crate::test_support::design_type_row;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
+use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -67,14 +69,14 @@ fn face() -> DesignFaceOperand {
     face_at(
         70,
         0,
-        crate::records::recipes::ConstructionRecipeKind::BoundedFace,
+        cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace,
     )
 }
 
 fn face_at(
     record: u32,
     ordinal: u32,
-    recipe_kind: crate::records::recipes::ConstructionRecipeKind,
+    recipe_kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind,
 ) -> DesignFaceOperand {
     DesignFaceOperand::try_new(DesignFaceOperandDraft {
         recipe_kind,
@@ -149,7 +151,7 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
 
 fn target_records(
     groups: Vec<DesignConstructionOperandGroup>,
-    row: Option<crate::records::entity_header::SegmentType>,
+    row: Option<cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> (Option<Vec<i64>>, Vec<LossNote>) {
     let mut document = Document::new([hole_scope(extent())])
         .groups(groups)
@@ -180,7 +182,7 @@ fn unverified(losses: &[LossNote]) -> bool {
 
 #[test]
 fn a_hole_names_every_member_of_its_body_group_as_a_target() {
-    use crate::records::feature::path_features::pipe::BODY_GUID;
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID;
     for (registered, unregistered) in [(&[81, 91, 101][..], false), (&[81, 91][..], true)] {
         let read = |ordinal, role| {
             target_records(
@@ -197,7 +199,7 @@ fn a_hole_names_every_member_of_its_body_group_as_a_target() {
 
 #[test]
 fn a_hole_without_one_group_of_whole_bodies_keeps_its_targets_unread() {
-    use crate::records::feature::path_features::pipe::BODY_GUID;
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID;
     let bodies = |ordinal, record, role| group(ordinal, record, &[record + 1], role);
     let one = || vec![bodies(1, 80, DesignOperandRole::BODIES_A)];
     let other = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
@@ -230,7 +232,7 @@ fn plane_point_document(
     identity: u64,
     secondary: Option<u64>,
     others: impl IntoIterator<Item = DesignParameterScope>,
-    rows: impl IntoIterator<Item = crate::records::entity_header::SegmentType>,
+    rows: impl IntoIterator<Item = cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> Document {
     let mut selection = cadmpeg_core::json!({
         "record_index": 80, "byte_offset": 0, "class_tag": "333",
@@ -458,7 +460,7 @@ fn the_thread_of_a_tapped_hole_states_its_tap_type_and_internal_side() {
         });
         for &record in records {
             document.records.design_parameter_scopes.push(scope_at(
-                crate::records::feature::scope::DesignScopePayload::Thread(Some(m4())),
+                cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Thread(Some(m4())),
                 record,
             ));
         }
@@ -774,7 +776,7 @@ fn through_all(
 
 #[test]
 fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
-    use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
     let references = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 33];
     let start = || {
         vec![
@@ -906,7 +908,7 @@ fn support_context(slot: i64) -> DesignHistoricalFaceSupportContext {
 
 #[test]
 fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
-    use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
     let references = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 33];
     let unexplained = (Some(Limit::ThroughAll), false, true);
     let assumed = (Some(Limit::ThroughAll), true, false);
@@ -1190,9 +1192,9 @@ fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConst
         "extended": {"external": false, "right_handed": true}
     }))
     .unwrap();
-    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
-        std::num::NonZeroU32::new(SCOPE).unwrap(),
-    ));
+    thread.form = cadmpeg_f3d_native::records::feature::thread::DesignThreadForm::CompactExtended(
+        located(std::num::NonZeroU32::new(SCOPE).unwrap()),
+    );
     thread
 }
 
@@ -1203,7 +1205,7 @@ fn tapped(tap: u32, thread: Option<DesignThreadConstruction>) -> Stated {
     });
     if let Some(thread) = thread {
         document.records.design_parameter_scopes.push(scope_at(
-            crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
+            cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
             40,
         ));
     }
@@ -1251,7 +1253,7 @@ fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
 #[test]
 fn a_hole_thread_length_is_its_thread_depth_parameter() {
     use cadmpeg_ir::design::ops::dressup::ThreadLength;
-    let mut thread: crate::records::feature::thread::DesignThreadConstruction =
+    let mut thread: cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction =
         json::from_value(cadmpeg_core::json!({
             "form": "standard_extended", "class": "6H", "designation_offset": 100,
             "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
@@ -1261,9 +1263,9 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
             "extended": {"external": false, "right_handed": true}
         }))
         .unwrap();
-    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
-        std::num::NonZeroU32::new(SCOPE).unwrap(),
-    ));
+    thread.form = cadmpeg_f3d_native::records::feature::thread::DesignThreadForm::CompactExtended(
+        located(std::num::NonZeroU32::new(SCOPE).unwrap()),
+    );
     let listed = |depth: Option<f64>, list: u32, role: &str| {
         let mut document = document(DesignHoleExtent {
             leading_word: Some(located(2)),
@@ -1274,7 +1276,7 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
             .design_parameter_scopes
             .push(crate::design_v11::body::tests::referring(
                 scope_at(
-                    crate::records::feature::scope::DesignScopePayload::Thread(Some(
+                    cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Thread(Some(
                         thread.clone(),
                     )),
                     40,
@@ -1282,8 +1284,8 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
                 &[41],
             ));
         document.records.design_parameter_owners.push(
-            crate::records::parameters::DesignParameterOwner::try_from(
-                crate::records::parameters::DesignParameterOwnerWire {
+            cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+                cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
                     id: format!("{STREAM}:design-parameter-owner#41"),
                     byte_offset: 120,
                     frame_length: 104,
@@ -1492,7 +1494,7 @@ fn a_start_face_that_only_the_placement_selects_is_noted() {
 }
 
 fn sketch_selecting_document(identity: u64) -> Document {
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     let mut document = selecting_document(Some((3, false)));

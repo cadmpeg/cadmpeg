@@ -46,7 +46,7 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 #[test]
 fn native_arenas_have_pinned_shape_and_typed_round_trip() {
-    let family_names = crate::native::f3d_family_names();
+    let family_names = cadmpeg_f3d_native::native::f3d_family_names();
     let catalogue_names = family_names
         .iter()
         .copied()
@@ -64,7 +64,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
     assert!(catalogue_names.contains("design_sheet_metal_settings"));
     assert_eq!(
         catalogue_names,
-        crate::native::F3D_ARENA_NAMES
+        cadmpeg_f3d_native::native::F3D_ARENA_NAMES
             .iter()
             .copied()
             .collect::<std::collections::BTreeSet<_>>()
@@ -75,7 +75,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
     )
     .unwrap();
     let original = decoded.ir().native.namespace_any("f3d").unwrap();
-    let typed = crate::native::F3dNative::load_inner(
+    let typed = cadmpeg_f3d_native::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         original,
     )
@@ -89,13 +89,13 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .unwrap();
     assert_eq!(
         typed,
-        crate::native::F3dNative::load_inner(
+        cadmpeg_f3d_native::native::F3dNative::load_inner(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &round_trip
         )
         .unwrap()
     );
-    for name in crate::native::F3D_ARENA_NAMES {
+    for name in cadmpeg_f3d_native::native::F3D_ARENA_NAMES {
         assert_eq!(
             round_trip.arenas().get(*name),
             original.arenas().get(*name),
@@ -108,7 +108,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
             .keys()
             .map(cadmpeg_core::text::NonBlankString::as_str)
             .collect::<Vec<_>>(),
-        crate::native::F3D_ARENA_NAMES
+        cadmpeg_f3d_native::native::F3D_ARENA_NAMES
             .iter()
             .copied()
             .filter(|name| !name.starts_with("cam_"))

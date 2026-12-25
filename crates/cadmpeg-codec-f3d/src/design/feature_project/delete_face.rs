@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DeleteFace` and `SurfaceDeleteFace` scope projection.
 
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(super) fn face_scope_frame(scope: &DesignParameterScope) -> Option<(u64, u64)> {
     let count_offset = scope
@@ -42,7 +42,7 @@ fn typed_delete_face_frame(scope: &DesignParameterScope) -> Option<()> {
     }
     let reference_bytes = u64::try_from(scope.reference_members().len())
         .ok()?
-        .checked_mul(u64::try_from(crate::bytes::TYPED_LOCAL_REFERENCE_LEN).ok()?)?;
+        .checked_mul(u64::try_from(cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN).ok()?)?;
     let kind_offset = scope
         .reference_count_offset()
         .checked_add(12)?

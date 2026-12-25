@@ -48,9 +48,9 @@ use crate::design::geometry::{
     boundary_use_carrier_indexed, boundary_use_samples, boundary_use_samples_indexed,
     profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork,
 };
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::keyed_rows::{KeyedRows, Several};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::keyed_rows::{KeyedRows, Several};
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
@@ -990,7 +990,7 @@ impl PlaneSides {
 fn changed_planes(
     sketch: &crate::design::sketches::Sketch,
     topologies: (&AsmHistoricalTopology, &AsmHistoricalTopology),
-    faces: &crate::history_records::AsmHistoricalEntityDelta,
+    faces: &cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta,
     tolerance: f64,
 ) -> Option<Vec<PlaneSides>> {
     changed_planes_with_gaps(sketch, topologies, faces, tolerance).map(|(planes, _)| planes)
@@ -999,7 +999,7 @@ fn changed_planes(
 fn changed_planes_with_gaps(
     sketch: &crate::design::sketches::Sketch,
     (before, after): (&AsmHistoricalTopology, &AsmHistoricalTopology),
-    faces: &crate::history_records::AsmHistoricalEntityDelta,
+    faces: &cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta,
     tolerance: f64,
 ) -> Option<(Vec<PlaneSides>, Vec<f64>)> {
     let frame = PlaneFrame::of_sketch(sketch);
@@ -1948,7 +1948,7 @@ fn sampled_piece(
     end: Point2,
     interior: Option<Point2>,
     closed: bool,
-    axis: Option<&crate::history_records::AsmHistoricalCurveAxis>,
+    axis: Option<&cadmpeg_f3d_native::history_records::AsmHistoricalCurveAxis>,
     normal: cadmpeg_ir::math::Vector3,
     tolerance: f64,
 ) -> Option<PlanarSegment> {

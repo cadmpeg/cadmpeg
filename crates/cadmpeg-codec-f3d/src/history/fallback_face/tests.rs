@@ -2,8 +2,8 @@
 
 use super::{check_fallback_faces, LaneFit, OperandLanes, Withdrawals};
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{bounded_face_operand, box_topology, recipe_operand_reference};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 fn operand(lanes: &[&[i64]]) -> DesignFaceOperand {
     bounded_face_operand(
         lanes

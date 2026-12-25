@@ -20,11 +20,11 @@ use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
-use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope_layout::sole;
-use crate::records::topology::{
+use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
 

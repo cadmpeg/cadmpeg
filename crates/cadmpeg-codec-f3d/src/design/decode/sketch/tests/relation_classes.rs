@@ -6,12 +6,12 @@ use crate::design::decode::sketch::{
     admit_sketch_relation, decode_pattern_definition, parse_classed_sketch_relation,
     rectangular_pattern_flags, SketchRelationClass,
 };
-use crate::records::sketch_relations::SketchPatternDefinition;
 use crate::test_support::push_reference_u64;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition;
 
-fn relation_header(record_index: u32) -> crate::records::decal::DesignRecordHeader {
-    crate::records::decal::DesignRecordHeader {
+fn relation_header(record_index: u32) -> cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+    cadmpeg_f3d_native::records::decal::DesignRecordHeader {
         id: format!("f3d:BulkStream.dat:design-record-header#{record_index}"),
         record_index,
         class_tag: "298".to_owned().try_into().unwrap(),
@@ -66,7 +66,7 @@ fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_siblin
 #[test]
 fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
     use crate::design::decode::sketch::{OFFSET_RELATION_TYPE_GUID, TANGENT_RELATION_TYPE_GUID};
-    use crate::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
     use std::io::{Cursor, Write};
 
     const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -97,7 +97,7 @@ fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
     let header = DesignRecordHeader {
         id: format!(
             "{}:design-record-header#0",
-            crate::ids::native_scope(STREAM)
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
         ),
         record_index: 7,
         class_tag: "256".to_owned().try_into().unwrap(),
@@ -413,7 +413,7 @@ fn fixture_relation_frames_retain_source_bytes_and_rectangular_flags() {
             case.label
         );
         let json = json::to_string(&relation).unwrap();
-        let restored: crate::records::sketch_relations::SketchRelation =
+        let restored: cadmpeg_f3d_native::records::sketch_relations::SketchRelation =
             serde_json::from_str(&json).unwrap();
         assert_eq!(restored, relation, "{}", case.label);
     }

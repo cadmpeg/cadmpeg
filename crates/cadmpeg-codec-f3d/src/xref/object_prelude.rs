@@ -4,7 +4,9 @@
 use cadmpeg_core::decode::View;
 
 use super::{legacy_prefix, take_legacy_occurrence_reference, LegacyOccurrenceTarget};
-use crate::bytes::{lp_ascii_strict, lp_utf16_bounded_view, take_reference, Reference};
+use cadmpeg_f3d_native::bytes::{
+    lp_ascii_strict, lp_utf16_bounded_view, take_reference, Reference,
+};
 
 const NAME_UNITS_MAX: usize = 64;
 
