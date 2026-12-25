@@ -588,11 +588,9 @@ fn same_surface_spline_requires_an_exact_ruled_surface_generator() {
         )
         .is_none());
     }
-    assert!(solve(
-        cylinder,
-        [Point3::new(2.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0)]
-    )
-    .is_none());
+    for end in [Point3::new(0.0, 2.0, 0.0), Point3::new(-2.0, 0.0, 2100.0)] {
+        assert!(solve(cylinder.clone(), [Point3::new(2.0, 0.0, 0.0), end]).is_none());
+    }
 
     let cone = cone_surface(
         Point3::new(2.0, 0.0, 2.0),
@@ -668,7 +666,10 @@ fn a_plane_along_the_axis_cuts_a_cylinder_in_a_line() {
     assert_eq!(*line.direction().as_raw(), Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(range, Some([0.0, 5.0]));
     // The two ends lie on different rulings.
-    assert!(solve([Point3::new(1.6, 1.2, 0.0), Point3::new(-1.6, 1.2, 0.0)]).is_none());
+    for height in [0.0, 1700.0] {
+        let ends = [Point3::new(1.6, 1.2, 0.0), Point3::new(-1.6, 1.2, height)];
+        assert!(solve(ends).is_none(), "{height}");
+    }
 }
 
 #[test]
