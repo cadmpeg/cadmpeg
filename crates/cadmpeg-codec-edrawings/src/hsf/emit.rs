@@ -618,13 +618,6 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
             structure.ignored_includes
         )));
     }
-    if structure.assumed_option_encodings > 0 {
-        losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
-            "{} narrow user option strings contain non-ASCII bytes without a stated code page; \
-             Latin-1 decoding was assumed",
-            structure.assumed_option_encodings
-        )));
-    }
 }
 
 fn emit_design(

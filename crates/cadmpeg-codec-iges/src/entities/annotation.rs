@@ -858,6 +858,10 @@ pub(super) fn project(
         .iter()
         .filter_map(|entry| classify(entry.entity_type, entry.form).map(|kind| (entry, kind)))
     {
+        let use_flag = entry.status.use_flag(global.global_table());
+        let noncanonical_note_use_flag = kind == AnnotationKind::GeneralNote
+            && use_flag.is_some_and(|flag| flag != UseFlag::Annotation);
+        let use_flag_admitted = use_flag == Some(UseFlag::Annotation) || noncanonical_note_use_flag;
         let valid = records
             .get(&entry.sequence)
             .map(|record| -> Result<bool, CodecError> {
@@ -875,76 +879,83 @@ pub(super) fn project(
                     }
                 };
                 let transform_valid = resolved_transform.is_some();
-                Ok(
-                    entry.status.use_flag(global.global_table()) == Some(UseFlag::Annotation)
-                        && transform_valid
-                        && match kind {
-                            AnnotationKind::AngularDimension
-                            | AnnotationKind::CurveDimension
-                            | AnnotationKind::DiameterDimension
-                            | AnnotationKind::LinearDimension
-                            | AnnotationKind::OrdinateDimension
-                            | AnnotationKind::PointDimension
-                            | AnnotationKind::RadiusDimension => dimension_valid(
+                Ok(use_flag_admitted
+                    && transform_valid
+                    && match kind {
+                        AnnotationKind::AngularDimension
+                        | AnnotationKind::CurveDimension
+                        | AnnotationKind::DiameterDimension
+                        | AnnotationKind::LinearDimension
+                        | AnnotationKind::OrdinateDimension
+                        | AnnotationKind::PointDimension
+                        | AnnotationKind::RadiusDimension => dimension_valid(
+                            entry,
+                            record,
+                            &entries,
+                            &records,
+                            global.global_table(),
+                        ),
+                        AnnotationKind::FlagNote | AnnotationKind::GeneralLabel => {
+                            flag_or_label_valid(
                                 entry,
                                 record,
                                 &entries,
                                 &records,
                                 global.global_table(),
-                            ),
-                            AnnotationKind::FlagNote | AnnotationKind::GeneralLabel => {
-                                flag_or_label_valid(
-                                    entry,
+                            )
+                        }
+                        AnnotationKind::GeneralNote => general_note_valid_for_global_table(
+                            record,
+                            &entries,
+                            global.global_table(),
+                            entry.form,
+                        ),
+                        AnnotationKind::NewGeneralNote => new_general_note_valid(record, &entries),
+                        AnnotationKind::Leader => {
+                            leader_valid_for_global_table(entry, record, global.global_table())
+                        }
+                        AnnotationKind::GeneralSymbol => general_symbol_valid(
+                            record,
+                            &entries,
+                            &records,
+                            entry.form,
+                            global.global_table(),
+                        ),
+                        AnnotationKind::SectionedArea => {
+                            if let Some(transform) = resolved_transform {
+                                sectioned_area_valid(
+                                    &index,
                                     record,
                                     &entries,
-                                    &records,
-                                    global.global_table(),
-                                )
+                                    entry.form,
+                                    SectionedAreaContext {
+                                        global_table: global.global_table(),
+                                        transform,
+                                        length_factor: global.length_factor_mm(),
+                                        resolution: global.minimum_resolution_mm(),
+                                    },
+                                    ctx,
+                                )?
+                            } else {
+                                false
                             }
-                            AnnotationKind::GeneralNote => general_note_valid_for_global_table(
-                                record,
-                                &entries,
-                                global.global_table(),
-                                entry.form,
-                            ),
-                            AnnotationKind::NewGeneralNote => {
-                                new_general_note_valid(record, &entries)
-                            }
-                            AnnotationKind::Leader => {
-                                leader_valid_for_global_table(entry, record, global.global_table())
-                            }
-                            AnnotationKind::GeneralSymbol => general_symbol_valid(
-                                record,
-                                &entries,
-                                &records,
-                                entry.form,
-                                global.global_table(),
-                            ),
-                            AnnotationKind::SectionedArea => {
-                                if let Some(transform) = resolved_transform {
-                                    sectioned_area_valid(
-                                        &index,
-                                        record,
-                                        &entries,
-                                        entry.form,
-                                        SectionedAreaContext {
-                                            global_table: global.global_table(),
-                                            transform,
-                                            length_factor: global.length_factor_mm(),
-                                            resolution: global.minimum_resolution_mm(),
-                                        },
-                                        ctx,
-                                    )?
-                                } else {
-                                    false
-                                }
-                            }
-                        },
-                )
+                        }
+                    })
             })
             .transpose()?
             .unwrap_or(false);
         if valid {
+            if noncanonical_note_use_flag {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    crate::loss::IgesLossCode::DirectoryMetadataNoncanonical,
+                    format_args!(
+                        "Directory D{} Type 212 entity-use flag is not annotation; general note retained",
+                        entry.sequence
+                    ),
+                );
+            }
             decoded.insert(entry.sequence);
         } else {
             let message = match kind {
