@@ -50,7 +50,6 @@ impl JoinedPayload {
         self.source_offset(u64_from_index(index))
     }
 
-    /// Source offsets of a pair's discriminator and of its two values.
     pub(super) fn pair_source_offsets(
         &self,
         offset: usize,

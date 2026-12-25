@@ -35,10 +35,7 @@ use crate::SldprtCodec;
 const EPS_VALUE_E12: f64 = 1.0e-12;
 const EPS_VALUE_E9: f64 = 1.0e-9;
 
-/// The repeat token of the relation class in the synthesized managers.
 const RELATION_TOKEN: u16 = 0x8105;
-/// Bytes a relation owns after its side tag: a u16 token count and a stand-in
-/// for its side objects.
 const OWNED: &[u8] = b"\x01\x00\x00\x00\x00\x00owned";
 
 fn counted_utf16(text: &str) -> Vec<u8> {
@@ -55,8 +52,6 @@ fn counted_utf16(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// A configuration stream holding a manager of `lines`, each relation
-/// followed by the six bytes `after_text`.
 fn manager_with(lines: &[&str], after_text: [u8; 6]) -> Vec<u8> {
     let owning = lines
         .iter()
@@ -65,9 +60,6 @@ fn manager_with(lines: &[&str], after_text: [u8; 6]) -> Vec<u8> {
     manager_owning(&owning, after_text)
 }
 
-/// A configuration stream holding a manager of relations, each a text and
-/// the bytes it owns after its side tag, followed by the six bytes
-/// `after_text`.
 fn manager_owning(lines: &[(&str, Vec<u8>)], after_text: [u8; 6]) -> Vec<u8> {
     let mut bytes = b"moPart_c settings before the manager".to_vec();
     bytes.extend(MANAGER);
@@ -95,7 +87,6 @@ fn manager(lines: &[&str]) -> Vec<u8> {
     manager_with(lines, [0, 2, 0, 0, 0, 0])
 }
 
-/// Relations of `lines` that store no values.
 fn relations(lines: &[&str]) -> Vec<Relation> {
     lines
         .iter()
@@ -106,7 +97,6 @@ fn relations(lines: &[&str]) -> Vec<Relation> {
         .collect()
 }
 
-/// The texts of a walked manager's relations.
 fn texts(walked: Option<Walk>) -> Option<Vec<String>> {
     match walked? {
         Walk::Lines(relations) => Some(relations.into_iter().map(|r| r.text).collect()),
@@ -131,8 +121,6 @@ fn a_manager_lists_its_relation_texts_in_stored_order() {
     assert_eq!(texts(walk(&manager(&[&long]))), Some(vec![long.clone()]));
 }
 
-/// The declarations of the classes a relation's sides hold, which the first
-/// relation of a stream declares and later ones repeat by token.
 const DIMENSION_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x10\x00moRelDimension_c";
 const WRAPPER_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x11\x00moDimRefWrapper_c";
 const OPERATOR_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0f\x00moRelOperator_c";
@@ -140,10 +128,8 @@ const HANDLE_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x14\x00moSkDimHandleValG2_c
 const DIMENSION_TOKEN: u16 = 0x810d;
 const OPERATOR_TOKEN: u16 = 0x8111;
 const HANDLE_TOKEN: u16 = 0x8113;
-/// The expression side's tag, a repeat of the side class.
 const EXPRESSION_SIDE_TOKEN: u16 = 0x8107;
 
-/// One token of a synthesized equation side.
 enum Token<'a> {
     /// An operator or a number: its text and kind word.
     Plain(&'a str, u32),
@@ -158,8 +144,6 @@ const GLOBAL_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x10\x00moRelGlobalVar_c";
 const GLOBAL_WRAPPER_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x17\x00moGlobalVarRefWrapper_c";
 const COMPONENT_GLOBAL_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x11\x00moCompGlobalVar_c";
 
-/// A global-variable reference to `name`: its classes, its handle object,
-/// the counted decimal text `number`, and its name token. It stores no f64.
 fn global_reference(name: &str, number: &str) -> Vec<u8> {
     let mut bytes = GLOBAL_DECLARATION.to_vec();
     bytes.extend([0, 0]);
@@ -172,7 +156,6 @@ fn global_reference(name: &str, number: &str) -> Vec<u8> {
     bytes
 }
 
-/// Four token words: the lead word, a character range, and a kind.
 fn words(lead: u32, kind: u32) -> Vec<u8> {
     [lead, 0, 1, kind]
         .iter()
@@ -180,9 +163,6 @@ fn words(lead: u32, kind: u32) -> Vec<u8> {
         .collect()
 }
 
-/// A dimension reference holding `value`, its handle objects, and its name
-/// token. The first reference declares its classes; its handle carries a
-/// counted string with words and a stray repeat token that are no name.
 fn dimension_reference(first: &mut bool, name: &str, value: f64) -> Vec<u8> {
     let mut bytes = Vec::new();
     if std::mem::take(first) {
@@ -209,10 +189,6 @@ fn dimension_reference(first: &mut bool, name: &str, value: f64) -> Vec<u8> {
     bytes
 }
 
-/// The bytes a relation owns after its first side's tag: the assigned side
-/// with the dimension `assigned` and its value, the assigned name repeated,
-/// and the expression side of `tokens` after an `=` token. `first` holds
-/// whether the stream has declared the side classes yet.
 fn sides(first: &mut bool, assigned: (&str, f64), tokens: &[Token<'_>]) -> Vec<u8> {
     let declare = *first;
     let mut bytes = 1u16.to_le_bytes().to_vec();
@@ -245,7 +221,6 @@ fn sides(first: &mut bool, assigned: (&str, f64), tokens: &[Token<'_>]) -> Vec<u
     bytes
 }
 
-/// The stored values of each relation of a walked manager.
 fn stored_of(walked: Option<Walk>) -> Vec<Option<Stored>> {
     match walked.unwrap() {
         Walk::Lines(relations) => relations.into_iter().map(|r| r.stored).collect(),
@@ -253,9 +228,6 @@ fn stored_of(walked: Option<Walk>) -> Vec<Option<Stored>> {
     }
 }
 
-/// A manager whose lines drive `D2@Boss` and `D3@Boss` from `D1@Boss`, a
-/// line whose sides hold no token, and a line whose name token names another
-/// dimension.
 fn manager_with_sides(after_text: [u8; 6]) -> Vec<u8> {
     let mut first = true;
     let half = sides(
@@ -387,9 +359,6 @@ fn global(name: &str, kind: ValueKind) -> DesignParameter {
     }
 }
 
-/// The canonical text of `expression` read as the expression of a
-/// parameter of `target`, over the parameters `L` (a length), `B` (a
-/// length), `ang` (an angle), and the global variable `W`.
 fn translated(
     expression: &str,
     target: Quantity,
@@ -546,7 +515,6 @@ fn source_tokens(parameter: &DesignParameter) -> &[ExpressionToken<ParameterRef>
     tokens
 }
 
-/// The text and the reference of a parameter whose text is that reference.
 fn bare_source(parameter: &DesignParameter) -> (&str, &ParameterRef) {
     let ParameterDefinition::Expression(Expression::Source {
         tokens, unplaced, ..
@@ -777,7 +745,6 @@ fn a_bare_link_whose_caches_disagree_is_neutral() {
     );
 }
 
-/// A parameter of the scope with a cache and an unread definition.
 fn valued(name: &str, kind: ValueKind, value: ParameterValue) -> DesignParameter {
     DesignParameter {
         definition: ParameterDefinition::Expression(Expression::Source {
@@ -794,12 +761,10 @@ fn number(value: f64) -> ParameterValue {
     ParameterValue::Number(FiniteReal::new(value).unwrap())
 }
 
-/// `lines`, the one manager's, read into `parameters`.
 fn linked(parameters: &mut Vec<DesignParameter>, lines: &[&str]) -> Vec<LossNote> {
     linked_relations(parameters, relations(lines))
 }
 
-/// The one manager's `relations` read into `parameters`.
 fn linked_relations(
     parameters: &mut Vec<DesignParameter>,
     relations: Vec<Relation>,
@@ -1096,17 +1061,11 @@ const UNREAD_KIND_KEYWORDS: &[u8] = br#"<Keywords Name="Bracket">
     </Extrusion>
 </Keywords>"#;
 
-/// The length unit codes of a units table.
 const MILLIMETRE: u16 = 0;
 const INCH: u16 = 3;
 
-/// The length precision of a part whose displays the tests take as exact.
 const EXACT_PLACES: u32 = 8;
 
-/// A configuration stream's units table stating the length unit `code` and
-/// the length precision `places`, in the block container's layout: the
-/// length unit, then a number unit whose object is one base long, then the
-/// next class declaration.
 fn units_table(code: u16, places: u32) -> Vec<u8> {
     let mut base = vec![0xaa; 62];
     base[..4].copy_from_slice(&places.to_le_bytes());
@@ -1122,9 +1081,6 @@ fn units_table(code: u16, places: u32) -> Vec<u8> {
     bytes
 }
 
-/// The part of [`UNREAD_KIND_KEYWORDS`] with a manager whose lines drive
-/// `Half` from `Width` and `Count` from both, each relation followed by the
-/// six bytes `after_text`.
 fn decode_unread_kinds(after_text: [u8; 6]) -> (CadIr, Vec<LossNote>) {
     let mut first = true;
     let half = sides(
@@ -1232,16 +1188,10 @@ fn a_global_variable_in_the_expression_stores_its_evaluated_number_beside_it() {
     );
 }
 
-/// The relation of a line that assigns a global variable: its sides hold no
-/// token.
 fn unstored() -> Vec<u8> {
     vec![0, 0]
 }
 
-/// A line that reads a global variable stores the variable's evaluated number
-/// beside the name. The number confirms the variable's constant expression,
-/// and through it the value of a dimension that the variable drives, whose
-/// display rounds that value.
 #[test]
 fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
     let keywords = br#"<Keywords><Boss id="4" Name="Boss" Type="Boss"><Dimension Name="Lead">11.11</Dimension></Boss></Keywords>"#;
@@ -1276,7 +1226,6 @@ fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
     assert!(messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
     assert_no_design_findings(&ir);
 
-    // A number that the constant expression does not give confirms nothing.
     let (ir, losses) = decoded("12.5");
     assert!(matches!(
         parameter(&ir, "H").definition,
@@ -1286,9 +1235,6 @@ fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
     assert!(!messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
 }
 
-/// The names that [`super::results`] confirms in a part of `unit` whose one line
-/// drives `target`, a dimension of the feature `Boss` of `kind`, to `metres`,
-/// by `right`, which reads `read` with the number 4.
 fn confirmed(
     kind: ValueKind,
     (right, read): (&str, DesignParameter),
@@ -1352,9 +1298,6 @@ fn named_feature(name: &str) -> Feature {
     }
 }
 
-/// A line that reads global variables only gives a length in document units.
-/// A line that reads a feature's dimensionless parameter does not, and a line
-/// that drives a count gives no length.
 #[test]
 fn only_global_variables_give_a_length_in_document_units() {
     let real = ValueKind::Quantity(Quantity::REAL);
@@ -1375,7 +1318,6 @@ fn only_global_variables_give_a_length_in_document_units() {
         confirmed(unread.clone(), scaler(), 0.009_872, millimetre),
         0
     );
-    // In a part in metres the count and the length of the line are one number.
     let count = || ("\"R\"", valued("R", real.clone(), number(4.0)));
     assert_eq!(confirmed(unread, count(), 4.0, UnitSymbol::M), 1);
     for kind in [
@@ -1387,9 +1329,6 @@ fn only_global_variables_give_a_length_in_document_units() {
     }
 }
 
-/// A part of `keywords` whose length unit is `unit` and whose length
-/// precision is `places`, with a manager of `relations` in the layout that
-/// stores values.
 fn decode_relations(
     keywords: &[u8],
     unit: u16,
@@ -1401,8 +1340,6 @@ fn decode_relations(
     decode_keywords(keywords, &[("Contents/Config-0", stream)])
 }
 
-/// Keywords of a boss whose dimensions `Lead` and `Half` show the bare
-/// numbers `lead` and `half`, and whose `Quarter` shows `quarter`.
 fn boss_keywords(lead: &str, half: &str, quarter: &str) -> Vec<u8> {
     format!(
         r#"<Keywords Name="Bracket">
@@ -1416,7 +1353,6 @@ fn boss_keywords(lead: &str, half: &str, quarter: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// The relation `"Half@Boss" = "Lead@Boss" / 2` storing `lead` and `half`.
 fn half_of_lead(first: &mut bool, lead: f64, half: f64) -> (&'static str, Vec<u8>) {
     (
         "\"Half@Boss\" = \"Lead@Boss\" / 2",
@@ -1539,11 +1475,6 @@ fn reading_lines_that_store_different_values_give_none() {
     }
 }
 
-/// A part in the length unit `unit` at the length precision `places`, whose
-/// boss shows `lead.0` as `Lead`,
-/// `target.1` as the dimension named `target.0`, and `quarter` as `Quarter`,
-/// the target driven by `"<target>@Boss" = "Lead@Boss" / 3`, the relation
-/// storing `lead.1` metres beside `Lead` and `third` metres beside the target.
 fn decode_third(
     unit: u16,
     places: u32,
@@ -1577,8 +1508,6 @@ fn decode_third(
     decode_relations(keywords.as_bytes(), unit, places, &[(&line, owned)])
 }
 
-/// Asserts that `name` is the length `millimetres` with the formula
-/// `Lead / 3`, and that no note names it.
 fn assert_takes_its_line(ir: &CadIr, losses: &[LossNote], name: &str, millimetres: f64) {
     let target = parameter(ir, name);
     assert_eq!(target.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));

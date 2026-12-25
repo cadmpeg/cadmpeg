@@ -25,8 +25,6 @@ use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::Codec;
 use std::io::Cursor;
 
-/// Appends a display-face class whose header states `counts`, over one
-/// display-list table of the unit triangle.
 fn push_display_face(payload: &mut Vec<u8>, counts: [u32; 2]) {
     class_with_sources(payload, "uoTempFaceTessData_c", &[]);
     for count in counts {
@@ -162,9 +160,6 @@ fn inconsistent_auxiliary_count_invalidates_the_table() {
 
 #[test]
 fn a_strip_span_past_the_vertex_lane_refuses_the_recognised_table() {
-    // The descriptor is the record boundary: a table whose auxiliary channels
-    // agree with a four-vertex strip, over a three-vertex lane, is a table the
-    // codec recognizes and a lane error inside it, not a probe miss.
     let mut payload = descriptor(4, 8, 1, &4_u32.to_le_bytes());
     let positions = [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
         .into_iter()
@@ -221,8 +216,6 @@ fn display_table_channel_bytes_refuse_retained_limit_before_copy() {
 
 #[test]
 fn rejected_candidate_tables_charge_no_channel_bytes() {
-    // Each candidate opens with a strip descriptor whose data runs to one
-    // shared descriptor of another kind, so the candidates overlap.
     const CANDIDATES: usize = 64;
     const SPAN: usize = 64 * 1024;
     let mut payload = face_table(UNIT_TRIANGLE);
@@ -248,10 +241,7 @@ fn rejected_candidate_tables_charge_no_channel_bytes() {
 
 #[test]
 fn an_inconsistent_auxiliary_lane_rejects_the_table_before_its_charge() {
-    // At the smallest retained budget that admits the root, any charge fails.
     let consistent = face_table(UNIT_TRIANGLE);
-    // The stored list-c value disagrees with the strip; every descriptor
-    // still matches.
     let mut inconsistent = face_table(UNIT_TRIANGLE);
     let list_c_value = 20 + 52 + 52 + 32 + 16;
     inconsistent[list_c_value..list_c_value + 4].copy_from_slice(&5_u32.to_le_bytes());
@@ -304,10 +294,6 @@ fn one_face_header_over_one_table_yields_one_display_face() {
 
 #[test]
 fn a_zero_face_header_states_no_display_face_and_refuses_nothing() {
-    // Two zero counts state no mesh, not an empty one. The primary writes that
-    // header over a face whose descriptor table still holds a mesh --
-    // `body_display_list.sldprt` is one such document -- and the marker then
-    // states no display face rather than contradicting the bytes below it.
     let mut payload = Vec::new();
     push_display_face(&mut payload, [0, 0]);
 
@@ -320,9 +306,6 @@ fn a_zero_face_header_states_no_display_face_and_refuses_nothing() {
 
 #[test]
 fn a_declared_face_count_disagreement_refuses_the_display_face() {
-    // The face header states one strip and one triangle for the table that
-    // follows. A header stating two triangles over the same table contradicts
-    // bytes that are present, so the table is refused, not skipped.
     let mut payload = Vec::new();
     push_display_face(&mut payload, [2, 1]);
 
@@ -339,8 +322,6 @@ fn a_declared_face_count_disagreement_refuses_the_display_face() {
     );
 }
 
-/// A display-list table whose normal lane does not cover its vertex lane
-/// states a shaded mesh it cannot fill. It is refused by name, not dropped.
 #[test]
 fn a_short_normal_lane_refuses_the_display_table() {
     let mut payload = descriptor(4, 8, 1, &3_u32.to_le_bytes());
@@ -349,7 +330,6 @@ fn a_short_normal_lane_refuses_the_display_table() {
         .flat_map(f32::to_le_bytes)
         .collect::<Vec<_>>();
     payload.extend(descriptor(12, 100, 3, &positions));
-    // Two normals against three vertices.
     payload.extend(descriptor(12, 100, 2, &[0; 24]));
     payload.extend(descriptor(4, 8, 4, &[0; 16]));
     payload.extend(descriptor(4, 8, 1, &4_u32.to_le_bytes()));
@@ -368,7 +348,6 @@ fn a_short_normal_lane_refuses_the_display_table() {
     assert!(error.contains("vertex normal(s)"), "{error}");
 }
 
-/// One reused-tag probe: the u16 tag and the two u32 counts it frames.
 fn reused_tag_block(tag: u16, triangles: u32, strips: u32) -> Vec<u8> {
     let mut block = Vec::new();
     block.extend(tag.to_le_bytes());
@@ -377,8 +356,6 @@ fn reused_tag_block(tag: u16, triangles: u32, strips: u32) -> Vec<u8> {
     block
 }
 
-/// Two face tables with `gap` bytes between the first table and the second
-/// declaration and `second_metadata` bytes after the second table.
 fn two_face_payload(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
     push_display_face(&mut payload, [1, 1]);
@@ -388,7 +365,6 @@ fn two_face_payload(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// The reused tag that the second of the two faces of `payload` admits.
 #[track_caller]
 fn reuse_of_second_face(payload: &[u8]) -> ReusedTagVerdict {
     let faces = display_faces_of(payload);
@@ -397,7 +373,6 @@ fn reuse_of_second_face(payload: &[u8]) -> ReusedTagVerdict {
     admit_reused_face_tag(payload, &faces[1], faces[0].table.end(), &classes)
 }
 
-/// The persistent join of the second face of `payload`.
 fn join_of_second_face(payload: &[u8]) -> PersistentJoinVerdict {
     persistent_join_verdict(
         payload,

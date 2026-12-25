@@ -21,7 +21,6 @@ use cadmpeg_ir::ids::{EdgeId, FaceId};
 use std::collections::{HashMap, HashSet};
 
 const TEST_LINEAR_TOLERANCE: f64 = 1.0e-6;
-/// The null locus of a stream whose type table registers no `AssetSettings`.
 const UNREGISTERED: NullLocus =
     NullLocus(crate::design::decode::meta::AssetSettingsRegistration::Unregistered);
 
@@ -156,7 +155,6 @@ fn counted_single_name_operands_keep_their_design_references_in_one_lane() {
 
 #[test]
 fn counted_recipe_operands_keep_every_name_in_one_operand_lane() {
-    // Two operands: the first names its face once, the second three times.
     let name = |prefix: &mut Vec<u8>, lead: u32, token: &[u8], reference: u32| {
         prefix.extend_from_slice(&lead.to_le_bytes());
         prefix.extend_from_slice(&u32::try_from(token.len()).unwrap().to_le_bytes());
@@ -216,7 +214,6 @@ fn counted_recipe_operands_keep_every_name_in_one_operand_lane() {
         Some(vec![0, 1, 1, 1])
     );
 
-    // A truncated second operand is not a counted frame.
     let mut short = prefix[..prefix.len() - 4].to_vec();
     short.truncate(short.len() - 4);
     assert!(
@@ -937,8 +934,6 @@ fn dimension_presentation_frame_requires_registered_geometry_and_paired_sketch_h
     .is_none());
 }
 
-/// A companion at offset 0 with payload at 58, owner record 10, a scope 12 at
-/// offset 80 that lists record 55, and the header of record 55 at offset 70.
 fn scope_member_fixture() -> (
     crate::records::parameters::DesignParameterCompanion,
     crate::records::feature::scope::DesignParameterScope,
@@ -1055,7 +1050,6 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
     use crate::records::identity::ReferenceRun;
 
     let (companion, _, _) = scope_member_fixture();
-    // The payload runs on past the scope only to a typed dimension frame.
     let frame_after = [("f3d:native:dimension-frame#30", 300)];
     let frame_before = [("f3d:native:dimension-frame#30", 70)];
     let frame_elsewhere = [("f3d:other:dimension-frame#30", 300)];
@@ -1280,7 +1274,6 @@ fn past_tags_answer_an_operand_that_no_current_tag_answers() {
     let other = tag("persistent", "x", "38");
     let past = tag("past", "y", "37");
     let [x, y] = [current.target.clone(), past.target.clone()];
-    // The names answer first, then the recipe reference alone.
     assert_eq!(answer(&[current, past.clone()], &names), [x.clone()]);
     assert_eq!(answer(&[other.clone(), past.clone()], &names), [y.clone()]);
     assert_eq!(answer(&[other, past.clone()], &[]), [x]);
@@ -1341,8 +1334,6 @@ fn recipe_reference_retains_token_integer_and_joins_equal_pair() {
 
 #[test]
 fn a_recipe_name_joins_only_the_tag_with_its_discriminator() {
-    // The outer face and the bend face of a flange carry one token and the
-    // same Design references.
     let words = [0_u32, 67_109_376];
     let mut prefix = vec![0; 10];
     for word in [1_u32, 3, 2] {
@@ -1447,7 +1438,6 @@ fn recipe_reference_suffix_accepts_counted_multi_entry_and_rejects_malformed() {
     assert!(super::recipe_reference_suffix(&legacy_single));
     assert!(super::recipe_reference_suffix(&[0; 4]));
 
-    // Rejections: zero count, zero ref, trailing nonzero, truncated, overflow count.
     assert!(!super::recipe_reference_suffix(&[0; 8]));
     let mut zero_ref = multi.clone();
     zero_ref[20..24].copy_from_slice(&0u32.to_le_bytes());
@@ -1486,7 +1476,6 @@ fn a_recipe_takes_named_faces_with_a_discriminator_where_it_joins_no_other() {
         "design_reference_offset": 13,
     }))
     .unwrap();
-    // The attribute 2 holds a zero and a nonzero group.
     let tags = [
         tag(1, 0, "f3d:brep:entity#10", 0),
         tag(2, 0, "f3d:brep:entity#20", 0),

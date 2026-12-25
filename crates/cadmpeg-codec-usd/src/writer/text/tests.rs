@@ -80,10 +80,6 @@ fn long_arrays_wrap() {
     );
 }
 
-/// A named prim one of whose points is past the binary32 range is left out
-/// with its child prims and its path recorded; its siblings stay. An
-/// attribute whose value is past the binary32 range is left out and its
-/// prim stays.
 #[test]
 fn a_prim_with_a_point_past_the_binary32_range_is_left_out() {
     let prim = |emitter: &mut Emitter, name: &str, line: &str| {
@@ -120,8 +116,6 @@ fn a_prim_with_a_point_past_the_binary32_range_is_left_out() {
     assert_eq!(finished.values, ["/A/C.k", "d"]);
 }
 
-/// A point that binary32 rounds is counted in its prim, and the count goes
-/// with the prim when the prim is left out.
 #[test]
 fn rounded_points_are_counted_with_their_prim() {
     let mut emitter = Emitter::default();
@@ -138,8 +132,6 @@ fn rounded_points_are_counted_with_their_prim() {
     assert_eq!(finished.prims, ["/Gone"]);
 }
 
-/// A link to a prim left out loses that target; a joint that names one is
-/// left out, and so are the links that name the joint.
 #[test]
 fn links_to_a_prim_left_out_are_cut() {
     let text = "def Xform \"Rig\"\n{\n    def Mesh \"Base\"\n    {\n    }\n    \
@@ -168,10 +160,6 @@ fn links_to_a_prim_left_out_are_cut() {
     );
 }
 
-/// A prim whose references or inherits reach a prim left out needs it: it
-/// is left out with its child prims, and so is a prim that composes it. A
-/// binding to it loses its target, and a prim that composes a kept prim
-/// stays.
 #[test]
 fn a_prim_composing_a_prim_left_out_is_left_out() {
     let text = "def Scope \"Prototypes\"\n{\n    def Mesh \"Kept\"\n    {\n    }\n}\n\
@@ -191,7 +179,6 @@ fn a_prim_composing_a_prim_left_out_is_left_out() {
     assert_eq!(cut.links, ["/Binder.material:binding </Occurrence/Child>"]);
 }
 
-/// A cut prim is named once, at its outermost cut ancestor, in text order.
 #[test]
 fn needing_prims_are_named_at_their_outermost_cut_prim() {
     let text = "def Xform \"A\" (\n    inherits = </B>\n)\n{\n}\n\
@@ -208,7 +195,6 @@ fn needing_prims_are_named_at_their_outermost_cut_prim() {
     );
 }
 
-/// With no prim left out, every link, joint and composition arc stays.
 #[test]
 fn with_no_prim_left_out_the_text_stays() {
     let text = "def Xform \"Rig\"\n{\n    def PhysicsRevoluteJoint \"Hinge\"\n    {\n        \
@@ -249,7 +235,6 @@ fn a_point_past_range_in_a_later_chunk_removes_its_prim() {
     assert_eq!(finished.prims, ["/Mesh"]);
 }
 
-/// Writes one prim whose attributes hold `reals` under each format.
 fn formats(emitter: &mut Emitter, reals: &[f64]) {
     let triples: Vec<[f64; 3]> = reals
         .chunks_exact(3)
@@ -278,7 +263,6 @@ fn formats(emitter: &mut Emitter, reals: &[f64]) {
     emitter.close();
 }
 
-/// The name and typed value of each attribute of the one prim of `layer`.
 fn typed_attributes(
     layer: &crate::text::syntax::Layer,
 ) -> Vec<(String, crate::text::value::Typed)> {
@@ -458,7 +442,6 @@ fn chunked_depth_aware_emitter_byte_identical() {
         .is_none());
     }
 
-    // Exercise multi-chunk flush (> 8 MiB) and past-range prim truncation across chunk boundary.
     let mut big = Emitter::default();
     let big_line = "x".repeat(64 * 1024);
     for _ in 0..140 {
@@ -540,7 +523,6 @@ fn live_stream_matches_contiguous_output_and_tracks_holds_prims() {
     assert_eq!(got, expected.text);
     assert_eq!(digest, Sha256Digest::digest(got.as_bytes()));
 
-    // Header-only stream reports `holds_prims == false`.
     let empty_spool = MemorySpool::default();
     let mut empty = Emitter::default();
     let mut empty_state = super::StreamState::new(&empty_spool, header.len());
@@ -560,7 +542,6 @@ fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
     let header = "#usda 1.0\n\n";
     let line = "b".repeat(64 * 1024);
 
-    // A prim whose earlier chunk is already drained latches rollback and abort.
     let spool = MemorySpool::default();
     let mut em = Emitter::default();
     let mut state = super::StreamState::new(&spool, header.len());
@@ -581,7 +562,6 @@ fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
     assert!(state.is_aborted());
     assert_eq!(chunked.meta.prims, ["/BigBad"]);
 
-    // A prim already marked past-range is held back until close, then aborts cleanly.
     let spool2 = MemorySpool::default();
     let mut em2 = Emitter::default();
     let mut state2 = super::StreamState::new(&spool2, header.len());
@@ -600,7 +580,6 @@ fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
     assert!(state2.is_aborted());
     assert!(!em2.stream_rollback);
 
-    // Any PhysX placeholder aborts live streaming immediately.
     let spool3 = MemorySpool::default();
     let mut em3 = Emitter::default();
     let mut state3 = super::StreamState::new(&spool3, header.len());

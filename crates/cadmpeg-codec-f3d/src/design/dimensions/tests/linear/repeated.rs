@@ -13,9 +13,6 @@ use crate::design::sketches::{
 };
 use crate::design::test_support::typed_annotation_of;
 
-/// Two lines have the length of the dimension. The typed-reference frame of the
-/// dimension names two points, and the dimension relates those points and no
-/// line.
 #[test]
 fn a_typed_frame_states_its_points_where_two_lines_have_the_measured_length() {
     let ExactPair {

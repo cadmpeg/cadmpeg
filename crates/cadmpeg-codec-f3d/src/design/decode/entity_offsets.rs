@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use crate::ids::native_stream;
 use crate::records::entity_header::DesignEntityHeader;
 
-/// The byte offsets of entity headers, in ascending order for each stream.
 pub(super) struct EntityOffsets<'a>(HashMap<&'a str, Vec<u64>>);
 
 impl<'a> EntityOffsets<'a> {
@@ -29,7 +28,6 @@ impl<'a> EntityOffsets<'a> {
         Self(streams)
     }
 
-    /// The least offset in `stream` that is greater than `offset`.
     pub(super) fn next_after(&self, stream: &str, offset: u64) -> Option<u64> {
         let offsets = self.0.get(stream)?;
         let next = offsets.partition_point(|&candidate| candidate <= offset);

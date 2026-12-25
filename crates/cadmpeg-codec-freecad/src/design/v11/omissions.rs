@@ -10,7 +10,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::design::feature::ReadFeature;
 use crate::loss::FreecadLossCode;
 
-/// Charge the read output bodies that the design does not state.
 pub(crate) fn charge(ir: &CadIr, features: &[ReadFeature], losses: &mut Vec<LossNote>) {
     let stated = ir.design.stated_outputs();
     let designed = ir

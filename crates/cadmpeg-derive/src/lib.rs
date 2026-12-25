@@ -43,8 +43,6 @@ pub fn one_zero(input: TokenStream) -> TokenStream {
     tokens(structural::derive_one_zero(input))
 }
 
-/// The tokens of a derive's `expanded` text, or of the `compile_error!` that
-/// states why there is none.
 fn tokens(expanded: Result<String, String>) -> TokenStream {
     expanded
         .unwrap_or_else(|message| compile_error(&message))
@@ -57,8 +55,6 @@ fn compile_error(message: &str) -> String {
     format!("::core::compile_error!({message:?});")
 }
 
-/// The container keys that give an enum another wire form than its
-/// variant's name.
 const REFUSED_KEYS: [&str; 9] = [
     "tag",
     "content",
@@ -153,8 +149,6 @@ fn attributes(
     Ok(serde)
 }
 
-/// `stream` without the invisible group a `macro_rules!` fragment arrives
-/// in, where the stream is one such group.
 fn transparent(stream: TokenStream) -> TokenStream {
     let mut tokens = stream.clone().into_iter();
     match (tokens.next(), tokens.next()) {

@@ -19,10 +19,6 @@ use cadmpeg_ir::report::{
 };
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one Fusion `.f3d` transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`F3dLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum F3dLossCode {
     CamToolNumberReferenceAssumed,
@@ -1853,6 +1849,9 @@ pub(crate) enum F3dLossCode {
     /// A listed asset base resolves to its plain and its `[Active]` archive
     /// folder; the folder that holds `Manifest.dat` is the asset folder.
     ManifestAssetFolderInferred,
+    /// The ZIP central directory did not read, and the members come from
+    /// their local headers.
+    ContainerDirectoryRecovered,
     /// A Design `BulkStream` stores a record run after its last indexed
     /// record; the run is not decoded and its bytes are retained natively.
     UnindexedRecordsRetained,
@@ -1884,7 +1883,6 @@ pub(crate) enum F3dLossCode {
 }
 
 impl F3dLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -3036,6 +3034,7 @@ impl F3dLossCode {
             Self::KernelHeaderMetadataUnresolved => "brep.header-metadata-unresolved",
             Self::ManifestMetadataUnresolved => "source.manifest-metadata-unresolved",
             Self::ManifestAssetFolderInferred => "source.manifest-asset-folder-inferred",
+            Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::UnindexedRecordsRetained => "source.unindexed-records-retained",
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
@@ -3048,7 +3047,6 @@ impl F3dLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -3865,6 +3863,7 @@ impl F3dLossCode {
             | Self::KernelHeaderMetadataUnresolved
             | Self::ManifestMetadataUnresolved
             | Self::ManifestAssetFolderInferred
+            | Self::ContainerDirectoryRecovered
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
             | Self::BodyDisplayNameAssumed
@@ -3888,7 +3887,6 @@ impl F3dLossCode {
         }
     }
 
-    /// The shared cross-codec category this loss reports under.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::FeatureBodyHistoryIncomplete
@@ -4730,6 +4728,7 @@ impl F3dLossCode {
             Self::KernelHeaderMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestAssetFolderInferred => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::UnindexedRecordsRetained => LossTaxonomy::RecordNotTyped,
         }
     }
@@ -4738,12 +4737,13 @@ impl F3dLossCode {
     /// from input that breaks the format, with the output kept, pins Warning.
     const fn strict_floor(self) -> Option<Severity> {
         match self {
-            Self::SketchOwnerConflict | Self::DesignIntentUnreadable => Some(Severity::Warning),
+            Self::SketchOwnerConflict
+            | Self::DesignIntentUnreadable
+            | Self::ContainerDirectoryRecovered => Some(Severity::Warning),
             _ => None,
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
@@ -4755,10 +4755,6 @@ impl F3dLossCode {
         .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `f3d/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -4772,10 +4768,12 @@ mod tests {
 
     /// The codes that record recovery from input that breaks the format,
     /// with the output kept: sketch geometry whose stored owner joins
-    /// disagree, and Design records that break the Design grammar.
-    const FLOOR_CODES: [F3dLossCode; 2] = [
+    /// disagree, Design records that break the Design grammar, and a ZIP
+    /// whose central directory does not read.
+    const FLOOR_CODES: [F3dLossCode; 3] = [
         F3dLossCode::SketchOwnerConflict,
         F3dLossCode::DesignIntentUnreadable,
+        F3dLossCode::ContainerDirectoryRecovered,
     ];
 
     #[test]
@@ -4799,7 +4797,6 @@ mod tests {
         }
     }
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = F3dLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -5630,6 +5627,7 @@ mod tests {
                 "brep.header-metadata-unresolved",
                 "source.manifest-metadata-unresolved",
                 "source.manifest-asset-folder-inferred",
+                "container.directory-recovered",
                 "source.unindexed-records-retained",
                 "design.intent-undecoded",
                 "design.intent-unreadable",
@@ -5645,7 +5643,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -5666,7 +5663,6 @@ mod tests {
         assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in F3dLossCode::ALL {

@@ -39,7 +39,6 @@ fn partition() -> Stream {
     )
 }
 
-/// The deltas of a partition whose one change creates `created`.
 fn deltas(created: &[(u32, u16)]) -> Vec<u8> {
     DeltasStream::embedded(B)
         .delta(&[], created, &[])
@@ -119,8 +118,6 @@ fn a_stream_that_does_not_apply_to_its_partition_states_no_history() {
     assert!(lines.redundant_marks().is_empty());
 }
 
-/// Bytes after the initial mark's section stay unread, and the main line
-/// before them still replays.
 #[test]
 fn unread_bytes_after_the_main_line_stay_unresolved() {
     let mut bytes = deltas(&CREATED);

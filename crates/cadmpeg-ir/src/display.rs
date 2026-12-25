@@ -32,7 +32,6 @@ pub struct Look<'a> {
     pub appearance: Option<&'a Appearance>,
 }
 
-/// What a record states of its own display, and what it inherits from.
 #[derive(Debug, Clone, Copy, Default)]
 struct Displayed<'a> {
     color: Option<Color>,
@@ -258,7 +257,6 @@ pub fn with_own_display(ir: &CadIr) -> Option<CadIr> {
     Some(out)
 }
 
-/// Each record that states its own display or inherits one.
 fn records(ir: &CadIr) -> ById<'_, Displayed<'_>> {
     let mut records: ById<'_, Displayed<'_>> = HashMap::default();
     for definition in &ir.model.product_definitions {
@@ -335,7 +333,6 @@ fn outside_instances<T>(target: &InstanceTarget<T>) -> Option<&T> {
     (target.path.is_none() && target.state.is_none()).then_some(&target.entity)
 }
 
-/// The record that `entity` names as a whole, where it names one.
 pub(crate) fn target_record(entity: &AppearanceTarget) -> Option<&Identity> {
     Some(match entity {
         AppearanceTarget::Body(id) => id.as_ref(),
@@ -353,7 +350,6 @@ pub(crate) fn target_record(entity: &AppearanceTarget) -> Option<&Identity> {
     })
 }
 
-/// The record that a layer item names, where an appearance can name it too.
 pub(crate) fn item_record(item: &PresentationItem) -> Option<&Identity> {
     Some(match item {
         PresentationItem::Body { body } => body.as_ref(),

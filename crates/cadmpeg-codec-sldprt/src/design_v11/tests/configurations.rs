@@ -34,7 +34,6 @@ use crate::test_support::history::{
 
 const EPS_VALUE: f64 = 1.0e-9;
 
-/// A `Contents/SolidWorks` block whose active configuration is `active`.
 fn active_configuration(active: &str) -> Vec<u8> {
     make_block(
         0x43,
@@ -44,8 +43,6 @@ fn active_configuration(active: &str) -> Vec<u8> {
     )
 }
 
-/// A part with the configurations `Default` and `Long`, no feature, and the
-/// active configuration `active`.
 fn without_features(active: &str) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let mut source = with_history(
         sldprt_with_body(&triangle_body()),
@@ -59,7 +56,6 @@ fn without_features(active: &str) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossN
     decoded(&source)
 }
 
-/// The document of the part `source`, and its losses.
 fn decoded(source: &[u8]) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let result = SldprtCodec
         .decode(
@@ -137,13 +133,8 @@ fn configurations_whose_active_one_does_not_resolve_are_named_in_a_note() {
     assert!(message.starts_with("2 configurations"), "{message}");
 }
 
-/// The configurations of [`with_configured_radius`], in lane order.
 const CONFIGURATIONS: [&str; 3] = ["Default", "Large", "Twin"];
 
-/// A part whose fillet radius `D1` the history states as `text`, with `D2`
-/// defined as `D1 * 2`, and whose leading [`CONFIGURATIONS`], of which
-/// `Default` is the active one, store `D1` as `radii` metres in their own
-/// lanes.
 fn with_configured_radius(text: &str, radii: &[f64]) -> CadIr {
     let mut source = sldprt_with_body(&triangle_body());
     let mut configurations = String::new();
@@ -219,9 +210,6 @@ fn a_dimension_another_configuration_stores_apart_is_an_override_of_it() {
     assert_eq!(read.design.configurations, ir.design.configurations);
 }
 
-/// `Twin` stores the active configuration's radius, which differs from the
-/// history's text at the literal's digits, and states no override; `Large`
-/// stores another radius and states one.
 #[test]
 fn a_configuration_storing_the_active_configurations_values_states_no_override() {
     let active = 0.012_345_666_666_666_7;
@@ -493,8 +481,6 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
     );
 }
 
-/// A part with the Keywords `keywords` whose configurations 0 and 1 hold the resolved features
-/// `lanes`, of which `active` is the active one.
 fn with_configured_lanes(
     active: &str,
     keywords: &[u8],
@@ -514,9 +500,6 @@ fn with_configured_lanes(
     decoded(&source)
 }
 
-/// A part whose configurations `Default` and `Long`, of which `active` is the
-/// active one, each end the extrude `Boss` in their own lane as `codes` state:
-/// `0` at its depth, `1` through all.
 fn with_configured_end(
     active: &str,
     codes: [u8; 2],
@@ -539,12 +522,10 @@ fn with_configured_end(
     )
 }
 
-/// The end spec of an extrude in one direction, which ends as `code` states.
 fn end_spec(code: u8) -> Vec<u8> {
     dimensioned_end_spec(0, &[(4, 1), (18, code)])
 }
 
-/// The limit at the end of the extrude that `definition` states.
 fn end(definition: &FeatureDefinition) -> &Limit<Length> {
     let FeatureOperation::Extrude(extrude) = &definition.operation else {
         panic!("an extrude: {definition:#?}");
@@ -555,9 +536,6 @@ fn end(definition: &FeatureDefinition) -> &Limit<Length> {
     end
 }
 
-/// Where the lanes of the configurations end an extrude otherwise, its base
-/// definition ends as the lane of the active configuration states, and the
-/// other configuration ends it as its own lane states.
 #[test]
 fn an_extrude_ends_as_the_lane_of_each_configuration_states() {
     for (active, other) in [("Default", "Long"), ("Long", "Default")] {
@@ -583,8 +561,6 @@ fn an_extrude_ends_as_the_lane_of_each_configuration_states() {
     }
 }
 
-/// A lane that holds an extrude whose end is not read gives it no end, and the
-/// extrude is named.
 #[test]
 fn an_end_that_a_lane_holds_unread_is_named_and_not_stated() {
     let (ir, losses) = with_configured_end("Default", [0, 9]);
@@ -599,8 +575,6 @@ fn an_end_that_a_lane_holds_unread_is_named_and_not_stated() {
     );
 }
 
-/// An operation that a lane does not hold is the base's, and one that it holds
-/// unread is named too.
 #[test]
 fn an_operation_that_a_lane_holds_unread_is_named() {
     let mut base = objects(&[], &[]);
@@ -617,9 +591,6 @@ fn an_operation_that_a_lane_holds_unread_is_named() {
     assert_eq!(own.unread.into_iter().collect::<Vec<_>>(), ["held"]);
 }
 
-/// An operation that a lane takes from the base keeps the form code `11` cut
-/// assumption of the base, and the base that restates the active lane takes its
-/// assumptions with its operations.
 #[test]
 fn a_form_11_cut_assumption_travels_with_its_operation() {
     let mut base = objects(&[], &[]);
@@ -644,10 +615,6 @@ fn a_form_11_cut_assumption_travels_with_its_operation() {
     assert!(document.form_11_cuts.is_empty());
 }
 
-/// A part whose configurations `Default` and `Long`, of which `active` is the
-/// active one, hold the `moICE_c` extrude `Cut` after the boss `Boss` in their
-/// own lanes with the form codes `codes`. No Keywords type token states the
-/// operation of `Cut`.
 fn with_configured_form(
     active: &str,
     codes: [u32; 2],
@@ -674,10 +641,6 @@ fn with_configured_form(
     )
 }
 
-/// The operation of an `moICE_c` extrude whose active lane writes form code
-/// `11` and whose other lane writes form code `3` is the cut of the active
-/// lane, and the assumption is stated. Where the lane of form code `3` is
-/// active, the extrude joins and no cut is assumed.
 #[test]
 fn the_active_lane_of_form_11_cuts_and_states_the_assumption() {
     let boolean = |ir: &CadIr| {
@@ -716,10 +679,6 @@ fn the_active_lane_of_form_11_cuts_and_states_the_assumption() {
     assert!(noted(&losses, assumed).is_none(), "{losses:#?}");
 }
 
-/// The end and the operation of an extrude are stated for a configuration. A
-/// parameter or a pick is neither stated nor named, and a difference that
-/// `design` does not state is named: an end at a face, for which the base has
-/// no pick, a depth that the lane alone holds, and a reversal.
 #[test]
 fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
     let (ir, _) = with_configured_end("Default", [0, 1]);
@@ -791,8 +750,6 @@ fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
     }
 }
 
-/// Whether a feature of `ir` that the active lane states as `base`, and the
-/// other as `own`, is named, and the definitions its configurations state.
 fn alternatives(ir: &CadIr, base: &Feature, own: &Feature) -> (bool, Vec<FeatureDefinition>) {
     let native = crate::test_support::native::sldprt_native(ir);
     let lanes = &native.feature_input_lanes[..1];
@@ -819,7 +776,6 @@ fn alternatives(ir: &CadIr, base: &Feature, own: &Feature) -> (bool, Vec<Feature
     (note.is_some(), overrides.collect())
 }
 
-/// What the lane of the configuration `name` states of `feature`.
 fn stated(ir: &CadIr, name: &str, feature: &Feature) -> Stated {
     Stated {
         configuration: named(ir, name).id.clone(),
@@ -829,9 +785,6 @@ fn stated(ir: &CadIr, name: &str, feature: &Feature) -> Stated {
     }
 }
 
-/// An extrude whose end is another one in a configuration has there the native
-/// options of that end, and a direction of a lane is none where the end has no
-/// side.
 #[test]
 fn an_end_of_a_lane_brings_its_options_and_needs_a_side_for_its_direction() {
     let (ir, _) = with_configured_end("Default", [0, 1]);
@@ -873,8 +826,6 @@ fn an_end_of_a_lane_brings_its_options_and_needs_a_side_for_its_direction() {
     assert!(extrude.native_options.is_empty());
 }
 
-/// A partial revolve that turns the other way in a configuration is named, and
-/// a full turn is the same either way.
 #[test]
 fn a_partial_turn_the_other_way_is_named() {
     let (ir, _) = with_configured_end("Default", [0, 1]);
@@ -917,7 +868,6 @@ fn a_partial_turn_the_other_way_is_named() {
     }
 }
 
-/// The combination of a result with bodies that are not read.
 fn applied(op: BooleanOp) -> Boolean {
     Boolean::Apply {
         op,
@@ -925,10 +875,6 @@ fn applied(op: BooleanOp) -> Boolean {
     }
 }
 
-/// A part with the configurations `Default` and `Long`, the extrusion `Boss`
-/// whose Keywords element carries `attributes`, the lane of each
-/// configuration with the suppression flag of `flags`, and the active
-/// configuration `active`.
 fn with_suppression(
     active: &str,
     attributes: &str,
@@ -960,7 +906,6 @@ fn with_suppression(
     decoded(&source)
 }
 
-/// The suppression that the configuration `name` states of `feature`.
 fn own_suppression(ir: &CadIr, name: &str, feature: &Feature) -> Option<bool> {
     named(ir, name)
         .overrides
@@ -969,8 +914,6 @@ fn own_suppression(ir: &CadIr, name: &str, feature: &Feature) -> Option<bool> {
         .and_then(|own| own.suppressed)
 }
 
-/// The base suppression is the active lane's flag, and the configuration
-/// whose lane's flag differs states its own.
 #[test]
 fn a_lane_flag_suppresses_the_feature_in_its_configuration() {
     let (ir, _) = with_suppression("Default", "", [0, 1]);
@@ -986,8 +929,6 @@ fn a_lane_flag_suppresses_the_feature_in_its_configuration() {
     assert_eq!(own_suppression(&ir, "Long", boss), None);
 }
 
-/// A flag other than `0` or `1` is not read: the feature keeps the base
-/// suppression there, and a loss names it in that configuration.
 #[test]
 fn an_unread_flag_keeps_the_base_suppression_and_is_named() {
     let (ir, losses) = with_suppression("Default", "", [0, 2]);
@@ -1005,8 +946,6 @@ fn an_unread_flag_keeps_the_base_suppression_and_is_named() {
     );
 }
 
-/// A feature that the feature tree states suppressed keeps that suppression
-/// where a lane states it built, and a loss names each such lane.
 #[test]
 fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
     let (ir, losses) = with_suppression("Default", r#" Suppressed="1""#, [0, 1]);
@@ -1027,8 +966,6 @@ fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
     );
 }
 
-/// A feature whose lane states another definition than the active
-/// configuration's is named once, and the configuration states no override.
 #[test]
 fn a_definition_that_a_lane_states_otherwise_is_named_and_not_stated() {
     use cadmpeg_ir::design::feature::FeatureDefinition;
@@ -1064,10 +1001,6 @@ fn a_definition_that_a_lane_states_otherwise_is_named_and_not_stated() {
     }
 }
 
-/// A block instance restated as entities of its host sketch leaves the timeline and every lane
-/// list built from it: with the instance before `Round1` in each lane, the lanes stay aligned with
-/// the timeline, so the definitions are compared feature by feature (before, a lane one longer
-/// than the timeline indexed past its end).
 #[test]
 fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
     use cadmpeg_ir::design::feature::FeatureDefinition;
@@ -1120,8 +1053,6 @@ fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
     );
 }
 
-/// The message of the note of the features of `ir` that its configurations,
-/// whose lanes state `stated`, state no definition of.
 fn definitions(
     ir: &CadIr,
     stated: &[Stated],
@@ -1143,8 +1074,6 @@ fn definitions(
     .map(|note| note.message)
 }
 
-/// A node that binds another planar, block or spatial sketch in a
-/// configuration than in the active one, or that one of them binds, is named.
 #[test]
 fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
     use crate::design_read::nodes::Role;
@@ -1178,8 +1107,6 @@ fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
             true,
         ),
     ] {
-        // The base nodes bind what the configuration binds, and the active
-        // configuration has nodes of its own.
         let read = crate::design_read::DesignRead {
             nodes: vec![node(&own)],
             configuration_nodes: [("Default", &active), ("Large", &own)]

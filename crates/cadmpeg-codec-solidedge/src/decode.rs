@@ -257,7 +257,6 @@ pub(crate) fn decode(
             body.losses
                 .extend(superseded_transmit_losses(false, &superseded_streams));
         }
-        // The bodies of an assembly are in the documents of its occurrences.
         let places_occurrences = ir
             .model
             .product_definitions
@@ -398,8 +397,6 @@ pub(crate) fn decode(
     })
 }
 
-/// State each design scope that a parameter or a sheet-metal rule names and no
-/// feature timeline states.
 pub(crate) fn complete_scopes(ir: &mut CadIr) {
     let design = &mut ir.design;
     let parameters = design.parameters.iter().map(|parameter| &parameter.scope);
@@ -465,8 +462,6 @@ fn unread_other_partitions(
     unread
 }
 
-/// Why a document without a primary partition transfers no body, with what it
-/// stores in place of one.
 fn bodies_absent(
     member: &container::DocStreams<'_, '_>,
     other_partitions: &[&str],
@@ -601,7 +596,6 @@ fn superseded_transmit_losses(
     ]
 }
 
-/// One partition or transmit stream to admit.
 struct Source<'s, 'a> {
     snapshot: &'s CompoundSnapshot<'a>,
     entry: &'s CompoundStreamEntry,
@@ -620,7 +614,6 @@ struct Source<'s, 'a> {
     embedded: bool,
 }
 
-/// What an admitted partition states about its bodies.
 struct Admitted {
     /// The bodies by body identifier.
     keys: std::collections::BTreeMap<u32, BodyId>,
@@ -642,8 +635,6 @@ struct Admitted {
     names: face_names::BodyNames,
 }
 
-/// The kernel declarations of the read partitions, and the partitions that
-/// the decoder gives up.
 #[derive(Default)]
 struct Partitions {
     kernels: Vec<(
@@ -654,8 +645,6 @@ struct Partitions {
 }
 
 impl Partitions {
-    /// Admit the geometry of the partition `source` to `ir`, or give the
-    /// partition up and return `None`.
     fn admit<'a>(
         &mut self,
         ctx: &DecodeContext<'a>,
@@ -673,8 +662,6 @@ impl Partitions {
             delta,
             embedded,
         } = *source;
-        // The losses of a partition that does not decode leave no body
-        // to describe, so they join the report only with the partition.
         let mut partition_losses = Vec::new();
         let stream_name = cadmpeg_ir::stream_name!("solidedge:").with_suffix(entry.path());
         let part = |bytes| {

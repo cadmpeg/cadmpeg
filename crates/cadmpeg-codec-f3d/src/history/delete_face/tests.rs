@@ -43,9 +43,6 @@ fn group(role: u64, members: &[u32]) -> DesignConstructionOperandGroup {
     .unwrap()
 }
 
-/// The faces that the operands select and the loss codes, for a scope of
-/// `kind` that makes the last of `states` from the first. A state is a list of
-/// (face, surface).
 fn bind(
     kind: DesignFeatureKind,
     group: &DesignConstructionOperandGroup,
@@ -55,7 +52,6 @@ fn bind(
     bind_after(kind, group, operands, states, Withdrawals::default())
 }
 
-/// [`bind`] after operand rules that left `withdrawals`.
 fn bind_after(
     kind: DesignFeatureKind,
     group: &DesignConstructionOperandGroup,
@@ -105,8 +101,6 @@ fn bind_after(
     )
 }
 
-/// [`bind`] for a `DeleteFace` whose members 21, 22 and so on hold the listed
-/// faces.
 fn delete(
     held: &[&[i64]],
     states: &[&[(i64, i64)]],
@@ -129,8 +123,6 @@ fn delete(
     )
 }
 
-/// A `DeleteFace` that deletes faces 100, 101 and 102, whose members 21, 22
-/// and 23 hold `held` and have the deleted candidates `candidates`.
 fn delete_three(
     held: [&[i64]; 3],
     candidates: [&[i64]; 3],
@@ -212,11 +204,9 @@ fn a_member_that_holds_a_kept_shared_or_second_face_stops_the_reading() {
 #[test]
 fn a_rebuilt_neighbour_is_no_deleted_face() {
     let none = (vec![vec![]], vec![]);
-    // Face 100 comes back under a new slot on its surface, and under its own.
     let rebuilt = [(101, 201), (102, 202), (103, 203), (104, 200)];
     assert_eq!(delete(&[&[]], &[BEFORE, &rebuilt]), none);
     assert_eq!(delete(&[&[]], &[BEFORE, &BEFORE[1..], BEFORE]), none);
-    // A new face on another surface replaces no face.
     let capped = [(101, 201), (102, 202), (103, 203), (104, 204)];
     assert_eq!(
         delete(&[&[]], &[BEFORE, &capped]),
@@ -272,7 +262,6 @@ fn a_member_takes_one_of_its_deleted_candidates() {
         delete_three([&[], &[], &[]], [&[102], &[], &[]]),
         (vec![vec![102], vec![100], vec![101]], assumed())
     );
-    // Member 22 leaves face 100 to member 23.
     assert_eq!(
         delete_three([&[], &[], &[]], [&[], &[100, 101], &[100]]),
         (vec![vec![102], vec![101], vec![100]], assumed())

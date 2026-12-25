@@ -463,10 +463,6 @@ fn a_law_formula_names_its_variant_with_a_tag() {
     .to_string();
     assert!(error.contains("variables"), "{error}");
 
-    // The IR names no native sentinel. A named law whose name happens to be
-    // the native null token is an ordinary named law; the IR has no opinion
-    // about the text, and the decoder maps the native token to Null before the
-    // IR sees it.
     let named = json::from_value::<crate::geometry::laws::LawFormula>(cadmpeg_core::json!({
         "kind": "named",
         "name": "a_named_law",
@@ -673,9 +669,6 @@ fn procedural_carrier_serialization_preserves_checked_solved_cache() {
     assert!(json::from_value::<SolvedSurfaceGeometry>(surface_wire).is_err());
 }
 
-/// A solved cache holds `Solved*Geometry`, which has no procedural variant, so
-/// a procedural carrier below a transform chain is refused as an unknown
-/// variant rather than by a custom message.
 #[test]
 fn a_solved_cache_refuses_a_procedural_carrier_as_an_unknown_variant() {
     use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -734,8 +727,6 @@ fn a_solved_cache_refuses_a_procedural_carrier_as_an_unknown_variant() {
     );
 }
 
-/// A support context over `[0, 1]` whose sides state neither a surface nor a
-/// pcurve.
 fn unsupported_context() -> crate::geometry::intersection_curves::IntcurveSupportContext {
     use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     IntcurveSupportContext::try_new(
@@ -1139,16 +1130,10 @@ fn the_ir_scalar_mints_name_no_native_sentinel() {
     use crate::geometry::lofts::{LoftSubdata, LoftSubdataRow};
     use crate::scalar::PositiveI64;
 
-    // A radius selector is positive. The native `-1` absence spelling fails
-    // that without being named, and the decoder reads it as the `none` variant
-    // before this value is constructed.
     assert!(PositiveI64::new(-1).is_none());
     assert!(PositiveI64::new(0).is_none());
     assert_eq!(PositiveI64::new(3).as_ref().map(PositiveI64::get), Some(3));
 
-    // The loft table type code is the native discriminator and states no
-    // sentinel: type 211 is a variant of `LoftSubdata`, which the decoder
-    // selects before a table is constructed.
     let rows = vec![LoftSubdataRow {
         parameters: [0.0, 1.0],
         columns: Vec::new(),
@@ -1160,7 +1145,6 @@ fn the_ir_scalar_mints_name_no_native_sentinel() {
     );
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_v_lower, f64, "v_lower");
 mod nesting_bound;
 mod support_mapping;

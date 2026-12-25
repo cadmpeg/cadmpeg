@@ -297,7 +297,6 @@ fn construction_tracking_path_native_retained_limit_refuses_before_clone() {
 }
 
 #[test]
-// Fixture fields are appended from the bounded table of explicit test cases.
 #[allow(clippy::format_push_string)]
 fn construction_path_preserves_layout_wire_and_rejects_mixed_forms() {
     let prefix = r#"{"record_index":100,"byte_offset":0,"class_tag":"304","entity_ref":174,"entity_ref_offset":22"#;
@@ -427,7 +426,6 @@ fn construction_identity_native_retained_limit_refuses_before_clone() {
     );
 }
 
-/// An operand-group frame that holds `fields` after its member count offset.
 fn operand_group_frame_wire(fields: &str) -> String {
     format!(
         r#"{{"member_count_offset":20{fields},"opaque_index":1,"opaque_index_offset":80,"opaque_scalar":0.0,"opaque_scalar_offset":84,"variant":false}}"#
@@ -697,7 +695,6 @@ fn persistent_identity_native_retained_limit_refuses_before_clone() {
     );
 }
 
-/// A top-level optional key on a topology record names itself in its refusal.
 #[test]
 fn a_top_level_topology_key_names_itself_in_its_refusal() {
     for key in ["transform", "transform_offset", "compact_variant"] {

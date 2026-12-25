@@ -36,7 +36,6 @@ fn occurrence(id: &str) -> OccurrenceId {
     OccurrenceId::mint(id).unwrap()
 }
 
-/// The x displacement of the occurrence `id`.
 fn displacement(ir: &CadIr, id: &str) -> f64 {
     ir.model
         .occurrences
@@ -47,10 +46,6 @@ fn displacement(ir: &CadIr, id: &str) -> f64 {
         .map_or(0.0, |transform| transform.rows()[0][3])
 }
 
-/// An archive that places its member twice. The member places the component
-/// `sub` at each of `placements` and an occurrence of each of `members`, which
-/// are given by name, definition and x displacement. `sub` owns the rigid group
-/// of those occurrences, after its own origin at 5 mm along x where `origin`.
 fn archive(
     placements: &[f64],
     origin: bool,
@@ -152,7 +147,6 @@ fn archive(
     (ir, joints, scopes)
 }
 
-/// State the poses of the rigid groups of `ir`.
 fn state(
     ir: &mut CadIr,
     joints: &mut [ScopeJoint],
@@ -171,8 +165,6 @@ fn state(
     .unwrap();
 }
 
-/// The origin of a component of an archive member has an occurrence and gives
-/// the other members of the group no pose, in each instance of the member.
 #[test]
 fn an_origin_in_an_archive_member_gives_the_other_members_no_pose() {
     for (placements, origin) in [
@@ -208,8 +200,6 @@ fn an_origin_in_an_archive_member_gives_the_other_members_no_pose() {
     }
 }
 
-/// A linked design of an archive member that a group moves from the identity
-/// stays out of the count of joint-placed occurrences of the host.
 #[test]
 fn a_moved_occurrence_of_an_archive_member_keeps_the_joint_placed_loss_of_the_host() {
     let linked = ("linked", crate::xref::document_definition_id("l.f3d"), 0.0);

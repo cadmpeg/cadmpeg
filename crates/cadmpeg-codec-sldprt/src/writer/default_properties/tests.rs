@@ -8,8 +8,6 @@ use cadmpeg_ir::Annotations;
 
 use super::{carrier_scan, changed, same_attribute, Held, PropertyReads};
 
-/// Each saved-property attribute of `ir` that the write does not write as
-/// `ir` states it, against the carriers among `records`.
 fn unwritten(
     ir: &CadIr,
     records: &[crate::SourceRecord<'_>],
@@ -28,7 +26,6 @@ const DEFAULT_XML: &[u8] = br#"<p:Properties xmlns:p="http://schemas.openxmlform
 const CONFIGURATION: &str = "docProps/Config-3-Properties.xml";
 const CONFIGURATION_XML: &[u8] = br#"<ConfigProperties xmlns="http://www.solidworks.com/config-properties" xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><propertySection xmlns="" fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"><property name="Finish" pid="3" IsEquation="False"><v:lpstr>Anodized</v:lpstr></property><propertyNameDictionaryElement name="Finish" pid="3"/></propertySection></ConfigProperties>"#;
 
-/// One retained record of `id` with `data`, and its provenance in `stream`.
 fn record(
     notes: &mut Annotations,
     id: &str,
@@ -50,7 +47,6 @@ fn record(
     }
 }
 
-/// The saved-property rows a decode of `records` states.
 fn decoded(records: &[crate::SourceRecord<'_>], notes: &Annotations) -> CadIr {
     let scan = carrier_scan(records, notes);
     let mut ir = CadIr::empty();
@@ -275,9 +271,6 @@ fn the_carriers_are_the_retained_owner_blocks_with_bytes() {
     );
 }
 
-/// The output holds each property of an emitted carrier as stored: an
-/// unedited one is written, an edited or removed one is charged as kept,
-/// and an added one, or one whose carrier has no bytes, as written nowhere.
 #[test]
 fn each_property_is_charged_by_the_carrier_bytes_the_write_emits() {
     let mut notes = Annotations::default();

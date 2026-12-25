@@ -10,7 +10,6 @@ use crate::test_support::round_trip::{decode_full_smbh, into_source_less};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
-/// A tail of `vertex` with unset leading tolerances.
 fn vertex_tail(vertex: VertexId, evaluated_slot: EvaluatedToleranceSlot) -> TolerantVertexTail {
     TolerantVertexTail {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
@@ -23,9 +22,6 @@ fn vertex_tail(vertex: VertexId, evaluated_slot: EvaluatedToleranceSlot) -> Tole
     }
 }
 
-/// Writes the generated triangle with a vertex tail of `evaluated_slot` and no
-/// neutral tolerance, decodes it, asserts that the vertex of the tail keeps no
-/// tolerance, and returns the decoded tail.
 #[track_caller]
 fn round_trip_without_tolerance(
     evaluated_slot: EvaluatedToleranceSlot,
@@ -59,10 +55,6 @@ fn round_trip_without_tolerance(
 
 #[test]
 fn tolerant_edge_and_vertex_tails_round_trip_all_trailing_forms() {
-    // The tedge tail carries the serializer revision stamp, then a trailing
-    // LONG present only in newer streams and taking the values 0, 1, and 2.
-    // The tvertex trailing LONG shares the gate and the value set. Each form
-    // must survive a write/decode cycle byte-for-byte.
     for (edge_trailing, vertex_trailing) in [
         (Some(0), Some(0)),
         (Some(1), Some(1)),
@@ -120,9 +112,6 @@ fn tolerant_edge_and_vertex_tails_round_trip_all_trailing_forms() {
 
 #[test]
 fn an_unset_tolerant_vertex_sentinel_round_trips_without_a_neutral_tolerance() {
-    // The `-1` unset evaluated slot is a marker rather than a length: the
-    // neutral vertex carries no tolerance, the native tail keeps the unset
-    // fact, and generation writes the sentinel back into a tvertex record.
     let tail = round_trip_without_tolerance(
         EvaluatedToleranceSlot::Unset { trailing: Some(0) },
         "unset tolerant vertex encode",
@@ -140,9 +129,6 @@ fn an_unset_tolerant_vertex_sentinel_round_trips_without_a_neutral_tolerance() {
 
 #[test]
 fn an_absent_tolerant_vertex_slot_round_trips_without_a_neutral_tolerance() {
-    // A tvertex record that ends before the evaluated slot has no neutral
-    // tolerance; the native tail keeps the absent fact and generation writes
-    // only the leading slots back.
     let tail = round_trip_without_tolerance(
         EvaluatedToleranceSlot::Absent {},
         "absent tolerant vertex encode",

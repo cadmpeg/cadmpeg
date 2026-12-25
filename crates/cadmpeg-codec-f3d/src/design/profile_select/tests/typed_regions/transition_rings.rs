@@ -27,14 +27,11 @@ const TOP: u64 = 109;
 const LEFT: u64 = 112;
 const DIVIDER: u64 = 115;
 const UNLISTED: u64 = 118;
-/// A curve that is construction geometry.
 const CONSTRUCTION: u64 = 121;
 
 type Segment = (u64, (f64, f64), (f64, f64));
-/// A stored curve: its identity, its piece and the number of its pieces.
 type Member = (u64, [u32; 2]);
 
-/// The transition reading applies to a selection with a secondary identity.
 fn secondary(primary: u64) -> u64 {
     if primary == LEFT {
         90
@@ -43,8 +40,6 @@ fn secondary(primary: u64) -> u64 {
     }
 }
 
-/// A rectangle of 20 by 10, counterclockwise. It is the one loop of the
-/// Sketch.
 const RECTANGLE: [Segment; 4] = [
     (BOTTOM, (0.0, 0.0), (20.0, 0.0)),
     (RIGHT, (20.0, 0.0), (20.0, 10.0)),
@@ -52,10 +47,8 @@ const RECTANGLE: [Segment; 4] = [
     (LEFT, (0.0, 10.0), (0.0, 0.0)),
 ];
 const DIVIDED: Segment = (DIVIDER, (8.0, 0.0), (8.0, 10.0));
-/// A line across the part left of the divider.
 const ACROSS: Segment = (UNLISTED, (0.0, 5.0), (8.0, 5.0));
 
-/// The part left of the divider, with the pieces that it makes.
 const LEFT_PART: [Member; 4] = [
     (BOTTOM, [1, 2]),
     (DIVIDER, [1, 1]),
@@ -63,7 +56,6 @@ const LEFT_PART: [Member; 4] = [
     (LEFT, [1, 1]),
 ];
 
-/// A square inside the rectangle.
 const SQUARE: [Segment; 4] = [
     (201, (8.0, 3.0), (12.0, 3.0)),
     (202, (12.0, 3.0), (12.0, 7.0)),
@@ -71,7 +63,6 @@ const SQUARE: [Segment; 4] = [
     (204, (8.0, 7.0), (8.0, 3.0)),
 ];
 
-/// How the scope stores its profile.
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
     /// The counted regions of the sketch-profile operand.
@@ -82,7 +73,6 @@ enum Form {
     Group,
 }
 
-/// What the state after the Extrude holds.
 #[derive(Clone, Copy, PartialEq)]
 enum After {
     Nothing,
@@ -97,9 +87,6 @@ enum After {
     InsertedCapBeyondTheLength,
 }
 
-/// The stored loops of a selection, each with its region and whether it is a
-/// hole. Every loop of the Sketch is counterclockwise, so a hole traverses its
-/// curves against their direction.
 type Stored<'a> = &'a [(u32, bool, &'a [Member])];
 
 struct Bound {
@@ -122,8 +109,6 @@ impl Bound {
     }
 }
 
-/// Bind an Extrude that stores one region of `members` in a Sketch of
-/// `segments`.
 fn bind(segments: &[Segment], members: &[Member]) -> Bound {
     bind_form(
         Form::Counted,
@@ -134,9 +119,6 @@ fn bind(segments: &[Segment], members: &[Member]) -> Bound {
     )
 }
 
-/// Bind an Extrude whose scope stores the loops `stored` in a Sketch of
-/// `segments` with the given loops. The members of its selection group name
-/// the curves `picks`.
 fn bind_form(
     form: Form,
     segments: &[Segment],
@@ -155,8 +137,6 @@ fn bind_form(
     )
 }
 
-/// [`bind_form`] with the work budget that the profiles of the design share.
-/// Without `picks` the scope has no selection group.
 fn bind_with_work(
     work: &ProfileGeometryWork,
     form: Form,
@@ -353,8 +333,6 @@ fn bind_with_work(
     }
 }
 
-/// The profile group of the scope and its one curve selection of the regions
-/// `stored`.
 fn profile_group(
     stored: Stored<'_>,
 ) -> (DesignConstructionOperandGroup, DesignProfileCurveSelection) {
@@ -403,7 +381,6 @@ fn profile_group(
     (group, selection)
 }
 
-/// Member `ordinal` of the selection group. It names the curve `primary_id`.
 fn pick(ordinal: u32, primary_id: u64) -> DesignExtrudeSelectionMember {
     let record_index = 20 + ordinal;
     let guid = |text: &str| {
@@ -438,8 +415,6 @@ fn pick(ordinal: u32, primary_id: u64) -> DesignExtrudeSelectionMember {
     .unwrap()
 }
 
-/// A group whose one member names no curve. The one loop of the Sketch then
-/// stands for the profile.
 fn selection_group() -> DesignExtrudeSelectionGroupWire {
     DesignExtrudeSelectionGroupWire {
         id: "stream:selection-group#19".into(),
@@ -462,12 +437,8 @@ fn selection_group() -> DesignExtrudeSelectionGroupWire {
     }
 }
 
-/// Two stored regions with the ring of one part. The union of Sketch faces
-/// reads one exterior ring, so the transition is compared with the rings.
 const PART_TWICE: Stored<'static> = &[(0, false, &LEFT_PART), (1, false, &LEFT_PART)];
 
-/// The unlisted line leaves the stored ring without a face of the Sketch. The
-/// ring states the picked part, and the whole loop is another area.
 #[test]
 fn a_closed_ring_replaces_the_whole_loop_of_the_transition() {
     let mut segments = RECTANGLE.to_vec();
@@ -482,8 +453,6 @@ fn a_closed_ring_replaces_the_whole_loop_of_the_transition() {
     assert!(!bound.inferred);
 }
 
-/// The profiles before this one can spend the shared budget. The stored rings
-/// have their own, so the comparison stays the same.
 #[test]
 fn a_closed_ring_replaces_the_whole_loop_without_shared_work() {
     let mut segments = RECTANGLE.to_vec();
@@ -504,8 +473,6 @@ fn a_closed_ring_replaces_the_whole_loop_without_shared_work() {
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
-/// The stored rings contradict the whole loop. When their own budget ends
-/// before they are read, the regions of the transition stay.
 #[test]
 fn a_ring_that_reaches_its_own_cap_keeps_the_regions_of_the_transition() {
     let mut segments = RECTANGLE.to_vec();
@@ -533,7 +500,6 @@ fn a_ring_that_reaches_its_own_cap_keeps_the_regions_of_the_transition() {
         .any(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
 }
 
-/// The part of a rectangle of 4 by 3 left of its divider.
 const CAPPED_PART: [Segment; 6] = [
     (BOTTOM, (0.0, 0.0), (4.0, 0.0)),
     (RIGHT, (4.0, 0.0), (4.0, 3.0)),
@@ -543,9 +509,6 @@ const CAPPED_PART: [Segment; 6] = [
     (UNLISTED, (0.0, 1.5), (2.0, 1.5)),
 ];
 
-/// A lost curve keeps the ring of the picked part open. The cap of the state
-/// after the Extrude selects a part when nothing shows other regions. When a
-/// group shows a whole loop that the ring contradicts, the pick stays native.
 #[test]
 fn a_ring_that_contradicts_the_transition_takes_no_cap() {
     let lost = 301;
@@ -615,7 +578,6 @@ fn a_part_without_a_neutral_region_records_no_assumed_source() {
         assert_eq!(bound.holds(code), held, "{:?}", bound.losses);
     }
 
-    // The part has a neutral region without the short line.
     let bound = bind_with_work(
         &ProfileGeometryWork::new(),
         Form::Counted,
@@ -629,9 +591,6 @@ fn a_part_without_a_neutral_region_records_no_assumed_source() {
     assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
-/// A Boolean can insert a face of a target body beyond the end of the Extrude.
-/// The cap at the end shows the picked part, not the face farther away. A cap
-/// alone shows it at each height: the Sketch can have moved since.
 #[test]
 fn a_face_beyond_the_length_of_the_extrude_is_no_cap_beside_one_within_it() {
     let mut members = LEFT_PART.to_vec();
@@ -728,8 +687,6 @@ fn a_whole_loop_that_no_stored_curve_contradicts_is_an_assumption() {
     assert!(bound.inferred);
 }
 
-/// The transition shows a loop by its index. Another loop of the Sketch lies
-/// apart from it or shares a side with it.
 #[test]
 fn a_whole_loop_beside_a_loop_that_touches_it_stays_native() {
     let near = [
@@ -770,8 +727,6 @@ fn a_whole_loop_beside_a_loop_that_touches_it_stays_native() {
     }
 }
 
-/// The stored ring names a line that crosses the loop, and a lost curve keeps
-/// it open.
 #[test]
 fn a_whole_loop_without_a_stored_curve_stays_native_with_a_loss() {
     let mut segments = RECTANGLE.to_vec();
@@ -786,8 +741,6 @@ fn a_whole_loop_without_a_stored_curve_stays_native_with_a_loss() {
     assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
-/// The stored ring holds each side in the direction of its line. In a loop
-/// that runs clockwise the picked area is then outside the loop.
 #[test]
 fn a_whole_loop_on_the_other_side_of_the_stored_curves_stays_native() {
     let clockwise = [
@@ -815,8 +768,6 @@ fn a_whole_loop_on_the_other_side_of_the_stored_curves_stays_native() {
     }
 }
 
-/// One ring without a secondary identity is compared with the transition when
-/// its members have kind 0.
 #[test]
 fn an_open_ring_of_kind_zero_is_compared_with_the_transition() {
     for (form, assumed) in [(Form::CountedKindZero, true), (Form::Counted, false)] {
@@ -842,8 +793,6 @@ fn an_open_ring_of_kind_zero_is_compared_with_the_transition() {
     }
 }
 
-/// A stored curve that is construction geometry now, or that was moved away
-/// from its ring, bounds no profile. The whole loop holds every other one.
 #[test]
 fn a_stored_curve_that_left_the_profile_contradicts_no_whole_loop() {
     let crossing = (8.0, 0.0);
@@ -874,9 +823,6 @@ fn a_stored_curve_that_left_the_profile_contradicts_no_whole_loop() {
     }
 }
 
-/// A ring that lost a curve cannot show which of its curves was moved away.
-/// Construction geometry bounds no profile in such a ring too, and another
-/// line that crosses the loop contradicts it.
 #[test]
 fn a_construction_curve_of_a_ring_that_lost_a_curve_contradicts_no_whole_loop() {
     for (id, assumed) in [(CONSTRUCTION, true), (UNLISTED, false)] {
@@ -908,8 +854,6 @@ fn a_construction_curve_of_a_ring_that_lost_a_curve_contradicts_no_whole_loop() 
     }
 }
 
-/// Bind two stored regions that are both the rectangle without the square. A
-/// line of no ring divides that area. The selection group names `picks`.
 fn bind_with_hole(picks: &[u64]) -> Bound {
     let mut segments = RECTANGLE.to_vec();
     segments.extend(SQUARE);
@@ -930,8 +874,6 @@ fn bind_with_hole(picks: &[u64]) -> Bound {
     )
 }
 
-/// The transition shows both loops, so it also covers the square, and every
-/// curve around it is stored.
 #[test]
 fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
     let bound = bind_with_hole(&[BOTTOM, SQUARE[0].0]);
@@ -942,7 +884,6 @@ fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
-/// The rings of a profile group meet the conditions of a counted selection.
 #[test]
 fn the_open_rings_of_a_profile_group_can_contradict_a_whole_loop() {
     let bound = bind_form(
@@ -979,8 +920,6 @@ fn the_open_rings_of_a_profile_group_can_contradict_a_whole_loop() {
     assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
-/// The transition shows the rectangle. The profile states the square as its
-/// hole, because an index of a loop states no hole.
 #[test]
 fn a_whole_loop_that_agrees_with_closed_rings_states_their_hole() {
     let bound = bind_with_hole(&[BOTTOM]);
@@ -991,8 +930,6 @@ fn a_whole_loop_that_agrees_with_closed_rings_states_their_hole() {
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
-/// One stored region lost a curve and the transition shows it. The other one
-/// closes and is not shown.
 #[test]
 fn a_closed_region_that_is_not_shown_joins_an_open_one() {
     let mut segments = RECTANGLE.to_vec();
@@ -1000,7 +937,6 @@ fn a_closed_region_that_is_not_shown_joins_an_open_one() {
         let right = |(u, v): (f64, f64)| (u + 30.0, v);
         (id, right(start), right(end))
     }));
-    // A line across the square leaves it no face of the Sketch.
     segments.push((UNLISTED, (38.0, 5.0), (42.0, 5.0)));
     let square = SQUARE.map(|(id, ..)| (id, [1, 1]));
     for form in [Form::Counted, Form::Group] {
@@ -1021,8 +957,6 @@ fn a_closed_region_that_is_not_shown_joins_an_open_one() {
     }
 }
 
-/// An unlisted square lies inside the rectangle. A lost curve of the exterior
-/// ring leaves it a division of the area; a lost hole ring makes it the hole.
 #[test]
 fn an_unlisted_loop_is_the_hole_of_an_open_ring_that_lost_its_hole() {
     let mut segments = RECTANGLE.to_vec();
@@ -1055,8 +989,6 @@ fn an_unlisted_loop_is_the_hole_of_an_open_ring_that_lost_its_hole() {
     }
 }
 
-/// The transition shows the stored hole of an open ring, or the unlisted loop
-/// that stands for a lost one, as a loop of its own.
 #[test]
 fn a_shown_hole_of_an_open_ring_stays_out_of_the_profile() {
     let mut segments = RECTANGLE.to_vec();
@@ -1086,9 +1018,6 @@ fn a_shown_hole_of_an_open_ring_stays_out_of_the_profile() {
     }
 }
 
-/// Two selected regions share a ring, as the hole of the one and around the
-/// other. The Sketch lost the whole ring or one curve of it, and holds a square
-/// in its place.
 #[test]
 fn a_picked_region_inside_an_open_region_stays_in_the_profile() {
     let mut segments = RECTANGLE.to_vec();

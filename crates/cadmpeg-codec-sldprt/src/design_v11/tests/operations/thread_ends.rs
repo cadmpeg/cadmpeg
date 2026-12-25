@@ -7,9 +7,6 @@ use cadmpeg_ir::design::ops::dressup::ThreadLength;
 use super::*;
 use crate::carchive::reader::{WalkedThread, WalkedThreadEnd};
 
-/// A thread that ends at an edge states that edge. An edge whose faces no
-/// feature of the document made, and an edge that the walk did not read, leave
-/// the length unread.
 #[test]
 fn a_modeled_thread_ends_at_the_edge_that_its_reference_names() {
     let ir = part_with_history(

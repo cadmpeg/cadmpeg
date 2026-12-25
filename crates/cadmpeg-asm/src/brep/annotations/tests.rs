@@ -12,8 +12,6 @@ use crate::brep::{AsmBrep, Carriers};
 use crate::sab::Record;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 
-/// Annotate `records`, whose decode set `bits` and stored the carrier of the
-/// record at each position under `carrier_out_idx`.
 fn emit(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
@@ -374,8 +372,6 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
     }
 }
 
-/// Records of one kernel stream share its document stream name, also after a
-/// record of another stream, and each derived field is noted.
 #[test]
 fn annotations_state_the_document_name_of_their_stream() {
     let records = ["a", "a", "b", "a"]

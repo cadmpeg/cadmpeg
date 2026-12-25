@@ -10,12 +10,10 @@ use crate::detect::Header;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Layer;
 
-/// A classified layer.
 pub(crate) struct Source<'a> {
     pub(crate) header: Header,
     pub(crate) layers: DialectLayers,
     pub(crate) losses: Vec<LossNote>,
-    /// The layer bytes.
     pub(crate) layer: View<'a>,
     pub(crate) package: Option<super::Package<'a>>,
 }
@@ -25,10 +23,12 @@ fn layer_header(bytes: &[u8]) -> Result<Header, CodecError> {
         .ok_or_else(|| CodecError::WrongFormat("no OpenUSD layer header".to_owned()))
 }
 
-/// Classifies `root` as a layer or a package.
+/// Classifies `root` as a layer or a package. `asset` is the path that another
+/// layer names it by.
 pub(crate) fn source<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
+    asset: Option<&str>,
 ) -> Result<Source<'a>, CodecError> {
     if super::is_archive(root.window()) {
         let package = super::open(ctx, root)?;
@@ -36,10 +36,14 @@ pub(crate) fn source<'a>(
         let (matched, loss) = crate::dialect::classify(&header)?;
         let layers = DialectLayers::of(crate::dialect::package(&package.root_name))
             .with(matched.with_instance(package.root_name.clone()))?;
+        let recovered = package.snapshot.recovery_note().map(|note| {
+            let named = asset.map_or_else(String::new, |asset| format!("{asset}: "));
+            UsdLossCode::ContainerDirectoryRecovered.note(format!("{named}{note}"))
+        });
         return Ok(Source {
             header,
             layers,
-            losses: loss.into_iter().collect(),
+            losses: recovered.into_iter().chain(loss).collect(),
             layer: package.root,
             package: Some(package),
         });
@@ -55,8 +59,6 @@ pub(crate) fn source<'a>(
     })
 }
 
-/// Parses the layer of `source`, charging the values a USDC layer holds that
-/// were not read.
 pub(crate) fn parse<'a>(
     ctx: &DecodeContext<'a>,
     source: &mut Source<'a>,

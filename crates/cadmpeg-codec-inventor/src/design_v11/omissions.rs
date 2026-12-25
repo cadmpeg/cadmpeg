@@ -20,20 +20,13 @@ use crate::loss::InventorLossCode;
 
 use super::Reads;
 
-/// Bound history rows and the ASM keys of the current bodies.
 #[derive(Copy, Clone)]
 pub(crate) struct ResultKeys<'a> {
-    /// Feature history states.
     pub(crate) history: &'a [FeatureHistoryState],
-    /// ASM body keys of the current model.
     pub(crate) body_keys: &'a [BodyNativeKey],
-    /// The part-solid key when the part has one part solid, and `None` when
-    /// it has none or more than one. A part solid is a kernel-entity link of
-    /// state 0 for the active carrier.
     pub(crate) sole_part_key: Option<u64>,
 }
 
-/// Design-feature ids whose bound history state records one `result_key`.
 fn stated_result_keys<'a>(ir: &'a CadIr, history: &[FeatureHistoryState]) -> HashMap<&'a str, u64> {
     let mut rows: HashMap<&str, Vec<Option<u64>>> = HashMap::new();
     for row in history {
@@ -62,7 +55,6 @@ fn stated_result_keys<'a>(ir: &'a CadIr, history: &[FeatureHistoryState]) -> Has
     stated
 }
 
-/// Current bodies that carry one ASM body key.
 fn sole_asm_keys(body_keys: &[BodyNativeKey]) -> HashMap<&str, u64> {
     let mut grouped: HashMap<&str, BTreeSet<u64>> = HashMap::new();
     for record in body_keys {
@@ -80,7 +72,6 @@ fn sole_asm_keys(body_keys: &[BodyNativeKey]) -> HashMap<&str, u64> {
         .collect()
 }
 
-/// Report read output bodies that no design record states.
 pub(crate) fn charge(
     token: NativeToken,
     ir: &CadIr,
@@ -91,7 +82,6 @@ pub(crate) fn charge(
     losses: &mut Vec<LossNote>,
 ) {
     let outputs = ir.design.stated_outputs();
-    // The bodies of each state after a feature whose native result they are.
     let mut results_held = HashSet::new();
     let holds_result = |feature: &FeatureId| {
         held_bodies.iter().any(|body| {
@@ -215,7 +205,6 @@ pub(crate) fn charge(
     }
 }
 
-/// Report read records for which a non-part document has no design record.
 pub(crate) fn charge_unprojected(ir: &CadIr, reads: Reads<'_>, losses: &mut Vec<LossNote>) {
     let parameters = ir
         .design

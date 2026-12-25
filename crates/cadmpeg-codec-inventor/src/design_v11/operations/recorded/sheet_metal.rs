@@ -194,7 +194,6 @@ pub(super) fn kind(
     })
 }
 
-/// The corner of two resolved edges, or the native source kind.
 fn corner_seam(
     edges: &crate::feature::operation::operands::EdgeRead,
     seam: Option<&crate::feature::operation::operands::SeamRead>,

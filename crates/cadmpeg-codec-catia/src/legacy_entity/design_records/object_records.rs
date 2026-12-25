@@ -11,7 +11,6 @@ use super::super::stream_form::{ByteOrder, StreamForm};
 use super::super::{CATALOG_OPEN, SCHEMA_PROGRAM_PREFIX};
 use super::{DesignRecord, Table};
 
-/// The name in the catalog opener, an entry of the string table.
 const CATALOG_NAME: &[u8] = b"CATCatalogManager";
 
 const NULL: u8 = 0xfe;
@@ -20,16 +19,10 @@ const WIDE_TYPE: u8 = 0xfd;
 const MEMBER: u8 = 0xfd;
 const PARALLEL_LISTS: u8 = 0x7f;
 const MARKED_ITEM: u8 = 0xfb;
-/// The most list items, selectors of parallel lists, and field values that the
-/// reader reads for each stored byte. An entity reference can open as a list of
-/// any length.
 const READS: usize = 16;
-/// The entity that the node of a location names, and the nodes that it derives
-/// from.
 pub(in crate::legacy_entity) const NODE_ENTITY: &str = "_Creating_Spec";
 pub(in crate::legacy_entity) const NODE_CHILDREN: &str = "_Idents";
 
-/// Maximum nesting of the lists in one display value.
 // resource-cap: MAX_DISPLAY_DEPTH = 2
 const MAX_DISPLAY_DEPTH: usize = 16;
 
@@ -38,7 +31,6 @@ const NUMBER_SLOT: u8 = 2;
 const OWNER_SLOT: u8 = 4;
 const MEMBER_SLOT: u8 = 8;
 
-/// What an object record names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Reference<'a> {
     /// An entity of the run.
@@ -49,35 +41,27 @@ pub(crate) enum Reference<'a> {
     Identifier(&'a [u8]),
 }
 
-/// One item of a field value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Item<'a> {
     pub(crate) reference: Reference<'a>,
-    /// The field that the item selects of the entity.
     pub(crate) field: Option<&'a [u8]>,
 }
 
-/// The value of a field. A null item of a list is `None`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value<'a> {
     One(Item<'a>),
     List(Vec<Option<Item<'a>>>),
 }
 
-/// The object record of one entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ObjectRecord<'a> {
-    /// The type of the entity. `None` where the record states no type.
     pub(crate) class: Option<Reference<'a>>,
     pub(crate) prototype: Option<Reference<'a>>,
     pub(crate) owner: Option<Reference<'a>>,
-    /// The name and the value of each field.
     pub(crate) fields: Vec<(&'a [u8], Value<'a>)>,
 }
 
 impl<'a> ObjectRecord<'a> {
-    /// The references of field `role`. `None` where the entity stores no such
-    /// field.
     pub(crate) fn references(&self, role: &str) -> Option<Vec<Reference<'a>>> {
         let (_, value) = self
             .fields
@@ -90,25 +74,18 @@ impl<'a> ObjectRecord<'a> {
     }
 }
 
-/// One display property of an entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DisplayProperty<'a> {
     pub(crate) name: &'a [u8],
-    /// The bytes of an inline value.
     pub(crate) inline: Option<&'a [u8]>,
 }
 
-/// What a run stores after its catalog opener.
 #[derive(Debug, Default)]
 pub(super) struct Stored<'a> {
-    /// The object record of each entity after the first, up to the first one
-    /// that is not read.
     pub(super) objects: Vec<ObjectRecord<'a>>,
-    /// The display properties of each entity. Empty where they are not read.
     pub(super) display: Vec<Vec<DisplayProperty<'a>>>,
 }
 
-/// The type that each record of a run states before its catalog opener.
 #[derive(Debug, Default)]
 pub(super) struct StoredTypes<'a> {
     /// The type links, in the order of the records that store them.
@@ -119,7 +96,6 @@ pub(super) struct StoredTypes<'a> {
 }
 
 impl<'a> StoredTypes<'a> {
-    /// Take the type of the next record. `bytes` follow its entity identity.
     pub(super) fn push(&mut self, form: &StreamForm<'a>, table: &Table<'a>, bytes: &'a [u8]) {
         let stated = self.stated(form, table, bytes);
         self.records.push(stated);
@@ -150,7 +126,6 @@ pub(super) fn framed(order: ByteOrder, bytes: &[u8], at: usize) -> Option<(&[u8]
     Some((bytes.get(start..end)?, end))
 }
 
-/// What the run record of an entity states about its object record.
 struct Expected<'a> {
     /// The names of the fields that the entity can store.
     roles: BTreeSet<&'a [u8]>,
@@ -160,7 +135,6 @@ struct Expected<'a> {
     unnamed: bool,
 }
 
-/// How a field value ends.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ends {
     /// Before a field that the run record of the entity has.
@@ -169,9 +143,6 @@ enum Ends {
     AtName,
 }
 
-/// The object record of each record of `run` after the first, in order, and the
-/// display properties of `run`. The records end before the first one that does
-/// not close or that states another type than its run record.
 pub(super) fn read<'a>(
     data: &'a [u8],
     catalog_offset: usize,
@@ -243,10 +214,8 @@ pub(super) fn read<'a>(
     })
 }
 
-/// What a slot of a record names. `None` is a null or an absent slot.
 struct Slot<'a>(Option<Reference<'a>>);
 
-/// The bytes of a display value. `None` is a value that is not inline.
 struct Inline<'a>(Option<&'a [u8]>);
 
 struct Reader<'a, 'run> {
@@ -266,7 +235,6 @@ struct Reader<'a, 'run> {
     reads: WorkBudget,
 }
 
-/// One reading of a field value, in the order in which the reader tries them.
 #[derive(Clone, Copy)]
 enum Form {
     /// A list whose second number is zero. `dimensions` tells whether a text
@@ -289,7 +257,6 @@ const FORMS: [Form; 5] = [
     Form::OffsetList { dimensions: false },
 ];
 
-/// A field whose value can have another reading.
 struct Open {
     at: usize,
     entries: usize,
@@ -314,8 +281,6 @@ impl<'a> Reader<'a, '_> {
         Some(value)
     }
 
-    /// A text, which enters the string table at its first occurrence, or a
-    /// reference to an entry.
     fn name(&mut self) -> Option<&'a [u8]> {
         let (name, end) = self.table.name(self.bytes, self.at)?;
         let text = name.bytes()?;
@@ -387,7 +352,6 @@ impl<'a> Reader<'a, '_> {
         })
     }
 
-    /// The type of a record whose first byte states `index`.
     fn class(&mut self, index: u32, stated: Option<u32>) -> Option<Slot<'a>> {
         let index = if index != 0 {
             index
@@ -423,7 +387,6 @@ impl<'a> Reader<'a, '_> {
         }
     }
 
-    /// A slot that can be null.
     fn slot(&mut self, present: bool) -> Option<Slot<'a>> {
         if !present || self.take(NULL) {
             return Some(Slot(None));
@@ -460,7 +423,6 @@ impl<'a> Reader<'a, '_> {
         Some(stored.unwrap_or(Reference::Entity(entity)))
     }
 
-    /// Add `FE` or an item to `items`.
     fn nullable_item(&mut self, items: &mut Vec<Option<Item<'a>>>) -> Option<()> {
         self.reads.charge().then_some(())?;
         let item = if self.take(NULL) {
@@ -480,8 +442,6 @@ impl<'a> Reader<'a, '_> {
         Some(Item { reference, field })
     }
 
-    /// `(<role> <value>)* FE`. A value has no length and its readings overlap,
-    /// so the record has the first readings with which it closes.
     fn fields(
         &mut self,
         expected: &Expected<'a>,
@@ -525,7 +485,6 @@ impl<'a> Reader<'a, '_> {
         }
     }
 
-    /// Whether the bytes after a record can open the record `next`.
     fn record_follows(&self, next: Option<&Expected<'a>>) -> bool {
         let Some(next) = next else {
             return true;
@@ -543,8 +502,6 @@ impl<'a> Reader<'a, '_> {
                 .is_none_or(|stated| stated == class || stated == 0)
     }
 
-    /// The field at the place of the reader, whose value has the reading
-    /// `form`. `stored` has the roles of the fields before it.
     fn field(
         &mut self,
         form: Form,
@@ -581,7 +538,6 @@ impl<'a> Reader<'a, '_> {
                 })
     }
 
-    /// `<selector> <count> <selector>{count} <count> <selector>{count}`.
     fn parallel_lists(&mut self) -> Option<()> {
         self.selector()?;
         let count = self.selector()?;
@@ -598,7 +554,6 @@ impl<'a> Reader<'a, '_> {
         Some(())
     }
 
-    /// `<count> <offset> <dimensions>? (FB? <item>){count}`.
     fn list(&mut self, starts_at_zero: bool, dimensions: bool) -> Option<Value<'a>> {
         let count = self.selector()?;
         ((self.selector()? == 0) == starts_at_zero).then_some(())?;
@@ -619,7 +574,6 @@ impl<'a> Reader<'a, '_> {
         Some(Value::List(items))
     }
 
-    /// `<count> (<name> <value>){count}` for each entity, and then `81? FE`.
     fn display(&mut self, entities: usize) -> Option<Vec<Vec<DisplayProperty<'a>>>> {
         let mut groups = Vec::new();
         for _ in 0..entities {
@@ -682,7 +636,6 @@ impl<'a> Reader<'a, '_> {
         Some(Inline(None))
     }
 
-    /// Whether the next name is `<digit>` or `(<digit> "_")+`.
     fn at_dimensions(&self) -> bool {
         self.table
             .name(self.bytes, self.at)

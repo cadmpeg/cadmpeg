@@ -6,10 +6,8 @@ use super::{
 };
 use crate::carchive::reader::{bad, Reader, Res, V};
 
-/// The most bytes a loft's block spans between its objects.
 const LOFT_FRAME_REACH: usize = 32768;
 
-/// The classes a loft's block holds among its values.
 const LOFT_MEMBERS: &[&str] = &[
     "moGeneralCurveRef_w",
     "moCompEntGroup_c",
@@ -102,7 +100,6 @@ pub(crate) fn loft(r: &mut Reader<'_>) -> Res<V> {
 const LOFT_OPTIONS: [u8; 30] = [
     1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
 ];
-/// The most profile ids a loft holds.
 const LOFT_PROFILES: u32 = 1024;
 
 /// A loft's u32 profile count and that many u32 profile ids.
@@ -120,7 +117,6 @@ fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
 
 /// The zero bytes before u32 `1` in a body head that lists bodies after that word.
 pub(super) const BODY_LIST_HEAD_ZEROS: usize = 10;
-/// The most bodies such a head lists.
 const BODY_LIST_HEAD_BODIES: u16 = 64;
 
 /// Whether ten zero bytes, u32 `1`, u32 `1`, a u16 count and an object stand at `at`.

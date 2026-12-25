@@ -10,18 +10,12 @@ use crate::wire::bytes::f64_le;
 use crate::wire::tokens::entity_identity;
 
 const NULL: u8 = 0xfe;
-/// The token before the items of a list.
 const ITEMS: u8 = 0x81;
-/// The bit of a flags byte that marks a counted list.
 const LIST: u8 = 0x20;
-/// The bit of a layout byte that marks a state after the value.
 const STATE: u8 = 0x01;
-/// The opening of the state after a value.
 const STATE_OPENING: [u8; 5] = [0x88, 0x81, 0x81, 0x81, 0x81];
-/// The body of an entity token without a stored identity.
 const LOCAL_IDENTITY: [u8; 3] = [0xe8, 0x01, 0x6f];
 
-/// The kinds of a property value and of a suffix value.
 pub(super) mod kind {
     pub(crate) const REAL: u8 = 0x07;
     pub(crate) const OCTETS: u8 = 0x0a;
@@ -33,7 +27,6 @@ pub(super) mod kind {
     pub(crate) const PACKED_TEXT: u8 = 0x1d;
 }
 
-/// One item of a property value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Item<'a> {
     Null,
@@ -46,10 +39,8 @@ pub(crate) enum Item<'a> {
     Identity(Option<&'a [u8]>),
 }
 
-/// A field token in the place of a value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Text<'a> {
-    /// Offset of the token in the payload.
     pub(crate) offset: usize,
     pub(crate) entry: &'a CatiaCatalogEntry,
 }
@@ -61,7 +52,6 @@ pub(crate) enum PropertyValue<'a> {
     List(Vec<Item<'a>>),
 }
 
-/// The properties of one value payload.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Properties<'a> {
     /// The properties before the first byte that belongs to none.
@@ -75,7 +65,6 @@ impl<'a> Properties<'a> {
         Self::of(entity.value_payload(), catalog)
     }
 
-    /// The table `FE* (<name> <identity> <type> <value> [<state>] <slot>)* FE*`.
     pub(crate) fn of(payload: &'a [u8], catalog: &'a CatiaCatalog) -> Self {
         let mut reader = Reader {
             payload,
@@ -94,34 +83,28 @@ impl<'a> Properties<'a> {
         Self { table, truncated }
     }
 
-    /// Whether the payload states that it has no property `name`.
     pub(crate) fn lacks(&self, name: &str) -> bool {
         !self.truncated && self.table.iter().all(|(property, _)| *property != name)
     }
 
-    /// Whether the payload states that it has no value of property `name`.
     pub(crate) fn is_unset(&self, name: &str) -> bool {
         self.lacks(name) || self.one(name) == Some(&PropertyValue::One(Item::Null))
     }
 
-    /// Whether property `name` is an empty list.
     pub(crate) fn has_empty_list(&self, name: &str) -> bool {
         matches!(self.one(name), Some(PropertyValue::List(items)) if items.is_empty())
     }
 
-    /// Whether the payload has one property `name`.
     pub(crate) fn states(&self, name: &str) -> bool {
         self.one(name).is_some()
     }
 
-    /// The value of the one property `name`.
     fn one(&self, name: &str) -> Option<&PropertyValue<'a>> {
         let mut values = self.table.iter().filter(|(property, _)| *property == name);
         let (_, value) = values.next()?;
         values.next().is_none().then_some(value)
     }
 
-    /// The items of the one property `name`.
     fn items(&self, name: &str) -> &[Item<'a>] {
         match self.one(name) {
             Some(PropertyValue::One(item)) => std::slice::from_ref(item),
@@ -151,7 +134,6 @@ impl<'a> Properties<'a> {
         })
     }
 
-    /// The one real, or the counted reals, of property `name`.
     pub(crate) fn reals(&self, name: &str) -> Option<Vec<f64>> {
         self.values(name, |item| match item {
             Item::Real(value) => Some(*value),
@@ -166,8 +148,6 @@ impl<'a> Properties<'a> {
         }
     }
 
-    /// The one text, or the counted texts, of property `name`. A null item is
-    /// an empty text.
     pub(crate) fn texts(&self, name: &str) -> Option<Vec<&'a str>> {
         self.values(name, |item| match item {
             Item::Text(text) => Some(text.entry.value.as_str()),
@@ -183,7 +163,6 @@ impl<'a> Properties<'a> {
         }
     }
 
-    /// The stored identities among the items of property `name`.
     pub(crate) fn identities<'s>(&'s self, name: &str) -> impl Iterator<Item = &'a [u8]> + 's {
         self.items(name).iter().filter_map(|item| match item {
             Item::Identity(identity) => *identity,
@@ -199,7 +178,6 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// Step over a run of `FE`. Whether a byte is left.
     fn skip_nulls(&mut self) -> bool {
         while self.payload.get(self.at) == Some(&NULL) {
             self.at += 1;
@@ -220,7 +198,6 @@ impl<'a> Reader<'a> {
         Some(bytes)
     }
 
-    /// Whether `bytes` are next. They are stepped over.
     fn take_if(&mut self, bytes: &[u8]) -> bool {
         let next = self.payload.get(self.at..).unwrap_or_default();
         let found = next.starts_with(bytes);
@@ -317,7 +294,6 @@ impl<'a> Reader<'a> {
         Some(value)
     }
 
-    /// `<opening> <link> <count> <real>{count} <link>`.
     fn state(&mut self) -> Option<()> {
         self.take_if(&STATE_OPENING).then_some(())?;
         self.link()?;
@@ -327,7 +303,6 @@ impl<'a> Reader<'a> {
         self.link()
     }
 
-    /// Zero, or a negative count and that many field tokens.
     fn link(&mut self) -> Option<()> {
         let count = self.identity()?.cast_signed();
         (count <= 0).then_some(())?;
@@ -338,7 +313,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The finite real of the token at `at` and the offset after it.
 pub(super) fn real(bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     match bytes.get(at)? {
         0xe6 => Some((f64_le(bytes, at + 1)?.get(), at + 9)),

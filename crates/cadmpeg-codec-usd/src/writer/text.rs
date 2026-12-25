@@ -10,33 +10,18 @@ use cadmpeg_ir::codec::taken_names::TakenNames;
 use crate::text::grammar::STORED;
 use crate::text::syntax::{Numbers, Packed, Value};
 
-/// Spaces per nesting level.
 const INDENT: usize = 4;
-/// Active text buffer flush threshold; keeps prior chunks out of reallocs.
 const CHUNK_LIMIT: usize = 8 << 20;
-/// Magnitudes at or above this, and below [`SMALLEST_PLAIN`], use exponent
-/// notation.
 const LARGEST_PLAIN: f64 = 1e15;
 const SMALLEST_PLAIN: f64 = 1e-5;
-/// Values written on one line of an array before a line break.
 const VALUES_PER_LINE: usize = 8;
-/// Numeric arrays split at line boundaries so workers format complete lines.
 const VALUES_PER_CHUNK: usize = 512 * VALUES_PER_LINE;
-/// Start workers only for arrays large enough to fill the window.
 const FORMAT_WINDOW: usize = 8;
 
-/// The text [`point32`] writes for a coordinate past the binary32 range.
-/// No USDA token holds a NUL character (strings write control characters
-/// as `\x` escapes), so a line that contains it holds a point the layer
-/// does not state, and the prim whose geometry needs it is left out.
 const PAST_RANGE_POINT: &str = "\0";
 
-/// The text [`float`] and [`floats`] write for a value past the binary32
-/// range: the attribute line that holds it is left out, and the attribute
-/// takes its fallback value. The `PhysX` placeholders use `U+0001`.
 const PAST_RANGE_VALUE: &str = "\u{2}";
 
-/// One open block.
 #[derive(Debug)]
 struct Block {
     /// The prim name, or `None` for a block that is not a named prim.
@@ -50,22 +35,14 @@ struct Block {
     rounded: usize,
 }
 
-/// What [`Emitter::finish`] returns.
 #[derive(Debug, Default)]
 pub(super) struct Finished {
     pub(super) text: String,
     pub(super) depth: usize,
     pub(super) has_physx_placeholders: bool,
-    /// The paths of the prims left out because their geometry holds a
-    /// point past the binary32 range.
     pub(super) prims: Vec<String>,
-    /// The attributes left out because their value is past the binary32
-    /// range, each as `prim.attribute`, or as the attribute name outside
-    /// every prim.
     pub(super) values: Vec<String>,
-    /// The points written that binary32 rounds, in the prims written.
     pub(super) rounded: usize,
-    /// The values held beside the text ([`Emitter::holding`]).
     pub(super) stored: Vec<Value>,
 }
 
@@ -102,9 +79,6 @@ pub(super) struct Emitter {
 }
 
 impl Emitter {
-    /// An emitter that holds the value of each numeric array beside the
-    /// text and writes [`STORED`] and its index in its place, for
-    /// [`crate::text::grammar::parse_written_layer`] to read.
     pub(crate) fn holding() -> Self {
         Self {
             stored: Some(Vec::new()),
@@ -120,15 +94,11 @@ impl Emitter {
         self.depth
     }
 
-    /// Prepare numeric properties at relative indentation. Properties
-    /// outside the binary32 range need the enclosing prim to record losses.
     #[cfg(test)]
     pub(super) fn properties(holding: bool, write: impl FnOnce(&mut Self)) -> Option<Finished> {
         Self::properties_at_depth(0, holding, write)
     }
 
-    /// Prepare numeric properties indented for `depth`. When appended at the
-    /// same depth on a non-holding emitter, the formatted buffer moves in O(1).
     pub(super) fn properties_at_depth(
         depth: usize,
         holding: bool,
@@ -152,8 +122,6 @@ impl Emitter {
         Some(finished)
     }
 
-    /// Append prepared properties at the current depth, numbering held
-    /// arrays after all properties already emitted in scene order.
     pub(super) fn append(&mut self, properties: Finished) {
         self.left_out.has_physx_placeholders |= properties.has_physx_placeholders;
         match self.blocks.last_mut() {
@@ -197,11 +165,26 @@ impl Emitter {
     }
 }
 
-/// Chunked layer output returned without flattening into one contiguous buffer.
 pub(super) struct ChunkedLayer {
     pub(super) chunks: Vec<String>,
     pub(super) meta: Finished,
     pub(super) stream_rollback: bool,
+}
+
+impl ChunkedLayer {
+    /// The layer with its chunks joined into one text.
+    pub(super) fn into_text(mut self) -> Finished {
+        let text = if self.chunks.len() <= 1 {
+            self.chunks.pop().unwrap_or_default()
+        } else {
+            let mut text = String::with_capacity(self.chunks.iter().map(String::len).sum());
+            for chunk in self.chunks {
+                text.push_str(&chunk);
+            }
+            text
+        };
+        Finished { text, ..self.meta }
+    }
 }
 
 /// Live streaming destination for flushed USDA chunks.
@@ -263,10 +246,6 @@ impl<'a> StreamState<'a> {
 }
 
 impl Emitter {
-    /// Drains completed chunks into `stream` without waiting for `layer()` to
-    /// finish. Leaves any block already marked past-range in memory so it can
-    /// roll back cleanly; latches `stream.aborted` if a rollback or rewrite
-    /// condition has already occurred.
     pub(super) fn drain_to_stream(
         &mut self,
         stream: &mut StreamState<'_>,
@@ -301,7 +280,6 @@ impl Emitter {
         debug_assert_eq!(self.past_len, 0);
     }
 
-    /// Consumes the emitter without concatenating its chunks into one `String`.
     pub(super) fn into_chunks(mut self) -> ChunkedLayer {
         if !self.text.is_empty() {
             self.chunks.push(self.text);
@@ -320,26 +298,9 @@ impl Emitter {
 }
 
 impl Emitter {
-    /// The text, and what was left out because the layer does not state it.
     pub(crate) fn finish(self) -> Finished {
         debug_assert_eq!(self.drained_len, 0, "cannot finish a drained Emitter");
-        let text = if self.chunks.is_empty() {
-            self.text
-        } else {
-            let mut out = String::with_capacity(self.past_len + self.text.len());
-            for chunk in self.chunks {
-                out.push_str(&chunk);
-                drop(chunk);
-            }
-            out.push_str(&self.text);
-            out
-        };
-        Finished {
-            text,
-            depth: 0,
-            stored: self.stored.unwrap_or_default(),
-            ..self.left_out
-        }
+        self.into_chunks().into_text()
     }
 
     fn total_len(&self) -> usize {
@@ -389,7 +350,6 @@ impl Emitter {
         self.text.truncate(local - self.past_len);
     }
 
-    /// Writes one indented line.
     pub(crate) fn line(&mut self, content: &str) {
         if self.skipping {
             self.skipping = content != ")";
@@ -431,8 +391,6 @@ impl Emitter {
         self.text.push('\n');
     }
 
-    /// Records the attribute of the line `content`, which is not written,
-    /// and leaves out the metadata block the line opens.
     fn leave_out(&mut self, content: &str) {
         let head = content.split(" = ").next().unwrap_or(content).trim();
         let attribute = head.rsplit(' ').next().unwrap_or(head);
@@ -449,8 +407,6 @@ impl Emitter {
         self.skipping = content.ends_with(" (");
     }
 
-    /// Records a point written in the innermost block that binary32
-    /// rounds.
     pub(crate) fn rounded_point(&mut self) {
         match self.blocks.last_mut() {
             Some(block) => block.rounded += 1,
@@ -510,12 +466,10 @@ impl Emitter {
         }
     }
 
-    /// Names the prim whose block opens next; its head starts here.
     pub(crate) fn name_next(&mut self, name: &str) {
         self.pending = Some((name.to_owned(), self.total_len(), false));
     }
 
-    /// The path of the innermost open prim.
     pub(crate) fn path(&self) -> String {
         let mut path = String::new();
         for name in self.blocks.iter().filter_map(|block| block.name.as_ref()) {
@@ -525,8 +479,6 @@ impl Emitter {
         path
     }
 
-    /// Writes `head = [` then `items`, wrapped, then `]` and `tail`. An
-    /// item past the binary32 range leaves the attribute out.
     pub(crate) fn array(&mut self, head: &str, items: &[String], tail: &str) {
         if items.iter().any(|item| item.contains(PAST_RANGE_VALUE)) {
             self.line(&format!("{head} = {PAST_RANGE_VALUE}{tail}"));
@@ -547,9 +499,6 @@ impl Emitter {
         self.line(&format!("]{tail}"));
     }
 
-    /// Writes numeric items as [`Self::array`] writes their texts, each as
-    /// `format` writes it. A holding emitter holds the numbers of the items
-    /// instead where each item states its numbers.
     pub(crate) fn values<T: Copy + Sync>(
         &mut self,
         head: &str,
@@ -657,8 +606,6 @@ impl Emitter {
                 },
             );
         } else if !checked {
-            // Write clean numeric/token rows directly into `self.text` without
-            // a scratch line buffer or marker scans.
             for (index, values) in items.chunks(VALUES_PER_LINE).enumerate() {
                 self.reserve(indent + values.len() * 24 + 2);
                 push_spaces(&mut self.text, indent);
@@ -703,7 +650,6 @@ pub(crate) trait Format<T>: Sync {
 
 const PAIRS:&[u8;200]=b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
 
-/// Integers in decimal digits, and tuples of them.
 pub(crate) struct Integers;
 
 impl Format<u32> for Integers {
@@ -751,7 +697,6 @@ impl<const N: usize> Format<[u32; N]> for Integers {
     }
 }
 
-/// One integer for every item.
 pub(crate) struct Constant(pub(crate) u32);
 
 impl<T> Format<T> for Constant {
@@ -770,7 +715,6 @@ impl<T> Format<T> for Constant {
     }
 }
 
-/// One pre-quoted static token for every item.
 pub(crate) struct ConstToken(pub(crate) &'static str);
 
 impl<T> Format<T> for ConstToken {
@@ -787,7 +731,6 @@ impl<T> Format<T> for ConstToken {
     }
 }
 
-/// A boolean formatted as one of two pre-quoted static tokens.
 pub(crate) struct BoolToken(pub(crate) &'static str, pub(crate) &'static str);
 
 impl Format<bool> for BoolToken {
@@ -800,8 +743,6 @@ impl Format<bool> for BoolToken {
     }
 }
 
-/// Binary64 values as [`push_real`] writes them, a negative zero as zero,
-/// and tuples of them.
 pub(crate) struct Reals;
 
 impl Format<f64> for Reals {
@@ -831,19 +772,12 @@ impl<const N: usize> Format<[f64; N]> for Reals {
     }
 }
 
-/// Tuples of values rounded to binary32, a value past the binary32 range
-/// written as the marker the field holds.
 pub(crate) struct Binary32(&'static str);
 
-/// Points of a prim's geometry: a point past the binary32 range leaves the
-/// prim out ([`point32`]).
 pub(crate) const POINTS: Binary32 = Binary32(PAST_RANGE_POINT);
 
-/// `float` tuples: a value past the binary32 range leaves the attribute out
-/// ([`floats`]).
 pub(crate) const FLOATS: Binary32 = Binary32(PAST_RANGE_VALUE);
 
-/// Pre-checked `float` tuples known to stay within binary32 range.
 pub(crate) struct FloatsClean;
 
 pub(crate) const FLOATS_CLEAN: FloatsClean = FloatsClean;
@@ -869,7 +803,6 @@ impl<const N: usize> Format<[f64; N]> for FloatsClean {
     }
 }
 
-/// Pre-rounded, pre-checked binary32 point tuples.
 pub(crate) struct PointsF32;
 
 pub(crate) const POINTS_F32: PointsF32 = PointsF32;
@@ -919,7 +852,6 @@ impl<const N: usize> Format<[f64; N]> for Binary32 {
     }
 }
 
-/// `value` with a negative zero written as zero.
 fn unsigned_zero(value: f64) -> f64 {
     if value == 0.0 {
         0.0
@@ -928,9 +860,6 @@ fn unsigned_zero(value: f64) -> f64 {
     }
 }
 
-/// The layer text `text` without the attribute lines whose value is the
-/// asset path of one of `paths`, with the metadata block each opens: each
-/// attribute takes its fallback value.
 pub(crate) fn without_assets(text: &str, paths: &[String]) -> String {
     let values: Vec<String> = paths.iter().map(|path| asset(path)).collect();
     let mut out = String::with_capacity(text.len());
@@ -955,27 +884,19 @@ pub(crate) fn without_assets(text: &str, paths: &[String]) -> String {
     out
 }
 
-/// What [`cut_links`] left out.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Cut {
-    /// The text without them.
     pub(super) text: String,
-    /// The prims left out because they need a prim left out: a joint that
-    /// names it, and a prim whose composition arc reaches it.
     pub(super) needing: Vec<String>,
-    /// Each link target left out, as `prim.property <target>`.
     pub(super) links: Vec<String>,
 }
 
-/// A prim of the text [`cut_links`] reads.
 struct Prim {
     path: String,
     /// Whether the prim is a joint: it needs each prim it names.
     joint: bool,
 }
 
-/// Whether the trimmed line `line` states a composition arc: the prim
-/// composes the prims it targets, so it needs each of them.
 fn composes(line: &str) -> bool {
     let head = line.split(" = ").next().unwrap_or_default();
     let mut words = head.split_whitespace();
@@ -987,7 +908,6 @@ fn composes(line: &str) -> bool {
         && matches!(last, "references" | "inherits" | "specializes" | "payload")
 }
 
-/// Whether `path` is one of `prims` or below one.
 fn below(path: &str, prims: &BTreeSet<&str>) -> bool {
     prims.contains(path)
         || path
@@ -995,7 +915,6 @@ fn below(path: &str, prims: &BTreeSet<&str>) -> bool {
             .any(|(i, _)| prims.contains(&path[..i]))
 }
 
-/// The lines of `needs` whose target is `path` or below it.
 fn lines_below<'a>(
     needs: &'a BTreeMap<&str, Vec<usize>>,
     path: &str,
@@ -1008,7 +927,6 @@ fn lines_below<'a>(
     needs.get(path).into_iter().chain(nested).flatten().copied()
 }
 
-/// The type and name of the prim whose head is the trimmed line `line`.
 fn prim_head(line: &str) -> Option<(&str, &str)> {
     let (keyword, rest) = line.split_once(' ')?;
     if !matches!(keyword, "def" | "over" | "class") {
@@ -1019,8 +937,6 @@ fn prim_head(line: &str) -> Option<(&str, &str)> {
     Some((kind.trim(), name))
 }
 
-/// The prim paths `line` targets in this layer: each `<path>` outside a
-/// string that no asset path precedes.
 fn targets(line: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut quoted = false;
@@ -1048,16 +964,10 @@ fn targets(line: &str) -> Vec<&str> {
     out
 }
 
-/// The prim part of the path `target`.
 fn prim_of(target: &str) -> &str {
     target.split('.').next().unwrap_or(target)
 }
 
-/// `text` without each link whose target is a prim of `left_out`, a prim
-/// below one, or a property of either: a link list keeps its other targets,
-/// and a line whose targets are all left out is not written. A joint that
-/// names such a prim, and a prim whose composition arc reaches one, needs
-/// it, so it is left out too, as are the links that name it.
 pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
     if left_out.is_empty() {
         return Cut {
@@ -1096,7 +1006,6 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
         owners.push(pending.or_else(|| stack.iter().rev().find_map(|block| *block)));
     }
     let mut gone: BTreeSet<_> = left_out.iter().map(String::as_str).collect();
-    // The lines through which their prim needs each target.
     let mut needs: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (at, (line, owner)) in lines.iter().zip(&owners).enumerate() {
         if owner.is_some_and(|index| prims[index].joint || composes(line.trim())) {
@@ -1212,7 +1121,6 @@ pub(super) fn quoted(text: &str) -> String {
     out
 }
 
-/// The lowercase hexadecimal digit of a value below 16.
 fn hex_digit(value: u32) -> char {
     char::from_digit(value, 16).unwrap_or('0')
 }
@@ -1244,7 +1152,6 @@ pub(super) fn identifier(name: &str) -> String {
     out
 }
 
-/// Unique sibling names.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Names {
     taken: TakenNames,
@@ -1257,14 +1164,12 @@ impl Names {
         self.taken.take(name);
     }
 
-    /// `base` made an identifier and made unique among the names taken.
     pub(crate) fn unique(&mut self, base: &str) -> String {
         let name = self.taken.unique(&identifier(base), "_", 1);
         self.given.push(name.clone());
         name
     }
 
-    /// The first name [`Self::unique`] gave.
     pub(crate) fn first(&self) -> Option<&str> {
         self.given.first().map(String::as_str)
     }
@@ -1282,16 +1187,13 @@ fn non_finite(value: f64) -> &'static str {
     }
 }
 
-/// A binary64 value in the shortest text that reads back to it.
 pub(super) fn real(value: f64) -> String {
     let mut out = String::new();
     push_real(&mut out, value);
     out
 }
 
-/// Appends `arguments` formatted to `out`.
 pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_>) {
-    // A `String` accepts every write.
     std::fmt::Write::write_fmt(out, arguments).unwrap_or(());
 }
 
@@ -1299,7 +1201,6 @@ pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_
 /// `2^23` so integer halfway ties never enter the fast path.
 const LARGEST_ZMIJ_F32: f64 = 8_388_608.0;
 
-/// Appends [`real`] of `value` to `out`.
 pub(super) fn push_real(out: &mut String, value: f64) {
     if !value.is_finite() {
         out.push_str(non_finite(value));
@@ -1335,14 +1236,12 @@ pub(super) fn push_real(out: &mut String, value: f64) {
     }
 }
 
-/// A binary32 value in the shortest text that reads back to it.
 pub(super) fn real32(value: f32) -> String {
     let mut out = String::new();
     push_real32(&mut out, value);
     out
 }
 
-/// Appends [`real32`] of `value` to `out`.
 fn push_real32(out: &mut String, value: f32) {
     if !value.is_finite() {
         out.push_str(non_finite(f64::from(value)));
@@ -1377,20 +1276,16 @@ fn push_real32(out: &mut String, value: f32) {
     }
 }
 
-/// Whether `value` is finite and past the binary32 range.
 pub(super) fn past_binary32(value: f64) -> bool {
     value.is_finite() && !crate::text::value::round_f32(value).is_finite()
 }
 
-/// `value` rounded to binary32, or `past_range` for a finite value past
-/// the binary32 range.
 fn binary32(value: f64, past_range: &str) -> String {
     let mut out = String::new();
     push_binary32(&mut out, value, past_range);
     out
 }
 
-/// Appends [`binary32`] of `value` to `out`.
 fn push_binary32(out: &mut String, value: f64, past_range: &str) {
     if past_binary32(value) {
         out.push_str(past_range);
@@ -1399,7 +1294,6 @@ fn push_binary32(out: &mut String, value: f64, past_range: &str) {
     }
 }
 
-/// Appends a tuple of `values`, each as [`binary32`] writes it, to `out`.
 fn push_binary32_tuple(out: &mut String, values: &[f64], past_range: &str) {
     out.push('(');
     for (at, value) in values.iter().enumerate() {
@@ -1411,46 +1305,36 @@ fn push_binary32_tuple(out: &mut String, values: &[f64], past_range: &str) {
     out.push(')');
 }
 
-/// A `float` attribute value: `value` rounded to binary32. A value past
-/// the binary32 range leaves its attribute out ([`Emitter`]).
 pub(super) fn float(value: f64) -> String {
     binary32(value, PAST_RANGE_VALUE)
 }
 
-/// A `float` tuple value, each component rounded to binary32. A component
-/// past the binary32 range leaves its attribute out ([`Emitter`]).
 pub(super) fn floats(values: &[f64]) -> String {
     let mut out = String::new();
     push_floats(&mut out, values);
     out
 }
 
-/// Appends [`floats`] of `values` to `out`.
 pub(super) fn push_floats(out: &mut String, values: &[f64]) {
     push_binary32_tuple(out, values, PAST_RANGE_VALUE);
 }
 
-/// A point of a prim's geometry, each coordinate rounded to binary32. A
-/// coordinate past the binary32 range leaves the prim out ([`Emitter`]).
 pub(super) fn point32(values: &[f64]) -> String {
     let mut out = String::new();
     push_point32(&mut out, values);
     out
 }
 
-/// Appends [`point32`] of `values` to `out`.
 pub(super) fn push_point32(out: &mut String, values: &[f64]) {
     push_binary32_tuple(out, values, PAST_RANGE_POINT);
 }
 
-/// A tuple of binary64 values.
 pub(super) fn tuple(values: &[f64]) -> String {
     let mut out = String::new();
     push_tuple(&mut out, values);
     out
 }
 
-/// Appends [`tuple`] of `values` to `out`.
 pub(super) fn push_tuple(out: &mut String, values: &[f64]) {
     out.push('(');
     for (at, value) in values.iter().enumerate() {
@@ -1462,7 +1346,6 @@ pub(super) fn push_tuple(out: &mut String, values: &[f64]) {
     out.push(')');
 }
 
-/// A tuple of binary32 values.
 pub(super) fn tuple32(values: &[f32]) -> String {
     format!(
         "({})",

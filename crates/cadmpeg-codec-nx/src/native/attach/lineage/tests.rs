@@ -12,8 +12,6 @@ const PLANE: u16 = 50;
 const FACE_XMT: u32 = 20;
 const SURFACE: u32 = 21;
 
-/// One GROUP that holds the face: its node index, the change that creates
-/// it, and the change that creates the face's membership.
 #[derive(Clone, Copy)]
 struct Held {
     group: u32,
@@ -33,8 +31,6 @@ const fn list_record(group: u32) -> u32 {
     group + 100
 }
 
-/// The history of a partition with one face that `groups` hold, whose
-/// changes are numbered from `1` at the change after the initial mark.
 fn history(face: usize, surface: usize, groups: &[Held]) -> PartitionHistory {
     let last = groups
         .iter()
@@ -117,8 +113,6 @@ fn member(group: u32) -> ParasolidGroupMember {
     }
 }
 
-/// The lineage of the face, where the feature named for each GROUP's node
-/// index is the one feature that names the GROUP.
 fn lineage(face: usize, surface: usize, groups: &[Held]) -> Option<EntityLineage> {
     let history = history(face, surface, groups);
     Claims {
@@ -146,24 +140,18 @@ fn expected(maker: u32, modifiers: &[u32], collectors: &[u32]) -> EntityLineage 
     }
 }
 
-/// The feature of the GROUP that the entity's own change creates made the
-/// entity, and the later GROUPs modify it in main-line order, which is not
-/// the order of the claims.
 #[test]
 fn later_groups_modify_the_entity_in_main_line_order() {
     let groups = [held(12, 4, 4), held(11, 3, 3), held(10, 1, 1)];
     assert_eq!(lineage(1, 1, &groups), Some(expected(10, &[11, 12], &[])));
 }
 
-/// A GROUP that is older than the entity collects it.
 #[test]
 fn an_older_group_collects_an_entity_on_a_new_surface() {
     let groups = [held(10, 1, 2), held(11, 2, 2)];
     assert_eq!(lineage(2, 2, &groups), Some(expected(11, &[], &[10])));
 }
 
-/// A face on a surface that is older than the face can be a piece of an
-/// older face, which no record states.
 #[test]
 fn an_older_group_does_not_collect_a_face_on_an_older_surface() {
     let groups = [held(10, 1, 2), held(11, 2, 2)];
@@ -177,14 +165,11 @@ fn groups_of_one_change_have_no_order() {
     assert_eq!(lineage(1, 1, &later), None);
 }
 
-/// No GROUP of the entity's own change names a maker.
 #[test]
 fn an_entity_older_than_each_of_its_groups_has_no_maker() {
     assert_eq!(lineage(1, 1, &[held(10, 2, 2), held(11, 3, 3)]), None);
 }
 
-/// A membership that a later change adds to a GROUP is not the GROUP's own
-/// change.
 #[test]
 fn a_membership_later_than_its_group_and_entity_states_no_part() {
     assert_eq!(lineage(1, 1, &[held(10, 1, 1), held(11, 2, 3)]), None);
@@ -208,8 +193,6 @@ fn group_use(write: &str, group: u32) -> FeatureBodyWriteGroupPartitionUse {
     }
 }
 
-/// The lineages of the face that GROUP 10 creates and GROUP 11 takes later,
-/// for body writes that name the GROUPs.
 fn written(
     writes: &[(&str, u32, Option<&str>)],
     lines: &MainLines,
@@ -230,8 +213,6 @@ fn written(
     lineages(&uses, &writers, &members, lines)
 }
 
-/// A GROUP that body writes of several operations name, or that an operation
-/// without a feature names, states no feature for the entity.
 #[test]
 fn a_group_states_a_feature_only_where_one_feature_names_it() {
     let groups = [held(10, 1, 1), held(11, 2, 2)];

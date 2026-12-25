@@ -9,7 +9,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use crate::container::{AlibreContainer, SAB_STREAM, STEP_STREAM};
 use crate::AlibreCodec;
 
-/// Accepts a decode result or a typed refusal. A panic is the failure.
 fn returned<T>(_: T) {}
 
 fn exercise(bytes: &[u8]) {

@@ -11,7 +11,6 @@ use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{Graph, Node};
 
-/// Fixed lengths of the analytic fixtures; every fixture is a compact record.
 struct FixtureLayout;
 
 impl FixedLayout for FixtureLayout {
@@ -63,7 +62,6 @@ impl FixedLayout for FixtureLayout {
     }
 }
 
-/// What `read` gives for each node of the graph of `stream`.
 fn carriers<T>(stream: &[u8], read: impl Fn(&Node) -> Option<T>) -> Vec<T> {
     Graph::parse(stream, &FixtureLayout)
         .nodes()
@@ -79,7 +77,6 @@ fn analytic_curves(stream: &[u8]) -> Vec<cadmpeg_ir::geometry::CurveGeometry> {
     carriers(stream, Node::curve_geometry)
 }
 
-/// A compact analytic record of `len` bytes with XMT 2 and sense `+`.
 fn analytic_record(tag: u8, len: usize) -> Vec<u8> {
     let mut bytes = record(tag, len);
     put_ref(&mut bytes, 2, 2);
@@ -191,8 +188,6 @@ fn a_complete_invalid_analytic_frame_owns_its_bytes() {
     put_ref(&mut stream, 2, 2);
     stream[18] = b'+';
 
-    // A valid LINE-looking record begins inside the complete PLANE frame. The
-    // outer plane remains invalid because its normal reads the line origin.
     stream[24] = 0;
     stream[25] = 0x1e;
     put_ref(&mut stream, 26, 3);

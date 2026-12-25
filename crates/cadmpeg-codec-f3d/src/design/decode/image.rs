@@ -46,7 +46,6 @@ pub(crate) fn embedded_image_asset(
     )
 }
 
-/// Decode image scopes in their owning streams, ordered by native identity.
 pub(super) fn decode_scoped_images<T>(
     scan: &ContainerScan,
     scopes: &[crate::records::feature::scope::DesignParameterScope],

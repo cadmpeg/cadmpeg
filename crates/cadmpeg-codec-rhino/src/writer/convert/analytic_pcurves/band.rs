@@ -20,17 +20,12 @@ use super::{
     chained, coedge_trace, is_bare_ring, joint_tolerance, parameter_line, position, Line, Trace,
 };
 
-/// A seam edge that the writer adds to a band face: the face, the edge, and
-/// the two ring vertices that the edge joins.
 pub(in crate::writer) struct Seam {
     pub(in crate::writer) face: String,
     pub(in crate::writer) edge: String,
     pub(in crate::writer) vertices: [String; 2],
 }
 
-/// The records that close a band face in the parameters of its surface: a
-/// generator line between its two ring vertices, its edge, the two coedges
-/// that use it, and the one loop that the face's two ring loops become.
 pub(super) struct Band {
     face: String,
     kept: LoopId,
@@ -42,7 +37,6 @@ pub(super) struct Band {
 }
 
 impl Band {
-    /// Adds the seam records to `ir` and joins the face's two loops into one.
     pub(super) fn add_to(self, ir: &mut CadIr) -> Seam {
         let geometry = &mut ir.geometry;
         let seam = Seam {
@@ -82,18 +76,6 @@ impl Band {
     }
 }
 
-/// The seam of a band face and the traces of its one joined loop. A band
-/// face lies on a cylinder or a cone, states its two loops in full, and each
-/// loop is one closed edge whose trace is a circle about the axis, with no
-/// stated vertex use. The seam is the line between the two vertices: its
-/// edge runs from the first loop's vertex to the second's. Its forward
-/// coedge follows the first ring and its reversed coedge follows the second,
-/// in the face's first loop. The face has no seam where the line misses the
-/// surface at a sample beyond the joint tolerance, where an identity of a
-/// seam record or of a pcurve of the joined loop is taken, or where the
-/// joined loop does not close in the parameters. The loop closes only where
-/// both vertices lie on one generator, within the joint tolerance, and the
-/// two rings run opposite ways about the axis.
 pub(super) fn seam(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,

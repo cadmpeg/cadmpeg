@@ -121,7 +121,6 @@ fn a_second_angle_is_the_start_and_a_symmetric_one_is_each_side() {
         revolve(&sides).span,
         Some(between(amount(0.4), amount(1.2)))
     );
-    // A start against a negative angle lies on the side of side one.
     two["second_side"]["angle"] = cadmpeg_core::json!(-0.4);
     let within = stated(&two);
     assert!(within.complete());
@@ -195,8 +194,6 @@ fn a_work_plane_target_is_a_plane() {
     assert_eq!(picks(reference(&at.inputs[0]))[0].target, datum(&plane));
 }
 
-/// A partial revolution about an axis along `direction`, whose axis group
-/// selects the origin Y axis, or a body edge that runs along +y.
 fn turned_about(direction: UnitVector3, edge: bool) -> Stated {
     let mut scope = revolution(&turn());
     let mut selected = scope.swept_selection.take().unwrap();
@@ -257,8 +254,6 @@ fn an_axis_against_its_selected_line_reverses_the_input() {
     assert_eq!(line.inputs[0].reversed, None);
 }
 
-/// An assumed axis direction charges its loss, and the side of the profile
-/// plane that the turn starts toward stays a native option.
 #[test]
 fn an_assumed_axis_direction_is_charged_and_keeps_the_stored_side() {
     for reversed in [false, true] {
@@ -366,15 +361,12 @@ fn two_targets_are_unread_limits_and_native_options() {
     assert_eq!(names(two), [131]);
 }
 
-/// A target group that the scope does not have is an unread selection.
 #[test]
 fn two_targets_without_groups_are_unread_selections() {
     let stated = stated(&to_targets(true));
     assert!(!stated.marked && stated.lost(BETWEEN_TARGETS) && stated.lost(TARGET));
 }
 
-/// The side of the profile directs the axis of a revolution that does not make
-/// a full turn.
 #[test]
 fn the_direction_of_the_axis_is_derived_where_the_side_gives_it() {
     let direction = json::to_value(axis().direction).unwrap();

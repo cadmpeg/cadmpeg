@@ -44,7 +44,6 @@ fn circular_pattern_axis_record_lists_one_entry_per_seed_member() {
         .with_fixture_layout(),
     )
     .unwrap();
-    // (second seed reference, second wrapper identity, separator, accepted)
     for (second_seed, second_identity, separator, accepted) in [
         (21, 503u64, true, true),
         (21, 503, false, true),

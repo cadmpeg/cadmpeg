@@ -233,7 +233,6 @@ mod tests {
         }
     }
 
-    /// A document whose one layer is `key`, named `name`, holding `item`.
     fn layered(key: &str, name: &str, item: PresentationItem) -> CadIr {
         let mut held = layer(key, None, None);
         held.name = name.into();
@@ -243,7 +242,6 @@ mod tests {
         ir
     }
 
-    /// The layer `key`, named `name`, validates while it holds a source item.
     #[track_caller]
     fn assert_source_layer_validates(key: &str, name: &str) {
         let item = PresentationItem::Source {
@@ -280,9 +278,6 @@ mod tests {
             .any(|finding| finding.check == Check::Presentation));
     }
 
-    /// A layer is hidden by its own `visible` or by a layer above it; a
-    /// missing parent ends the walk, and a cycle is hidden where one of its
-    /// layers is.
     #[test]
     fn a_hidden_layer_hides_the_layers_below_it() {
         let layers = vec![
@@ -385,7 +380,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");

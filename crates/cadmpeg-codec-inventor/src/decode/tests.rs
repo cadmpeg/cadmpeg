@@ -428,9 +428,6 @@ fn decode_distinguishes_container_only_from_untransferred_geometry() {
         .any(|loss| loss.code == InventorLossCode::GeometryKernelCarrierNotTransferred.kind()));
     let native_findings = validation_findings(decoded.ir());
     assert_eq!(native_findings.len(), 1, "{native_findings:#?}");
-    // The structural fixture has no readable registry body. The schema-31
-    // grammar is applied to it regardless of what the `RSeDb` streams declared,
-    // so what is reported is where that attempt stopped, not a version verdict.
     assert!(
         native_findings[0].message.contains("segment count"),
         "{native_findings:#?}"
@@ -456,7 +453,6 @@ fn decode_distinguishes_container_only_from_untransferred_geometry() {
             cadmpeg_ir::unknown::part::record_unreadable_kind(),
         ]
     );
-    // The fixture declares no database dialect and has an empty registry stream.
     assert!(container_only.report().losses[1]
         .message
         .contains("RSeSegInfo"));
@@ -529,8 +525,6 @@ fn design_records_project_from_design_depth() {
     assert_eq!(design.ir().scope(), DecodeDepth::Design.scope());
     assert_eq!(design.ir().design.parameters, full.ir().design.parameters);
 
-    // A geometry request stops before design projection: the same geometry,
-    // no design records.
     assert_eq!(geometry.report().depth(), DecodeDepth::Geometry);
     assert_eq!(geometry.ir().scope(), DecodeDepth::Geometry.scope());
     assert_eq!(geometry.ir().populated_arena(ArenaClass::Design), None);
@@ -643,7 +637,6 @@ fn parameter_literals_state_the_value_of_their_unit_record() {
     }
 }
 
-/// The canonical text of a projected parameter's neutral expression.
 fn parameter_expression_text(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> String {
     use cadmpeg_ir::design::expr::{print, Expression, Neutral};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
@@ -824,7 +817,6 @@ fn decodes_the_synthetic_primary_rse_envelope_end_to_end() {
     assert!(validation_findings(decoded.ir()).is_empty());
 }
 
-/// The `acis:` kernel layer one decode reported, with the losses beside it.
 fn kernel_layer_of(bytes: &[u8]) -> (cadmpeg_core::dialect::DialectMatch, Vec<String>) {
     let decoded = InventorCodec
         .decode(
@@ -951,8 +943,6 @@ fn binary_kernel_metadata_recovery_preserves_geometry_and_valid_tolerance_peers(
 
 #[test]
 fn an_unverified_acis_carrier_is_read_and_marked() {
-    // The band is not a gate: the carrier is framed and decoded, the kernel
-    // layer says which grammar was substituted, and the recovery is charged.
     let bytes = primary_envelope_fixture_with_kernel(
         EnvelopeDeclarations::default(),
         &acis_kernel_stream(70_000),
@@ -979,10 +969,6 @@ fn an_unverified_acis_carrier_is_read_and_marked() {
 
 #[test]
 fn an_unverified_acis_carrier_recovers_the_same_solid_as_a_verified_one() {
-    // The recovery is content, not a label: the same records under a band no
-    // `acis:` row verifies decode into the same geometry the verified band
-    // produces. An empty carrier would satisfy the admission assertions above
-    // without reading anything, so this case carries real records.
     let decode = |save_format_version: u32| {
         let bytes = primary_envelope_fixture_with_kernel(
             EnvelopeDeclarations::default(),
@@ -1008,8 +994,6 @@ fn an_unverified_acis_carrier_recovers_the_same_solid_as_a_verified_one() {
         "the substituted grammar read the same carriers"
     );
 
-    // And the recovery is still declared: the unverified band charges, the
-    // verified one does not.
     let charged = |decoded: &cadmpeg_ir::codec::DecodeResult| {
         decoded
             .report()
@@ -1265,8 +1249,6 @@ fn each_history_state_with_assumed_helix_axes_is_charged() {
     );
 }
 
-/// The messages of the selector losses that a decode of the primary fixture
-/// charges when its B-rep record stores `selector`.
 fn selector_loss_messages(brep_selector: Option<u32>) -> Vec<String> {
     let source = primary_envelope_fixture_with(EnvelopeDeclarations {
         brep_selector,

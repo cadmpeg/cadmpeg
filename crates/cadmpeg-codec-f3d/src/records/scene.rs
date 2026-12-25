@@ -5,7 +5,6 @@ use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
-/// Instance name of the occurrence-placement record that places the root component.
 pub(crate) const ROOT_INSTANCE_NAME: &[u8] = b"rootInstance";
 
 // resource-cap: MAX_PATH_ELEMENTS = 2
