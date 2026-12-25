@@ -2475,8 +2475,13 @@ curve.
 V1 Brep vertices are identified by trim-loop adjacency and the shared-edge
 permutations. The endpoint coordinates do not merge separate topological
 vertices. A vertex position is the arithmetic mean of its incident
-model-space edge endpoints, and its tolerance is the maximum incident edge
-tolerance.
+model-space edge endpoints. Its tolerance is the largest of the incident edge
+tolerances and of the distances from the position to those endpoints. An edge
+tolerance is the largest model-space tolerance of the trims on the edge.
+
+A boundary of type `-1` gives a loop without a role in CADIR. A permutation of
+another length than its trims pairs none of them; CADIR reports it and keeps
+each trim on its own edge.
 
 `TCODE_LEGACY_SHL` (`0x00010003`) contains one
 `TCODE_LEGACY_SHLSTUFF` (`0x00010103`):

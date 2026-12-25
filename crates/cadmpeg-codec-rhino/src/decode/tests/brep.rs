@@ -417,9 +417,9 @@ fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {
     let (mut data, mut raw) = source_shaped_plane_brep();
     raw.faces[0].reversed_surface = face_reversed;
     if proxy_reversed {
-        let line = raw.c2.slots[0].as_ref().expect("trim C2 curve").class_uuid;
+        let line = super::object_at(&raw.c2, 0).class_uuid;
         let range = super::append_line_payload(&mut data, [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], 2);
-        raw.c2.slots[0] = Some(super::child(line, range));
+        raw.c2[0] = Some(super::child(line, range));
         raw.trims[0].proxy_reversed = true;
         raw.trims[0].domain = super::finite_interval([-1.0, 0.0]);
     }
@@ -645,7 +645,7 @@ fn isolated_brep_vertices_are_owned_by_the_only_shell() {
 #[test]
 fn failed_trim_pcurve_does_not_discard_brep_topology() {
     let (mut data, raw) = source_shaped_plane_brep();
-    let pcurve = raw.c2.slots[1].as_ref().expect("C2 slot");
+    let pcurve = super::object_at(&raw.c2, 1);
     data[pcurve.class_data_range.start] = 0;
     let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate source-shaped Brep");
     let association = SourceObjectAssociation {
@@ -842,9 +842,9 @@ fn a_trim_on_a_revolution_keeps_its_source_angle() {
     let (mut data, mut raw) = source_shaped_plane_brep();
     let start = data.len();
     data.extend(crate::surfaces::tests::valid_revolution_payload(0x20));
-    raw.surfaces.slots = vec![Some(child(crate::surfaces::REV_SURFACE, start..data.len()))];
+    raw.surfaces = vec![Some(child(crate::surfaces::REV_SURFACE, start..data.len()))];
     let corners = [[4.0, 6.0], [9.0, 6.0], [4.0, 8.0]];
-    for (index, slot) in raw.c2.slots.iter_mut().enumerate() {
+    for (index, slot) in raw.c2.iter_mut().enumerate() {
         let [from, to] = [corners[index], corners[(index + 1) % 3]];
         let line = append_line_payload(&mut data, [from[0], from[1], 0.0], [to[0], to[1], 0.0], 2);
         let slot = slot.as_mut().expect("a C2 child");

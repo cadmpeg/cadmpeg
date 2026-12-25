@@ -4017,12 +4017,12 @@ fn stage_extrusion_caps(
 }
 
 #[derive(Debug)]
-struct BrepDraft {
+pub(crate) struct BrepDraft {
     kind: BrepTransferKind,
-    draft: ModelDraft<DraftAccounting>,
+    pub(crate) draft: ModelDraft<DraftAccounting>,
     links: Vec<String>,
-    warnings: Diagnostics,
-    typed_losses: Vec<LossNote>,
+    pub(crate) warnings: Diagnostics,
+    pub(crate) typed_losses: Vec<LossNote>,
 }
 
 impl Default for BrepDraft {
@@ -4043,17 +4043,17 @@ enum BrepTransferKind {
     FreeCarrierFallback,
 }
 
-struct BrepTransferInput<'a> {
-    expand: crate::mesh::MeshExpand<'a>,
-    data: &'a [u8],
-    archive: ArchiveVersion,
-    writer_version: Option<i64>,
-    brep: &'a crate::brep::ValidatedRawBrep,
-    key: &'a str,
-    association: &'a SourceObjectAssociation,
-    display: &'a ObjectDisplay,
-    scale: MillimeterScale,
-    mesh_budget: &'a mut crate::mesh::MeshBudget,
+pub(crate) struct BrepTransferInput<'a> {
+    pub(crate) expand: crate::mesh::MeshExpand<'a>,
+    pub(crate) data: &'a [u8],
+    pub(crate) archive: ArchiveVersion,
+    pub(crate) writer_version: Option<i64>,
+    pub(crate) brep: &'a crate::brep::ValidatedRawBrep,
+    pub(crate) key: &'a str,
+    pub(crate) association: &'a SourceObjectAssociation,
+    pub(crate) display: &'a ObjectDisplay,
+    pub(crate) scale: MillimeterScale,
+    pub(crate) mesh_budget: &'a mut crate::mesh::MeshBudget,
 }
 
 struct BrepCarrierInput<'a> {
@@ -4234,19 +4234,11 @@ fn stage_brep_carriers(
     }
     for (index, child) in raw
         .c3
-        .slots
         .iter()
         .enumerate()
         .filter_map(|(index, child)| child.as_ref().map(|child| (index, child)))
     {
-        let decoded = crate::curves::decode(
-            expand.ctx(),
-            data,
-            child.class_uuid,
-            child.class_data_range.clone(),
-            scale,
-            archive,
-        );
+        let decoded = child.decode(expand.ctx(), data, scale, archive);
         match decoded {
             Ok(crate::curves::DecodedGeometry::Curve { curve }) => {
                 append_curve_warnings(
@@ -4287,19 +4279,11 @@ fn stage_brep_carriers(
     }
     for (index, child) in raw
         .surfaces
-        .slots
         .iter()
         .enumerate()
         .filter_map(|(index, child)| child.as_ref().map(|child| (index, child)))
     {
-        let decoded = crate::curves::decode(
-            expand.ctx(),
-            data,
-            child.class_uuid,
-            child.class_data_range.clone(),
-            scale,
-            archive,
-        );
+        let decoded = child.decode(expand.ctx(), data, scale, archive);
         match decoded {
             Ok(crate::curves::DecodedGeometry::Surface {
                 surface: crate::surfaces::DecodedSurface::Typed { geometry, derived },
@@ -4424,7 +4408,9 @@ fn stage_invalid_brep(
     Ok(finish_brep_fallback(carriers.staged, semantic_error))
 }
 
-fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::GeometryError> {
+pub(crate) fn stage_brep(
+    input: BrepTransferInput<'_>,
+) -> Result<BrepDraft, crate::curves::GeometryError> {
     let BrepTransferInput {
         expand,
         data,
@@ -5117,26 +5103,20 @@ fn decode_pcurves(
             let decoded = (|| -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
                 let child = raw
                     .c2
-                    .slots
                     .get(trim_curve)
                     .and_then(Option::as_ref)
                     .ok_or_else(|| {
                         crate::curves::error(trim.source_range.start, "trim C2 slot missing")
                     })?;
-                let decoded = crate::curves::decode_2d(
-                    ctx,
-                    data,
-                    child.class_uuid,
-                    child.class_data_range.clone(),
-                    archive,
-                )?;
-                let crate::curves::DecodedGeometry::Curve { curve } = decoded else {
+                let decoded = child.decode_2d(ctx, data, archive)?;
+                let crate::curves::DecodedGeometry::Curve { curve } = decoded.as_ref() else {
                     return Err(crate::curves::error(
                         trim.source_range.start,
                         "C2 child is not a curve",
                     ));
                 };
-                crate::curves::exact_nurbs(&curve, trim.source_range.start)
+                append_curve_warnings(ctx, &mut warnings, curve, format_args!("trim {index}"))?;
+                crate::curves::exact_nurbs(curve, trim.source_range.start)
             })();
             match decoded {
                 Ok(joined) => {
@@ -5831,7 +5811,7 @@ fn source_association(
 /// the display of the instance references it is decoded through. The layer of
 /// the object is a gate of its own: the presentation layer that lists it.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct ObjectDisplay {
+pub(crate) struct ObjectDisplay {
     name: Option<String>,
     color: Option<Color>,
     visible: Option<bool>,
