@@ -89,6 +89,7 @@ pub(crate) struct Document<'a> {
 }
 
 /// What the projection found that decides which losses the caller charges.
+#[derive(Default)]
 pub(crate) struct Projection {
     /// The features that the design states and that were read as native ones:
     /// the texts whose outline is a sketch.
