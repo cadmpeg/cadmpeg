@@ -246,19 +246,10 @@ fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool
     object.type_name == "Part::FeaturePython"
         && properties
             .iter()
-            .filter(|property| {
-                property.name == "Proxy" && property.type_name == "App::PropertyPythonObject"
-            })
-            .flat_map(|property| property.values())
-            .any(|value| {
-                matches!(
-                    (
-                        value.attributes.get("module").map(String::as_str),
-                        value.attributes.get("class").map(String::as_str),
-                    ),
-                    (Some("draftobjects.array"), Some("Array"))
-                        | (Some("draftobjects.pointarray"), Some("PointArray"))
-                )
+            .filter(|property| property.name == "Proxy")
+            .any(|proxy| {
+                proxy.is_python_class("draftobjects.array", "Array")
+                    || proxy.is_python_class("draftobjects.pointarray", "PointArray")
             })
 }
 

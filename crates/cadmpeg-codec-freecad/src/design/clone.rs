@@ -52,11 +52,7 @@ pub(super) fn is_clone(object: &ObjectRecord, properties: &[&PropertyRecord]) ->
 }
 
 fn names_clone(proxy: &PropertyRecord) -> bool {
-    proxy.type_name == "App::PropertyPythonObject"
-        && proxy.values().iter().any(|value| {
-            value.attributes.get("class").map(String::as_str) == Some("Clone")
-                && value.attributes.get("module").map(String::as_str) == Some("draftobjects.clone")
-        })
+    proxy.is_python_class("draftobjects.clone", "Clone")
 }
 
 /// The objects of `objects` that are clones outside a CAM job.

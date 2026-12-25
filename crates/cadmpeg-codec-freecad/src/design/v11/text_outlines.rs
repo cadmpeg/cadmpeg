@@ -195,14 +195,7 @@ fn is_text(feature: &ReadFeature, source: &Source<'_>) -> bool {
         && matches!(feature.operation, ReadOperation::Native(_))
         && source
             .property(&feature.object, "Proxy")
-            .filter(|proxy| proxy.type_name == "App::PropertyPythonObject")
-            .is_some_and(|proxy| {
-                proxy.values().iter().any(|value| {
-                    let attribute = |name| value.attributes.get(name).map(String::as_str);
-                    attribute("module") == Some("draftobjects.shapestring")
-                        && attribute("class") == Some("ShapeString")
-                })
-            })
+            .is_some_and(|proxy| proxy.is_python_class("draftobjects.shapestring", "ShapeString"))
 }
 
 /// The one object that a `PartDesign` extrusion or revolution takes whole as

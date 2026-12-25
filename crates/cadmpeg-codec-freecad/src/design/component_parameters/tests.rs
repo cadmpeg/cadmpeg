@@ -150,3 +150,27 @@ fn a_formula_of_an_absent_property_stays_a_dropped_reference() {
         FreecadLossCode::ParameterDependencyDropped
     ));
 }
+
+#[test]
+fn a_bound_flag_of_a_clone_has_a_parameter() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object name="Clone" type="Part::FeaturePython"/></Objects>
+<ObjectData Count="1"><Object name="Clone"><Properties Count="3">
+<Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkNsb25lIg==" encoded="yes" module="draftobjects.clone" class="Clone"/></Property>
+<Property name="Visibility" type="App::PropertyBool"><Bool value="true"/></Property>
+<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Visibility" expression="1 == 1"/></ExpressionEngine></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_valid_document(decoded.ir());
+    let flag = parameter(decoded.ir(), "fcstd:design:parameter#Clone:Visibility").unwrap();
+    assert_eq!(flag.value, Some(ParameterValue::Boolean(true)));
+    assert!(!is_charged(
+        &decoded,
+        FreecadLossCode::ParameterBindingUnheld
+    ));
+}
