@@ -241,6 +241,7 @@ fn end_spec(
         termination,
         reversed,
         travel,
+        direction: None,
         start_offset: None,
         start_face: None,
         start_entity: None,
@@ -255,6 +256,60 @@ fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) 
             .end_specs
             .insert(record.to_owned(), end_spec(termination, Some(false), None));
     })
+}
+
+/// The direction of `Boss`, a blind extrude of a sketch in the plane `z = 0`
+/// whose end spec names the direction `named` and has the reversal word
+/// `reversed`, and whether its side is charged as an assumption.
+fn directed(named: [f64; 3], reversed: bool) -> (Option<[f64; 3]>, bool) {
+    let boss = boss_with_read(&[("D1", "10")], None, |objects, record, read| {
+        read.sketches[0].placement = SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let spec = EndSpec {
+            direction: Some(named),
+            ..end_spec(Some(Termination::ThroughAll), Some(reversed), None)
+        };
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let along = match &boss.extrude.direction {
+        Some(ExtrudeDirection::Along { direction, .. }) => {
+            let direction = cadmpeg_ir::math::Vector3::from(direction.resolved.unwrap());
+            Some([direction.x, direction.y, direction.z])
+        }
+        Some(ExtrudeDirection::ProfileNormal { .. }) => None,
+        None => panic!("a direction"),
+    };
+    let assumed = boss.noted(SldprtLossCode::DesignExtrudeDirectionSideAssumed);
+    (along, assumed)
+}
+
+/// A named direction has the side of the profile normal that the reversal
+/// word gives, whichever way its own vector points.
+#[test]
+fn an_extrude_along_a_named_direction_keeps_the_side_of_its_reversal_word() {
+    assert_eq!(
+        directed([0.0, 0.6, 0.8], false),
+        (Some([0.0, 0.6, 0.8]), false)
+    );
+    assert_eq!(
+        directed([0.0, -0.6, -0.8], false),
+        (Some([0.0, 0.6, 0.8]), false)
+    );
+    assert_eq!(
+        directed([0.0, 0.6, 0.8], true),
+        (Some([0.0, -0.6, -0.8]), false)
+    );
+    // On the line of the profile normal the direction is that normal.
+    assert_eq!(directed([0.0, 0.0, -1.0], false), (None, false));
+    // In the profile plane the normal gives no side.
+    assert_eq!(
+        directed([1.0, 0.0, 0.0], true),
+        (Some([-1.0, 0.0, 0.0]), true)
+    );
 }
 
 fn ends(boss: &Boss) -> (&Limit<Length>, &Limit<Length>) {
@@ -421,6 +476,51 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
     }
 }
 
+/// An offset start of an extrude along a named direction takes its side from
+/// the profile normal, along which its dimension is measured, and is charged
+/// for it.
+#[test]
+fn an_offset_start_along_a_named_direction_takes_the_side_of_the_normal() {
+    let start = |span: [f64; 3], named: Option<[f64; 3]>| {
+        boss_with_read(
+            &[("D1", "10"), ("D19", "5")],
+            None,
+            |objects, record, read| {
+                read.sketches[0].placement = SketchPlacement::try_resolved(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap();
+                let spec = EndSpec {
+                    direction: named,
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span: Some(span),
+                    }),
+                    ..end_spec(Some(Termination::ThroughAll), Some(false), None)
+                };
+                objects.end_specs.insert(record.to_owned(), spec);
+            },
+        )
+    };
+    let charged = |boss: &Boss| boss.noted(SldprtLossCode::DesignExtrudeStartOffsetNormal);
+    let named = Some([0.0, 0.6, 0.8]);
+    for (span, along) in [([0.0, 0.0, 0.005], true), ([0.0, 0.0, -0.005], false)] {
+        let boss = start(span, named);
+        let parameter = boss.dimensions["D19"].clone();
+        let distance = if along {
+            Dimension::Parameter(parameter)
+        } else {
+            Dimension::Negated(parameter)
+        };
+        assert_eq!(boss.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
+        assert!(charged(&boss));
+    }
+    assert!(!charged(&start([0.0, 0.0, 0.005], None)));
+}
+
 /// An offset start whose dimension writes no span states no side, and so no
 /// origin, unless the offset is zero.
 #[test]
@@ -482,6 +582,7 @@ fn a_face_start_takes_its_face_as_the_origin() {
                     termination: Some(Termination::Blind { depth_m: None }),
                     reversed: Some(false),
                     travel: Some([0.0, 0.0, 1.0]),
+                    direction: None,
                     start_offset: None,
                     start_face: face,
                     start_entity: None,
@@ -532,6 +633,7 @@ fn a_blind_second_direction_without_a_dimension_ends_on_the_start_plane() {
                     termination: Some(first),
                     reversed: Some(false),
                     travel: None,
+                    direction: None,
                     start_offset: None,
                     start_face: None,
                     start_entity: None,
