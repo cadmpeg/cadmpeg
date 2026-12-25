@@ -66,8 +66,6 @@ use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Coedge, Face, FaceLoops, LoopBoundary, LoopRing};
 
-/// `ir` written, with the losses of the write and the document that reads
-/// back with no loss.
 fn written_and_read(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
     let (losses, bytes) = written(ir, IgesVersion::V5_3);
     (losses, decoded_with(&bytes, &[]))
@@ -86,7 +84,6 @@ macro_rules! test_ctx {
     };
 }
 
-/// Synthesizes `ir` in one encode session under the desktop limits.
 fn synthesize(ir: &CadIr, version: IgesVersion) -> Result<super::Synthesis, super::Unwritten> {
     crate::test_support::with_desktop_context(|ctx| {
         super::synthesize(
@@ -98,8 +95,6 @@ fn synthesize(ir: &CadIr, version: IgesVersion) -> Result<super::Synthesis, supe
     })
 }
 
-/// The file synthesized from `ir` with its losses and native dispositions,
-/// under desktop limits.
 pub(super) fn synthesis_and_dispositions(
     ir: &CadIr,
     version: IgesVersion,
@@ -120,7 +115,6 @@ pub(super) fn synthesis_and_dispositions(
     })
 }
 
-/// The losses of the plan that writes `ir` at `version`, and the written bytes.
 #[track_caller]
 pub(super) fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
     let plan = plan_at(version, ir, None).expect("the document is written");
@@ -130,8 +124,6 @@ pub(super) fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u
     (losses, bytes)
 }
 
-/// The report and the bytes of the write of `ir` at `version`, without source
-/// bytes.
 #[track_caller]
 pub(super) fn write_at(ir: &CadIr, version: IgesVersion) -> (ExportReport, Vec<u8>) {
     let plan = plan_at(version, ir, None).expect("the document is writable");
@@ -140,7 +132,6 @@ pub(super) fn write_at(ir: &CadIr, version: IgesVersion) -> (ExportReport, Vec<u
     (report, written)
 }
 
-/// Asserts that `decoded` reports no loss and that its neutral model is valid.
 #[track_caller]
 pub(super) fn assert_lossless_and_valid(decoded: &DecodeResult) {
     assert!(
@@ -153,7 +144,6 @@ pub(super) fn assert_lossless_and_valid(decoded: &DecodeResult) {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
-/// The coedges of the loops of `face`, in loop order.
 #[track_caller]
 fn face_coedges<'a>(read: &'a CadIr, face: &Face) -> Vec<&'a Coedge> {
     face.loops
@@ -170,8 +160,6 @@ fn face_coedges<'a>(read: &'a CadIr, face: &Face) -> Vec<&'a Coedge> {
         .collect()
 }
 
-/// The points of `support` at `steps` equal steps of each parameter curve of
-/// `coedges`, and the parameters of the two ends of each curve.
 #[track_caller]
 fn pcurve_samples(
     read: &CadIr,
@@ -217,7 +205,6 @@ fn pcurve_samples(
     (points, ends)
 }
 
-/// The position of each point of `ir`, in arena order.
 fn positions(ir: &CadIr) -> Vec<[f64; 3]> {
     ir.geometry
         .points
@@ -454,7 +441,6 @@ fn generation_timestamp_uses_the_declared_version_width() {
     );
 }
 
-/// A finite test value as the formatter's checked input.
 fn real(value: f64) -> FiniteReal {
     FiniteReal::new(value).expect("a finite test value")
 }
@@ -1091,8 +1077,6 @@ fn orthonormal_pair_repairs_skew_within_the_frame_tolerance() {
 
 #[test]
 fn orthonormal_pair_normalizes_an_admitted_axis_off_unit_length() {
-    // The frame admits an axis within 1e-9 of unit length; a Type 124 matrix
-    // is read at 17 significant digits.
     let frame = cadmpeg_ir::units::OrthonormalFrame3::new(
         Vector3::new(0.0, 0.0, 1.0 + 5.0e-10),
         Vector3::new(1.0, 0.0, 0.0),
@@ -1153,7 +1137,6 @@ fn generated_parameter_field_wider_than_a_card_is_refused() {
 
 #[test]
 fn generated_parameter_layout_uses_its_own_input_allowance() {
-    // Just over the 16 MiB retained allowance of a context with no input bytes.
     let payload_len = 16 * 1024 * 1024 + 1;
     let mut parameter_body = format!("{payload_len}H").into_bytes();
     parameter_body.extend(std::iter::repeat_n(b'A', payload_len));
@@ -1279,8 +1262,6 @@ fn revolution_sweep_that_overflows_between_finite_endpoints_is_refused() {
     assert!(!text.contains("not finite"));
 }
 
-/// A face that states `loops`, and a document that holds `ids` in order as
-/// one-coedge rings of that face.
 fn face_with_ring_loops(loops: FaceLoops, ids: [LoopId; 2]) -> (Face, CadIr) {
     let face_id = FaceId::mint("test:model:face#face").expect("valid identity");
     let face = Face {
@@ -1547,10 +1528,6 @@ fn decreasing_polyline_parameters_are_not_implemented() {
     );
 }
 
-/// The Type 104 parabola coefficient `-4f` of a finite focal distance
-/// between a quarter and a half of the largest finite `f64` is not finite,
-/// while the endpoints `(-2ft, ft^2)` are. It is refused, where it was
-/// written as `-inf`, which is no IGES real.
 #[test]
 fn parabola_coefficient_that_overflows_is_not_implemented() {
     test_ctx!(ctx);

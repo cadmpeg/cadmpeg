@@ -28,13 +28,11 @@ use super::super::vecmath::{add, coordinates, scale};
 use super::{point3, RevolutionPlan, SurfacePlan, SurfaceProcedure, TransferPlan};
 use crate::assemble::cgm_source;
 
-/// Direct geometry or a procedural surface construction.
 pub(super) enum B5SurfaceCarrier<'a> {
     Analytic(SurfaceGeometry),
     Procedural(B5ProceduralSurface<'a>),
 }
 
-/// Surface constructions that require procedural lowering.
 pub(super) enum B5ProceduralSurface<'a> {
     Unresolved,
     RollingBall {
@@ -50,7 +48,6 @@ pub(super) enum B5ProceduralSurface<'a> {
     },
 }
 
-/// Classify a surface into its direct geometry or procedural construction.
 pub(super) fn surface_carrier(surface: &B5Surface) -> B5SurfaceCarrier<'_> {
     match surface {
         B5Surface::Plane { origin, frame, .. } => {
@@ -149,7 +146,6 @@ pub(super) fn neutral_surface(
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                 record: Some(payload.clone()),
             }),
-            // The resolved extrusion is retained by the surface plan.
             procedure: { Some(SurfaceProcedure::Extrusion(Box::new(extrusion))) },
         });
     }
@@ -385,8 +381,6 @@ pub(in crate::families) fn revolve_nurbs(
     )
 }
 
-/// The arc along the parameter of a circular or elliptical profile over
-/// `interval`.
 fn profile_arc(profile: &B5Profile, interval: [f64; 2]) -> Option<RationalArc> {
     match profile {
         B5Profile::Line { .. } => None,
@@ -395,15 +389,10 @@ fn profile_arc(profile: &B5Profile, interval: [f64; 2]) -> Option<RationalArc> {
     }
 }
 
-/// The arc over the native parameter `interval`, which is the angle times
-/// `scale`.
 fn native_arc(interval: [f64; 2], scale: f64) -> Option<RationalArc> {
     crate::nurbs::bounded_arc(interval.map(|parameter| parameter / scale), interval)
 }
 
-/// Emit the referenced surfaces, their procedural definitions, and the offset
-/// procedural surfaces, returning the map from `object_id` to emitted
-/// [`SurfaceId`]. Consumes the planned surfaces out of the transfer plan.
 pub(super) fn emit_surfaces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -584,8 +573,6 @@ pub(super) fn emit_surfaces(
     Ok(surface_ids)
 }
 
-/// Several surfaces can name one directrix, which `stated_directrices` holds
-/// after its first surface.
 fn emit_extrusion_procedure(
     (ir, stated_directrices): (&mut CadIr, &mut HashSet<CurveId>),
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -753,7 +740,6 @@ mod tests {
         };
         let mut ir = CadIr::empty();
         let mut stated_directrices = std::collections::HashSet::new();
-        // Two surfaces name the same directrix object.
         for surface_object_id in [30, 31] {
             let surface_id =
                 SurfaceId::mint(format!("catia:test:surface#result-{surface_object_id}"))

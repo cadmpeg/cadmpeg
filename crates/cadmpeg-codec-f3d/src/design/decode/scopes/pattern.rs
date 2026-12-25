@@ -175,9 +175,6 @@ pub(super) fn linked_direction_losses(
     }).collect()
 }
 
-/// The assumption that the only direction record of `scope` belongs to
-/// direction two, when only direction two is active and no pattern payload
-/// assigns the record.
 pub(super) fn lone_direction_two_record_loss(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -188,8 +185,6 @@ pub(super) fn lone_direction_two_record_loss(
     let [record] = construction.directions() else {
         return None;
     };
-    // At count one, a block without a payload V direction reads only when it
-    // names the record as the record of direction two.
     let assigned = construction.secondary_direction().is_some()
         || (construction.u_count() == 1 && construction.distribution().is_some());
     if construction.active_directions() != [false, true]
@@ -206,9 +201,6 @@ pub(super) fn lone_direction_two_record_loss(
     )
 }
 
-/// The direction records of the active directions. A scope that stores both
-/// direction slots, direction one first, keeps the record of an inactive
-/// direction; every other record list is returned whole.
 fn active_direction_records(
     construction: &DesignRectangularPatternConstruction,
     directions: Vec<patterns::DesignRectangularPatternDirection>,
@@ -223,7 +215,6 @@ fn active_direction_records(
         .collect()
 }
 
-/// The direction records of a rectangular-pattern scope, in reference order.
 fn exact_rectangular_pattern_directions(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -260,8 +251,6 @@ fn exact_rectangular_pattern_directions(
     directions
 }
 
-/// The compact identity of the persistent entity selection at `record`, the
-/// selection operand of a direction record.
 fn selection_identity(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -333,7 +322,6 @@ fn exact_circular_pattern_axis(
     )
 }
 
-/// Length of a plain local reference with its zero tail.
 const PLAIN_REFERENCE_LEN: usize = 11;
 
 fn exact_pattern_direction_frame(
@@ -386,7 +374,6 @@ fn exact_pattern_direction_frame(
     let linked_unflagged = length == linked_extent::LEN;
     let linked_record = length == linked::LEN || linked_unflagged;
     let extent_form = length == compact_extent::LEN || linked_record;
-    // The typed spelling widens each reference before a field.
     let widened = |plain: usize| {
         let references = [
             compact::SELECTION_REFERENCE,
@@ -540,13 +527,11 @@ impl PayloadForm {
         crate::bytes::local_reference_target(bytes, at, self.typed)
     }
 
-    /// `offset` of the plain spelling, moved by the references before it.
     fn widened(self, offset: usize, references: &[usize]) -> usize {
         let before = references.iter().filter(|at| **at < offset).count();
         offset + before * (self.reference_len() - PLAIN_REFERENCE_LEN)
     }
 
-    /// Offset of a field of the payload prefix.
     fn prefix(self, offset: usize) -> usize {
         use crate::layout::rectangular_pattern_older_payload_prefix as older;
         use crate::layout::rectangular_pattern_payload_prefix as prefix;
@@ -566,8 +551,6 @@ impl PayloadForm {
         self.widened(offset, &references) - shorter
     }
 
-    /// Offset of a field of the distribution block that follows its body
-    /// references.
     fn block(self, offset: usize) -> usize {
         use crate::layout::rectangular_pattern_older_payload_distribution as older;
         use crate::layout::rectangular_pattern_payload_distribution as block;
@@ -580,7 +563,6 @@ impl PayloadForm {
         }
     }
 
-    /// Offset of a field of the payload suffix.
     fn suffix(self, offset: usize) -> usize {
         use crate::layout::rectangular_pattern_payload_suffix as suffix;
         self.widened(
@@ -713,8 +695,6 @@ struct PayloadFrame {
     suppressed: Located<Vec<u32>>,
 }
 
-/// Whether the payload prefix at `start` in the spelling `form` names the
-/// owners of `construction` and the U-direction record.
 fn payload_prefix_links(
     bytes: &[u8],
     start: usize,
@@ -756,8 +736,6 @@ fn payload_prefix_links(
         .all(|(offset, index)| form.reference(bytes, at(offset)) == Some(index))
 }
 
-/// Each pattern payload linked to `scope`, its owners, and the U-direction
-/// record, when the scope stores one.
 fn rectangular_pattern_payload_frames(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -851,8 +829,6 @@ fn exact_rectangular_pattern_secondary_direction(
     found
 }
 
-/// Whether `references`, the instance references of the pattern payload
-/// `payload`, name one instance record for each grid position except the seed.
 fn instance_references_omit_only_the_seed(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -902,11 +878,8 @@ fn exact_rectangular_pattern_distribution(
 ) -> Option<patterns::DesignRectangularPatternDistribution> {
     use crate::layout::rectangular_pattern_payload_distribution as layout;
     use crate::layout::rectangular_pattern_payload_prefix as prefix;
-    /// Bytes a four-byte zero run after one body reference moves the fixed fields back.
     const FOUR_ZERO_SHIFT: usize = 4;
 
-    // With direction one at count one, the block names the direction-two record,
-    // or the payload states direction two by its V displacement alone.
     let first = directions.first().map(|direction| direction.record_index);
     let v_direction = first.filter(|_| {
         directions.len() == 1 && construction.u_count() == 1 && construction.v_count() > 1
@@ -999,7 +972,6 @@ fn exact_rectangular_pattern_distribution(
     {
         return None;
     }
-    // A symmetric byte other than 0 or 1 leaves the distribution unread.
     let flag = |offset: usize| {
         let at = start + form.prefix(offset);
         let value = match bytes.get(at)? {
@@ -1028,7 +1000,6 @@ fn exact_rectangular_pattern_distribution(
     })
 }
 
-/// Outcome of the rectangular-pattern instance search.
 #[derive(Debug, PartialEq)]
 enum InstanceSearch {
     /// One exact instance run.
@@ -1039,7 +1010,6 @@ enum InstanceSearch {
     Capped(RectangularPatternSearchCap),
 }
 
-/// Searches the instance run under the value `limit` gives each local cap.
 fn exact_rectangular_pattern_instances(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -1204,13 +1174,9 @@ fn exact_rigid_transform_candidates(
     start: usize,
     end: usize,
 ) -> Option<Vec<TransformCandidate>> {
-    /// The single byte image of `1.0_f64`, the last lane of a rigid
-    /// transform's fixed `0 0 0 1` bottom row.
     const ONE_F64_LE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xF0, 0x3F];
     let last_exclusive = end.checked_sub(127)?;
     if start >= last_exclusive || end > bytes.len() {
-        // An exhaustive scan over this range finds nothing or aborts on its
-        // first out-of-bounds sixteen-lane read.
         return None;
     }
     let mut candidates = Vec::new();
@@ -1501,7 +1467,6 @@ fn most_direct_axes(
     candidates
 }
 
-/// Select one circular-pattern axis, preferring the explicit solved carrier.
 fn select_circular_pattern_axis(candidates: &[CircularPatternAxisCandidate]) -> Option<usize> {
     let mut inline = candidates.iter().enumerate().filter(|(_, candidate)| {
         matches!(
@@ -1519,10 +1484,7 @@ fn select_circular_pattern_axis(candidates: &[CircularPatternAxisCandidate]) -> 
     }
 }
 
-/// Longest wrapper or seed-member list admitted in an earlier circular-pattern axis record.
 const LEGACY_AXIS_LIST_LIMIT: u32 = 64;
-/// Bytes from the tail of an earlier circular-pattern axis record to its paired header,
-/// without the separator flag.
 const LEGACY_AXIS_TAIL_LEN: usize = 52;
 
 fn exact_legacy_circular_pattern_axis(

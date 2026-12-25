@@ -6,7 +6,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
 pub(super) fn prefix(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidence, CodecError> {
-    // The directory image of a source longer than the prefix has no local frame.
     let framed = root.window().starts_with(b"PK\x03\x04");
     let unproven = if framed {
         Confidence::Low

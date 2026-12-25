@@ -80,8 +80,6 @@ fn revolution_requires_three_strict_finite_intervals_on_all_routes() {
     );
 }
 
-/// Assert that replacing `field` of an admitted definition with `value` is
-/// rejected by both the definition and the carrier deserialization routes.
 fn reject_on_serde_routes<T: serde::Serialize>(
     valid: &ProceduralSurfaceDefinition,
     field: &str,

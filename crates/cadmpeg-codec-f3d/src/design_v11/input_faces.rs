@@ -158,8 +158,6 @@ pub(super) fn resolve(
     Ok(())
 }
 
-/// 5-arena indexed view of a resolved evaluation state (`bodies`, `regions`,
-/// `shells`, `faces`, `surfaces`).
 struct FaceState<'a> {
     bodies: FastMap<&'a str, &'a Body>,
     regions: FastMap<&'a str, &'a Region>,

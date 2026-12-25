@@ -31,24 +31,18 @@ use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, RegionRule, Winding};
 use crate::tolerance::{LOOP_DEGENERATE_RELATIVE_AREA, NESTING_SAMPLE_RELATIVE_DEVIATION};
 
-/// The parameter-plane polyline of a resolved ring loop and its own Green
-/// integral.
 pub(crate) struct LoopShape {
     pub(crate) points: Vec<[f64; 2]>,
-    /// The loop's model-space box diagonal.
     pub(crate) diagonal: f64,
-    /// `∮ (G(v) − G(b)) du` from the loop's own lowest `v`, in mm².
     pub(crate) integral: LoopIntegral,
     /// Whether `integral` was computed at full exact quadrature precision.
     pub(crate) integral_exact: bool,
 }
 
-/// A loop's own Green integral and its error estimate.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LoopIntegral {
     pub(crate) value: f64,
     pub(crate) error: f64,
-    /// The base `b` of the integral.
     pub(crate) base: f64,
 }
 
@@ -126,7 +120,6 @@ pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     winding
 }
 
-/// The traversal direction of a loop.
 pub(crate) fn winding(resolved: &ResolvedLoop<'_>, shape: Option<&LoopShape>) -> Winding {
     match resolved.kind {
         LoopKind::Vertex(_) => Winding::Point,
@@ -145,55 +138,33 @@ pub(crate) fn winding(resolved: &ResolvedLoop<'_>, shape: Option<&LoopShape>) ->
     }
 }
 
-/// One loop's role in the region and the orientation that puts the region
-/// on its left.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LoopRegion {
     pub(crate) role: LoopRole,
-    /// `+1` when the traversal already has the role's orientation, `−1`
-    /// when it runs against it, `0` for a loop that bounds no area.
     pub(crate) factor: f64,
 }
 
-/// The region of a face.
 pub(crate) struct Region {
     pub(crate) rule: RegionRule,
-    /// Per loop of the face, in face order.
     pub(crate) loops: Vec<LoopRegion>,
-    /// The base `v₀` of the inner area integral.
     pub(crate) base: f64,
     pub(crate) classification: Classification,
-    /// The cone apex, when it is a member of the region.
     pub(crate) apex: Option<Point3>,
-    /// The factor, 0 or 1, of the whole domain's area in the region's area:
-    /// 1 when the region reaches the domain's natural edges.
     pub(crate) exterior: f64,
-    /// What a region on a sphere or torus adds to its loops.
     pub(crate) closed: Option<ClosedRegion>,
 }
 
-/// What a region on a closed domain adds to its loops. The domain is
-/// `u ∈ [0, 2π)` by `v ∈ [base, base + span]`; Green's theorem on it adds
-/// the parts of the upper edge in the region to the loops' integrals.
 pub(crate) struct ClosedRegion {
-    /// The `u`-intervals of the upper edge `v = base + span` in the region.
     pub(crate) top: Vec<[f64; 2]>,
-    /// The cut of a doubly periodic domain.
     pub(crate) wrap: Option<Wrap>,
-    /// Which points of the domain are members.
     pub(crate) membership: Membership,
 }
 
-/// A doubly periodic domain cut at `v = base`: every piece's `v` is taken
-/// in `[base, base + period)`.
 pub(crate) struct Wrap {
     pub(crate) period: f64,
-    /// Per loop and piece, the piece parameters where the piece crosses
-    /// the cut.
     pub(crate) breaks: Vec<Vec<Vec<f64>>>,
 }
 
-/// Which points of a closed domain belong to a region.
 pub(crate) enum Membership {
     /// Every point.
     Whole,
@@ -202,7 +173,6 @@ pub(crate) enum Membership {
 }
 
 impl Membership {
-    /// Whether the parameter point `uv`, off the boundary, is a member.
     pub(crate) fn member(&self, uv: [f64; 2]) -> Outcome<bool> {
         match self {
             Self::Whole => Ok(true),
@@ -210,9 +180,6 @@ impl Membership {
         }
     }
 
-    /// Whether the region reaches the lower (`toward = −1`) or upper
-    /// (`toward = 1`) end of a domain whose `v` is not periodic, beyond
-    /// every boundary point.
     pub(crate) fn end(&self, toward: f64) -> Outcome<bool> {
         match self {
             Self::Whole => Ok(true),
@@ -221,15 +188,12 @@ impl Membership {
     }
 }
 
-/// What the region rules read beyond the loops' polylines.
 pub(crate) struct RegionInput<'a, 'ir> {
     pub(crate) eval: Eval<'a, 'ir>,
     pub(crate) context: FiniteContext,
-    /// Per loop and piece, whether the piece lies on a seam of the face.
     pub(crate) seams: &'a [Vec<bool>],
 }
 
-/// The ring loops of a face, or the first loop failure.
 fn ring_loops<'a, 'ir>(
     resolved: &'a ResolvedFace<'ir>,
 ) -> Measure<Vec<(usize, &'a ResolvedLoop<'ir>)>> {
@@ -251,8 +215,6 @@ fn invalid(message: &str) -> MeasureFailure {
     )
 }
 
-/// Classify the region of `face` from its resolved loops. `v_tolerance` is
-/// the allowance in units of `v`.
 pub(crate) fn classify(
     face: &Face,
     chart: &Chart<'_>,
@@ -303,7 +265,6 @@ pub(crate) fn classify(
     }
 }
 
-/// Nesting on an unbounded planar domain.
 fn planar(
     face: &Face,
     resolved: &ResolvedFace<'_>,
@@ -373,7 +334,6 @@ fn planar(
     })
 }
 
-/// Whether a loop's enclosed area is negligible against its own size.
 fn degenerate(shape: &LoopShape) -> bool {
     shape.points.len() < 3
         || shape.integral.value.abs()
@@ -403,8 +363,6 @@ fn loop_sample(points: &[[f64; 2]], closed: bool) -> Option<[f64; 2]> {
         .map(|(a, b)| [a[0].midpoint(b[0]), a[1].midpoint(b[1])])
 }
 
-/// Test each directed pair once. A non-outer loop may contain only the
-/// outer sample, which the hole-vs-hole check must ignore.
 fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> bool) -> Measure<usize> {
     let mut outer = None;
     let mut nested = Vec::new();
@@ -440,7 +398,6 @@ fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> bool) -> Measure<usize> 
     Ok(outer)
 }
 
-/// The computed outer loop against the stored classification.
 fn classification(face: &Face, resolved: &ResolvedFace<'_>, outer: usize) -> Classification {
     match &face.loops {
         FaceLoops::Unspecified { .. }

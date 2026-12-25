@@ -20,7 +20,6 @@ use crate::layout::archive_prefix;
 use crate::package::is_model_name;
 use crate::stream::{self, COMMENT_PREFIX};
 
-/// Length of the optional archive prefix that precedes a ZIP package.
 pub(crate) const ARCHIVE_PREFIX_LEN: usize = archive_prefix::LEN;
 
 /// Whether `bytes` begins with the fixed header and sentinel of the 92-byte
@@ -41,7 +40,6 @@ fn starts_with_prefix_head(bytes: &[u8]) -> bool {
             == Some(&archive_prefix::LABEL_VALUE)
 }
 
-/// How strongly a byte prefix names an eDrawings package or bare HSF stream.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     if stream::has_comment(prefix) {
         return Ok(Confidence::High);

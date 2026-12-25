@@ -16,7 +16,6 @@ use super::operand::{Links, ReadLinePick, ReadSelection};
 use super::{DesignReferenceGraph, PropertyRecord, MAX_SKETCH_RECORDS};
 use crate::native::{LinkTarget, ObjectRecord};
 
-/// The spacing of the instances of one run, in millimetres or degrees.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadSpacing {
     /// Mode 0: from the first instance to the last. A whole turn is from the
@@ -26,24 +25,15 @@ pub(super) enum ReadSpacing {
     Gaps(ReadGaps),
 }
 
-/// The gaps between the instances of one run.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadGaps {
-    /// `Offset`.
     pub(super) offset: FiniteReal,
-    /// `Spacings`, where it holds a value per gap. `None` is the value -1.
     pub(super) spacings: Vec<Option<FiniteReal>>,
-    /// `SpacingPattern`, repeated over the gaps. Empty where it holds less
-    /// than two values.
     pub(super) pattern: Vec<FiniteReal>,
-    /// Whether `Spacings` is empty or has one value per gap. `FreeCAD` pads
-    /// and cuts another list.
     pub(super) fits: bool,
 }
 
 impl ReadGaps {
-    /// The gap that its own value or the pattern states. `None` where it is
-    /// `Offset`.
     pub(super) fn stored(&self, index: usize) -> Option<FiniteReal> {
         self.spacings.get(index).copied().flatten().or_else(|| {
             let index = index.checked_rem(self.pattern.len())?;
@@ -51,46 +41,36 @@ impl ReadGaps {
         })
     }
 
-    /// Whether each gap is `Offset`.
     pub(super) fn is_even(&self) -> bool {
         self.pattern.is_empty() && self.spacings.iter().all(Option::is_none)
     }
 }
 
-/// The reference of a run: a link property, which the design states as a
-/// selection, or a stored vector.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadReference {
     Vector,
     Link(Option<ReadSelection>),
 }
 
-/// A run along a direction.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadLinear {
-    /// The reference's own. `None` where the reference is not read.
     pub(super) direction: Option<UnitVector3>,
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
     pub(super) count: u32,
-    /// `None` only where `count` is 1.
     pub(super) spacing: Option<ReadSpacing>,
 }
 
-/// A run about an axis.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadPolar {
     pub(super) origin: FinitePoint3,
-    /// The reference's own.
     pub(super) direction: UnitVector3,
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
     pub(super) count: u32,
-    /// `None` only where `count` is 1.
     pub(super) spacing: Option<ReadSpacing>,
 }
 
-/// One transformation of a pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadStage {
     Linear(ReadLinear),
@@ -111,7 +91,6 @@ pub(super) enum ReadStage {
     },
 }
 
-/// The layout of a pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadLayout {
     Single(ReadStage),
@@ -119,18 +98,13 @@ pub(super) enum ReadLayout {
     Stages(Vec<ReadMember>),
 }
 
-/// One transformation that a multi-transform lists: an object with its own
-/// properties.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadMember {
-    /// The identity that the object's parameters are read under.
     pub(super) feature: FeatureId,
-    /// The object's name.
     pub(super) name: String,
     pub(super) stage: ReadStage,
 }
 
-/// What a pattern repeats, which `TransformMode` selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadSeeds {
     /// At least one.
@@ -144,12 +118,10 @@ pub(super) enum ReadSeeds {
     },
 }
 
-/// One pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadPattern {
     pub(super) seeds: ReadSeeds,
     pub(super) layout: ReadLayout,
-    /// Whether `TransformMode` is absent or one of its two values.
     pub(super) mode_is_read: bool,
 }
 
@@ -224,7 +196,6 @@ impl<'a> Index<'a> {
         }
     }
 }
-/// What the read of a pattern takes from the document beside its properties.
 #[derive(Clone, Copy)]
 pub(super) struct Sources<'a, 'b> {
     pub(super) features: &'a HashMap<&'b str, FeatureId>,
@@ -280,8 +251,6 @@ pub(super) fn read(
     }))
 }
 
-/// The feature whose shape a pattern repeats whole: its `BaseFeature`, or the
-/// member before it in its Body.
 fn base(
     owner: &str,
     properties: &[&PropertyRecord],
@@ -298,8 +267,6 @@ fn base(
     sources.features.get(object).cloned()
 }
 
-/// The features a pattern repeats: its `Originals`, its `BaseFeature`, those
-/// of the multi-transform that lists it, or the member before it in its Body.
 fn seeds(
     owner: &str,
     properties: &[&PropertyRecord],
@@ -530,8 +497,6 @@ fn read_linear(
     }))
 }
 
-/// The spacing of a run whose properties end with `suffix`. `extent` names the
-/// one that holds the whole extent.
 pub(super) fn read_spacing(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -581,7 +546,6 @@ pub(super) fn read_spacing(
         }
         _ => return Ok(None),
     };
-    // A spacing that varies is stated per instance.
     if matches!(&spacing, ReadSpacing::Gaps(gaps) if !gaps.is_even()) {
         ctx.charge_entities(u64::from(count), "freecad pattern locations")?;
     }

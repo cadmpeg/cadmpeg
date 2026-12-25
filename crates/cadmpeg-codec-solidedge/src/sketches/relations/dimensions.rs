@@ -21,10 +21,8 @@ const DIM_CLASS: &str = "CLSID_JDim";
 
 /// Candidate offsets of the operand count across document releases (§5.5).
 const OPERAND_BASES: [usize; 6] = [144, 140, 136, 124, 120, 104];
-/// Maximum operand entries accepted in one profile dimension.
 // resource-cap: MAX_OPERANDS = 1
 const MAX_OPERANDS: usize = 4;
-/// Bytes from the operand list header to the end of the block before the value.
 const VALUE_HEADER_BYTES: usize = 20;
 
 const KIND_LINEAR: u8 = 1;

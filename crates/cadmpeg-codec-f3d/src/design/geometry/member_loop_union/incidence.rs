@@ -15,7 +15,6 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 
 use std::collections::HashSet;
 
-/// How the member pieces were read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PieceReading {
     /// Every piece count equals the pieces of the member-list partition.
@@ -24,9 +23,6 @@ pub(super) enum PieceReading {
     CoincidentCircleAssumed,
 }
 
-/// The reading of the member pieces when each lies on one edge of
-/// `boundary`. With `assume_twin_circles`, a circle with a coincident twin
-/// can take [`twin_circle_piece`].
 pub(super) fn validate(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],
@@ -95,8 +91,6 @@ fn is_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bo
     })
 }
 
-/// Whether the piece that each member names lies on the boundary: the
-/// boundary edges on the piece's carrier cover its whole extent.
 pub(super) fn lie_on_boundary(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],
@@ -161,8 +155,6 @@ fn boundary_edges(
     Ok(Some(edges))
 }
 
-/// The piece of a circle with a coincident twin when its `count` exceeds the
-/// nodes at `angles` by one, after inserting a node at angle pi.
 fn twin_circle_piece_at_pi(
     angles: &[f64],
     ordinal: u32,
@@ -187,16 +179,11 @@ fn angle_at_pi(angle: f64, tolerance: f64) -> bool {
     offset.min(TAU - offset) <= tolerance
 }
 
-/// The piece of a circle with a coincident twin when its `count` exceeds the
-/// nodes at `angles` by one: the piece of the partition that also has a
-/// node at angle pi, when that node bounds neither end of the piece.
 fn twin_circle_piece(angles: &[f64], ordinal: u32, count: u32, tolerance: f64) -> Option<[f64; 2]> {
     let piece = twin_circle_piece_at_pi(angles, ordinal, count, tolerance)?;
     (!piece.iter().any(|end| angle_at_pi(*end, tolerance))).then_some(piece)
 }
 
-/// Merge two consecutive circle pieces of one twin circle whose shared end is
-/// the assumed node at angle pi so that neither outer end lies at pi.
 fn merge_pi_adjacent_circle_pieces(
     first: [f64; 2],
     second: [f64; 2],
@@ -351,8 +338,6 @@ pub(super) fn validate_twin_circle_coincident(
     Ok(covered.then_some(PieceReading::CoincidentCircleAssumed))
 }
 
-/// The ends of the open curves of `entities` and the points at which two
-/// curves meet. `None` when the crossings of a curve are not read.
 fn arrangement_nodes(
     entities: &[SketchEntity],
     tolerance: f64,
@@ -383,8 +368,6 @@ fn arrangement_nodes(
     Ok(Some(nodes))
 }
 
-/// Whether another member names a circle with the center and radius of the
-/// circle `entity` and the words `fields`.
 fn has_coincident_twin(
     entity: &SketchEntity,
     fields: [u32; 2],

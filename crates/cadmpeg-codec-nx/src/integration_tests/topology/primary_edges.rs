@@ -53,7 +53,6 @@ fn vertex(xmt: u32, node_id: u32) -> Vec<u8> {
     bytes
 }
 
-/// Whether `loss` is a `record.undecoded` give-up whose text states `code`.
 fn gives_up_for(
     loss: &cadmpeg_ir::report::loss::LossNote,
     code: &cadmpeg_ir::report::loss::LossKind,
@@ -62,21 +61,16 @@ fn gives_up_for(
         && loss.message.contains(&code.to_string())
 }
 
-/// The `(offset, length)` of each part of stream 0 that `decoded` gives up.
 fn given_up_spans(decoded: &DecodeResult) -> Vec<(usize, usize)> {
     charged_spans(&decoded.report().losses, |message| {
         message.starts_with("part ") && message.contains(" stream=\"nx:parasolid#0:")
     })
 }
 
-/// A first-use base-schema BODY: `highest_node_id`, then pointers, reals,
-/// and bytes.
 fn body(xmt: u32, highest_node_id: u32) -> Vec<u8> {
     stored_body(true, xmt, highest_node_id, 1.0e-8)
 }
 
-/// A base-schema BODY that stores `res_linear`; `first` writes the type's
-/// first-use declaration.
 fn stored_body(first: bool, xmt: u32, highest_node_id: u32, res_linear: f64) -> Vec<u8> {
     let mut bytes = base_body(xmt, highest_node_id, res_linear);
     if first {
@@ -85,7 +79,6 @@ fn stored_body(first: bool, xmt: u32, highest_node_id: u32, res_linear: f64) -> 
     bytes
 }
 
-/// A first-use base-schema REGION owned by `body`.
 fn region(xmt: u32, node_id: u32, body: u32) -> Vec<u8> {
     let mut bytes = base_record(NodeKind::Region.code(), xmt, node_id, &[1, body, 1, 1, 1]);
     bytes.insert(2, 255);
@@ -93,7 +86,6 @@ fn region(xmt: u32, node_id: u32, body: u32) -> Vec<u8> {
     bytes
 }
 
-/// A first-use EDGE whose edit program inserts a pointer before `tolerance`.
 fn edited_edge(xmt: u32, node_id: u32) -> Vec<u8> {
     let mut bytes = 16u16.to_be_bytes().to_vec();
     bytes.push(11);
@@ -120,7 +112,6 @@ fn parse(bytes: &[u8]) -> Graph {
     Graph::parse_source(bytes, &ParasolidFixedLayout).unwrap()
 }
 
-/// The kind and start of each record the primary framing refuses.
 fn refused_nodes(graph: &Graph) -> Vec<(NodeKind, usize)> {
     graph
         .primary_node_refusals()
@@ -129,7 +120,6 @@ fn refused_nodes(graph: &Graph) -> Vec<(NodeKind, usize)> {
         .collect()
 }
 
-/// The start of each `EDGE` the primary framing refuses.
 fn refused_edges(graph: &Graph) -> Vec<usize> {
     graph
         .primary_edge_refusals()
@@ -138,8 +128,6 @@ fn refused_edges(graph: &Graph) -> Vec<usize> {
         .collect()
 }
 
-/// Decode `bytes` as a partition stream, whose give-ups state `code` `count`
-/// times.
 #[track_caller]
 fn decode_giving_up(bytes: &[u8], code: NxLossCode, count: usize) -> DecodeResult {
     let decoded = decode_prt(prt_with_partition(bytes));
@@ -316,7 +304,6 @@ fn primary_edge_complete_duplicate_records_report_a_scoped_refusal() {
     );
 }
 
-/// A base-schema type-38 record with five construction references.
 fn intersection(xmt: u32, supports: [u32; 2]) -> Vec<u8> {
     let mut bytes = base_record(NodeKind::Intersection.code(), xmt, 7, &[1, 1, 1, 1, 1]);
     bytes.push(b'+');
@@ -369,7 +356,6 @@ fn a_type_38_record_without_intersection_data_before_an_edge_keeps_its_node() {
     });
 }
 
-/// [`intersection`] with the first-use `ff` of an embedded-schema stream.
 fn intersection_first_use(xmt: u32, supports: [u32; 2]) -> Vec<u8> {
     let mut bytes = intersection(xmt, supports);
     bytes.insert(2, 255);
@@ -414,8 +400,6 @@ fn terminated_edge_with_an_inserted_base_field_is_refused() {
     });
 }
 
-/// A first-use VERTEX whose edit program either retypes `point` to a LINE
-/// pointer or inserts a pointer before `tolerance`.
 fn edited_vertex(xmt: u32, node_id: u32, retype_point: bool) -> Vec<u8> {
     let mut bytes = u16::from(NodeKind::Vertex.code()).to_be_bytes().to_vec();
     bytes.push(if retype_point { 8 } else { 9 });
@@ -486,7 +470,6 @@ fn terminated_vertices_that_share_an_identity_are_both_refused() {
     });
 }
 
-/// A base-schema FIN: the nine references, then the sense byte.
 fn fin(xmt: u32, references: [u32; 9], sense: u8) -> Vec<u8> {
     let mut bytes = u16::from(NodeKind::Fin.code()).to_be_bytes().to_vec();
     bytes.extend(encoded_xmt(xmt));
@@ -572,10 +555,6 @@ fn a_body_past_the_primary_stop_keeps_its_stored_linear_resolution() {
     });
 }
 
-/// The PS-25 fields of `form` that a [`declared_body`] can set, each with a
-/// nonzero value.
-///
-/// [`declared_body`]: crate::test_support::test_streams::declared_body
 fn unprojected_fields(form: u8) -> Vec<(&'static str, u32)> {
     [
         ("lattice", 36, 35),

@@ -5,15 +5,11 @@ use crate::layout::cam_machine_label as machine_label_layout;
 use crate::layout::cam_tool_crib_prefix as crib_prefix;
 use cadmpeg_core::decode::View;
 
-/// One class declaration of a CAM member: the schema the class stores, and
-/// the body that the next declaration bounds.
 pub(super) struct Declared<'a> {
     pub(super) schema: u16,
     pub(super) body: &'a [u8],
 }
 
-/// One declaration of a member: the class it names, the schema it stores, and
-/// the extent of its body.
 struct Entry<'a> {
     schema: u16,
     name: &'a str,
@@ -22,16 +18,12 @@ struct Entry<'a> {
     body_end: usize,
 }
 
-/// The class declarations of one CAM member, in stream order, each body
-/// bounded by the declaration that follows it. One scan of a member answers
-/// every lookup on it.
 pub(super) struct Declarations<'a> {
     bytes: &'a [u8],
     entries: Vec<Entry<'a>>,
 }
 
 impl<'a> Declarations<'a> {
-    /// The declarations of `bytes`, in stream order.
     pub(super) fn of(bytes: &'a [u8]) -> Self {
         let mut entries = declarations(bytes)
             .map(|declaration| Entry {
@@ -50,14 +42,10 @@ impl<'a> Declarations<'a> {
         Self { bytes, entries }
     }
 
-    /// The length of the member whose declarations these are.
     pub(super) fn payload_len(&self) -> usize {
         self.bytes.len()
     }
 
-    /// The first declaration of `name`: the schema it stores and its body. The
-    /// schema belongs to the class and differs between saves, so the class
-    /// name selects the record.
     pub(super) fn declared(&self, name: &str) -> Option<Declared<'a>> {
         let entry = self.entries.iter().find(|entry| entry.name == name)?;
         Some(Declared {
@@ -66,8 +54,6 @@ impl<'a> Declarations<'a> {
         })
     }
 
-    /// Whether the member declares `name` more than once, so that its
-    /// declaration selects one record of the class and no other.
     pub(super) fn declares_twice(&self, name: &str) -> bool {
         self.entries
             .iter()
@@ -77,7 +63,6 @@ impl<'a> Declarations<'a> {
     }
 }
 
-/// The workpiece box record body: the six bounds and no other bytes.
 const BOX_RECORD_BODY: usize = box_layout::Z_MAX + std::mem::size_of::<f64>();
 
 pub(super) fn box_bounds(declarations: &Declarations<'_>) -> Option<[f64; 6]> {
@@ -180,7 +165,6 @@ pub(super) fn machine_label(
     Ok(None)
 }
 
-/// The declared classes that may carry the machine label, in reading order.
 pub(super) fn label_declarations(declarations: &Declarations<'_>) -> Vec<&'static str> {
     let classes: Vec<_> = ["MWBaseMachine", "MWConfiguration"]
         .into_iter()
@@ -193,8 +177,6 @@ pub(super) fn label_declarations(declarations: &Declarations<'_>) -> Vec<&'stati
     }
 }
 
-/// The values that `read` takes from the `CMillcStruct` record. `None` without that
-/// record, or when the record does not hold them.
 fn read_mill<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     declarations: &Declarations<'_>,
@@ -235,7 +217,6 @@ pub(super) fn mill_dimensions(
     Ok(read.filter(|(_, values)| values.iter().all(|v| v.is_finite() && *v > 0.)))
 }
 
-/// A mill tail: its three selector words and its four scalars.
 type MillTail = ([u32; 3], [f64; 4]);
 
 pub(super) fn mill_tail(

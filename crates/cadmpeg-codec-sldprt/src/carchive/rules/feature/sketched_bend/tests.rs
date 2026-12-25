@@ -2,7 +2,6 @@ use super::further_children;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 
-/// A fold's feature transform (its declaration and eight zero bytes), then `next`.
 fn transform_then(next: &[u8]) -> Vec<u8> {
     let mut bytes = declaration("moFoldUpDownFeatXformData_c");
     bytes.extend([0; 8]);

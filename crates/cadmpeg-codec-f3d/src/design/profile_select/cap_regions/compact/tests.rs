@@ -112,7 +112,6 @@ fn prism_topology() -> AsmHistoricalTopology {
     prism_over(1.0)
 }
 
-/// A prism of height 2 over the rectangle from the origin to `(width, 1)`.
 pub(in crate::design::profile_select) fn prism_over(width: f64) -> AsmHistoricalTopology {
     use crate::history_records::{
         AsmHistoricalCurveAxis, AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding,
@@ -204,8 +203,6 @@ pub(in crate::design::profile_select) fn prism_over(width: f64) -> AsmHistorical
     topology
 }
 
-/// `added_candidate` over the unit square sketch on z = 0 against `topology`
-/// as the state after a transition from an empty state.
 fn added_run(
     topology: AsmHistoricalTopology,
     start: TravelStart,
@@ -321,7 +318,6 @@ fn added_cap_certificate_requires_the_blind_distance_and_analytic_lateral_carrie
     assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::Join).is_some());
     assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::NewBody).is_some());
     assert!(run(prism_topology(), 1.0, DesignExtrudeOperation::Join).is_none());
-    // A Cut or Intersect far cap cannot show a profile over no material.
     assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::Cut).is_none());
     assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::Intersect).is_none());
     let mut unsupported = prism_topology();
@@ -331,16 +327,12 @@ fn added_cap_certificate_requires_the_blind_distance_and_analytic_lateral_carrie
 
 #[test]
 fn an_offset_slab_proves_the_regions_of_the_profile_plane_extrude_moved_to_its_interval() {
-    // A slab of thickness 2 from z = -4 to z = -2, swept from the offset
-    // plane z = -2 against the profile normal.
     let slab = || prism_moved(Vector3::new(0.0, 0.0, -4.0));
     let join = DesignExtrudeOperation::Join;
     let reversed = added_run(slab(), TravelStart::Offset(-2.0), true, 2.0, join);
     assert!(reversed.is_some());
-    // The same slab from the offset plane z = -4 along the profile normal.
     let forward = added_run(slab(), TravelStart::Offset(-4.0), false, 2.0, join);
     assert_eq!(forward, reversed);
-    // The profile-plane extrude of the same prism sitting on z = 0.
     let on_plane = added_run(
         prism_topology(),
         TravelStart::ProfilePlane,
@@ -363,13 +355,10 @@ fn an_offset_slab_whose_caps_do_not_match_is_not_proven() {
             DesignExtrudeOperation::Join,
         )
     };
-    // The far cap is not at the end of the interval.
     assert!(run(TravelStart::Offset(-2.0), true, 1.0).is_none());
     assert!(run(TravelStart::Offset(-2.0), false, 2.0).is_none());
     assert!(run(TravelStart::Offset(-3.0), true, 2.0).is_none());
-    // An offset start that is not the slab, read as the profile plane.
     assert!(run(TravelStart::ProfilePlane, true, 2.0).is_none());
-    // A Cut leaves no far cap over empty material.
     assert!(added_run(
         slab(),
         TravelStart::Offset(-2.0),
@@ -380,7 +369,6 @@ fn an_offset_slab_whose_caps_do_not_match_is_not_proven() {
     .is_none());
 }
 
-/// `prism_over(1.0)` moved by `offset`.
 fn prism_moved(offset: Vector3) -> AsmHistoricalTopology {
     let mut topology = prism_topology();
     for row in &mut topology.point_positions {
@@ -403,7 +391,6 @@ fn lateral_face_beyond_the_sweep_continues_a_deleted_face_on_its_carrier() {
         u: Vector3::new(1.0, 0.0, 0.0),
         v: Vector3::new(0.0, 1.0, 0.0),
     };
-    // Face 2 of the prism lies on the plane y = 0 from height 0 to height 2.
     let after = prism_topology();
     let outline = [PlanarSegment::Line {
         start: Point2::new(0.0, 0.0),
@@ -424,14 +411,9 @@ fn lateral_face_beyond_the_sweep_continues_a_deleted_face_on_its_carrier() {
     let none = AsmHistoricalTopology::default();
     assert!(agrees(&none, 2.0));
     assert!(!agrees(&none, 1.0));
-    // A deleted face on the same plane from height 1 to height 3 covers the
-    // part of the inserted face beyond the travel of 1.
     assert!(agrees(&prism_moved(Vector3::new(0.0, 0.0, 1.0)), 1.0));
-    // A gap between the travel and the deleted face.
     assert!(!agrees(&prism_moved(Vector3::new(0.0, 0.0, 1.5)), 1.0));
-    // A deleted face on a parallel plane.
     assert!(!agrees(&prism_moved(Vector3::new(0.0, 0.5, 1.0)), 1.0));
-    // A deleted face that is parallel to the sketch plane.
     let mut parallel = prism_moved(Vector3::new(0.0, 0.0, 1.0));
     parallel.face_surfaces[2].carrier = parallel.face_surfaces[0].carrier;
     assert!(!agrees(&parallel, 1.0));
@@ -523,8 +505,6 @@ fn disk_cap(radius: f64) -> super::Cap {
     super::Cap::new(vec![ring], Vec::new(), Vec::new(), 0.0, Vec::new())
 }
 
-/// Floor regions of two concentric circles of radius 3 and 1.75, with an
-/// inserted face on `offset` that covers the ring between the circles.
 fn floor_selection(offset: f64, far: Option<f64>, before: usize) -> Vec<usize> {
     let (sketch, entities) = concentric_circles();
     let ring_floor = {
@@ -552,7 +532,6 @@ fn floor_selection(offset: f64, far: Option<f64>, before: usize) -> Vec<usize> {
         .unwrap();
         let sampled = super::sample_regions(&regions, TOLERANCE, &work).unwrap();
         let selected = super::floor_regions(&sampled, &planes, far, TOLERANCE);
-        // Only the ring has a hole region nested in it.
         selected
             .iter()
             .map(|index| sampled[*index].nested.len())
@@ -573,9 +552,6 @@ fn a_floor_needs_the_signed_length_and_an_empty_before_side() {
     assert!(floor_selection(-20.0, Some(-20.0), 1).is_empty());
 }
 
-/// A lateral cylinder of radius `radius` along the Z axis and a cylinder of
-/// radius 2 along the Y axis through height -3 that cut each other along
-/// edge 7.
 fn crossing_cylinders(radius: f64) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         surface_cylinders: vec![
@@ -650,22 +626,17 @@ fn a_lateral_edge_cut_by_a_transverse_cylinder_is_bounded_on_its_branch() {
         )
     };
     let topology = crossing_cylinders(1.0);
-    // The edge keeps heights from -3 + sqrt(3) to -3 + 2 on the upper branch
-    // and the mirrored heights on the lower branch.
     assert!(bounded(&topology, -1.2, (-4.0, 0.0)));
     assert!(bounded(&topology, -1.2, (-1.3, -1.0)));
     assert!(!bounded(&topology, -1.2, (-1.1, 0.0)));
     assert!(!bounded(&topology, -1.2, (-4.0, -1.1)));
     assert!(bounded(&topology, -4.8, (-5.0, -4.7)));
     assert!(!bounded(&topology, -4.8, (-4.0, 0.0)));
-    // A lateral circle that reaches the silhouette of the second cylinder
-    // leaves its branch.
     assert!(!bounded(&crossing_cylinders(2.5), -1.2, (-9.0, 9.0)));
 }
 
 type Line = (&'static str, (f64, f64), (f64, f64));
 
-/// The straight sketch curves of an axis-aligned rectangle from `x0` to `x1`.
 fn rectangle(name: &'static str, x0: f64, x1: f64) -> [Line; 4] {
     let names: [&'static str; 4] = match name {
         "island" => ["island-bottom", "island-right", "island-top", "island-left"],
@@ -684,7 +655,6 @@ fn rectangle(name: &'static str, x0: f64, x1: f64) -> [Line; 4] {
     ]
 }
 
-/// A body face at `height` over the unit-high strip from `x0` to `x1`.
 fn strip(face: i64, height: f64, x0: f64, x1: f64) -> PlaneFace {
     (
         face,
@@ -693,9 +663,6 @@ fn strip(face: i64, height: f64, x0: f64, x1: f64) -> PlaneFace {
     )
 }
 
-/// Run `intersect_candidate` on a sketch of `lines` and a transition from the
-/// body faces `before` to the body faces `after`. The result and the
-/// assumption flags the call left on the shared work.
 fn run_intersect(
     lines: &[Line],
     before: &[PlaneFace],
@@ -710,8 +677,6 @@ fn run_intersect(
     run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
 }
 
-/// `run_intersect` with the loops of the faces `gaps` removed, so that those
-/// faces have no proven cap.
 fn run_intersect_with_gaps(
     lines: &[Line],
     before: &[PlaneFace],
@@ -840,7 +805,6 @@ fn blind(length: f64) -> TravelEnd {
     distance(length)
 }
 
-/// The sweep of two units below the sketch plane.
 fn two_down() -> (TravelStart, bool, TravelSides) {
     (
         TravelStart::ProfilePlane,
@@ -849,7 +813,6 @@ fn two_down() -> (TravelStart, bool, TravelSides) {
     )
 }
 
-/// The curve identities of the boundary of the one selected region.
 fn selected_curves(selection: Option<PlanarProfileRef>) -> Vec<String> {
     let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selection else {
         panic!("sketch regions");
@@ -867,8 +830,6 @@ fn selected_curves(selection: Option<PlanarProfileRef>) -> Vec<String> {
     curves
 }
 
-/// Two unit squares side by side whose shared edge is a middle curve. A
-/// body over both squares loses the second square at the Intersect.
 #[test]
 fn an_intersect_keeps_the_regions_its_transition_did_not_remove() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -885,21 +846,15 @@ fn an_intersect_keeps_the_regions_its_transition_did_not_remove() {
     let curves = selected_curves(selected);
     assert!(curves.iter().any(|curve| curve.ends_with("#left")));
     assert!(!curves.iter().any(|curve| curve.ends_with("#right")));
-    // Only an Intersect reads its profile from the regions it did not lose.
     assert!(run(
         DesignExtrudeOperation::Cut,
         &["left", "middle", "bottom", "top"]
     )
     .is_none());
-    // A named curve that bounds no kept region leaves the selection native.
     assert!(run(DesignExtrudeOperation::Intersect, &["right"]).is_none());
     assert!(run(DesignExtrudeOperation::Intersect, &[]).is_none());
 }
 
-/// Three squares B, A and C side by side. The body lies over B and A only, and
-/// the Intersect names the boundary of A, including the edge it shares with
-/// the empty square C. C holds no material on either side of the transition,
-/// so it is not kept.
 #[test]
 fn an_intersect_does_not_keep_a_region_over_no_material() {
     let mut lines = rectangle("outer", 0.0, 3.0).to_vec();
@@ -915,7 +870,6 @@ fn an_intersect_does_not_keep_a_region_over_no_material() {
         &["first", "second", "bottom", "top"],
         two_down(),
     );
-    // Straight curves and decided islands leave no assumption.
     assert!(flags.iter().all(|flag| !flag));
     let curves = selected_curves(selected);
     assert!(curves.iter().any(|curve| curve.ends_with("#first")));
@@ -924,14 +878,10 @@ fn an_intersect_does_not_keep_a_region_over_no_material() {
     assert!(!curves.iter().any(|curve| curve.ends_with("#right")));
 }
 
-/// A plane that the Intersect loses because it lies beyond the extent of the
-/// tool changes every region over it. It is no evidence about the profile.
 #[test]
 fn an_intersect_ignores_the_planes_its_extent_does_not_reach() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
     lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
-    // The body reaches two units below the sketch plane. The tool reaches one
-    // unit: its end face lies inside the body, and the deeper face is lost.
     let before = [strip(1, 0.0, 0.0, 2.0), strip(2, -2.0, 0.0, 2.0)];
     let after = [strip(3, 0.0, 1.0, 2.0), strip(4, -1.0, 1.0, 2.0)];
     let one_down = (
@@ -951,7 +901,6 @@ fn an_intersect_ignores_the_planes_its_extent_does_not_reach() {
     let curves = selected_curves(selected);
     assert!(curves.iter().any(|curve| curve.ends_with("#right")));
     assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
-    // A tool that starts above the body reaches no changed plane.
     let above = (
         TravelStart::Offset(5.0),
         false,
@@ -967,7 +916,6 @@ fn an_intersect_ignores_the_planes_its_extent_does_not_reach() {
     )
     .0
     .is_none());
-    // An extent that is not a blind distance has no height range.
     let unbounded = (
         TravelStart::ProfilePlane,
         true,
@@ -985,8 +933,6 @@ fn an_intersect_ignores_the_planes_its_extent_does_not_reach() {
     .is_none());
 }
 
-/// A kept region that encloses an island leaves the selection native, and the
-/// same layout without the island selects the region.
 #[test]
 fn an_intersect_refuses_a_kept_region_that_encloses_an_island() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1017,9 +963,6 @@ fn an_intersect_refuses_a_kept_region_that_encloses_an_island() {
     assert_eq!(selected_curves(selected).len(), 4);
 }
 
-/// A face that the transition leaves unchanged holds material before and
-/// after it. The squares side by side have separate body faces, and only the
-/// faces over the first square are deleted.
 #[test]
 fn an_intersect_reads_the_material_of_the_faces_it_left_unchanged() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1044,8 +987,6 @@ fn an_intersect_reads_the_material_of_the_faces_it_left_unchanged() {
     assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
 }
 
-/// A plane that no face of the transition changed shows material that the
-/// transition retained, when it lies within the extent of the Intersect.
 #[test]
 fn an_intersect_reads_the_retained_material_of_an_unchanged_plane() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1066,9 +1007,6 @@ fn an_intersect_reads_the_retained_material_of_an_unchanged_plane() {
     assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
 }
 
-/// The face over the first square is deleted at `height`. Within the extent
-/// of a one-unit tool it removes the square, and beyond it the deletion is no
-/// evidence about the profile.
 #[test]
 fn a_deletion_beyond_the_extent_removes_no_region() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1106,8 +1044,6 @@ fn three_squares() -> Vec<Line> {
     lines
 }
 
-/// A region that a plane holds on both sides is retained material. A profile
-/// that does not enclose it leaves the selection native.
 #[test]
 fn an_intersect_refuses_a_held_region_outside_its_profile() {
     let lines = three_squares();
@@ -1127,7 +1063,6 @@ fn an_intersect_refuses_a_held_region_outside_its_profile() {
         two_down(),
     );
     assert!(selected.is_none());
-    // The control without the retained third square selects the second.
     let after = [strip(2, 0.0, 1.0, 2.0)];
     let (selected, _) = run_intersect(
         &lines,
@@ -1140,7 +1075,6 @@ fn an_intersect_refuses_a_held_region_outside_its_profile() {
     assert!(selected.is_some());
 }
 
-/// A region that one plane loses and another holds has conflicting evidence.
 #[test]
 fn an_intersect_refuses_a_region_both_lost_and_held() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1162,9 +1096,6 @@ fn an_intersect_refuses_a_region_both_lost_and_held() {
     assert!(selected.is_none());
 }
 
-/// A changed face with no proven cap on a plane within the extent leaves the
-/// selection native, and one beyond the extent does not. An unchanged face
-/// with no proven cap on a plane within the extent does the same.
 #[test]
 fn a_face_without_a_proven_cap_blocks_only_the_planes_in_range() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
@@ -1183,31 +1114,23 @@ fn a_face_without_a_proven_cap_blocks_only_the_planes_in_range() {
         .0
     };
     let kept = [strip(2, 0.0, 1.0, 2.0)];
-    // Deleted beyond the extent: ignored.
     let before = [
         strip(1, 0.0, 0.0, 1.0),
         strip(2, 0.0, 1.0, 2.0),
         strip(3, -5.0, 0.0, 2.0),
     ];
     assert!(run(&before, &kept, &[3]).is_some());
-    // Deleted within the extent: native.
     let before = [
         strip(1, 0.0, 0.0, 1.0),
         strip(2, 0.0, 1.0, 2.0),
         strip(3, -1.0, 1.0, 2.0),
     ];
     assert!(run(&before, &kept, &[3]).is_none());
-    // Unchanged within the extent: native.
     let after = [strip(2, 0.0, 1.0, 2.0), strip(3, -1.0, 1.0, 2.0)];
     assert!(run(&before, &after, &[3]).is_none());
-    // The same layout with a proven cap selects the region.
     assert!(run(&before, &after, &[]).is_some());
 }
 
-/// Four squares B, A, C and D side by side with the body over B and A only.
-/// The profile names the boundary of A. D drops out because its right side is
-/// an unnamed boundary piece, and C then drops out because its piece shared
-/// with D is no longer inside.
 #[test]
 fn the_faces_of_an_intersect_profile_shrink_until_their_unnamed_pieces_are_inside() {
     let mut lines = rectangle("outer", 0.0, 4.0).to_vec();
@@ -1257,7 +1180,6 @@ fn the_extent_interval_follows_the_start_direction_and_sides() {
         interval(from_plane(), forward(), TravelSides::Symmetric(blind(4.0))),
         Some((-2.0, 2.0))
     );
-    // A symmetric extent has its middle on the start plane.
     assert_eq!(
         interval(offset(3.0), reversed(), TravelSides::Symmetric(blind(4.0))),
         Some((1.0, 5.0))
@@ -1284,9 +1206,6 @@ fn the_extent_interval_follows_the_start_direction_and_sides() {
     );
 }
 
-/// The profile names the boundary of the square A and the empty square C
-/// together. The material of the body decides only what the Intersect removes:
-/// the faces left over are what the named curves enclose.
 #[test]
 fn an_intersect_keeps_a_region_over_no_material_when_its_profile_names_it() {
     let mut lines = rectangle("outer", 0.0, 3.0).to_vec();
@@ -1306,8 +1225,6 @@ fn an_intersect_keeps_a_region_over_no_material_when_its_profile_names_it() {
         panic!("sketch regions");
     };
     assert_eq!(regions.len(), 2);
-    // The curve between A and C is inside the profile, so naming it too
-    // leaves the profile without a consistent boundary.
     let (selected, _) = run_intersect(
         &lines,
         &before,
@@ -1319,8 +1236,6 @@ fn an_intersect_keeps_a_region_over_no_material_when_its_profile_names_it() {
     assert!(selected.is_none());
 }
 
-/// Material that a plane gains over a removed face after the transition
-/// contradicts the removal.
 #[test]
 fn an_intersect_refuses_material_gained_over_a_removed_region() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();

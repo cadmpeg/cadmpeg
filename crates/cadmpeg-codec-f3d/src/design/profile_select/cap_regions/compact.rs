@@ -177,9 +177,6 @@ pub(in crate::design::profile_select) fn selection_agrees(
     ))
 }
 
-/// The pieces of the outline between the part of `plane` that the transition
-/// changed and the part it left, when they cover the boundaries of the
-/// `covered` regions exactly. `None` when they do not.
 fn changed_outline(
     plane: &PlaneSides,
     sampled: &[super::Sampled<'_>],
@@ -655,9 +652,6 @@ fn signed_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     blind_interval(travel)
 }
 
-/// The signed heights along the profile normal where a blind one-sided travel
-/// starts and ends: `(0, signed length)` from the profile plane, and
-/// `(offset, offset + signed length)` from an offset plane.
 pub(super) fn blind_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     let [near, far] = travel.heights()?;
     matches!(travel.sides, TravelSides::One(_)).then_some((near, far))
@@ -699,7 +693,6 @@ fn lateral_carrier_agrees(
     false
 }
 
-/// The carriers of the faces that use `edge`.
 fn edge_surfaces(topology: &AsmHistoricalTopology, edge: i64) -> HashSet<i64> {
     let mut surfaces = HashSet::new();
     for row in topology
@@ -893,8 +886,6 @@ fn edge_height_is_bounded(
     })
 }
 
-/// The lowest and the highest height above the sketch plane that the tool of a
-/// blind Extrude spans.
 fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
     let [first, second] = travel.heights()?;
     Some((first.min(second), first.max(second)))
@@ -951,8 +942,6 @@ fn plane_material(
     Some(caps)
 }
 
-/// The curve and the ordered parameter interval of one boundary piece, which
-/// the two faces on either side of the piece share.
 fn fragment(
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
 ) -> (&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]) {
@@ -1093,8 +1082,6 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         plane.before = held_before;
         plane.after = held_after;
     }
-    // A plane that no face of the transition changed still shows material
-    // that the transition retained.
     let mut offsets: Vec<f64> = Vec::new();
     for topology in [before, after] {
         let index = HistoricalTopologyIndex::new(topology);

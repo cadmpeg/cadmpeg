@@ -40,8 +40,6 @@ use operation::operation_id;
 use parameter::{Fields, Owner, Parameters};
 use source::Graph;
 
-/// Whether the document stores a CAM object. A `Path::Feature` with no proxy
-/// is a stored path, not a job or an operation.
 pub(crate) fn holds_manufacturing(objects: &[ObjectRecord], properties: &[PropertyRecord]) -> bool {
     let typed = objects
         .iter()
@@ -55,7 +53,6 @@ pub(crate) fn holds_manufacturing(objects: &[ObjectRecord], properties: &[Proper
     })
 }
 
-/// The function steps, by the class names of the workbench.
 fn is_function(class: &str) -> bool {
     matches!(class, "Stop" | "Comment" | "Fixture")
 }
@@ -64,12 +61,6 @@ fn is_job(class: &str) -> bool {
     class == "ObjectJob"
 }
 
-/// Reads jobs, tools, and operations into `ir.process`. Returns the objects
-/// whose expression bindings it reads: a record or a parameter holds each, or a
-/// loss names it.
-///
-/// A design-depth caller has already projected design features, so a pick can
-/// name one. Geometry depth does not call this.
 pub(crate) fn project(
     ir: &mut CadIr,
     objects: &[ObjectRecord],
@@ -151,25 +142,20 @@ pub(crate) fn project(
     Ok(read)
 }
 
-/// The most groups, or modifiers, that nest in one another. A group is three
-/// levels of the 128 that a document may nest.
 const DEPTH: usize = 32;
 
-/// A step of a job's operation list.
 enum StepRef<'a> {
     Operation(&'a ObjectRecord),
     Function(&'a ObjectRecord),
     Folder(String, Vec<StepRef<'a>>),
 }
 
-/// The operations whose path a modifier takes.
 struct Inputs<'a> {
     operations: Vec<&'a ObjectRecord>,
     /// An input is no operation of the modifier's setup.
     lost: bool,
 }
 
-/// The steps that jobs have claimed.
 #[derive(Default)]
 struct Steps<'a> {
     /// The job of each step.
@@ -178,8 +164,6 @@ struct Steps<'a> {
     inputs: HashMap<&'a str, Inputs<'a>>,
 }
 
-/// The objects an operation takes the path of, where it is a modifier: one
-/// whose `Base` links whole objects.
 fn inputs<'a>(graph: &Graph<'a>, object: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
     let base = graph.names.property(object, "Base")?;
     let whole = base.type_name.starts_with("App::PropertyLink")
@@ -188,8 +172,6 @@ fn inputs<'a>(graph: &Graph<'a>, object: &ObjectRecord) -> Option<Vec<&'a Object
 }
 
 impl<'a> Steps<'a> {
-    /// Claims the operation and its inputs for the job, inputs first. An
-    /// operation is in one setup, and takes no path that takes its own.
     fn claim(
         &mut self,
         parameters: &mut Parameters<'a>,
@@ -317,7 +299,6 @@ impl<'a> Steps<'a> {
     }
 }
 
-/// A job: one setup, and the program that outputs it.
 struct Job<'a> {
     object: &'a ObjectRecord,
     setup: SetupId,
@@ -379,8 +360,6 @@ impl<'a> Job<'a> {
         give(parameters, object, detail);
     }
 
-    /// Reads the values of a setup sheet, a stock, or a clone that the job
-    /// alone holds.
     fn rest(&self, fields: &mut Fields<'_, 'a>) {
         if self.held.contains(fields.object.id().as_str()) {
             fields.rest();
@@ -491,8 +470,6 @@ impl<'a> Job<'a> {
     }
 }
 
-/// The job's kind and the motion it is programmed for. A new job stores `2D`
-/// whatever its operations move, so `2D` states no motion.
 fn job_type(fields: &mut Fields<'_, '_>) -> (Option<Choice<JobKind>>, Option<AxisClass>) {
     let Some(option) = fields.option("JobType") else {
         return (None, None);
@@ -513,7 +490,6 @@ fn job_type(fields: &mut Fields<'_, '_>) -> (Option<Choice<JobKind>>, Option<Axi
     (kind, axes)
 }
 
-/// The work offset of a fixture's G code: G54 is the first.
 fn work_offset(code: &str) -> Option<WorkOffset> {
     let number = match code.strip_prefix("G59.") {
         Some(tenth) => 6 + tenth.parse::<u32>().ok().filter(|n| (1..=9).contains(n))?,
@@ -569,8 +545,6 @@ fn read_steps<'a>(
     Ok(read)
 }
 
-/// Reads a function step. The step has no name, so the object's label is a
-/// parameter of the setup. Its path is what its function outputs.
 fn function(fields: &mut Fields<'_, '_>) -> Option<FunctionStep> {
     let class = fields.parameters.graph.class(fields.object)?;
     let native = |text: &str| NonBlankString::new(text).map(NcFunction::Native);
@@ -606,13 +580,11 @@ fn function(fields: &mut Fields<'_, '_>) -> Option<FunctionStep> {
     })
 }
 
-/// The negation of `Active`.
 fn suppressed(fields: &mut Fields<'_, '_>) -> Option<ProcessDimension<bool>> {
     let active = fields.boolean("Active")?;
     Some(active.opposite(|active| !active))
 }
 
-/// A loss that no record's fields charge.
 fn give(parameters: &mut Parameters<'_>, object: &ObjectRecord, detail: &str) {
     let label = parameters.graph.label(object);
     let note = FreecadLossCode::ProcessOperandNotTransferred

@@ -23,16 +23,12 @@ struct MixedLanes {
     edges: Vec<BTreeSet<i64>>,
 }
 
-/// One boundary-edge side clause parsed with its explicit edge back-reference ordinals.
 #[derive(Clone)]
 struct MixedSide {
     face_ordinals: Vec<i32>,
     edge_ordinals: Vec<i32>,
 }
 
-/// One boundary-edge node inside a counted bounded-face recipe. The tag
-/// after a face ordinal is `-1`, `0` or `1`. The `-1` after the side count or a
-/// side can also be `0`.
 #[derive(Clone)]
 enum MixedNode {
     /// `[-1, -1, 2, f0, -1, f1, -1, side_count, -1, sides...]`
@@ -97,8 +93,6 @@ pub(super) fn has_mixed_counted_recipe(operand: &DesignFaceOperand) -> bool {
     ) || matches!(tail, [-1, -1, 2, ..])
 }
 
-/// Parse a side's explicit edge back-reference prefix:
-/// `[0]` or `[count, e_0, -1, 0, 0, -1, e_1, -1, 0, 0, -1, ...]`.
 fn parse_side_edge_prefix(prefix: &[i32]) -> Option<Vec<i32>> {
     if prefix == [0] {
         return Some(Vec::new());
@@ -384,9 +378,6 @@ fn vertex_has_distinct_edges(
     has_distinct_edges(&choices, budget)
 }
 
-/// Ordered face fan around an open vertex whose incident corners form a single
-/// simple path from one boundary edge (incidence 1) to another (incidence 1),
-/// with every other incident edge shared by exactly 2 corners.
 fn open_fan(index: &FaceRecipeIndex, vertex: i64) -> Option<Vec<i64>> {
     let corners = index.corners.get(&vertex)?;
     if corners.is_empty() || !index.corners_cover_vertex_edges(vertex, corners) {
@@ -601,8 +592,6 @@ fn mixed_node_matches(
     }
 }
 
-/// Resolve a counted bounded-face recipe that mixes face-pair nodes with
-/// explicit edge-reference boundary nodes.
 pub(super) fn resolve_mixed_boundary_program(
     index: &FaceRecipeIndex,
     operand: &DesignFaceOperand,

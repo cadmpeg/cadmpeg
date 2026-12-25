@@ -19,7 +19,6 @@ fn one_block_of_literals() {
 
 #[test]
 fn overlapping_match_repeats_output() {
-    // Three literals, then a match of length 6 at distance 3.
     let input = [0_u8, 0x32, b'a', b'b', b'c', 3, 0];
     assert_eq!(expanded(&input, Size::Exact(9)), Ok(b"abcabcabc".to_vec()));
 }

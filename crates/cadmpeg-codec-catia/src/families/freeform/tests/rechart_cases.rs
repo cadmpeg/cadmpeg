@@ -32,8 +32,6 @@ fn planar_rechart_recovers_a_foreign_consolidated_chart() {
             "recharted site must lift onto its definition locus"
         );
     }
-    // The naive binding this replaces reads the stored chart as the
-    // target's own, which lands far from the definition loci.
     let naive = ConsolidatedCarrierChart::Identity;
     let [u, v] = naive.point(stored[0]);
     let lifted = cadmpeg_ir::eval::decode::surface_point(
@@ -50,7 +48,6 @@ fn planar_rechart_recovers_a_foreign_consolidated_chart() {
             > 1.0,
         "the unrecharted stored chart must not be mistaken for the target chart"
     );
-    // The linear part carries derivatives without the translation.
     let derivative = chart.derivative([1.0, 0.0]);
     assert!(
         (derivative[0].hypot(derivative[1]) - 1.0).abs() < 1.0e-12,
@@ -61,28 +58,22 @@ fn planar_rechart_recovers_a_foreign_consolidated_chart() {
 #[test]
 fn planar_rechart_declines_a_chart_that_is_not_an_isometry() {
     let (target, stored, loci) = foreign_plane_chart_sites(0.4, [1.0, 2.0]);
-    // Scale one chart axis. No rigid motion reproduces the sites, so no
-    // binding may be claimed.
     let scaled = stored
         .iter()
         .map(|[u, v]| [*u * 1.5, *v])
         .collect::<Vec<_>>();
     assert!(solve_planar_chart_rechart(&scaled, &loci, &target).is_none());
-    // Loci off the plane have no image in its chart.
     let lifted_loci = loci
         .iter()
         .map(|locus| Point3::new(locus.x + 4.0, locus.y, locus.z))
         .collect::<Vec<_>>();
     assert!(solve_planar_chart_rechart(&stored, &lifted_loci, &target).is_none());
-    // A non-plane target has no affine chart to solve against.
     assert!(solve_planar_chart_rechart(
         &stored,
         &loci,
         &SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
     )
     .is_none());
-    // Two sites leave both orientation choices valid. Three collinear
-    // sites have the same ambiguity, so neither admits a unique chart.
     assert!(solve_planar_chart_rechart(&stored[..2], &loci[..2], &target).is_none());
     let collinear_sites = [[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]];
     let collinear_loci = collinear_sites
@@ -148,7 +139,6 @@ fn endpoint_lift_witness_refuses_a_pcurve_from_a_foreign_chart() {
         .expect("evaluator allocation succeeds"),
         "a pcurve stored in a foreign chart has no witness on this carrier"
     );
-    // The witness is independent of endpoint order.
     assert!(
         crate::test_support::with_service_context(|ctx| pcurve_lift_reaches_endpoints(
             ctx,
@@ -160,7 +150,6 @@ fn endpoint_lift_witness_refuses_a_pcurve_from_a_foreign_chart() {
         ))
         .expect("evaluator allocation succeeds")
     );
-    // A carrier with no geometry has no chart and admits no witness.
     assert!(
         !crate::test_support::with_service_context(|ctx| pcurve_lift_reaches_endpoints(
             ctx,
@@ -174,7 +163,6 @@ fn endpoint_lift_witness_refuses_a_pcurve_from_a_foreign_chart() {
     );
 }
 
-/// Carriers the freeform fallback builds with the whole stream as its one source.
 fn fallback_carriers(bytes: &[u8]) -> Vec<crate::families::freeform::FreeformSurfaceCarrier> {
     let records = crate::wire::records::consolidated_records(bytes);
     freeform_surface_carriers(
@@ -263,10 +251,6 @@ fn a_cone_record_is_refused_when_read_or_builds_its_freeform_carrier() {
 
 #[test]
 fn a_revolution_frame_admitted_when_read_converts_to_a_torus_without_a_second_axis_test() {
-    // A right-handed frame whose profile-circle normal deviates from the
-    // axis cross product by 0.9e-12 in each component. The record's
-    // frame admission holds it, and the normal meets the axis at about
-    // 1.56e-12, above 1e-12.
     let (a, b) = (std::f64::consts::FRAC_1_SQRT_2, 1.0 / 3.0_f64.sqrt());
     let deviation = 0.9e-12;
     let axis = [b, b, b];
@@ -313,15 +297,6 @@ fn a_revolution_frame_admitted_when_read_converts_to_a_torus_without_a_second_ax
 
 #[test]
 fn a_torus_reference_tilted_off_the_axis_by_rounding_keeps_the_perpendicularity_refusal() {
-    // The record admits an axis whose squared length is 1 + 9.8e-13, a
-    // frame whose second direction crosses the axis to the first within
-    // 4.9e-13, and an axis origin 1e5 along the axis. The torus
-    // reference is the radial part of the profile-center offset over
-    // its length: the axial part leaves 2·4.9e-13·1e5 ≈ 9.8e-8 of radial
-    // length along the axis, so the reference meets the axis at about
-    // 2.45e-8, above the 1e-9 of OrthonormalFrame3::from_units. Every
-    // other condition of the conversion holds. With an exact unit axis
-    // the same revolution converts.
     let deviation = 4.9e-13;
     let convert = |axis_z: f64| {
         let mut bytes = crate::test_support::test_b2::b2_resolved_revolution_stream();
@@ -430,7 +405,6 @@ fn assert_loci_keep_the_overflowing_end((cone, pcurve): (SurfaceGeometry, Pcurve
     assert_eq!(loci[1], Point3::new(1.0, 0.0, 0.0));
 }
 
-/// Whether the lift of `pcurve` over `[0, 1]` reaches `endpoints`.
 fn lift_reaches((cone, pcurve): (SurfaceGeometry, PcurveGeometry), endpoints: [Point3; 2]) -> bool {
     crate::test_support::with_service_context(|ctx| {
         pcurve_lift_reaches_endpoints(
@@ -458,7 +432,6 @@ fn a_pcurve_lift_with_an_overflowing_end_is_measured_at_its_finite_end() {
     ));
 }
 
-/// The overflowing cone lift with the cone under the identity placement.
 fn placed_overflowing_cone_lift() -> (SurfaceGeometry, PcurveGeometry) {
     let (cone, pcurve) = overflowing_cone_lift();
     let SurfaceGeometry::Solved(cone) = cone else {

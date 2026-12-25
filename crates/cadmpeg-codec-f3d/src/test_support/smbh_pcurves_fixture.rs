@@ -13,8 +13,6 @@ use crate::test_support::smbh_records::{
 use crate::test_support::tokens_fixture::{t_dbl, t_end, t_ident, t_long, t_ref, t_subident};
 use cadmpeg_asm::sab::Record;
 
-/// Add a generated inline 2D `nubs` pcurve to the first coedge of the base
-/// topology fixture. The new record is appended at `RecordTable` index 19.
 pub(crate) fn synthetic_geometry_with_pcurve_smbh() -> Vec<u8> {
     synthetic_geometry_with_pcurve_block_smbh(generated_planar_pcurve_block())
 }
@@ -162,9 +160,6 @@ fn synthetic_geometry_with_pcurve_block_smbh(block: Vec<u8>) -> Vec<u8> {
     let records = solved_records(&bytes);
     point_at_added_record(&mut bytes, COEDGE_PCURVE);
 
-    // Move the coedge's edge endpoints onto the pcurve's neutral surface image.
-    // The native chart of a `forward_v` plane stores neutral `(u, v)` as
-    // `(u / 10, v / 10)`.
     for (index, position_cm) in [(16usize, [0.025, 0.05, 0.0]), (17, [0.075, 0.15, 0.0])] {
         let point = &records[index];
         let record = &mut bytes[point.offset..point.offset + point.len];
@@ -224,8 +219,6 @@ fn generated_pcurve(records: &[Record]) -> &Record {
         .expect("generated pcurve record")
 }
 
-/// The first position of `marker` in the companion record that the ref-form
-/// pcurve of `bytes` names.
 #[track_caller]
 fn ref_pcurve_companion_position(bytes: &[u8], marker: &[u8], expected: &str) -> usize {
     let records = solved_records(bytes);

@@ -61,13 +61,8 @@ fn parameter_is_count(
         || (matches!(name, "D1" | "D2") && node.role == Role::LinearPattern)
 }
 
-/// Relative tolerance within which a typed length equals the number its
-/// bare Keywords display shows.
 const BARE_DISPLAY_MATCH_TOLERANCE: f64 = 1.0e-12;
 
-/// Whether `parameter` holds the length its bare display reads in
-/// millimetres: a number Keywords shows with no unit, typed as a length
-/// before the record that states the length was read.
 fn typed_from_bare_display(parameter: &crate::design_read::parameters::Parameter) -> bool {
     let Some(crate::design_read::parameters::ParameterValue::Length(length)) = parameter.value
     else {
@@ -99,8 +94,6 @@ fn equivalent_dimensions(left: &PmiDimension, right: &PmiDimension) -> bool {
         && left.reference_only == right.reference_only
 }
 
-/// Return one deterministic representative for each owner-qualified dimension
-/// whose retained records all agree semantically.
 fn agreed_dimension_records(records: &[PmiDimension]) -> Vec<&PmiDimension> {
     let mut groups = BTreeMap::<&str, Vec<&PmiDimension>>::new();
     for record in records {
@@ -127,8 +120,6 @@ fn agreed_dimension_records(records: &[PmiDimension]) -> Vec<&PmiDimension> {
     representatives
 }
 
-/// Count native semantic dimensions not represented by a bound record or one
-/// of its semantically identical retained aliases.
 pub(crate) fn unbound_dimension_count(
     records: &[PmiDimension],
     bound_ids: &HashSet<&str>,
@@ -148,7 +139,6 @@ pub(crate) fn unbound_dimension_count(
         .count()
 }
 
-/// Add uniquely owner-qualified PMI dimensions to a projection copy of history.
 pub(crate) fn enrich_history_parameters(
     histories: &mut [crate::records::FeatureHistory],
     records: &[PmiDimension],
@@ -156,7 +146,6 @@ pub(crate) fn enrich_history_parameters(
     enrich_history_parameters_with_nodes(histories, records, &[]);
 }
 
-/// Add uniquely owner-qualified PMI dimensions, with the owners' `nodes`.
 pub(crate) fn enrich_history_parameters_with_nodes(
     histories: &mut [crate::records::FeatureHistory],
     records: &[PmiDimension],
@@ -391,18 +380,12 @@ fn patch_bytes(
     Ok(())
 }
 
-/// A parameter whose bare Keywords number `apply_to_parameters` typed as a
-/// length: the number and the millimetres in the unit it is displayed in.
 #[derive(Debug, Clone)]
 pub(crate) struct RefinedLength {
     pub(crate) parameter: cadmpeg_ir::design::ids::ParameterId,
     pub(crate) displayed: crate::design_v11::DisplayedLength,
 }
 
-/// Bind the agreed PMI records to parameters. Returns the parameters whose
-/// bare Keywords number became a length, for the configurations that hold
-/// that parameter's other values. `length_unit` and `length_places` are the
-/// document's.
 pub(crate) fn apply_to_parameters(
     parameters: &mut Vec<crate::design_read::parameters::Parameter>,
     nodes: &[Node],
@@ -514,11 +497,6 @@ pub(crate) fn apply_to_parameters(
             native_ref: record.id.clone(),
         };
         if let Some(parameter) = existing_parameter.map(|index| &mut parameters[index]) {
-            // Keywords is the authoritative design value when it already
-            // supplied this parameter. PMI still contributes its semantic
-            // annotation and source identity. A bare number Keywords shows
-            // for a length is the record's value in the document's unit, so
-            // the record supplies the length.
             let round = matches!(
                 semantic.subtype,
                 PmiDimensionSubtype::Diameter | PmiDimensionSubtype::Radial
@@ -603,15 +581,8 @@ pub(crate) fn apply_to_parameters(
     Ok(refined)
 }
 
-/// Parse work one `PMISemanticDataDB` section may spend per payload byte. One
-/// unit is one `MessagePack` value or one byte of a validated string. The
-/// candidates left when the section runs out are skipped and counted in one
-/// loss.
 const PMI_PARSE_WORK_PER_PAYLOAD_BYTE: usize = 16;
 
-/// The part of a candidate map the dimension reader looks at. Other parts are
-/// validated as strictly as kept ones but not stored, so one parse holds at
-/// most one record's fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shape {
     /// Nothing is read: strings stay unvalidated and every value is opaque
@@ -628,8 +599,6 @@ enum Shape {
 }
 
 impl Shape {
-    /// Shape of the value under `key` in a map of this shape, or `None` when
-    /// the reader never looks at that key.
     fn field(self, key: &str) -> Option<Self> {
         match (self, key) {
             (Self::Record, "dimItems") => Some(Self::Items),
@@ -644,7 +613,6 @@ impl Shape {
     }
 }
 
-/// What one parse keeps and the section budget it spends.
 #[derive(Clone, Copy)]
 struct Parse<'w> {
     shape: Shape,
@@ -657,7 +625,6 @@ impl Parse<'_> {
     }
 }
 
-/// One `MessagePack` value with absolute source spans for in-place patching.
 #[derive(Debug)]
 struct SpannedValue<'a> {
     kind: ValueKind<'a>,
@@ -720,10 +687,6 @@ pub(crate) fn dimensions(
     Ok(records)
 }
 
-/// Parse PMI records from a raw `PMISemanticDataDB` payload.
-///
-/// Used by focused tests and the `sldprt_pmi` fuzz target. Parent/section are
-/// placeholders; production decode supplies real block identities.
 pub(crate) fn parse_payload(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -792,9 +755,6 @@ fn collect_dimensions(
             }
             Ok(None) => {}
             Err(PmiParseError::Malformed(message)) => {
-                // The scan finds a candidate map by its keys, outside a
-                // record frame, so it does not tell a defect from a form it
-                // does not read.
                 losses.push(
                     cadmpeg_ir::unknown::part::GivenUpRecord::new(
                         cadmpeg_ir::ids::Identity::new(format!(
@@ -859,8 +819,6 @@ impl From<CodecError> for PmiParseError {
     }
 }
 
-/// `Ok(None)` means the map is not a PMI dimension.
-/// Malformed candidates carry a loss; resource refusals end the decode.
 fn extract_dimension(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -878,8 +836,6 @@ fn extract_dimension(
         if work.exhausted() {
             return Err(PmiParseError::Capped);
         }
-        // Only attribute a loss when the window still names the PMI keys; a
-        // bare GUID before an unrelated fixmap is common in UnQLite payloads.
         return if looks_like_pmi_map(payload, offset) {
             Err("failed to parse MessagePack map".into())
         } else {
@@ -1031,8 +987,6 @@ fn guid_before(payload: &[u8], offset: usize) -> Option<&str> {
         .filter(|text| cadmpeg_core::text::is_guid_hyphenated(text))
 }
 
-/// `Ok(None)` rejects the value, including when `parse.work` runs out; the
-/// budget then reads exhausted.
 fn parse_value<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
@@ -1041,7 +995,6 @@ fn parse_value<'a>(
     parse: Parse<'_>,
 ) -> Result<Option<SpannedValue<'a>>, CodecError> {
     let _depth = ctx.enter_nested("parse SLDPRT PMI MessagePack")?;
-    // The nesting cap rejects this one MessagePack value.
     if depth > 16 {
         return Ok(None);
     }
@@ -1260,8 +1213,6 @@ fn opaque(start: usize) -> SpannedValue<'static> {
     }
 }
 
-/// Keys are always validated; only maps of a keeping shape store their read
-/// fields.
 fn parse_map<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
@@ -1351,7 +1302,6 @@ fn parse_array<'a>(
     }))
 }
 
-/// A skipped string is not validated; any other string charges its length.
 fn parse_string<'a>(
     bytes: &'a [u8],
     cursor: &mut usize,

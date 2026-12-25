@@ -29,9 +29,6 @@ pub(super) fn face_changes_across_state_chain(
     Some(changed)
 }
 
-/// Whether the transitions from the preceding state to `state` change faces of
-/// `topology`, the preceding state, but neither `face` nor its surface nor one
-/// of its boundary edges. `false` where the transitions form no complete chain.
 pub(super) fn leaves_face_unchanged<'a>(
     (history, state, previous_state_id): (&AsmHistory, &AsmDeltaState, i64),
     topology: &'a AsmHistoricalTopology,
@@ -76,8 +73,6 @@ pub(super) fn leaves_face_unchanged<'a>(
         })
 }
 
-/// The faces that the transitions from the preceding state to `state` delete
-/// and that `state` does not hold again.
 pub(super) fn face_deletions_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
@@ -95,14 +90,11 @@ pub(super) fn face_deletions_across_state_chain(
     Some(deleted)
 }
 
-/// The face slots that the transitions of an interval delete and insert.
 pub(super) struct FaceTurnover {
     pub(super) deleted: BTreeSet<i64>,
     pub(super) inserted: BTreeSet<i64>,
 }
 
-/// Each face that a transition from the preceding state to `state` deletes or
-/// inserts. A face can be in both sets.
 pub(super) fn face_turnover_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
@@ -350,19 +342,14 @@ pub(super) struct EdgeBoundaryContext<'a, 'b> {
     pub(super) boundary_edges: &'b [i64],
 }
 
-/// Face boundaries named by edge-recipe reference contexts, stored once per
-/// historical state and face slot.
 #[derive(Default)]
 pub(crate) struct FaceBoundaryArena {
     pub(super) records:
         BTreeMap<String, crate::records::topology::historical_context::AsmFaceBoundary>,
-    /// Identities of faces whose loop topology is incomplete in their state.
     pub(super) incomplete: HashSet<String>,
 }
 
 impl FaceBoundaryArena {
-    /// Return the boundary identities of the complete `face_slots` in the
-    /// state, in slot order, and store each boundary not yet present.
     pub(super) fn intern<'a>(
         &mut self,
         state: &AsmDeltaState,
@@ -407,8 +394,6 @@ impl FaceBoundaryArena {
         ids
     }
 
-    /// Store the boundaries of `other` not yet present and return their
-    /// identities.
     pub(super) fn absorb(&mut self, other: Self) -> Vec<String> {
         self.incomplete.extend(other.incomplete);
         let mut added = Vec::new();
@@ -421,14 +406,12 @@ impl FaceBoundaryArena {
         added
     }
 
-    /// Remove the boundaries `ids` names.
     pub(super) fn remove(&mut self, ids: &[String]) {
         for id in ids {
             self.records.remove(id);
         }
     }
 
-    /// The stored boundaries in identity order.
     pub(crate) fn into_records(
         self,
     ) -> Vec<crate::records::topology::historical_context::AsmFaceBoundary> {
@@ -436,8 +419,6 @@ impl FaceBoundaryArena {
     }
 }
 
-/// [`edge_recipe_reference_context_by`] with the union of each name's
-/// Design references.
 #[cfg(test)]
 pub(super) fn edge_recipe_reference_context<'a>(
     reference_ordinal: u32,

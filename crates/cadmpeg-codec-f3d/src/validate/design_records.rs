@@ -14,8 +14,6 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Validate ACT record identity, table/group joins, ordered registries, and the
-/// stored document-root discriminator.
 pub(super) fn validate_act(
     ctx: &Ctx<'_, '_>,
     findings: &mut Vec<Finding>,
@@ -186,7 +184,6 @@ pub(super) fn validate_act(
     Ok(())
 }
 
-/// Validate entry names and authored table order in each member document.
 pub(super) fn validate_configurations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let mut entry_names = HashSet::new();
     let mut authored_tables = HashSet::new();
@@ -217,11 +214,6 @@ pub(super) fn validate_configurations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Find
     }
 }
 
-/// Report a contained design-intent failure beside features or sketches of the
-/// same document. A failure record turns off the checks that resolve design
-/// intent, so it must not sit beside the records those checks read. An F3Z
-/// member's failure is scoped to its occurrence; the other documents of the
-/// archive keep their design records.
 pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Finding>) {
     for failure in &ctx.native.design_intent_failures {
         let beside_design = ctx
@@ -256,9 +248,6 @@ pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Find
     }
 }
 
-/// Validate authored Design timeline order and its exact type and scope joins.
-/// Scope history order is checked only in a document that holds the ASM
-/// histories qualifying each history state.
 pub(super) fn validate_feature_timelines(
     ctx: &Ctx,
     findings: &mut Vec<Finding>,
@@ -462,8 +451,6 @@ pub(super) fn validate_feature_timelines(
     Ok(())
 }
 
-/// Validate complete `Base Mesh Feature` record graphs and their neutral links.
-/// The neutral feature link is checked only in a document that holds features.
 pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let mut feature_ids = HashSet::new();
     let mut scope_records = HashSet::new();
@@ -593,8 +580,6 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Validate that each mesh of a Design stream has one `Mesh` scope of its
-/// stream and one tessellation.
 pub(super) fn validate_inline_meshes(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let tessellations = ctx
         .ir
@@ -628,7 +613,6 @@ pub(super) fn validate_inline_meshes(ctx: &Ctx<'_, '_>, findings: &mut Vec<Findi
     }
 }
 
-/// Validate the ordered Design body-map binding entries and their pair runs.
 pub(super) fn validate_body_bindings(
     ctx: &Ctx<'_, '_>,
     findings: &mut Vec<Finding>,
@@ -726,7 +710,6 @@ pub(super) fn validate_body_bindings(
     Ok(())
 }
 
-/// Validate each Design body-bounds repeated record frame.
 pub(super) fn validate_body_bounds(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     let mut bounded_bodies = HashSet::new();

@@ -37,8 +37,6 @@ use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
 use std::collections::HashMap;
 
-/// `first` and `second` are symmetric about `axis`, and are not when `second`
-/// has the `mismatched` geometry.
 #[track_caller]
 fn assert_only_equal_entities_are_symmetric(
     first: &SketchEntity,
@@ -440,8 +438,6 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
     assert!(exact_offset_constraint(&repeated_pair, "native", &projected, 0.0).is_none());
 }
 
-/// A stored offset relation with `state` whose member and return runs both
-/// list `pairs` as consecutive `(source, result)` curve records.
 fn stored_offset_relation(state: u64, pairs: &[(u32, u32)]) -> SketchRelation {
     let records = pairs
         .iter()

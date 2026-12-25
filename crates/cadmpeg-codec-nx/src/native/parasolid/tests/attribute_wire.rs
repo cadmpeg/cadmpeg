@@ -133,7 +133,6 @@ fn attribute_class_use_retained_limit_refuses_borrowed_serialization() {
         attribute_definition: "definition".into(),
         inflated_offset: 8,
     };
-    // The stored record text is the arena's only retained charge.
     let mut stored = NativeNamespace::default();
     crate::test_support::with_decode_context(|service| {
         stored

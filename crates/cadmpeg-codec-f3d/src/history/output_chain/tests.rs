@@ -5,7 +5,6 @@ use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::test_support::history::delta_state;
 use std::collections::HashMap;
 
-/// A chain whose states hold the given body slots, newest first.
 fn history_with_bodies(bodies: [&[i64]; 3]) -> AsmHistory {
     let states = [(321, 2, Some(1)), (316, 1, Some(0)), (315, 0, None)]
         .into_iter()
@@ -61,7 +60,6 @@ fn output_chain_omits_bodies_that_the_interval_inserts_and_deletes() {
     .unwrap();
     assert_eq!(chain.outputs(&outputs), Some(vec![1, 2]));
 
-    // The preceding state holds slot 9: the interval deletes an input body.
     let chain = OutputChain::resolve(
         &[history_with_bodies([&[1, 2], &[1, 9], &[1, 9]])],
         321,
@@ -71,7 +69,6 @@ fn output_chain_omits_bodies_that_the_interval_inserts_and_deletes() {
     .unwrap();
     assert_eq!(chain.outputs(&outputs), Some(vec![1, 2, 9]));
 
-    // The current state holds slot 9: the interval creates an output body.
     let chain = OutputChain::resolve(
         &[history_with_bodies([&[1, 2, 9], &[1, 9], &[1]])],
         321,
@@ -81,7 +78,6 @@ fn output_chain_omits_bodies_that_the_interval_inserts_and_deletes() {
     .unwrap();
     assert_eq!(chain.outputs(&outputs), Some(vec![1, 2, 9]));
 
-    // A direct interval has no intermediate state.
     let chain = OutputChain::resolve(
         &[history_with_bodies([&[1, 2], &[1, 9], &[1]])],
         321,

@@ -20,7 +20,6 @@ use crate::test_support::occurrence_appearance_fixture::{
 
 const RED: &str = "11111111-2222-3333-4444-555555555555";
 const BLUE: &str = "00000000-2222-3333-4444-555555555555";
-/// The library of an appearance that a user stores.
 const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
 const NATIVE: &str = "appearance.occurrence-appearance-native";
 const ASSUMED: &str = "appearance.occurrence-appearance-assumed";
@@ -32,8 +31,6 @@ fn design(own: Option<BodyRecord>, appearances: &[Record]) -> EditableDecodeResu
     result
 }
 
-/// Each binding of the body: the last characters of the occurrence keys of
-/// its path, and its visual token.
 fn bound(result: &EditableDecodeResult) -> Vec<(Vec<String>, String)> {
     let model = &result.ir().model;
     let mut bound = model
@@ -109,8 +106,6 @@ fn an_occurrence_appearance_applies_to_its_instance() {
     }
 }
 
-/// The path of a record binds its appearance. That an occurrence beside the
-/// path has no effect is assumed.
 #[test]
 fn an_occurrence_beside_the_path_charges_the_assumption() {
     for stored in [StoredPath::References, StoredPath::ReferencesAndNumbers] {
@@ -125,8 +120,6 @@ fn an_occurrence_beside_the_path_charges_the_assumption() {
     }
 }
 
-/// The members of a record can include the instance record of the root
-/// component, which is in no path.
 #[test]
 fn the_root_instance_among_the_members_has_no_effect() {
     for stored in [
@@ -145,8 +138,6 @@ fn the_root_instance_among_the_members_has_no_effect() {
     }
 }
 
-/// The root component is above every occurrence. Its record names it, with or
-/// without its instance record.
 #[test]
 fn an_appearance_of_the_root_component_reaches_every_instance() {
     for beside in [None, Some(400)] {
@@ -175,8 +166,6 @@ fn an_appearance_of_the_root_component_reaches_every_instance() {
     }
 }
 
-/// That a nearer appearance holds over the one of the root component is
-/// assumed, also when the nearer one is not read.
 #[test]
 fn a_nearer_appearance_than_the_one_of_the_root_component_charges_the_assumption() {
     let root = Record {
@@ -243,7 +232,6 @@ fn the_nearest_occurrence_gives_the_appearance() {
     }
 }
 
-/// A token of 25 suffixes has more than 256 code units.
 #[test]
 fn a_nearer_appearance_with_a_long_visual_token_hides_the_outer_one() {
     for suffixes in [24, 25, 180] {
@@ -271,7 +259,6 @@ fn a_body_with_one_appearance_in_every_instance_states_it_without_a_path() {
 
 #[test]
 fn the_appearance_of_a_body_holds_in_every_instance() {
-    // That another library id marks an appearance of the body is assumed.
     for (library, assumed) in [
         (APPEARANCE_LIBRARY_ID, 0),
         (MODERN_APPEARANCE_LIBRARY_IDS[0], 1),
@@ -292,11 +279,8 @@ fn the_appearance_of_a_body_holds_in_every_instance() {
     }
 }
 
-/// The physical-material library id does not say whether the appearance of a
-/// body is that of its material or set on it.
 #[test]
 fn a_body_with_an_appearance_of_the_material_library_charges_the_assumption() {
-    // A user library can store a name in place of a numbered material.
     for material in ["PrismMaterial-018", "Acrylic black mat"] {
         let own = BodyRecord {
             material,
@@ -326,21 +310,17 @@ fn an_unread_nearer_appearance_hides_the_outer_one() {
 fn an_unread_occurrence_appearance_charges_a_loss() {
     let set = Record::set(&[401], RED);
     let unread = [
-        // An appearance of a component that is not the root component.
         Record::set(&[], RED),
         Record {
             library: USER_LIBRARY,
             ..set.clone()
         },
-        // A member that is neither an occurrence nor a component.
         Record {
             component: 900,
             ..set.clone()
         },
-        // Occurrences that form no path.
         Record::set(&[401, 404], RED),
         Record::set(&[401, 404], RED).stored(StoredPath::Numbers),
-        // No occurrence of the design.
         Record::set(&[409], RED),
     ];
     for record in unread {
@@ -350,9 +330,6 @@ fn an_unread_occurrence_appearance_charges_a_loss() {
     }
 }
 
-/// A design without a body of its own can set an appearance on an occurrence
-/// of a component of another document. The charge does not depend on whether
-/// the design holds the appearance.
 #[test]
 fn an_appearance_on_an_external_component_of_a_design_without_a_body_charges_a_loss() {
     for asset in [false, true] {

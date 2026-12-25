@@ -55,9 +55,6 @@ fn tag(token: &str, face: i64) -> PersistentSubentityTag {
     }
 }
 
-/// A `WorkPoint` vertex input takes its carrier, the candidate faces of its
-/// persistent names, and then the historical vertex those faces share, in
-/// the state that precedes the `WorkPoint` in authored order.
 #[test]
 fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
     let stream = crate::ids::native_scope(BULK);

@@ -52,19 +52,14 @@ pub(super) mod measure;
 
 use measure::{angle_matches, linear_measurement_matches, separated_by, separation};
 
-/// Kind stem of an angular dimension.
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
 
-/// The text-frame style byte of a driven dimension.
 const DRIVEN_TEXT_STYLE: u8 = 1;
 
-/// Millimetres per Fusion length unit (cm).
 const MM_PER_CM: f64 = 10.0;
 
-/// Native property that holds a dimension's instance name.
 const DIMENSION_INSTANCE_NAME: &str = "instance_name";
 
-/// The instance name of a dimension whose `source_kind` carries an instance number.
 fn dimension_instance_properties(parameter: &DesignParameter) -> BTreeMap<String, String> {
     let instance_name = parameter.source_kind_str();
     if parameter.dimension_kind().as_str() == instance_name {
@@ -73,7 +68,6 @@ fn dimension_instance_properties(parameter: &DesignParameter) -> BTreeMap<String
     BTreeMap::from([(DIMENSION_INSTANCE_NAME.to_owned(), instance_name.to_owned())])
 }
 
-/// A sketch constraint governed by a dimension parameter.
 fn dimension_constraint(
     id: cadmpeg_ir::design::ids::SketchConstraintId,
     sketch: cadmpeg_ir::design::ids::SketchId,
@@ -117,9 +111,6 @@ const EPS_DIMENSIONS_OFFSET_PARAMETER_FACTOR_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_SKETCH_NORMAL_SIGN_E9: f64 = 1.0e-9;
 
-/// Record slices shared by every dimension-constraint projection: the sketch
-/// placements, parameter and companion tables, the locus/group/annotation
-/// dimension records, and the sketch geometry the loci reference.
 pub(crate) struct DimensionConstraintInputs<'a> {
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) parameters: &'a [DesignParameter],
@@ -231,36 +222,24 @@ pub(crate) fn project_dimension_constraints(
     )
 }
 
-/// The typed-reference dimension frames whose relation is not the companion
-/// relation of their parameter, by identity.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct TypedFrameConflicts {
-    /// The companion relation is kept.
     pub(crate) kept: Vec<String>,
-    /// The relation of the frame replaces the companion relation.
     pub(crate) replaced: Vec<ReplacedMeasures>,
 }
 
-/// The repeated measures that the relation of a typed-reference frame replaces.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ReplacedMeasures {
-    /// The identity of the frame.
     pub(crate) frame: String,
-    /// The repeated measures of the parameter of the frame.
     pub(crate) measures: Rc<[RepeatedMeasure]>,
 }
 
-/// A constraint that a search of the solved sketch for the length of its
-/// parameter fills with several members.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RepeatedMeasure {
-    /// The identity of the constraint.
     pub(crate) constraint: String,
-    /// The members of the constraint.
     pub(crate) members: MeasuredMembers,
 }
 
-/// The number of members of a repeated measure, by what measures the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeasuredMembers {
     /// The length of each line.
@@ -377,7 +356,6 @@ fn project_read_dimension_constraints(
     )
 }
 
-/// The typed-reference frames of a merge, by identity.
 #[derive(Default)]
 struct TypedFrames<'a> {
     ids: HashSet<&'a str>,
@@ -387,8 +365,6 @@ struct TypedFrames<'a> {
     foreign: HashSet<&'a str>,
 }
 
-/// The members of a repeated measure ([`RepeatedMeasure`]). `None` for another
-/// definition.
 fn repeated_measure_members(
     definition: &crate::design::sketches::SketchConstraintDefinition,
 ) -> Option<MeasuredMembers> {
@@ -595,8 +571,6 @@ fn retain_planar_dimension_constraints(
     constraints
 }
 
-/// The planar identities of the placements that give a sketch of
-/// `spatial_sketches`.
 fn planar_ids_of_spatial_sketches(
     placements: &[DesignSketchPlacement],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
@@ -1842,13 +1816,10 @@ fn project_all_dimension_constraints(
     constraints
 }
 
-/// A dimension parameter and the value that its geometry must measure.
 #[derive(Clone, Copy)]
 pub(super) struct MeasuredParameter<'a> {
     pub(super) parameter: &'a DesignParameter,
     pub(super) id: &'a cadmpeg_ir::design::ids::ParameterId,
-    /// In the unit of the evaluated value: the measured value that a frame of a
-    /// driven dimension stores, else the evaluated value.
     pub(super) value: f64,
 }
 
@@ -1856,15 +1827,10 @@ pub(super) struct MeasuredParameter<'a> {
 /// dimensions").
 #[derive(Default)]
 pub(crate) struct FrameReading {
-    /// Whether a frame stores the text-frame style byte of a driven
-    /// dimension.
     pub(crate) driven: bool,
-    /// The measured value the first frame stores, in canonical units.
     pub(crate) measured: Option<f64>,
 }
 
-/// What the dimension frames of each parameter store, by stream and record
-/// index.
 pub(crate) fn frame_readings<'a>(
     presentation_frames: &'a [crate::records::dimensions::DesignDimensionPresentationFrame],
     annotation_frames: &'a [DesignDimensionAnnotationFrame],
@@ -1912,9 +1878,6 @@ pub(crate) fn frame_readings<'a>(
     readings
 }
 
-/// The measured value of a dimension frame, where `bytes` start with the
-/// measurement of the kind of `parameter`'s dimension, in canonical units.
-/// A diameter frame stores the radius, and its owner the diameter.
 fn measured_value(bytes: &[u8], parameter: &DesignParameter) -> Option<f64> {
     let (at, scale) = match parameter.dimension_kind().as_str() {
         "Linear Dimension" => (linear_measurement::VALUE, MM_PER_CM),
@@ -1928,13 +1891,10 @@ fn measured_value(bytes: &[u8], parameter: &DesignParameter) -> Option<f64> {
         .map(|value| value * scale)
 }
 
-/// The bytes after the property block that starts `bytes`.
 fn after_properties(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(PropertyBlock::read(bytes, 0)?.end()..)
 }
 
-/// The style byte of a dimension frame's text frame, where `bytes` start
-/// with the measurement of the kind of `parameter`'s dimension.
 fn text_style(bytes: &[u8], parameter: &DesignParameter) -> Option<u8> {
     let at = match parameter.dimension_kind().as_str() {
         "Linear Dimension" => linear_measurement::LEN,
@@ -2180,8 +2140,6 @@ fn linear_dimension_definition(
     })
 }
 
-/// Resolve an angular parameter from the unique two-line point incidence
-/// serialized before the parameter in its owning sketch.
 fn preceding_incident_angular_dimension_definition(
     scope: &str,
     points: &[SketchPoint],
@@ -2267,8 +2225,6 @@ fn preceding_incident_angular_dimension_definition(
     })
 }
 
-/// Resolve an angular parameter when exactly one unordered line pair in its
-/// owning sketch has the evaluated supporting-line angle.
 fn owner_scoped_angular_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2295,8 +2251,6 @@ fn owner_scoped_angular_dimension_definition(
     })
 }
 
-/// Bind an angular parameter to the common direction of one exact parallel
-/// relation carried by the same dimension companion.
 fn parallel_group_axis_angle_definition(
     entities: &[&crate::design::sketches::SketchEntity],
     parameter: &DesignParameter,
@@ -2334,8 +2288,6 @@ fn parallel_group_axis_angle_definition(
     })
 }
 
-/// Resolve one or more disjoint owner-scoped concentric-circle separations
-/// controlled by one linear parameter.
 fn concentric_circle_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2403,7 +2355,6 @@ fn concentric_circle_dimension_definition(
     }
 }
 
-/// The length in millimetres that a linear dimension parameter evaluates to.
 fn linear_dimension_length(parameter: &DesignParameter) -> Option<f64> {
     if !parameter.source_kind_str().starts_with("Linear Dimension")
         || !design_dimension_unit(parameter)
@@ -2414,7 +2365,6 @@ fn linear_dimension_length(parameter: &DesignParameter) -> Option<f64> {
     millimetres.is_finite().then_some(millimetres)
 }
 
-/// The points and the lines of a planar sketch.
 fn planar_shapes<'a>(
     entities: &'a [crate::design::sketches::SketchEntity],
     sketch: &'a SketchId,
@@ -2425,7 +2375,6 @@ fn planar_shapes<'a>(
         .filter_map(|entity| Some((entity.id(), entity.geometry.point_or_line()?)))
 }
 
-/// The points and the lines of a spatial sketch.
 fn spatial_shapes<'a>(
     entities: &'a [crate::design::sketches::SpatialSketchEntity],
     sketch: &'a SpatialSketchId,
@@ -2436,8 +2385,6 @@ fn spatial_shapes<'a>(
         .filter_map(|entity| Some((entity.id(), entity.geometry.point_or_line()?)))
 }
 
-/// Resolve an owner-scoped linear dimension when exactly one point-line pair
-/// has the evaluated perpendicular separation.
 fn unique_point_line_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2460,8 +2407,6 @@ fn unique_point_line_dimension_definition(
     })
 }
 
-/// Resolve an owner-scoped linear dimension when exactly one parallel-line
-/// pair has the evaluated supporting-line separation.
 fn unique_parallel_line_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2479,7 +2424,6 @@ fn unique_parallel_line_dimension_definition(
     })
 }
 
-/// The only two parallel lines whose carriers are `expected` apart.
 fn only_parallel_lines<T: Copy>(
     shapes: impl Iterator<Item = (T, Shape)>,
     expected: f64,
@@ -2495,7 +2439,6 @@ fn only_parallel_lines<T: Copy>(
     })
 }
 
-/// Resolve an owner-scoped distance between fragmented parallel line carriers.
 fn owner_scoped_parallel_line_set_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2518,7 +2461,6 @@ fn owner_scoped_parallel_line_set_dimension_definition(
     })
 }
 
-/// Resolve the owner-scoped line lengths governed by one linear parameter.
 fn owner_scoped_line_length_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2547,7 +2489,6 @@ fn owner_scoped_line_length_dimension_definition(
     }
 }
 
-/// Resolve the unique owner-scoped distance between solved point loci.
 fn unique_point_class_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2592,8 +2533,6 @@ fn unique_point_class_dimension_definition(
     })
 }
 
-/// Resolve the owner-scoped circular measurements governed by one radial
-/// parameter.
 fn owner_scoped_radial_dimension_definition(
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2727,8 +2666,6 @@ pub(crate) fn constraint_parameters(
     parameters.into_iter().flatten()
 }
 
-/// Attach single-locus offset dimensions to uniquely matching typed offset
-/// relations and remove their redundant native annotation constraints.
 pub(crate) fn bind_offset_dimension_parameters(
     constraints: &mut Vec<crate::design::sketches::SketchConstraint>,
     parameters: &[DesignParameter],
@@ -2826,8 +2763,6 @@ pub(crate) fn bind_offset_dimension_parameters(
     });
 }
 
-/// Project dimensions owned by model-space sketches without assigning them
-/// planar relation semantics.
 pub(crate) fn project_spatial_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
@@ -3629,8 +3564,6 @@ fn spatial_counted_offset_dimension_definition(
     })
 }
 
-/// The radius or diameter dimension of a spatial circle or arc whose measure
-/// is `expected` millimetres.
 fn spatial_radial_dimension_definition(
     entity: &crate::design::sketches::SpatialSketchEntity,
     source_kind: &str,
@@ -3649,8 +3582,6 @@ fn spatial_radial_dimension_definition(
     })
 }
 
-/// What a radial dimension of the kind measures on a circle of the radius,
-/// where that is `expected`.
 fn radial_measure(
     source_kind: &str,
     radius: f64,
@@ -4040,7 +3971,6 @@ fn annotation_offset_dimension_definition(
 
 const ONE_OPERAND_OFFSET_ROLES: [u32; 3] = [1, 2, 6];
 
-/// Length, chord, and radius values of a line, circle, or arc.
 fn curve_measures(geometry: &SketchGeometry) -> Vec<f64> {
     use std::f64::consts::TAU;
 
@@ -4067,8 +3997,6 @@ fn curve_measures(geometry: &SketchGeometry) -> Vec<f64> {
     }
 }
 
-/// Resolve a radial locus group from its selected circular entity or from a
-/// selected center point that uniquely identifies a measured circle or arc.
 fn radial_locus_dimension_definition(
     loci: &[&crate::design::sketches::SketchEntity],
     all_entities: &[crate::design::sketches::SketchEntity],
@@ -4182,9 +4110,6 @@ fn radial_locus_dimension_definition(
     }
 }
 
-/// Identify a point-and-line radial annotation whose point lies on the
-/// line's infinite carrier. The pair locates a virtual sharp corner and does
-/// not itself identify the governed circular entity.
 fn radial_extension_annotation_group(
     loci: &[&crate::design::sketches::SketchEntity],
     parameter: &DesignParameter,
@@ -4225,8 +4150,6 @@ fn radial_extension_annotation_group(
             * (1.0 + length + relative_u.abs().max(relative_v.abs()))
 }
 
-/// Remove generic relation parses whose exact stream position is owned by a
-/// typed dimension frame.
 pub(crate) fn remove_dimension_frame_relations(
     relations: &mut Vec<SketchRelation>,
     pairs: &[DesignDimensionLocusPair],
@@ -4266,8 +4189,6 @@ pub(crate) struct DimensionLocusInputs<'a> {
     pub(crate) null_pairs: &'a [DesignDimensionLocusPair],
 }
 
-/// Bind geometry referenced only by dimensional companions to the sketch
-/// reached through the parameter scope or the counted frame's explicit owner.
 pub(crate) fn bind_dimension_loci(
     input: DimensionLocusInputs<'_>,
     points: &mut [SketchPoint],
@@ -5164,8 +5085,6 @@ fn recipe_extension_point_dimension(
     })
 }
 
-/// The linear diameter that measures `expected_mm` from a centreline to a
-/// point or a line of one side: twice the distance of the two.
 fn linear_diameter(
     [first, second]: [&crate::design::sketches::SketchEntity; 2],
     expected_mm: f64,
@@ -5472,8 +5391,6 @@ fn exact_centered_entity_relation(
     })
 }
 
-/// The relation of a state-zero counted-locus group: the relation of its
-/// owner role, else the relation of its typed loci.
 fn state_zero_group_relation(
     entities: &[&crate::design::sketches::SketchEntity],
     owner_role: u32,
@@ -5561,8 +5478,6 @@ fn exact_counted_dimension_relation_at_tolerance(
     )
 }
 
-/// Whether `point` lies on the bounded curve or the point of `geometry`, at the
-/// resolution of its coordinates.
 pub(super) fn point_lies_on_sketch_geometry(point: Point2, geometry: &SketchGeometry) -> bool {
     point_on_sketch_curve(point, geometry, coordinate_resolution(point, geometry))
 }

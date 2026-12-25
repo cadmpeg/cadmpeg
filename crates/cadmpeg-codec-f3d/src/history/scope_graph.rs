@@ -14,8 +14,6 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::DesignComponentNamingSpace;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 
-/// The component of `naming_spaces` in the stream of the scope `id`, where all
-/// are those of one component.
 fn bound_component(naming_spaces: &[DesignComponentNamingSpace], id: &str) -> Option<u64> {
     let mut components = naming_spaces
         .iter()
@@ -27,8 +25,6 @@ fn bound_component(naming_spaces: &[DesignComponentNamingSpace], id: &str) -> Op
         .then_some(first)
 }
 
-/// The bound component of the stream of the scope `id`, where the stream
-/// registers no other component in `types`.
 pub(crate) fn sole_component(
     naming_spaces: &[DesignComponentNamingSpace],
     types: &[SegmentType],
@@ -38,7 +34,6 @@ pub(crate) fn sole_component(
     (!registers_other_component(types, native_stream(id)?, component)).then_some(component)
 }
 
-/// Result of following one scope's preceding state through internal scopes.
 pub(crate) enum ScopeHistoryPredecessor<'a> {
     /// The state chain reaches no projected parameter scope.
     None,
@@ -53,7 +48,6 @@ pub(crate) enum ScopeHistoryBinding {
     Bound(HashMap<String, String>),
 }
 
-/// History-state index qualified by component-local Design and ASM history.
 pub(crate) struct ScopeHistoryGraph<'a> {
     pub(crate) binding: ScopeHistoryBinding,
     pub(crate) component_namespaces: HashMap<String, ComponentHistoryNamespace>,
@@ -178,8 +172,6 @@ impl<'a> ScopeHistoryGraph<'a> {
         ))
     }
 
-    /// The one scope accepted by `held` whose result is `state` of the history
-    /// of `scope`.
     pub(crate) fn state_scope<F>(
         &self,
         scope: &DesignParameterScope,
@@ -200,9 +192,6 @@ impl<'a> ScopeHistoryGraph<'a> {
         scopes.next().is_none().then_some(found)
     }
 
-    /// Follow `scope.previous_history_state_id()` until a scope accepted by
-    /// `projected` is reached. Internal scopes preserve state continuity but
-    /// are not themselves authored top-level features.
     pub(crate) fn predecessor<F>(
         &self,
         scope: &DesignParameterScope,

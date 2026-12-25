@@ -3,7 +3,6 @@
 use serde::{Serialize, Serializer};
 use std::fmt;
 
-/// A reference target contract with its stable diagnostic form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReferenceExpectation {
     Type {
@@ -18,7 +17,6 @@ pub(crate) enum ReferenceExpectation {
     Named(ExpectationLabel),
 }
 
-/// A semantic or annotated reference target label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExpectationLabel {
     Type406Form11OrType212GeneralNote,

@@ -12,7 +12,6 @@ fn placement() -> DesignSketchPlacement {
             100,
             crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
                 crate::records::sketch_placement::SketchPlacementMatrix::try_from([
-                    // Centimetres: the frame's origin is 10, 20, 30 mm.
                     [0.0, 0.0, 1.0, 1.0],
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 3.0],
@@ -104,8 +103,6 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
         )
         .unwrap()
     };
-    // The ends are apart in the record and less than the spatial line minimum
-    // apart.
     let short_line = SketchCurveGeometry::line(
         Point3::new(1.0, 2.0, 3.0),
         Point3::new(1.0, 2.0, 3.000_000_000_000_1),

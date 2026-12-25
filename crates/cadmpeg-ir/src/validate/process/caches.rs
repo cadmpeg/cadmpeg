@@ -43,8 +43,6 @@ pub(super) fn check_caches(records: &ProcessRecords<'_>, findings: &mut Vec<Find
     }
 }
 
-/// The operation's resolved frame: its `tool_frame`, else its setup's WCS,
-/// where that frame states its placement.
 fn resolved_frame(records: &ProcessRecords<'_>, toolpath: &Toolpath) -> Option<Transform> {
     let operation = records.operations.get(toolpath.operation.as_str())?;
     let wcs = match &operation.tool_frame {
@@ -57,8 +55,6 @@ fn resolved_frame(records: &ProcessRecords<'_>, toolpath: &Toolpath) -> Option<T
     wcs.placement
 }
 
-/// A cycle's `depth` is its `stock` level minus the z of its point. A probing
-/// cycle's point is its start point, which no depth measures from.
 fn check_cycle_depth(toolpath: &Toolpath, cycle: &Cycle, linear: f64, findings: &mut Vec<Finding>) {
     if matches!(cycle.kind, CycleKind::Probe(_)) {
         return;

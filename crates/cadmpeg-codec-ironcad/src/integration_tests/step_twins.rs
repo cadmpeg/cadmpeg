@@ -14,13 +14,8 @@ use cadmpeg_measure::value::Quantity;
 use crate::test_support::corpus;
 use crate::IronCadCodec;
 
-/// Agreement of a decoded translation with the STEP translation, which the
-/// export rounds to 15 significant digits.
 const EPS_TRANSLATION_MM: f64 = 1.0e-9;
-/// Agreement of a decoded rotation coefficient with the STEP coefficient.
 const EPS_ROTATION: f64 = 1.0e-12;
-/// Allowance of a measured volume beyond its stated numeric errors, relative
-/// to the volume.
 const VOLUME_RELATIVE_FLOOR: f64 = 1.0e-9;
 
 fn scene(name: &str) -> CadIr {
@@ -61,8 +56,6 @@ fn assembly_scenes_agree_with_their_step_exports() {
     }
 }
 
-/// The scene holds two equal boxes and two equal cylinders, so bodies pair
-/// by the name of the occurrence that places them.
 #[test]
 fn each_part_of_the_mixed_scene_is_placed_where_its_step_export_places_it() {
     let name = "Ironcad_2025_simple_test_parts";

@@ -38,7 +38,6 @@ pub(super) fn is_sketch_carrier(name: &str) -> bool {
     SKETCH_CARRIERS.contains(&name)
 }
 
-/// The profile link, resolved to the sketch or feature it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadProfile {
     Sketch(SketchId),
@@ -54,7 +53,6 @@ pub(super) enum ReadProfile {
 }
 
 impl ReadProfile {
-    /// The profile whose sub-elements the link names, else the profile.
     pub(super) fn whole(&self) -> &Self {
         match self {
             Self::Elements { whole, .. } => whole,
@@ -63,8 +61,6 @@ impl ReadProfile {
     }
 }
 
-/// The boolean a solid feature applies. An additive feature that starts its
-/// body is `NewBody`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadBoolean {
     NewBody,
@@ -74,7 +70,6 @@ pub(super) enum ReadBoolean {
 }
 
 impl ReadBoolean {
-    /// Whether the feature removes material from the body it changes.
     pub(super) fn removes(self) -> bool {
         match self {
             Self::NewBody | Self::Join => false,
@@ -82,9 +77,6 @@ impl ReadBoolean {
         }
     }
 
-    /// The boolean of a solid feature of class `kind`. `Part::` revolutions,
-    /// lofts, and sweeps are not body members, so they are a new body. A
-    /// groove or a subtractive feature is a cut, also where it starts the body.
     pub(super) fn of(kind: &str, starts_body: bool) -> Self {
         if matches!(kind, "Part::Revolution" | "Part::Loft" | "Part::Sweep") {
             Self::NewBody
@@ -95,7 +87,6 @@ impl ReadBoolean {
         }
     }
 
-    /// The boolean of an additive feature.
     pub(super) fn additive(starts_body: bool) -> Self {
         if starts_body {
             Self::NewBody
@@ -105,7 +96,6 @@ impl ReadBoolean {
     }
 }
 
-/// The design object a link names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadTarget {
     Sketch {
@@ -124,17 +114,14 @@ impl ReadTarget {
     }
 }
 
-/// One link of a selection property, to an object of this document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ReadLink {
     pub(super) object: String,
-    /// `None` where the object is no design object.
     pub(super) target: Option<ReadTarget>,
     pub(super) subelements: Vec<String>,
     pub(super) line: ReadLinePick,
 }
 
-/// The line that the only sub-element of an axis link selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadLinePick {
     /// The link is no axis link, or selects no line.
@@ -162,20 +149,15 @@ impl ReadLinePick {
     }
 }
 
-/// A selection property: its links in stored order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ReadSelection {
     pub(super) property: String,
-    /// `None` is a link that names no object, or an object of another document.
     pub(super) links: Vec<Option<ReadLink>>,
 }
 
-/// A face-selection property, and the faces of the current model its
-/// sub-elements name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ReadFaces {
     pub(super) selection: ReadSelection,
-    /// Empty where a sub-element names no face of the current model.
     pub(super) resolved: Vec<FaceId>,
 }
 
@@ -188,11 +170,9 @@ impl ReadFaces {
     }
 }
 
-/// A path property, and the edges of the current model its sub-elements name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ReadPath {
     pub(super) selection: ReadSelection,
-    /// Empty where a sub-element names no edge of the current model.
     pub(super) resolved: Vec<EdgeId>,
 }
 
@@ -205,7 +185,6 @@ impl ReadPath {
     }
 }
 
-/// The edges a fillet or a chamfer treats.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadEdges {
     /// `UseAllEdges`: every edge of the object `Base` links.
@@ -267,8 +246,6 @@ pub(super) enum Resolvable<'a> {
     Mirror(&'a mut ReadMirror),
 }
 
-/// Sketch ids, feature ids and dependencies, and, for a solid member of a
-/// body, whether it starts the body.
 pub(super) struct Links<'a> {
     pub(super) sketch_ids: &'a HashMap<&'a str, SketchId>,
     pub(super) feature_ids: &'a HashMap<&'a str, FeatureId>,
@@ -278,13 +255,10 @@ pub(super) struct Links<'a> {
 }
 
 impl Links<'_> {
-    /// Whether the object is the first solid of its body.
     pub(super) fn starts(&self) -> bool {
         self.starts_body == Some(true)
     }
 
-    /// The profile link, read from the property. A link that names nothing is
-    /// `Unresolved`: the property is present, and its target is not.
     pub(super) fn profile(&self, owner: &str, properties: &[&PropertyRecord]) -> ReadProfile {
         let Some((property, target)) = super::profile_target(properties) else {
             return ReadProfile::Unresolved(owner.to_owned());
@@ -344,7 +318,6 @@ impl Links<'_> {
         }
     }
 
-    /// The links of selection property `property`.
     pub(super) fn selection(&self, property: &PropertyRecord) -> ReadSelection {
         ReadSelection {
             property: property.id.clone(),
@@ -388,7 +361,6 @@ impl Links<'_> {
         })
     }
 
-    /// The `Profile` and `Sections` links, in property order then link order.
     pub(super) fn sections(&self, owner: &str, properties: &[&PropertyRecord]) -> Vec<ReadProfile> {
         let mut profiles = Vec::new();
         for property in SECTION_CARRIERS
@@ -418,7 +390,6 @@ impl Links<'_> {
     }
 }
 
-/// `AllowMultiFace`, whether the faces of a profile may overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadMultiFace {
     /// A Part object has no such property.
@@ -437,8 +408,6 @@ impl ReadMultiFace {
     }
 }
 
-/// The `AllowMultiFace` of an object of class `kind`. `None` where it holds no
-/// value.
 pub(super) fn allow_multi(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -456,7 +425,6 @@ pub(super) fn allow_multi(
     }))
 }
 
-/// The value `FaceMakerMode` stores for the face-maker class `class`.
 pub(super) fn face_maker_mode(class: &str) -> u32 {
     match class {
         "Part::FaceMakerSimple" => 0,
@@ -467,7 +435,6 @@ pub(super) fn face_maker_mode(class: &str) -> u32 {
     }
 }
 
-/// The face-maker class `FaceMakerClass` stores, where it is not blank.
 pub(super) fn face_maker_class(class: Option<String>) -> Option<String> {
     class.filter(|class| !class.trim().is_empty())
 }

@@ -19,8 +19,6 @@ fn positive(value: f64) -> PositiveReal {
     PositiveReal::new(value).expect("positive fixture value")
 }
 
-/// The record round-trips, and replacing `field` with zero is refused with an
-/// error naming `refusal`.
 fn refuses_zero<T>(record: &T, field: &str, refusal: &str)
 where
     T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug,

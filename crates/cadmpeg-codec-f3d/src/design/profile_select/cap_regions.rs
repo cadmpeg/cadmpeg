@@ -57,29 +57,18 @@ use crate::history_records::{
     AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
 
-/// Line segments one full circle or arc of a cap boundary is drawn with.
 const ARC_SEGMENTS: u32 = 64;
-/// Grid lines per axis searched for a point well inside a region.
 const SAMPLE_GRID: u32 = 24;
 const SAMPLE_SEARCH_CLEARANCE_FACTOR: f64 = 10.0;
 const DIST_SQ_BOUNDARY_SLACK_FACTOR: f64 = 1.0e-11;
 const AABB_MARGIN_FLOOR: f64 = 1.0e-15;
-/// Relative difference allowed between the cap area and the selected area.
-/// Both sides are polylines of the same circles and arcs.
 pub(super) const AREA_AGREEMENT: f64 = 1e-3;
-/// How far from parallel, as a cosine, a cap's plane normal may be to the frame normal.
 pub(super) const PARALLEL_CAP: f64 = 1e-9;
-/// Largest sine of the angle between a straight edge's carrier axis and its chord.
 const STRAIGHT_CARRIER: f64 = 1e-9;
-/// How many linear tolerances either side of a boundary segment its two sides
-/// are sampled at.
 pub(super) const SIDE_OFFSET: f64 = 4.0;
 
-/// Sample intervals along one boundary use on a curve other than a line or
-/// circular arc.
 const CURVE_SAMPLES: u32 = 64;
 
-/// Most loops and loop edges one cap may have.
 pub(super) const CAP_EDGES: usize = 4096;
 
 /// An orthonormal frame on one plane.
@@ -107,8 +96,6 @@ impl PlaneFrame {
         }
     }
 
-    /// The frame through `origin` with unit normal along `normal` and its
-    /// first axis across the world axis least aligned with it.
     pub(super) fn of_plane(origin: Point3, normal: Vector3) -> Option<Self> {
         let normal = normal.unit()?;
         let across = [
@@ -187,7 +174,6 @@ pub(super) fn distance(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).hypot(a.v - b.v)
 }
 
-/// Axis-aligned bounding box in 2D sketch/frame coordinates.
 #[derive(Clone, Copy)]
 pub(super) struct Aabb2 {
     pub(super) min_u: f64,
@@ -307,8 +293,6 @@ pub(super) fn ring_bounds(ring: &[Point2]) -> Option<Aabb2> {
     Some(bounds)
 }
 
-/// Consecutive edges grouped by their vertical extent. The first edge of
-/// each group starts at the previous group's last vertex, including at the seam.
 struct ScanRing<'a> {
     vertices: &'a [Point2],
     bounds: Aabb2,
@@ -366,8 +350,6 @@ impl<'a> ScanRing<'a> {
     }
 }
 
-/// One planar cap: its loops as closed frame polylines, the proven
-/// pieces they are drawn from, and the loop vertices.
 pub(super) struct Cap {
     pub(super) loops: Vec<Vec<Point2>>,
     loop_bounds: Vec<Aabb2>,
@@ -404,7 +386,6 @@ impl Cap {
         }
     }
 
-    /// Whether any piece was read from samples alone.
     fn assumed(&self) -> bool {
         self.measured.iter().any(Option::is_some)
     }
@@ -553,15 +534,12 @@ fn refine_carrier_samples_indexed(
     Some(())
 }
 
-/// One arrangement region with a point well inside it and the regions
-/// nested directly in it.
 struct Sampled<'a> {
     region: &'a AtomicSketchRegion,
     point: Point2,
     nested: Vec<usize>,
 }
 
-/// The plane parallel to the sketch that holds the far caps of a transition.
 #[derive(Clone, Copy)]
 pub(super) enum CapPlane {
     /// The plane at this height.
@@ -572,9 +550,6 @@ pub(super) enum CapPlane {
     Farthest { reach: Option<f64> },
 }
 
-/// The regions the cap of the step to the first of `state_ids` from the second
-/// proves, when `current` covers other regions or is unknown.
-/// `None` when the cap proves nothing, or proves `current`.
 pub(super) fn cap_profile_selection(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
@@ -622,8 +597,6 @@ pub(super) fn cap_profile_selection(
         return Ok(None);
     }
     selected.sort_unstable();
-    // A far face over material the plane already held is what a cut left, not
-    // what the transition selected.
     let Some(before) = step.before() else {
         return Ok(None);
     };
@@ -664,7 +637,6 @@ pub(super) fn cap_profile_selection(
     Ok(selection)
 }
 
-/// Planes where an undrafted extrusion can retain its profile outline.
 pub(super) fn after_state_cap_offsets(
     travel: &crate::design::extrude_travel::ExtrudeTravel,
 ) -> Option<Vec<f64>> {
@@ -787,7 +759,6 @@ fn has_required_entities(
     })
 }
 
-/// Resolve an unreadable stored pick from unambiguous caps on undrafted travel boundaries.
 #[cfg(test)]
 pub(super) fn after_state_selection(
     sketch: &crate::design::sketches::Sketch,
@@ -1013,12 +984,10 @@ struct PlaneSides {
 }
 
 impl PlaneSides {
-    /// Whether the plane held material over `point` before the transition.
     fn held(&self, point: Point2) -> bool {
         self.before.iter().any(|cap| cap.contains(point))
     }
 
-    /// Whether the plane holds material over `point` after the transition.
     fn holds(&self, point: Point2) -> bool {
         self.after.iter().any(|cap| cap.contains(point))
     }
@@ -1027,7 +996,6 @@ impl PlaneSides {
         self.held(point) != self.holds(point)
     }
 
-    /// The regions over which the transition changed the material.
     fn changed_regions(&self, sampled: &[Sampled<'_>]) -> Vec<usize> {
         sampled
             .iter()
@@ -1051,8 +1019,6 @@ fn changed_planes(
     changed_planes_with_gaps(sketch, topologies, faces, tolerance).map(|(planes, _)| planes)
 }
 
-/// `changed_planes` and the heights of the planes it left out because a
-/// changed face on them has no proven cap.
 fn changed_planes_with_gaps(
     sketch: &crate::design::sketches::Sketch,
     (before, after): (&AsmHistoricalTopology, &AsmHistoricalTopology),
@@ -1143,9 +1109,6 @@ pub(super) fn removed_regions_beyond_profile(
     removed_regions(sketch, resolution, state_ids, current, true)
 }
 
-/// The profile loops a stored profile reading names: its loops, or the outer
-/// and hole loops of regions made of whole profile loops. `None` for a
-/// reading with any other region.
 fn stored_profile_loops(current: &ResolvedProfileSelection) -> Option<Vec<u32>> {
     match current {
         ResolvedProfileSelection::Loops(indices) => Some(indices.clone()),
@@ -1231,8 +1194,6 @@ fn removed_regions(
             }
         }
         if removed == kept {
-            // A region over no material on any changed plane is no evidence
-            // either way; the beyond-profile reading leaves it unselected.
             if beyond_profile && !removed {
                 continue;
             }
@@ -1269,8 +1230,6 @@ fn removed_regions(
     Ok(selection)
 }
 
-/// The `selected` regions as `trimmed_selection` states them, with a note for
-/// `work` where a curve outside the arrangement can make an island in one.
 fn chosen_regions(
     sampled: &[Sampled<'_>],
     selected: &[usize],
@@ -1287,9 +1246,6 @@ fn chosen_regions(
     Some(regions)
 }
 
-/// The `selected` regions as trimmed regions, each with every region nested
-/// directly in it as a hole. A nested region that is also selected is its own
-/// trimmed region, so the regions do not overlap.
 fn trimmed_selection(
     sampled: &[Sampled<'_>],
     selected: &[usize],
@@ -1343,7 +1299,6 @@ fn trimmed_selection(
     Some(ResolvedProfileSelection::Regions(out))
 }
 
-/// How the outline of chosen regions agrees with a cap boundary.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Agreement {
     /// Every outline piece and cap piece covers the other on its carrier.
@@ -1470,7 +1425,6 @@ fn outlines_agree_indexed(
             Agreement::No
         });
     }
-    // The curve meets the rest of the outline where the cap does.
     let on_cap = |point: Option<&Point2>| {
         point.is_some_and(|point| {
             cap.pieces
@@ -1484,8 +1438,6 @@ fn outlines_agree_indexed(
     {
         return Ok(Agreement::No);
     }
-    // A cap edge the lines and arcs leave uncovered runs along a curve: its
-    // measured points, or its proven piece's points, lie on the samples.
     let along_curve = |point: &Point2| {
         curves
             .iter()
@@ -1509,7 +1461,6 @@ fn outlines_agree_indexed(
     Ok(Agreement::Sampled)
 }
 
-/// The distance from `point` to the open polyline `points`.
 fn polyline_distance(point: Point2, points: &[Point2]) -> f64 {
     points
         .windows(2)
@@ -1517,9 +1468,6 @@ fn polyline_distance(point: Point2, points: &[Point2]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// How far a curve may bow away from its sample polyline: one eighth of the
-/// longest sample spacing, the sagitta of a chord of that length on a circle
-/// of the same diameter.
 fn polyline_slack(points: &[Point2]) -> f64 {
     points
         .windows(2)
@@ -1543,7 +1491,6 @@ fn unique_state(
     Some((history.topology(state)?, state))
 }
 
-/// One transition between two states, and the topology after it.
 struct Step<'a> {
     histories: &'a [AsmHistory],
     after: std::sync::Arc<AsmHistoricalTopology>,
@@ -1551,8 +1498,6 @@ struct Step<'a> {
 }
 
 impl<'a> Step<'a> {
-    /// The step to the first state from the second. `None` when several states
-    /// have the first id, or when its transition starts at another state.
     fn of(histories: &'a [AsmHistory], (state_id, previous): (i64, i64)) -> Option<Self> {
         let (after, state) = unique_state(histories, state_id)?;
         let transition = state.transition.as_ref()?;
@@ -1563,7 +1508,6 @@ impl<'a> Step<'a> {
         })
     }
 
-    /// The topology before the step.
     fn before(&self) -> Option<std::sync::Arc<AsmHistoricalTopology>> {
         let (before, _) = unique_state(self.histories, self.transition.previous_state_id?)?;
         Some(before)
@@ -1643,8 +1587,6 @@ impl<'a> CoedgesByEdge<'a> {
     }
 }
 
-/// The rows of one [`AsmHistoricalTopology`] by key, and the reverse indexes
-/// for the faces at a curved edge, which are built on the first query.
 pub(super) struct HistoricalTopologyIndex<'a> {
     topology: &'a AsmHistoricalTopology,
     face_surfaces: KeyedRows<'a, AsmHistoricalCarrierBinding>,
@@ -1730,7 +1672,6 @@ impl<'a> HistoricalTopologyIndex<'a> {
         self.curve_axes.at_most_one(curve)
     }
 
-    /// The face of each loop, `None` for a loop that several rows name.
     fn loop_owner_face(&self) -> &FastMap<i64, Option<i64>> {
         self.loop_owner_face.get_or_init(|| {
             use std::hash::BuildHasherDefault;
@@ -1767,9 +1708,6 @@ impl<'a> HistoricalTopologyIndex<'a> {
     }
 }
 
-/// The inserted planar faces parallel to the frame on `plane`, each with every
-/// loop resolved, and their height. `None` when an inserted face has no surface
-/// binding or several, or its surface several plane rows.
 fn far_caps(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,
@@ -1811,8 +1749,6 @@ fn far_caps(
     (!caps.is_empty()).then_some((far, caps))
 }
 
-/// What the surface binding of a face states about a plane parallel to a
-/// normal.
 enum ParallelPlane {
     /// A point of the face's plane, which is parallel to the normal's plane.
     At(Point3),
@@ -1856,8 +1792,6 @@ fn union_outline(caps: &[Cap], tolerance: f64) -> Option<Vec<PlanarSegment>> {
     Some(outline)
 }
 
-/// Whether the outlines of the unions of `faces` and of `caps` cover each
-/// other, carrier by carrier over their whole intervals.
 pub(super) fn face_outlines_cover_caps(caps: &[Cap], faces: &[Cap], tolerance: f64) -> bool {
     let (Some(boundary), Some(outline)) = (
         union_outline(caps, tolerance),
@@ -1874,8 +1808,6 @@ pub(super) fn face_outlines_cover_caps(caps: &[Cap], faces: &[Cap], tolerance: f
             .all(|piece| piece.covered_by(&outline, tolerance))
 }
 
-/// Every loop of `face` as a frame polyline drawn from its proven pieces.
-/// `None` when a loop does not close or an edge has no proven carrier.
 pub(super) fn face_cap(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
@@ -1955,14 +1887,10 @@ pub(super) fn oriented_loops(
     Some(loops)
 }
 
-/// The edges of one loop, each with the positions it runs from and to.
-/// `None` when the edges do not close or a position is missing.
 fn oriented_steps(
     ends: &[&AsmHistoricalEdge],
     position: impl Fn(i64) -> Option<Point3>,
 ) -> Option<Vec<(i64, Point3, Point3)>> {
-    // Orient every edge, the first one by the edge after it, before drawing
-    // any of them.
     let mut steps: Vec<(i64, i64, i64)> = Vec::with_capacity(ends.len());
     for (index, edge) in ends.iter().enumerate() {
         let (from, to) = (edge.start_vertex, edge.end_vertex);
@@ -2113,7 +2041,6 @@ fn sampled_piece(
     let Some(middle) =
         interior.filter(|point| point_chord_distance(*point, (start, end)) > tolerance)
     else {
-        // An axis that ran along the chord would have proven the line.
         return axis.is_none().then_some(PlanarSegment::Line { start, end });
     };
     if axis.is_some_and(|axis| {
@@ -2128,7 +2055,6 @@ fn sampled_piece(
     arc_through(center.get(), radius, start, middle, end)
 }
 
-/// The whole circle about `center` from the angle of `start`.
 fn full_circle(center: Point2, radius: f64, start: Point2) -> Option<PlanarSegment> {
     let start_angle = (start.v - center.v).atan2(start.u - center.u);
     Some(PlanarSegment::Arc {
@@ -2139,7 +2065,6 @@ fn full_circle(center: Point2, radius: f64, start: Point2) -> Option<PlanarSegme
     })
 }
 
-/// The arc about `center` from `start` to `end` that passes `middle`.
 fn arc_through(
     center: Point2,
     radius: f64,
@@ -2175,8 +2100,6 @@ fn clearance(point: Point2, ring: &[Point2]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// Each region with a point well inside it, outside the regions nested in it.
-/// `None` when a region has no such point.
 fn sample_regions<'a>(
     regions: &'a [AtomicSketchRegion],
     tolerance: f64,
@@ -2196,8 +2119,6 @@ fn sample_regions<'a>(
     )
 }
 
-/// The point of [`sample_regions`] for each region and the outermost regions
-/// nested in it.
 fn sample_points(
     regions: &[AtomicSketchRegion],
     tolerance: f64,
@@ -2366,7 +2287,6 @@ fn sample_points(
     }
     let mut out = Vec::new();
     for (index, region) in regions.iter().enumerate() {
-        // Only the outermost nested regions take area away from this one.
         let nested: Vec<usize> = contained[index]
             .iter()
             .copied()
@@ -2519,13 +2439,9 @@ fn sample_points(
     Some(out)
 }
 
-/// The most rows a region scan reads.
 // resource-cap: MAX_SCANLINES = 4
 const MAX_SCANLINES: usize = 512;
 
-/// The midpoints of the intervals that horizontal rows cut from `rings`. A row
-/// runs halfway between each two adjacent vertex heights, so it crosses every
-/// band of the region that the grid misses.
 fn scanline_midpoints(rings: &[&[Point2]]) -> Vec<Point2> {
     let mut heights: Vec<f64> = rings
         .iter()

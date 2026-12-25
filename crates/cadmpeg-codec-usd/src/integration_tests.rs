@@ -53,9 +53,6 @@ fn close(left: f64, right: f64) -> bool {
     (left - right).abs() <= EPS_BINARY32 * left.abs().max(right.abs()).max(1.0)
 }
 
-/// Whether `result` holds a body with faces and no tessellation that has a
-/// face with a loop or off a NURBS surface: the writer writes a mesh of such
-/// a body.
 fn meshed_on_write(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
     let model = &result.ir().model;
     let geometry = &result.ir().geometry;
@@ -89,8 +86,6 @@ fn meshed_on_write(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
     })
 }
 
-/// Every coordinate a model's tessellations and the poles of its curves that
-/// no edge uses hold, in order.
 fn coordinates(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<f64> {
     let model = &result.ir().model;
     let geometry = &result.ir().geometry;
@@ -166,7 +161,6 @@ fn every_fixture_round_trips_its_geometry() {
     }
 }
 
-/// Largest share of a cylinder's area that an inscribed mesh may miss.
 const MESH_AREA_DEFICIT: f64 = 1e-2;
 
 #[test]
@@ -210,12 +204,8 @@ fn a_cylinder_with_no_tessellation_is_written_as_an_inscribed_mesh() {
     );
 }
 
-/// Significant digits within which a binary64 value survives the metre to
-/// millimetre scaling of a round trip.
 const ROUND_TRIP_DIGITS: usize = 12;
 
-/// `text` with each real literal rounded to [`ROUND_TRIP_DIGITS`]
-/// significant digits.
 fn rounded(text: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(text.len());
@@ -264,10 +254,6 @@ fn the_written_layer_is_stable_under_a_second_round_trip() {
     }
 }
 
-/// Largest wall time for one small-layer round trip. The authored Plant
-/// fixture measured 8 s here before the tessellation fix and 0.02 s after
-/// it; the twisted-patch fuzzer input measured 16 s before the vertex cap
-/// and under a second after it.
 const ROUND_TRIP_WALL_TIME: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[test]
@@ -281,8 +267,6 @@ fn a_small_layer_round_trip_completes_within_its_time_budget() {
     assert_round_trip_within_budget(TWISTED_PATCH);
 }
 
-/// Fuzzer bytes for a Plant layer whose twisted roof patch carries an
-/// interior singular parametrization.
 const TWISTED_PATCH: &str = include_str!("integration_tests/fuzz_usd_roundtrip_twisted_patch.usda");
 
 fn assert_round_trip_within_budget(text: &str) {
@@ -333,9 +317,6 @@ mod textures;
 mod torus_bands;
 mod usdc;
 
-/// The writer meshes a body with no tessellation in the encode session, so a
-/// session that a ceiling has refused refuses the write with that limit,
-/// where an unrefused session writes the mesh.
 #[test]
 fn a_refused_encode_session_refuses_the_meshed_write() {
     use cadmpeg_core::decode::{DecodeDepth, LimitScope};

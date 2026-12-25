@@ -10,8 +10,6 @@ use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The infix of the id of each body, region, shell, and edge that a
-/// restatement adds, between the id it restates and its ordinal.
 const RESTATED: &str = ":unjoined.";
 
 /// The document with each sheet body of more than one face, and each solid
@@ -209,7 +207,6 @@ pub(super) fn unjoined_open_shells(
     Some((unjoined, losses, sources))
 }
 
-/// The body that owns each face loop.
 fn owning_bodies(ir: &CadIr) -> BTreeMap<&str, &str> {
     let geometry = &ir.geometry;
     let region_body = geometry

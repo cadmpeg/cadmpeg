@@ -10,7 +10,6 @@
 //! half-angle exactly is written. A half-angle with no exact pair takes the
 //! pair that reads back nearest to it.
 
-/// The scaled cosines searched on each side of the direct cosine.
 // resource-cap: MAX_SCALED_PAIRS = N
 const MAX_SCALED_PAIRS: u64 = 32;
 
@@ -19,7 +18,6 @@ const MAX_SCALED_PAIRS: u64 = 32;
 /// the largest factor departs from one by less than `1e-10`.
 const COSINE_SPREAD_ULPS: u64 = 7_919;
 
-/// The sine and cosine fields that the reader maps back to `half_angle`.
 #[must_use]
 pub(super) fn cone_half_angle_fields(half_angle: f64) -> [f64; 2] {
     let (direct_sine, direct_cosine) = half_angle.sin_cos();
