@@ -197,7 +197,7 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
                 incident_curves: Vec::new(),
             },
             record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                20,
+                std::num::NonZeroU64::new(20).unwrap(),
                 crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
                 None,
                 0.0,

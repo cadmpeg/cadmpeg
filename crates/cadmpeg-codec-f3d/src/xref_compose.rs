@@ -13,7 +13,6 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::design::components::{neutral_transform, LocalComponentSources};
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::xref::{XrefOwnedPose, XrefPlacementTransform, XrefReference};
 use crate::xref::{
     contained_pose_is_nested, design_for, document_definition_id, document_identity, XrefTable,
@@ -374,8 +373,7 @@ pub(crate) mod operation_pose {
     use super::own_path::OwnPlaced;
     use super::{
         contained_pose_is_nested, neutral_transform, BTreeMap, BTreeSet, CodecError, DecodeContext,
-        DesignComponentOccurrence, F3dLossCode, LossNote, NativeToken, Occurrence, Transform,
-        XrefReference,
+        F3dLossCode, LossNote, NativeToken, Occurrence, Transform, XrefReference,
     };
     use crate::tree::{pose_below, world_pose, InstanceTree};
     use crate::xref::operation_pose::{agree, read, OperationPose, OperationTables, PathRecord};
@@ -720,12 +718,8 @@ pub(crate) mod operation_pose {
             ));
             return Ok(BTreeMap::new());
         };
-        let spaces = ns
-            .arena_iter_as_for_decode::<crate::records::recipes::DesignComponentNamingSpace>(
-                ctx,
-                "design_component_naming_spaces",
-            )
-            .collect::<Result<Vec<_>, _>>()?;
+        let spaces =
+            crate::native::iter_component_naming_spaces(ctx, ns).collect::<Result<Vec<_>, _>>()?;
         let components = crate::design::decode::components::decode_local_components(scan, &spaces)?;
         select_tables(ctx, token, table, &components, ir, paths, losses)
     }
@@ -788,15 +782,9 @@ pub(crate) mod operation_pose {
                     .push((path.as_slice(), pose.as_ref()));
             }
         }
-        let xrefs = ns
-            .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
-            .collect::<Result<Vec<_>, _>>()?;
-        let locals = ns
-            .arena_iter_as_for_decode::<DesignComponentOccurrence>(
-                ctx,
-                "design_component_occurrences",
-            )
-            .collect::<Result<Vec<_>, _>>()?;
+        let xrefs = crate::native::iter_xref_references(ctx, ns).collect::<Result<Vec<_>, _>>()?;
+        let locals =
+            crate::native::iter_component_occurrences(ctx, ns).collect::<Result<Vec<_>, _>>()?;
         let superseded =
             crate::design::components::paths::superseded_paths(paths, &locals, components);
         let records = locals
@@ -1279,7 +1267,7 @@ pub(crate) mod operation_pose {
         let mut stored = BTreeMap::new();
         let mut records = BTreeMap::new();
         let mut own_paths = BTreeSet::new();
-        for r in ns.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references") {
+        for r in crate::native::iter_xref_references(ctx, ns) {
             let r = r?;
             if has_own_path(&r) {
                 own_paths.insert(r.id.clone());
@@ -1292,10 +1280,7 @@ pub(crate) mod operation_pose {
                 streams.insert(r.id, s.stream);
             }
         }
-        for r in ns.arena_iter_as_for_decode::<DesignComponentOccurrence>(
-            ctx,
-            "design_component_occurrences",
-        ) {
+        for r in crate::native::iter_component_occurrences(ctx, ns) {
             let r = r?;
             if let Some(s) = crate::ids::native_stream(&r.id) {
                 if let Some(transform) = r.transform() {

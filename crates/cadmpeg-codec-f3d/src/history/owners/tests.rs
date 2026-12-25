@@ -12,7 +12,7 @@ mod inputs;
 mod stored_owner;
 fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
     let id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}");
-    DesignParameterScope::empty(&id, kind, record)
+    DesignParameterScope::try_empty(&id, kind, record).unwrap()
 }
 fn body(id: &str) -> BodyId {
     BodyId::mint(format!("test:model:body#{id}")).unwrap()

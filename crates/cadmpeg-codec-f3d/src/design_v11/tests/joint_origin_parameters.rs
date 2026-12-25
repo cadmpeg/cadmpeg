@@ -26,13 +26,14 @@ pub(in crate::design_v11) fn joint() -> DesignParameterScope {
         transform_offset: 0,
     });
     let form = DesignAssemblyAlignmentForm::Frames { frames };
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{JOINT}"),
         DesignScopePayload::Assemble(Some(
             DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), Some(form)).unwrap(),
         )),
         JOINT,
     )
+    .unwrap()
 }
 
 fn owned(
@@ -109,9 +110,7 @@ fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
     let mut losses = Vec::new();
     let stored = crate::test_support::with_decode_context(|ctx| {
         let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-        native
-            .set_arena(ctx, "design_parameter_scopes", &scopes)
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(ctx, native, &scopes).unwrap();
         native
             .set_arena(ctx, "design_parameters", &parameters)
             .unwrap();

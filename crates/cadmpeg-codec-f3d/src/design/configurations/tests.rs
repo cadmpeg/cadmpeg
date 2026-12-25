@@ -129,7 +129,8 @@ fn configuration_roots_attach_only_when_one_root_names_a_table_document() {
 fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     let mut natives = Natives::complete();
     natives.scopes[0] =
-        DesignParameterScope::empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314);
+        DesignParameterScope::try_empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314)
+            .unwrap();
     natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);
     let mut inferred_suppressed = neutral_feature(&scope(315));
     inferred_suppressed.suppressed = Some(true);
@@ -147,21 +148,23 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     let stored = neutral_feature(&stored_scope);
     let mut unlisted = neutral_feature(&scope(317));
     unlisted.suppressed = Some(true);
-    let mut thread_scope = DesignParameterScope::empty(
+    let mut thread_scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#318"),
         DesignFeatureKind::Thread,
         318,
-    );
+    )
+    .unwrap();
     thread_scope.companion_suppressed = Some(crate::records::identity::Located {
         value: false,
         offset: thread_scope.feature_ordinal_offset() + 62,
     });
     let thread = neutral_feature(&thread_scope);
-    let mut sketch_scope = DesignParameterScope::empty(
+    let mut sketch_scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#319"),
         DesignFeatureKind::Sketch,
         319,
-    );
+    )
+    .unwrap();
     sketch_scope.tail_flags = stored_scope.tail_flags;
     let sketch = neutral_feature(&sketch_scope);
     natives.scopes.extend(vec![
@@ -231,7 +234,8 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
 fn the_active_row_decides_an_assemble_feature_whose_state_bytes_are_clear() {
     let mut natives = Natives::complete();
     let assemble = |id: &str, record_index, suppression| {
-        let mut scope = DesignParameterScope::empty(id, DesignFeatureKind::Assemble, record_index);
+        let mut scope =
+            DesignParameterScope::try_empty(id, DesignFeatureKind::Assemble, record_index).unwrap();
         scope.tail_flags = Some(DesignScopeTailFlags {
             suppression,
             unevaluated: false,
@@ -277,7 +281,8 @@ fn the_active_row_decides_an_assemble_feature_whose_state_bytes_are_clear() {
 fn a_feature_that_produces_a_body_keeps_its_state_under_a_suppressing_row() {
     let mut natives = Natives::complete();
     natives.scopes[0] =
-        DesignParameterScope::empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314);
+        DesignParameterScope::try_empty(&natives.scopes[0].id, DesignFeatureKind::BaseFeature, 314)
+            .unwrap();
     let mut unstated = neutral_feature(&scope(315));
     unstated.suppressed = None;
     natives.neutral_features[0] = neutral_feature(&natives.scopes[0]);

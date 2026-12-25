@@ -128,11 +128,12 @@ fn coincident(locus: SketchLocus, on: &str) -> SketchConstraintDefinition {
 }
 
 static SCOPE: std::sync::LazyLock<DesignParameterScope> = std::sync::LazyLock::new(|| {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#20"),
         DesignFeatureKind::Sketch,
         20,
     )
+    .unwrap()
 });
 
 static PLACES: std::sync::LazyLock<(SketchId, SpatialSketchId)> = std::sync::LazyLock::new(|| {
@@ -160,11 +161,12 @@ fn sketch_feature() -> Stored<'static> {
 }
 
 fn work_point() -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#21"),
         DesignFeatureKind::WorkPoint,
         21,
     )
+    .unwrap()
 }
 
 fn length(key: &str, value: f64) -> Parameter {
