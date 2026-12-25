@@ -1290,21 +1290,17 @@ fn a_suppressed_feature_keeps_its_definition_and_charges_what_it_drops() {
                         .is_some_and(|code| code.starts_with("onshape/history."))
                 })
                 .collect();
+            assert!(history.is_empty(), "{context}: {history:?}");
             if suppress_variable {
                 assert!(
-                    history
-                        .iter()
-                        .any(|loss| loss.detail.ends_with("subject: Corner round")),
-                    "{context}: {history:?}"
-                );
-                assert!(
-                    history
-                        .iter()
-                        .all(|loss| !loss.detail.ends_with("subject: round-variable")),
-                    "{context}: {history:?}"
+                    report.losses().iter().any(|loss| {
+                        loss.code.as_deref() == Some("onshape/parameter.expression-text")
+                            && loss.detail.ends_with("Corner%20round/radius")
+                    }),
+                    "{context}: {:?}",
+                    report.losses()
                 );
             } else {
-                assert!(history.is_empty(), "{context}: {history:?}");
                 assert_eq!(
                     super::bundle::design_kinds(&model)[3],
                     "fillet",

@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::reference_index::PayloadIndexToken;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub(crate) struct BranchItems<T>(Vec<T>, #[serde(skip)] u8);
@@ -43,6 +45,30 @@ impl<T> BranchItems<T> {
             self.1,
         )
     }
+}
+
+impl BranchItems<PayloadIndexToken> {
+    /// Reads `01 count reference[count - 1]` at `at`, with the offset after it.
+    pub(crate) fn read(payload: &[u8], at: usize) -> Option<(Self, usize)> {
+        let (&count, rest) = payload.get(at..)?.strip_prefix(&[0x01])?.split_first()?;
+        let mut unread = rest;
+        let mut items = Vec::new();
+        for _ in 1..count {
+            let token = PayloadIndexToken::read(unread)?;
+            unread = unread.get(token.raw().len()..)?;
+            items.push(token);
+        }
+        Some((Self::new(items).ok()?, payload.len() - unread.len()))
+    }
+}
+
+/// Reads `ff 01 02 reference 00`, the end of a counted branch, at `at`, with
+/// the offset after it.
+pub(crate) fn read_terminal(payload: &[u8], at: usize) -> Option<(PayloadIndexToken, usize)> {
+    let unread = payload.get(at..)?.strip_prefix(&[0xff, 0x01, 0x02])?;
+    let terminal = PayloadIndexToken::read(unread)?;
+    let unread = unread.get(terminal.raw().len()..)?.strip_prefix(&[0x00])?;
+    Some((terminal, payload.len() - unread.len()))
 }
 
 impl<T> AsRef<[T]> for BranchItems<T> {

@@ -2519,6 +2519,33 @@
       "assets": [
         {
           "content": {
+            "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4bW0iIGhlaWdodD0iNG1tIiB2aWV3Qm94PSIwIDAgOCA0Ij48cmVjdCB3aWR0aD0iOCIgaGVpZ2h0PSI0IiBmaWxsPSJub25lIiBzdHJva2U9ImJsYWNrIi8+PC9zdmc+",
+            "kind": "embedded"
+          },
+          "id": "fcstd:model:asset#MarkPage:Symbol:text",
+          "media_type": "image/svg+xml",
+          "native_ref": "fcstd:native:property#MarkPage:Symbol"
+        },
+        {
+          "content": {
+            "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4bW0iIGhlaWdodD0iNG1tIiB2aWV3Qm94PSIwIDAgOCA0Ij48cmVjdCB3aWR0aD0iOCIgaGVpZ2h0PSI0IiBmaWxsPSJub25lIiBzdHJva2U9ImJsYWNrIi8+PC9zdmc+",
+            "kind": "embedded"
+          },
+          "id": "fcstd:model:asset#MarkTurned:Symbol:text",
+          "media_type": "image/svg+xml",
+          "native_ref": "fcstd:native:property#MarkTurned:Symbol"
+        },
+        {
+          "content": {
+            "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4bW0iIGhlaWdodD0iNG1tIiB2aWV3Qm94PSIwIDAgOCA0Ij48cmVjdCB3aWR0aD0iOCIgaGVpZ2h0PSI0IiBmaWxsPSJub25lIiBzdHJva2U9ImJsYWNrIi8+PC9zdmc+",
+            "kind": "embedded"
+          },
+          "id": "fcstd:model:asset#MarkUpright:Symbol:text",
+          "media_type": "image/svg+xml",
+          "native_ref": "fcstd:native:property#MarkUpright:Symbol"
+        },
+        {
+          "content": {
             "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyOTdtbSIgaGVpZ2h0PSIyMTBtbSIgdmlld0JveD0iMCAwIDI5NyAyMTAiPgo8cmVjdCB4PSIxMCIgeT0iMTAiIHdpZHRoPSIyNzciIGhlaWdodD0iMTkwIiBmaWxsPSJub25lIiBzdHJva2U9ImJsYWNrIiBzdHJva2Utd2lkdGg9IjAuNSIvPjwvc3ZnPg==",
             "kind": "embedded"
           },
@@ -2827,7 +2854,9 @@
               "horizontal": "center",
               "vertical": "middle"
             },
-            "assets": [],
+            "assets": [
+              "fcstd:model:asset#MarkPage:Symbol:text"
+            ],
             "curves": [],
             "form": {
               "kind": "symbol"
@@ -2895,7 +2924,9 @@
               "horizontal": "center",
               "vertical": "middle"
             },
-            "assets": [],
+            "assets": [
+              "fcstd:model:asset#MarkTurned:Symbol:text"
+            ],
             "curves": [],
             "form": {
               "kind": "symbol"
@@ -2963,7 +2994,9 @@
               "horizontal": "center",
               "vertical": "middle"
             },
-            "assets": [],
+            "assets": [
+              "fcstd:model:asset#MarkUpright:Symbol:text"
+            ],
             "curves": [],
             "form": {
               "kind": "symbol"
@@ -13387,42 +13420,6 @@
           }
         },
         "message": "fcstd:native:object#Template: SVG stroke, fill and font appearance remain in the asset; specified text em sizes are millimetres",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "drawing.fact-unstated",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "annotation fcstd:model:pmi#MarkUpright:presentation does not state Symbol",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "drawing.fact-unstated",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "annotation fcstd:model:pmi#MarkTurned:presentation does not state Symbol",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "drawing.fact-unstated",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "annotation fcstd:model:pmi#MarkPage:presentation does not state Symbol",
         "severity": "warning"
       }
     ],

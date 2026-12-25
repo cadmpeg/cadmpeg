@@ -359,9 +359,11 @@ impl<'a> FaceStates<'a> {
             FastMap::with_capacity_and_hasher(faces.len(), FastBuildHasher::default());
         for id in face_order {
             if let Some(face) = faces.get(id).copied() {
-                ordered_faces.push(face);
                 let val = (!face_dups.contains(id)).then_some(face);
-                face_unique.insert(id, val);
+                // A face that a state removes and adds again stands in the order twice.
+                if face_unique.insert(id, val).is_none() {
+                    ordered_faces.push(face);
+                }
             }
         }
         let mut surface_unique =

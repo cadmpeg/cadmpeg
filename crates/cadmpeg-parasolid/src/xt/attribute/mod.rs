@@ -35,7 +35,7 @@ pub use readers::{
     entity_51_records, entity_51_records_in, field_names_record_at, field_names_records,
     field_names_records_in, referenced_value_record_offsets, referenced_value_records,
     referenced_value_records_in, referenced_value_xmts, terminated_nodes, Entity51Record,
-    FieldNamesRecord, LegalOwnerFlags,
+    FieldNamesRecord,
 };
 pub use unicode_value::UnicodeValue;
 pub(crate) use value_records::EntityValueRecords;

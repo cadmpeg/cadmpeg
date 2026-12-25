@@ -9,10 +9,10 @@ use crate::families::standard::decode::edge_geometry::standard_analytic_curve_pa
 use crate::families::standard::decode::edge_geometry::standard_oriented_analytic_curve_parameter_range;
 use crate::families::standard::decode::edge_geometry::witness_arc_end;
 use crate::families::standard::decode::emit_standard_topology;
+use crate::families::standard::decode::face_carriers::CarrierOwner;
 use crate::families::standard::decode::invariant_face_carrier_bindings;
-use crate::families::standard::decode::owner_contains_face_bounds;
+use crate::families::standard::decode::owner_face_box;
 use crate::families::standard::decode::owner_matches_a5_carrier;
-use crate::families::standard::decode::standard_face_boundary_witnesses;
 use crate::families::standard::decode::standard_freeform_e5_carrier_ids;
 use crate::families::standard::decode::standard_id;
 use crate::families::standard::decode::StandardConsolidatedSource;
@@ -163,16 +163,12 @@ fn owner_face_candidate_requires_complete_trimmed_bounds_containment() {
         ..contained
     };
 
-    assert!(owner_contains_face_bounds(
-        B2OwnerReferenceEncoding::AllCompact,
-        &owner,
-        contained,
-    ));
-    assert!(!owner_contains_face_bounds(
-        B2OwnerReferenceEncoding::AllCompact,
-        &owner,
-        protruding,
-    ));
+    let owner = CarrierOwner {
+        bounds: owner_face_box(B2OwnerReferenceEncoding::AllCompact, &owner).expect("face box"),
+        carriers: Vec::new(),
+    };
+    assert!(owner.contains(&contained));
+    assert!(!owner.contains(&protruding));
 }
 
 #[test]
@@ -182,30 +178,11 @@ fn owner_face_bounds_are_not_a_witness_for_other_fixed_nine_dialects() {
         [1.0, 1.0],
         [[-1.0, 1.0], [-2.0, 2.0], [-3.0, 3.0]],
     );
-    let face = StandardFaceBounds {
-        aabb_center: [
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
-        aabb_half_extents: [
-            crate::test_support::test_b5::nonnegative_length(0.5),
-            crate::test_support::test_b5::nonnegative_length(1.5),
-            crate::test_support::test_b5::nonnegative_length(2.5),
-        ],
-        sphere_center: [
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
-        sphere_radius: crate::test_support::test_b5::nonnegative_length(3.0),
-    };
-
     for encoding in [
         B2OwnerReferenceEncoding::TaggedU16Strong,
         B2OwnerReferenceEncoding::WidthCodedStrong,
     ] {
-        assert!(!owner_contains_face_bounds(encoding, &owner, face));
+        assert_eq!(owner_face_box(encoding, &owner), None);
     }
 }
 
@@ -1003,21 +980,6 @@ fn invariant_face_carrier_binding_selects_a_sole_candidate() {
         invariant_face_carrier_bindings(&domains, 1, &WorkBudget::new(1_000)),
         Some(vec![Some(7)])
     );
-}
-
-#[test]
-fn face_boundary_witnesses_are_empty_without_faces() {
-    let mut ir = CadIr::empty();
-    ir.geometry.points.push(Point::new(
-        PointId::mint("catia:test:point#a5-witness").expect("identity grammar"),
-        FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite point"),
-        None,
-    ));
-    assert!(crate::test_support::with_service_context(|ctx| {
-        standard_face_boundary_witnesses(ctx, &ir)
-    })
-    .expect("compute the standard face boundary witnesses")
-    .is_empty());
 }
 
 #[test]

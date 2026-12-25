@@ -660,6 +660,8 @@ pub(in crate::native) struct OmRecords {
     pub(super) object_references: Vec<ObjectReference>,
     pub(super) object_record_handle_pairs: Vec<ObjectRecordHandlePair>,
     pub(super) configurations: Vec<Configuration>,
+    /// The rule that an arrangement table without a reading breaks.
+    pub(super) arrangements_refusal: Option<&'static str>,
     pub(super) part_attributes: Vec<PartAttribute>,
     pub(super) configuration_attribute_uses: Vec<ConfigurationAttributeUse>,
     pub(super) external_references: Vec<ExternalReference>,
@@ -1224,7 +1226,6 @@ impl NativeModel {
         )?;
         let feature_pattern_construction_binary64_lanes =
             feature_pattern_construction_binary64_lanes(
-                ctx,
                 container,
                 &feature_pattern_construction_payloads,
             )?;
@@ -1483,7 +1484,10 @@ impl NativeModel {
         let object_uuid_values = object_uuid_values(container)?;
         let object_references = object_references(container)?;
         let object_record_handle_pairs = object_record_handle_pairs(&object_references);
-        let configurations = configurations(ctx, container)?;
+        let (configurations, arrangements_refusal) = match configurations(ctx, container)? {
+            Ok(configurations) => (configurations, None),
+            Err(refusal) => (Vec::new(), Some(refusal)),
+        };
         let part_attributes = part_attributes(ctx, container)?;
         let configuration_attribute_uses =
             configuration_attribute_uses(&configurations, &part_attributes);
@@ -1803,6 +1807,7 @@ impl NativeModel {
                 object_references,
                 object_record_handle_pairs,
                 configurations,
+                arrangements_refusal,
                 part_attributes,
                 configuration_attribute_uses,
                 external_references,
