@@ -29,23 +29,12 @@ const DRAWING_OWNED_SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('tes
 
 #[test]
 fn drawing_reference_walk_refuses_depth_limit() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-    use cadmpeg_core::CodecError;
-
-    let (exchange, _) =
-        crate::test_support::with_service_context(DRAWING_OWNED_SOURCE, crate::parse::parse_inner)
-            .expect("valid drawing owned source");
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(DRAWING_OWNED_SOURCE, &arena, &policy)
-        .expect("root fits selected policy");
-    assert!(matches!(
-        super::drawing_owned_items(&exchange, &ctx),
-        Err(CodecError::ResourceLimit(refusal))
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_drawing_reference_walk"
-    ));
+    crate::test_support::assert_depth_refusal(
+        DRAWING_OWNED_SOURCE,
+        0,
+        "step_drawing_reference_walk",
+        super::drawing_owned_items,
+    );
 }
 
 const PRODUCT_STRING_LIMIT_SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=APPLICATION_CONTEXT('mechanical design');#2=PRODUCT_CONTEXT('',#1,'mechanical');#3=PRODUCT('P','Part name','',(#2));#4=PRODUCT_DEFINITION_FORMATION('','',#3);#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');#6=PRODUCT_DEFINITION('part','Description',#4,#5);#7=PRODUCT('C','Child name','',(#2));#8=PRODUCT_DEFINITION_FORMATION('','',#7);#9=PRODUCT_DEFINITION('child','',#8,#5);#10=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u','Child instance','',#6,#9,$);ENDSEC;END-ISO-10303-21;";
@@ -584,36 +573,28 @@ fn ps03_repeated_mapped_body_placements_require_one_cadir_transform() {
 
 #[test]
 fn drawing_mapped_items_do_not_place_exact_bodies() {
-    let source = include_str!("../../../tests/fixtures/ap242_vertex_loop.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=DRAUGHTING_MODEL('Drawing',(#22),#2);\nENDSEC;\nEND-ISO-10303-21;",
-    );
-    let result = decode_source(source);
-
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(result.ir().geometry.bodies[0].transform.is_none());
-    assert!(!reports_loss(
-        result.report(),
-        "MAPPED_ITEM #22 has no resolved body placement"
-    ));
-}
-
-#[test]
-fn nested_drawing_mapped_items_do_not_place_exact_bodies() {
-    let source = include_str!("../../../tests/fixtures/ap242_vertex_loop.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=GEOMETRIC_SET('Drawing items',(#22));\n#24=DRAUGHTING_MODEL('Drawing',(#23),#2);\nENDSEC;\nEND-ISO-10303-21;",
-    );
-    let result = decode_source(source);
-
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(result.ir().geometry.bodies[0].transform.is_none());
-    assert!(!reports_loss(
-        result.report(),
-        "MAPPED_ITEM #22 has no resolved body placement"
-    ));
+    let base = include_str!("../../../tests/fixtures/ap242_vertex_loop.p21");
+    for (case, extra) in [
+        (
+            "drawing_mapped_items_do_not_place_exact_bodies",
+            "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=DRAUGHTING_MODEL('Drawing',(#22),#2);",
+        ),
+        (
+            "nested_drawing_mapped_items_do_not_place_exact_bodies",
+            "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=GEOMETRIC_SET('Drawing items',(#22));\n#24=DRAUGHTING_MODEL('Drawing',(#23),#2);",
+        ),
+    ] {
+        let result = crate::test_support::exchange::decode_patched(base, &[], extra);
+        assert_eq!(result.ir().geometry.bodies.len(), 1, "{case}");
+        assert!(result.ir().geometry.bodies[0].transform.is_none(), "{case}");
+        assert!(
+            !reports_loss(
+                result.report(),
+                "MAPPED_ITEM #22 has no resolved body placement"
+            ),
+            "{case}"
+        );
+    }
 }
 
 #[test]

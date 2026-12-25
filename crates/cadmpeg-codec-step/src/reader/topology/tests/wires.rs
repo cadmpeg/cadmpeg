@@ -4,8 +4,9 @@
 #![allow(clippy::default_trait_access)]
 
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::decode_source;
-use crate::test_support::exchange::equivalent_seam_source;
+use crate::test_support::exchange::{
+    decode_patched, decode_sheet, decode_source, equivalent_seam_source, AP214_SHEET,
+};
 use crate::test_support::has_loss;
 use crate::test_support::{assert_valid, reports_loss, retains_record};
 
@@ -155,60 +156,64 @@ fn seam_edge_preserves_its_explicit_pcurve_reference() {
 }
 
 #[test]
-fn seam_edge_does_not_guess_an_unlisted_pcurve_reference() {
-    let source = equivalent_seam_source()
-        .replace(
-            "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
-            "#22=SEAM_EDGE('',*,*,#19,.T.,#75);",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#72=CARTESIAN_POINT('',(0.,0.));\n#73=LINE('',#72,#53);\n#74=DEFINITIONAL_REPRESENTATION('',(#73),#50);\n#75=PCURVE('',#28,#74);\nENDSEC;\nEND-ISO-10303-21;",
+fn seam_edge_rejects_unlisted_or_foreign_pcurve_references() {
+    const FOREIGN_PCURVE: &str = "#72=CARTESIAN_POINT('',(0.,0.));\n#73=LINE('',#72,#53);\n#74=DEFINITIONAL_REPRESENTATION('',(#73),#50);\n#75=PCURVE('',#28,#74);";
+    let seam_edge_edit = (
+        "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
+        "#22=SEAM_EDGE('',*,*,#19,.T.,#75);",
+    );
+    let equivalent = equivalent_seam_source();
+
+    for (case, base, edits, fragments) in [
+        (
+            "seam_edge_does_not_guess_an_unlisted_pcurve_reference",
+            equivalent.as_str(),
+            &[seam_edge_edit][..],
+            &[][..],
+        ),
+        (
+            "seam_edge_rejects_an_explicit_pcurve_outside_its_curve",
+            AP214_SHEET,
+            &[
+                seam_edge_edit,
+                (
+                    "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+                    "#57=SEAM_CURVE('',#16,(#56),.PCURVE_S1.);",
+                ),
+            ][..],
+            &["SEAM_EDGE #22", "belongs to its edge curve"][..],
+        ),
+    ] {
+        let decoded = decode_patched(base, edits, FOREIGN_PCURVE);
+        assert!(
+            decoded.ir().geometry.coedges.iter().all(|coedge| {
+                coedge
+                    .pcurves
+                    .iter()
+                    .all(|use_| use_.pcurve.as_str() != "step:data:pcurve#75")
+            }),
+            "{case}"
         );
-    let decoded = decode_source(source);
-
-    assert!(decoded.ir().geometry.coedges.iter().all(|coedge| {
-        coedge
-            .pcurves
-            .iter()
-            .all(|use_| use_.pcurve.as_str() != "step:data:pcurve#75")
-    }));
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::SeamEdgePcurveUnresolved.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-    }));
-    assert_valid(decoded.ir());
-}
-
-#[test]
-fn seam_edge_rejects_an_explicit_pcurve_outside_its_curve() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
-            "#22=SEAM_EDGE('',*,*,#19,.T.,#75);",
-        )
-        .replace(
-            "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
-            "#57=SEAM_CURVE('',#16,(#56),.PCURVE_S1.);",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#72=CARTESIAN_POINT('',(0.,0.));\n#73=LINE('',#72,#53);\n#74=DEFINITIONAL_REPRESENTATION('',(#73),#50);\n#75=PCURVE('',#28,#74);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
-
-    assert!(decoded.ir().geometry.coedges.iter().all(|coedge| {
-        coedge
-            .pcurves
-            .iter()
-            .all(|use_| use_.pcurve.as_str() != "step:data:pcurve#75")
-    }));
-    assert!(has_loss(
-        &decoded.report().losses,
-        StepLossCode::SeamEdgePcurveUnresolved.kind(),
-        &["SEAM_EDGE #22", "belongs to its edge curve"]
-    ));
-    assert_valid(decoded.ir());
+        if fragments.is_empty() {
+            assert!(
+                decoded.report().losses.iter().any(|loss| {
+                    loss.code == StepLossCode::SeamEdgePcurveUnresolved.kind()
+                        && loss.severity == cadmpeg_ir::report::Severity::Warning
+                }),
+                "{case}"
+            );
+        } else {
+            assert!(
+                has_loss(
+                    &decoded.report().losses,
+                    StepLossCode::SeamEdgePcurveUnresolved.kind(),
+                    fragments,
+                ),
+                "{case}"
+            );
+        }
+        assert_valid(decoded.ir());
+    }
 }
 
 #[test]
@@ -359,16 +364,16 @@ fn shell_based_wireframe_model_retains_vertex_shells() {
 fn connected_edge_sub_set_is_accepted_as_a_wire_boundary() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=EDGE_BASED_WIREFRAME_MODEL('',(#33));",
-        )
-        .replace(
+        ),
+        (
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=CONNECTED_EDGE_SUB_SET('',(#19,#20,#21),#34);\n#34=CONNECTED_EDGE_SET('',(#19,#20,#21));",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Wire);
@@ -383,16 +388,16 @@ fn connected_edge_sub_set_is_accepted_as_a_wire_boundary() {
 
 #[test]
 fn connected_edge_sub_set_keeps_topology_when_parent_is_invalid() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=EDGE_BASED_WIREFRAME_MODEL('',(#33));",
-        )
-        .replace(
+        ),
+        (
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=CONNECTED_EDGE_SUB_SET('',(#19,#20,#21),#34);\n#34=UNSUPPORTED_SET('',());",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(reports_loss(
@@ -410,16 +415,16 @@ fn connected_edge_sub_set_keeps_topology_when_parent_is_invalid() {
 fn connected_edge_set_resolves_direct_oriented_and_seam_members() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=EDGE_BASED_WIREFRAME_MODEL('',(#70));",
-        )
-        .replace(
+        ),
+        (
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#70=CONNECTED_EDGE_SET('',(#71,#72,#73));\n#71=ORIENTED_EDGE('',*,*,#19,.F.);\n#72=SEAM_EDGE('',*,*,#20,.T.,#56);\n#73=ORIENTED_EDGE('',*,*,#21,.T.);",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Wire);
@@ -450,16 +455,16 @@ fn connected_edge_set_resolves_direct_oriented_and_seam_members() {
 
 #[test]
 fn complex_edge_and_oriented_edge_instances_use_named_attributes() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
             "#19=(EDGE('',#6,#7) EDGE_CURVE('',#57,.T.));",
-        )
-        .replace(
+        ),
+        (
             "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
             "#22=(EDGE('',*,*) ORIENTED_EDGE('',#19,.T.));",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
@@ -468,20 +473,20 @@ fn complex_edge_and_oriented_edge_instances_use_named_attributes() {
 
 #[test]
 fn complex_vertex_point_instances_retain_their_point_carriers() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#6=VERTEX_POINT('',#3);",
             "#6=(VERTEX('',*) VERTEX_POINT('',#3));",
-        )
-        .replace(
+        ),
+        (
             "#7=VERTEX_POINT('',#4);",
             "#7=(VERTEX('',*) VERTEX_POINT('',#4));",
-        )
-        .replace(
+        ),
+        (
             "#8=VERTEX_POINT('',#5);",
             "#8=(VERTEX('',*) VERTEX_POINT('',#5));",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.vertices.len(), 3);
@@ -490,13 +495,16 @@ fn complex_vertex_point_instances_retain_their_point_carriers() {
 
 #[test]
 fn shared_edge_wire_model_marks_every_representation_typed() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=EDGE_BASED_WIREFRAME_MODEL('',(#70));\n#70=CONNECTED_EDGE_SET('',(#19,#20,#21));\n#71=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#31),#2);",
-        )
-        .replace("#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);", "#33=OPEN_SHELL('',(#29));");
-    let decoded = decode_source(source);
+        ),
+        (
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=OPEN_SHELL('',(#29));",
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(!retains_record(
@@ -510,13 +518,16 @@ fn shared_edge_wire_model_marks_every_representation_typed() {
 fn complex_representation_items_reach_edge_based_wire_models() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=EDGE_BASED_WIREFRAME_MODEL('',(#70));\n#70=CONNECTED_EDGE_SET('',(#19,#20,#21));\n#71=(MANIFOLD_SURFACE_SHAPE_REPRESENTATION() REPRESENTATION('',(#31),#2) SHAPE_REPRESENTATION());",
-        )
-        .replace("#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);", "#33=OPEN_SHELL('',(#29));");
-    let decoded = decode_source(source);
+        ),
+        (
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=OPEN_SHELL('',(#29));",
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Wire);
