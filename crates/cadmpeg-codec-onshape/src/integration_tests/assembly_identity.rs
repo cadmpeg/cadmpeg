@@ -104,7 +104,6 @@ fn a_repeated_record_charges_only_when_its_content_differs() {
     let mut definition = nested();
     let mut sub = definition["subAssemblies"][0].clone();
     let mut row = definition["parts"][0].clone();
-    // The same content spelled with folded identity fields drops nothing.
     sub["documentMicroversion"] = json!("microversion");
     sub["configuration"] = json!("");
     row["documentMicroversion"] = json!("microversion");
@@ -129,7 +128,6 @@ fn a_repeated_record_charges_only_when_its_content_differs() {
         ),
         0
     );
-    // A different name or different instances is a real conflict.
     let mut definition = nested();
     sub["instances"] = json!([part("first")]);
     row["name"] = json!("other name");
@@ -153,10 +151,6 @@ fn a_repeated_record_charges_only_when_its_content_differs() {
         1
     );
 }
-/// A later element declaration, `subAssemblies` record, or `parts` record
-/// whose content differs from the first has the reading the specification
-/// states: the first stands. A pinned decode admits the bundle, and each
-/// later record charges one Warning `assembly.record-repeated`.
 #[test]
 fn repeated_records_with_other_content_keep_the_first_under_a_pinned_decode() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -324,7 +318,6 @@ fn several_part_studios_keep_each_source_on_its_definition() {
 }
 #[test]
 fn an_off_switch_governs_only_the_limit_it_names() {
-    // (parameters, the id charged, ids left uncharged)
     for (parameters, expected, absent) in [
         (
             json!([{"parameterId":"minimumLimitEnabled","value":false},{"parameterId":"maximumLimit","value":1.0}]),
@@ -341,25 +334,21 @@ fn an_off_switch_governs_only_the_limit_it_names() {
             Some("limitMaximum"),
             vec!["offsetEnabled"],
         ),
-        // A switch name with an extra word silences the limit it names.
         (
             json!([{"parameterId":"enableMinimumLimitValue","value":false},{"parameterId":"minimumLimit","value":1.0},{"parameterId":"maximumLimit","value":2.0}]),
             Some("maximumLimit"),
             vec!["minimumLimit", "enableMinimumLimitValue"],
         ),
-        // A parameter name with an extra word is silenced by the shorter switch.
         (
             json!([{"parameterId":"minimumLimitEnabled","value":false},{"parameterId":"minimumLimitValue","value":1.0},{"parameterId":"maximumLimitValue","value":2.0}]),
             Some("maximumLimitValue"),
             vec!["minimumLimitValue"],
         ),
-        // A switch for one family leaves the other family charged.
         (
             json!([{"parameterId":"limitsEnabled","value":false},{"parameterId":"offsetDistance","value":1.0}]),
             Some("offsetDistance"),
             vec!["limitsEnabled"],
         ),
-        // A true switch states a mode and is not charged.
         (
             json!([{"parameterId":"limitsEnabled","value":true},{"parameterId":"minimumLimitEnabled","value":true}]),
             None,

@@ -464,12 +464,10 @@ fn datum_plane_scaled_origin_overflow_refuses_unrepresentable_ir() {
     assert!(ir.geometry.surfaces.is_empty());
 }
 
-/// A scan whose `reference` section holds no records.
 fn reference_scan() -> crate::container::ContainerScan<'static> {
     scan_bytes_ok(crate::test_support::build_prt("reference", &[]))
 }
 
-/// Transfers one reference family at 25.4 millimetres per source unit.
 #[track_caller]
 fn admit_inch_references(
     scan: &crate::container::ContainerScan<'_>,

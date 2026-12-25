@@ -27,20 +27,14 @@ use serde_json::Value;
 use super::expr::{Kind, Scope};
 use super::make;
 
-/// A 3-vector.
 pub(super) type V3 = [f64; 3];
 
-/// The chord length that a repeated point of a fit spline takes.
 const CHORD_FLOOR: f64 = 1e-9;
 
-/// A sketch plane frame.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Frame {
-    /// The origin.
     pub(super) origin: V3,
-    /// The sketch x axis.
     pub(super) x: V3,
-    /// The sketch y axis.
     pub(super) y: V3,
 }
 
@@ -57,17 +51,14 @@ fn plus(a: V3, b: V3) -> V3 {
 }
 
 impl Frame {
-    /// The normal, x × y.
     pub(super) fn normal(&self) -> V3 {
         cross(self.x, self.y)
     }
 
-    /// The model point of sketch point `(u, v)`.
     pub(super) fn world(&self, [u, v]: [f64; 2]) -> V3 {
         plus(self.origin, plus(scaled(self.x, u), scaled(self.y, v)))
     }
 
-    /// The model direction of sketch direction `(u, v)`.
     pub(super) fn direction(&self, [u, v]: [f64; 2]) -> V3 {
         plus(scaled(self.x, u), scaled(self.y, v))
     }
@@ -85,12 +76,10 @@ fn vector(value: Option<&Value>, scope: &Scope) -> Option<V3> {
     ])
 }
 
-/// A point of length expressions: `[x, y, z]`.
 pub(super) fn point(value: Option<&Value>, scope: &Scope) -> Option<V3> {
     vector(value, scope)
 }
 
-/// Three plain numbers: `[x, y, z]`.
 pub(super) fn numbers3(value: Option<&Value>) -> Option<V3> {
     let items = value?.as_array()?;
     let [x, y, z] = items.as_slice() else {
@@ -99,7 +88,6 @@ pub(super) fn numbers3(value: Option<&Value>) -> Option<V3> {
     Some([x.as_f64()?, y.as_f64()?, z.as_f64()?])
 }
 
-/// The frame of a named origin plane.
 pub(super) fn origin_plane(name: &str) -> Option<Frame> {
     let origin = [0.0; 3];
     Some(match name.to_ascii_uppercase().as_str() {
@@ -122,9 +110,6 @@ pub(super) fn origin_plane(name: &str) -> Option<Frame> {
     })
 }
 
-/// The frame of a plane reference. A face plane takes the frame it had
-/// when it was picked, and a construction plane the frame of its feature
-/// in `planes`; another plane that depends on the model has none.
 pub(super) fn plane(
     reference: &Value,
     scope: &Scope,
@@ -186,15 +171,11 @@ pub(super) fn plane(
     }
 }
 
-/// A sketch point: its id and position.
 pub(super) struct SketchPoint {
-    /// The point id.
     pub(super) id: String,
-    /// The position.
     pub(super) pos: [f64; 2],
 }
 
-/// The points of a sketch record.
 pub(super) fn points(sketch: &Value) -> Vec<Option<SketchPoint>> {
     sketch
         .get("points")
@@ -250,7 +231,6 @@ fn fit_spline(curve: &Value) -> bool {
         })
 }
 
-/// The positions of the points that a spline record indexes.
 pub(super) fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Vec<[f64; 2]>> {
     curve
         .get("pts")?
@@ -267,16 +247,12 @@ pub(super) fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Optio
         .collect()
 }
 
-/// The planar NURBS curve of its record; `None` when the record is not one.
 fn nurbs_curve(record: Value) -> Option<PlanarCurve> {
     cadmpeg_core::serde_erase::json::from_value(record)
         .ok()
         .map(PlanarCurve::Nurbs)
 }
 
-/// The neutral geometry of a sketch curve record, or `None` for a curve
-/// that has no exact neutral form here (a conic, a weighted or periodic
-/// spline, a spline with tangent handles).
 pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> Option<PlanarCurve> {
     let at = |key: &str| -> Option<[f64; 2]> {
         let index = usize::try_from(curve.get(key)?.as_u64()?).ok()?;
@@ -423,7 +399,6 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
     })
 }
 
-/// The clamped uniform knot vector of `count` poles of `degree`, on [0, 1].
 fn clamped_uniform(count: usize, degree: usize) -> Vec<f64> {
     let spans = count - degree;
     let mut knots = Vec::with_capacity(count + degree + 1);

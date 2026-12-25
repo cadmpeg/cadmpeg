@@ -16,7 +16,6 @@ fn references(ids: &[u32]) -> Vec<u8> {
     payload
 }
 
-/// Append a face without a loop record in the stream.
 fn append_face(bytes: &mut Vec<u8>, id: u32, flag: u8) {
     let start = bytes.len();
     let mut payload = references(&[100, id + 1]);
@@ -89,15 +88,12 @@ fn body_groups_counts_omitted_closed_groups() {
             _ => panic!("expected one selected run"),
         }
     };
-    // Shown 900 omits closed solid 910.
     let (selected, excluded) = count(&bytes, &[900]);
     assert_eq!(selected, [group(900, true, true, true)]);
     assert_eq!(excluded, 1);
-    // Shown 920 owns no face, leaving 2 solid hidden groups -> neither transfers, 2 excluded.
     let (selected, excluded) = count(&bytes, &[920]);
     assert!(selected.is_empty());
     assert_eq!(excluded, 2);
-    // With only one solid hidden group and empty shown, that group transfers -> 0 excluded.
     let mut single = b5_closed_triangle_stream_with_native_vertex_chain();
     append_group(&mut single, 900, true, &[FACE]);
     append_group(&mut single, 920, false, &[]);
@@ -140,7 +136,6 @@ fn groups_sharing_a_long_roster_chain_stop_at_the_read_budget() {
         append_b5_record(&mut bytes, 0x60, roster, &references(&[previous]));
         previous = roster;
     }
-    // Keep one shown group pointing at the shared chain and many more sharing it.
     let first_shown = 10_000;
     for offset in 0..200_u32 {
         append_b5_record(
@@ -161,7 +156,6 @@ fn groups_sharing_a_long_roster_chain_stop_at_the_read_budget() {
 #[test]
 fn wide_header_rosters_are_traversed_and_conflicting_duplicate_ids_are_incomplete() {
     let mut bytes = b5_closed_triangle_stream_with_native_vertex_chain();
-    // Wide-header A8 class-61 rosters hold body faces and signed chart senses when the payload exceeds a B5 byte length.
     let mut a8_payload = references(&[FACE]);
     a8_payload.extend(b5_object_ref(1));
     a8_payload.push(0x0d);
@@ -180,7 +174,6 @@ fn wide_header_rosters_are_traversed_and_conflicting_duplicate_ids_are_incomplet
         .insert(FACE, cadmpeg_ir::topology::Sense::Forward);
     assert_eq!(groups, [expected]);
 
-    // Conflicting duplicate frame for a referenced face is ambiguous and marks the group incomplete.
     let mut conflict = b5_closed_triangle_stream_with_native_vertex_chain();
     append_face(&mut conflict, 502, 0x03);
     append_group(&mut conflict, 900, true, &[FACE, 502]);

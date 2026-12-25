@@ -299,8 +299,6 @@ fn omitted_delimiter_fields_select_the_specification_defaults() {
     }
 }
 
-// Keep every trustworthy prefix token on a card without splitting its numeric
-// spelling. Malformed Hollerith cannot be passed through the normal packer.
 fn geometry_with_global_fields(geometry: &[u8], fields: &[String]) -> Vec<u8> {
     let cards = geometry.chunks_exact(CARD_LINE_BYTES).collect::<Vec<_>>();
     let mut bytes = cards

@@ -16,7 +16,6 @@ use crate::loss::StepLossCode;
 
 pub(crate) mod recovery;
 
-/// The required root member name from Part 21 Annex A.4.
 pub(crate) const ROOT_NAME: &str = "ISO-10303.p21";
 
 const ESCAPES_ROOT: &str = "its path leaves the archive root";
@@ -43,7 +42,6 @@ pub(crate) struct OpenedRoot<'a> {
     pub(crate) data_start: u64,
 }
 
-/// Opens and validates the required root member of one STEP ZIP container.
 pub(crate) fn open_root<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -209,7 +207,6 @@ fn reference_note(
     note
 }
 
-/// Anchor names mapped to their values; anchor names are unique per exchange.
 fn anchor_targets(exchange: &crate::parse::Exchange) -> HashMap<&str, &crate::parse::Value> {
     exchange
         .anchors()
@@ -243,7 +240,6 @@ fn has_uri_scheme(uri: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
 }
 
-/// Classifies a physical ZIP member for the STEP container report.
 pub(crate) fn classify_entry(name: &str) -> ContainerRole {
     match name {
         ROOT_NAME => ContainerRole::RootExchange,

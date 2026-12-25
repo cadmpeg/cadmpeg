@@ -29,7 +29,6 @@ fn fallback(
     );
 }
 
-/// The edges of state 7 that leave the operands `unresolved` out.
 fn partial(slots: &[i64], unresolved: &[&str]) -> GroupEdges {
     GroupEdges::State {
         state_id: 7,
@@ -195,8 +194,6 @@ fn changed_reference_context(edge: i64) -> DesignEdgeRecipeReferenceContext {
     .unwrap()
 }
 
-/// A Hem operand whose first reference changes no edge and whose three
-/// support references each change one boundary edge.
 fn hem_operand() -> crate::records::topology::edge_identity::DesignEdgeOperand {
     let mut operand = recipe_edge_operand(10, &[63, 106, 110, 167], &[]);
     operand.recipe_reference_contexts = [None, Some(167), Some(106), Some(110)]
@@ -233,7 +230,6 @@ fn hem_group_selects_the_changed_edge_outside_the_support_boundaries() {
         )
     };
     assert_eq!(resolve(Some(7)).complete(), Some((7, &[63][..])));
-    // Without a prior history state the transition edge has no input state.
     assert!(matches!(resolve(None), GroupEdges::Unread));
 }
 
@@ -519,7 +515,6 @@ fn deleted_recipe_singleton_completes_a_member_with_a_resolved_identity() {
     }
 }
 
-/// A member whose two referenced faces hold the changed edges listed.
 fn two_side_operand(
     record_index: u32,
     sides: [(&str, &[i64]); 2],
@@ -562,7 +557,6 @@ fn two_side_operand(
 fn a_two_reference_group_selects_the_edges_its_transition_deletes() {
     use crate::design::edge_resolve::shared_reference_deleted_edge_group_candidates;
     let deleted = [10, 11, 12];
-    // Two members share the faces of edges 10 and 12; the third names edge 11.
     let operands = [
         two_side_operand(
             1,
@@ -594,13 +588,11 @@ fn a_two_reference_group_selects_the_edges_its_transition_deletes() {
         shared_reference_deleted_edge_group_candidates(&operands)
     };
     assert_eq!(resolve(&operands), Some(vec![10, 11, 12]));
-    // A transition that deletes another edge does not state the group.
     let mut extra = operands.clone();
     for operand in &mut extra {
         operand.transition_deleted_edge_slots = vec![10, 11, 12, 13];
     }
     assert_eq!(resolve(&extra), None);
-    // Members that leave a deleted edge uncovered state nothing.
     let mut uncovered = operands.clone();
     uncovered[2] = two_side_operand(
         3,

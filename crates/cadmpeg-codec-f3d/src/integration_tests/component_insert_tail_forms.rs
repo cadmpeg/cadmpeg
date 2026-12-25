@@ -11,8 +11,6 @@ use crate::test_support::component_insert_frames::{
     TRANSFORM,
 };
 
-/// Whether the native validator rejects `scope` with `construction` as an
-/// invalid paired frame; the relation record is at `relation_at`.
 fn paired_frame_rejected(
     mut scope: DesignParameterScope,
     construction: crate::records::feature::assembly_features::DesignComponentInsertConstruction,
@@ -187,12 +185,9 @@ fn each_tail_form_refuses_another_head_and_another_placement() {
     for (carrier, relation_length, form) in untyped {
         let relation_at = u64_from_index(carrier.len());
         let (bytes, scope, scope_at) = fixture(&carrier, relation_length, form);
-        // Another head with the same stored lengths.
         let mut other_head = bytes.clone();
         other_head[scope_at + 20] ^= 1;
         assert!(tail_form(&other_head, &scope).is_none());
-        // A construction whose scope matrix stands elsewhere, or that states
-        // a placement the frame does not have, fails validation.
         let (mut construction, _) = tail_form(&bytes, &scope).unwrap();
         match construction.placement.as_mut() {
             Some(placement) => placement.scope.offset += 1,

@@ -15,9 +15,6 @@ use super::{
 };
 use crate::topology_transfer::{self, TopologyOccurrence};
 
-/// Whether `error` states that the content of one shape does not read or does
-/// not transfer, which costs that shape only. A resource refusal,
-/// cancellation or I/O failure ends the decode.
 pub(crate) fn costs_one_shape(error: &CodecError) -> bool {
     matches!(
         error,
@@ -25,7 +22,6 @@ pub(crate) fn costs_one_shape(error: &CodecError) -> bool {
     )
 }
 
-/// The loss of the shape `record` of `property`, given up for `error`.
 pub(crate) fn shape_given_up(
     record: String,
     property: &PropertyRecord,
@@ -39,8 +35,6 @@ pub(crate) fn shape_given_up(
     )
 }
 
-/// A payload owns its carrier ids. Tables precede application geometry,
-/// which precedes the located geometry the topology adds.
 struct Transferred {
     tables: Topology,
     located: Topology,
@@ -235,8 +229,6 @@ pub(crate) fn read<'p>(
                 drop(result);
                 run(ctx, job)
             };
-            // Each payload transfers into its own document, so a given-up
-            // shape leaves no record, position or occurrence behind.
             let failed = match result {
                 Ok((meta, Ok(item))) => {
                     output.shapes.push(meta);

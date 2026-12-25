@@ -36,13 +36,8 @@ pub(crate) struct Envelope {
 /// offset and the end of its payload.
 pub(crate) type UnreadableFrame = (usize, usize);
 
-/// A local frame whose declared uncompressed size exceeds the active
-/// per-expansion allowance: its offset, the end of its payload, and its
-/// declared size.
 pub(crate) type OversizedFrame = (usize, usize, u64);
 
-/// The end, stored name, and oversized declared size (when skipped for
-/// exceeding the per-expansion allowance) of the local member frame at `local`.
 fn local_member(
     bytes: &[u8],
     local: usize,
@@ -120,7 +115,6 @@ fn central_end(
     Some((end, member_oversized))
 }
 
-/// Establish complete anchored tail ownership before selecting an EOCD.
 fn tail_tiles(bytes: &[u8], end: usize, root: usize, count: u16) -> bool {
     if end == root {
         return root.checked_add(eocd::LEN) == Some(bytes.len());
@@ -304,8 +298,6 @@ fn footer_fields(
         && View::u16_le_at(bytes, body + footer::COMMENT_LEN) == Some(0)
 }
 
-/// The ZIP directory tail that joins each of its central entries to a
-/// local member: a block, or a frame in `unreadable`.
 pub(crate) fn source_envelope(
     bytes: &[u8],
     blocks: &[Block],
@@ -463,7 +455,6 @@ fn full_directory_entry(bytes: &[u8], marker: usize, end: usize) -> Option<Direc
     })
 }
 
-/// The extent of each local member frame: blocks and unreadable frames.
 fn member_extents(
     bytes: &[u8],
     blocks: &[Block],
@@ -515,10 +506,6 @@ fn valid_stride(
     true
 }
 
-/// Admits the blocks, unreadable frames, cache cells and directory entries
-/// of a native file. Where a ZIP directory tail is found, the blocks and
-/// unreadable frames are its members, and the cache cells are placed after
-/// both; otherwise after the blocks.
 pub(super) fn validate(
     bytes: &[u8],
     blocks: &mut Vec<Block>,
@@ -865,8 +852,6 @@ mod tests {
             .windows(MARKER.len())
             .rposition(|bytes| bytes == MARKER)
             .unwrap();
-        // The final embedded primary-looking marker belongs to the named residual;
-        // find the actual named header by its nonzero length scaling instead.
         let named_marker = (0..marker)
             .rev()
             .find(|at| View::u32_le_at(&source, *at + named::L) == Some(945))

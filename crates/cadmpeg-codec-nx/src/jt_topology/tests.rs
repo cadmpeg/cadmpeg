@@ -57,11 +57,6 @@ fn jt_topological_dual_mesh_reconstructs_closed_tetrahedron() {
 fn every_face_degree_selects_its_stated_attribute_mask_context() {
     use std::num::NonZeroUsize;
 
-    // A dual face of degree `d` consumes its attribute mask from context
-    // `min(7, max(0, d - 2))`. Degrees one and two occur at non-manifold
-    // display seams and take context zero; every degree above nine shares
-    // context seven. The mapping is total over the degrees the symbol stream
-    // can state, and a zero degree is a split reference that never reaches it.
     let expected = |degree: usize| match degree {
         1 | 2 => 0,
         3..=9 => degree - 2,

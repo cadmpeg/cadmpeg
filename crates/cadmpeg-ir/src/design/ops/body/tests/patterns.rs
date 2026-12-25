@@ -585,8 +585,6 @@ fn options_are_omitted_and_lists_are_written() {
     assert!(message.contains("join"), "{message}");
 }
 
-/// A varied instance's parameters are an object keyed by parameter id that
-/// refuses a repeated key.
 #[test]
 fn varied_parameters_are_an_object_with_distinct_keys() {
     let varied = InstanceChange::Varied {
@@ -602,7 +600,6 @@ fn varied_parameters_are_an_object_with_distinct_keys() {
     assert!(message.contains("test:design:parameter#1"), "{message}");
 }
 
-/// A chain link holds exactly two pins.
 #[test]
 fn a_chain_link_holds_two_pins() {
     let link = ChainLink {

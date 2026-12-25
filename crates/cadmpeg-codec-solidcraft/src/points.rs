@@ -23,19 +23,15 @@ use serde_json::Value;
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
 
-/// The blob magic of a point cloud.
 const MAGIC: &[u8; 8] = b"SCPNTS01";
-/// Most points one cloud may hold, as the application limits it.
 // resource-cap: MAX_POINTS = 2
 const MAX_POINTS: usize = 20_000_000;
 
-/// A cloud's points and colours.
 struct Raw {
     positions: Vec<[f32; 3]>,
     colors: Vec<[u8; 3]>,
 }
 
-/// The points of a `SCPNTS01` blob.
 fn blob(bytes: &[u8]) -> Option<Raw> {
     let mut view = View::over_retained(bytes);
     if view.take(MAGIC.len())? != MAGIC {
@@ -88,7 +84,6 @@ fn colors(bytes: &[u8]) -> Vec<[u8; 3]> {
         .collect()
 }
 
-/// Standard base64, with or without padding.
 pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let mut bits = 0_u32;
@@ -112,7 +107,6 @@ pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The points of the cloud record `record`.
 fn raw<'a>(
     ctx: &DecodeContext<'a>,
     package: Option<&Package<'a>>,
@@ -161,7 +155,6 @@ fn vector(value: Option<&Value>) -> Option<[f64; 3]> {
     ])
 }
 
-/// The rows of the cloud's rigid move, identity when it has none.
 fn transform(record: &Value) -> Option<[[f64; 4]; 3]> {
     let identity = [
         [1.0, 0.0, 0.0, 0.0],
@@ -180,7 +173,6 @@ fn transform(record: &Value) -> Option<[[f64; 4]; 3]> {
     Some(out)
 }
 
-/// The point clouds of `document`, placed in the design.
 pub(crate) fn clouds<'a>(
     ctx: &DecodeContext<'a>,
     package: Option<&Package<'a>>,
@@ -189,7 +181,6 @@ pub(crate) fn clouds<'a>(
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::new();
     let namespace = cadmpeg_ir::identity_namespace!("solidcraft", "design", "point-cloud");
-    // The design is the root definition, whose frame holds the points.
     let root = ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("solidcraft", "design", "product"),
         IdentityKey::encode_segment("0"),

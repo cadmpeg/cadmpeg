@@ -14,21 +14,14 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::loss::SldprtLossCode;
 use crate::records::{self, FeatureHistory};
 
-/// The class of a body's sheet-metal record.
 const BODY_CLASS: &str = "moSheetMetal_c";
-/// The class of a flat pattern's flattened bend.
 const FLATTEN_CLASS: &str = "moUiBend_c";
-/// The class of a base flange.
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
-/// The source kind name of a break corner.
 const BREAK_CORNER_KIND: &str = "break_corner";
-/// The type token of a base flange that the source adds to an existing sheet.
 const TAB_TOKEN: &str = "Tab";
 
-/// The classes of a flat pattern: a body's and the template's.
 const FLAT_PATTERN_CLASSES: [&str; 2] = ["moFlatPattern_c", "moTemplateFlatPattern_c"];
 
-/// The source kind name of a sheet-metal class whose operands no stored file settles.
 fn class_kind(class: &str) -> Option<&'static str> {
     Some(match class {
         BODY_CLASS | "moTemplateSheetMetal_c" => "sheet_metal",
@@ -53,17 +46,10 @@ fn class_kind(class: &str) -> Option<&'static str> {
     })
 }
 
-/// The part of a flattened bend's type token before the bend's name.
 fn flatten_prefix(kind: &str) -> Option<&str> {
     kind.find('<').map(|at| &kind[..at])
 }
 
-/// The source kind name of `record`, a sheet-metal record of `history`. A record whose class is
-/// unbound takes the kind of a classed record of the same history: a body record shares the type
-/// token of a `moSheetMetal_c` record, a flat pattern the type token that only
-/// `moFlatPattern_c` and `moTemplateFlatPattern_c` records of the history bear, a flattened bend the token prefix of a `moUiBend_c`
-/// record, and a record of the type token `Tab` in a history with a `moSMBaseFlange_c` record is
-/// a base flange added to an existing sheet.
 fn kind_of(record: &records::Feature, history: &[records::Feature]) -> Option<&'static str> {
     if let Some(class) = record.input_class.as_deref() {
         return class_kind(class);
@@ -128,9 +114,6 @@ pub(super) fn is_flat_record(record: &records::Feature, history: &[records::Feat
         || (record.input_class.is_none() && kind_of(record, history) == Some("flat_pattern"))
 }
 
-/// States each sheet-metal feature that keeps its native operation as a sheet-metal operation of
-/// its source kind (`SheetMetalKind::Native`), with its native values. `corners_unproven` states
-/// what each break corner lacks.
 pub(super) fn project(
     features: &mut [Feature],
     histories: &[FeatureHistory],

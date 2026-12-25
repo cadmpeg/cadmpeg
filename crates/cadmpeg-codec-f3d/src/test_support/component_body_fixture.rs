@@ -56,7 +56,6 @@ pub(crate) fn body_type() -> TypeRegistration<'static> {
     )
 }
 
-/// Body-container record of [`history_only_design`].
 #[derive(Clone, Copy)]
 pub(crate) enum HistoryOnlyContainer<'a> {
     /// No registered Body container.
@@ -71,8 +70,6 @@ pub(crate) enum HistoryOnlyContainer<'a> {
     ListsAndMalformed,
 }
 
-/// Design with one body-map pair `(0, 350)` naming `blob`, an optional browser
-/// node for entity 350, and one Body-container form.
 pub(crate) fn history_only_design(
     blob: &str,
     hidden: Option<bool>,
@@ -81,8 +78,6 @@ pub(crate) fn history_only_design(
     history_only_pairs_design(blob, &[(0, 350, hidden)], container)
 }
 
-/// Design with one body map naming `blob` and holding one pair per
-/// `(selector, entity, hidden flag)` row. A row with no flag has no browser node.
 pub(crate) fn history_only_pairs_design(
     blob: &str,
     pairs: &[(u64, u64, Option<bool>)],
@@ -101,40 +96,25 @@ pub(crate) fn history_only_pairs_with_cluster(
 }
 
 pub(crate) const BODY_CONSUMER_SCOPE: u32 = 710;
-/// The browser node that a [`BodyConsumer`] selects first.
 pub(crate) const BODY_CONSUMER_NODE: u32 = 700;
 
-/// A scope that owns one whole-body selection of one browser node.
 #[derive(Clone, Copy)]
 pub(crate) struct BodyConsumer<'a> {
     pub(crate) scope_type_guid: &'a str,
     pub(crate) entity: u64,
     pub(crate) hidden: u8,
     pub(crate) flag: u8,
-    /// Record that the selection's closing reference names.
     pub(crate) selection_owner: Option<u32>,
-    /// The selected record is registered as a browser node.
     pub(crate) registered_node: bool,
-    /// Registered type version of the scope.
     pub(crate) scope_version: u32,
-    /// Result operation of a join or cut `Extrude` scope prologue; `None`
-    /// writes nine zero bytes after the scope header.
     pub(crate) extrude_operation: Option<u32>,
-    /// Further browser nodes, each a hidden flag and a body entity, that the
-    /// same selection names.
     pub(crate) others: &'a [(u8, u64)],
-    /// The selection and the browser nodes write inline-typed references.
     pub(crate) typed_references: bool,
-    /// The browser nodes of the consumed-body run of the scope; `None` writes
-    /// no body runs.
     pub(crate) consumed_run: Option<&'a [u32]>,
-    /// A timeline lists the scope.
     pub(crate) listed: bool,
 }
 
 impl<'a> BodyConsumer<'a> {
-    /// A consumer of `scope_type_guid` that selects the hidden browser node of
-    /// entity 350.
     pub(crate) fn of(scope_type_guid: &'a str) -> Self {
         Self {
             scope_type_guid,
@@ -152,7 +132,6 @@ impl<'a> BodyConsumer<'a> {
         }
     }
 
-    /// A join or cut `Extrude` scope with result operation `operation`.
     pub(crate) fn extrude(operation: u32) -> Self {
         Self {
             scope_version: 8,
@@ -371,7 +350,6 @@ pub(crate) fn history_only_pairs_with_consumer(
             bulk.extend_from_slice(&operation.to_le_bytes());
         }
         if let Some(run) = consumer.consumed_run {
-            // No created body, the consumed bodies, and no operand group.
             bulk.extend_from_slice(&0_u32.to_le_bytes());
             bulk.extend_from_slice(&u32::try_from(run.len()).unwrap().to_le_bytes());
             for node in run {

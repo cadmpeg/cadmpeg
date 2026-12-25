@@ -36,7 +36,6 @@ pub(super) fn check_evaluations(
     Ok(())
 }
 
-/// Whether `configuration` names a configuration of `scope`.
 fn configuration_of(
     records: &ProcessRecords<'_>,
     configuration: &str,
@@ -142,8 +141,6 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// The setup a process state's `of` resolves from, where it names an
-/// existing setup or an operation in one.
 fn setup_of_state<'a>(records: &ProcessRecords<'a>, state: &ProcessState) -> Option<&'a str> {
     match &state.of {
         ProcessStateOf::Stock(setup) => records
@@ -513,9 +510,6 @@ pub(super) fn check_resolved_states(
     )
 }
 
-/// Visits the resolved state of each evaluation and each process state of
-/// `ir` with content, as the checks of resolved states resolve it
-/// ([`visit_states`]).
 pub(crate) fn visit_resolved_states(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,

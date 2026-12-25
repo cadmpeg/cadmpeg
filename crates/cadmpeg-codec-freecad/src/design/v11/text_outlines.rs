@@ -46,10 +46,8 @@ use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::id_key;
 
-/// The faces of one text that a sketch states.
 // resource-cap: MAX_TEXT_FACES = 4
 const MAX_TEXT_FACES: usize = 4096;
-/// The curves of one text that a sketch states.
 // resource-cap: MAX_TEXT_CURVES = 4
 const MAX_TEXT_CURVES: usize = 65_536;
 
@@ -59,13 +57,10 @@ const ROUND: f64 = 1e-9;
 /// Why a text outline is not stated.
 type Reason = &'static str;
 
-/// One text outline as the sketch it states.
 #[derive(Debug)]
 pub(super) struct Outline {
     pub(super) sketch: SketchId,
-    /// The text object's id.
     pub(super) object: String,
-    /// The frame the text's placement stores.
     pub(super) frame: FrameValue,
     pub(super) status: EvaluationStatus,
     pub(super) entities: Vec<SketchEntity<Planar>>,
@@ -74,22 +69,18 @@ pub(super) struct Outline {
     regions: Vec<PickTarget>,
 }
 
-/// The text outlines a document states, and the features that use them.
 #[derive(Debug, Default)]
 pub(super) struct TextOutlines {
-    /// Each outline, by the feature of its text.
     pub(super) outlines: BTreeMap<FeatureId, Outline>,
     /// The text whose outline is the whole profile of each feature.
     profiles: BTreeMap<FeatureId, FeatureId>,
 }
 
 impl TextOutlines {
-    /// The sketch of the text `feature`.
     pub(super) fn sketch(&self, feature: &FeatureId) -> Option<&SketchId> {
         self.outlines.get(feature).map(|outline| &outline.sketch)
     }
 
-    /// The regions that are the profile of `feature`.
     pub(super) fn profile(&self, feature: &FeatureId) -> Option<&[PickTarget]> {
         let text = self.profiles.get(feature)?;
         self.outlines
@@ -276,7 +267,6 @@ fn profile_object<'a>(feature: &ReadFeature, source: &Source<'a>) -> Option<(&'a
         .map(|object| (object, filled))
 }
 
-/// The records of the current geometry that the texts' shapes consist of.
 struct Records<'a> {
     linear: PositiveLength,
     /// The bodies whose placement their occurrences hold.
@@ -406,8 +396,6 @@ impl<'a> Records<'a> {
         }
     }
 
-    /// The largest of `tolerances`, where one that is absent is the
-    /// document's own.
     fn tolerance<const N: usize>(&self, tolerances: [Option<PositiveLength>; N]) -> f64 {
         tolerances
             .into_iter()
@@ -415,7 +403,6 @@ impl<'a> Records<'a> {
             .fold(self.linear.get(), f64::max)
     }
 
-    /// The position of the vertex `id`, and its tolerance.
     fn vertex(&self, id: &VertexId) -> Result<(FinitePoint3, Option<PositiveLength>), Reason> {
         let vertex = self.vertices.get(id).ok_or(MISSING)?;
         let point = self.points.get(&vertex.point).ok_or(MISSING)?;
@@ -428,14 +415,12 @@ const NOT_FACES: Reason = "its stored shape is not only filled faces";
 const OUT_OF_PLANE: Reason = "its stored shape is not in the plane of its placement";
 const OPEN: Reason = "a loop of its stored shape is not closed";
 
-/// The faces of one text.
 struct Shape {
     frame: FrameValue,
     faces: Vec<Vec<Ring>>,
     curves: usize,
 }
 
-/// One closed loop of a face.
 struct Ring {
     uses: Vec<Use>,
     /// Points on the loop.
@@ -445,15 +430,12 @@ struct Ring {
     high: Point2,
 }
 
-/// One curve of a loop, in its own direction.
 struct Use {
     curve: PlanarCurve,
     reversed: bool,
 }
 
 impl Ring {
-    /// Whether a point on `other` is outside the box that holds this loop, so
-    /// that this loop does not go round `other`.
     fn leaves_out(&self, other: &Self) -> bool {
         other.corners.iter().any(|corner| {
             corner.u < self.low.u
@@ -515,9 +497,6 @@ fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Resu
     })
 }
 
-/// Whether the stored location of `body` puts `faces` where the text's
-/// `placement` does. Where an occurrence places the body, the body holds no
-/// location.
 fn placed_alike(
     records: &Records<'_>,
     body: &Body,
@@ -542,8 +521,6 @@ fn placed_alike(
     Ok(())
 }
 
-/// The loops of `face`, the outer loop first. `used` holds the edges that the
-/// text's loops use.
 fn rings<'a>(
     records: &Records<'a>,
     face: &Face,
@@ -570,9 +547,6 @@ fn rings<'a>(
     Ok(rings)
 }
 
-/// The index of the outer loop of a face whose source does not name it. The
-/// outer loop goes round every other loop of the face, so it is the only loop
-/// that no other loop reaches out of.
 fn outer(rings: &[Ring]) -> Result<usize, Reason> {
     let mut candidates = rings.iter().enumerate().filter(|(index, ring)| {
         !rings
@@ -603,7 +577,6 @@ fn ring<'a>(
         low: Point2::new(f64::INFINITY, f64::INFINITY),
         high: Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
     };
-    // The end of the use before, and the start of the first use.
     let mut joint = None;
     let mut start = None;
     for coedge in boundary.coedges() {
@@ -687,7 +660,6 @@ fn curve(
     let carrier = edge.curve().ok_or(UNBOUNDED)?;
     let carrier = records.curves.get(carrier).ok_or(MISSING)?;
     let range = edge.param_range().ok_or(UNBOUNDED)?.get();
-    // A distance that is not a number is not within the tolerance.
     let meets = |points: [Point3; 2]| {
         points
             .into_iter()
@@ -789,8 +761,6 @@ fn curve(
     }
 }
 
-/// Whether `range` is the whole of `spline`, and the spline starts at its
-/// first pole and ends at its last.
 fn is_whole(spline: &NurbsCurve, range: [f64; 2]) -> bool {
     let knots = spline.knots().as_slice();
     let Some(order) = usize::try_from(spline.degree())
@@ -832,8 +802,6 @@ fn planar_spline(
                 .iter()
                 .zip(&hull)
                 .map(|(pole, point)| {
-                    // The box of the poles holds the curve only where each
-                    // weight is positive.
                     (pole.weight.get() > 0.0)
                         .then_some(WeightedPole2 {
                             point: *point,
@@ -853,7 +821,6 @@ fn planar_spline(
     })
 }
 
-/// The sketch of `text` that `shape` states.
 fn outline(text: &ReadFeature, shape: Shape, source: &Source<'_>) -> Result<Outline, CodecError> {
     let key = id_key(&text.object);
     let sketch =

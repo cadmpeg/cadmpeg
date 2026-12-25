@@ -20,7 +20,6 @@ const KEY: &str = "open-profile-side";
 const LEFT: &str = "left";
 const RIGHT: &str = "right";
 
-/// The side of the open chains of a feature.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct OpenSide {
     /// Whether the side is stated against the first sketch curve of a chain.
@@ -28,19 +27,14 @@ struct OpenSide {
     assumed: Assumed,
 }
 
-/// The parts of an open-profile side that the document does not settle.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Assumed {
-    /// The walk of a chain.
     pub(super) walk: bool,
-    /// The material that several chains of one profile select together.
     pub(super) shared: bool,
-    /// The material that the chains of several profiles select together.
     pub(super) separate: bool,
 }
 
 impl OpenSide {
-    /// Both parts together, or `None` when they state different sides.
     fn join(self, other: Option<Self>) -> Option<Self> {
         let Some(other) = other else {
             return Some(self);
@@ -56,9 +50,6 @@ impl OpenSide {
     }
 }
 
-/// The side of the open chains of `curves`, which are in member-list order.
-/// `written` holds the curves of the sketch in the order that the document
-/// states them.
 fn chain_side(
     curves: &[(u32, PlanarCurve)],
     unread: bool,
@@ -244,7 +235,6 @@ pub(super) fn state(
     target.extend(options);
 }
 
-/// The side of an open profile, and the parts of it that are assumed.
 pub(super) fn read(
     ir: &CadIr,
     cluster: &Cluster<'_>,
@@ -299,7 +289,6 @@ mod tests {
         }
     }
 
-    /// The side of `curves` in a sketch that states them in key order.
     fn side_of(
         curves: &[(u32, PlanarCurve)],
         unread: bool,
@@ -328,8 +317,6 @@ mod tests {
         let b = [1., 0.];
         let c = [2., 1.];
         let d = [3., 1.];
-        // Each side is relative to the line with key 1, which the sketch
-        // states first.
         for (curves, expected) in [
             (vec![line(1, a, b), line(2, c, b)], false),
             (vec![line(1, b, a), line(2, b, c)], true),

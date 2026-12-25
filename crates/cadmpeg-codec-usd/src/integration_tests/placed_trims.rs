@@ -30,13 +30,6 @@ fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &st
     mint(format!("test:model:placed-trim#{key}")).unwrap()
 }
 
-/// A sheet on the unit cylinder about `z` under a uniform scale of 2, over
-/// the basis parameters `u ∈ [0, π/2]` and `v ∈ [0, 1]`. Each coedge has a
-/// placed line pcurve under the identity map that lies `0.25` above its side
-/// in `v`. The pcurves lie off their edges, and the placement is no proper
-/// rigid move, so the face does not mesh, and its trim curves can come only
-/// from the placed pcurves, each the edge curve's image on the angle branch
-/// of its pcurve.
 fn scaled_patch() -> CadIr {
     let offset = 0.25;
     let mut ir = CadIr::empty();
@@ -98,7 +91,6 @@ fn scaled_patch() -> CadIr {
             LineCurve::try_new(Point3::new(x, y, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         )
     };
-    // (side, curve, edge range, ends, coedge sense, pcurve origin, pcurve direction)
     let sides = [
         (
             "bottom",

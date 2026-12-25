@@ -4,10 +4,6 @@
 use super::project_inventory_display;
 use super::*;
 
-/// The single-parameter fixture as a parameter of `dimension` whose base
-/// unit record is `base_type` with `magnitude`, reading `symbol` at
-/// `scale_to_internal` internal units per displayed unit, and whose root
-/// literal and model value are `number` internal units.
 fn dimensioned_parameter_inventory(
     dimension: PmDcUnitDimension,
     base_type: [u8; 16],
@@ -46,8 +42,6 @@ fn dimensioned_parameter_inventory(
     inventory
 }
 
-/// Asserts the display symbol and expression of the first read, and the
-/// assumed and conflicting display-unit counts.
 #[track_caller]
 fn assert_display(
     projection: &super::super::ParameterProjection,

@@ -61,9 +61,6 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
     incidence::lie_on_boundary(&selected, &members, boundary, tolerance, work, ctx)
 }
 
-/// The regions that the member rings select. With `assume_twin_circles`, a
-/// circle with a coincident twin can take the piece of
-/// `incidence::twin_circle_piece`.
 pub(in crate::design) fn resolve_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -282,8 +279,6 @@ pub(in crate::design) fn resolve(
     Ok(resolved.map(|(regions, _)| regions))
 }
 
-/// The regions that one member ring selects, with the reading of its member
-/// pieces.
 fn resolve_program(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -395,8 +390,6 @@ fn resolve_program(
     Ok((!regions.is_empty()).then_some((regions, reading)))
 }
 
-/// Charge `passes` vertex-by-vertex passes over `left` and `right`. A refused
-/// charge marks the arrangement search skipped.
 fn charge_pair(
     work: &ProfileGeometryWork,
     left: &[Point2],

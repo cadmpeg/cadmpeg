@@ -16,8 +16,6 @@ use crate::CatiaCodec;
 const TETRAHEDRON_PAIRS: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 const TETRAHEDRON_FACES: [[usize; 2]; 6] = [[0, 1], [0, 2], [0, 3], [1, 3], [1, 2], [2, 3]];
 
-/// The boundaries of the spine `main`, with the table entry of one terminal
-/// handle `offset` away from its stored vertex.
 fn read(main: &[u8], offset: f32) -> Option<StoredBoundaries> {
     let tables = VisualizationTables::read(&tetrahedron_point_table(offset));
     crate::test_support::with_service_context(|ctx| {
@@ -26,8 +24,6 @@ fn read(main: &[u8], offset: f32) -> Option<StoredBoundaries> {
     .expect("bounded boundary read")
 }
 
-/// The trim packet of the first face is one fan: a nine-byte header, a pivot,
-/// and ten rim handles.
 #[test]
 fn a_face_with_an_empty_trim_packet_closes_and_is_counted() {
     let (main, _) = tetrahedron_topology_streams();
@@ -45,7 +41,6 @@ fn a_face_with_an_empty_trim_packet_closes_and_is_counted() {
     assert_eq!(boundary.coedges().len(), 3);
 }
 
-/// The coedge senses of the first edge row on its two faces.
 fn first_row_senses(main: &[u8]) -> [bool; 2] {
     let read = read(main, 0.0).expect("closed boundaries");
     [0, 1].map(|face: usize| {
@@ -83,8 +78,6 @@ fn closed_boundaries_run_in_the_direction_of_their_trim_cycles() {
     assert_eq!(first_row_senses(&main), [true, false]);
 }
 
-/// The four-face body with stored row interiors that match no trim boundary,
-/// so only the entries of the terminal handles place the rows.
 fn unmatched_interior_catpart(with_point_table: bool, repeat_last_owner: bool) -> Vec<u8> {
     let (mut main, surf) = unmatched_interior_streams(repeat_last_owner);
     if with_point_table {
@@ -226,7 +219,6 @@ fn a_point_table_across_an_extent_boundary_closes_the_body() {
 fn a_circle_edge_without_an_arc_witness_charges_the_unresolved_branch() {
     let (mut main, surf) = tetrahedron_topology_streams();
     main.extend(tetrahedron_point_table(0.0));
-    // The first edge lies on the spheres of faces 0 and 1.
     let line = [0x60, 1, 0, 0, 0x00, 0x02, 0x00, 0x33, 0x36, 0, 1];
     let at = main
         .windows(line.len())

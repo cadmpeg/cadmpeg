@@ -12,15 +12,6 @@ use crate::geometry::nurbs::NurbsSurface;
 use crate::math::portable::Portable;
 use crate::math::Point3;
 
-/// Whether every point of a finite NURBS surface lies at least `radius` from
-/// `point`, or `None` where the work slice ends before that is settled.
-///
-/// The hull of a patch's control points bounds its distance from below, and
-/// its corner control points lie on it. Both settle a radius that is not close
-/// to the least distance within few subdivisions, also where
-/// [`super::nurbs_surface_closest_parameter_with_budget`] runs out of work: the hull
-/// bound of a patch oblique to the axes nears the least distance of a point
-/// off it only at the resolution of the coordinates.
 pub(crate) fn nurbs_surface_clears_point_with_budget(
     surface: &NurbsSurface,
     point: Point3,

@@ -35,8 +35,6 @@ fn freedom(out: &mut Vec<u8>, code: u32) {
     out.extend_from_slice(&code.to_le_bytes());
 }
 
-/// Joint record `index`: twenty bytes, its self-reference, the two limit
-/// flags, ten bytes, then the maximum and the minimum.
 fn joint(out: &mut Vec<u8>, index: u32, limits: Option<(f64, f64)>) {
     header(out, *b"331", index);
     out.extend_from_slice(&[0; 20]);
@@ -52,7 +50,6 @@ fn joint(out: &mut Vec<u8>, index: u32, limits: Option<(f64, f64)>) {
     out.extend_from_slice(&[0; 8]);
 }
 
-/// Scope record `index` referencing joint record `joint`.
 fn scope(out: &mut Vec<u8>, index: u32, joint: u32) {
     header(out, *b"285", index);
     out.extend_from_slice(&[0; 10]);
@@ -60,7 +57,6 @@ fn scope(out: &mut Vec<u8>, index: u32, joint: u32) {
     out.extend_from_slice(&[0; 8]);
 }
 
-/// Current-generation motion record `index` naming `joint` at offset 24.
 fn motion(out: &mut Vec<u8>, class_tag: [u8; 3], index: u32, joint: u32, codes: &[u32]) {
     header(out, class_tag, index);
     out.extend_from_slice(&[0; 13]);
@@ -202,13 +198,10 @@ fn current_generation_motion_names_its_joint_and_limits() {
     assert_eq!((limits.first_flag, limits.second_flag), (1, 1));
     assert_eq!((limits.maximum, limits.minimum), (1.5, -1.5));
 
-    // The record after the joint is a decoded scope of another family.
     let scopes = HashMap::from([(11, false), (13, true)]);
     assert!(codes(&bytes, &scopes).is_empty());
 }
 
-/// A word-`1` entry stores an f64 after its code; the motion keeps the word
-/// and the value. Another word is no freedom entry.
 #[test]
 fn a_word_one_freedom_entry_keeps_its_word_and_value() {
     let mut bytes = Vec::new();
@@ -248,7 +241,6 @@ fn a_word_one_freedom_entry_keeps_its_word_and_value() {
         ]
     );
 
-    // Word-`3` entries keep no words.
     let mut usual = Vec::new();
     joint(&mut usual, 10, None);
     scope(&mut usual, 11, 10);
@@ -259,7 +251,6 @@ fn a_word_one_freedom_entry_keeps_its_word_and_value() {
     assert!(read.entry_words.is_empty());
 }
 
-/// Two occurrences of a component each have a motion record of one joint.
 #[test]
 fn a_further_occurrence_of_a_joint_keeps_its_own_values() {
     let record = |bytes: &mut Vec<u8>, index: u32, value: f64| {
@@ -304,10 +295,6 @@ fn a_further_occurrence_of_a_joint_keeps_its_own_values() {
     );
 }
 
-/// A word-`1` entry can store `0` where other entries store π; such an entry
-/// is read only in a record without π entries, and only with word `1`. The
-/// joint record's rest flag follows its limit flags and its rest value
-/// follows the minimum.
 #[test]
 fn a_zero_lane_entry_and_a_rest_position_are_read() {
     let zero_lane = |out: &mut Vec<u8>, word: u32, code: u32| {
@@ -355,7 +342,6 @@ fn a_zero_lane_entry_and_a_rest_position_are_read() {
         })
     );
 
-    // Beside a π entry, a zero-lane match is not an entry.
     let mut mixed = Vec::new();
     joint(&mut mixed, 10, None);
     scope(&mut mixed, 11, 10);
@@ -370,8 +356,6 @@ fn a_zero_lane_entry_and_a_rest_position_are_read() {
     assert_eq!(codes(&mixed, &scopes), [(10, 20, vec![8])]);
 }
 
-/// Older generation: the motion record follows its joint record and
-/// references it anywhere in its body.
 #[test]
 fn older_generation_motion_follows_its_joint_record() {
     let mut bytes = Vec::new();
@@ -384,7 +368,6 @@ fn older_generation_motion_follows_its_joint_record() {
     assert_eq!(codes(&bytes, &HashMap::new()), [(30, 31, vec![1])]);
 }
 
-/// A freedom entry in a record that names no joint is not a joint motion.
 #[test]
 fn a_freedom_entry_outside_a_motion_record_is_ignored() {
     let mut bytes = Vec::new();
@@ -521,9 +504,6 @@ fn malformed_rest_lanes_keep_limits() {
     assert!(first_limits(&bytes, flag_at).is_none());
 }
 
-/// Joint record `index` that stores its freedoms in lanes: each lane is u32
-/// `1`, the marked self-reference, the three flags, the three values, and the
-/// code, after eight zero bytes.
 fn lane_joint(out: &mut Vec<u8>, index: u32, lanes: &[([u8; 3], u32)]) {
     header(out, *b"331", index);
     for (flags, code) in lanes {
@@ -538,8 +518,6 @@ fn lane_joint(out: &mut Vec<u8>, index: u32, lanes: &[([u8; 3], u32)]) {
     out.extend_from_slice(&[0; 8]);
 }
 
-/// A self-reference that opens no lane does not state limits where another
-/// self-reference opens one.
 #[test]
 fn the_limits_are_those_of_a_lane() {
     let mut bytes = Vec::new();
@@ -560,8 +538,6 @@ fn the_limits_are_those_of_a_lane() {
     assert_eq!((limits.maximum, limits.minimum), (1.5, -1.5));
 }
 
-/// A lane that fails a gate leaves the lanes that read, and the record is
-/// marked malformed; the projection charges the joint as an undecoded motion.
 #[test]
 fn a_malformed_lane_keeps_the_lanes_that_read() {
     let scopes = HashMap::from([(5, true)]);
@@ -678,8 +654,6 @@ fn a_record_of_freedom_entries_that_binds_no_joint_or_scope_is_unbound() {
     assert!(unbound(&HashMap::from([(11, true)])).is_empty());
 }
 
-/// A partner record of freedom entries: the scope twice, then the motion
-/// record, after leading bytes; `names_motion` states the last reference.
 fn partner(out: &mut Vec<u8>, index: u32, scope: u32, motion: u32, names_motion: bool) {
     header(out, *b"432", index);
     out.extend_from_slice(&[0; 60]);
@@ -846,8 +820,6 @@ fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
     assert!(super::assumed_motion_loss(&scopes, &[], &unbound, &[]).is_none());
 }
 
-/// The state of a registered motion record goes to the joint of an `Assemble`
-/// or `As-built` scope. A rigid joint has a state and no freedom.
 #[test]
 fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     let mut bytes = Vec::new();
@@ -855,7 +827,6 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     scope(&mut bytes, 11, 10);
     header(&mut bytes, *b"368", 20);
     bytes.extend_from_slice(&[0; 8]);
-    // One parent, no property, no child.
     bytes.push(1);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     reference(&mut bytes, 10);
@@ -900,13 +871,10 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     assert!(read(&as_built, HashMap::from([(11, false)]))
         .activation
         .is_none());
-    // The joint of a compact `As-built` scope.
     as_built.joints.insert(10);
     assert_eq!(read(&as_built, HashMap::from([(11, true)])), motion);
 }
 
-/// Registered version-3 motion record `index`: `parent`, a rotation about z, a
-/// set lock, the light bulb, and the base level that names `joint`.
 fn registered_motion(
     out: &mut Vec<u8>,
     index: u32,
@@ -941,7 +909,6 @@ fn registered_motion(
 
 #[test]
 fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_level() {
-    // Each copy is a record's index, its parent, and its light bulb.
     let decode = |copies: &[(u32, Option<u32>, bool)], named: u32, compact: bool| {
         let mut bytes = Vec::new();
         joint(&mut bytes, 10, None);
@@ -984,14 +951,12 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
         assert!(state.locked.expect("a lock byte").value);
         assert!(!state.suppressed.value && !state.light_bulb.value);
     }
-    // Two records of one joint that agree give their values.
     let decoded = decode(&[(20, None, false), (21, None, false)], 10, false);
     assert!(decoded.unnamed.is_empty());
     let [motion] = decoded.motions.as_slice() else {
         panic!("one motion: {:?}", decoded.motions)
     };
     assert!(!motion.activation.expect("a state").light_bulb.value);
-    // A record with a joint parent stands for one without.
     let decoded = decode(&[(20, None, false), (21, Some(10), true)], 10, false);
     assert!(decoded.unnamed.is_empty());
     let [motion] = decoded.motions.as_slice() else {
@@ -999,7 +964,6 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
     };
     assert_eq!(motion.motion_record_index, 21);
     assert!(motion.activation.expect("a state").light_bulb.value);
-    // Two records that differ, and a base level that names no joint.
     let decoded = decode(&[(20, None, false), (21, None, true)], 10, false);
     assert!(decoded.motions.is_empty());
     assert_eq!(decoded.unnamed, [20, 21]);
@@ -1020,9 +984,6 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
     assert!(super::unnamed_motion_loss(&[]).is_none());
 }
 
-/// A motion record of a joint in another document binds no joint. It is named
-/// where it stores a lock, a limit, a freedom value, or a state that is not that
-/// of a shown and active joint.
 #[test]
 fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() {
     let decode = |offset: usize, stored: &[u8]| {
@@ -1037,8 +998,6 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
         parent.extend_from_slice(&36_u32.to_le_bytes());
         parent.extend_from_slice(JOINT_TYPE_GUID.as_bytes());
         parent.push(0);
-        // The lock byte follows the parent entry, nine bytes, two empty slots,
-        // and the count of the third one.
         let at = start + super::MOTION_JOINT_REFERENCE;
         let locked = at + 11 + 4 + 9 + 8 + 4;
         assert_eq!(bytes[locked], 1);
@@ -1060,8 +1019,6 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
             },
         )
     };
-    // Offsets from the lock byte: the first f64 at 5, the word at 13, and the
-    // state at 41, after the entry and three empty slots.
     let limit = 1.0_f64.to_le_bytes();
     for (offset, stored, external) in [
         (0, &[0][..], &[][..]),
@@ -1089,7 +1046,6 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
     assert!(super::external_motion_loss(&[]).is_none());
 }
 
-/// A locked entry is read only in a registered motion record.
 #[test]
 fn a_locked_entry_found_by_its_bytes_is_not_a_freedom() {
     let mut bytes = Vec::new();

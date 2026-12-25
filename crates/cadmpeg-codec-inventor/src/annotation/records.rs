@@ -113,21 +113,16 @@ pub(super) const NAMING_TABLE: [u8; 16] = [
 ];
 pub(super) const BODY: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d47);
 
-/// Selector `state` of the edge selector.
 const EDGE_SELECTOR_STATE: i32 = -1;
-/// Selector `enabled` and `form` bytes.
 const SELECTOR_ENABLED: u8 = 1;
 const SELECTOR_FORM: u8 = 5;
-/// Face-selector states of an annotation or tolerance-feature face.
 pub(super) const ANNOTATION_STATES: [i32; 2] = [1, 2];
 
-/// One framed record.
 pub(super) struct Record<'a> {
     pub(super) type_id: [u8; 16],
     pub(super) payload: View<'a>,
 }
 
-/// The records of one `PmDc` segment by ordinal.
 pub(super) struct Segment<'a> {
     pub(super) token: String,
     pub(super) version: u8,
@@ -148,7 +143,6 @@ impl<'a> Segment<'a> {
             .map(|record| record.type_id)
     }
 
-    /// The byte length of a state content header in this segment.
     pub(super) const fn state_header_len(&self) -> usize {
         if self.version >= 28 {
             content_header_v28::LEN
@@ -157,7 +151,6 @@ impl<'a> Segment<'a> {
         }
     }
 
-    /// The content-header source index of a record.
     pub(super) fn source_index(&self, ordinal: u32) -> Option<u32> {
         let payload = self.records.get(&ordinal)?.payload;
         state_content_header(&mut Cursor::new(payload), self.version)
@@ -166,7 +159,6 @@ impl<'a> Segment<'a> {
     }
 }
 
-/// The dimension kinds of the owner types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Measure {
     Linear,
@@ -195,7 +187,6 @@ impl Measure {
         }
     }
 
-    /// Value-record measure code of the owner kind.
     pub(super) const fn code(self) -> u32 {
         match self {
             Self::Linear | Self::Angular => 0,
@@ -205,7 +196,6 @@ impl Measure {
     }
 }
 
-/// The content header of an annotation record and its `state = -1`.
 pub(super) fn header(
     cursor: &mut Cursor<'_>,
     version: u8,
@@ -271,7 +261,6 @@ fn empty_list(cursor: &mut Cursor<'_>, field: &str) -> Result<(), CodecError> {
     }
 }
 
-/// The owner fields that the projection reads.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Owner {
     pub(super) value: u32,
@@ -327,7 +316,6 @@ pub(super) fn owner(
     Ok(Owner { value, intents })
 }
 
-/// A diameter owner, read through the section-13 table record of its version.
 fn diameter_owner(segment: &Segment<'_>, payload: View<'_>) -> Result<Owner, CodecError> {
     let bytes = payload.window();
     let body = bytes.get(segment.state_header_len()..).unwrap_or_default();
@@ -388,7 +376,6 @@ fn diameter_owner(segment: &Segment<'_>, payload: View<'_>) -> Result<Owner, Cod
     })
 }
 
-/// The value-record fields that the projection reads.
 #[derive(Debug, PartialEq)]
 pub(super) struct Value {
     pub(super) measure: u32,
@@ -399,22 +386,14 @@ pub(super) struct Value {
     pub(super) hole_fit: String,
     pub(super) shaft_fit: String,
     pub(super) nominal_parameter: u32,
-    /// The hole parameters follow an earlier unaligned run that also reads
-    /// as four parameter references.
     pub(super) hole_parameters_assumed: bool,
-    /// The major diameter, in millimetres, of a thread hole note.
     pub(super) thread_diameter: Option<f64>,
 }
 
-/// The hole tolerance form code that maps to an equal-bilateral value-record
-/// tolerance, and the one that maps to deviations.
 const HOLE_SYMMETRIC: u32 = 3;
 const HOLE_DEVIATION: u32 = 4;
-/// Value-record tolerance codes of an equal-bilateral tolerance and of
-/// deviations.
 pub(super) const TOLERANCE_SYMMETRIC: u32 = 6;
 pub(super) const TOLERANCE_DEVIATION: u32 = 7;
-/// A tolerance code outside the established codes.
 pub(super) const TOLERANCE_UNKNOWN: u32 = u32::MAX;
 
 pub(super) fn value(
@@ -513,9 +492,6 @@ pub(super) fn thread_diameter(
     text.contains("<THDCD>").then_some(diameter)
 }
 
-/// The counted UTF-16LE text that ends at `end` and the offset of its u32
-/// unit count, when exactly one unit count of at most
-/// `MAX_THREAD_TEXT_UNITS` frames such a text.
 fn counted_text_before(
     ctx: &DecodeContext<'_>,
     tail: &[u8],
@@ -534,12 +510,9 @@ fn counted_text_before(
     texts.next().is_none().then_some(text)
 }
 
-/// Largest unit count of a thread-note size or designation text.
 // resource-cap: MAX_THREAD_TEXT_UNITS = 1
 const MAX_THREAD_TEXT_UNITS: usize = 64;
 
-/// The positive value of `text` written as decimal digits with at most one
-/// decimal point between digits.
 fn decimal(text: &str) -> Option<f64> {
     let (whole, fraction) = text.split_once('.').unwrap_or((text, "0"));
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
@@ -551,9 +524,6 @@ fn decimal(text: &str) -> Option<f64> {
         .filter(|value| value.is_finite() && *value > 0.0)
 }
 
-/// The diameter tolerance of a plain hole note, as a value-record tolerance
-/// code with its deviations, and whether its hole parameters follow an
-/// earlier unaligned run that also reads as four parameter references.
 pub(super) fn hole_tolerance(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
@@ -626,7 +596,6 @@ pub(super) fn hole_tolerance(
     Ok((form, upper, lower, start != first))
 }
 
-/// The intent of a frame or datum-identifier owner.
 pub(super) fn tolerance_owner(
     segment: &Segment<'_>,
     payload: View<'_>,
@@ -641,8 +610,6 @@ pub(super) fn tolerance_owner(
     expect_optional(segment, intent, &[INTENT], "intent")
 }
 
-/// The frame row that the last u32 of a frame owner names as an
-/// unqualified, non-null reference.
 pub(super) fn trailing_reference(payload: View<'_>) -> Option<u32> {
     let bytes = payload.window();
     let reference =
@@ -653,7 +620,6 @@ pub(super) fn trailing_reference(payload: View<'_>) -> Option<u32> {
     reference.record_ordinal()
 }
 
-/// The datum identifier owner and label of a datum feature.
 pub(super) fn datum_feature(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
@@ -681,7 +647,6 @@ pub(super) fn datum_feature(
     Ok((owner, label))
 }
 
-/// The fields of a frame row that the projection reads.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct FrameRow {
     pub(super) characteristic: u32,
@@ -768,8 +733,6 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
     })
 }
 
-/// The member tolerance features and the face collection of a tolerance
-/// feature.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ToleranceFeature {
     pub(super) members: Vec<u32>,
@@ -777,7 +740,6 @@ pub(super) struct ToleranceFeature {
     pub(super) face_collection: Option<u32>,
 }
 
-/// Header flags of a tolerance feature.
 const TOLERANCE_FEATURE_FLAGS: u32 = 0x200;
 
 pub(super) fn tolerance_feature(
@@ -840,7 +802,6 @@ pub(super) fn tolerance_feature(
     })
 }
 
-/// The selection items that a relation joins to an intent.
 pub(super) fn relation(
     segment: &Segment<'_>,
     payload: View<'_>,
@@ -865,12 +826,10 @@ pub(super) fn relation(
     Ok((intent, items))
 }
 
-/// The byte offset of the intent reference of a relation.
 pub(super) const fn relation_intent_offset(segment: &Segment<'_>) -> usize {
     segment.state_header_len() + 8
 }
 
-/// The selection item and stored geometry that a geometry link joins.
 pub(super) fn geometry_link(
     segment: &Segment<'_>,
     payload: View<'_>,
@@ -887,8 +846,6 @@ pub(super) fn geometry_link(
     Ok((item, geometry))
 }
 
-/// A naming selector: its source index, key, the naming table that its
-/// context names, and the item that it names.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Selector {
     pub(super) face: bool,
@@ -898,8 +855,6 @@ pub(super) struct Selector {
     pub(super) item: u32,
 }
 
-/// A face selector with `state` 1 or 2. `item_types` are the target types of
-/// its face-item reference.
 pub(super) fn face_selector(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
@@ -984,7 +939,6 @@ pub(super) fn edge_selector(
     })
 }
 
-/// The entries of a naming table: name identifier to record ordinal.
 pub(super) fn naming_table(payload: View<'_>) -> Result<HashMap<u32, u32>, CodecError> {
     let bytes = payload.window();
     let count = View::u32_le_at(bytes, table_header::COUNT)

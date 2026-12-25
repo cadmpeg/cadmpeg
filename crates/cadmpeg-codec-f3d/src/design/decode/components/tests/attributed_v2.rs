@@ -255,8 +255,6 @@ const PRELUDE_NAMES: [&str; 6] = [
     "Transform",
 ];
 
-/// A frame with an object prelude whose property-map reference is null or
-/// names `map`, and the offset of its one-byte ordinal prefix.
 fn prelude_frame(map: Option<u64>) -> (Vec<u8>, usize) {
     let mut bytes = frame(&[], false);
     bytes.remove(44);
@@ -362,14 +360,12 @@ fn decode_with_prefix_bytes(
     })
 }
 
-/// A frame with one prefix byte at offset 44 and no object prelude.
 fn one_byte_prefix_frame() -> Vec<u8> {
     let mut bytes = frame(&[], false);
     bytes.remove(44);
     bytes
 }
 
-/// A frame with an object prelude, and the offset of its one prefix byte.
 fn object_prelude_frame() -> (Vec<u8>, usize) {
     let mut bytes = one_byte_prefix_frame();
     let mut prelude = vec![0];
@@ -448,7 +444,6 @@ fn the_record_admits_a_one_byte_prefix_only_as_the_decoder_reads_it() {
     assert!(json::from_value::<DesignComponentOccurrence>(marked).is_err());
 }
 
-/// `frame` with the occurrence key `key` in place of the GUID key.
 fn keyed_frame(attributes: &[(&str, &str, &str)], key: &str) -> Vec<u8> {
     let mut stored = Vec::new();
     lp_utf16(&mut stored, OCCURRENCE);

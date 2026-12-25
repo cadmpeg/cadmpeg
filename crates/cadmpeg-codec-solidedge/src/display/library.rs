@@ -9,11 +9,8 @@ use cadmpeg_core::decode::View;
 use super::{read_f32, read_u32};
 use crate::layout::{default_styles as ds_layout, display_style_record_header as hdr};
 
-/// Closing byte of every style record.
 const RECORD_END: u8 = 0xED;
-/// View style record kind (skipped when emitting surface appearances).
 const KIND_VIEW: u32 = 3;
-/// Face/body material style record kinds.
 const KIND_FACE_5: u32 = 5;
 const KIND_FACE_6: u32 = 6;
 const KIND_FACE_10: u32 = 10;
@@ -22,27 +19,21 @@ const COMMON_SIG: [u8; 12] = [
     0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x80, 0x3f, 0x01, 0x00, 0xf0, 0xf0,
 ];
 
-/// One decoded style record from a `Display/Styles/Library<n>` stream.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StyleRecord {
     pub(crate) version: u8,
     pub(crate) kind: u32,
     pub(crate) key: u32,
     pub(crate) name: String,
-    /// Five RGBA colour vectors: ambient, diffuse, specular, secondary, emission.
     pub(crate) colors: [[f32; 4]; 5],
-    /// Four scalar values: shininess, transparency (0 opaque), reflectivity, refraction.
     pub(crate) scalars: [f32; 4],
 }
 
 impl StyleRecord {
-    /// Whether this record is a face/body style rather than a view style.
     pub(crate) const fn is_face_style(&self) -> bool {
         matches!(self.kind, KIND_FACE_5 | KIND_FACE_6 | KIND_FACE_10)
     }
 
-    /// Diffuse RGB paired with opacity derived from `1.0 - transparency`, when finite
-    /// and inside `[0.0, 1.0]`.
     pub(crate) fn diffuse_rgba(&self) -> Option<[f64; 4]> {
         let diffuse = self.colors[1];
         let transparency = f64::from(self.scalars[1]);
@@ -64,14 +55,12 @@ impl StyleRecord {
     }
 }
 
-/// Model and construction style keys from `Display/Styles/DefaultStyles`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DefaultStyles {
     pub(crate) model_key: u32,
     pub(crate) construction_key: u32,
 }
 
-/// Parse `Display/Styles/DefaultStyles` (exact 12 bytes).
 pub(crate) fn parse_default_styles(bytes: &[u8]) -> Option<DefaultStyles> {
     if bytes.len() != ds_layout::LEN {
         return None;
@@ -86,7 +75,6 @@ pub(crate) fn parse_default_styles(bytes: &[u8]) -> Option<DefaultStyles> {
     })
 }
 
-/// Parse an unpacked `Display/Styles/Library<n>` stream strictly to exact EOF.
 pub(crate) fn parse_library(bytes: &[u8]) -> Result<Vec<StyleRecord>, String> {
     let mut pos = 0usize;
     let mut records = Vec::new();
@@ -98,7 +86,6 @@ pub(crate) fn parse_library(bytes: &[u8]) -> Result<Vec<StyleRecord>, String> {
     Ok(records)
 }
 
-/// Index all face/body style records by style key.
 pub(crate) fn index_face_styles(records: Vec<StyleRecord>) -> BTreeMap<u32, StyleRecord> {
     let mut out = BTreeMap::new();
     for record in records {
@@ -162,7 +149,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
         *scalar = read_f32(bytes, p)?;
         p += 4;
     }
-    p += 4; // trailing u32 before texture slots
+    p += 4;
 
     if form == 2 {
         for slot in 0..4 {
@@ -386,12 +373,10 @@ pub(crate) fn synthetic_face_style(
         out.extend_from_slice(&24u32.to_le_bytes());
         out.extend_from_slice(&[0u8; 24]);
     }
-    // common 96 bytes
     out.extend_from_slice(&4u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&COMMON_SIG);
     out.extend_from_slice(&[0u8; 76]);
-    // one counted trailing block then 0xED
     out.extend_from_slice(&4u32.to_le_bytes());
     out.extend_from_slice(&[1, 2, 3, 4]);
     out.push(RECORD_END);
@@ -427,11 +412,11 @@ mod tests {
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&COMMON_SIG);
-        out.extend_from_slice(&[0u8; 60]); // total 80 bytes
-        out.extend_from_slice(&0u32.to_le_bytes()); // bg tex = 0
-        out.extend_from_slice(&0u32.to_le_bytes()); // optional zero
+        out.extend_from_slice(&[0u8; 60]);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
         if with_env {
-            out.extend_from_slice(&1u32.to_le_bytes()); // env_flag
+            out.extend_from_slice(&1u32.to_le_bytes());
             out.extend_from_slice(&[0u8; 8]);
             out.extend_from_slice(&[0u8; 72]);
             out.extend_from_slice(&2u32.to_le_bytes());
@@ -463,7 +448,6 @@ mod tests {
     #[test]
     fn parses_view_style_v2_with_counted_block_and_no_env_slot() {
         let mut out = synthetic_view_style(0x8000_000d, false);
-        // Upgrade version byte to 2 and append a 388-byte counted block before 0xED.
         out[2] = 2;
         out.pop();
         out.extend_from_slice(&388u32.to_le_bytes());

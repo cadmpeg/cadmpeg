@@ -14,13 +14,8 @@ use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::units::{FinitePoint3, UnitVector3};
 
-/// A coefficient of a plane section of a cone counts as zero up to this part
-/// of the largest one.
 const EPS_CONIC_COEFFICIENT: f64 = 1.0e-12;
-/// Largest radius, in millimetres, at which a perpendicular section of a cone
-/// counts as its apex.
 const EPS_APEX_RADIUS: f64 = 1.0e-12;
-/// Largest difference from one of the ratio of the radii of a circular cone.
 const EPS_CIRCULAR_RATIO: f64 = 1.0e-12;
 
 /// The line in which two planes meet, along `first × second` from its point
@@ -129,7 +124,6 @@ pub fn plane_cylinder(
         if depth.is_nan() || depth < -limits.contact * radius {
             return None;
         }
-        // The two factors are ratios, so that no size of a model overflows.
         let share = depth.max(0.0) / radius * (1.0 + height.abs() / radius);
         let half_width = radius * share.sqrt();
         return Some(CylinderSection::Rulings {
@@ -316,8 +310,6 @@ pub fn plane_cone(
             plane_u.scale(along_u) + plane_v.scale(along_v),
         )
     });
-    // The first principal direction is the one that opens a parabola or a
-    // hyperbola.
     let opposite_signs = principal[0].0.is_sign_negative() != principal[1].0.is_sign_negative();
     let keep = if opposite_signs {
         principal[0].0.is_sign_negative()
@@ -392,8 +384,6 @@ pub fn plane_cone(
         .map(SolvedCurveGeometry::Hyperbola)
 }
 
-/// The ellipse with the radius `radii[0]` along `direction` and `radii[1]`
-/// across it.
 fn ellipse(
     center: Point3,
     normal: Vector3,
@@ -432,7 +422,6 @@ mod tests {
         );
     }
 
-    /// Points of a curve from its own frame.
     fn points(curve: &SolvedCurveGeometry) -> Vec<Point3> {
         let place = |origin: Point3, frame: &OrthonormalFrame3, x: f64, y: f64| {
             let reference = *frame.reference().as_raw();
@@ -613,9 +602,6 @@ mod tests {
                 std::f64::consts::FRAC_PI_2,
             ] {
                 for turn in [0.0, 0.9, 2.5] {
-                    // A plane parallel to a ruling cuts a parabola. The rulings of
-                    // an elliptic cone are at the half angle from the axis only in
-                    // the plane of the reference direction, at the first turn.
                     let tilt = if tilt == 0.6 {
                         std::f64::consts::FRAC_PI_2 - half_angle
                     } else {

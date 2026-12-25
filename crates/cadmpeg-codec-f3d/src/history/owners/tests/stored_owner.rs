@@ -7,8 +7,6 @@ use crate::records::feature::combine::{
     DesignCombineForm, DesignCombineOperation, DesignCombineTools,
 };
 
-/// The extrusion 20 creates a body of the component 0. The scopes 40 and 50
-/// continue its history after the naming space of the component 1.
 fn continued(kind: &DesignFeatureKind) -> Document {
     let mut document = Document::new([
         (20, DesignFeatureKind::Extrude),
@@ -59,8 +57,6 @@ fn a_stated_owner_outranks_the_component_of_the_body_history() {
     }
 }
 
-/// A scope that names no component follows the creator of its body history to
-/// the component that the creator names.
 #[test]
 fn a_scope_without_an_owner_collection_follows_the_stated_owner_of_its_history() {
     let mut document = continued(&DesignFeatureKind::Extrude);
@@ -81,8 +77,6 @@ fn a_scope_without_an_owner_collection_follows_the_stated_owner_of_its_history()
     );
 }
 
-/// A `RemoveBody` has no output body and no history state: its scope alone
-/// names the component, and the last component stored before it is another one.
 #[test]
 fn a_body_removal_belongs_to_the_component_that_its_scope_names() {
     let mut document = Document::new([(40, DesignFeatureKind::RemoveBody)]);
@@ -96,9 +90,6 @@ fn a_body_removal_belongs_to_the_component_that_its_scope_names() {
     assert!(losses.is_empty(), "{losses:?}");
 }
 
-/// A Base Feature keeps the owner that its scope names, whatever component holds
-/// its result bodies. Without a name, the one holder of these bodies is assumed,
-/// and a Base Feature without one has no owner.
 #[test]
 fn a_base_feature_keeps_its_stored_owner_or_takes_the_holder_of_its_bodies() {
     use crate::records::feature::base_feature::{
@@ -165,8 +156,6 @@ fn a_base_feature_keeps_its_stored_owner_or_takes_the_holder_of_its_bodies() {
     }
 }
 
-/// A `CutPaste` belongs to the component that its scope names. The component
-/// stored before a `CutPaste` that names none does not own it.
 #[test]
 fn a_paste_without_a_stored_owner_has_no_component() {
     let unresolved = F3dLossCode::ScopeOwnerUnresolved.kind();
@@ -188,8 +177,6 @@ fn a_paste_without_a_stored_owner_has_no_component() {
     }
 }
 
-/// The nodes of the bodies that a `Combine` creates name its results in another
-/// component. A node of several bodies names none.
 #[test]
 fn a_created_body_that_the_scope_names_is_not_charged() {
     let mismatch = F3dLossCode::ScopeOutputOwnerMismatch.kind();
@@ -221,8 +208,6 @@ fn a_created_body_that_the_scope_names_is_not_charged() {
     }
 }
 
-/// The target node of a `Combine` names its result body in another component.
-/// A loss names an output body that no record of the scope names.
 #[test]
 fn a_foreign_output_that_the_scope_names_is_not_charged() {
     let mismatch = F3dLossCode::ScopeOutputOwnerMismatch.kind();
@@ -252,9 +237,6 @@ fn a_foreign_output_that_the_scope_names_is_not_charged() {
     }
 }
 
-/// A scope that names its owner collection keeps that owner and every output,
-/// whether another component holds all its outputs or a part of them, and
-/// whether their membership is admitted. A loss names the foreign outputs.
 #[test]
 fn a_stated_owner_outranks_the_component_of_the_outputs() {
     for (outputs, code) in [
@@ -338,9 +320,6 @@ fn the_stored_owner_of_every_kind_stands_beside_foreign_outputs() {
     }
 }
 
-/// A linked Reverse Normal scope stays in the component that it names. It keeps
-/// the bodies of that component, and every body where it names none of them or
-/// where the component of one is unadmitted.
 #[test]
 fn a_linked_reverse_normal_keeps_its_stored_owner() {
     let unresolved = F3dLossCode::ScopeOutputOwnerUnresolved.kind();
@@ -386,8 +365,6 @@ fn a_linked_reverse_normal_keeps_its_stored_owner() {
     }
 }
 
-/// The operation of a `Combine` whose target node names the body entity
-/// `suffix`.
 fn combine_of(suffix: u32) -> DesignCombineOperation {
     DesignCombineOperation {
         form: DesignCombineForm::OperandLists,

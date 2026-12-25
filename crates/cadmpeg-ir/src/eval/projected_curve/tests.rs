@@ -49,7 +49,6 @@ fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
     let source = CurveId::mint("test:projection:curve#source").unwrap();
     let support = SurfaceId::mint("test:projection:surface#cone").unwrap();
     let up = Vector3::new(0.0, 0.0, 1.0);
-    // The source runs along the axis at the distance 3. The apex is at z = 0.
     let line = LineCurve::try_new(Point3::new(3.0, 0.0, 0.0), up).unwrap();
     let cone = ConeSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -121,14 +120,10 @@ fn a_circle_offsets_to_a_circle_only_about_its_own_axis() {
     assert_eq!(radius(Vector3::new(0.0, 0.0, 1.0)), Some(2.0));
     assert_eq!(radius(Vector3::new(0.0, 0.0, -1.0)), Some(4.0));
     assert_eq!(radius(Vector3::new(0.6, 0.0, 0.8)), None);
-    // A normal that a file states apart from the axis of the circle, with a
-    // rounding of its own.
     let rounded = Vector3::new(0.0, 1.0e-12, 1.0);
     assert_eq!(radius(rounded), Some(2.0));
 }
 
-/// The ellipse of radii 6 and 2 about Z, and its offset by `distance` without
-/// a solved form.
 fn offset_ellipse(distance: f64) -> (CadIr, CurveId) {
     let source = CurveId::mint("test:offset:curve#source").unwrap();
     let owner = CurveId::mint("test:offset:curve#offset").unwrap();

@@ -17,7 +17,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use crate::test_support::{blob_name, box_document, container, import_container, STEP_TEXT};
 use crate::SolidcraftCodec;
 
-/// The wire form of a literal dimension.
 fn literal(value: impl serde::Serialize) -> serde_json::Value {
     json!({"kind": "literal", "value": value})
 }
@@ -155,7 +154,6 @@ fn every_member_survives_as_a_retained_record() {
         .namespace_any("solidcraft")
         .and_then(|namespace| namespace.arenas().get("unknowns"))
         .map_or(0, Vec::len);
-    // The four members, and the appearances section on its own.
     assert_eq!(unknowns, 5);
 }
 
@@ -218,7 +216,6 @@ fn the_final_cached_state_decodes_into_one_closed_body() {
         .any(|code| code.ends_with("cache.model-undecoded")));
 }
 
-/// The loss codes of the cached design with `byte` appended to `member`.
 fn loss_codes_after_append(member: &str, byte: u8) -> Vec<String> {
     let mut content = crate::test_support::members(crate::test_support::CACHED_DESIGN)
         .into_iter()
@@ -261,7 +258,6 @@ fn features(bytes: &[u8]) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// The features of the timeline, in its order.
 fn timeline(ir: &CadIr) -> Vec<&Feature> {
     ir.design
         .containers
@@ -297,7 +293,6 @@ fn primitives_carry_their_evaluated_dimensions_and_placement() {
     assert_eq!(hole["output"]["boolean"]["op"]["kind"], "cut");
     assert_eq!(hole["placement"]["resolved"]["origin"]["z"], -1.0);
     assert_eq!(features[2]["definition"]["operation"]["kind"], "fillet");
-    // The one body of the final state names the feature that made it.
     let result = SolidcraftCodec
         .decode(
             &mut Cursor::new(crate::test_support::CACHED_DESIGN),
@@ -351,7 +346,6 @@ fn a_sketch_and_its_extrude_resolve_through_the_parameters() {
         sketch["plane"]["resolved"]["z_axis"],
         json!({"x": 0.0, "y": 1.0, "z": 0.0})
     );
-    // The line, the circle, and their three points.
     assert_eq!(result.ir().design.sketch_entities.len(), 5);
 }
 
@@ -437,7 +431,6 @@ fn sketch_constraints_and_dimensions_drive_the_design_parameters() {
             .clone()
     };
     let entity = |name: &str| format!("solidcraft:design:sketch-entity#1%3A{name}");
-    // The lines share p2: one point with a role on each.
     assert_eq!(
         row("sketch_entities", entity("p2"))["roles"],
         json!([
@@ -445,7 +438,6 @@ fn sketch_constraints_and_dimensions_drive_the_design_parameters() {
             {"of": entity("l2"), "role": {"kind": "start"}},
         ])
     );
-    // No curve uses point 0, so it is the sketch's own origin.
     let k1 = constraint("k1").to_string();
     assert!(k1.contains("origin") && k1.contains(&entity("p1")), "{k1}");
     assert_eq!(constraint("k3")["kind"], "perpendicular");
@@ -570,7 +562,6 @@ fn the_operation_families_carry_their_semantics() {
         operation(4)["layout"]["value"]["second"]["run"]["sides"]["kind"],
         "symmetric"
     );
-    // Four copies over the stored full turn.
     assert_eq!(
         operation(5)["layout"]["value"]["angular"]["spacing"]["value"],
         json!({"count": literal(4), "span": literal(std::f64::consts::TAU)})
@@ -587,7 +578,6 @@ fn the_operation_families_carry_their_semantics() {
     let coil = operation(16)["helix"].clone();
     assert_eq!(coil["hand"], literal("right"));
     assert_eq!(coil["placement"]["resolved"]["x_axis"]["y"], 1.0);
-    // Four copies over 30 from the first to the last.
     assert_eq!(
         operation(17)["layout"]["value"]["run"]["spacing"],
         json!({"kind": "span", "value": {"count": literal(4), "span": literal(30.0)}})
@@ -874,7 +864,6 @@ fn components_occurrences_and_joints_form_the_product_structure() {
             .as_str(),
         "solidcraft:design:product#1"
     );
-    // The first joint has frames; the second snaps to geometry.
     assert_eq!(joints.len(), 1);
     assert_eq!(joints[0]["id"], "solidcraft:design:feature#joint%3A1");
     let grounded: Vec<_> = design.scopes[0]
@@ -914,7 +903,6 @@ fn named_views_are_retained_and_a_hidden_occurrence_is_hidden() {
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
     let model = cadmpeg_core::serde_erase::json::to_value(&result.ir().model).unwrap();
-    // The neutral model has no camera view, so the section stays native.
     let retained = serde_json::to_string(&result.ir().native).unwrap();
     assert!(
         retained.contains("solidcraft:native:section#named_views"),
@@ -952,15 +940,12 @@ fn an_earlier_design_decodes_through_the_upgrade() {
     let result = SolidcraftCodec
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
-    // The old XZ plane keeps its frame: x along +X, y along +Z.
     let sketch =
         cadmpeg_core::serde_erase::json::to_value(&result.ir().design.sketches[0]).unwrap();
     assert_eq!(
         sketch["plane"]["resolved"]["z_axis"],
         json!({"x": 0.0, "y": -1.0, "z": 0.0})
     );
-    // The negative direction of a two-sided extrude was ignored, and the
-    // second side followed the first across the plane.
     let features = features(&bytes);
     let extrude = &features[1]["definition"]["operation"]["value"];
     assert_eq!(extrude["direction"]["reversed"], literal(false));
@@ -971,7 +956,6 @@ fn an_earlier_design_decodes_through_the_upgrade() {
                "end": {"kind": "amount", "value": literal(10.0)}})
     );
     assert!(!loss_codes(&bytes).contains(&"solidcraft/history.features-undecoded".to_owned()));
-    // The frame of the XZ plane came from the upgrade, so it is derived.
     let result = cadmpeg_test_support::EditableDecodeResult::from(result);
     let fidelity = cadmpeg_core::serde_erase::json::to_value(result.source_fidelity()).unwrap();
     assert_eq!(
@@ -1005,13 +989,10 @@ fn a_current_two_sided_extrude_keeps_the_side_of_each_distance() {
     let negative = extrude("negative", "10", false);
     assert_eq!(negative["direction"]["reversed"], literal(true));
     assert_eq!(negative["span"]["start"]["value"], literal(4.0));
-    // A negative distance turns its own side over: the extrude has no
-    // neutral two-sided form, because both sides lie against the normal.
     assert_eq!(
         extrude("positive", "-10", false)["kind"],
         "solidcraft:extrude"
     );
-    // An older design's second side follows the first across the plane.
     let follows = extrude("positive", "-10", true);
     assert_eq!(follows["direction"]["reversed"], literal(true));
 }
@@ -1074,13 +1055,11 @@ fn values_the_document_does_not_state_are_not_byte_exact() {
     let result = cadmpeg_test_support::EditableDecodeResult::from(result);
     let fidelity = cadmpeg_core::serde_erase::json::to_value(result.source_fidelity()).unwrap();
     let exactness = &fidelity["annotations"]["exactness"];
-    // The value of h follows from its expression, so it is derived.
     let h = &exactness["solidcraft:design:parameter#h"];
     assert!(
         h.is_object(),
         "a derived parameter is annotated: {exactness}"
     );
-    // The expression of a dimension parameter is this decoder's own text.
     let dimension = &exactness["solidcraft:design:parameter#1%3Ak1"];
     assert!(
         dimension.is_object(),
@@ -1143,7 +1122,6 @@ fn a_body_transfer_is_a_native_operation() {
     });
     let bytes = serde_json::to_vec(&document).unwrap();
     let features = features(&bytes);
-    // The neutral model has no operation that moves a body to a component.
     let transfer = &features[1]["definition"]["operation"];
     assert_eq!(transfer["kind"], "native");
     assert_eq!(transfer["value"]["kind"], "solidcraft:body_transfer");
@@ -1380,7 +1358,6 @@ fn conics_and_nurbs_splines_become_neutral_nurbs_entities() {
     let entities =
         cadmpeg_core::serde_erase::json::to_value(&decoded.ir().design.sketch_entities).unwrap();
     let entities = entities.as_array().unwrap();
-    // The two curves and the six points they run over.
     assert_eq!(entities.len(), 8, "{entities:?}");
     let poles = |name: &str| {
         let id = format!("solidcraft:design:sketch-entity#1%3A{name}");
