@@ -10353,6 +10353,29 @@ pub(crate) mod align_constructor {
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
+/// Byte offsets for the `sketch_null_compact_member_head` record.
+///
+/// Spec §3.1. Record length 24 B.
+///
+/// ```text
+/// Offsets are relative to the indexed head-placement header.
+/// ```
+pub(crate) mod sketch_null_compact_member_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Stated value of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 10] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `flags` (`bytes[2]`). Spec §3.1.
+    pub(crate) const FLAGS: usize = 21;
+    /// Stated value of `flags` (`bytes[2]`). Spec §3.1.
+    pub(crate) const FLAGS_VALUE: [u8; 2] = [0x01, 0x00];
+    /// Offset of `closing_reference` (`u8`). Spec §3.1.
+    pub(crate) const CLOSING_REFERENCE: usize = 23;
+}
+
 /// Byte offsets for the `sketch_null_explicit_member_head` record.
 ///
 /// Spec §3.1. Record length 152 B.

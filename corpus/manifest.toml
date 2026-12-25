@@ -268,6 +268,18 @@ sha256 = "df6cc15513da380ac3101db0f4a9ceca371941fe63e63dbf83ca30e8283dc3ef"
 notes = "Original L-shaped plate and page border; one view at scale 2 with a cosmetic line, circle, and two arcs, and eleven center lines whose shift, rotation, extension, and flip are set independently. The generator compares each drawn center line with its stated position."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/techdraw-distances.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_techdraw_distances_fixture.py"
+license = "CC0-1.0"
+sha256 = "63362a36a630530545958c7e116ed5141e1997b78c3ff0c5b59a68e616f1b3ba"
+notes = "Original L-shaped plate and page border; an upright view at scale 2 and one turned by 30 degrees at scale 0.5. Each has distances of one edge, two vertices, two edges, and a vertex and an edge, whole and along X and Y, and a note and a symbol on the view. The generator compares each value with its stated rule."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/part_edge_sizes.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -290,6 +302,18 @@ acquisition_date = "2026-12-24"
 license = "CC0-1.0"
 sha256 = "922f7c9ed827bae7173feecb6dea227a78c06708b98b5550f83a2051a46e3a00"
 notes = "Blank-document PartDesign box with a two-distance chamfer (1.5 and 2.5) on its four vertical edges, two of which the first face goes along backward."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/turned_offsets.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turned_offsets_fixture.py"
+license = "CC0-1.0"
+sha256 = "921c032208ef32ae58a9b965e1eeac30030ab78544fe3aaf49d2f83831a0cd8d"
+notes = "Blank-document datum planes whose offset angle an expression binds to 30, -30, and 200 degrees about Z, -Z, -X, and a tilted axis, and a helix with a bound segment length."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/normal_planes.FCStd"

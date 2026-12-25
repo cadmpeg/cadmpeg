@@ -3,18 +3,17 @@
 use crate::families::b5::graph::controls::{B5FramingControl, B5VertexIncidenceControl};
 use crate::families::b5::graph::tests::extended_loop_metadata;
 use crate::families::b5::graph::tests::test_pcurve;
-use crate::families::b5::graph::typed_face_records_from_records;
-use crate::families::b5::graph::typed_loop_records_from_records;
 use crate::families::b5::graph::vertex_refs::B5VertexRef;
 use crate::families::b5::graph::{
     canonical_surface_id, counted_references, distance_squared, edge_pcurve_parameter_values,
     edge_support_pcurve_references, face_surface_references, incidence_vertex_coordinates,
     interval_end, loop_chain_closes, loop_metadata as parse_loop_metadata, loop_references,
     loop_references_and_metadata, parameter_incidence, parse_face_record, parse_loop,
-    pcurve_parameter_domain, sphere_great_circle_point, B5FaceRecord, B5IncidenceLane,
-    B5LogicalVertex, B5Loop, B5LoopMetadata, B5LoopMetadataExtension, B5OpaquePcurve,
-    B5ParameterIncidence, B5Pcurve, B5PcurveContext, B5PcurveParameterization, B5Record,
-    B5SphereGreatCirclePcurve, B5Surface, B5VertexIncidenceLink,
+    parse_loop_record, pcurve_parameter_domain, sphere_great_circle_point, spline_pcurve,
+    typed_records, B5FaceRecord, B5IncidenceLane, B5LogicalVertex, B5Loop, B5LoopMetadata,
+    B5LoopMetadataExtension, B5OpaquePcurve, B5ParameterIncidence, B5Pcurve, B5PcurveContext,
+    B5PcurveParameterization, B5Record, B5SphereGreatCirclePcurve, B5Surface,
+    B5VertexIncidenceLink,
 };
 use crate::families::b5::tests::test_loop_members;
 use crate::families::b5::tests::test_loop_metadata;
@@ -1544,7 +1543,7 @@ fn typed_loop_record_parses_one_member() {
             0x01,
         ],
     };
-    let parsed = typed_loop_records_from_records(&[record]);
+    let parsed = typed_records(&[record], parse_loop_record);
     assert_eq!(parsed.get(&400).map(|loop_| loop_.members.len()), Some(1));
 }
 
@@ -1585,10 +1584,7 @@ fn class21_linear_pcurve_record_indexes_one_pcurve() {
         object_id: 2,
         payload: crate::test_support::test_b5::b5_linear_pcurve_payload(1, [0.0, 0.0], [1.0, 0.0]),
     };
-    assert_eq!(
-        super::super::typed_class_21_pcurves_from_records(&[record]).len(),
-        1
-    );
+    assert_eq!(typed_records(&[record], spline_pcurve::parse).len(), 1);
 }
 
 #[test]
@@ -1600,7 +1596,7 @@ fn typed_face_records_index_faces_by_object_id() {
         object_id: 3,
         payload: vec![0x82, 0x81, 0x82, 0x03],
     }];
-    let parsed = typed_face_records_from_records(&records);
+    let parsed = typed_records(&records, parse_face_record);
     assert_eq!(
         parsed.get(&3).map(|face| face.references.as_slice()),
         Some([1, 2].as_slice())

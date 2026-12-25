@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::knot_lane::A8KnotLane;
+use crate::families::knot_lane::{KnotLane, SplineAxis};
 use crate::families::object_frames::{is_child_run, object_stream_frames, ObjectFrame};
 use crate::math::distance;
-use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array, u32_le_24};
+use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
 #[cfg(test)]
 use crate::wire::records::{consolidated_records, ConsolidatedPcurve};
 use crate::wire::records::{
     family_frames_from_records, physical_offset, ConsolidatedFamily, ConsolidatedFrame,
     ConsolidatedRecord, SourceExtent,
 };
-use cadmpeg_core::decode::{index_from_u32, View};
+use crate::wire::tokens::object_ref;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite};
 use cadmpeg_ir::geometry::nurbs::NurbsError;
@@ -21,10 +23,11 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector, FiniteVector3, UnitVector3};
 
 const EPS_GUIDE_DIRECTION_UNIT: f64 = 1.0e-9;
-const EPS_ROLLING_BALL_RADIUS: f64 = 1.0e-9;
-const EPS_ROLLING_BALL_ANGLE: f64 = 1.0e-9;
-pub(in crate::families) const EPS_OWNED_ROLLING_BALL_RADIUS: f64 = 1.0e-5;
-const EPS_OWNED_ROLLING_BALL_ANGLE: f64 = 1.0e-5;
+/// Slack of a rolling-ball station: the relative difference of its two radii,
+/// and the difference in radians between its stated and its measured angle.
+const EPS_ROLLING_BALL: f64 = 1.0e-9;
+/// The slack of a station whose owner gives the radius.
+pub(in crate::families) const EPS_OWNED_ROLLING_BALL: f64 = 1.0e-5;
 const COLLAPSED_RAIL_TOLERANCE_MM: f64 = 0.00005;
 const CONSTRUCTION_RAIL_PROJECTION_MM: f64 = 0.000_002;
 /// Largest chord between the rails of a common-form station that states angle zero.
@@ -416,11 +419,32 @@ pub(in crate::families) struct RollingBallSite {
     pub(in crate::families) theta: FiniteReal,
 }
 
-#[cfg(test)]
 impl RollingBallSite {
     /// Radius from the centre to the first limit.
+    #[cfg(test)]
     fn radius(&self) -> f64 {
         distance(self.center.get(), self.limit1.get())
+    }
+
+    /// Move the rails that are not on `radius` along their radii onto it. A rail
+    /// farther off than `tolerance` refuses the site. Returns the largest move.
+    pub(in crate::families) fn move_rails(&mut self, radius: f64, tolerance: f64) -> Option<f64> {
+        let center = self.center.get();
+        let mut largest = 0.0_f64;
+        for rail in [&mut self.limit1, &mut self.limit2] {
+            let observed = rail.distance(center);
+            if observed <= 0.0 || (observed - radius).abs() > tolerance {
+                return None;
+            }
+            if (observed - radius).abs() > 0.5 * EPS_ROLLING_BALL {
+                let adjusted = FinitePoint3::new(
+                    center.translated(rail.get().vector_from(center), radius / observed),
+                )?;
+                largest = largest.max(rail.distance(adjusted.get()));
+                *rail = adjusted;
+            }
+        }
+        Some(largest)
     }
 }
 
@@ -507,25 +531,12 @@ pub(in crate::families) fn rolling_jet_at_radius(
     let mut max_shift_mm = 0.0_f64;
     for sample in &mut sites {
         let site = &mut sample.site;
-        let center = site.center.get();
         let tolerance = if site.theta.get() == 0.0 {
             COLLAPSED_RAIL_TOLERANCE_MM
         } else {
-            radius * EPS_OWNED_ROLLING_BALL_RADIUS
+            radius * EPS_OWNED_ROLLING_BALL
         };
-        for rail in [&mut site.limit1, &mut site.limit2] {
-            let observed = rail.distance(center);
-            if observed <= 0.0 || (observed - radius).abs() > tolerance {
-                return None;
-            }
-            if (observed - radius).abs() > EPS_ROLLING_BALL_RADIUS {
-                let adjusted = FinitePoint3::new(
-                    center.translated(rail.get().vector_from(center), radius / observed),
-                )?;
-                max_shift_mm = max_shift_mm.max(rail.distance(adjusted.get()));
-                *rail = adjusted;
-            }
-        }
+        max_shift_mm = max_shift_mm.max(site.move_rails(radius, tolerance)?);
     }
     Some((rolling_jet(&sites)?, max_shift_mm))
 }
@@ -1095,7 +1106,7 @@ fn parse_a8_curve(data: &[u8], frame: &ObjectFrame) -> Option<A8FreeformCurve> {
     for (index, (knot, multiplicity)) in lanes.knots.into_iter().enumerate() {
         let at = lanes.blocks + index * 80;
         let positions = read_f64_array::<10>(data, at)?;
-        let site = if let Some(site) = rolling_ball_site(positions, false) {
+        let site = if let Some(site) = rolling_ball_site(positions, [EPS_ROLLING_BALL; 2]) {
             site
         } else {
             chord_angles += 1;
@@ -1191,16 +1202,15 @@ impl A8JetLanes {
 }
 
 /// Read a station that states angle zero while a short chord separates its
-/// rails. The chord gives the angle.
+/// rails. The rails give the angle.
 fn collapsed_station(mut values: [FiniteReal; 10]) -> Option<RollingBallSite> {
     let point =
         |at: usize| FinitePoint3::from_coordinates(values[at], values[at + 1], values[at + 2]);
     let [first, second, center] = [0, 3, 6].map(point);
     let chord = distance(first.get(), second.get());
     (values[9].get() == 0.0 && chord <= COLLAPSED_STATION_CHORD_MM).then_some(())?;
-    let radius = distance(center.get(), first.get());
-    values[9] = FiniteReal::new(2.0 * (chord / radius * 0.5).clamp(-1.0, 1.0).asin())?;
-    rolling_ball_site(values, false)
+    values[9] = FiniteReal::new(opening_angle(center, [first, second])?)?;
+    rolling_ball_site(values, [EPS_ROLLING_BALL; 2])
 }
 
 /// Decode framed `a5 03 32` rolling-ball jet records.
@@ -1335,6 +1345,11 @@ fn parse_a5_curve(
     .or_else(|| owned.then(|| uncompressed_a5_curve_layout(data, payload, end))?)?;
     let mut sites = Vec::new();
     let mut construction_rail_shift_mm = 0.0_f64;
+    let slack = if owned {
+        EPS_OWNED_ROLLING_BALL
+    } else {
+        EPS_ROLLING_BALL
+    };
 
     for index in 0..count {
         let offset = index * 80;
@@ -1351,7 +1366,7 @@ fn parse_a5_curve(
             construction_rail_shift_mm = construction_rail_shift_mm.max(shift);
             site
         } else {
-            rolling_ball_site(positions, owned)?
+            rolling_ball_site(positions, [slack; 2])?
         };
         sites.push(A5FreeformJet {
             knot,
@@ -1764,44 +1779,44 @@ fn project_rolling_ball_rails(
     ))
 }
 
+/// The angle at `center` between the two rails, from zero to a half turn. A
+/// rail on the centre has no angle.
+fn opening_angle(center: FinitePoint3, rails: [FinitePoint3; 2]) -> Option<f64> {
+    let radial = |rail: FinitePoint3| {
+        let (direction, _) =
+            UnitVector3::normalized_with_length(rail.get().vector_from(center.get()))?;
+        Some(*direction.as_raw())
+    };
+    let [first, second] = rails.map(radial);
+    let (first, second) = (first?, second?);
+    Some(first.cross(second).norm().atan2(first.dot(second)))
+}
+
+/// The station that stores its rails, its centre, and its angle in `values`.
+/// Its radii agree within the share `radius_slack`, and its angle agrees with
+/// its rails within `angle_slack` radians.
 pub(in crate::families) fn rolling_ball_site(
     values: [FiniteReal; 10],
-    owned: bool,
+    [radius_slack, angle_slack]: [f64; 2],
 ) -> Option<RollingBallSite> {
-    let limit1 = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
-    let limit2 = FinitePoint3::from_coordinates(values[3], values[4], values[5]);
-    let center = FinitePoint3::from_coordinates(values[6], values[7], values[8]);
+    let point =
+        |at: usize| FinitePoint3::from_coordinates(values[at], values[at + 1], values[at + 2]);
+    let [limit1, limit2, center] = [0, 3, 6].map(point);
     let theta = values[9];
-    let radius = distance(center.get(), limit1.get());
-    let other = distance(center.get(), limit2.get());
-    let chord = distance(limit1.get(), limit2.get());
-    let radius_scale = radius.max(other);
-    let relative_radius_difference = ((radius / radius_scale) - (other / radius_scale)).abs();
-    let tolerance = if owned {
-        EPS_OWNED_ROLLING_BALL_RADIUS
-    } else {
-        EPS_ROLLING_BALL_RADIUS
-    };
-    let angle_tolerance = if owned {
-        EPS_OWNED_ROLLING_BALL_ANGLE
-    } else {
-        EPS_ROLLING_BALL_ANGLE
-    };
-    if !radius.is_finite()
-        || radius <= 0.0
-        || !other.is_finite()
-        || relative_radius_difference > tolerance
-        || (theta.get() - 2.0 * ((chord / radius) * 0.5).clamp(-1.0, 1.0).asin()).abs()
-            > angle_tolerance
-    {
-        return None;
-    }
-    Some(RollingBallSite {
-        limit1,
-        limit2,
-        center,
-        theta,
-    })
+    let [radius, other] = [limit1, limit2].map(|rail| distance(center.get(), rail.get()));
+    let angle = opening_angle(center, [limit1, limit2])?;
+    (radius.is_finite()
+        && radius > 0.0
+        && other.is_finite()
+        && other > 0.0
+        && (radius - other).abs() <= radius_slack * radius.max(other)
+        && (theta.get() - angle).abs() <= angle_slack)
+        .then_some(RollingBallSite {
+            limit1,
+            limit2,
+            center,
+            theta,
+        })
 }
 
 /// Decode the `a8 <flag> 20` and `b5 <flag> 20` UV jet records of `frames`.
@@ -1820,7 +1835,7 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
     let end = frame.end;
     let parsed = (|| {
         let mut at = frame.payload_start() + 1;
-        let support_id = object_stream_reference(data, &mut at)?;
+        let support_id = object_ref(data, &mut at)?;
         let degree = compact_int(data, &mut at)?;
         at += 2;
         data.get(..at)?;
@@ -2166,7 +2181,7 @@ fn a5_surface_with_offset(
         return Ok(None);
     };
     at += 1;
-    let Some(u_distinct_count) = a5_distinct_count(data, &mut at, owned) else {
+    let Some(u_distinct_count) = a5_distinct_count(data, &mut at) else {
         return Ok(None);
     };
     let Some(next) = a5_array_marker(data, at, owned, u_degree, u_distinct_count) else {
@@ -2180,7 +2195,7 @@ fn a5_surface_with_offset(
         return Ok(None);
     };
     at += 1;
-    let Some(v_distinct_count) = a5_distinct_count(data, &mut at, owned) else {
+    let Some(v_distinct_count) = a5_distinct_count(data, &mut at) else {
         return Ok(None);
     };
     let Some(next) = a5_array_marker(data, at, owned, v_degree, v_distinct_count) else {
@@ -2199,17 +2214,21 @@ fn a5_surface_with_offset(
     {
         return Ok(None);
     }
-    let Some((u_knots, u_count)) = a5_knots(&u_distinct, u_degree) else {
-        return Ok(None);
+    let axis = |degree, knots| {
+        SplineAxis::with_implied_multiplicities(
+            degree,
+            KnotLane {
+                knots,
+                first_active: 0,
+            },
+        )
     };
-    let Some((v_knots, v_count)) = a5_knots(&v_distinct, v_degree) else {
-        return Ok(None);
-    };
-    let (Some(u_count), Some(v_count)) =
-        (usize::try_from(u_count).ok(), usize::try_from(v_count).ok())
+    let (Some(u_axis), Some(v_axis)) = (axis(u_degree, u_distinct), axis(v_degree, v_distinct))
     else {
         return Ok(None);
     };
+    let (u_distinct, v_distinct) = (&u_axis.lane.knots, &v_axis.lane.knots);
+    let (u_count, v_count) = (u_axis.pole_count, v_axis.pole_count);
     let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
@@ -2257,7 +2276,8 @@ fn a5_surface_with_offset(
             let Some((weights, tail, unmarked)) = decoded else {
                 return Ok(None);
             };
-            (Some(weights.values), weights.inferred, unmarked, tail)
+            let inferred = weights.inferred;
+            (Some(weights.values), inferred, unmarked, tail)
         }
         _ => return Ok(None),
     };
@@ -2295,8 +2315,8 @@ fn a5_surface_with_offset(
     };
     let geometry = crate::nurbs::give_up_refused(
         NurbsSurface::from_checked_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_knots, false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_axis.knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_axis.knots, false),
             cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(control_points, weights),
             false,
         ),
@@ -2308,6 +2328,12 @@ fn a5_surface_with_offset(
             bytes: frame_bytes,
         },
     );
+    if geometry.is_some() {
+        refusal.push_nurbs_interiors_inferred(
+            source_offset,
+            [u_axis.inferred_degree, v_axis.inferred_degree],
+        );
+    }
     if geometry.is_some() && !identity_chart {
         refusal.push_surface_parameters_not_transferred(source_offset, parameters);
     }
@@ -2638,26 +2664,6 @@ fn a8_surface_from_parsed(
     }))
 }
 
-fn object_stream_reference(bytes: &[u8], at: &mut usize) -> Option<u32> {
-    let lead = *bytes.get(*at)?;
-    let (value, width) = match lead {
-        0x38 => (u32_le_24(bytes, *at + 1)?, 4),
-        0x30 => (u32::from(View::u16_le_at(bytes, *at + 1)?) << 8, 3),
-        0x28 => (
-            u32::from(*bytes.get(*at + 1)?) | (u32::from(*bytes.get(*at + 2)?) << 16),
-            3,
-        ),
-        0x20 => (u32::from(*bytes.get(*at + 1)?) << 16, 2),
-        0x18 => (u32::from(View::u16_le_at(bytes, *at + 1)?), 3),
-        0x10 => (u32::from(*bytes.get(*at + 1)?) << 8, 2),
-        0x08 => (u32::from(*bytes.get(*at + 1)?), 2),
-        0x80..=0xff => (u32::from(lead - 0x80), 1),
-        _ => return None,
-    };
-    *at += width;
-    Some(value)
-}
-
 fn consume_array_marker(bytes: &[u8], at: usize) -> Option<usize> {
     if *bytes.get(at)? == 0x08 {
         bytes.get(at + 1).map(|_| at + 2)
@@ -2670,7 +2676,7 @@ fn a5_int(byte: u8) -> Option<u32> {
     (byte % 4 == 1).then(|| u32::from((byte - 1) / 4))
 }
 
-fn a5_distinct_count(bytes: &[u8], at: &mut usize, _owned: bool) -> Option<usize> {
+fn a5_distinct_count(bytes: &[u8], at: &mut usize) -> Option<usize> {
     usize::try_from(compact_int(bytes, at)?).ok()
 }
 
@@ -2708,32 +2714,19 @@ fn a5_distinct_values(bytes: &[u8], at: &mut usize, count: usize, end: usize) ->
     Some(values)
 }
 
-fn a5_knots(distinct: &[f64], degree: u32) -> Option<(Vec<f64>, u32)> {
-    let (endpoint, interior) = match degree {
-        degree if degree > 0 && distinct.len() == 2 => (degree.checked_add(1)?, 1u32),
-        1 | 3 if distinct.len() >= 2 => (degree + 1, 1u32),
-        5 if distinct.len() >= 2 => (6u32, 3u32),
-        _ => return None,
-    };
-    let mut multiplicities = Vec::new();
-    multiplicities.push(endpoint);
-    multiplicities.extend(std::iter::repeat_with(|| interior).take(distinct.len() - 2));
-    multiplicities.push(endpoint);
-    let expanded_count = multiplicities
-        .iter()
-        .map(|&value| index_from_u32(value))
-        .sum::<usize>();
-    let count = u32::try_from(expanded_count.checked_sub(index_from_u32(degree) + 1)?).ok()?;
-    let mut knots = Vec::new();
-    for (&knot, &multiplicity) in distinct.iter().zip(&multiplicities) {
-        knots.extend(std::iter::repeat_with(|| knot).take(index_from_u32(multiplicity)));
-    }
-    Some((knots, count))
-}
-
 struct WeightProgram {
     values: Vec<NonZeroReal>,
+    /// A row has a control whose reading is an assumption.
     inferred: bool,
+}
+
+/// Read `count` weights that are not zero to the end of `weights`.
+fn read_weights(view: &mut View<'_>, count: usize, weights: &mut Vec<NonZeroReal>) -> Option<()> {
+    weights.reserve(view.counted(u64_from_index(count), 8)?.get());
+    for _ in 0..count {
+        weights.push(NonZeroReal::new(view.f64_le()?)?);
+    }
+    Some(())
 }
 
 #[cfg(test)]
@@ -2759,22 +2752,15 @@ fn a5_weights_direct(
     cols: usize,
     end: usize,
 ) -> Option<WeightProgram> {
-    let count = rows.checked_mul(cols)?;
     let mut view = View::over_retained(bytes.get(*at..end)?);
-    if count.checked_mul(8)? > view.remaining() {
+    let mut values = Vec::new();
+    read_weights(&mut view, rows.checked_mul(cols)?, &mut values)?;
+    if values.iter().any(|weight| weight.get() <= 0.0) {
         return None;
-    }
-    let mut weights = Vec::new();
-    for _ in 0..count {
-        let weight = view.f64_le()?;
-        if weight <= 0.0 {
-            return None;
-        }
-        weights.push(NonZeroReal::new(weight)?);
     }
     *at = end.checked_sub(view.remaining())?;
     Some(WeightProgram {
-        values: weights,
+        values,
         inferred: false,
     })
 }
@@ -2786,21 +2772,15 @@ fn a5_weights_flat(
     cols: usize,
     end: usize,
 ) -> Option<WeightProgram> {
-    let count = rows.checked_mul(cols)?;
     let mut view = View::over_retained(bytes.get(*at..end)?);
     if view.u8()? != 0x00 {
         return None;
     }
-    if count.checked_mul(8)? > view.remaining() {
-        return None;
-    }
-    let mut weights = Vec::new();
-    for _ in 0..count {
-        weights.push(NonZeroReal::new(view.f64_le()?)?);
-    }
+    let mut values = Vec::new();
+    read_weights(&mut view, rows.checked_mul(cols)?, &mut values)?;
     *at = end.checked_sub(view.remaining())?;
     Some(WeightProgram {
-        values: weights,
+        values,
         inferred: false,
     })
 }
@@ -2818,9 +2798,9 @@ fn a5_weights_rows(
         surface_weight_symmetric_07_prefix as symmetric_07,
     };
 
-    let _count = rows.checked_mul(cols)?;
     let mut view = View::over_retained(bytes.get(*at..end)?);
     let mut weights = Vec::new();
+    let mut inferred = false;
     let mut row_buf = Vec::new();
     for _ in 0..rows {
         let mut prefix = View::over_retained(view.unread());
@@ -2829,12 +2809,7 @@ fn a5_weights_rows(
         let row_start = weights.len();
         if command == 0x00 {
             view.u8()?;
-            if cols.checked_mul(8)? > view.remaining() {
-                return None;
-            }
-            for _ in 0..cols {
-                weights.push(NonZeroReal::new(view.f64_le()?)?);
-            }
+            read_weights(&mut view, cols, &mut weights)?;
             continue;
         }
         if command == 0x02 {
@@ -2870,6 +2845,7 @@ fn a5_weights_rows(
                 mirror,
                 symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
             );
+        inferred |= !symmetric;
         let half = cols / 2;
         row_buf.clear();
         for _ in 0..cols {
@@ -2909,7 +2885,7 @@ fn a5_weights_rows(
     *at = end.checked_sub(view.remaining())?;
     Some(WeightProgram {
         values: weights,
-        inferred: false,
+        inferred,
     })
 }
 

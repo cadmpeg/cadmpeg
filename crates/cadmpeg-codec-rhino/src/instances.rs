@@ -35,6 +35,8 @@ const ANONYMOUS: u32 = 0x4000_8000;
 const MODEL_ATTRIBUTES: u32 = 0x4000_8002;
 // resource-cap: MAX_MEMBERS = 2
 const MAX_MEMBERS: usize = 1 << 20;
+/// The `ON::LengthUnitSystem` code of the meter.
+const METERS: u32 = 4;
 const UNSET_POSITIVE_VALUE: f64 = 1.234_321_012_343_21e308;
 
 /// Semantic kind of an instance definition.
@@ -81,6 +83,28 @@ impl UnitDetail {
             meters_per_unit,
             custom_name,
         })
+    }
+
+    /// The units of a definition that stores no unit detail. A custom unit
+    /// without a usable scale is the meter, and an unknown unit is none.
+    fn from_legacy(unit: u32, meters_per_unit: f64) -> Self {
+        let unit = if unit == 11 {
+            if let Ok(custom) = Self::new(unit, meters_per_unit, String::new()) {
+                return custom;
+            }
+            METERS
+        } else {
+            unit
+        };
+        let (unit, scale) = i32::try_from(unit)
+            .ok()
+            .and_then(crate::settings::standard_scale)
+            .map_or((0, 1.0), |scale| (unit, scale / 1000.0));
+        Self {
+            unit,
+            meters_per_unit: UnitScale::OtherBits(scale.to_bits()),
+            custom_name: String::new(),
+        }
     }
 
     #[cfg(test)]
@@ -740,7 +764,8 @@ fn parse_v5(
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let packed = reader.u8()?;
     let version = (packed >> 4, packed & 0x0f);
-    if version.0 != 1 || version.1 < 6 {
+    let minor = version.1;
+    if version.0 != 1 {
         return Err(FramingError::unsupported(
             reader.position(),
             "unsupported V5 definition version",
@@ -774,22 +799,31 @@ fn parse_v5(
     ) {
         legacy_linked_path.clear();
     }
-    reader.skip(48)?;
-    // The complete unit-detail child replaces these legacy unit fields.
-    reader.skip(12)?;
-    let legacy_relative_path = reader.bool()?;
+    if minor >= 1 {
+        reader.skip(48)?; // linked-file checksum
+    }
+    let legacy_unit = if minor >= 2 { reader.u32()? } else { 0 };
+    let (legacy_scale, legacy_relative_path) = if minor >= 3 {
+        (reader.f64()?, reader.bool()?)
+    } else {
+        (0.0, false)
+    };
     let legacy_relative_linked_path = if legacy_relative_path {
         std::mem::take(&mut legacy_linked_path)
     } else {
         String::new()
     };
-    let units = unit_detail(ctx, data, &mut reader, archive, warnings)?;
-    let linked_depth = reader.i32()?;
-    let mut linked_appearance = reader.u32()?;
+    let units = if minor >= 4 {
+        unit_detail(ctx, data, &mut reader, archive, warnings)?
+    } else {
+        UnitDetail::from_legacy(legacy_unit, legacy_scale)
+    };
+    let linked_depth = if minor >= 5 { reader.i32()? } else { 0 };
+    let mut linked_appearance = if minor >= 6 { reader.u32()? } else { 0 };
     if matches!(kind, DefinitionKind::Linked) && !matches!(linked_appearance, 1 | 2) {
         linked_appearance = if archive.value() < 50 { 1 } else { 2 };
     }
-    let file_reference = if version.1 >= 7 && reader.bool()? {
+    let file_reference = if minor >= 7 && reader.bool()? {
         Some(file_reference(ctx, data, &mut reader, archive, warnings)?)
     } else {
         None
@@ -949,7 +983,7 @@ fn extract_member_ids(
     let mut outer = BoundedReader::new(data, range.start, range.end)?;
     if v5_layout {
         let packed = outer.u8()?;
-        if packed >> 4 != 1 || packed & 0x0f < 6 {
+        if packed >> 4 != 1 {
             return Err(FramingError::unsupported(
                 outer.position(),
                 "unsupported V5 definition version",
@@ -1116,11 +1150,17 @@ fn apply_idef_alternative_path(
     Ok(degraded)
 }
 
-/// Parses all instance-definition records without losing framing after a bad record.
 fn insert_opaque_index(indices: &mut BTreeSet<usize>, index: usize) {
     indices.insert(index);
 }
 
+/// Whether the class payload is the packed form. Archives through 50 store it;
+/// archive 60 stores it before the anonymous form.
+fn packed_definition(archive: ArchiveVersion, first: u8) -> bool {
+    archive.value() <= 50 || (archive == ArchiveVersion::V6 && first != 0x00)
+}
+
+/// Parses all instance-definition records without losing framing after a bad record.
 pub(crate) fn parse_definitions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1146,8 +1186,7 @@ pub(crate) fn parse_definitions(
                 .get(class.class_data_range.start)
                 .copied()
                 .unwrap_or_default();
-            let v5_layout =
-                archive == ArchiveVersion::V5 || (archive == ArchiveVersion::V6 && first != 0x00);
+            let v5_layout = packed_definition(archive, first);
             let class_data_range = class.class_data_range.clone();
             let definition = if v5_layout {
                 parse_v5(
