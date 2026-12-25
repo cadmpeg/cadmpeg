@@ -397,7 +397,7 @@ fn a_flattened_scope_reader_names_the_null_key_it_refuses() {
 }
 
 #[test]
-fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
+fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
     use crate::records::feature::work_geometry::{
         DesignVertexRecipe, DesignWorkPlaneConstruction, DesignWorkPointConstruction,
         DesignWorkPointInput, DesignWorkPointInputCarrier, DesignWorkPointRule,
@@ -487,6 +487,15 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
         entities: Vec::new(),
     }];
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let renamed = |record: &cadmpeg_ir::NativeRecord| {
+        crate::f3z::native_ids::rescope_record(&ctx, record, "design_parameter_scopes", &|id| {
+            id.strip_prefix("f3d:model:")
+                .map(|local| format!("f3d:occurrence:{local}"))
+        })
+        .unwrap()
+        .fields()
+        .unwrap()
+    };
     for profile in [
         cadmpeg_core::json!({"kind": "sketch", "value": "f3d:model:sketch#one"}),
         cadmpeg_core::json!({"kind": "regions", "value": regions}),
@@ -507,11 +516,7 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
             )
             .unwrap();
         let record = &native.arenas()["design_parameter_scopes"][0];
-        let fields = record
-            .rewrite_fields::<super::DesignParameterScope, _>(&ctx, |id| {
-                Ok(id.replace("f3d:model:", "f3d:occurrence:"))
-            })
-            .unwrap();
+        let fields = renamed(record);
         for name in [
             "placed_occurrences",
             "swept_selection",
@@ -535,27 +540,16 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
         )
         .unwrap();
     let record = &native.arenas()["design_parameter_scopes"][0];
-    let remap = |id: &str| {
-        Ok(format!(
-            "f3d:occurrence:{}",
-            id.strip_prefix("f3d:model:").unwrap()
-        ))
-    };
-    let expected = cadmpeg_ir::schema::rewrite::identities(&ctx, scope.clone(), remap).unwrap();
-    let mut expected = json::to_value(expected)
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .clone();
-    expected.remove("id");
-    let fields = record
-        .rewrite_fields::<super::DesignParameterScope, _>(&ctx, remap)
-        .unwrap();
-    assert_eq!(fields, expected);
+    let fields = renamed(record);
     assert_eq!(
         fields["work_point_construction"]["rule"]["input"]["carrier"]["recipe"]
             ["recipe_references"][0]["token"],
         "f3d:model:face#one"
+    );
+    assert_eq!(
+        fields["work_point_construction"]["rule"]["input"]["carrier"]["recipe"]
+            ["recipe_references"][0]["candidate_faces"][0],
+        "f3d:occurrence:face#one"
     );
     native
         .set_arena(
@@ -565,17 +559,7 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
         )
         .unwrap();
     let record = &native.arenas()["design_parameter_scopes"][0];
-    let expected = cadmpeg_ir::schema::rewrite::identities(&ctx, plane_scope, remap).unwrap();
-    let mut expected = json::to_value(expected)
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .clone();
-    expected.remove("id");
-    let fields = record
-        .rewrite_fields::<super::DesignParameterScope, _>(&ctx, remap)
-        .unwrap();
-    assert_eq!(fields, expected);
+    let fields = renamed(record);
     for input in fields["work_plane_construction"]["inputs"]
         .as_array()
         .unwrap()

@@ -1643,8 +1643,6 @@ mod tests {
     }
 }
 
-mod identity_rewrite;
-
 /// Type GUID and version of the `PathPattern` settings record.
 pub(crate) const PATH_PATTERN_SETTINGS_TYPE: (&str, u32) =
     ("BE1FB171-D98A-4A4D-99C2-3738627CF79C", 4);

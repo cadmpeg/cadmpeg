@@ -21,6 +21,7 @@ mod archive;
 mod derives;
 mod member_keys;
 pub(crate) mod merge;
+pub(crate) mod native_ids;
 mod session;
 
 pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};

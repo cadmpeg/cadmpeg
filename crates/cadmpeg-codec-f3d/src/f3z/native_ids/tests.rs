@@ -1,43 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::rescope_record;
+use cadmpeg_core::serde_erase::to_json_string;
+use cadmpeg_ir::NativeRecord;
+use serde_json::{Map, Value};
 
-#[test]
-fn direct_json_rescope_matches_typed_rewrite_fields() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::NativeRecord;
+const ID: &str = "f3d:Design/BulkStream.dat:record#1";
 
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+/// `text` as the member `member-1` states it, where `text` is an identity.
+fn member(text: &str) -> Option<String> {
+    crate::ids::qualify(text, "member-1")
+}
 
-    let scope = |id: &str| -> Option<String> { crate::f3z::merge::rescope(id, "member-1") };
-    let typed_scope = |id: &str| -> Result<String, cadmpeg_core::CodecError> {
-        Ok(scope(id).unwrap_or_else(|| id.to_owned()))
-    };
+fn record(id: &str, fields: &Value) -> NativeRecord {
+    NativeRecord::new(id.try_into().unwrap(), fields.as_object().unwrap().clone()).unwrap()
+}
 
-    let sample_cases: Vec<(
-        &str,
-        NativeRecord,
-        serde_json::Map<String, serde_json::Value>,
-    )> = {
-        let mut cases = Vec::new();
-        let mut push_case =
-            |arena_name: &'static str,
-             record: NativeRecord,
-             typed_fields: serde_json::Map<String, serde_json::Value>| {
-                cases.push((arena_name, record, typed_fields));
-            };
+/// The record of `arena` with `fields`, as the member `member-1` states it.
+fn rescoped(arena: &str, fields: &Value) -> NativeRecord {
+    crate::test_support::with_decode_context(|ctx| {
+        rescope_record(ctx, &record(ID, fields), arena, &member).unwrap()
+    })
+}
 
-        let make_rec = |id: &str, val: serde_json::Value| -> NativeRecord {
-            let mut obj = val.as_object().unwrap().clone();
-            obj.remove("id");
-            NativeRecord::new(id.try_into().unwrap(), obj).unwrap()
-        };
+/// `value` with each text that starts as an identity renamed.
+fn every_identity_renamed(value: &Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(member(text).unwrap_or_else(|| text.clone())),
+        Value::Array(values) => values.iter().map(every_identity_renamed).collect(),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), every_identity_renamed(value)))
+                .collect::<Map<_, _>>(),
+        ),
+        _ => value.clone(),
+    }
+}
 
-        // 1. body_visibilities
-        let r1 = make_rec(
-            "f3d:Design/BulkStream.dat:body-visibility#1",
+/// Records whose only text with the form of an identity is an identity.
+fn samples() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "body_visibilities",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:body-visibility#1",
                 "body": "f3d:brep:entity#1",
                 "stream": "Design/BulkStream.dat",
                 "byte_offset": 10,
@@ -47,32 +52,18 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                 "browser_node_entity": 9,
                 "visible": true
             }),
-        );
-        let t1 = r1
-            .rewrite_fields::<crate::records::bodies::BodyVisibility, _>(&ctx, typed_scope)
-            .unwrap();
-        push_case("body_visibilities", r1, t1);
-
-        // 2. creation_timestamps
-        let r2 = make_rec(
-            "f3d:Design/BulkStream.dat:creation-timestamp#1",
+        ),
+        (
+            "creation_timestamps",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:creation-timestamp#1",
                 "target": {"kind": "body", "value": "f3d:brep:entity#2"},
                 "record_index": 5,
                 "unix_microseconds": 123_456
             }),
-        );
-        let t2 = r2
-            .rewrite_fields::<crate::records::recipes::CreationTimestamp, _>(&ctx, typed_scope)
-            .unwrap();
-        push_case("creation_timestamps", r2, t2);
-
-        // 3. design_body_bindings
-        let r3 = make_rec(
-            "f3d:Design/BulkStream.dat:body-binding#1",
+        ),
+        (
+            "design_body_bindings",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:body-binding#1",
                 "stream": "Design/BulkStream.dat",
                 "pair_count": 1,
                 "pair_ordinal": 0,
@@ -83,17 +74,10 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                 "blob_name_offset": 40,
                 "body": "f3d:brep:entity#3"
             }),
-        );
-        let t3 = r3
-            .rewrite_fields::<crate::records::bodies::DesignBodyBinding, _>(&ctx, typed_scope)
-            .unwrap();
-        push_case("design_body_bindings", r3, t3);
-
-        // 4. design_body_recipe_operands
-        let r4 = make_rec(
-            "f3d:Design/BulkStream.dat:body-recipe#1",
+        ),
+        (
+            "design_body_recipe_operands",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:body-recipe#1",
                 "scope_record_index": 1,
                 "class_tag": "365",
                 "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
@@ -111,20 +95,10 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                 "recipe_id": "f3d:Design/BulkStream.dat:recipe#1",
                 "next_byte_offset": 200
             }),
-        );
-        let t4 = r4
-            .rewrite_fields::<crate::records::topology::body_recipe::DesignBodyRecipeOperand, _>(
-                &ctx,
-                typed_scope,
-            )
-            .unwrap();
-        push_case("design_body_recipe_operands", r4, t4);
-
-        // 5. design_dimension_recipe_records
-        let r5 = make_rec(
-            "f3d:Design/BulkStream.dat:dim-recipe#1",
+        ),
+        (
+            "design_dimension_recipe_records",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:dim-recipe#1",
                 "companion_record_index": 1,
                 "recipe_ordinal": 0,
                 "recipe_id": "f3d:Design/BulkStream.dat:recipe#2",
@@ -152,20 +126,10 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                 "program": [],
                 "matching_edge_operand_ids": ["f3d:Design/BulkStream.dat:edge-op#1"]
             }),
-        );
-        let t5 = r5
-            .rewrite_fields::<crate::records::dimensions::DesignDimensionRecipeRecord, _>(
-                &ctx,
-                typed_scope,
-            )
-            .unwrap();
-        push_case("design_dimension_recipe_records", r5, t5);
-
-        // 6. design_edge_operands
-        let r6 = make_rec(
-            "f3d:Design/BulkStream.dat:edge-op#1",
+        ),
+        (
+            "design_edge_operands",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:edge-op#1",
                 "recipe_references": [{
                     "selector": 1,
                     "selector_offset": 1,
@@ -200,20 +164,10 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                 "preceding_face_boundary_ids": ["f3d:brep:entity#32"],
                 "preceding_support_face_boundary_ids": ["f3d:brep:entity#33"]
             }),
-        );
-        let t6 = r6
-            .rewrite_fields::<crate::records::topology::edge_identity::DesignEdgeOperand, _>(
-                &ctx,
-                typed_scope,
-            )
-            .unwrap();
-        push_case("design_edge_operands", r6, t6);
-
-        // 7. design_edge_treatment_vertex_operands
-        let r7 = make_rec(
-            "f3d:Design/BulkStream.dat:vertex-op#1",
+        ),
+        (
+            "design_edge_treatment_vertex_operands",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:vertex-op#1",
                 "scope_record_index": 1,
                 "scope_reference_ordinal": 0,
                 "group_record_index": 2,
@@ -234,20 +188,10 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                     }]
                 }
             }),
-        );
-        let t7 = r7
-            .rewrite_fields::<
-                crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand,
-                _,
-            >(&ctx, typed_scope)
-            .unwrap();
-        push_case("design_edge_treatment_vertex_operands", r7, t7);
-
-        // 8. design_face_operands
-        let r8 = make_rec(
-            "f3d:Design/BulkStream.dat:face-op#1",
+        ),
+        (
+            "design_face_operands",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:face-op#1",
                 "recipe_references": [{
                     "selector": 1,
                     "selector_offset": 1,
@@ -277,20 +221,10 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                 }],
                 "recipe_id": "f3d:Design/BulkStream.dat:recipe#5"
             }),
-        );
-        let t8 = r8
-            .rewrite_fields::<crate::records::topology::face::DesignFaceOperand, _>(
-                &ctx,
-                typed_scope,
-            )
-            .unwrap();
-        push_case("design_face_operands", r8, t8);
-
-        // 9. design_mesh_features
-        let r9 = make_rec(
-            "f3d:Design/BulkStream.dat:mesh-feature#1",
+        ),
+        (
+            "design_mesh_features",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:mesh-feature#1",
                 "scopes": [],
                 "collection": {"tessellation_id": "f3d:model:tess#1"},
                 "texture_table": {},
@@ -298,17 +232,10 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                 "bodies": [],
                 "operation_bodies": []
             }),
-        );
-        let t9 = r9
-            .rewrite_fields::<crate::records::mesh::DesignMeshFeature, _>(&ctx, typed_scope)
-            .unwrap();
-        push_case("design_mesh_features", r9, t9);
-
-        // 10. design_parameter_scopes
-        let r10 = make_rec(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        ),
+        (
+            "design_parameter_scopes",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:design-parameter-scope#10",
                 "placed_occurrences": {"occurrences": ["f3d:model:occurrence#1"]},
                 "swept_selection": {
                     "profile": {
@@ -446,318 +373,153 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                 "point_native_id": "f3d:Design/BulkStream.dat:pt#1",
                 "recipe_id": "f3d:Design/BulkStream.dat:recipe#6"
             }),
-        );
-        let t10 = r10
-            .rewrite_fields::<crate::records::feature::scope::DesignParameterScope, _>(
-                &ctx,
-                typed_scope,
-            )
-            .unwrap();
-        push_case("design_parameter_scopes", r10, t10);
-
-        // 11. persistent_design_links
-        let r11 = make_rec(
-            "f3d:Design/BulkStream.dat:persistent-design-link#1",
+        ),
+        (
+            "persistent_design_links",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:persistent-design-link#1",
                 "target": {"kind": "body", "value": "f3d:brep:entity#60"},
                 "design_id": "d",
                 "design_reference": 1,
                 "ordinal": 0
             }),
-        );
-        let t11 = r11
-            .rewrite_fields::<crate::records::sketch_links::PersistentDesignLink, _>(
-                &ctx,
-                typed_scope,
-            )
-            .unwrap();
-        push_case("persistent_design_links", r11, t11);
-
-        // 12. persistent_subentity_tags
-        let r12 = make_rec(
-            "f3d:Design/BulkStream.dat:persistent-subentity-tag#1",
+        ),
+        (
+            "persistent_subentity_tags",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:persistent-subentity-tag#1",
                 "target": {"kind": "face", "value": "f3d:brep:entity#61"},
                 "selector": "s",
                 "token": "t",
                 "design_references": [1],
                 "ordinal": 0
             }),
-        );
-        let t12 = r12
-            .rewrite_fields::<crate::records::sketch_links::PersistentSubentityTag, _>(
-                &ctx,
-                typed_scope,
-            )
-            .unwrap();
-        push_case("persistent_subentity_tags", r12, t12);
-
-        // 13. sketch_curve_links
-        let r13 = make_rec(
-            "f3d:Design/BulkStream.dat:sketch-curve-link#1",
+        ),
+        (
+            "sketch_curve_links",
             cadmpeg_core::json!({
-                "id": "f3d:Design/BulkStream.dat:sketch-curve-link#1",
                 "target": {"kind": "edge", "value": "f3d:brep:entity#62"},
                 "sketch_curve_id": 10,
                 "ref_b": 20,
                 "role": 1,
                 "closure": 0
             }),
-        );
-        let t13 = r13
-            .rewrite_fields::<crate::records::sketch_links::SketchCurveLink, _>(&ctx, typed_scope)
-            .unwrap();
-        push_case("sketch_curve_links", r13, t13);
-
-        cases
-    };
-
-    assert_eq!(sample_cases.len(), 13);
-    for (arena_name, record, mut typed_fields) in sample_cases {
-        crate::f3z::merge::rescope_native_reference_fields(
-            &ctx,
-            arena_name,
-            &mut typed_fields,
-            &scope,
-        )
-        .unwrap();
-        let expected_id = scope(record.id()).unwrap_or_else(|| record.id().to_string());
-        let expected = NativeRecord::new(expected_id.try_into().unwrap(), typed_fields).unwrap();
-        let actual = crate::f3z::merge::rescope_record(&ctx, &record, arena_name, &scope).unwrap();
-        assert_eq!(
-            cadmpeg_core::serde_erase::to_json_string(&actual).unwrap(),
-            cadmpeg_core::serde_erase::to_json_string(&expected).unwrap(),
-            "byte mismatch on typed arena {arena_name}"
-        );
-    }
-}
-
-#[test]
-fn rescope_record_zero_dom_fast_path_matches_dom_with_escapes_and_nested_transition() {
-    use cadmpeg_core::json;
-    use cadmpeg_ir::NativeRecord;
-    use serde_json::{Map, Value};
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let scope = |id: &str| -> Option<String> {
-        id.strip_prefix("f3d:")
-            .map(|rest| format!("f3d:member-1/{rest}"))
-    };
-
-    let delta_record = {
-        let mut m = Map::new();
-        m.insert(
-            "parent".to_owned(),
-            Value::String("f3d:history\"\\esc".to_owned()),
-        );
-        m.insert(
-            "transition".to_owned(),
-            json!({
-                "id": "f3d:should_not_rewrite_nested_id",
-                "parent": "f3d:should_not_rewrite_nested_parent",
-                "note": "quoted \"brace } and [ bracket\" \\\\ end",
-                "topology": { "faces": [1, 2, 3], "flags": [true, false, null] }
+        ),
+        (
+            "sketch_derivations",
+            cadmpeg_core::json!({
+                "resolved_sketch_source": {
+                    "record_id": "f3d:Design/BulkStream.dat:entity#76"
+                }
             }),
-        );
-        NativeRecord::new(
-            "f3d:Design/BulkStream.dat:asm-delta-state#1"
-                .try_into()
-                .unwrap(),
-            m,
-        )
-        .unwrap()
-    };
-
-    let mut dom_delta = delta_record.fields().unwrap();
-    crate::f3z::merge::rescope_native_reference_fields(
-        &ctx,
-        "asm_delta_states",
-        &mut dom_delta,
-        &scope,
-    )
-    .unwrap();
-    let expected_delta = NativeRecord::new(
-        scope(delta_record.id()).unwrap().try_into().unwrap(),
-        dom_delta,
-    )
-    .unwrap();
-    let actual_delta =
-        crate::f3z::merge::rescope_record(&ctx, &delta_record, "asm_delta_states", &scope).unwrap();
-    assert_eq!(
-        cadmpeg_core::serde_erase::to_json_string(&actual_delta).unwrap(),
-        cadmpeg_core::serde_erase::to_json_string(&expected_delta).unwrap(),
-    );
-
-    // Typed scalar arena `body_visibilities` validates Identity and matches DOM byte-for-byte.
-    let vis_record = {
-        let mut m = Map::new();
-        m.insert(
-            "body".to_owned(),
-            Value::String("f3d:brep:entity#7".to_owned()),
-        );
-        m.insert("visible".to_owned(), Value::Bool(true));
-        NativeRecord::new(
-            "f3d:Design/BulkStream.dat:body-visibility#7"
-                .try_into()
-                .unwrap(),
-            m,
-        )
-        .unwrap()
-    };
-    let mut dom_vis = vis_record.fields().unwrap();
-    crate::f3z::merge::rescope_typed_fields(&ctx, "body_visibilities", &mut dom_vis, &scope)
-        .unwrap();
-    let expected_vis =
-        NativeRecord::new(scope(vis_record.id()).unwrap().try_into().unwrap(), dom_vis).unwrap();
-    let actual_vis =
-        crate::f3z::merge::rescope_record(&ctx, &vis_record, "body_visibilities", &scope).unwrap();
-    assert_eq!(
-        cadmpeg_core::serde_erase::to_json_string(&actual_vis).unwrap(),
-        cadmpeg_core::serde_erase::to_json_string(&expected_vis).unwrap(),
-    );
-
-    // Multi-field scalar arena `edge_ownerships` matches DOM byte-for-byte.
-    let edge_record = {
-        let mut m = Map::new();
-        m.insert("edge".to_owned(), Value::String("f3d:edge#1".to_owned()));
-        m.insert(
-            "owner_coedge".to_owned(),
-            Value::String("f3d:coedge#2".to_owned()),
-        );
-        NativeRecord::new(
-            "f3d:Design/BulkStream.dat:edge-ownership#1"
-                .try_into()
-                .unwrap(),
-            m,
-        )
-        .unwrap()
-    };
-    let mut dom_edge = edge_record.fields().unwrap();
-    crate::f3z::merge::rescope_native_reference_fields(
-        &ctx,
-        "edge_ownerships",
-        &mut dom_edge,
-        &scope,
-    )
-    .unwrap();
-    let expected_edge = NativeRecord::new(
-        scope(edge_record.id()).unwrap().try_into().unwrap(),
-        dom_edge,
-    )
-    .unwrap();
-    let actual_edge =
-        crate::f3z::merge::rescope_record(&ctx, &edge_record, "edge_ownerships", &scope).unwrap();
-    assert_eq!(
-        cadmpeg_core::serde_erase::to_json_string(&actual_edge).unwrap(),
-        cadmpeg_core::serde_erase::to_json_string(&expected_edge).unwrap(),
-    );
-}
-
-#[test]
-fn rescope_record_new_scalar_and_attribute_target_arenas_match_dom_byte_for_byte() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::NativeRecord;
-    use serde_json::{Map, Value};
-
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
-    let scope = |id: &str| -> Option<String> { crate::f3z::merge::rescope(id, "member-1") };
-
-    let assert_matches_dom = |arena_name: &str, record_id: &str, mut fields: Map<String, Value>| {
-        let record = NativeRecord::new(record_id.try_into().unwrap(), fields.clone()).unwrap();
-        crate::f3z::merge::rescope_typed_fields(&ctx, arena_name, &mut fields, &scope).unwrap();
-        crate::f3z::merge::rescope_native_reference_fields(&ctx, arena_name, &mut fields, &scope)
-            .unwrap();
-        let expected_id = scope(record.id()).unwrap_or_else(|| record.id().to_string());
-        let expected = NativeRecord::new(expected_id.try_into().unwrap(), fields).unwrap();
-        let actual = crate::f3z::merge::rescope_record(&ctx, &record, arena_name, &scope).unwrap();
-        assert_eq!(
-            cadmpeg_core::serde_erase::to_json_string(&actual).unwrap(),
-            cadmpeg_core::serde_erase::to_json_string(&expected).unwrap(),
-            "fast-path mismatch on arena {arena_name} for record {record_id}"
-        );
-    };
-
-    // 1. design_hidden_occurrences (`stream` native string).
-    let mut hidden = Map::new();
-    hidden.insert(
-        "stream".to_owned(),
-        Value::String("Design/BulkStream.dat".to_owned()),
-    );
-    hidden.insert("occurrence_id".to_owned(), Value::Number(42.into()));
-    assert_matches_dom(
-        "design_hidden_occurrences",
-        "f3d:Design/BulkStream.dat:hidden-occ#1",
-        hidden,
-    );
-
-    // 2. design_body_bounds (empty and multi-element `body_binding_ids` arrays).
-    for bindings in [
-        vec![],
-        vec![Value::String(
-            "f3d:Design/BulkStream.dat:body-binding#1".to_owned(),
-        )],
-        vec![
-            Value::String("f3d:Design/BulkStream.dat:body-binding#1".to_owned()),
-            Value::String("f3d:Design/BulkStream.dat:body-binding#2".to_owned()),
-        ],
-    ] {
-        let mut bounds = Map::new();
-        bounds.insert("body_binding_ids".to_owned(), Value::Array(bindings));
-        bounds.insert("max_x".to_owned(), Value::Number(12.into()));
-        assert_matches_dom(
+        ),
+        (
+            "display_poses",
+            cadmpeg_core::json!({
+                "binding": {"kind": "bound", "occurrence": "f3d:model:occurrence#3"}
+            }),
+        ),
+        (
+            "design_mesh_features",
+            cadmpeg_core::json!({
+                "texture_table": {"textures": [{"asset": "f3d:model:asset#1"}]}
+            }),
+        ),
+        (
+            "edge_ownerships",
+            cadmpeg_core::json!({
+                "edge": "f3d:brep:entity#77",
+                "owner_coedge": "f3d:brep:entity#78"
+            }),
+        ),
+        (
             "design_body_bounds",
-            "f3d:Design/BulkStream.dat:body-bound#1",
-            bounds,
-        );
-    }
-
-    // 3-6. Attribute-target arenas across document, record, entity target kinds and escaped strings.
-    for arena_name in [
-        "creation_timestamps",
-        "persistent_design_links",
-        "persistent_subentity_tags",
-        "sketch_curve_links",
-    ] {
-        for (tag, target) in [
-            ("doc", cadmpeg_core::json!({ "kind": "document" })),
-            (
-                "rec",
-                cadmpeg_core::json!({
+            cadmpeg_core::json!({
+                "body_binding_ids": [
+                    "f3d:Design/BulkStream.dat:body-binding#1",
+                    "f3d:Design/BulkStream.dat:body-binding#2"
+                ],
+                "max_x": 12
+            }),
+        ),
+        (
+            "persistent_design_links",
+            cadmpeg_core::json!({
+                "target": {
                     "kind": "record",
                     "value": {
                         "arena": "design_body_bindings",
                         "id": "f3d:Design/BulkStream.dat:binding#\"esc\""
                     }
-                }),
-            ),
-            (
-                "body",
-                cadmpeg_core::json!({
-                    "kind": "body",
-                    "value": "f3d:brep:body#7"
-                }),
-            ),
-            (
-                "sketch",
-                cadmpeg_core::json!({
-                    "kind": "sketch",
-                    "value": "f3d:model:sketch#4"
-                }),
-            ),
-        ] {
-            let mut m = Map::new();
-            m.insert("target".to_owned(), target);
-            m.insert(
-                "note".to_owned(),
-                Value::String(format!("escaped \\\"value\\\" {tag}")),
-            );
-            assert_matches_dom(
-                arena_name,
-                &format!("f3d:Design/BulkStream.dat:{arena_name}#{tag}"),
-                m,
-            );
-        }
+                }
+            }),
+        ),
+        (
+            "persistent_design_links",
+            cadmpeg_core::json!({
+                "target": {"kind": "document"},
+                "note": "escaped \"value\" \\ and }]"
+            }),
+        ),
+    ]
+}
+
+#[test]
+fn each_identity_of_a_record_names_its_member() {
+    for (arena, fields) in samples() {
+        let expected = record(&member(ID).unwrap(), &every_identity_renamed(&fields));
+        assert_eq!(
+            to_json_string(&rescoped(arena, &fields)).unwrap(),
+            to_json_string(&expected).unwrap(),
+            "{arena}"
+        );
     }
+}
+
+#[test]
+fn source_text_with_the_form_of_an_identity_is_kept() {
+    let transition = cadmpeg_core::json!({
+        "id": "f3d:nested#id",
+        "parent": "f3d:nested#parent",
+        "note": "quoted \"brace } and [ bracket\" \\ end",
+        "topology": {"faces": [1, 2, 3], "flags": [true, false, null]}
+    });
+    let state = rescoped(
+        "asm_delta_states",
+        &cadmpeg_core::json!({
+            "parent": "f3d:history\"\\esc",
+            "transition": transition.clone()
+        }),
+    );
+    assert_eq!(state.id(), member(ID).unwrap());
+    let fields = state.fields().unwrap();
+    assert_eq!(
+        fields["parent"],
+        Value::String(member("f3d:history\"\\esc").unwrap())
+    );
+    assert_eq!(fields["transition"], transition);
+
+    let operand = rescoped(
+        "design_face_operands",
+        &cadmpeg_core::json!({
+            "recipe_references": [{
+                "token": "f3d:brep:entity#1",
+                "candidate_faces": ["f3d:brep:entity#1"]
+            }]
+        }),
+    )
+    .fields()
+    .unwrap();
+    let reference = &operand["recipe_references"][0];
+    assert_eq!(reference["token"], "f3d:brep:entity#1");
+    assert_eq!(
+        reference["candidate_faces"][0],
+        Value::String(member("f3d:brep:entity#1").unwrap())
+    );
+}
+
+#[test]
+fn an_arena_without_identity_fields_renames_its_record_alone() {
+    let fields = cadmpeg_core::json!({"value": "f3d:brep:entity#1"});
+    let renamed = rescoped("design_types", &fields);
+    assert_eq!(renamed.id(), member(ID).unwrap());
+    assert_eq!(Value::Object(renamed.fields().unwrap()), fields);
 }

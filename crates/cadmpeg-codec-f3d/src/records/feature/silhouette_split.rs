@@ -28,6 +28,3 @@ pub(crate) struct DesignSilhouetteDirection {
     pub(crate) direction: [FiniteReal; 3],
     pub(crate) reference_type: u32,
 }
-
-rewrite_native_record!(DesignSilhouetteSplit, []; { mode_word, planar_cut, carrier });
-rewrite_native_record!(DesignSilhouetteDirection, []; { position, direction, reference_type });
