@@ -273,6 +273,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         panic!("circular pattern")
     };
     *slot = Some(DesignCircularPatternConstruction {
+        axis_entity: None,
         count: std::num::NonZeroU32::new(3).unwrap(),
         count_record_index: 11,
         count_offset: 0,
@@ -900,6 +901,42 @@ fn bodies_b_face_operands_emit_face_seeds() {
         };
         let PatternSeeds::Faces(faces) = &pattern.seeds else {
             panic!("expected face seeds for {recipe_kind:?}");
+        };
+        assert_eq!(names(faces), [101, 102]);
+    }
+}
+
+#[test]
+fn a_face_seed_group_after_the_parameter_owners_gives_face_seeds() {
+    use crate::design_v11::body::tests::face_operand;
+
+    let circular = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::CPattern,
+        10,
+    );
+    for (pattern_scope, ordinal) in [
+        (circular.clone(), 1),
+        (circular, 4),
+        (scope([3, 1], [1.0, 0.0], 8, false), 5),
+    ] {
+        let mut document = Document::new([pattern_scope]).groups([group(
+            ordinal,
+            100,
+            &[101, 102],
+            DesignOperandRole::ROLE_0X10,
+        )]);
+        document
+            .records
+            .design_face_operands
+            .extend([face_operand(101, 5), face_operand(102, 6)]);
+        let stated = document.stated();
+        assert!(!stated.lost("the seeds"));
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("typed pattern");
+        };
+        let PatternSeeds::Faces(faces) = &pattern.seeds else {
+            panic!("expected face seeds at ordinal {ordinal}");
         };
         assert_eq!(names(faces), [101, 102]);
     }

@@ -44,6 +44,7 @@ mod path_patterns;
 mod pipe;
 mod shell;
 mod split_compact_selection;
+mod split_direction;
 mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
@@ -205,8 +206,12 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
     pub(in crate::design_v11) body_tails:
         Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
-    definitions: Vec<ProductDefinition>,
+    pub(in crate::design_v11) definitions: Vec<ProductDefinition>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
+    /// The component of the first feature.
+    pub(in crate::design_v11) component: Option<ProductDefinitionId>,
+    pub(in crate::design_v11) sketch_components:
+        HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -240,6 +245,8 @@ impl Document {
             body_tails: Vec::new(),
             definitions: Vec::new(),
             occurrences: Vec::new(),
+            component: None,
+            sketch_components: HashMap::new(),
         }
     }
 
@@ -417,6 +424,7 @@ impl Document {
             ));
         }
         read.tolerances = self.ir.tolerances;
+        read.sketch_components = self.sketch_components.clone();
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -429,7 +437,7 @@ impl Document {
                 fuzzy_tolerance: None,
             },
             placement: None,
-            component: None,
+            component: self.component.clone(),
             driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(
                 self.records.design_parameter_scopes[0].id.clone(),
@@ -1035,6 +1043,7 @@ pub(super) fn circular_with(
     };
     let (symmetric, suppressed) = payload.unzip();
     *slot = Some(DesignCircularPatternConstruction {
+        axis_entity: None,
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
@@ -1062,7 +1071,7 @@ pub(super) fn circular_with(
 fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
     let seeds = || [group(0, 100, &[101, 102], DesignOperandRole::BODIES_B)];
     let stated = Document::new([circular(false)]).groups(seeds()).stated();
-    assert!(stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
     assert!(stated.complete());
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")

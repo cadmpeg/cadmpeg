@@ -8,8 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
-use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
@@ -33,6 +33,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
@@ -56,9 +57,13 @@ use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, partly_captured_owners,
 };
+use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignWorkPlaneInputSelection,
+};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSelectedRegions};
 use crate::records::feature::thread::DesignThreadConstruction;
@@ -276,6 +281,8 @@ pub(super) struct Read<'a> {
     scope: Scope<'a>,
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
+    /// The component of the feature that owns each sketch, where it states one.
+    pub(super) sketch_components: HashMap<SketchId, ProductDefinitionId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
     sketch_planes: HashMap<&'a SketchId, Option<FrameValue>>,
@@ -286,6 +293,28 @@ pub(super) struct Read<'a> {
     spatial_entity_ids: BTreeSet<&'a SpatialSketchEntityId>,
     /// The document tolerances of the design.
     pub(super) tolerances: cadmpeg_ir::units::Tolerances,
+}
+
+/// How a feature reaches the component of its limit face.
+pub(super) struct LimitReach {
+    /// `None` where the face lies in the occurrence of the feature, or in its
+    /// component where the stored component of the Extrude is another.
+    pub(super) context: Option<PickContext>,
+    /// The current placement of the component in the one that the Extrude
+    /// works in, in millimetres, where it is finite.
+    pub(super) placement: Option<Transform>,
+    /// Whether the stored component of the Extrude is the one that it states.
+    pub(super) own_confirmed: bool,
+}
+
+/// How an Extrude reaches the other component that holds its profile.
+pub(super) struct ProfileReach {
+    pub(super) context: PickContext,
+    /// The placement of that component in the component of the Extrude at the
+    /// pick, in millimetres.
+    pub(super) picked: Transform,
+    /// The current one, where it is finite.
+    pub(super) present: Option<Transform>,
 }
 
 /// The definitions that a design scope belongs to.
@@ -748,6 +777,7 @@ impl<'a> Read<'a> {
             scope,
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
+            sketch_components: HashMap::new(),
             sketch_entities: unique_index(planar.chain(spatial)),
             planar_entities: &sketches.entities,
             sketch_planes: sketches
@@ -1622,6 +1652,186 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// The face of another component that ends the side of the Extrude `scope`
+    /// that `group` limits.
+    pub(super) fn limit_face(
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> Option<&'a DesignExtrudeLimitFace> {
+        scope
+            .extrude_limit_faces()
+            .iter()
+            .find(|limit| limit.group_record_index == group.record_index)
+    }
+
+    /// How an Extrude of `component`, or of the definition of the scope,
+    /// reaches the component of `limit`. `None` where a stored key names no
+    /// single occurrence.
+    pub(super) fn limit_reach(
+        &self,
+        limit: &DesignExtrudeLimitFace,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<LimitReach> {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let own = places.named(&limit.own.keys, definition)?;
+        let target = places.named(&limit.target.keys, definition)?;
+        let placement = own
+            .placement
+            .zip(target.placement)
+            .and_then(|(own, target)| own.try_inverse_affine().ok()?.compose(target).ok());
+        let home = component.unwrap_or(definition);
+        let own_confirmed = own.definition == home;
+        let same_place = !own_confirmed || own.path == target.path;
+        let context = if target.definition == home && same_place {
+            None
+        } else {
+            let own = if own_confirmed {
+                Some(own.path)
+            } else if home == definition {
+                Some(OccurrencePath(Vec::new()))
+            } else {
+                places.placement(home, definition).ok().flatten()
+            };
+            Some(self.context_between(own, target.path))
+        };
+        Some(LimitReach {
+            context,
+            placement,
+            own_confirmed,
+        })
+    }
+
+    /// The context of a pick from the component at `own` in the component at
+    /// `target`, two paths from the definition of the scope.
+    fn context_between(&self, own: Option<OccurrencePath>, target: OccurrencePath) -> PickContext {
+        let below = own
+            .as_ref()
+            .and_then(|own| target.0.strip_prefix(own.0.as_slice()))
+            .map(<[_]>::to_vec);
+        match below {
+            Some(below) => PickContext::Occurrence(OccurrencePath(below)),
+            None => PickContext::InContext {
+                assembly: DefinitionRef {
+                    definition: self.scope.definition.clone(),
+                    configuration: None,
+                },
+                own,
+                target: (!target.0.is_empty()).then_some(target),
+            },
+        }
+    }
+
+    /// The sketch that `pick` selects, whole or in part.
+    pub(super) fn picked_sketch<'p>(&self, pick: &'p Picked) -> Option<&'p SketchId>
+    where
+        'a: 'p,
+    {
+        match &pick.target {
+            PickTarget::Sketch(sketch)
+            | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::Native {
+                within: Some(NativeOwner::Sketch(sketch)),
+            } => Some(sketch),
+            PickTarget::SketchEntity(id) => self
+                .planar_entities
+                .iter()
+                .find(|entity| entity.id == *id)
+                .map(|entity| &entity.sketch),
+            _ => None,
+        }
+    }
+
+    /// Whether, by `agree`, each component that the Extrude and the sketches of
+    /// `picks` can lie in stands as one of `stored` holds it, and each of
+    /// `stored` holds a sketch of `picks`. `component` is that of the Extrude,
+    /// where it states one. A sketch of that component needs no placement, and
+    /// where every sketch of `picks` lies in it, `stored` alone decides.
+    pub(super) fn profiles_stand(
+        &self,
+        stored: &[DesignProfilePlaces],
+        component: Option<&ProductDefinitionId>,
+        picks: &[Picked],
+        agree: impl Fn(Transform, Transform) -> bool,
+    ) -> bool {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let stands = |places: &DesignProfilePlaces, sketch: Option<&ProductDefinitionId>| {
+            let (Some(picked), Some(own), Some(sources)) = (
+                places.source.placement_in(&places.own),
+                held.present_placements(&places.own.keys, component, definition),
+                held.present_placements(&places.source.keys, sketch, definition),
+            ) else {
+                return false;
+            };
+            own.iter().all(|own| {
+                own.try_inverse_affine().is_ok_and(|inverse| {
+                    sources.iter().all(|source| {
+                        inverse
+                            .compose(*source)
+                            .is_ok_and(|present| agree(present, picked))
+                    })
+                })
+            })
+        };
+        let elsewhere = picks
+            .iter()
+            .map(|pick| {
+                self.picked_sketch(pick)
+                    .and_then(|sketch| self.sketch_components.get(sketch))
+            })
+            .filter(|sketch| component.is_none() || *sketch != component)
+            .collect::<Vec<_>>();
+        if elsewhere.is_empty() {
+            return stored.iter().all(|places| stands(places, None));
+        }
+        stored
+            .iter()
+            .all(|places| elsewhere.iter().any(|sketch| stands(places, *sketch)))
+            && elsewhere
+                .iter()
+                .all(|sketch| stored.iter().any(|places| stands(places, *sketch)))
+    }
+
+    /// How an Extrude of `component`, or of the definition of the scope,
+    /// reaches the component of `places` that holds every sketch of `picks`.
+    /// `None` where the components of the design and `places` do not agree.
+    pub(super) fn profile_reach(
+        &self,
+        places: &DesignProfilePlaces,
+        component: Option<&ProductDefinitionId>,
+        picks: &[Picked],
+    ) -> Option<ProfileReach> {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let own = held.named_since(&places.own.keys, definition)?;
+        let source = held.named_since(&places.source.keys, definition)?;
+        let holds = |pick: &Picked| {
+            self.picked_sketch(pick).is_some_and(|sketch| {
+                self.sketch_components.get(sketch).unwrap_or(definition) == source.definition
+            })
+        };
+        if own.definition != component.unwrap_or(definition) || !picks.iter().all(holds) {
+            return None;
+        }
+        let present = own
+            .placement
+            .zip(source.placement)
+            .and_then(|(own, source)| own.try_inverse_affine().ok()?.compose(source).ok());
+        Some(ProfileReach {
+            context: self.context_between(Some(own.path), source.path),
+            picked: places.source.placement_in(&places.own)?,
+            present,
+        })
+    }
+
     /// The picks of the tools of the Combine `scope`, a feature of
     /// `component`, or of the definition of the scope.
     pub(super) fn combine_tools(
@@ -1662,7 +1872,7 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The pick of the construction plane whose scope is `plane`.
+    /// The pick of the construction plane or axis whose scope is `plane`.
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
         let feature = crate::record_ids::neutral_feature_id(plane);
         self.features.contains(&feature).then(|| {
@@ -1875,23 +2085,109 @@ impl<'a> Read<'a> {
                     }),
             };
         };
-        let owner = u32::try_from(selection.primary_identity).ok()?;
+        self.owned_curve(
+            stream,
+            selection.primary_identity,
+            secondary.identity.value,
+            secondary.curve_identity.map(|identity| identity.value),
+        )
+    }
+
+    /// The sketch curve with the identities `primary` and `secondary` in the
+    /// sketch with the identity `sketch`, or an unnamed part of that sketch.
+    fn owned_curve(
+        &self,
+        stream: &'a str,
+        sketch: u64,
+        primary: u64,
+        secondary: Option<u64>,
+    ) -> Option<PickTarget> {
+        let owner = u32::try_from(sketch).ok()?;
         let mut curves = self
             .index
             .curves
-            .get(&(stream, owner, secondary.identity.value))
+            .get(&(stream, owner, primary))
             .into_iter()
             .flatten()
-            .filter(|curve| {
-                secondary
-                    .curve_identity
-                    .is_none_or(|identity| curve.secondary_id == identity.value)
-            });
+            .filter(|curve| secondary.is_none_or(|identity| curve.secondary_id == identity));
         match (curves.next(), curves.next()) {
             (Some(curve), None) => self.sketch_entity(&curve.id),
             _ => None,
         }
-        .or_else(|| self.within(stream, selection.primary_identity))
+        .or_else(|| self.within(stream, sketch))
+    }
+
+    /// The axis that a planar sketch curve gives: a line from its start to its
+    /// end, a circle or an arc through its centre along the normal of its sketch.
+    fn curve_axis(&self, target: &PickTarget) -> Option<AxisValue> {
+        let PickTarget::SketchEntity(id) = target else {
+            return None;
+        };
+        let curves = self.planar_curves(&[id])?;
+        let [curve] = curves.as_slice() else {
+            return None;
+        };
+        let entity = self
+            .planar_entities
+            .iter()
+            .find(|entity| entity.id == *id)?;
+        let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+        let origin = frame.origin.get();
+        let (x, y) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
+        let place = |point: cadmpeg_ir::math::Point2| {
+            FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                origin.x + point.u * x.x + point.v * y.x,
+                origin.y + point.u * x.y + point.v * y.y,
+                origin.z + point.u * x.z + point.v * y.z,
+            ))
+        };
+        match curve {
+            PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. } => {
+                Some(AxisValue {
+                    origin: place(center.get())?,
+                    direction: frame.z_axis,
+                })
+            }
+            PlanarCurve::Line { start, end } => {
+                let (start, end) = (place(start.get())?, place(end.get())?);
+                Some(AxisValue {
+                    origin: start,
+                    direction: UnitVector3::normalized(end.get().vector_from(start.get()))?,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The origin axis, the work axis or the sketch curve that gives a circular
+    /// pattern its axis, and the own line of a work axis or a sketch curve
+    /// where it reads. The scope of a work axis is the record after its
+    /// identity.
+    pub(super) fn axis_entity(
+        &self,
+        scope: &'a DesignParameterScope,
+        entity: &crate::records::feature::patterns::DesignPatternAxisEntity,
+    ) -> Option<(PickTarget, Option<AxisValue>)> {
+        let identity = entity.identity.value;
+        if let Some(curve) = entity.curve {
+            let target = self.owned_curve(
+                native_stream(&scope.id)?,
+                identity,
+                curve.value,
+                entity.curve_secondary.map(|secondary| secondary.value),
+            )?;
+            let line = self.curve_axis(&target);
+            return Some((target, line));
+        }
+        if let Some(axis) = self.origin_axis(scope, identity) {
+            return Some((principal(OriginEntity::Axis(axis)), None));
+        }
+        let record = u32::try_from(identity).ok()?.checked_add(1)?;
+        let axis = self
+            .scope(scope, record)
+            .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)?;
+        let line = crate::design::datum::axis::solved_line(axis);
+        self.datum(axis).map(|pick| (pick.target, line))
     }
 
     /// The work plane whose entity `selection` names alone.
@@ -2114,6 +2410,87 @@ impl<'a> Read<'a> {
             .scope(scope, record)
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
         self.datum(plane)
+    }
+
+    /// The pick of the selector at `record` of a direction whose solved vector
+    /// is `vector`, in the frame of the component that owns `scope`, and
+    /// whether the vector points against the picked entity. `selection` is the
+    /// one persistent identity of the selector: an origin entity, a Work Plane,
+    /// or a Work Axis of that component. Another selector is a pick of its
+    /// record.
+    pub(super) fn direction_pick(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+        selection: Option<&DesignWorkPlaneInputSelection>,
+        vector: Option<UnitVector3>,
+    ) -> (Picked, Option<bool>) {
+        let entity = selection.zip(vector).and_then(|(selection, vector)| {
+            let (target, along) = self.directed_entity(scope, selection.primary_identity)?;
+            let (vector, along) = (Vector3::from(vector), Vector3::from(along));
+            if vector.cross(along).norm() > self.tolerances.angular.get() {
+                return None;
+            }
+            Some((target, (vector.dot(along) < 0.0).then_some(true)))
+        });
+        match entity {
+            Some((target, reversed)) => (named(target, record), reversed),
+            None => (self.pick(scope, record), None),
+        }
+    }
+
+    /// Whether the stream of `scope` has one component, whose origin is read.
+    pub(super) fn has_sole_origin(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id)
+            .and_then(|stream| self.index.origins.get(stream))
+            .is_some_and(|origin| !origin.is_empty())
+    }
+
+    /// The origin entity, Work Plane, or Work Axis whose persistent identity is
+    /// `identity`, and its direction: that of the axis or the normal of the
+    /// plane. The entity belongs to the component that owns `scope`, so both
+    /// have one frame.
+    fn directed_entity(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+    ) -> Option<(PickTarget, UnitVector3)> {
+        if let Some(entity) = self.origin_entity(scope, identity) {
+            let axis = match entity {
+                OriginEntity::Axis(axis) => axis,
+                // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
+                OriginEntity::Plane(plane) => 2_usize.checked_sub(plane)?,
+            };
+            let axes = [
+                UnitVector3::X_AXIS,
+                UnitVector3::Y_AXIS,
+                UnitVector3::Z_AXIS,
+            ];
+            return Some((principal(entity), *axes.get(axis)?));
+        }
+        let stream = native_stream(&scope.id)?;
+        let types = self.index.design_types;
+        if classify_origin_entity(types, stream, identity) != OriginClassification::NotOrigin {
+            return None;
+        }
+        let datum = self.scope(scope, u32::try_from(identity).ok()?.checked_add(1)?)?;
+        let has_scope_owner =
+            scope.product_owner.is_some() && scope.product_owner == datum.product_owner;
+        if !has_scope_owner && !self.has_sole_origin(scope) {
+            return None;
+        }
+        let along = match datum.kind() {
+            DesignFeatureKind::WorkPlane
+                if is_construction_plane_entity(types, stream, identity) =>
+            {
+                super::datum::work_plane(datum, &self.tolerances)?.normal
+            }
+            DesignFeatureKind::WorkAxis if is_construction_axis_entity(types, stream, identity) => {
+                crate::design::datum::axis::direction(datum)?
+            }
+            _ => return None,
+        };
+        Some((self.datum(datum)?.target, along))
     }
 
     /// The `WorkAxis` scope whose axis entity `identity` is: the scope at the
@@ -2371,12 +2748,23 @@ impl<'a> Read<'a> {
     }
 
     /// The plane of the one plane face that `group` selects in the state before
-    /// the feature, whose normal points out of the body.
+    /// the feature, whose normal points out of the body. A limit face of another
+    /// component is moved into the component of the Extrude.
     pub(super) fn face_plane(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Option<PlaneValue> {
+        if let Some(limit) = Self::limit_face(scope, group) {
+            self.limit_reach(limit, None)?;
+            let placement = limit.target.placement_in(&limit.own)?;
+            let plane = plane_outward(&limit.face)?;
+            return Some(PlaneValue {
+                origin: placement.apply_point(plane.origin.get())?,
+                normal: placement.apply_unit_normal(plane.normal)?,
+                x_axis: placement.apply_unit_normal(plane.x_axis)?,
+            });
+        }
         let [member] = group.members() else {
             return None;
         };
@@ -2384,20 +2772,7 @@ impl<'a> Read<'a> {
             return None;
         };
         let state = scope.previous_history_state_id()?;
-        let face = Self::input(scope, state, DesignGroupEntity::Face, slot)?;
-        let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
-            return None;
-        };
-        let normal = *plane.frame().axis();
-        Some(PlaneValue {
-            origin: plane.origin(),
-            normal: if face.reversed {
-                normal.negated()
-            } else {
-                normal
-            },
-            x_axis: *plane.frame().reference(),
-        })
+        plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
     }
 
     /// The geometry of the entity `slot` of `state`.
@@ -2721,6 +3096,18 @@ impl<'a> Read<'a> {
         *self.index.sketch_placements.get(&key)?
     }
 
+    /// The unit normal of the sketch whose entity container is `sketch` in the
+    /// stream of `scope`.
+    pub(super) fn sketch_normal(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch: u64,
+    ) -> Option<Vector3> {
+        let key = (native_stream(&scope.id)?, sketch);
+        let rows = (*self.index.sketch_placements.get(&key)?)?.transform();
+        Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
+    }
+
     /// The profile that `group` selects: the sketch or its regions, where the
     /// member is a sketch profile, else a pick per member.
     pub(super) fn profile<O: MemberOrder>(
@@ -2894,6 +3281,23 @@ impl<'a> Read<'a> {
             });
         selections::selection(picks).ok()
     }
+}
+
+/// The plane of a face with a plane surface, whose normal points out of the body.
+fn plane_outward(face: &DesignInputEntity) -> Option<PlaneValue> {
+    let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
+        return None;
+    };
+    let normal = *plane.frame().axis();
+    Some(PlaneValue {
+        origin: plane.origin(),
+        normal: if face.reversed {
+            normal.negated()
+        } else {
+            normal
+        },
+        x_axis: *plane.frame().reference(),
+    })
 }
 
 /// A pick of `target`, named by the index of its operand record.

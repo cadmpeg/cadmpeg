@@ -303,3 +303,45 @@ fn trimmed_regions_do_not_compose_whole_loop_regions() {
         &loops(0, &[])
     ));
 }
+
+/// A slot 2 mm wide and high between two regions, open or closed at its ends.
+#[test]
+fn a_slot_is_open_inside_only_when_regions_border_every_side() {
+    let id = SketchId::mint("synthetic:test:sketch#slot").unwrap();
+    let corners = [(2.0, 0.0), (2.0, 2.0), (4.0, 2.0), (4.0, 0.0)];
+    let entities = (0..4)
+        .map(|side| {
+            let (start, end) = (corners[side], corners[(side + 1) % 4]);
+            SketchEntity::new(
+                edge(&side.to_string(), [0.0, 1.0], false).entity,
+                id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let ring = entities
+        .iter()
+        .map(|entity| {
+            let use_ = SketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            };
+            (use_, [1, 1])
+        })
+        .collect::<Vec<_>>();
+    for (sides, open) in [
+        (vec![0, 2], false),
+        (vec![0, 1, 2], false),
+        (vec![0, 1, 2, 3], true),
+    ] {
+        let regions = sides
+            .iter()
+            .map(|side: &usize| region(vec![edge(&side.to_string(), [0.0, 1.0], false)]))
+            .collect::<Vec<_>>();
+        let found = crate::test_support::with_decode_context(|ctx| {
+            leaves_open_inside(&regions, &ring, &entities, 1.0e-7, ctx).unwrap()
+        });
+        assert_eq!(found, open, "{sides:?}");
+    }
+}

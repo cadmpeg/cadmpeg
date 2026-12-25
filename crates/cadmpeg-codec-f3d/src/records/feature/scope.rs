@@ -26,6 +26,8 @@ use super::direct_face::{
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
 };
 use super::emboss::DesignEmbossConstruction;
+use super::extrude::limit_face::DesignExtrudeLimitFace;
+use super::extrude::profile_places::DesignProfilePlaces;
 use super::extrude::{
     DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
     DesignExtrudeTargetWords, DesignExtrudeWalls,
@@ -1108,6 +1110,8 @@ design_feature_kinds! {
         ContourFlange => "ContourFlange": Option<super::sheet_metal::contour::DesignContourFlangeOperation>,
         Bend => "Bend": Option<super::sheet_metal::fold::DesignBendOperation>,
         ConvertToSheetMetal => "ConvertToSheetMetal": Option<super::sheet_metal::convert::DesignConvertOperation>,
+        Rip => "Rip": Option<super::sheet_metal::seam::DesignRipOperation>,
+        CornerClosure => "Corner Closure": Option<super::sheet_metal::seam::DesignCornerClosureOperation>,
         Unfold => "Unfold": Option<super::sheet_metal::fold::DesignUnfoldOperation>,
         Refold => "Refold": Option<super::sheet_metal::fold::DesignRefoldOperation>,
         Sketch => "Sketch": Option<DesignSketchEntityBinding>,
@@ -1739,6 +1743,18 @@ struct DesignParameterScopeSerde {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_rip_operation"
+    )]
+    rip_operation: Option<super::sheet_metal::seam::DesignRipOperation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_corner_closure_operation"
+    )]
+    corner_closure_operation: Option<super::sheet_metal::seam::DesignCornerClosureOperation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_unfold_operation"
     )]
     unfold_operation: Option<super::sheet_metal::fold::DesignUnfoldOperation>,
@@ -2325,6 +2341,8 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
                 && extrude.join_consumed_bodies.is_none()
+                && extrude.extrude_limit_faces.is_empty()
+                && extrude.extrude_profile_places.is_empty()
         }
     }
 }
@@ -2417,6 +2435,12 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_join_consumed_bodies"
     )]
     pub(crate) join_consumed_bodies: Option<Vec<DesignCombineBodyNode>>,
+    /// The faces of other components that end sides of the Extrude.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extrude_limit_faces: Vec<DesignExtrudeLimitFace>,
+    /// The components of each profile group that selects in another component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extrude_profile_places: Vec<DesignProfilePlaces>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -2735,6 +2759,12 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         if wire.convert_operation.is_some() {
             present.push("convert_operation");
+        }
+        if wire.rip_operation.is_some() {
+            present.push("rip_operation");
+        }
+        if wire.corner_closure_operation.is_some() {
+            present.push("corner_closure_operation");
         }
         if wire.unfold_operation.is_some() {
             present.push("unfold_operation");
@@ -3206,6 +3236,10 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             DesignFeatureKind::ConvertToSheetMetal => {
                 DesignScopePayload::ConvertToSheetMetal(wire.convert_operation.take())
             }
+            DesignFeatureKind::Rip => DesignScopePayload::Rip(wire.rip_operation.take()),
+            DesignFeatureKind::CornerClosure => {
+                DesignScopePayload::CornerClosure(wire.corner_closure_operation.take())
+            }
             DesignFeatureKind::ContourFlange => {
                 DesignScopePayload::ContourFlange(wire.contour_flange_operation.take())
             }
@@ -3279,6 +3313,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.contour_flange_operation.is_some()
             || wire.bend_operation.is_some()
             || wire.convert_operation.is_some()
+            || wire.rip_operation.is_some()
+            || wire.corner_closure_operation.is_some()
             || wire.unfold_operation.is_some()
             || wire.refold_operation.is_some()
             || wire.mesh_face_groups.is_some()
@@ -3703,6 +3739,8 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             contour_flange_operation: None,
             bend_operation: None,
             convert_operation: None,
+            rip_operation: None,
+            corner_closure_operation: None,
             unfold_operation: None,
             refold_operation: None,
             mesh_face_groups: None,
@@ -3871,6 +3909,8 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::ContourFlange(value) => wire.contour_flange_operation = value,
             DesignScopePayload::Bend(value) => wire.bend_operation = value,
             DesignScopePayload::ConvertToSheetMetal(value) => wire.convert_operation = value,
+            DesignScopePayload::Rip(value) => wire.rip_operation = value,
+            DesignScopePayload::CornerClosure(value) => wire.corner_closure_operation = value,
             DesignScopePayload::Unfold(value) => wire.unfold_operation = value,
             DesignScopePayload::Refold(value) => wire.refold_operation = value,
             DesignScopePayload::Fillet(value) => {
@@ -4676,6 +4716,22 @@ impl DesignParameterScope {
         }
     }
 
+    pub(crate) fn rip_operation(&self) -> Option<&super::sheet_metal::seam::DesignRipOperation> {
+        match &self.payload {
+            DesignScopePayload::Rip(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn corner_closure_operation(
+        &self,
+    ) -> Option<&super::sheet_metal::seam::DesignCornerClosureOperation> {
+        match &self.payload {
+            DesignScopePayload::CornerClosure(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn unfold_operation(
         &self,
     ) -> Option<&super::sheet_metal::fold::DesignUnfoldOperation> {
@@ -5189,6 +5245,18 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_target_words)
     }
 
+    /// The faces of other components that end sides of the Extrude.
+    pub(crate) fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
+    }
+
+    /// The components of each profile group that selects in another component.
+    pub(crate) fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_profile_places.as_slice())
+    }
+
     pub(crate) fn assumes_symmetric_distance_each_side(&self, indexed_along: bool) -> bool {
         !indexed_along
             && self
@@ -5549,6 +5617,16 @@ cadmpeg_core::named_optional_field!(
     deserialize_convert_operation,
     super::sheet_metal::convert::DesignConvertOperation,
     "convert_operation"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_rip_operation,
+    super::sheet_metal::seam::DesignRipOperation,
+    "rip_operation"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_corner_closure_operation,
+    super::sheet_metal::seam::DesignCornerClosureOperation,
+    "corner_closure_operation"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_unfold_operation,

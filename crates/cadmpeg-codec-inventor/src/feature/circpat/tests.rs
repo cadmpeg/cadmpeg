@@ -7,12 +7,13 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal};
 use super::{losses, read_suppression, tail, tail_slots};
 use crate::design::ParameterValue;
 use crate::feature::node::{Node, Nodes};
+use crate::feature::operation::{Operation, PatternLaw};
 use crate::feature::tests::{
     neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
     test_projection_index, test_property,
 };
 use crate::feature::{
-    history, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
+    history, pattern, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
     PmDcPatternFeature, PmDcPatternFeaturePayload, CIRCULAR_PATTERN_FEATURE_TYPE,
 };
 use crate::record_identity::{Located, RecordTypeId};
@@ -187,6 +188,13 @@ fn unqualified_tail_count_copies_are_checked_as_values() {
 /// A circular pattern of three instances whose last tail word is the
 /// unqualified `word`, projected with the losses of the result.
 fn project_with_count_word(word: u32) -> (bool, Vec<String>) {
+    let (operation, losses) = project_with(word, &pattern::Operands::default());
+    (operation.is_some(), losses)
+}
+
+/// The operation and the losses of that pattern. Record 60 holds a
+/// dimensionless parameter of value 3.
+fn project_with(word: u32, operands: &pattern::Operands) -> (Option<Operation>, Vec<String>) {
     let mut slots = vec![reference(0); 6];
     slots.extend([87, 71, 72, 86].map(reference));
     slots.push(crate::pmdc::PmDcReference::new(word, false).expect("count word"));
@@ -231,9 +239,14 @@ fn project_with_count_word(word: u32) -> (bool, Vec<String>) {
             },
         ),
     ];
-    let raw = raw_parameter(70);
-    let read = neutral_parameter(&raw, ParameterValue::Angle(Angle::HALF_TURN));
-    let (raw, read) = ([raw], [read]);
+    let raw = [raw_parameter(70), raw_parameter(60)];
+    let read = [
+        neutral_parameter(&raw[0], ParameterValue::Angle(Angle::HALF_TURN)),
+        neutral_parameter(
+            &raw[1],
+            ParameterValue::Real(FiniteReal::new(3.0).expect("finite")),
+        ),
+    ];
     let index = test_projection_index(&properties, &raw, &read, &[], &[], &[], &[], &[]);
     let mut history = history::History::default();
     for (record, ordinal) in [(4, 2), (20, 7)] {
@@ -250,7 +263,7 @@ fn project_with_count_word(word: u32) -> (bool, Vec<String>) {
         );
     }
     let projected = parse(&[], |ctx, _| {
-        super::project(ctx, &source, &index, &history, &HashMap::new())
+        super::project(ctx, &source, &index, operands, &history, &HashMap::new())
     })
     .map(|result| result.expect("synthetic circular projection"));
     let operations = index.operations.borrow().clone();
@@ -267,7 +280,38 @@ fn project_with_count_word(word: u32) -> (bool, Vec<String>) {
     .iter()
     .map(|note| note.code.local_code().to_owned())
     .collect();
-    (projected.is_some(), losses)
+    let operation = projected.and_then(|_| operations.get(&source.id()).cloned());
+    (operation, losses)
+}
+
+#[test]
+fn a_circular_count_keeps_the_parameter_that_drives_it() {
+    let driver = |operands: &pattern::Operands| match project_with(0, operands).0 {
+        Some(Operation::Pattern {
+            law:
+                PatternLaw::Circular {
+                    count: 3,
+                    count_parameter,
+                    ..
+                },
+            ..
+        }) => count_parameter,
+        _ => panic!("circular pattern"),
+    };
+    assert_eq!(driver(&pattern::Operands::default()), None);
+    let mut operands = pattern::Operands::default();
+    let source = circular(vec![reference(0); 6]);
+    operands.count_bindings.insert(
+        (source.identity.segment_token.as_str().to_owned(), 86),
+        Some(reference(61)),
+    );
+    assert_eq!(
+        driver(&operands),
+        Some(cadmpeg_ir::design::ids::ParameterId::compose(
+            &cadmpeg_ir::identity_namespace!("inventor", "design", "parameter"),
+            raw_parameter(60).identity.key().expect("identity key"),
+        ))
+    );
 }
 
 #[test]

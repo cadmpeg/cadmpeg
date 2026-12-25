@@ -3,7 +3,9 @@
 
 pub(super) mod absent_limit;
 mod at_target;
-mod chain;
+pub(super) mod chain;
+mod other_component;
+mod profile_place;
 mod target_side;
 
 use cadmpeg_ir::design::construction::{
@@ -132,7 +134,8 @@ pub(super) fn extrude(
             NativeOption::Integer(Dimension::Literal(1)),
         );
     }
-    let profile = profile(source);
+    let mut profile = profile(source);
+    profile_place::state(&mut profile, &mut native_options, source);
     let Extent {
         reversed,
         mut span,
@@ -814,7 +817,8 @@ fn to_group(
         }
         return Limit::ToPlane(plane);
     }
-    let target = source.members(Some(group), TARGET);
+    let mut target = source.members(Some(group), TARGET);
+    other_component::state(group, side, &mut target, native_options, source);
     let offset = offset.and_then(|offset| {
         let turn = facing(group, source).map(|cosine| (cosine * sense.sign).signum());
         match turn.and_then(|turn| offset.length(turn)) {
