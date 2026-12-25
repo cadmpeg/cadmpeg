@@ -18,6 +18,7 @@ use crate::test_support::test_feature_tree::{
 };
 use crate::test_support::test_parameters::text;
 
+mod holes;
 mod withheld_sketches;
 
 pub(super) const PLANE: u8 = 4;
@@ -132,7 +133,7 @@ pub(super) fn integer(entity_id: u8, name: &'static str, value: u8) -> NamedEnti
         .stores(Stored::Integer(value))
 }
 
-fn kind(entity_id: u8, class: &'static str, value: u8) -> NamedEntity {
+pub(super) fn kind(entity_id: u8, class: &'static str, value: u8) -> NamedEntity {
     NamedEntity::new(entity_id, class).stores(Stored::Integer(value))
 }
 
@@ -179,7 +180,7 @@ fn pad_operands(end: [NamedEntity; 3]) -> Vec<NamedEntity> {
     records
 }
 
-fn body(ir: &CadIr) -> (Vec<(&'static str, u32)>, Option<Rollback>) {
+pub(super) fn body(ir: &CadIr) -> (Vec<(&'static str, u32)>, Option<Rollback>) {
     let Container::Ordered {
         members, rollback, ..
     } = container(ir, "catia:", 3)
@@ -226,25 +227,33 @@ fn a_pad_sweeps_its_sketch_between_its_limits() {
     }
 }
 
-/// Kind 2 ends at the next face, kinds 3 and 6 end at the last material, kinds
-/// 4 and 5 end at the element that `Init` selects, and any other kind is
+/// Kind 2 and kind 6 end at the next face, kind 3 ends at the last material,
+/// kinds 4 and 5 end at the element that `Init` selects, and any other kind is
 /// stated as stored.
 #[test]
 fn a_limit_kind_selects_the_end_of_a_pad() {
     for (stored, end, code) in [
-        (2, "next", CatiaLossCode::DesignLimitKindAssumed),
-        (3, "last", CatiaLossCode::DesignLimitKindAssumed),
-        (6, "last", CatiaLossCode::DesignLimitKindAssumed),
-        (4, "to_plane", CatiaLossCode::DesignLimitKindAssumed),
-        (5, "to_plane", CatiaLossCode::DesignLimitKindAssumed),
-        (7, "native", CatiaLossCode::DesignLimitUnread),
+        (2, "next", None),
+        (3, "last", None),
+        (6, "next", None),
+        (4, "to_plane", None),
+        (5, "to_plane", None),
+        (7, "native", Some(CatiaLossCode::DesignLimitUnread)),
     ] {
         let mut end_limit = limit(10, 12.5, stored);
         end_limit[0] = end_limit[0].clone().one("Init", PLANE);
         let result = user(pad(), pad_operands(end_limit));
         let limit = operation(result.ir(), USER)["span"]["end"].clone();
         assert_eq!(limit["kind"], end, "kind {stored}");
-        assert!(has_loss(&result, code, ""), "kind {stored}");
+        assert!(
+            !has_loss(&result, CatiaLossCode::DesignLimitKindAssumed, ""),
+            "kind {stored}"
+        );
+        assert_eq!(
+            has_loss(&result, CatiaLossCode::DesignLimitUnread, ""),
+            code.is_some(),
+            "kind {stored}"
+        );
         match end {
             "to_plane" => assert_eq!(built(&limit["value"]), at("current", &["datum 4"])),
             "native" => assert_eq!(limit["value"], "PrismLimitType 7"),
@@ -958,36 +967,6 @@ fn a_hole_states_its_points_its_depth_and_its_recess() {
     ));
 }
 
-/// The kind 2 of a hole limit ends at the next face, the kinds 3 and 6 at the
-/// last material, and the kinds 4 and 5 at the selected element. Another kind
-/// keeps the stored depth.
-#[test]
-fn a_limit_kind_selects_the_end_of_a_hole() {
-    for (stored, end) in [
-        (3, "last"),
-        (6, "last"),
-        (4, "to_plane"),
-        (5, "to_plane"),
-        (2, "next"),
-        (7, "amount"),
-    ] {
-        let result = user(
-            NamedEntity::new(USER, "Hole").one("StartLimit", 11),
-            vec![
-                NamedEntity::new(11, "HoleLimit")
-                    .one("Length", 12)
-                    .one("Init", PLANE)
-                    .one("Type", 14),
-                length(12, "Depth", 10.0),
-                kind(14, "HoleLimitType", stored),
-            ],
-        );
-        let extent = operation(result.ir(), USER)["extent"].clone();
-        assert_eq!(extent["kind"], end, "kind {stored}");
-        assert!(has_loss(&result, CatiaLossCode::DesignLimitKindAssumed, ""));
-    }
-}
-
 /// The `Mode` of a countersink names the two values that are current.
 #[test]
 fn a_countersink_states_the_values_of_its_mode() {
@@ -1103,10 +1082,10 @@ fn a_thread_states_its_size_and_its_length() {
     }
 }
 
-/// A sense without a reading is an option and states no hand. The first face
-/// stays assumed.
+/// A sense without a reading is an option and states no hand. The start face
+/// is settled and does not charge `design.thread-reading-assumed`.
 #[test]
-fn a_thread_of_an_unread_sense_has_an_assumed_start() {
+fn a_thread_of_an_unread_sense_keeps_its_settled_start() {
     let result = user(
         NamedEntity::new(USER, "Thread")
             .one("FaceLimit", 11)
@@ -1117,7 +1096,7 @@ fn a_thread_of_an_unread_sense_has_an_assumed_start() {
     assert!(thread["spec"]["hand"].is_null());
     assert_eq!(picks(&thread["start"]), input(&["native"]));
     assert!(thread["native_options"]["catia:SensThread"].is_object());
-    assert!(has_loss(
+    assert!(!has_loss(
         &result,
         CatiaLossCode::DesignThreadReadingAssumed,
         ""

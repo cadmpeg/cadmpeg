@@ -20,6 +20,7 @@ use crate::sketch::record::{ConstraintRecord, SketchFrame, SketchRecord};
 /// unread (§5.8).
 pub(super) fn sketch(
     record: &SketchRecord,
+    owner: Option<&cadmpeg_ir::design::ids::FeatureId>,
     support: Option<&Target>,
     native_options: NativeOptions,
     reach: Reach<'_>,
@@ -35,7 +36,7 @@ pub(super) fn sketch(
     Ok(Sketch {
         loops: Vec::new(),
         id: record.id.clone(),
-        owner: record.feature.clone(),
+        owner: owner.unwrap_or(&record.feature).clone(),
         name: None,
         plane: SketchPlane::Placed(Box::new(Construction {
             inputs,
