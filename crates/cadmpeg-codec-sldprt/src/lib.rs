@@ -89,6 +89,7 @@ mod annotations;
 mod appearance;
 mod archive;
 mod assembly;
+mod axis_tail;
 mod brep;
 mod cam;
 mod carchive;

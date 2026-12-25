@@ -445,7 +445,7 @@ side-effect rule.
 **Question.** Which tests fail when the shipped selection and version-gate
 rules named by QA-05 through QA-09 and QA-11 choose the wrong branch?
 
-**Known.** The current tests exercise archive-2 framing, current instance
+**Known.** The current tests exercise archive-2 framing, packed instance
 definitions, individual valid and malformed gradient carriers, current earth
 anchors, and current material forms. No test contains an archive-60 dimension
 style below the arrow-block writer threshold, a zero-valued old-writer earth anchor, an
@@ -659,61 +659,22 @@ validator's sense invariant is wrong, then make the decoder and invariant
 agree. Add a two-face shared-edge witness that checks face reversal, trim
 reversal, coedge sense, and radial order together.
 
-### BR-02. Invalid face surface slots discard complete Brep topology
+### OF-01. Records and objects with no typed owner
 
-**Question.** What can transfer when a Brep face references a surface slot
-that the current reader does not admit?
+**Question.** What do the fields of the V1 settings records
+`TCODE_ANNOTATION_SETTINGS` (`0x00200001`) and `TCODE_RENDERMESHPARAMS`
+(`0x00400020`) mean, and which neutral owner holds a member of an instance
+definition that no instance reference places?
 
-**Known.** `brep.rs:738-744` rejects the complete raw topology when
-`face.surface` does not identify a typed surface slot. `decode.rs:3406-3428`
-then retains decoded child curves, surfaces, or mesh caches but discards the
-body, regions, shells, faces, loops, edges, coedges, vertices, points, and
-pcurves. The resulting `topology.brep-fallback` loss has occurred repeatedly
-for otherwise readable Breps.
+**Known.** openNURBS names both typecodes and reads neither. The bodies are
+bounded, and each typecode has an `object.family-not-transferred` loss. The
+decoder reads a definition member when it expands a reference to the
+definition. A member of an unplaced definition therefore stays in the retained
+state with the same loss, although its class has a geometry reader.
 
-**Need.** Determine whether the rejected indexes use an unhandled serialized
-slot form or genuinely reference absent data. Admit the correct slot grammar
-when present. When the source reference is absent, retain the complete Brep
-record and expose only carriers whose identity does not imply discarded
-topology.
-
-### BR-03. Valid Brep not-solid cache value is reported as invalid
-
-**Question.** Which values are valid for the serialized Brep `m_is_solid`
-cache?
-
-**Known.** OpenNURBS defines `0` as unset, `1` as outward solid, `2` as inward
-solid, and `3` as not solid at `opennurbs_brep.cpp:6977-6996`.
-`brep.rs:394-401` (`RawSolidFlag::parse`) accepts only `0..=2` and reports
-value `3` as `OutOfRange`, emitting `container.enumeration-value-degraded` at
-`brep.rs:981-988`.
-
-**Need.** Accept all four source-defined values and map value `3` to the
-documented non-solid result. Add a witness for each cache value and for a value
-outside the source-defined range.
-
-### OF-01. Built-in object families remain opaque
-
-**Question.** Which current built-in Rhino object classes must have a typed
-geometry or annotation transfer?
-
-**Known.** `decode.rs:766-836` dispatches classes through the current family
-predicates (`decode_geometry` supported-class chain), while
-`decode.rs:2407-2416` groups every object that remains in the retained state
-under `object.family-not-transferred`. Current built-in records
-that reach that state include
-obsolete V2 annotation arrows, instance references, the legacy `TL_Brep` alias, and
-ordinary `ON_Point`, `ON_LineCurve`, and `ON_ArcCurve` records. The V1 path
-also retains flat geometry typecodes `0x80400025`, `0x02000014`, `0x02000013`,
-`0x00400020`, `0x00200001`, `0x0200000f`, `0x00400010`, and `0x00800001`
-without neutral geometry. Some nonempty documents consequently produce no
-neutral geometry.
-
-**Need.** Inventory each listed UUID and V1 typecode against its source class,
-then distinguish an unsupported dispatch from a failed supported decode and
-add the missing typed reader or repair the failing reader. Ordinary point,
-line, arc, and Brep aliases must reach their owning geometry decoder and leave
-the retained state for every valid versioned payload.
+**Need.** Two witnesses of each V1 record that differ in one known annotation
+or render-mesh setting, and a neutral product definition that holds geometry
+without an occurrence.
 
 ### AN-01. Annotation style binding
 
@@ -721,15 +682,16 @@ the retained state for every valid versioned payload.
 appearance from?
 
 **Known.** Text, leader, text-dot, and dimension objects are PMI annotations
-(§18.1.1 and §20.3.1 of `rhino_3dm.md`). A dimension states its style
-reference as an option, and `dimension.style-unresolved` charges a modern
-style reference. A modern text states no text height or font, which its style
-gives. The horizontal direction of a text and its alignment stay in the native
-record.
+(§18.1.1 and §20.3.1 of `rhino_3dm.md`). A modern dimension states its style
+UUID as an option, and the style is a native record. A modern dimension or text
+states no text height or font, which its style gives. The displayed height is
+the style text height multiplied by a dimension scale and by the annotation
+scaling of the space. The horizontal direction of a text and its alignment
+stay in the native record.
 
-**Need.** Close dimension-style references against every versioned
-dimension-style table grammar, and state the text height, font, and number
-format that the style gives.
+**Need.** State the text height, font, and number format that the style gives,
+with the rule that selects the scale in model space, page space, and detail
+space.
 
 ### AN-02. Unit of a distance scale
 
@@ -773,22 +735,18 @@ the selected quad diagonal, or add a neutral mesh-face carrier that keeps the
 original face topology. The loss report alone cannot reconstruct which
 triangles belonged to one source face.
 
-### PR-01. Presentation and viewport records have no typed owner
+### PR-01. Viewport userdata of an application class has no typed owner
 
-**Question.** Which V1 presentation records and viewport userdata fields can
-enter typed CADIR presentation?
+**Question.** Which viewport userdata classes state a view property that a
+typed CADIR view can hold?
 
-**Known.** `legacy.rs:58-59` declares V1 presentation typecodes
-`0x02000005` (`TCODE_NAMED_VIEW`) and `0x02000006` (`TCODE_VIEWPORT`), which
-remain opaque records. `views.rs:1374-1420` frames
-viewport userdata and reports `viewport.userdata-dropped` when its content has
-no typed CADIR owner. Current documents therefore lose view- and
-presentation-specific behavior even when the records are bounded and readable.
+**Known.** `views.rs` frames viewport userdata and reports
+`viewport.userdata-dropped` for a class that has no registered reader. The
+class and the application UUID identify the owner of the payload. An
+application can store any payload, such as an XML document, in its own class.
 
-**Need.** Identify the fields owned by these records and map each field to a
-typed presentation or view carrier. Keep only genuinely application-owned
-suffixes opaque, with a field-specific loss rather than dropping the complete
-readable record semantically.
+**Need.** A published payload grammar for each class that states a view
+property. A class without one stays opaque with its loss.
 
 ### SD-01. SubD cache, texture, symmetry, and packing metadata is untyped
 
@@ -887,32 +845,13 @@ lists a loop of a type other than `Outer` at index `0`?
 **Known.** `brep.rs:745-754` checks `raw.loops[*outer].loop_type != RawLoopKind::Outer`
 and rejects the complete Brep topology with `topology.brep-fallback`
 (`face first loop is not outer`), retaining only decoded child carriers.
-Distinct from `BR-02` (invalid face surface slot), saved Breps can list an
+Saved Breps can list an
 inner, slit, curve-on-surface, or unknown loop first.
 
 **Need.** Save a valid trimmed Brep with multiple loops where the outer loop is
 not at index `0`, or isolate a Brep whose first loop is `Inner`/`Slit`/
 `Unknown`, and determine whether loop-array order is non-authoritative or
 whether the face is invalid in OpenNURBS.
-
-### DR-4065. Redundant `ON_InstanceDefinition` unit-detail fields contradicting the unit code
-
-**Question.** Which unit field is authoritative when an `ON_InstanceDefinition`
-unit-detail anonymous chunk stores a standard unit code (`unit != 11`) paired
-with a nonempty `custom_name` or a `meters_per_unit` value that disagrees with
-that unit code?
-
-**Known.** `instances.rs:446-474` reads `unit: u32`, `meters_per_unit: f64`,
-and `custom_name` (UTF-16 string) from the anonymous unit-detail chunk. When
-`unit != 11` and either `custom_name` is nonempty or the standard scale for
-`unit` differs from `meters_per_unit`, the decoder emits
-`container.redundant-field-repaired` and retains both `meters_per_unit` and
-`custom_name` verbatim.
-
-**Need.** Save a linked instance definition with a standard unit, change its
-unit system and custom name independently, and check which field OpenNURBS
-prefers when reopening the block with a mismatched `meters_per_unit` or
-nonempty `custom_name`.
 
 ### DR-4065A. Post-2006 `ON_Mesh` and `ON_Layer` fields omitted without a writer-version stamp
 
@@ -929,21 +868,17 @@ archive minor version alone does not gate those fields.
 to verify whether minor-gated framing alone safely distinguishes the present
 fields from older layouts without relying on the writer-version stamp.
 
-### DR-4065B. Unresolved material and parent color sources and nil object UUIDs
+### DR-4065B. Unresolved material and parent color sources
 
-**Question.** Which color value applies when an object's `ColorSource` is
-`Material` or `Parent` (for a definition member), and how should object
-identity behave when an object record stores a nil UUID?
+**Question.** Which color value applies when the `ColorSource` of an object is
+`Material`, or `Parent` for a definition member?
 
-**Known.** `objects.rs:1660-1670` leaves object color unresolved (`None`) and
-emits `container.scan-diagnostic` when `color_selector` is
-`ColorSource::Material`, or when `ColorSource::Parent` appears on a
-definition member. Saved archives also contain object records with the nil
-object UUID, which emit `container.scan-diagnostic`.
+**Known.** `objects.rs` leaves the object color unresolved and emits
+`container.scan-diagnostic` when the color selector is `ColorSource::Material`,
+or when `ColorSource::Parent` appears on a definition member.
 
 **Need.** Confirm the precedence chain for `ColorSource::Material` (material
-diffuse vs display color) and `ColorSource::Parent` on definition members,
-and define the neutral identity rule for objects serialized with a nil UUID.
+diffuse or display color) and for `ColorSource::Parent` on definition members.
 
 ### AN-4065. Dimension style overrides retained without application
 

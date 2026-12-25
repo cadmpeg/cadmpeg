@@ -380,6 +380,8 @@ impl<'r, 'a> Placements<'r, 'a> {
         Some(values)
     }
 
+    /// The frame of the twelve coordinates that an axis system stores, with
+    /// its x and y axes made perpendicular to its z axis.
     fn coordinates(&self, record: &NamedRecord<'a>) -> Option<FrameAt> {
         let [ox, oy, oz, axes @ ..] = self.scalars::<12>(record, "_Coord")?;
         let axis = |first: usize| {
@@ -387,7 +389,12 @@ impl<'r, 'a> Placements<'r, 'a> {
         };
         let [x, y, z] = [axis(0)?, axis(3)?, axis(6)?];
         let turned = x.as_raw().cross(*y.as_raw()) - *z.as_raw();
-        (turned.norm() <= AXIS_EPS).then_some(FrameAt {
+        if turned.norm() > AXIS_EPS {
+            return None;
+        }
+        let x = z.perpendicular_direction(*x.as_raw())?;
+        let y = UnitVector3::normalized(z.as_raw().cross(*x.as_raw()))?;
+        Some(FrameAt {
             origin: Vector3::new(ox, oy, oz),
             axes: [x, y, z],
         })

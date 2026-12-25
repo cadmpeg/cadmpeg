@@ -2,6 +2,8 @@
 //! The sheets and views of a file's layouts, and the dimensions, texts,
 //! leaders, and dots that lie on them or in model space.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationKey;
 use cadmpeg_ir::drawings::Drawing;
@@ -373,6 +375,9 @@ impl DecodeContext<'_> {
             Ok(()) => {
                 self.append_links(source_order, &links)?;
                 self.mark_decoded(source_order);
+                if let Some(style) = dimension.style_reference() {
+                    self.dimension_styles.push((source_order, style));
+                }
                 for (code, what) in projected.losses {
                     self.report.typed_losses.push(code.note(format_args!(
                         "the dimension of object record {source_order} does not state {what}"
@@ -384,6 +389,35 @@ impl DecodeContext<'_> {
                 source_order,
                 format_args!("dimension candidate rejected: {error}"),
             ),
+        }
+        Ok(())
+    }
+
+    /// Charges each dimension that names a style the installed dimension-style
+    /// arena does not hold.
+    pub(super) fn charge_unstored_dimension_styles(&mut self) -> Result<(), CodecError> {
+        if self.dimension_styles.is_empty() {
+            return Ok(());
+        }
+        let stored = self
+            .session
+            .document_mut()?
+            .native
+            .own_mut(self.token)
+            .arenas()
+            .get("dimension_styles")
+            .into_iter()
+            .flatten()
+            .filter_map(|style| Some(style.field("source_uuid")?.as_str()?.to_owned()))
+            .collect::<BTreeSet<_>>();
+        for (source_order, style) in std::mem::take(&mut self.dimension_styles) {
+            if !stored.contains(&style.to_string()) {
+                self.report
+                    .typed_losses
+                    .push(RhinoLossCode::DimensionStyleUnresolved.note(format_args!(
+                    "the dimension of object record {source_order} names dimension style {style}, which the document does not store"
+                )));
+            }
         }
         Ok(())
     }

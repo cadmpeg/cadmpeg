@@ -274,13 +274,13 @@ fn assert_install_follows_unit_binding(
 }
 
 #[test]
-fn linetype_install_retains_model_distances_without_physical_units() {
+fn linetype_install_retains_model_distances_without_a_unit_scale() {
     for (unit, always_model_distance, typed) in [
         (Some(2), true, true),
-        (Some(0), true, false),
+        (Some(0), true, true),
         (Some(255), true, false),
         (None, true, false),
-        (Some(0), false, true),
+        (Some(255), false, true),
         (None, false, true),
     ] {
         assert_install_follows_unit_binding(
@@ -300,7 +300,8 @@ fn modern_hatch_pattern_uses_its_explicit_unit_binding() {
     for (document_unit, pattern_unit, always_model_distances, typed, expected_base) in [
         (Some(2), 8, true, true, Some([25.4, 50.8])),
         (None, 8, true, true, Some([25.4, 50.8])),
-        (Some(0), 0, true, false, None),
+        (Some(0), 0, true, true, Some([1.0, 2.0])),
+        (Some(255), 0, true, false, None),
         (None, 255, true, false, None),
         (None, 8, false, true, Some([25.4, 50.8])),
         (Some(3), 8, false, true, Some([25.4, 50.8])),
@@ -431,7 +432,10 @@ fn solid_hatch_pattern_needs_no_length_binding() {
     bytes.extend(utf16_bytes("solid"));
     bytes.extend(utf16_bytes("solid fill"));
     bytes.extend([0x77; 16]);
-    for binding in [UnitBinding::Native, UnitBinding::Unavailable] {
+    for binding in [
+        UnitBinding::Millimeters(StandardUnit::Inches.into()),
+        UnitBinding::Unavailable,
+    ] {
         let pattern = with_test_context(&bytes, |ctx| {
             parse_hatch_pattern(ctx, &bytes, 0..bytes.len(), ArchiveVersion::V5, binding, 23)
         })
