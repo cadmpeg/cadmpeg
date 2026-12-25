@@ -206,14 +206,12 @@ fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(
-            &ctx,
-            "design_parameter_scopes",
-            std::slice::from_ref(&scope),
-        )
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        std::slice::from_ref(&scope),
+    )
+    .unwrap();
     let mut scopes = [scope];
     super::own_once(
         &ctx,
@@ -234,12 +232,9 @@ fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
             .as_slice(),
         std::slice::from_ref(&expected)
     );
-    let stored: Vec<DesignParameterScope> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "design_parameter_scopes")
-        .unwrap();
+    let stored: Vec<DesignParameterScope> =
+        crate::native::load_design_parameter_scopes(&ctx, ir.native.namespace_any("f3d").unwrap())
+            .unwrap();
     assert_eq!(
         stored[0].placed_occurrences.as_ref().unwrap().occurrences,
         [expected]
@@ -397,11 +392,14 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
             },
         );
     }
-    scoped
-        .native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_parameter_scopes", &[scope])
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(
+        &ctx,
+        scoped
+            .native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &[scope],
+    )
+    .unwrap();
     for row in scoped
         .model
         .occurrences

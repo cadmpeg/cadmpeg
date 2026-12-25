@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::zip_fixture::design_stream_archive;
-use cadmpeg_core::serde_erase::json;
 
 #[track_caller]
 fn assert_frame_unbound(
@@ -35,8 +34,9 @@ fn work_plane_binds_explicit_unmarked_and_identity_placements() {
         let losses = super::bind(std::slice::from_mut(&mut scope), &[placement]);
         assert!(losses.is_empty());
         assert_eq!(scope.work_plane_transform(), Some(expected));
-        let wire = json::to_value(&scope).unwrap();
-        let restored: DesignParameterScope = json::from_value(wire).unwrap();
+        let wire = crate::native::parameter_scope_to_json_value(&scope).unwrap();
+        let restored: DesignParameterScope =
+            crate::native::parameter_scope_from_json_value(wire).unwrap();
         assert_eq!(restored, scope);
     }
 }

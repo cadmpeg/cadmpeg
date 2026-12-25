@@ -779,6 +779,7 @@ impl DesignScopeTailFlags {
     /// `subject` names is read from these flags. `stateless` tells whether the
     /// feature commits no history state (f3d.md §3.1, "In every form, the state
     /// bytes").
+    #[cfg(test)]
     pub(crate) fn assumption_notes(
         &self,
         subject: &str,

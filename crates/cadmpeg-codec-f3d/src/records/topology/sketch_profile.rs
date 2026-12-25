@@ -108,17 +108,7 @@ impl DesignSketchProfileOperand {
             paired_byte_offset: self.paired_byte_offset,
         }
     }
-    pub(crate) fn flags_assumption_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
-        let [first, second] = self
-            .compact_tail_flags
-            .filter(|flags| flags.iter().any(|flag| *flag))?;
-        Some(crate::loss::F3dLossCode::FeatureSketchProfileFlagsAssumed.note(format!(
-            "Sketch-profile operand record {} has compact tail flags [{}, {}]; the flags are assumed not to change the profile interpretation.",
-            self.record_index,
-            u8::from(first),
-            u8::from(second),
-        )))
-    }
+    #[cfg(test)]
     pub(crate) fn member_kind_assumption_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
         self.has_assumed_member_kind().then(|| {
             crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
@@ -550,7 +540,7 @@ struct DesignSketchProfileRegionMemberWire {
     incidence_words_offset: u64,
 }
 
-const ASSUMED_MEMBER_KIND: u32 = 0;
+pub(crate) const ASSUMED_MEMBER_KIND: u32 = 0;
 
 fn valid_member_kind(kind: u32) -> bool {
     matches!(kind, ASSUMED_MEMBER_KIND | 2 | 3)

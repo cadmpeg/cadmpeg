@@ -253,9 +253,7 @@ fn archive(
     let timelines = synthetic_feature_timelines(&scopes);
     crate::test_support::with_decode_context(|ctx| {
         let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-        namespace
-            .set_arena(ctx, "design_parameter_scopes", &scopes)
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
@@ -518,10 +516,12 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     host.product_owner = Some(DesignScopeOwner::Component(component));
     let member = DesignParameterScope::empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10);
     crate::test_support::with_decode_context(|ctx| {
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-            .set_arena(ctx, "design_parameter_scopes", &[host, member])
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(
+            ctx,
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+            &[host, member],
+        )
+        .unwrap();
     });
     let (picks, losses) = projected(ir);
     let [pick] = picks.as_slice() else {
@@ -564,10 +564,12 @@ fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
     }
     let member = DesignParameterScope::empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10);
     crate::test_support::with_decode_context(|ctx| {
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-            .set_arena(ctx, "design_parameter_scopes", &[host, member])
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(
+            ctx,
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+            &[host, member],
+        )
+        .unwrap();
     });
     let (picks, losses) = projected(ir);
     assert!(picks.iter().all(|pick| pick.context.is_none()));

@@ -155,9 +155,7 @@ fn part_member_with_states() -> EditableDecodeResult {
         .ir
         .native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    namespace
-        .set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(&ctx, namespace, &scopes).unwrap();
     namespace
         .set_arena(&ctx, "design_feature_timelines", &[timeline(&[101, 102])])
         .unwrap();
@@ -255,9 +253,7 @@ fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
         .ir
         .native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    namespace
-        .set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(&ctx, namespace, &scopes).unwrap();
     namespace
         .set_arena(&ctx, "design_feature_timelines", &[timeline(&[50, 101])])
         .unwrap();

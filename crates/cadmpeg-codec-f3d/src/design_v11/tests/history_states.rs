@@ -44,9 +44,7 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
-        namespace
-            .set_arena(ctx, "design_parameter_scopes", &scopes)
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
         namespace
             .set_arena(
                 ctx,
@@ -109,9 +107,7 @@ fn the_timeline_of_a_flat_pattern_is_the_later_one() {
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
-        namespace
-            .set_arena(ctx, "design_parameter_scopes", &scopes)
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
         namespace
             .set_arena(
                 ctx,
@@ -297,12 +293,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
                 &[timeline(STREAM, 0, &[30])],
             )
             .unwrap();
-        namespace
-            .set_arena(
-                &ctx,
-                "design_parameter_scopes",
-                std::slice::from_ref(&combine),
-            )
+        crate::native::set_parameter_scopes_arena(&ctx, namespace, std::slice::from_ref(&combine))
             .unwrap();
         namespace
             .set_arena(
@@ -694,13 +685,12 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 &records.design_feature_timelines,
             )
             .unwrap();
-        namespace
-            .set_arena(
-                &ctx,
-                "design_parameter_scopes",
-                &records.design_parameter_scopes,
-            )
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(
+            &ctx,
+            namespace,
+            &records.design_parameter_scopes,
+        )
+        .unwrap();
         namespace
             .set_arena(
                 &ctx,

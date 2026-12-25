@@ -109,9 +109,7 @@ fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
     let mut losses = Vec::new();
     let stored = crate::test_support::with_decode_context(|ctx| {
         let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-        native
-            .set_arena(ctx, "design_parameter_scopes", &scopes)
-            .unwrap();
+        crate::native::set_parameter_scopes_arena(ctx, native, &scopes).unwrap();
         native
             .set_arena(ctx, "design_parameters", &parameters)
             .unwrap();

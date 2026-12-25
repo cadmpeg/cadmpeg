@@ -549,10 +549,12 @@ fn decoded_origin_group(
         sub.clone(),
     ));
     let mut scopes = vec![record];
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &scopes,
+    )
+    .unwrap();
     let mut losses = Vec::new();
     crate::design::assembly::rigid_group_poses::state_member_poses(
         &ctx,

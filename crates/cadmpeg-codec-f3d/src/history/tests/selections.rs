@@ -314,7 +314,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
 #[test]
 fn compact_transition_fallback_is_scoped_to_each_operand_group() {
     let scope: crate::records::feature::scope::DesignParameterScope =
-        json_wire::from_value(cadmpeg_core::json!({
+        crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
             "id": "f3d:test:scope",
             "byte_offset": 0,
             "class_tag": "300",
@@ -1335,27 +1335,28 @@ fn edge_identity_history_ignores_nested_record_and_group_identity_collisions() {
     };
     use cadmpeg_core::serde_erase::json as json_wire;
 
-    let scope: DesignParameterScope = json_wire::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:scope",
-        "byte_offset": 0,
-        "class_tag": "300",
-        "record_index": 1,
-        "frame_length": 200,
-        "kind": "Fillet",
-        "kind_offset": 32,
-        "feature_ordinal": 1,
-        "feature_ordinal_offset": 128,
-        "history_state_id": 8,
-        "history_state_id_offset": 24,
-        "previous_history_state_id": 7,
-        "previous_history_state_id_offset": 158,
-        "reference_count_offset": 9,
-        "reference_members": [2],
-        "reference_member_offsets": [14],
-        "paired_class_tag": "261",
-        "paired_byte_offset": 200
-    }))
-    .unwrap();
+    let scope: DesignParameterScope =
+        crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
+            "id": "f3d:test:scope",
+            "byte_offset": 0,
+            "class_tag": "300",
+            "record_index": 1,
+            "frame_length": 200,
+            "kind": "Fillet",
+            "kind_offset": 32,
+            "feature_ordinal": 1,
+            "feature_ordinal_offset": 128,
+            "history_state_id": 8,
+            "history_state_id_offset": 24,
+            "previous_history_state_id": 7,
+            "previous_history_state_id_offset": 158,
+            "reference_count_offset": 9,
+            "reference_members": [2],
+            "reference_member_offsets": [14],
+            "paired_class_tag": "261",
+            "paired_byte_offset": 200
+        }))
+        .unwrap();
     let operand = |record_index: u32, local_id: u64| {
         json_wire::from_value::<DesignEdgeIdentityOperand>(cadmpeg_core::json!({
             "id": format!("f3d:test:identity#{record_index}"),

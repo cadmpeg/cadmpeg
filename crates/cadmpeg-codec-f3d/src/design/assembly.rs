@@ -2189,8 +2189,10 @@ mod tests {
             design_parameter_scopes: omitted_scopes.clone(),
             ..Default::default()
         };
-        let restored: crate::native::F3dNative =
-            json::from_value(json::to_value(native).unwrap()).unwrap();
+        let restored: crate::native::F3dNative = crate::native::native_from_json_value(
+            crate::native::native_to_json_value(&native).unwrap(),
+        )
+        .unwrap();
         assert_eq!(restored.design_parameter_scopes, omitted_scopes);
         assert_eq!(restored.xref_references, [omitted]);
         let kept = instances(&restored.xref_references);

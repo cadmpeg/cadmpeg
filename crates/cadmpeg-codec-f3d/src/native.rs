@@ -3190,5 +3190,273 @@ impl F3dNative {
     }
 }
 
+macro_rules! arena_loaders {
+    ($($fn_name:ident => $arena:expr => $record:ty;)+) => {
+        $(
+            pub(crate) fn $fn_name(
+                ctx: &DecodeContext<'_>,
+                namespace: &cadmpeg_ir::NativeNamespace,
+            ) -> Result<Vec<$record>, cadmpeg_ir::NativeConvertError> {
+                namespace.arena_as_for_decode(ctx, $arena)
+            }
+        )+
+    };
+}
+
+macro_rules! arena_iters {
+    ($($fn_name:ident => $arena:expr => $record:ty;)+) => {
+        $(
+            pub(crate) fn $fn_name<'a>(
+                ctx: &'a DecodeContext<'_>,
+                namespace: &'a cadmpeg_ir::NativeNamespace,
+            ) -> impl Iterator<Item = Result<$record, cadmpeg_ir::NativeConvertError>> + 'a {
+                namespace.arena_iter_as_for_decode(ctx, $arena)
+            }
+        )+
+    };
+}
+
+arena_loaders! {
+    load_asm_histories => "asm_histories" => AsmHistory;
+    load_construction_recipes => "construction_recipes" => ConstructionRecipe;
+    load_persistent_design_links => "persistent_design_links" => PersistentDesignLink;
+    load_design_feature_timelines => "design_feature_timelines" => DesignFeatureTimeline;
+    load_design_new_components => "design_new_components" => DesignNewComponent;
+    load_design_timeline_groups => "design_timeline_groups" => DesignTimelineGroup;
+    load_design_types => "design_types" => SegmentType;
+    load_design_parameter_owners => "design_parameter_owners" => DesignParameterOwner;
+    load_design_parameters => "design_parameters" => DesignParameter;
+    load_design_parameter_scopes => "design_parameter_scopes" => DesignParameterScope;
+    load_design_dimension_annotation_frames => "design_dimension_annotation_frames" => DesignDimensionAnnotationFrame;
+    load_design_dimension_presentation_frames => "design_dimension_presentation_frames" => DesignDimensionPresentationFrame;
+    load_design_dimension_locus_pairs => "design_dimension_locus_pairs" => crate::records::dimensions::DesignDimensionLocusPair;
+    load_design_dimension_null_locus_pairs => "design_dimension_null_locus_pairs" => crate::records::dimension_null_locus_wire::Entry;
+    load_design_construction_operand_groups => "design_construction_operand_groups" => DesignConstructionOperandGroup;
+    load_design_face_operands => "design_face_operands" => DesignFaceOperand;
+    load_design_body_recipe_operands => "design_body_recipe_operands" => DesignBodyRecipeOperand;
+    load_design_face_source_groups => "design_face_source_groups" => DesignFaceSourceGroup;
+    load_design_entity_selection_operands => "design_entity_selection_operands" => DesignEntitySelectionOperand;
+    load_design_profile_curve_selections => "design_profile_curve_selections" => crate::records::topology::entity_selection::DesignProfileCurveSelection;
+    load_design_edge_identity_operands => "design_edge_identity_operands" => DesignEdgeIdentityOperand;
+    load_design_edge_operands => "design_edge_operands" => DesignEdgeOperand;
+    load_design_edge_treatment_vertex_operands => "design_edge_treatment_vertex_operands" => DesignEdgeTreatmentVertexOperand;
+    load_design_fillet_radius_groups => "design_fillet_radius_groups" => DesignFilletRadiusGroup;
+    load_design_surface_trim_operations => "design_surface_trim_operations" => DesignSurfaceTrimOperation;
+    load_design_placement_constructions => "design_placement_constructions" => DesignPlacementConstruction;
+    load_design_sketch_placements => "design_sketch_placements" => DesignSketchPlacement;
+    load_sketch_curve_identities => "sketch_curve_identities" => SketchCurveIdentity;
+    load_sketch_points => "sketch_points" => SketchPoint;
+    load_sketch_texts => "sketch_texts" => SketchText;
+    load_sketch_surfaces => "sketch_surfaces" => SketchSurface;
+    load_sketch_relations => "sketch_relations" => SketchRelation;
+    load_sketch_derivations => "sketch_derivations" => SketchDerivation;
+    load_design_parameter_companions => "design_parameter_companions" => DesignParameterCompanion;
+    load_design_dimension_locus_groups => "design_dimension_locus_groups" => DesignDimensionLocusGroup;
+    load_design_dimension_recipe_records => "design_dimension_recipe_records" => DesignDimensionRecipeRecord;
+    load_design_sheet_metal_settings => "design_sheet_metal_settings" => crate::records::sheet_metal_settings::DesignSheetMetalSettings;
+    load_design_body_bindings => "design_body_bindings" => DesignBodyBinding;
+    load_design_joint_motions => "design_joint_motions" => crate::records::feature::joint_motion::DesignJointMotion;
+    load_design_canvas_images => "design_canvas_images" => DesignCanvasImage;
+    load_design_decal_images => "design_decal_images" => DesignDecalImage;
+    load_design_mesh_features => "design_mesh_features" => DesignMeshFeature;
+    load_design_inline_meshes => "design_inline_meshes" => DesignInlineMesh;
+    load_design_component_occurrences => "design_component_occurrences" => DesignComponentOccurrence;
+    load_design_component_naming_spaces => "design_component_naming_spaces" => DesignComponentNamingSpace;
+    load_design_configurations => "design_configurations" => DesignConfiguration;
+    load_xref_references => "xref_references" => XrefReference;
+    load_xref_designs => "xref_designs" => XrefDesign;
+    load_body_visibilities => "body_visibilities" => BodyVisibility;
+    load_cam_setups => "cam_setups" => ManufacturingSetup;
+    load_cam_operations => "cam_operations" => ManufacturingOperation;
+    load_cam_tools => "cam_tools" => ManufacturingTool;
+    load_display_poses => "display_poses" => crate::records::scene::DisplayPose;
+}
+
+arena_iters! {
+    iter_component_occurrences => "design_component_occurrences" => DesignComponentOccurrence;
+    iter_xref_references => "xref_references" => XrefReference;
+    iter_xref_designs => "xref_designs" => XrefDesign;
+    iter_parameter_scopes => "design_parameter_scopes" => DesignParameterScope;
+    iter_parameters => "design_parameters" => DesignParameter;
+    iter_design_types => "design_types" => SegmentType;
+    iter_component_naming_spaces => "design_component_naming_spaces" => DesignComponentNamingSpace;
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_scope_row_label,
+    crate::records::identity::Located<String>,
+    "label"
+);
+
+/// Minimal projection of a `design_parameter_scopes` row used by external-derive joins.
+#[derive(Deserialize)]
+pub(crate) struct ScopeRow {
+    pub(crate) id: String,
+    pub(crate) record_index: u64,
+    #[serde(default)]
+    pub(crate) kind: String,
+    /// The custom label that the scope tail stores.
+    #[serde(default, deserialize_with = "deserialize_scope_row_label")]
+    pub(crate) label: Option<crate::records::identity::Located<String>>,
+}
+
+pub(crate) fn load_scope_rows(
+    ctx: &DecodeContext<'_>,
+    namespace: &cadmpeg_ir::NativeNamespace,
+) -> Result<Vec<ScopeRow>, cadmpeg_ir::NativeConvertError> {
+    namespace.arena_as_for_decode(ctx, "design_parameter_scopes")
+}
+
+fn reload_arena_for_validate<T: serde::de::DeserializeOwned>(
+    decode: &DecodeContext<'_>,
+    namespace: &cadmpeg_ir::NativeNamespace,
+    name: &str,
+    fragment: bool,
+) -> Result<Vec<T>, cadmpeg_core::CodecError> {
+    if !fragment {
+        return namespace
+            .arena_as_for_decode(decode, name)
+            .map_err(Into::into);
+    }
+    let mut records = Vec::new();
+    for record in namespace.arena_iter_as_for_decode(decode, name) {
+        match record {
+            Ok(record) => records.push(record),
+            Err(error) => {
+                let error = cadmpeg_core::CodecError::from(error);
+                if matches!(error, cadmpeg_core::CodecError::ResourceLimit(_)) {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Ok(records)
+}
+
+pub(crate) fn load_face_operands_for_validate(
+    decode: &DecodeContext<'_>,
+    namespace: &cadmpeg_ir::NativeNamespace,
+    fragment: bool,
+) -> Result<Vec<DesignFaceOperand>, cadmpeg_core::CodecError> {
+    reload_arena_for_validate(decode, namespace, "design_face_operands", fragment)
+}
+
+pub(crate) fn load_edge_operands_for_validate(
+    decode: &DecodeContext<'_>,
+    namespace: &cadmpeg_ir::NativeNamespace,
+    fragment: bool,
+) -> Result<Vec<DesignEdgeOperand>, cadmpeg_core::CodecError> {
+    reload_arena_for_validate(decode, namespace, "design_edge_operands", fragment)
+}
+
+pub(crate) fn load_edge_treatment_vertex_operands_for_validate(
+    decode: &DecodeContext<'_>,
+    namespace: &cadmpeg_ir::NativeNamespace,
+    fragment: bool,
+) -> Result<Vec<DesignEdgeTreatmentVertexOperand>, cadmpeg_core::CodecError> {
+    reload_arena_for_validate(
+        decode,
+        namespace,
+        "design_edge_treatment_vertex_operands",
+        fragment,
+    )
+}
+
+pub(crate) fn load_edge_identity_operands_for_validate(
+    decode: &DecodeContext<'_>,
+    namespace: &cadmpeg_ir::NativeNamespace,
+    fragment: bool,
+) -> Result<Vec<DesignEdgeIdentityOperand>, cadmpeg_core::CodecError> {
+    reload_arena_for_validate(decode, namespace, "design_edge_identity_operands", fragment)
+}
+
+pub(crate) fn load_body_recipe_operands_for_validate(
+    decode: &DecodeContext<'_>,
+    namespace: &cadmpeg_ir::NativeNamespace,
+    fragment: bool,
+) -> Result<Vec<DesignBodyRecipeOperand>, cadmpeg_core::CodecError> {
+    reload_arena_for_validate(decode, namespace, "design_body_recipe_operands", fragment)
+}
+
+#[cfg(test)]
+pub(crate) fn load_body_visibilities_raw(
+    namespace: &cadmpeg_ir::NativeNamespace,
+) -> Result<Vec<BodyVisibility>, cadmpeg_ir::NativeConvertError> {
+    namespace.arena_as("body_visibilities")
+}
+
+#[cfg(test)]
+pub(crate) fn load_configurations_raw(
+    namespace: &cadmpeg_ir::NativeNamespace,
+) -> Result<Vec<DesignConfiguration>, cadmpeg_ir::NativeConvertError> {
+    namespace.arena_as("design_configurations")
+}
+
+#[cfg(test)]
+pub(crate) fn load_xref_references_raw(
+    namespace: &cadmpeg_ir::NativeNamespace,
+) -> Result<Vec<XrefReference>, cadmpeg_ir::NativeConvertError> {
+    namespace.arena_as("xref_references")
+}
+
+#[cfg(test)]
+pub(crate) fn load_component_occurrences_raw(
+    namespace: &cadmpeg_ir::NativeNamespace,
+) -> Result<Vec<DesignComponentOccurrence>, cadmpeg_ir::NativeConvertError> {
+    namespace.arena_as("design_component_occurrences")
+}
+
+#[cfg(test)]
+pub(crate) fn load_cam_tool_documents_raw(
+    namespace: &cadmpeg_ir::NativeNamespace,
+) -> Result<Vec<crate::records::cam::CamToolDocument>, cadmpeg_ir::NativeConvertError> {
+    namespace.arena_as("cam_tool_documents")
+}
+
+#[cfg(test)]
+pub(crate) fn arena_json_values(
+    namespace: &cadmpeg_ir::NativeNamespace,
+    name: &str,
+) -> Result<Vec<serde_json::Value>, cadmpeg_ir::NativeConvertError> {
+    namespace.arena_as(name)
+}
+
+#[cfg(test)]
+pub(crate) fn native_to_json_value(
+    native: &F3dNative,
+) -> Result<serde_json::Value, serde_json::Error> {
+    cadmpeg_core::serde_erase::json::to_value(native)
+}
+
+#[cfg(test)]
+pub(crate) fn native_from_json_value(
+    value: serde_json::Value,
+) -> Result<F3dNative, serde_json::Error> {
+    cadmpeg_core::serde_erase::json::from_value(value)
+}
+
+#[cfg(test)]
+pub(crate) fn parameter_scope_to_json_value(
+    scope: &DesignParameterScope,
+) -> Result<serde_json::Value, serde_json::Error> {
+    cadmpeg_core::serde_erase::json::to_value(scope)
+}
+
+#[cfg(test)]
+pub(crate) fn parameter_scope_from_json_value(
+    value: serde_json::Value,
+) -> Result<DesignParameterScope, serde_json::Error> {
+    cadmpeg_core::serde_erase::json::from_value(value)
+}
+
+#[cfg(test)]
+pub(crate) fn set_parameter_scopes_arena(
+    ctx: &DecodeContext<'_>,
+    namespace: &mut cadmpeg_ir::NativeNamespace,
+    scopes: &[DesignParameterScope],
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    namespace.set_arena(ctx, "design_parameter_scopes", scopes)
+}
+
 #[cfg(test)]
 mod tests;

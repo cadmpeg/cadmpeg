@@ -124,9 +124,9 @@ fn native_normal_state_composes_with_boundaries_and_validates_its_owner_and_offs
             model_reference: 353,
         });
     }
-    let wire = json::to_value(&scope).unwrap();
+    let wire = crate::native::parameter_scope_to_json_value(&scope).unwrap();
     assert_eq!(
-        json::from_value::<DesignParameterScope>(wire.clone()).unwrap(),
+        crate::native::parameter_scope_from_json_value(wire.clone()).unwrap(),
         scope
     );
     for field in ["kind", "surface_patch_normal"] {
@@ -136,9 +136,9 @@ fn native_normal_state_composes_with_boundaries_and_validates_its_owner_and_offs
         } else {
             serde_json::Value::Null
         };
-        assert!(json::from_value::<DesignParameterScope>(invalid).is_err());
+        assert!(crate::native::parameter_scope_from_json_value(invalid).is_err());
     }
     let mut invalid = wire;
     invalid["surface_patch_normal"]["reversed"]["offset"] = cadmpeg_core::json!(32);
-    assert!(json::from_value::<DesignParameterScope>(invalid).is_err());
+    assert!(crate::native::parameter_scope_from_json_value(invalid).is_err());
 }

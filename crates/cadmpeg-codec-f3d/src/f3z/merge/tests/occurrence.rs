@@ -267,11 +267,10 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     )
     .unwrap();
 
-    let merged_visibility: Vec<BodyVisibility> = root
-        .namespace_any("f3d")
-        .expect("merged f3d namespace")
-        .arena_as("body_visibilities")
-        .expect("read merged visibility arena");
+    let merged_visibility: Vec<BodyVisibility> = crate::native::load_body_visibilities_raw(
+        root.namespace_any("f3d").expect("merged f3d namespace"),
+    )
+    .expect("read merged visibility arena");
     assert_eq!(
         merged_visibility[0].id(),
         "f3d:role/occurrence-0@Design/BulkStream.dat:body-visibility#3"
@@ -283,11 +282,10 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     assert_eq!(merged_visibility[0].stream(), "Design/BulkStream.dat");
     assert_eq!(merged_visibility[0].browser_node_entity, 2);
 
-    let merged_configurations: Vec<DesignConfiguration> = root
-        .namespace_any("f3d")
-        .expect("merged f3d namespace")
-        .arena_as("design_configurations")
-        .expect("read merged configuration arena");
+    let merged_configurations: Vec<DesignConfiguration> = crate::native::load_configurations_raw(
+        root.namespace_any("f3d").expect("merged f3d namespace"),
+    )
+    .expect("read merged configuration arena");
     assert_eq!(
         merged_configurations[0].id(),
         "f3d:role/occurrence-0@configuration:entry#Design/table.dsgcfg"

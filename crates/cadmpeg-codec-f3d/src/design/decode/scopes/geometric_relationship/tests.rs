@@ -3,7 +3,6 @@
 use super::*;
 use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::records::identity::ReferenceRun;
-use cadmpeg_core::serde_erase::json;
 const SCOPE: u32 = 100;
 const ROOT_TABLE: u32 = 200;
 const TABLE_A: u32 = 201;
@@ -353,14 +352,14 @@ fn payload_survives_serialization_and_rejects_an_empty_constraint_run() {
         panic!("GeometricRelationship scope");
     };
     *slot = Some(relationship);
-    let saved = json::to_value(&scope).unwrap();
+    let saved = crate::native::parameter_scope_to_json_value(&scope).unwrap();
     assert_eq!(
-        json::from_value::<DesignParameterScope>(saved.clone()).unwrap(),
+        crate::native::parameter_scope_from_json_value(saved.clone()).unwrap(),
         scope
     );
     let mut malformed = saved;
     malformed["geometric_relationship"]["constraints"] = cadmpeg_core::json!([]);
-    assert!(json::from_value::<DesignParameterScope>(malformed).is_err());
+    assert!(crate::native::parameter_scope_from_json_value(malformed).is_err());
 }
 
 fn table_of_locator(write: impl FnOnce(&mut Stream)) -> Option<u32> {
