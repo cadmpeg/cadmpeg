@@ -9,7 +9,6 @@ use std::ops::Range;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
@@ -55,15 +54,11 @@ pub(crate) struct PatternDirection {
 
 impl PatternDirection {
     pub(crate) fn of_line(line: &WalkedLine) -> Option<Self> {
-        const NATIVE_TO_IR: f64 = 1000.0;
-        let [length, x, y, z, along @ ..] = line.held;
-        let [x, y, z] = [x, y, z].map(|value| value * NATIVE_TO_IR);
-        let origin = FinitePoint3::new(Point3::new(x, y, z))?;
-        let line = UnitVector3::normalized(Vector3::new(along[0], along[1], along[2]))?;
+        let AxisValue { origin, direction } = line.held.axis()?;
         Some(Self {
-            line,
+            line: direction,
             reversed: None,
-            segment: line_segment(origin, line, length),
+            segment: line_segment(origin, direction, line.held.length),
         })
     }
 }

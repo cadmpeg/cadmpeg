@@ -49,18 +49,29 @@ const PATH_SEPARATOR: &str = " > ";
 
 const SINGLE_PRECISION_TOLERANCE: f64 = 1.0e-5;
 
+/// Arguments for `query assembly`.
 #[derive(Debug, Args)]
 pub(crate) struct AssemblyArgs {
+    /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
     #[arg(value_name = "FILE")]
     file: PathBuf,
+    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
+    /// Product definition: exact id, label, source name, or unique id suffix.
+    /// The walk starts at this definition.
     #[arg(long, value_name = "ID")]
     scope: Option<String>,
+    /// Configuration: exact id, name, or unique id suffix.
+    ///
+    /// The configuration applies to occurrences whose owner scope holds it.
+    /// Other scopes keep their active configuration.
     #[arg(long, value_name = "ID")]
     config: Option<String>,
+    /// Print one row per prototype instead of one row per occurrence.
     #[arg(long)]
     bom: bool,
+    /// Native decode selection.
     #[command(flatten)]
     decode: super::load::QueryDecodeArgs,
 }
