@@ -389,24 +389,14 @@ fn bounded_cone_frame(
         .chain(origin)
         .map(f64::abs)
         .fold(1.0, f64::max);
-    let lower_angle = bounds[0].rem_euclid(std::f64::consts::TAU);
-    let upper_angle = lower_angle + bounds[2] - bounds[0];
     for coordinate in 0..3 {
         let mut min = f64::INFINITY;
         let mut max = f64::NEG_INFINITY;
-        let stationary = transverse[coordinate].atan2(reference[coordinate]);
-        let angles = [
-            lower_angle,
-            upper_angle,
-            stationary,
-            stationary + std::f64::consts::PI,
-        ];
-        for candidate in angles {
-            let candidate =
-                lower_angle + (candidate - lower_angle).rem_euclid(std::f64::consts::TAU);
-            if candidate > upper_angle + EPS_INLINE_WITNESS {
-                continue;
-            }
+        for candidate in super::arc_extreme_angles(
+            reference[coordinate],
+            transverse[coordinate],
+            [bounds[0], bounds[2]],
+        ) {
             let radial =
                 reference[coordinate] * candidate.cos() + transverse[coordinate] * candidate.sin();
             for v in [bounds[1], bounds[3]] {

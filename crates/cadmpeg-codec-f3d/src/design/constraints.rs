@@ -1003,6 +1003,7 @@ pub(crate) fn spatial_fixed_point_constraints(
                     definition: Definition::Fixed {
                         entity: entity.id().clone(),
                     },
+                    driving: None,
                     native_ref: Some(point.id.clone()),
                 }
             })

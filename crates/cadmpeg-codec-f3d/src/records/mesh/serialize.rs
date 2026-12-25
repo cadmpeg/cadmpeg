@@ -228,7 +228,8 @@ impl Serialize for TextureRef<'_> {
             filename_record_reference_offset: u64,
             filename: &'a str,
             filename_offset: u64,
-            archive_entry_name: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            archive_entry_name: Option<&'a str>,
             asset: &'a super::AssetId,
         }
         let resource = self.resource;

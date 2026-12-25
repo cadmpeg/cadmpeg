@@ -330,8 +330,6 @@ pub(crate) mod b_curve_short {
 /// Offsets are relative to the byte after the type tag and the optional envelope escape, with a short XMT. The values start at +6.
 /// ```
 pub(crate) mod bspline_vertices_header {
-    /// Record length in bytes. Spec §6.7.
-    pub(crate) const LEN: usize = 6;
     /// Offset of `count` (`u32`, big-endian). Spec §6.7.
     pub(crate) const COUNT: usize = 0;
     /// Offset of `xmt` (`xmt_ref`). Spec §6.7.

@@ -1727,10 +1727,10 @@ struct CircularPatternPayload {
     seed_kind: Located<u32>,
 }
 
-/// The controls of the one pattern payload that names the count owner, the total-angle owner, and the axis
-/// record of `scope`. The payload reads only when its reference, entry, and
-/// instance runs end at the suffix, and each key is distinct and names an
-/// instance other than the seed.
+/// The controls of the one pattern payload that names the count owner, the
+/// total-angle owner, and the axis record of `scope`. The payload reads only
+/// when its reference, entry, and instance runs end at the suffix, and each key
+/// is distinct and names an instance other than the seed.
 fn exact_circular_pattern_payload(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

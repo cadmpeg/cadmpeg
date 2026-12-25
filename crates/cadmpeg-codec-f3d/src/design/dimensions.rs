@@ -3154,6 +3154,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                 id: constraint.id,
                 sketch,
                 definition,
+                driving: constraint.driving,
                 native_ref: constraint.native_ref,
             })
         })();
@@ -3263,6 +3264,7 @@ pub(crate) fn project_spatial_dimension_constraints(
             id: crate::ids::neutral_dimension_constraint_id(parameter_id, "companion-payload"),
             sketch,
             definition,
+            driving: parameter.driving(),
             native_ref: Some(constraint_native_ref),
         });
     }

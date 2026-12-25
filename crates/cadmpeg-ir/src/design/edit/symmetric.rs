@@ -26,11 +26,10 @@ use crate::design::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, T
 use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId, SurfaceId};
+use crate::ids::{BodyId, FaceId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::topology::Face;
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, UnitVector3};
 use crate::CadIr;
@@ -347,114 +346,6 @@ fn signed_plane_offset(
     distance.is_finite().then_some(distance)
 }
 
-struct TopologyPlaneIndex<'a> {
-    faces: HashMap<&'a FaceId, &'a Face>,
-    surfaces: HashMap<&'a SurfaceId, &'a crate::geometry::Surface>,
-    shell_to_body: HashMap<&'a ShellId, &'a BodyId>,
-    body_transforms: HashMap<&'a BodyId, Transform>,
-    parallel_offsets_all: Vec<f64>,
-    parallel_offsets_by_body: HashMap<&'a BodyId, Vec<f64>>,
-    face_parallel_offset: HashMap<&'a FaceId, (f64, Option<&'a BodyId>)>,
-}
-
-impl<'a> TopologyPlaneIndex<'a> {
-    fn raw(topo: &'a Topology) -> Self {
-        let faces = topo.faces.iter().map(|f| (&f.id, f)).collect();
-        let surfaces = topo.surfaces.iter().map(|s| (&s.id, s)).collect();
-        let body_transforms = topo
-            .bodies
-            .iter()
-            .filter_map(|b| b.transform.map(|t| (&b.id, t)))
-            .collect();
-        let region_to_body: HashMap<&RegionId, &BodyId> =
-            topo.regions.iter().map(|r| (&r.id, &r.body)).collect();
-        let shell_to_body = topo
-            .shells
-            .iter()
-            .filter_map(|sh| region_to_body.get(&sh.region).map(|&bid| (&sh.id, bid)))
-            .collect();
-        Self {
-            faces,
-            surfaces,
-            shell_to_body,
-            body_transforms,
-            parallel_offsets_all: Vec::new(),
-            parallel_offsets_by_body: HashMap::new(),
-            face_parallel_offset: HashMap::new(),
-        }
-    }
-
-    fn new(
-        topo: &'a Topology,
-        axis: UnitVector3,
-        ref_origin: FinitePoint3,
-        angular_sin_tol: f64,
-    ) -> Self {
-        let mut index = Self::raw(topo);
-        for face in &topo.faces {
-            if let Some((f_orig, f_norm, body_id)) = index.face_plane(&face.id) {
-                if let Some(d) =
-                    signed_plane_offset((ref_origin, axis), (f_orig, f_norm), angular_sin_tol)
-                {
-                    index.face_parallel_offset.insert(&face.id, (d, body_id));
-                    index.parallel_offsets_all.push(d);
-                    if let Some(bid) = body_id {
-                        index
-                            .parallel_offsets_by_body
-                            .entry(bid)
-                            .or_default()
-                            .push(d);
-                    }
-                }
-            }
-        }
-        index
-    }
-
-    fn face_plane(
-        &self,
-        face_id: &FaceId,
-    ) -> Option<(FinitePoint3, UnitVector3, Option<&'a BodyId>)> {
-        let face = self.faces.get(face_id)?;
-        let surface = self.surfaces.get(&face.surface)?;
-        let solved = match &surface.geometry {
-            SurfaceGeometry::Solved(sg) => sg,
-            SurfaceGeometry::Procedural {
-                cache: Some(sg), ..
-            } => sg,
-            SurfaceGeometry::Procedural { cache: None, .. } => return None,
-        };
-        let (local_plane, surf_tx) = leaf_plane(solved)?;
-        let body_id = self.shell_to_body.get(&face.shell).copied();
-        let local_normal = UnitVector3::new(*local_plane.frame().axis().as_raw())?;
-        let combined_tx = match (
-            body_id.and_then(|bid| self.body_transforms.get(bid)),
-            surf_tx,
-        ) {
-            (Some(&btx), Some(stx)) => btx.compose(stx).ok()?,
-            (Some(&btx), None) => btx,
-            (None, Some(stx)) => stx,
-            (None, None) => {
-                return Some((local_plane.origin(), local_normal, body_id));
-            }
-        };
-        let origin = combined_tx.apply_point(local_plane.origin().into())?;
-        let normal = combined_tx.apply_normal(*local_plane.frame().axis().as_raw())?;
-        Some((origin, normal, body_id))
-    }
-
-    fn plane_offset(&self, face_id: &FaceId) -> Option<(f64, Option<&'a BodyId>)> {
-        self.face_parallel_offset.get(face_id).copied()
-    }
-
-    fn has_plane_near(&self, offset: f64, body_id: Option<&BodyId>, linear_tol: f64) -> bool {
-        let list = body_id
-            .and_then(|bid| self.parallel_offsets_by_body.get(bid))
-            .unwrap_or(&self.parallel_offsets_all);
-        list.iter().any(|&d| (d - offset).abs() <= linear_tol)
-    }
-}
-
 fn leaf_plane(mut sg: &SolvedSurfaceGeometry) -> Option<(&PlaneSurface, Option<Transform>)> {
     let mut tx: Option<Transform> = None;
     loop {
@@ -471,37 +362,6 @@ fn leaf_plane(mut sg: &SolvedSurfaceGeometry) -> Option<(&PlaneSurface, Option<T
             _ => return None,
         }
     }
-}
-
-fn candidate_matches(
-    half_span: f64,
-    new_caps: &[(f64, Option<&BodyId>)],
-    before_index: &TopologyPlaneIndex<'_>,
-    allows_split_faces: bool,
-    linear_tol: f64,
-) -> bool {
-    let mut saw_pos = false;
-    let mut saw_neg = false;
-    for &(d, body_id) in new_caps {
-        let near_pos = (d - half_span).abs() <= linear_tol;
-        let near_neg = (d + half_span).abs() <= linear_tol;
-        if near_pos {
-            saw_pos = true;
-        }
-        if near_neg {
-            saw_neg = true;
-        }
-        if !near_pos && !near_neg {
-            // For a Boolean join/cut/intersect, existing planar target faces split
-            // by the tool retain their plane offset on the modified body. Any
-            // new parallel face on a plane not already in the input state (or on
-            // a NewBody extrusion) is an off-center/conflicting cap.
-            if !allows_split_faces || !before_index.has_plane_near(d, body_id, linear_tol) {
-                return false;
-            }
-        }
-    }
-    saw_pos && saw_neg
 }
 
 /// The place of a scope in the design and of a current state in the scope.
@@ -1141,47 +1001,27 @@ impl<'a> StateSources<'a> {
     fn measure(&self, query: &SymmetricQuery<'a>) -> Option<SymmetricMeasure> {
         let after_topo = self.records(query.after)?;
         let before_topo = self.records(query.before)?;
-        let before_planes = TopologyPlaneIndex::raw(&before_topo);
+        let before = PlaneTopoState::from_topology(&before_topo);
+        let after = PlaneTopoState::from_topology(&after_topo);
         let (origin_point, axis) = resolve_extrude_origin_and_axis(
             self.ir,
             query.scope,
             query.extrude,
             query.configuration,
-            |face_id| before_planes.face_plane(face_id),
+            |face_id| before.face_plane(face_id.as_str()),
         )?;
         let (linear_tol, angular_sin_tol) = cap_match_tolerances(self.ir);
-        let before_index =
-            TopologyPlaneIndex::new(&before_topo, axis, origin_point, angular_sin_tol);
-        let after_index = TopologyPlaneIndex::new(&after_topo, axis, origin_point, angular_sin_tol);
-
-        let before_faces: HashSet<&FaceId> =
-            before_topo.faces.iter().map(|face| &face.id).collect();
-        let new_caps: Vec<(f64, Option<&BodyId>)> = after_topo
+        let new_caps: Vec<(f64, Option<&BodyId>)> = after
             .faces
-            .iter()
-            .filter(|face| !before_faces.contains(&face.id))
-            .filter_map(|face| after_index.plane_offset(&face.id))
+            .keys()
+            .filter(|face_id| !before.faces.contains_key(*face_id))
+            .filter_map(|face_id| {
+                after.face_plane_offset(face_id, axis, origin_point, angular_sin_tol)
+            })
             .collect();
-        if new_caps.is_empty() {
-            return None;
-        }
-
-        let allows_split_faces =
-            matches!(query.extrude.output.boolean, Some(Boolean::Apply { .. }));
-        let matches = |half_span| {
-            candidate_matches(
-                half_span,
-                &new_caps,
-                &before_index,
-                allows_split_faces,
-                linear_tol,
-            )
-        };
-        match (matches(query.amount * 0.5), matches(query.amount)) {
-            (true, false) => Some(SymmetricMeasure::Total),
-            (false, true) => Some(SymmetricMeasure::PerSide),
-            _ => None,
-        }
+        match_new_caps_against_before(query, &new_caps, linear_tol, |queries| {
+            before.check_planes_near(queries, axis, origin_point, angular_sin_tol, linear_tol)
+        })
     }
 }
 
@@ -1510,7 +1350,7 @@ struct EvalAfterInput<'a, 'b> {
 }
 
 fn match_new_caps_against_before<'a>(
-    query: &SymmetricQuery<'a>,
+    query: &SymmetricQuery<'_>,
     new_caps: &[(f64, Option<&'a BodyId>)],
     linear_tol: f64,
     check_before: impl FnOnce(&[(f64, Option<&'a BodyId>)]) -> Vec<bool>,

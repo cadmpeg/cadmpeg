@@ -2,12 +2,9 @@
 //! What an extrusion or a revolution selects, by the sketches and the states
 //! of the design.
 
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::selection::SketchRegion;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_axis, AxisValue, "axis");
@@ -100,38 +97,4 @@ pub(crate) struct DesignGroupProfile {
     /// The record of the operand group.
     pub(crate) group_record_index: u32,
     pub(crate) selected: DesignSelectedProfile,
-}
-
-rewrite_native_record!(DesignSweptSelection, []; {profile, axis});
-rewrite_native_enum!(DesignSelectedProfile, []; {
-    Sketch(sketch),
-    Regions(regions),
-    Entities(entities),
-    SpatialEntities(entities),
-    WithinSketch(sketch),
-    WithinSpatialSketch(sketch),
-}; native selected_profile);
-rewrite_native_record!(DesignSelectedRegions, []; {sketch, regions});
-rewrite_native_record!(DesignProfileRegions, []; {selected});
-rewrite_native_record!(DesignGroupProfile, []; {selected});
-
-fn selected_profile(
-    ctx: &DecodeContext<'_>,
-    value: &mut serde_json::Value,
-    map: &mut IdentityMap<'_>,
-) -> Result<(), CodecError> {
-    let kind = value["kind"].as_str().map(str::to_owned);
-    let Some(held) = value.get_mut("value") else {
-        return Ok(());
-    };
-    match kind.as_deref() {
-        Some("sketch" | "within_sketch") => SketchId::rewrite_native_value(ctx, held, map),
-        Some("regions") => DesignSelectedRegions::rewrite_native_value(ctx, held, map),
-        Some("entities") => Vec::<SketchEntityId>::rewrite_native_value(ctx, held, map),
-        Some("spatial_entities") => {
-            Vec::<SpatialSketchEntityId>::rewrite_native_value(ctx, held, map)
-        }
-        Some("within_spatial_sketch") => SpatialSketchId::rewrite_native_value(ctx, held, map),
-        _ => Ok(()),
-    }
 }

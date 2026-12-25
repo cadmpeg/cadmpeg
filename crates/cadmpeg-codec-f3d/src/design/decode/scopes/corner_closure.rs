@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation frame of a `Corner Closure` scope.
 
+use super::as_built_joint_code::flag;
 use super::fold::{scope_prefix, SELECTION_GUID};
 use super::rip::{closes, slot, word, REFERENCE_LEN};
 use super::shared_frames::zeros;
@@ -22,14 +23,6 @@ const CORNER_CLOSURE_GUID: &str = "25C0150F-1326-46F3-8F4F-BAA52D09251E";
 const RESULT_LEN: usize = REFERENCE_LEN + 4;
 const INDEXED_HEADER: usize = 11;
 const RELIEF_ZEROS: usize = 10;
-
-fn flag(view: &mut View<'_>) -> Option<bool> {
-    match view.u8()? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
-}
 
 /// The corner relief that the one record of its type in the reference table of
 /// `scope` holds.
