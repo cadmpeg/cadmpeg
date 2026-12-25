@@ -72,6 +72,8 @@ fn scope(extent: DesignExtrudeExtent) -> DesignParameterScope {
     let mut scope = history_scope(&id, DesignFeatureKind::Extrude, 10, Some(2), Some(1));
     let profile = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
         sketch_absent: false,
+        text_record_index: None,
+        selection_unread: false,
         scope_reference_ordinal: 0,
         record_index: 101,
         byte_offset: 300,
