@@ -360,7 +360,6 @@ fn blend_boundary_decode(
         ir,
         annotations: cadmpeg_ir::Annotations::default(),
         unknowns: Vec::new(),
-        untyped: Vec::new(),
         remainder: Vec::new(),
         projection_issues: Vec::new(),
         losses: XtLossFacts::default(),
@@ -425,7 +424,7 @@ fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
 /// A straight chart of three points with the accumulated chords `0, 1, 3` as
 /// parameters, a support pcurve on its first side and its pending rows.
 fn chart_with_lane() -> (Curve, ProceduralCurve, ChartSamples) {
-    let knots = super::linear_knots(&[0.0, 1.0, 3.0]);
+    let knots = cadmpeg_ir::geometry::nurbs::linear_knots([0.0, 1.0, 3.0]);
     let points = [0.0, 1.0, 3.0].map(|x| Point3::new(1000.0 * x, 0.0, 0.0));
     let chart =
         NurbsCurve::from_lanes(1, knots.clone(), points.to_vec(), None, false).expect("a polyline");
@@ -496,7 +495,7 @@ fn all_that_reads_a_chart_takes_its_native_parameters() {
     assert_eq!((curve, construction, samples), before);
 
     let native = [0.0, 1.0, 2.5];
-    let knots = super::linear_knots(&native);
+    let knots = cadmpeg_ir::geometry::nurbs::linear_knots(native.iter().copied());
     let (stated, curve, mut construction, samples) = restate(&native);
     assert!(stated.is_some());
     let Some(SolvedCurveGeometry::Nurbs(chart)) = curve.geometry.solved() else {

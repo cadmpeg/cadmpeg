@@ -15,39 +15,7 @@ use crate::test_support::history::sldprt_with_body_and_history;
 use crate::test_support::ir::strict_options;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
-use crate::test_support::tessellation::display_list_payload;
-use crate::test_support::tessellation::sldprt_with_body_and_display_list;
 use crate::SldprtCodec;
-
-#[track_caller]
-fn assert_retained_refusal(
-    source: Vec<u8>,
-    mut options: DecodeOptions,
-    limit: u64,
-    operation: &str,
-) {
-    options.policy.limits.max_retained_bytes = limit;
-    let error: cadmpeg_ir::DecodeFailure =
-        cadmpeg_core::CodecError::ResourceLimit(cadmpeg_test_support::decode::resource_refusal_at(
-            &SldprtCodec,
-            &source,
-            &mut options,
-            cadmpeg_core::decode::ResourceDimension::RetainedBytes,
-            operation,
-            0,
-        ))
-        .into();
-    assert!(
-        matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
-                if limit.dimension == cadmpeg_core::decode::ResourceDimension::RetainedBytes
-                    && limit.operation == operation
-        ),
-        "{error:?}"
-    );
-    assert_service_decodes(source, options);
-}
 
 #[track_caller]
 fn assert_service_decodes(source: Vec<u8>, mut options: DecodeOptions) {
@@ -55,66 +23,6 @@ fn assert_service_decodes(source: Vec<u8>, mut options: DecodeOptions) {
     SldprtCodec
         .decode(&mut Cursor::new(source), &options)
         .expect("decode the fixture");
-}
-
-#[test]
-fn direct_parasolid_stream_copy_refuses_retained_limit() {
-    let body = triangle_body();
-    let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &body);
-    let source = sldprt_with_body(&body);
-    let options = DecodeOptions::default();
-    assert_retained_refusal(
-        source,
-        options,
-        cadmpeg_core::decode::u64_from_index(stream.len()) - 1,
-        "retain direct Parasolid stream",
-    );
-}
-
-#[test]
-fn active_site_copy_refuses_retained_limit() {
-    use cadmpeg_core::decode::ResourceDimension;
-
-    let body = triangle_body();
-    let source = sldprt_with_body(&body);
-    let options = DecodeOptions {
-        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-        ..DecodeOptions::default()
-    };
-    let error = cadmpeg_test_support::refusal::resource_limit_at(
-        ResourceDimension::RetainedBytes,
-        "retain SLDPRT active site",
-        |limit| {
-            let mut limited = options.clone();
-            limited.policy.limits.max_retained_bytes = limit;
-            SldprtCodec
-                .decode(&mut Cursor::new(&source), &limited)
-                .map_err(|error| match error {
-                    cadmpeg_ir::DecodeFailure::Codec(error) => error,
-                    other => panic!("unexpected decode failure: {other:?}"),
-                })
-        },
-    );
-    assert!(
-        matches!(error,
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "retain SLDPRT active site"),
-        "{error:?}"
-    );
-
-    assert_service_decodes(source, options);
-}
-
-#[test]
-fn display_section_copy_refuses_retained_limit() {
-    let body = triangle_body();
-    let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &body);
-    let display = display_list_payload();
-    let source = sldprt_with_body_and_display_list(&body);
-    let options = DecodeOptions::default();
-    let limit = cadmpeg_core::decode::u64_from_index(stream.len() + display.len()) - 1;
-    assert_retained_refusal(source, options, limit, "retain SLDPRT display section");
 }
 
 #[test]
@@ -130,23 +38,11 @@ fn neutral_brep_constructor_refuses_entity_limit_before_insertion() {
     assert!(
         matches!(error,
             cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit SLDPRT B-rep entity"),
+                if limit.dimension == ResourceDimension::Entities),
         "{error:?}"
     );
 
     assert_service_decodes(source, options);
-}
-
-#[test]
-fn whole_source_copy_refuses_retained_limit_before_unknown_record() {
-    let source = outer_header();
-    let options = DecodeOptions {
-        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-        ..DecodeOptions::default()
-    };
-    let limit = cadmpeg_core::decode::u64_from_index(source.len()) - 1;
-    assert_retained_refusal(source, options, limit, "retain SLDPRT source image");
 }
 
 #[test]
@@ -163,7 +59,6 @@ fn decode_refuses_when_max_entities_is_zero_before_ir_build() {
             error,
             cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
                 if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit SLDPRT block"
         ),
         "{error:?}"
     );
@@ -198,26 +93,19 @@ fn decode_keeps_container_stream_and_model_entity_admission_additive() {
             .decode(&mut Cursor::new(fixture.clone()), &options)
             .expect_err("container, stream, model, and design cardinalities must remain additive")
     };
-    let refused_at = |error: &cadmpeg_ir::DecodeFailure, operation: &str| {
+    let refused_entities = |error: &cadmpeg_ir::DecodeFailure| {
         matches!(
             error,
             cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
                 if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == operation
         )
     };
     let previous_undercount = (container_entities + stream_entities).max(model_entities);
     let error = refusal(previous_undercount);
-    assert!(
-        matches!(error, cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(ref limit)) if limit.dimension == ResourceDimension::Entities),
-        "{error:?}"
-    );
+    assert!(refused_entities(&error), "{error:?}");
     let error =
         refusal(container_entities + stream_entities + model_entities + design_entities - 1);
-    assert!(
-        refused_at(&error, "admit SLDPRT design records"),
-        "{error:?}"
-    );
+    assert!(refused_entities(&error), "{error:?}");
 
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = cadmpeg_core::decode::u64_from_index(

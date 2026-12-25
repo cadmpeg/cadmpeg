@@ -453,7 +453,7 @@ pub(crate) fn nurbs_parameter_at_point_with(
     };
     let keep_span = |span: usize| {
         !prune
-            || !super::pole_hull::curve_span_box(nurbs, span)
+            || !cadmpeg_ir::eval::pole_box::PoleBox::of_curve_span(nurbs, span)
                 .is_some_and(|hull| hull.excludes(target, tolerance))
     };
     let Some(candidates) = sampled_minima::sampled_parameter_minima_in(

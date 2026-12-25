@@ -76,8 +76,8 @@ pub(super) fn note_sweep(
     let mut chains = reader
         .sketch_chains
         .iter()
-        .filter(|(end, _)| *end > path_at)
-        .map(|(_, chain)| chain);
+        .filter(|chain| chain.end > path_at)
+        .map(|chain| &chain.curves);
     let chain = chains
         .next()
         .filter(|first| !first.is_empty() && chains.all(|chain| chain == *first));

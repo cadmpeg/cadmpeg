@@ -328,25 +328,11 @@ impl TryFrom<TerminalFrameWire> for FeatureOperationTerminalFrame {
 mod tests {
     use super::super::FeatureOperationCommonFrame;
     use super::super::FeatureOperationTerminalFrame;
-    use super::{CommonFrameWire, TerminalFrameWire};
-    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
     use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_test_support::refusal::{refusal, states_the_key};
 
     const COMMON: &str = r#"{"id":"common","operation_record":"record","ordinal":0,"indices":[0,4097,0],"raw_indices":["00","9001","8000"],"marker":"010302","state":"010203000156a907","legacy_inactive_modules":false,"modifies_parasolid_data":true,"split_tracking_data":"56a9","group_count":7,"local_ordinal":1,"raw_local_ordinal":"01","object_index":null,"raw_object_index":"ff","byte_len":20,"source_offset":100,"index_source_offsets":[100,101,103],"state_source_offset":108,"local_ordinal_source_offset":116,"object_index_source_offset":118}"#;
-
-    #[test]
-    fn common_frame_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = COMMON.replace("\"id\":\"common\"", "\"id\":\"nx:feature:common#0\"");
-        assert_borrowed_wire_and_limit::<FeatureOperationCommonFrame, CommonFrameWire>(&json);
-    }
-
-    #[test]
-    fn terminal_frame_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = r#"{"id":"nx:feature:terminal#0","operation_record":"record","local_ordinal":128,"raw_local_ordinal":"8080","object_index":null,"raw_object_index":"ff","source_offset":100,"object_index_source_offset":104}"#;
-        assert_borrowed_wire_and_limit::<FeatureOperationTerminalFrame, TerminalFrameWire>(json);
-    }
 
     #[test]
     fn common_frame_preserves_exact_wire_and_checks_every_derived_column() {

@@ -25,8 +25,6 @@ use crate::validate::design::fixture::{design_findings, document, id, parameter}
 
 const LINEAR: f64 = 1.0 / 1024.0;
 
-const MISSES: &str = "misses its";
-
 fn construction<K: ConstructionKind>(
     inputs: Vec<ConstructionInput>,
     value: Option<K::Value>,
@@ -112,7 +110,10 @@ fn offset_plane(distance: Dimension<Length>, resolved: PlaneValue) -> Constructi
 fn warnings(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
-        .filter(|finding| finding.severity == Severity::Warning && finding.message.contains(MISSES))
+        .filter(|finding| {
+            finding.severity == Severity::Warning
+                && finding.rule.as_str() == "design.construction-misses-input"
+        })
         .map(|finding| finding.message)
         .collect()
 }

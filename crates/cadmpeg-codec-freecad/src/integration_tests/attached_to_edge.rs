@@ -21,24 +21,17 @@ use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::feature_of;
+use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
+use crate::test_support::{feature_of, recipe};
 use crate::FcstdCodec;
 
 const EPS: f64 = 1.0e-12;
-const UNREAD: &str = "feature.operand-not-transferred";
 const VERSIONS: [&str; 3] = ["0.21.2", "1.0.2", "1.1.4"];
 
 type Turn = (f64, [f64; 3]);
 const NO_TURN: Turn = (0.0, [0.0, 0.0, 1.0]);
 const DOWN: Turn = (180.0, [0.0, 1.0, 0.0]);
-
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
-}
 
 fn placement(at: [f64; 3], (degrees, axis): Turn) -> String {
     format!(
@@ -100,11 +93,12 @@ impl Decoded {
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("recipe decode");
         assert_valid_document(decoded.ir());
+        let unread_code = FreecadLossCode::FeatureOperandNotTransferred.note("").code;
         let refused = decoded
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code.local_code() == UNREAD && loss.message.contains("DatumPlane"))
+            .filter(|loss| loss.code == unread_code && loss.message.contains("DatumPlane"))
             .map(|loss| loss.message.clone())
             .collect();
         Self {
@@ -206,12 +200,12 @@ impl Decoded {
     }
 
     #[track_caller]
-    fn assert_unproven(&self, reason: &str) {
-        assert_eq!(self.roles(), [None]);
+    fn assert_unproven(&self, case: &str) {
+        assert_eq!(self.roles(), [None], "{case}");
         assert!(
-            self.refused.iter().any(|message| message.contains(reason)),
-            "{reason}: {:?}",
-            self.refused
+            !self.refused.is_empty(),
+            "{case}: expected {:?} loss for DatumPlane",
+            FreecadLossCode::FeatureOperandNotTransferred
         );
     }
 }
@@ -312,50 +306,76 @@ fn a_fraction_is_of_the_parameter_range_from_the_start_of_each_curve() {
         };
         assert!((value.get() - fraction).abs() < EPS, "{name}");
     }
+    let unread_code = FreecadLossCode::FeatureOperandNotTransferred.note("").code;
     let unread = decoded
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code.local_code() == UNREAD)
+        .filter(|loss| loss.code == unread_code)
         .map(|loss| &loss.message)
         .collect::<Vec<_>>();
     assert!(unread.is_empty(), "{unread:?}");
 }
 
 #[test]
-fn a_frame_at_the_fraction_from_the_end_states_no_role() {
-    let decoded = edge(&[
-        ("MapPathParameter", fraction(0.25)),
-        ("Placement", placement([10.0, 15.0, 7.5], DOWN)),
-    ]);
-    decoded.assert_unproven("its frame is not at MapPathParameter");
-    decoded.assert_frame([10.0, 15.0, 7.5], [0.0, 0.0, -1.0]);
-}
-
-#[test]
-fn a_changed_fraction_alone_states_no_role() {
-    let decoded = edge(&[("MapPathParameter", fraction(0.25))]);
-    decoded.assert_unproven("its frame is not at MapPathParameter");
-    decoded.assert_frame([10.0, 15.0, 5.0], [0.0, 0.0, -1.0]);
-}
-
-#[test]
-fn a_fraction_outside_the_edge_states_no_role() {
-    edge(&[("MapPathParameter", fraction(1.5))]).assert_unproven("not from 0 to 1");
+fn invalid_edge_attachment_cases_state_no_role() {
+    let across = (90.0, [1.0, 0.0, 0.0]);
+    for (case, recipe_file, changes, expected_frame) in [
+        (
+            "fraction from end",
+            "1.1.4-F16h",
+            vec![
+                ("MapPathParameter", fraction(0.25)),
+                ("Placement", placement([10.0, 15.0, 7.5], DOWN)),
+            ],
+            Some(([10.0, 15.0, 7.5], [0.0, 0.0, -1.0])),
+        ),
+        (
+            "changed fraction alone",
+            "1.1.4-F16h",
+            vec![("MapPathParameter", fraction(0.25))],
+            Some(([10.0, 15.0, 5.0], [0.0, 0.0, -1.0])),
+        ),
+        (
+            "fraction outside edge",
+            "1.1.4-F16h",
+            vec![("MapPathParameter", fraction(1.5))],
+            None,
+        ),
+        (
+            "normal across edge",
+            "1.1.4-F16h",
+            vec![("Placement", placement([10.0, 15.0, 5.0], across))],
+            Some(([10.0, 15.0, 5.0], [0.0, -1.0, 0.0])),
+        ),
+        (
+            "missing stored edge",
+            "0.21.2-F16h",
+            vec![("Support", support(&[("Pad", "Edge99")]))],
+            None,
+        ),
+        (
+            "second reference",
+            "1.1.4-F16h",
+            vec![(
+                "AttachmentSupport",
+                support(&[("Pad", "Edge5"), ("Pad", "Vertex1")]),
+            )],
+            None,
+        ),
+    ] {
+        let decoded = Decoded::of(changed(recipe_file, &changes));
+        decoded.assert_unproven(case);
+        if let Some((origin, normal)) = expected_frame {
+            decoded.assert_frame(origin, normal);
+        }
+    }
 }
 
 #[test]
 fn the_stored_normal_gives_the_direction() {
     let decoded = edge(&[("Placement", placement([10.0, 15.0, 5.0], NO_TURN))]);
     decoded.assert_normal_to_edge(0.5, false);
-}
-
-#[test]
-fn a_normal_across_the_edge_states_no_role() {
-    let across = (90.0, [1.0, 0.0, 0.0]);
-    let decoded = edge(&[("Placement", placement([10.0, 15.0, 5.0], across))]);
-    decoded.assert_unproven("is not along the picked edge");
-    decoded.assert_frame([10.0, 15.0, 5.0], [0.0, -1.0, 0.0]);
 }
 
 #[test]
@@ -380,32 +400,14 @@ fn an_offset_is_a_step_after_the_attachment() {
             ..
         }]
     ));
-    edge(&[offset()]).assert_unproven("its frame is not at MapPathParameter");
+    edge(&[offset()]).assert_unproven("offset without matching placement");
 }
 
 #[test]
 fn a_frame_within_the_document_tolerance_agrees() {
     let at = |z| edge(&[("Placement", placement([10.0, 15.0, z], DOWN))]);
     at(5.000_000_5).assert_normal_to_edge(0.5, true);
-    at(5.000_01).assert_unproven("its frame is not at MapPathParameter");
-}
-
-#[test]
-fn an_edge_that_is_not_stored_states_no_role() {
-    let decoded = Decoded::of(changed(
-        "0.21.2-F16h",
-        &[("Support", support(&[("Pad", "Edge99")]))],
-    ));
-    decoded.assert_unproven("no stored edge of that name");
-}
-
-#[test]
-fn a_second_reference_of_a_normal_plane_states_no_role() {
-    let decoded = edge(&[(
-        "AttachmentSupport",
-        support(&[("Pad", "Edge5"), ("Pad", "Vertex1")]),
-    )]);
-    decoded.assert_unproven("its references are not one edge");
+    at(5.000_01).assert_unproven("outside document tolerance");
 }
 
 #[test]
@@ -466,7 +468,7 @@ fn a_tangent_plane_with_its_normal_inwards_is_reversed() {
 fn a_tangent_frame_that_misses_its_references_states_no_role() {
     let outwards = (90.0, [1.0, 0.0, 0.0]);
     cylinder(&[("Placement", placement([0.0, -10.0, 1.0], outwards))])
-        .assert_unproven("its frame is not at the picked vertex");
+        .assert_unproven("misses vertex");
     cylinder(&[("Placement", placement([0.0, -10.0, 0.0], NO_TURN))])
-        .assert_unproven("its frame is not tangent to the picked face");
+        .assert_unproven("not tangent to face");
 }

@@ -45,48 +45,44 @@ fn bolt_path() -> OccurrencePath {
     }])
 }
 
-fn reports(ir: &CadIr, entity: &str, fragment: &str) -> bool {
+fn reports(ir: &CadIr, entity: &str, rule: &str) -> bool {
     design_findings(ir)
         .iter()
-        .any(|f| f.entity.as_deref() == Some(entity) && f.message.contains(fragment))
+        .any(|f| f.entity.as_deref() == Some(entity) && f.rule.as_str() == rule)
 }
 
 #[test]
 fn a_member_entry_names_an_occurrence_existing_in_its_state() {
-    let entry = "member entry names test:design:occurrence#bolt, which does not exist in the state";
+    let rule = "design.member-entry-occurrence-not-exist-state";
     let mut ir = placed();
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta
         .members
         .insert(id("occurrence", "bolt"), Some(id("definition", "part")));
-    assert_finding(&ir, entry);
+    assert_finding(&ir, rule);
     ir.design.evaluations[0].of = Evaluated::State(after("fillet"));
-    assert!(!reports(
-        &ir,
-        EVALUATION,
-        "which does not exist in the state"
-    ));
+    assert!(!reports(&ir, EVALUATION, rule));
 }
 
 #[test]
 fn a_pose_names_an_instance_existing_in_its_state() {
-    let pose = "a pose names an instance of test:design:occurrence#bolt";
+    let rule = "design.pose-names-instance-not-exist-state";
     let mut ir = placed();
     ir.design.scopes[0].current[0]
         .poses
         .insert(bolt_path(), Transform::identity());
-    assert!(!reports(&ir, PART, pose));
-    assert!(reports(&ir, EVALUATION, pose));
+    assert!(!reports(&ir, PART, rule));
+    assert!(reports(&ir, EVALUATION, rule));
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta.poses.insert(bolt_path(), None);
-    assert!(!reports(&ir, EVALUATION, pose));
+    assert!(!reports(&ir, EVALUATION, rule));
     ir.design.scopes[0].current[0].at = after("extrude");
-    assert!(reports(&ir, PART, pose));
+    assert!(reports(&ir, PART, rule));
 }
 
 #[test]
 fn a_state_path_begins_at_an_occurrence_its_membership_places_in_the_scope() {
-    let moved = "begins at test:design:occurrence#bolt, which the state's membership places in test:design:definition#other";
+    let rule = "design.state-path-step-not-occurrence-membership";
     let mut ir = placed();
     ir.model.product_definitions.push(ProductDefinition::new(
         id("definition", "other"),
@@ -95,23 +91,15 @@ fn a_state_path_begins_at_an_occurrence_its_membership_places_in_the_scope() {
     ir.design.evaluations[0].of = Evaluated::State(after("fillet"));
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta.poses.insert(bolt_path(), Some(Transform::identity()));
-    assert!(!reports(
-        &ir,
-        EVALUATION,
-        "which the state's membership places in"
-    ));
+    assert!(!reports(&ir, EVALUATION, rule));
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta
         .members
         .insert(id("occurrence", "bolt"), Some(id("definition", "other")));
-    assert!(reports(&ir, EVALUATION, moved));
+    assert!(reports(&ir, EVALUATION, rule));
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta
         .members
         .insert(id("occurrence", "bolt"), Some(id("definition", "part")));
-    assert!(!reports(
-        &ir,
-        EVALUATION,
-        "which the state's membership places in"
-    ));
+    assert!(!reports(&ir, EVALUATION, rule));
 }

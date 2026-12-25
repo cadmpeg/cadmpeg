@@ -294,13 +294,7 @@ fn picked_record(input: &ConstructionInput, sub: &str) -> Option<usize> {
 }
 
 fn messages<'a>(result: &'a DecodeResult, code: &str) -> Vec<&'a str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&result.report().losses, code)
 }
 
 fn assert_vector(read: Vector3, expected: [f64; 3]) {

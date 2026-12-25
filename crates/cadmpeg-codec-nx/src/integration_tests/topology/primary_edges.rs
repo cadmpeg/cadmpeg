@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::bytes::find;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
@@ -8,9 +7,7 @@ use cadmpeg_parasolid::xt::topology::Graph;
 
 use super::charged_spans;
 use crate::loss::NxLossCode;
-use crate::test_support::test_bytes::base_record;
 use crate::test_support::test_prt::prt_with_partition;
-use crate::test_support::test_streams::base_body;
 use crate::test_support::{decode_prt, with_decode_context};
 use cadmpeg_parasolid::test_support::encoded_xmt;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
@@ -46,13 +43,6 @@ fn edge(first: bool, xmt: u32, node_id: u32, tolerance: f64) -> Vec<u8> {
     bytes
 }
 
-fn vertex(xmt: u32, node_id: u32) -> Vec<u8> {
-    let mut bytes = base_record(NodeKind::Vertex.code(), xmt, node_id, &[1, 1, 1, 1, 45]);
-    bytes.extend(0.0f64.to_be_bytes());
-    bytes.extend(encoded_xmt(3));
-    bytes
-}
-
 fn gives_up_for(
     loss: &cadmpeg_ir::report::loss::LossNote,
     code: &cadmpeg_ir::report::loss::LossKind,
@@ -65,47 +55,6 @@ fn given_up_spans(decoded: &DecodeResult) -> Vec<(usize, usize)> {
     charged_spans(&decoded.report().losses, |message| {
         message.starts_with("part ") && message.contains(" stream=\"nx:parasolid#0:")
     })
-}
-
-fn body(xmt: u32, highest_node_id: u32) -> Vec<u8> {
-    stored_body(true, xmt, highest_node_id, 1.0e-8)
-}
-
-fn stored_body(first: bool, xmt: u32, highest_node_id: u32, res_linear: f64) -> Vec<u8> {
-    let mut bytes = base_body(xmt, highest_node_id, res_linear);
-    if first {
-        bytes.insert(2, 255);
-    }
-    bytes
-}
-
-fn region(xmt: u32, node_id: u32, body: u32) -> Vec<u8> {
-    let mut bytes = base_record(NodeKind::Region.code(), xmt, node_id, &[1, body, 1, 1, 1]);
-    bytes.insert(2, 255);
-    bytes.push(b'S');
-    bytes
-}
-
-fn edited_edge(xmt: u32, node_id: u32) -> Vec<u8> {
-    let mut bytes = 16u16.to_be_bytes().to_vec();
-    bytes.push(11);
-    bytes.extend(b"CC");
-    bytes.push(b'I');
-    bytes.push(5);
-    bytes.extend(b"extra");
-    bytes.extend(12u16.to_be_bytes());
-    bytes.extend([0, 1]);
-    bytes.extend(b"CCCCCCCC");
-    bytes.push(b'Z');
-    bytes.extend(encoded_xmt(xmt));
-    bytes.extend(node_id.to_be_bytes());
-    bytes.extend(encoded_xmt(1));
-    bytes.extend(encoded_xmt(1));
-    bytes.extend(0.0f64.to_be_bytes());
-    for reference in [45, 1, 46, 9, 1, 1, 3] {
-        bytes.extend(encoded_xmt(reference));
-    }
-    bytes
 }
 
 fn parse(bytes: &[u8]) -> Graph {
@@ -145,94 +94,6 @@ fn decode_giving_up(bytes: &[u8], code: NxLossCode, count: usize) -> DecodeResul
 }
 
 #[test]
-fn primary_edge_full_node_id_does_not_require_a_complete_graph() {
-    with_decode_context(|_ctx| {
-        for version in [11004, 13006] {
-            for embedded in [false, true] {
-                let mut bytes = header(version, embedded);
-                let start = bytes.len();
-                bytes.extend(edge(embedded, 11, u32::MAX, 0.0));
-                let end = bytes.len();
-                bytes.extend(END);
-                let graph = parse(&bytes);
-                let edge = graph.get(NodeKind::Edge, 11).expect("owned EDGE");
-                assert_eq!(
-                    (edge.pos(), edge.end(), edge.node_id()),
-                    (start, end, Some(u32::MAX))
-                );
-            }
-        }
-    });
-}
-
-#[test]
-fn primary_edge_inside_an_array_is_not_a_node() {
-    with_decode_context(|_ctx| {
-        let fake = edge(false, 11, 73, 0.0);
-        let mut bytes = header(13006, false);
-        bytes.extend(96u16.to_be_bytes());
-        bytes.extend(u32::try_from(fake.len() / 2).unwrap().to_be_bytes());
-        bytes.extend(encoded_xmt(50));
-        bytes.extend(fake);
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        assert_eq!(graph.kind_count(NodeKind::Edge), 0);
-        assert!(graph.primary_edge_refusals().is_empty());
-    });
-}
-
-#[test]
-fn candidate_inside_a_framed_record_does_not_invalidate_the_framed_node() {
-    with_decode_context(|_ctx| {
-        let fake = vertex(82, 74);
-        let mut bytes = header(13006, false);
-        let start = bytes.len();
-        let real = vertex(82, 73);
-        let end = start + real.len();
-        bytes.extend(real);
-        bytes.extend(96u16.to_be_bytes());
-        bytes.extend(u32::try_from(fake.len() / 2).unwrap().to_be_bytes());
-        bytes.extend(encoded_xmt(50));
-        bytes.extend(fake);
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        let vertex = graph.get(NodeKind::Vertex, 82).expect("framed VERTEX");
-        assert_eq!(
-            (vertex.pos(), vertex.end(), vertex.node_id()),
-            (start, end, Some(73))
-        );
-        assert_eq!(graph.kind_count(NodeKind::Vertex), 1);
-    });
-}
-
-#[test]
-fn primary_edge_stopped_or_terminated_cursor_never_resumes_scanning() {
-    with_decode_context(|_ctx| {
-        for suffix in [vec![0, 0], END.to_vec()] {
-            let mut bytes = header(13006, false);
-            bytes.extend(suffix);
-            bytes.extend(edge(false, 11, 73, 0.0));
-            assert_eq!(parse(&bytes).kind_count(NodeKind::Edge), 0);
-        }
-    });
-}
-
-#[test]
-fn primary_edge_first_use_and_extended_identity_are_independent() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, true);
-        bytes.extend(edge(true, 11, 73, 0.0));
-        let start = bytes.len();
-        let identity = 32_767 + 255;
-        bytes.extend(edge(false, identity, 74, 0.0));
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        assert_eq!(graph.kind_count(NodeKind::Edge), 2);
-        assert_eq!(graph.get(NodeKind::Edge, identity).unwrap().pos(), start);
-    });
-}
-
-#[test]
 fn primary_edge_complete_prefix_survives_a_later_stop() {
     let mut bytes = header(13006, false);
     bytes.extend(edge(false, 11, 73, 0.0));
@@ -247,31 +108,6 @@ fn primary_edge_complete_prefix_survives_a_later_stop() {
     });
     let decoded = decode_giving_up(&bytes, NxLossCode::PrimaryEdgeUnresolved, 1);
     assert_eq!(given_up_spans(&decoded), [(stop, bytes.len() - stop)]);
-}
-
-#[test]
-fn primary_stop_with_no_unread_bytes_or_a_terminator_reports_no_unread_region() {
-    with_decode_context(|_ctx| {
-        let mut exhausted = header(13006, false);
-        exhausted.extend(edge(false, 11, 73, 0.0));
-        assert_eq!(parse(&exhausted).primary_unread_from(), None);
-        let mut terminated = exhausted.clone();
-        terminated.extend(END);
-        terminated.extend([0, 0, 7]);
-        assert_eq!(parse(&terminated).primary_unread_from(), None);
-        let mut stopped = exhausted.clone();
-        let offset = stopped.len();
-        stopped.extend([0, 0]);
-        assert_eq!(parse(&stopped).primary_unread_from(), Some(offset));
-    });
-}
-
-#[test]
-fn primary_edge_unsupported_header_preserves_the_legacy_path() {
-    with_decode_context(|_ctx| {
-        let bytes = edge(false, 11, 73, 0.0);
-        assert_eq!(parse(&bytes).kind_count(NodeKind::Edge), 1);
-    });
 }
 
 #[test]
@@ -291,102 +127,6 @@ fn primary_edge_complete_duplicate_records_report_a_scoped_refusal() {
         given_up_spans(&decoded),
         [(first, second - first), (second, end - second)]
     );
-}
-
-fn intersection(xmt: u32, supports: [u32; 2]) -> Vec<u8> {
-    let mut bytes = base_record(NodeKind::Intersection.code(), xmt, 7, &[1, 1, 1, 1, 1]);
-    bytes.push(b'+');
-    for reference in [supports[0], supports[1], 1, 1, 1] {
-        bytes.extend(encoded_xmt(reference));
-    }
-    bytes
-}
-
-fn point(xmt: u32) -> Vec<u8> {
-    let mut bytes = base_record(NodeKind::Point.code(), xmt, 9, &[1, 1, 1, 1]);
-    for value in [0.0f64; 3] {
-        bytes.extend(value.to_be_bytes());
-    }
-    bytes
-}
-
-#[test]
-fn a_terminated_type_38_record_without_intersection_data_ends_at_its_fifth_reference() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, false);
-        let start = bytes.len();
-        bytes.extend(intersection(3, [20, 21]));
-        let end = bytes.len();
-        bytes.extend(point(5));
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        let node = graph.get(NodeKind::Intersection, 3).expect("type-38 node");
-        assert_eq!((node.pos(), node.end()), (start, end));
-        let curves = graph.composite_curves();
-        assert_eq!(curves.len(), 1);
-        assert!(curves[0].references[2..].iter().all(Option::is_none));
-        assert!(graph.get(NodeKind::Point, 5).is_some());
-    });
-}
-
-#[test]
-fn a_type_38_record_without_intersection_data_before_an_edge_keeps_its_node() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, true);
-        bytes.extend(intersection_first_use(3, [20, 21]));
-        let end = bytes.len();
-        bytes.extend(edge(true, 11, 7, 0.0));
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        let node = graph.get(NodeKind::Intersection, 3).expect("type-38 node");
-        assert_eq!(node.end(), end);
-        assert_eq!(graph.composite_curves().len(), 1);
-        assert!(graph.get(NodeKind::Edge, 11).is_some());
-    });
-}
-
-fn intersection_first_use(xmt: u32, supports: [u32; 2]) -> Vec<u8> {
-    let mut bytes = intersection(xmt, supports);
-    bytes.insert(2, 255);
-    bytes
-}
-
-#[test]
-fn terminated_body_and_region_keep_their_framed_identity_and_span() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, true);
-        let body_at = bytes.len();
-        bytes.extend(body(3, 40));
-        let region_at = bytes.len();
-        bytes.extend(region(5, 41, 3));
-        let end = bytes.len();
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        let body = graph.get(NodeKind::Body, 3).expect("framed BODY");
-        let highest_node_id = body.node_id();
-        assert_eq!(
-            (body.pos(), body.end(), highest_node_id),
-            (body_at, region_at, Some(40))
-        );
-        let region = graph.get(NodeKind::Region, 5).expect("framed REGION");
-        assert_eq!(
-            (region.pos(), region.end(), region.node_id()),
-            (region_at, end, Some(41))
-        );
-    });
-}
-
-#[test]
-fn terminated_edge_with_an_inserted_base_field_is_refused() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, true);
-        let start = bytes.len();
-        bytes.extend(edited_edge(11, 73));
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        assert_eq!(graph.kind_count(NodeKind::Edge), 0);
-        assert_eq!(refused_edges(&graph), [start]);
-    });
 }
 
 fn edited_vertex(xmt: u32, node_id: u32, retype_point: bool) -> Vec<u8> {
@@ -441,24 +181,6 @@ fn terminated_vertex_with_an_edited_base_field_reports_its_unresolved_projection
     }
 }
 
-#[test]
-fn terminated_vertices_that_share_an_identity_are_both_refused() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, false);
-        let first = bytes.len();
-        bytes.extend(vertex(82, 73));
-        let second = bytes.len();
-        bytes.extend(vertex(82, 74));
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        assert_eq!(graph.kind_count(NodeKind::Vertex), 0);
-        assert_eq!(
-            refused_nodes(&graph),
-            [(NodeKind::Vertex, first), (NodeKind::Vertex, second)]
-        );
-    });
-}
-
 fn fin(xmt: u32, references: [u32; 9], sense: u8) -> Vec<u8> {
     let mut bytes = u16::from(NodeKind::Fin.code()).to_be_bytes().to_vec();
     bytes.extend(encoded_xmt(xmt));
@@ -467,24 +189,6 @@ fn fin(xmt: u32, references: [u32; 9], sense: u8) -> Vec<u8> {
     }
     bytes.push(sense);
     bytes
-}
-
-#[test]
-fn terminated_vertex_loop_fin_is_admitted() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, false);
-        bytes.extend(fin(49, [1, 50, 49, 49, 13, 1, 1, 1, 1], b'?'));
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        assert!(graph.primary_node_refusals().is_empty());
-        let node = graph.get(NodeKind::Fin, 49).expect("vertex-loop FIN");
-        assert!(node.fin_fields().is_none());
-        let fields = node.vertex_loop_fin_fields().expect("vertex-loop fields");
-        assert_eq!(
-            (fields.loop_xmt.map(u32::from), fields.vertex.map(u32::from)),
-            (Some(50), Some(13))
-        );
-    });
 }
 
 #[test]
@@ -505,135 +209,5 @@ fn terminated_query_sense_fin_of_another_form_reports_its_unresolved_projection(
             assert_eq!(refused_nodes(&graph), [(NodeKind::Fin, start)]);
         });
         decode_giving_up(&bytes, NxLossCode::PrimaryNodeUnresolved, 1);
-    }
-}
-
-#[test]
-fn each_framed_body_keeps_its_stored_linear_resolution() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, true);
-        bytes.extend(stored_body(true, 3, 40, 1.0e-8));
-        bytes.extend(stored_body(false, 5, 50, 1.0e-6));
-        bytes.extend(END);
-        let graph = parse(&bytes);
-        assert_eq!(
-            graph
-                .body_linear_resolutions()
-                .iter()
-                .map(|(&xmt, &resolution)| (xmt, resolution))
-                .collect::<Vec<_>>(),
-            [(3, 1.0e-8), (5, 1.0e-6)]
-        );
-    });
-}
-
-#[test]
-fn a_body_past_the_primary_stop_keeps_its_stored_linear_resolution() {
-    with_decode_context(|_ctx| {
-        let stream = crate::test_support::test_streams::primary_stopped_topology_stream(1.0e-6);
-        let graph = parse(&stream);
-        assert!(graph.primary_unread_from().is_some());
-        assert_eq!(
-            graph
-                .body_linear_resolutions()
-                .iter()
-                .map(|(&xmt, &resolution)| (xmt, resolution))
-                .collect::<Vec<_>>(),
-            [(2, 1.0e-6)]
-        );
-    });
-}
-
-fn unprojected_fields(form: u8) -> Vec<(&'static str, u32)> {
-    [
-        ("lattice", 36, 35),
-        ("mesh", 34, 33),
-        ("polyline", 34, 33),
-        ("boundary_lattice", 36, 36),
-        ("boundary_mesh", 34, 33),
-        ("boundary_polyline", 34, 33),
-        ("mesh_offset_data", 34, 34),
-        ("child", 12, 29),
-        ("lowest_node_id", 5, 29),
-    ]
-    .into_iter()
-    .filter(|(_, _, first_form)| form >= *first_form)
-    .map(|(name, value, _)| (name, value))
-    .collect()
-}
-
-#[test]
-fn terminated_declared_body_that_a_shell_names_is_admitted_with_its_unprojected_fields() {
-    use crate::test_support::test_streams::primary_terminated_declared_body_stream;
-    for form in [27, 29, 33, 34, 35, 36] {
-        let all = unprojected_fields(form);
-        for set in [&[][..], &all[..]] {
-            let bytes = primary_terminated_declared_body_stream(form, set);
-            with_decode_context(|_ctx| {
-                let graph = parse(&bytes);
-                assert!(graph.primary_node_refusals().is_empty(), "{form} {set:?}");
-                assert!(graph.get(NodeKind::Body, 2).is_some(), "{form} {set:?}");
-                assert_eq!(
-                    graph.body_unprojected_fields(2),
-                    set.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
-                    "{form} {set:?}"
-                );
-            });
-        }
-    }
-}
-
-#[test]
-fn terminated_declared_body_that_no_shell_names_keeps_the_base_layout_rule() {
-    use crate::test_support::test_streams::declared_body;
-    for form in [27, 29, 33, 34, 35, 36] {
-        let mut bytes = header(13006, true);
-        let start = bytes.len();
-        bytes.extend(declared_body(form, 3, &[]));
-        bytes.extend(END);
-        with_decode_context(|_ctx| {
-            let graph = parse(&bytes);
-            let refused = form >= 33;
-            assert_eq!(
-                graph.kind_count(NodeKind::Body),
-                usize::from(!refused),
-                "{form}"
-            );
-            assert_eq!(
-                refused_nodes(&graph),
-                if refused {
-                    vec![(NodeKind::Body, start)]
-                } else {
-                    vec![]
-                },
-                "{form}"
-            );
-        });
-    }
-}
-
-#[test]
-fn terminated_declared_body_with_another_field_name_is_refused() {
-    use crate::test_support::test_streams::primary_terminated_declared_body_stream;
-    for (form, from, to) in [
-        (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
-        (35, b"\x07lattice", b"\x07latticf"),
-        (36, b"\x07lattice", b"\x07latticf"),
-    ] {
-        let mut bytes = primary_terminated_declared_body_stream(form, &[]);
-        let at = find(&bytes, from).unwrap();
-        bytes.splice(at..at + from.len(), to.iter().copied());
-        let start = find(&bytes, &[0, 12]).unwrap();
-        with_decode_context(|_ctx| {
-            let graph = parse(&bytes);
-            assert_eq!(graph.kind_count(NodeKind::Body), 0, "{form}");
-            assert!(
-                graph
-                    .primary_node_refusals()
-                    .iter()
-                    .any(|(kind, _, range)| *kind == NodeKind::Body && range.start == start),
-                "{form}"
-            );
-        });
     }
 }

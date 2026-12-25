@@ -32,6 +32,49 @@ pub(crate) struct FilletSurfaceCarrier {
     pub(crate) par_v: [f64; 2],
 }
 
+impl FilletSurfaceCarrier {
+    pub(crate) fn from_splines(
+        u_bounds: [f64; 2],
+        v_bounds: [f64; 2],
+        pnt: (Vec<[f64; 3]>, [[f64; 3]; 2], Vec<f64>),
+        ctr: (Vec<[f64; 3]>, [[f64; 3]; 2], Vec<f64>),
+        tan: (Vec<[f64; 3]>, [[f64; 3]; 2], Vec<f64>),
+        par_v: [f64; 2],
+    ) -> Option<Self> {
+        let envelope = [
+            u_bounds[0],
+            v_bounds[0],
+            u_bounds[1],
+            v_bounds[1],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
+        validate_and_build_carrier(
+            &envelope,
+            DecodedFilletSpline {
+                points: pnt.0,
+                end_tangents: pnt.1,
+                params: pnt.2,
+            },
+            DecodedFilletSpline {
+                points: ctr.0,
+                end_tangents: ctr.1,
+                params: ctr.2,
+            },
+            DecodedFilletSpline {
+                points: tan.0,
+                end_tangents: tan.1,
+                params: tan.2,
+            },
+            par_v,
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 struct DecodedFilletSpline {
     points: Vec<[f64; 3]>,

@@ -391,18 +391,7 @@ pub(super) fn property_cell(ir: &CadIr, entry: &str, row: &str, key: &str) -> Op
     }
 }
 
-pub(crate) fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
-    ir.design
-        .configurations
-        .iter()
-        .find(|configuration| {
-            configuration
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored == name)
-        })
-        .unwrap_or_else(|| panic!("configuration {name}"))
-}
+pub(crate) use cadmpeg_test_support::design::configuration_named as named;
 
 pub(crate) fn named_mut<'a>(ir: &'a mut CadIr, name: &str) -> &'a mut DesignConfiguration {
     ir.design

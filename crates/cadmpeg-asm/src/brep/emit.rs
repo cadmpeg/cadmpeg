@@ -3737,7 +3737,7 @@ fn emit_support_slot(
     let geometry = match slot {
         SupportSlot::Absent | SupportSlot::DeclaredOnly => return None,
         SupportSlot::Surface(geometry) => geometry,
-        SupportSlot::HelixLine(construction) => {
+        SupportSlot::Helix(construction) => {
             let construction_id = brep_id!(
                 format,
                 ProceduralSurfaceId,
@@ -5336,13 +5336,7 @@ fn retain_record_dense(
     bytes: &[u8],
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let retained = r.bytes_in(bytes)?;
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(retained.len()),
-        "retain ASM unknown record",
-    )?;
-    let retained = retained.to_vec();
-
+    let retained = ctx.retained_copy(r.bytes_in(bytes)?, "retain ASM unknown record")?;
     out.unknowns.push(UnknownRecord::retained(
         unknown_record_id(r, format)?,
         cadmpeg_core::decode::u64_from_index(r.offset),

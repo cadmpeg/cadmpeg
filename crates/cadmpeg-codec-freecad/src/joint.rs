@@ -609,13 +609,11 @@ pub(crate) mod tests {
     <Property name="Angle" type="App::PropertyAngle"><Float value="abc"/></Property>
     </Properties></Object>
     </ObjectData></Document>"#;
-        let error = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect_err("joint with malformed numeric scalar is rejected");
-        assert!(error.to_string().contains("invalid value"), "{error}");
+        let message = crate::test_support::test_archive::malformed_document_message(
+            "malformed_joint_float_is_rejected_at_source_admission",
+            document,
+        );
+        assert!(message.contains("invalid value"), "{message}");
     }
 
     #[test]

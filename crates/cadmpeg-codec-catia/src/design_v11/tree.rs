@@ -35,6 +35,9 @@ pub(super) struct Tree<'a> {
     pub(super) nested: Vec<Item<'a>>,
     pub(super) owned: HashSet<u32>,
     pub(super) template_members: HashMap<u32, Vec<u32>>,
+    /// Internal section sketches owned by a hole, mapping sketch entity to hole
+    /// entity.
+    pub(super) hole_sections: HashMap<u32, u32>,
 }
 
 pub(super) type BooleanTools<'a> = HashMap<u32, Result<&'a CatiaFeatureContainer, &'static str>>;
@@ -272,6 +275,7 @@ pub(super) fn read<'a>(
         nested: Vec::new(),
         owned: HashSet::new(),
         template_members: HashMap::new(),
+        hole_sections: HashMap::new(),
     }))
 }
 
@@ -310,7 +314,17 @@ impl<'a> Tree<'a> {
         }
     }
 
-    pub(super) fn nest(&mut self, named: &NamedRecords<'a>, stated: impl Fn(u32) -> bool) {
+    /// Find the features that no list holds, and add each one that a listed
+    /// feature owns to the container of that feature, right before it. A
+    /// template instance and its members stay contiguous. `stated` tells
+    /// whether an operation record states the feature of an entity.
+    /// `is_sketch` tells whether an admitted sketch record exists for it.
+    pub(super) fn nest(
+        &mut self,
+        named: &NamedRecords<'a>,
+        stated: impl Fn(u32) -> bool,
+        is_sketch: impl Fn(u32) -> bool,
+    ) {
         let graph = self.root.object_graph.as_str();
         let mut listed = Vec::new();
         let mut sets = self.sets.iter().collect::<Vec<_>>();
@@ -329,10 +343,12 @@ impl<'a> Tree<'a> {
         for (instance, members) in &self.template_members {
             anchors.extend(members.iter().map(|member| (*member, *instance)));
         }
+        self.hole_sections = hole_sections(named, graph, &listed, &anchors, &is_sketch);
         let mut selected = Selected {
             named,
             graph,
             listed: &anchors,
+            skipped: &self.hole_sections,
             entered: HashSet::new(),
             definitions: HashSet::new(),
             order: Vec::new(),
@@ -346,7 +362,12 @@ impl<'a> Tree<'a> {
             .filter(|it| it.id == graph)
             .flat_map(|it| named.records(it))
             .map(|record| (record.entity.entity_id, record.class()))
-            .filter(|(id, class)| !class.is_empty() && !anchors.contains_key(id) && stated(*id))
+            .filter(|(id, class)| {
+                !class.is_empty()
+                    && !anchors.contains_key(id)
+                    && !self.hole_sections.contains_key(id)
+                    && stated(*id)
+            })
             .map(|(id, _)| id)
             .collect::<HashSet<_>>();
         let mut roots = unlisted.iter().copied().collect::<Vec<_>>();
@@ -414,6 +435,7 @@ struct Selected<'s, 'a> {
     named: &'s NamedRecords<'a>,
     graph: &'s str,
     listed: &'s HashMap<u32, u32>,
+    skipped: &'s HashMap<u32, u32>,
     entered: HashSet<u32>,
     definitions: HashSet<u32>,
     order: Vec<u32>,
@@ -452,6 +474,7 @@ impl Selected<'_, '_> {
     fn enters(&self, entity_id: u32) -> bool {
         !self.entered.contains(&entity_id)
             && !self.listed.contains_key(&entity_id)
+            && !self.skipped.contains_key(&entity_id)
             && self
                 .named
                 .record(self.graph, entity_id)
@@ -463,6 +486,76 @@ impl Selected<'_, '_> {
                             .is_none()
                 })
     }
+}
+
+/// Internal section sketches owned by listed holes: an un-listed admitted
+/// sketch selected by `Hole.Profile` or `CATSm_Hole3D.Profile` and by no other
+/// feature.
+fn hole_sections(
+    named: &NamedRecords<'_>,
+    graph: &str,
+    listed: &[u32],
+    anchors: &HashMap<u32, u32>,
+    is_sketch: &impl Fn(u32) -> bool,
+) -> HashMap<u32, u32> {
+    let mut candidates = HashMap::<u32, Option<u32>>::new();
+    for &entity_id in listed {
+        let Some(record) = named.record(graph, entity_id) else {
+            continue;
+        };
+        if !matches!(record.class(), "Hole" | "CATSm_Hole3D") {
+            continue;
+        }
+        let [profile] = *record.fields().entities("Profile") else {
+            continue;
+        };
+        if anchors.contains_key(&profile) || !is_sketch(profile) {
+            continue;
+        }
+        let Some(sketch) = named.record(graph, profile) else {
+            continue;
+        };
+        if !classes::is_sketch(sketch.class()) {
+            continue;
+        }
+        match candidates.entry(profile) {
+            Entry::Vacant(entry) => {
+                entry.insert(Some(entity_id));
+            }
+            Entry::Occupied(mut entry) => {
+                entry.insert(None);
+            }
+        }
+    }
+    let mut sections = candidates
+        .into_iter()
+        .filter_map(|(sketch, hole)| Some((sketch, hole?)))
+        .collect::<HashMap<_, _>>();
+    if sections.is_empty() {
+        return sections;
+    }
+    let mut rejected = HashSet::new();
+    for record in named
+        .graphs()
+        .iter()
+        .filter(|it| it.id == graph)
+        .flat_map(|it| named.records(it))
+    {
+        let owner = record.object.owner_entity_id();
+        let record_id = record.entity.entity_id;
+        for (selected, _) in selections(record) {
+            let Some(&hole) = sections.get(&selected) else {
+                continue;
+            };
+            if record_id != hole && record_id != selected && owner != Some(selected) {
+                rejected.insert(selected);
+            }
+        }
+    }
+    for id in rejected {
+        sections.remove(&id);
+    }
+    sections
 }
 
 fn selections(record: &NamedRecord<'_>) -> Vec<(u32, bool)> {

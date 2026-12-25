@@ -80,6 +80,34 @@ class SpecWordingCheck(harness.FixtureCase):
         self.repo.commit({"docs/formats/f3d-open-items.md": "# Open\n\nThe decoder reads 0.\n"})
         self.assertEqual(harness.statuses(harness.run_check(check, self.repo.context())), ["PASS"])
 
+    def test_spec_fragment_warns_on_provenance(self) -> None:
+        path = "docs/formats/f3d/sketch.md"
+        self.repo.commit({path: "# Sketch\n\nThe record was observed.\n"})
+        results = harness.run_check(check, self.repo.context())
+        self.assertEqual(harness.statuses(results), ["WARN"])
+        self.assertIn(f"{path}:3: [observed]", results[0].details[0])
+
+    def test_spec_fragment_warns_on_progress_wording(self) -> None:
+        path = "docs/formats/f3d/sketch.md"
+        self.repo.commit({path: "# Sketch\n\nCurrently unknown.\n"})
+        results = harness.run_check(check, self.repo.context())
+        self.assertEqual(harness.statuses(results), ["WARN"])
+        self.assertIn(f"{path}:3:", results[0].details[0])
+
+    def test_spec_fragment_byte_semantics_pass(self) -> None:
+        path = "docs/formats/f3d/sketch.md"
+        self.repo.commit({path: "# Sketch\n\nOffset 25 stores the frame sense.\n"})
+        results = harness.run_check(check, self.repo.context())
+        self.assertEqual(harness.statuses(results), ["PASS"])
+        self.assertEqual(results[0].summary, "1 specification(s): no provenance wording")
+
+    def test_flat_open_item_file_is_not_a_spec(self) -> None:
+        path = "docs/formats/f3d-open-items/DR-90.md"
+        self.repo.commit({path: "### DR-90. Item\n\n**Known.** The record was observed.\n"})
+        results = harness.run_check(check, self.repo.context())
+        self.assertEqual(harness.statuses(results), ["PASS"])
+        self.assertEqual(results[0].summary, "no specification text changed")
+
     def test_cadir_specification_warns_on_provenance(self) -> None:
         self.repo.commit({"docs/cadir-v11.md": "# CADIR\n\nIn the corpus every scope stores a sketch.\n"})
         results = harness.run_check(check, self.repo.context())

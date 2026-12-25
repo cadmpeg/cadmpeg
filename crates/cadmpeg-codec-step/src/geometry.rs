@@ -10,13 +10,12 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::geometry::{
     analytic::{unsigned::UnsignedChart, ConeSurface},
-    nurbs::{
-        arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
-    },
+    nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface},
     pcurve::PcurveGeometry,
-    placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    placement,
+    revolved::RevolvedForm,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::{Transform, Transform2};
@@ -84,23 +83,8 @@ pub(crate) fn elliptical_cone_net(
     extent: &ConeNetExtent,
 ) -> Option<NurbsSurface> {
     const APEX_RADIUS_ROUNDING: f64 = 1.0e-9;
-    let [low, high] = extent.heights;
-    if !low.is_finite() || !high.is_finite() || low >= high || !extent.start.is_finite() {
-        return None;
-    }
-    let origin = cone.origin().get();
-    let radius = cone.radius().get();
-    let ratio = cone.ratio().get();
-    let slope = cone.half_angle().get().portable_tan();
-    if !slope.is_finite() {
-        return None;
-    }
-    let axis = *cone.frame().axis().as_raw();
-    let reference = *cone.frame().reference().as_raw();
-    let transverse = axis.cross(reference);
-    let section_radius = |height: f64| slope.mul_add(height, radius);
-    let low_radius = section_radius(low);
-    let high_radius = section_radius(high);
+    let form = RevolvedForm::from(cone);
+    let [low_radius, high_radius] = extent.heights.map(|height| form.radius_at(height));
     let side = |radius: f64| {
         i32::from(radius > APEX_RADIUS_ROUNDING) - i32::from(radius < -APEX_RADIUS_ROUNDING)
     };
@@ -111,33 +95,11 @@ pub(crate) fn elliptical_cone_net(
     }
     let turn = [extent.start, extent.start + TAU];
     let turn = RationalArc::circular(turn, turn)?;
-    let sections = extent.heights.map(|height| {
-        let radius = section_radius(height);
-        let center = origin.translated(axis, height);
-        (
-            [center.x, center.y, center.z],
-            <[f64; 3]>::from(reference.scale(radius)),
-            <[f64; 3]>::from(transverse.scale(ratio * radius)),
-        )
-    });
-    let rows = turn
-        .poles()
-        .map(|pole| {
-            sections
-                .map(|(center, x, y)| WeightedPole3 {
-                    point: Point3::from(pole.on(center, x, y)),
-                    weight: pole.weight,
-                })
-                .to_vec()
-        })
-        .collect();
-    NurbsSurface::new(
-        NurbsSurfaceAxis::new(2, turn.knots(), true),
-        NurbsSurfaceAxis::new(1, vec![low, low, high, high], false),
-        NurbsPoleGrid::Rational { rows },
-        low_side + high_side < 0,
-    )
-    .ok()
+    let normal_reversed = low_side + high_side < 0;
+    let patch = form
+        .patch(turn, true, extent.heights, normal_reversed)
+        .ok()?;
+    Some(patch.surface)
 }
 
 pub(crate) fn curve_is_supported(curve: &CurveGeometry) -> bool {
