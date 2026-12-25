@@ -18141,6 +18141,41 @@ Parsed by:
 | 229 | 1 | `scope_separator` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
 | 230 | 11 | `scope_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
 
+## `circular_pattern_typed_linked_axis_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 495 B
+
+The paired header starts at offset 495.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 21 | 4 | `selection_kind` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. · value `8` |
+| 25 | 24 | `origin` | `f64[3]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 49 | 24 | `displacement` | `f64[3]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 93 | 4 | `selection_count` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 97 | 51 | `selection_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 148 | 51 | `selection_link_one` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 199 | 51 | `selection_link_two` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 250 | 4 | `auxiliary_count` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 254 | 51 | `auxiliary_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 305 | 8 | `role` | `u64` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 313 | 10 | `zero_run_after_role` | `bytes[10]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 323 | 4 | `opaque_index` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 327 | 8 | `opaque_scalar` | `f64` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 335 | 4 | `opaque_index_repeat` | `u32` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 339 | 51 | `index_plus_two_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 390 | 2 | `separator_zero_run` | `bytes[2]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 392 | 51 | `index_plus_one_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 443 | 1 | `scope_separator` | `u8` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+| 444 | 51 | `scope_reference` | `bytes[51]` | little | spec | The typed linked circular-pattern axis frame has 495 bytes. |
+
 ## `assembly_ownerless_as_built_scope`
 
 Spec §Assembly operands · layout: byte offsets · size: 334 B
