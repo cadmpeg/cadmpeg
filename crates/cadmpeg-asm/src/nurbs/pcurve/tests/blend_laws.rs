@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::kernel_header::RefWidth;
-use crate::nurbs::blend::{read_rolling_ball_curve, rolling_ball_radii_offsets, SupportCaches};
+use crate::nurbs::blend::{read_rolling_ball_curve, rolling_ball_radii_fields, SupportCaches};
 use crate::nurbs::pcurve::tests::curve_block;
-use crate::nurbs::pcurve::tests::f64_at;
+use crate::nurbs::pcurve::tests::number_at;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
 use crate::nurbs::pcurve::tests::push_position;
@@ -394,9 +394,7 @@ fn rolling_ball_radii_are_found_at_both_integer_widths() {
         put_int(&mut bytes, int_width, 0x15, -1);
         bytes.push(0x10);
 
-        let offsets = rolling_ball_radii_offsets(&bytes, int_width)
-            .unwrap_or_else(|| panic!("rolling-ball radii at width {int_width}"));
-        assert_eq!(offsets.map(|offset| f64_at(&bytes, offset)), [-0.3, -0.6]);
+        assert_eq!(stored_radii(&bytes, int_width), [-0.3, -0.6]);
 
         let mut compact = vec![0x0f];
         push_ident(&mut compact, "pipe_spl_sur");
@@ -410,10 +408,15 @@ fn rolling_ball_radii_are_found_at_both_integer_widths() {
         push_f64(&mut compact, -2.5);
         put_int(&mut compact, int_width, 0x15, -1);
         compact.push(0x10);
-        let offsets = rolling_ball_radii_offsets(&compact, int_width)
-            .unwrap_or_else(|| panic!("compact rolling-ball radii at width {int_width}"));
-        assert_eq!(offsets.map(|offset| f64_at(&compact, offset)), [-1.5, -2.5]);
+        assert_eq!(stored_radii(&compact, int_width), [-1.5, -2.5]);
     }
+}
+
+/// The two numbers that an edit of the radii writes.
+fn stored_radii(bytes: &[u8], int_width: RefWidth) -> [f64; 2] {
+    let tokens = lex_test_span(bytes, int_width).expect("framed rolling-ball scope");
+    let fields = rolling_ball_radii_fields(&tokens).expect("rolling-ball radii");
+    fields.map(|field| number_at(&tokens, field))
 }
 
 #[test]
@@ -448,9 +451,7 @@ fn rolling_ball_radii_follow_referenced_supports_and_the_slice_range() {
         put_int(&mut bytes, int_width, 0x15, -1);
         bytes.push(0x10);
 
-        let offsets = rolling_ball_radii_offsets(&bytes, int_width)
-            .unwrap_or_else(|| panic!("rolling-ball radii at width {int_width}"));
-        assert_eq!(offsets.map(|offset| f64_at(&bytes, offset)), [0.3, -0.6]);
+        assert_eq!(stored_radii(&bytes, int_width), [0.3, -0.6]);
     }
 }
 

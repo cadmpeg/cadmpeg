@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_test_support::design::push_defining_point;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride, Overrides};
@@ -495,10 +496,10 @@ fn a_nested_container_and_another_scope_are_named() {
     let mut ir = cube_with_extrusion();
     let root = ir.design.scopes[0].definition.to_string();
     assert!(codes_naming(&ir, &root).is_empty());
-    let group = ContainerId::mint("synthetic:test:container#group").expect("an id");
+    let group = mint::<ContainerId>("synthetic:test:container#group");
     let mut scope = ir.design.scopes[0].clone();
-    scope.definition = cadmpeg_ir::ids::ProductDefinitionId::mint("synthetic:test:definition#part")
-        .expect("an id");
+    scope.definition =
+        mint::<cadmpeg_ir::ids::ProductDefinitionId>("synthetic:test:definition#part");
     scope.roots = vec![group.clone()];
     ir.design.scopes.push(scope);
     ir.design.containers.push(Container::Unordered {

@@ -6,6 +6,7 @@ use crate::feature::{PmDcFeatureEnumFamily as EnumFamily, PmDcFeaturePropertyKin
 use crate::test_support::sheet_metal::{feature, feature_in_version, reference, ContourFixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn context_run(test: impl FnOnce(&DecodeContext<'_>)) {
     let arena = DecodeArena::new();
@@ -403,9 +404,7 @@ fn refused_contours_report_one_loss_for_each_native_plate() {
 
 fn flange(type_id: [u8; 16]) -> Flange {
     let mut bytes = crate::test_support::test_fixtures::content_at(13, 29, &[]);
-    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
+    push_fields(&mut bytes, "i32:-1 u16:2 u16:0x3000");
     for value in [3_u32, 3, 16, 101, 201, 301, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }

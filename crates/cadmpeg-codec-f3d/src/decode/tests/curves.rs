@@ -76,8 +76,6 @@ fn transform_decodes_column_major_basis_and_centimetre_translation() {
 
 #[test]
 fn nurbs_curve_block_decodes_to_carrier() {
-    use cadmpeg_asm::nurbs::core::decode_curve_cache;
-
     let mut b = Vec::new();
     b.extend_from_slice(b"\x0d\x04nubs");
     push_tagged_i64(&mut b, 0x04, 2);
@@ -93,7 +91,12 @@ fn nurbs_curve_block_decodes_to_carrier() {
         }
     }
 
-    let c = decode_curve_cache(&b).expect("curve block decodes");
+    let c = cadmpeg_asm::nurbs::core::solved_curve_patch_layout(
+        &b,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    )
+    .expect("curve block decodes")
+    .curve;
     assert_eq!(c.degree(), 2);
     assert_eq!(c.control_points().len(), 3);
     assert_eq!(c.knots().as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);

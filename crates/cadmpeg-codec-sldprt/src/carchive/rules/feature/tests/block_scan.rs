@@ -8,6 +8,7 @@ use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::refs::selector_words_end;
 use crate::test_support::carchive::{declaration, inline_declaration, put_f64s, put_u32};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -74,11 +75,10 @@ fn a_scan_takes_a_reference_with_its_component_and_a_marked_face_reference() {
     for word in [1_u32, 0, 6, 0x300, 7] {
         put_u32(&mut bytes, word);
     }
-    bytes.extend([
-        0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2,
-        0x54,
-    ]);
-    bytes.extend([0; 8]);
+    push_fields(
+        &mut bytes,
+        "7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54 00*8",
+    );
     let known = [(0x1751, "moFaceRef_c")];
     let found = with_known(&bytes, &known, 13000, |r| next_object_within(r, 0, 16));
     assert_eq!(found, Ok(Some(4)));
@@ -200,9 +200,7 @@ fn the_transforms_of_an_in_context_body_open_no_object() {
     put_u32(&mut body, 1);
     body.extend([0; 4]);
     put_u32(&mut body, 1);
-    body.extend([0; 8]);
-    body.extend([0xff; 16]);
-    body.extend([0; 20]);
+    push_fields(&mut body, "00*8 ff*16 00*20");
     put_u32(&mut body, 18000);
     body.push(0);
     body.extend([0xff; 4]);

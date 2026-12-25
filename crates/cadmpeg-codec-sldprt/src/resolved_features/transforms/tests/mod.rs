@@ -12,6 +12,7 @@ use crate::test_support::sketch_records::unstated_marker;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 
 pub(in crate::resolved_features) fn marker(
     id: &str,
@@ -32,7 +33,7 @@ fn sketch_node(
     native: &str,
 ) -> crate::design_read::nodes::Node {
     crate::design_read::nodes::Node {
-        id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        id: mint::<cadmpeg_ir::design::ids::FeatureId>("synthetic:test:id#feature"),
         name: None,
         suppressed: false,
         native_ref: native.into(),
@@ -44,8 +45,8 @@ fn sketch_node(
 
 fn distance_parameter(millimetres: f64) -> Parameter {
     Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
+        id: mint::<ParameterId>("synthetic:test:id#distance"),
+        owner: Some(mint::<FeatureId>("synthetic:test:id#feature")),
         ordinal: 0,
         name: "D1".into(),
         expression: format!("{millimetres}mm"),
@@ -71,8 +72,8 @@ mod transform_votes;
 
 fn sketch_entity(geometry: SketchGeometryDefinition) -> SketchEntity {
     SketchEntity::new(
-        cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:test:id#entity").unwrap(),
-        cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        mint::<cadmpeg_ir::design::ids::SketchEntityId>("synthetic:test:id#entity"),
+        mint::<cadmpeg_ir::design::ids::SketchId>("synthetic:test:id#sketch"),
         crate::design_read::sketches::SketchGeometry::try_from(geometry).unwrap(),
     )
 }

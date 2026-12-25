@@ -7,6 +7,7 @@ use cadmpeg_ir::design::selection::{NativeOwner, Picks};
 use cadmpeg_ir::ids::HistoricalEdgeId;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_test_support::ids::mint;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::maps::RegionRead;
@@ -76,8 +77,8 @@ fn historical() -> EdgeRead {
 }
 
 fn plate_profile() -> (ProfileRead, SketchId) {
-    let sketch = SketchId::mint("inventor:design:sketch#plate").expect("sketch identity");
-    let circle = SketchEntityId::mint("inventor:design:entity#circle").expect("circle identity");
+    let sketch = mint::<SketchId>("inventor:design:sketch#plate");
+    let circle = mint::<SketchEntityId>("inventor:design:entity#circle");
     (
         ProfileRead::Regions {
             sketch: sketch.clone(),

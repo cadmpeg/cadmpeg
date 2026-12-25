@@ -23,11 +23,12 @@ use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 fn planar_fixture() -> (Sketch, Node, FeatureInputLane) {
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: SketchPlacement::Unresolved {},
@@ -35,7 +36,7 @@ fn planar_fixture() -> (Sketch, Node, FeatureInputLane) {
         native_ref: Some("lane".into()),
     };
     let feature = Node {
-        id: FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: None,
         suppressed: false,
         native_ref: "feature".into(),
@@ -255,7 +256,7 @@ fn relation_point_projection_succeeds() {
 fn project_owned_loci_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
     use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks};
     use cadmpeg_ir::math::Point2;
-    let sketch = SketchId::mint("synthetic:test:id#owned-sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#owned-sketch");
     let mut entities = Vec::new();
     let mut markers = Vec::new();
     for (name, start, end) in [

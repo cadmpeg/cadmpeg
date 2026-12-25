@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashSet;
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -186,7 +187,7 @@ fn removed_added_renamed_and_reidentified_properties_are_charged() {
             2 => current.model.attributes[0].name = "Other".into(),
             3 => {
                 current.model.attributes[0].id =
-                    AttributeId::mint("other:metadata:default_property#8:5:Name").unwrap();
+                    mint::<AttributeId>("other:metadata:default_property#8:5:Name");
             }
             4 => current.model.attributes[0].values = vec![Some(AttributeValue::Integer(5))],
             5 => current
@@ -257,7 +258,7 @@ fn the_carriers_are_the_retained_owner_blocks_with_bytes() {
             Some(DEFAULT_XML),
         ),
         crate::SourceRecord {
-            id: UnknownId::mint("sldprt:file:block#46").unwrap(),
+            id: mint::<UnknownId>("sldprt:file:block#46"),
             data: Some(DEFAULT_XML),
         },
     ];

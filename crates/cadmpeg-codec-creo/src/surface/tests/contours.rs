@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::contour_records;
@@ -9,37 +10,22 @@ use crate::test_support::build_prt;
 
 fn contour_payload() -> Vec<u8> {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[0xe4; 4]);
-    payload.push(0xe3);
-    payload.extend_from_slice(&[0xe4; 4]);
-    payload.push(0xe3);
-    payload.extend_from_slice(&[0x82, 0x10, 0x01]);
-    payload.extend_from_slice(&[0xe4, 0xe4, 0xe4, 0x34, 0xb8, 0x00]);
-    payload.extend_from_slice(&[0xe3, 0xf7, 0x0f]);
-    payload.extend_from_slice(&[0x82, 0x11, 0x02]);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0x0f, 0xe4]);
-    payload.push(0xe1);
+    push_fields(
+        &mut payload,
+        "07 22 04 01 00 00 e4*4 e3 e4*4 e3 82 10 01 e4 e4 e4 34 b8 00 e3 f7 0f 82 11 02 0f e4 \
+             0f e4 e1",
+    );
     payload
 }
 
 fn inline_non_plane_contour_payload() -> Vec<u8> {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend_from_slice(&[7, 0x24, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[
-        0x0f, 0x2f, 0x00, 0x00, 0x12, 0x2f, 0x10, 0x00, 0x0f, 0x0f, 0x2f, 0x18, 0x00, 0xe4, 0xe4,
-        0x2f, 0x20, 0x00, 0xe3,
-    ]);
-    payload.extend_from_slice(&[
-        0x10, 0x18, 0xe5, 0x10, 0x18, 0xe5, 0x10, 0x2f, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x2f, 0x10,
-        0x00, 0x2f, 0x00, 0x00, 0xe3,
-    ]);
-    payload.extend_from_slice(&[0x82, 0x10, 0x01]);
-    payload.extend_from_slice(&[0xe4, 0xe4, 0xe4, 0x34, 0xb8, 0x00]);
-    payload.extend_from_slice(&[0xe3, 0xf7, 0x0f]);
-    payload.extend_from_slice(&[0x82, 0x11, 0x02]);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0x0f, 0xe4]);
-    payload.push(0xe1);
+    push_fields(
+        &mut payload,
+        "07 24 04 01 00 00 0f 2f 00 00 12 2f 10 00 0f 0f 2f 18 00 e4 e4 2f 20 00 e3 10 18 e5 \
+             10 18 e5 10 2f 00 00 2f 00 00 2f 10 00 2f 00 00 e3 82 10 01 e4 e4 e4 34 b8 00 e3 f7 \
+             0f 82 11 02 0f e4 0f e4 e1",
+    );
     payload
 }
 

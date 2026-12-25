@@ -1265,6 +1265,7 @@ mod tests {
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
         inventory, parse_design_view_representation, parse_grounding, parse_occurrence,
@@ -2103,18 +2104,13 @@ mod tests {
 
     fn occurrence_prefix(related: &[u32]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 6);
-        push_u16(&mut bytes, 31);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0x0200);
-        push_u32(&mut bytes, 0x8000_0003);
-        push_u32(&mut bytes, 9);
+        push_fields(
+            &mut bytes,
+            "u32:6 u16:31 u32:0 u32:0x0200 u32:0x80000003 u32:9",
+        );
         push_u32(&mut bytes, u32::MAX);
         push_u32(&mut bytes, u32::MAX);
-        push_u32(&mut bytes, 0x3000_0002);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 5);
-        push_u32(&mut bytes, 0x3000_0002);
+        push_fields(&mut bytes, "u32:0x30000002 u32:0 u32:5 u32:0x30000002");
         push_u32(
             &mut bytes,
             u32::try_from(related.len()).expect("fixture value fits u32"),
@@ -2147,10 +2143,7 @@ mod tests {
         values: &[f64],
     ) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0xa2);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
+        push_fields(&mut bytes, "u32:0 u16:0xa2 u32:0 u32:0");
         bytes.push(1);
         if prefixed {
             push_u32(&mut bytes, 0x0000_0203);
@@ -2164,9 +2157,7 @@ mod tests {
         bytes.push(7);
         push_u32(&mut bytes, occurrence_id);
         push_utf16(&mut bytes, "GRx");
-        push_u16(&mut bytes, 1);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 0x8000_000b);
+        push_fields(&mut bytes, "u16:1 u32:9 u32:0x8000000b");
         push_u32(&mut bytes, occurrence_id);
         bytes.extend_from_slice(&[0; 48]);
         bytes
@@ -2198,13 +2189,7 @@ mod tests {
 
     fn visibility_off_fixture(occurrence_key: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 5);
-        push_u16(&mut bytes, 2);
-        push_u16(&mut bytes, 0x3000);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 7);
-        push_u32(&mut bytes, 8);
+        push_fields(&mut bytes, "u32:0 u16:5 u16:2 u16:0x3000 u32:1 u32:7 u32:8");
         push_u32(&mut bytes, occurrence_key);
         bytes.push(0);
         bytes
@@ -2212,9 +2197,7 @@ mod tests {
 
     fn grounding_fixture(flags: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0x24);
-        push_u32(&mut bytes, 0x8000_001c);
+        push_fields(&mut bytes, "u32:0 u16:0x24 u32:0x8000001c");
         push_u32(&mut bytes, flags);
         bytes.extend_from_slice(&[0; 28]);
         bytes
@@ -2672,24 +2655,18 @@ mod tests {
     /// before 15.
     fn version_word_occurrence_fixture(occurrence_id: u32, related: &[u32]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 6);
-        push_u16(&mut bytes, 31);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0x0200);
-        push_u32(&mut bytes, 18);
-        push_u32(&mut bytes, 0x8000_0003);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 30);
+        push_fields(
+            &mut bytes,
+            "u32:6 u16:31 u32:6 u32:0 u32:0x0200 u32:18 u32:0x80000003 u32:9 u32:30",
+        );
         push_u32(&mut bytes, u32::MAX);
         push_u32(&mut bytes, 38);
         push_u32(&mut bytes, 42);
         push_u32(&mut bytes, u32::MAX);
-        push_u32(&mut bytes, 0x3000_0002);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 58);
-        push_u32(&mut bytes, 5);
-        push_u32(&mut bytes, 0x3000_0002);
+        push_fields(
+            &mut bytes,
+            "u32:0x30000002 u32:0 u32:58 u32:5 u32:0x30000002",
+        );
         push_u32(
             &mut bytes,
             u32::try_from(related.len()).expect("fixture value fits u32"),
@@ -2714,15 +2691,9 @@ mod tests {
     /// segment major versions before 15.
     fn version_word_placement_fixture(occurrence_id: u32, translation: [f64; 3]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0xa2);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0x2b);
+        push_fields(&mut bytes, "u32:0 u16:0xa2 u32:6 u32:0 u32:0x2b");
         bytes.push(1);
-        push_u32(&mut bytes, 19);
-        push_u16(&mut bytes, 0x8124);
-        push_u16(&mut bytes, 0x7657);
+        push_fields(&mut bytes, "u32:19 u16:0x8124 u16:0x7657");
         for value in translation {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
@@ -2809,13 +2780,10 @@ mod tests {
     #[test]
     fn a_segment_version_13_grounding_reads_its_flags_after_a_version_word() {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0x20);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, 0x8000_0078);
-        push_u32(&mut bytes, 0x0200_0200);
-        push_u32(&mut bytes, 18);
-        bytes.extend_from_slice(&[0; 24]);
+        push_fields(
+            &mut bytes,
+            "u32:0 u16:0x20 u32:6 u32:0x80000078 u32:0x02000200 u32:18 00*24",
+        );
         let arena = DecodeArena::new();
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic grounding fits policy");
@@ -2872,22 +2840,13 @@ mod tests {
     /// rotation with a translation, and the unlabelled graphics fields.
     fn compact_placement_fixture(occurrence_id: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0x73);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
+        push_fields(&mut bytes, "u32:0 u16:0x73 u32:6 u32:0 u32:0");
         bytes.push(1);
-        push_u32(&mut bytes, 19);
-        push_u16(&mut bytes, 0x8421);
-        push_u16(&mut bytes, 0x7356);
+        push_fields(&mut bytes, "u32:19 u16:0x8421 u16:0x7356");
         for value in [1.0_f64, 2.0, 3.0] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        push_u32(&mut bytes, 10);
-        push_u32(&mut bytes, 31);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 0x8000_000b);
+        push_fields(&mut bytes, "u32:10 u32:31 u32:9 u32:0x8000000b");
         push_u32(&mut bytes, occurrence_id);
         push_u32(&mut bytes, 12);
         bytes
@@ -2918,9 +2877,7 @@ mod tests {
 
     fn component_reference_fixture(index: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 3);
-        push_u32(&mut bytes, 6);
+        push_fields(&mut bytes, "u32:0 u16:3 u32:6");
         push_u32(&mut bytes, index);
         bytes.push(0);
         push_u32(&mut bytes, 15);
@@ -2929,22 +2886,14 @@ mod tests {
 
     fn component_instance_fixture(reference: u32, occurrence_id: u32, key: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 4);
-        push_u32(&mut bytes, 6);
+        push_fields(&mut bytes, "u32:0 u16:4 u32:6");
         push_u32(&mut bytes, reference);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0x0000_0203);
-        push_u16(&mut bytes, 0x8421);
-        push_u16(&mut bytes, 0x7bde);
+        push_fields(&mut bytes, "u32:0 u32:0x00000203 u16:0x8421 u16:0x7bde");
         bytes.extend_from_slice(&[0; super::COMPONENT_INSTANCE_STATE_LEN]);
         push_u32(&mut bytes, 0x71);
         push_u32(&mut bytes, occurrence_id);
         push_u32(&mut bytes, key);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 2);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
+        push_fields(&mut bytes, "u32:0 u32:2 u32:0 u32:0");
         bytes
     }
 

@@ -90,15 +90,14 @@ pub(crate) fn enrich(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::bytes::push_fields;
 
     fn record(value: f64, expanded_form: bool) -> Vec<u8> {
         let mut bytes = 2.0f64.to_le_bytes().to_vec();
         let gap = if expanded_form { 55 } else { 47 };
         bytes.extend(std::iter::repeat_n(0, gap));
         bytes.extend(value.to_le_bytes());
-        bytes.extend(0x8001u16.to_le_bytes());
-        bytes.extend(30u32.to_le_bytes());
-        bytes.extend([0xff, 0xfe, 0xff, 0]);
+        push_fields(&mut bytes, "u16:0x8001 u32:30 ff fe ff 00");
         let expected_len = if expanded_form {
             expanded::LEN
         } else {

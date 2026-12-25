@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
+
 mod scalar_slots;
 
 use super::assert_field;
@@ -1456,9 +1458,7 @@ fn named_prototype_radius_decodes_below_one_literal() {
 #[test]
 fn named_torus_local_system_decodes_general_rotation_matrix() {
     let mut payload = b"srf_prim_ptr(torus)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
-    payload.extend_from_slice(&[
-        0x0f, 0x18, 0xe4, 0x18, 0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18,
-    ]);
+    push_fields(&mut payload, "0f 18 e4 18 18 10 18 0f 18 18 18 18");
     payload.extend_from_slice(b"\xe0\x02radius1\0\x0f\xe0\x02radius2\0\x0f\xe3");
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
@@ -1813,12 +1813,11 @@ mod named_local_systems;
 #[test]
 fn reference_terminated_plane_envelope_keeps_its_signed_coordinate_stream() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend_from_slice(&[7, 0x22, 4, 1, 0, 0]);
-    payload.extend_from_slice(&[0x18, 0xe4, 0x0f, 0xe4, 0x18, 0xe4]);
-    payload.extend_from_slice(&[0x46, 0, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x0f, 0xe4]);
-    payload.extend_from_slice(&[0x46, 0, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0xf7, 0x0c, 0xe3]);
+    push_fields(
+        &mut payload,
+        "07 22 04 01 00 00 18 e4 0f e4 18 e4 46 00 00 00 00 00 00 00 0f e4 46 00 00 00 00 00 \
+             00 00 f7 0c e3",
+    );
     let envelopes = plane_envelopes(&payload);
     assert_eq!(envelopes.len(), 1);
     let planes = outline_planes(&envelopes);
@@ -1860,10 +1859,7 @@ fn ambiguous_rotation_assignments_withhold_the_frame_and_record_loss() {
 #[test]
 fn plane_local_system_withholds_symmetric_ambiguous_rotation() {
     let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
-    payload.extend_from_slice(&[
-        0x10, 0x10, 0x0f, 0x0f, 0x10, 0x10, 0x18, 0x0f, 0x0f, 0x18, 0xe3,
-    ]);
-    payload.extend_from_slice(&[0x41]);
+    push_fields(&mut payload, "10 10 0f 0f 10 10 18 0f 0f 18 e3 41");
     payload.extend_from_slice(&1.0_f64.to_be_bytes()[1..]);
     payload.extend_from_slice(&[0x18, 0x18, 0x18, 0x41]);
     payload.extend_from_slice(&1.0_f64.to_be_bytes()[1..]);

@@ -7,6 +7,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn cone_support_binds_display_list_face() {
@@ -53,7 +54,7 @@ fn cone_support_binds_display_list_face() {
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert_eq!(
         ir.model.tessellations[0].of.body().cloned(),
-        Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
+        Some(mint::<BodyId>("synthetic:test:body#body"))
     );
 }
 
@@ -102,10 +103,9 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
     );
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(
+            mint::<cadmpeg_ir::tessellation::TessellationId>(
                 "synthetic:test:tessellation#cone-cache-mesh",
-            )
-            .expect("valid identity"),
+            ),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vertices,
                 vec![[0, 1, 2]],
@@ -124,7 +124,7 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert_eq!(
         ir.model.tessellations[0].of.body().cloned(),
-        Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
+        Some(mint::<BodyId>("synthetic:test:body#body"))
     );
     let deflection = 0.1 * std::f64::consts::FRAC_1_SQRT_2;
     assert!(ir.model.tessellations[0]

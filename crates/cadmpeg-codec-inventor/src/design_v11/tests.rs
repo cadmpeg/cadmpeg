@@ -6,6 +6,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::container::UnorderedKind;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 
@@ -305,7 +306,7 @@ fn unread_nodes_state_their_family() {
     let mut class = feature("class", 0);
     class.kind = NodeKind::Feature("CustomClass".to_owned());
     let mut plane = class.clone();
-    plane.id = FeatureId::mint("inventor:design:feature#plane").expect("id");
+    plane.id = mint::<FeatureId>("inventor:design:feature#plane");
     plane.kind = NodeKind::WorkPlane(None);
     let mut ir = part(vec![class, plane, feature("sketch", 2)]);
     project_part(&mut ir);
@@ -396,7 +397,7 @@ fn timeline_production_reads_only_ordered_containers() {
     let ir = part(Vec::new());
     let group = Container::Unordered {
         name: None,
-        id: ContainerId::mint("inventor:document:group#blocks").expect("id"),
+        id: mint::<ContainerId>("inventor:document:group#blocks"),
         kind: UnorderedKind::Group,
         members: BTreeSet::new(),
     };
@@ -420,8 +421,8 @@ fn current_body_membership_survives_geometry_arena_sorting() {
     assert_eq!(
         original.scopes[0].current[0].bodies,
         [
-            cadmpeg_ir::ids::BodyId::mint("inventor:brep:body#a").expect("id"),
-            cadmpeg_ir::ids::BodyId::mint("inventor:brep:body#b").expect("id"),
+            mint::<cadmpeg_ir::ids::BodyId>("inventor:brep:body#a"),
+            mint::<cadmpeg_ir::ids::BodyId>("inventor:brep:body#b"),
         ]
     );
     ir.geometry.finalize();
@@ -452,8 +453,8 @@ fn state_validation_rejects_an_extent_with_another_owner() {
     project_part(&mut ir);
     let other = ir.geometry.bodies[2].id.clone();
     let mut definition = ir.model.product_definitions[0].clone();
-    definition.id = cadmpeg_ir::ids::ProductDefinitionId::mint("inventor:product:definition#other")
-        .expect("definition");
+    definition.id =
+        mint::<cadmpeg_ir::ids::ProductDefinitionId>("inventor:product:definition#other");
     definition.bodies = vec![other.clone()];
     definition.occurrences = Vec::default();
     ir.model.product_definitions.push(definition);
@@ -465,7 +466,7 @@ fn state_validation_rejects_an_extent_with_another_owner() {
 fn state_validation_rejects_an_unresolved_evaluation() {
     let mut ir = with_bodies(part(vec![feature("sketch", 0), extrude("extrude", 1)]));
     project_part(&mut ir);
-    let id = cadmpeg_ir::design::ids::EvaluationId::mint("inventor:test:evaluation#a").expect("id");
+    let id = mint::<cadmpeg_ir::design::ids::EvaluationId>("inventor:test:evaluation#a");
     let scope = ir.design.scopes[0].definition.clone();
     ir.design
         .evaluations
@@ -474,7 +475,7 @@ fn state_validation_rejects_an_unresolved_evaluation() {
             scope,
             configuration: None,
             of: cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
-                FeatureId::mint("inventor:design:feature#extrude").expect("id"),
+                mint::<FeatureId>("inventor:design:feature#extrude"),
             ))),
             status: EvaluationStatus::Current,
             content: Some(cadmpeg_ir::design::evaluation::StateContent {
@@ -494,7 +495,7 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     let node = feature("output", 1);
     let mut ir = part(vec![node.clone()]);
     project_part(&mut ir);
-    let body = BodyId::mint("inventor:model:body#result").expect("body id");
+    let body = mint::<BodyId>("inventor:model:body#result");
     let wrapper = "inventor:native:body#result";
     let result = crate::feature::result::FeatureResult {
         output_of: node.id.clone(),
@@ -753,7 +754,7 @@ fn a_work_item_datum_states_its_inputs_and_shown_state() {
     assert_eq!(
         picks[0].target,
         PickTarget::Datum {
-            feature: FeatureId::mint("inventor:design:feature#input").expect("id"),
+            feature: mint::<FeatureId>("inventor:design:feature#input"),
             part: None,
         }
     );

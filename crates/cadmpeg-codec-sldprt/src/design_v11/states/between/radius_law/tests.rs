@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::json;
@@ -60,7 +61,7 @@ fn fillet_chain(stations: &[f64], curve: &Value, parts: &[[f64; 2]]) -> Feature 
     .unwrap();
     Feature {
         unstated: None,
-        id: FeatureId::mint("sldprt:model:feature#fillet").unwrap(),
+        id: mint::<FeatureId>("sldprt:model:feature#fillet"),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {

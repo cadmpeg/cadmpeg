@@ -7,6 +7,7 @@ use crate::feature::operation::{BodyBoolean, Operation};
 use crate::feature::result::FeatureResult;
 use crate::feature::{parse_work_axis, FeatureFamily, REVOLVE_CLASS_ID, REVOLVE_EXTENT_FULL};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn revolve_signature(
     operation: &Operation,
@@ -387,11 +388,7 @@ fn projects_a_full_revolve_about_its_work_axis() {
 fn parses_generated_work_axis_records() {
     let axis = |marker: bool| {
         let mut bytes = content(5);
-        bytes.extend_from_slice(&0x0042_4000u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:0x00424000 00*8 u16:2 u16:0x3000 u32:0");
         if marker {
             bytes.extend_from_slice(&0x203u32.to_le_bytes());
         }
@@ -420,11 +417,7 @@ fn parses_generated_work_axis_records() {
 #[test]
 fn parses_a_version_25_work_axis_after_its_stamps_and_third_value() {
     let mut bytes = content_at(5, 25, &[-1, 2512]);
-    bytes.extend_from_slice(&0x0042_4000u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 12]);
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0x00424000 00*12 u16:2 u16:0x3000 u32:0");
     for value in [0.0f64, 0.0, -1.0, 0.0, 0.0, 2.0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }

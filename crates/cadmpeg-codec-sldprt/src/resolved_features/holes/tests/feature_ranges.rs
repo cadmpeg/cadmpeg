@@ -4,6 +4,7 @@ use super::{lane_with_position_reference, native_history};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::holes::{hole_data_block, profile_interval, profile_objects};
 use crate::resolved_features::scalars::FeatureObjects;
+use cadmpeg_test_support::ids::mint;
 
 const EPS_MARKER_FRAME: f64 = 1.0e-8;
 
@@ -137,8 +138,7 @@ fn own_principal_component_record_names_the_profile_plane() {
             );
             let frame = principal_sketch_frame(plane);
             let sketch = crate::design_read::sketches::Sketch {
-                id: cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#markers:1:1")
-                    .unwrap(),
+                id: mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#markers:1:1"),
                 name: None,
                 configuration: None,
                 placement: crate::design_read::sketches::SketchPlacement::try_resolved(

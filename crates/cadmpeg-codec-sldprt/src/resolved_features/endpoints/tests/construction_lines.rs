@@ -4,20 +4,16 @@ use super::super::super::LEGACY_SKETCH_MARKER;
 use crate::records::SketchInputKind;
 use crate::resolved_features::endpoints::roster_curve_endpoint_markers;
 use crate::test_support::sketch_records::{lane_marker, marker_payload};
+use cadmpeg_test_support::bytes::set_fields;
 
 #[test]
 fn compact_84_construction_line_prefers_points_and_accepts_one_curve_marker() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&2u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&7u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&10u16.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&[0x00, 0x00, 0x01, 0x00]);
-    payload[80..84].copy_from_slice(&4u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 u16:2 @31 00 00 80 bf 00 00 0c 00 @48 f64:1.0 u16:7 u16:10 \
+             @64 f64:-1.0 00 00 01 00 @80 u32:4",
+    );
     payload[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     let entity = |id: &str, object_index, coordinates_m: Option<[f64; 2]>, kind| {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parasolid stream split, header, and mesh-polyline tests.
 
+use cadmpeg_test_support::bytes::push_fields;
 use std::io::Write as _;
 
 use crate::container;
@@ -492,9 +493,7 @@ fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     stream.extend(description);
     stream.extend(u32::try_from(schema.len()).unwrap().to_be_bytes());
     stream.extend(schema);
-    stream.extend([0xff, 0xff, 0xff, 0xff, 0x00, 0x22]);
-    stream.extend(6u32.to_be_bytes());
-    stream.extend([0x00, 0x22]);
+    push_fields(&mut stream, "ff ff ff ff 00 22 u32be:6 00 22");
     for value in [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
         stream.extend(value.to_be_bytes());
     }

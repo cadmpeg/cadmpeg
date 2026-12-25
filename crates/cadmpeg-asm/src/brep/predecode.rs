@@ -10,6 +10,7 @@
 //! across thread counts.
 
 use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
@@ -26,6 +27,21 @@ use crate::sab::{Record, Token};
 pub(super) struct PreDecoded<T> {
     pub(super) value: Option<T>,
     pub(super) trace: DecodeTrace,
+}
+
+impl<T: Clone> PreDecoded<T> {
+    /// The value of `pre` where `ctx` accepts the resource operations of its
+    /// decode, else what `decode` gives.
+    pub(super) fn or_decode(
+        pre: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        decode: impl FnOnce() -> Option<Result<T, CodecError>>,
+    ) -> Option<Result<T, CodecError>> {
+        match pre {
+            Some(pre) if ctx.accept_trace(&pre.trace) => pre.value.clone().map(Ok),
+            _ => decode(),
+        }
+    }
 }
 
 pub(super) struct PreDecodedSurface {

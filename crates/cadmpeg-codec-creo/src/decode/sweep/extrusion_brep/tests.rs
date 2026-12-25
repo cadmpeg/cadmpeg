@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
+
 mod face_senses;
 
 use super::{
@@ -98,7 +100,7 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
     ir.geometry
         .surfaces
         .extend([plane(31, 0.0), plane(32, 2.0)]);
-    let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let sketch_id = mint::<SketchId>("creo:model:sketch#7");
     let mut entities = Vec::new();
     let mut uses = Vec::new();
     for (index, (start, end)) in [
@@ -186,7 +188,7 @@ fn concentric_saved_circles_extrude_as_a_ring() {
     for row in &mut scan.surfaces.rows[2..] {
         row.kind = crate::surface::SurfaceKind::Cylinder;
     }
-    let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let sketch_id = mint::<SketchId>("creo:model:sketch#7");
     let circle = |radius| {
         SectionGeometry::circle(
             Point2::new(1.0, 2.0),
@@ -267,8 +269,7 @@ fn rejected_extrusion() -> crate::decode::surfaces::brep::BrepTransferDiagnostic
     ];
     push_rejected_extrusion(
         &mut diagnostics,
-        cadmpeg_ir::ids::BodyId::mint("creo:feature:extrusion#7:body")
-            .expect("valid body identity"),
+        mint::<cadmpeg_ir::ids::BodyId>("creo:feature:extrusion#7:body"),
         format_args!(
             "refused extrusion side lanes: {}",
             JoinedLaneRecords(&records)
@@ -312,9 +313,7 @@ fn cap_coedge_ids_preserve_ring_order() {
 
 #[test]
 fn ring_copy_preserves_coedge_identity_order() {
-    let ids =
-        copy_ring_coedges(&[cadmpeg_ir::ids::CoedgeId::mint("creo:brep:coedge#10:0")
-            .expect("valid coedge identity")])
+    let ids = copy_ring_coedges(&[mint::<cadmpeg_ir::ids::CoedgeId>("creo:brep:coedge#10:0")])
         .expect("ring copy");
     assert_eq!(ids[0].as_str(), "creo:brep:coedge#10:0");
 }

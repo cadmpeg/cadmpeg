@@ -32,6 +32,7 @@ use cadmpeg_parasolid::xt::carrier::pcurves::test_support::{
 use cadmpeg_parasolid::xt::carrier::pcurves::{coincident_pcurve_pair, exact_boundary_pcurve};
 use cadmpeg_parasolid::xt::project::test_support::orient_edge_range;
 use cadmpeg_test_support::edit;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, BTreeSet};
 
 const TOLERANT_INTERSECTION_FIT: f64 = 1.0e-4;
@@ -42,8 +43,8 @@ const EPS_BOUNDARY_FIT: f64 = 1.0e-8;
 
 #[test]
 fn active_body_selection_accepts_a_complete_singleton_membership() {
-    let first = BodyId::mint("nx:test:body#first").expect("identity grammar");
-    let second = BodyId::mint("nx:test:body#second").expect("identity grammar");
+    let first = mint::<BodyId>("nx:test:body#first");
+    let second = mint::<BodyId>("nx:test:body#second");
     let mut ir = CadIr::empty();
     ir.geometry.bodies.extend([
         Body {
@@ -77,8 +78,8 @@ fn active_body_selection_accepts_a_complete_singleton_membership() {
 
 #[test]
 fn rmfastload_preselection_keeps_only_streams_with_selected_body_images() {
-    let first = BodyId::mint("nx:s3:body#first").expect("identity grammar");
-    let second = BodyId::mint("nx:s8:body#second").expect("identity grammar");
+    let first = mint::<BodyId>("nx:s3:body#first");
+    let second = mint::<BodyId>("nx:s8:body#second");
     let body_node_ids = BTreeMap::from([
         (first.clone(), BTreeSet::from([7, 8])),
         (second, BTreeSet::from([8, 9])),
@@ -98,9 +99,9 @@ fn rmfastload_preselection_keeps_only_streams_with_selected_body_images() {
 fn analytic_closed_isocurves_retain_the_native_full_turn() {
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = CadIr::empty();
-        let cone = SurfaceId::mint("test:model:entity#nx:test:cone").expect("identity grammar");
-        let sphere = SurfaceId::mint("test:model:entity#nx:test:sphere").expect("identity grammar");
-        let torus = SurfaceId::mint("test:model:entity#nx:test:torus").expect("identity grammar");
+        let cone = mint::<SurfaceId>("test:model:entity#nx:test:cone");
+        let sphere = mint::<SurfaceId>("test:model:entity#nx:test:sphere");
+        let torus = mint::<SurfaceId>("test:model:entity#nx:test:torus");
         ir.geometry.surfaces.extend([
             Surface {
                 id: cone.clone(),
@@ -145,7 +146,7 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                 source_object: None,
             },
         ]);
-        let plane = SurfaceId::mint("test:model:entity#nx:test:plane").expect("identity grammar");
+        let plane = mint::<SurfaceId>("test:model:entity#nx:test:plane");
         ir.geometry.surfaces.push(Surface {
             id: plane.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -158,12 +159,9 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
             )),
             source_object: None,
         });
-        let cone_ellipse =
-            CurveId::mint("test:model:entity#nx:test:cone-ellipse").expect("identity grammar");
-        let sphere_circle =
-            CurveId::mint("test:model:entity#nx:test:sphere-circle").expect("identity grammar");
-        let torus_circle =
-            CurveId::mint("test:model:entity#nx:test:torus-circle").expect("identity grammar");
+        let cone_ellipse = mint::<CurveId>("test:model:entity#nx:test:cone-ellipse");
+        let sphere_circle = mint::<CurveId>("test:model:entity#nx:test:sphere-circle");
+        let torus_circle = mint::<CurveId>("test:model:entity#nx:test:torus-circle");
         ir.geometry.curves.extend([
             Curve {
                 parameter_range: None,
@@ -277,8 +275,8 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
             }
         }
 
-        let construction = ProceduralCurveId::mint("test:model:entity#nx:test:closed-intersection")
-            .expect("identity grammar");
+        let construction =
+            mint::<ProceduralCurveId>("test:model:entity#nx:test:closed-intersection");
         let _attached = ir.geometry.add_procedural_curve(
             &sphere_circle,
             ProceduralCurve::new(
@@ -298,10 +296,8 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                 },
             ),
         );
-        let point =
-            PointId::mint("test:model:entity#nx:test:closed-point").expect("identity grammar");
-        let vertex =
-            VertexId::mint("test:model:entity#nx:test:closed-vertex").expect("identity grammar");
+        let point = mint::<PointId>("test:model:entity#nx:test:closed-point");
+        let vertex = mint::<VertexId>("test:model:entity#nx:test:closed-vertex");
         ir.geometry.points.push(Point::new(
             point.clone(),
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0_f64.sqrt(), 0.0, 1.0))
@@ -317,7 +313,7 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
             ),
         });
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("test:model:entity#nx:test:closed-edge").expect("identity grammar"),
+            id: mint::<EdgeId>("test:model:entity#nx:test:closed-edge"),
             carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(sphere_circle)),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
             tolerance: Some(
@@ -430,10 +426,8 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
 fn boundary_pcurve_requires_an_affine_carrier_witness() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
-        let curve = CurveId::mint("test:model:entity#nx:test:bowed-boundary-curve")
-            .expect("identity grammar");
-        let surface =
-            SurfaceId::mint("test:model:entity#nx:test:boundary-plane").expect("identity grammar");
+        let curve = mint::<CurveId>("test:model:entity#nx:test:bowed-boundary-curve");
+        let surface = mint::<SurfaceId>("test:model:entity#nx:test:boundary-plane");
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve.clone(),
@@ -600,8 +594,7 @@ fn boundary_cylinder_generator_keeps_wide_finite_parameterization() {
 fn rational_generator_does_not_get_an_affine_boundary_certificate() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
-        let surface = SurfaceId::mint("test:model:entity#nx:test:rational-generator-cylinder")
-            .expect("identity grammar");
+        let surface = mint::<SurfaceId>("test:model:entity#nx:test:rational-generator-cylinder");
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -648,10 +641,8 @@ fn rational_generator_does_not_get_an_affine_boundary_certificate() {
 fn boundary_pcurve_accepts_a_certified_affine_nurbs_boundary() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
-        let curve = CurveId::mint("test:model:entity#nx:test:affine-nurbs-boundary-curve")
-            .expect("identity grammar");
-        let surface = SurfaceId::mint("test:model:entity#nx:test:affine-nurbs-boundary-surface")
-            .expect("identity grammar");
+        let curve = mint::<CurveId>("test:model:entity#nx:test:affine-nurbs-boundary-curve");
+        let surface = mint::<SurfaceId>("test:model:entity#nx:test:affine-nurbs-boundary-surface");
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve.clone(),
@@ -867,17 +858,12 @@ fn adaptive_bezier_root_isolation_fails_closed_when_the_work_slice_is_empty() {
 #[test]
 fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
     crate::test_support::with_decode_context(|geometry_ctx| {
-        let surface =
-            SurfaceId::mint("test:model:entity#nx:test:budget-plane").expect("identity grammar");
-        let start_point = PointId::mint("test:model:entity#nx:test:budget-start-point")
-            .expect("identity grammar");
-        let end_point =
-            PointId::mint("test:model:entity#nx:test:budget-end-point").expect("identity grammar");
-        let start_vertex = VertexId::mint("test:model:entity#nx:test:budget-start-vertex")
-            .expect("identity grammar");
-        let end_vertex = VertexId::mint("test:model:entity#nx:test:budget-end-vertex")
-            .expect("identity grammar");
-        let edge = EdgeId::mint("test:model:entity#nx:test:budget-edge").expect("identity grammar");
+        let surface = mint::<SurfaceId>("test:model:entity#nx:test:budget-plane");
+        let start_point = mint::<PointId>("test:model:entity#nx:test:budget-start-point");
+        let end_point = mint::<PointId>("test:model:entity#nx:test:budget-end-point");
+        let start_vertex = mint::<VertexId>("test:model:entity#nx:test:budget-start-vertex");
+        let end_vertex = mint::<VertexId>("test:model:entity#nx:test:budget-end-vertex");
+        let edge = mint::<EdgeId>("test:model:entity#nx:test:budget-edge");
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
@@ -1386,8 +1372,7 @@ fn nurbs_surface_fit_uses_the_declared_geometric_tolerance() {
 fn nurbs_blend_contact_requires_the_declared_radius_shell() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
-        let surface =
-            SurfaceId::mint("test:model:entity#nx:test:contact-support").expect("identity grammar");
+        let surface = mint::<SurfaceId>("test:model:entity#nx:test:contact-support");
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
             geometry: affine_nurbs_surface(0.0),
@@ -1410,8 +1395,8 @@ fn nurbs_blend_contact_requires_the_declared_radius_shell() {
 #[test]
 fn saved_offset_cache_retains_its_procedural_lineage() {
     let mut ir = CadIr::empty();
-    let support = SurfaceId::mint("test:model:entity#nx:test:support").expect("identity grammar");
-    let cache = SurfaceId::mint("test:model:entity#nx:test:cache").expect("identity grammar");
+    let support = mint::<SurfaceId>("test:model:entity#nx:test:support");
+    let cache = mint::<SurfaceId>("test:model:entity#nx:test:cache");
     ir.geometry.surfaces.extend([
         Surface {
             id: support.clone(),
@@ -1425,7 +1410,7 @@ fn saved_offset_cache_retains_its_procedural_lineage() {
         },
     ]);
     let procedural = ProceduralSurface::new(
-        ProceduralSurfaceId::mint("test:model:entity#nx:test:offset").expect("identity grammar"),
+        mint::<ProceduralSurfaceId>("test:model:entity#nx:test:offset"),
         ProceduralSurfaceDefinition::Offset(
             cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                 support.clone(),
@@ -1459,7 +1444,7 @@ fn saved_offset_cache_retains_its_procedural_lineage() {
 fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
-        let curve_id = CurveId::mint("nx:test:curve#0").expect("identity grammar");
+        let curve_id = mint::<CurveId>("nx:test:curve#0");
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve_id.clone(),
@@ -1476,7 +1461,7 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
             source_object: None,
         });
         let procedural = ProceduralCurve::new(
-            ProceduralCurveId::mint("nx:test:intersection#0").expect("identity grammar"),
+            mint::<ProceduralCurveId>("nx:test:intersection#0"),
             ProceduralCurveDefinition::Intersection {
                 context: IntcurveSupportContext::try_new(
                     [
@@ -1504,8 +1489,8 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
             .add_procedural_curve(&curve_id, procedural)
             .unwrap();
 
-        let start_point = PointId::mint("nx:test:point#0").expect("identity grammar");
-        let end_point = PointId::mint("nx:test:point#1").expect("identity grammar");
+        let start_point = mint::<PointId>("nx:test:point#0");
+        let end_point = mint::<PointId>("nx:test:point#1");
         ir.geometry.points.extend([
             Point::new(
                 start_point.clone(),
@@ -1520,8 +1505,8 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                 None,
             ),
         ]);
-        let start = VertexId::mint("nx:test:vertex#0").expect("identity grammar");
-        let end = VertexId::mint("nx:test:vertex#1").expect("identity grammar");
+        let start = mint::<VertexId>("nx:test:vertex#0");
+        let end = mint::<VertexId>("nx:test:vertex#1");
         ir.geometry.vertices.extend([
             Vertex {
                 id: start.clone(),
@@ -1534,7 +1519,7 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                 tolerance: None,
             },
         ]);
-        let edge = EdgeId::mint("nx:test:edge#0").expect("identity grammar");
+        let edge = mint::<EdgeId>("nx:test:edge#0");
         ir.geometry.edges.push(Edge {
             id: edge.clone(),
             carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id.clone())),
@@ -1544,10 +1529,9 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
             )),
             tolerance: None,
         });
-        let support = SurfaceId::mint("nx:test:surface-support#0").expect("identity grammar");
-        let surface = SurfaceId::mint("nx:test:surface#0").expect("identity grammar");
-        let construction =
-            ProceduralSurfaceId::mint("nx:test:surface-offset#0").expect("identity grammar");
+        let support = mint::<SurfaceId>("nx:test:surface-support#0");
+        let surface = mint::<SurfaceId>("nx:test:surface#0");
+        let construction = mint::<ProceduralSurfaceId>("nx:test:surface-offset#0");
         ir.geometry.surfaces.extend([
             Surface {
                 id: support.clone(),
@@ -1624,7 +1608,7 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
 fn an_edge_endpoint_within_the_document_tolerance_keeps_its_curve_range() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
-        let curve_id = CurveId::mint("nx:test:curve#0").expect("identity grammar");
+        let curve_id = mint::<CurveId>("nx:test:curve#0");
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve_id.clone(),
@@ -1640,8 +1624,8 @@ fn an_edge_endpoint_within_the_document_tolerance_keeps_its_curve_range() {
             )),
             source_object: None,
         });
-        let start_point = PointId::mint("nx:test:point#0").expect("identity grammar");
-        let end_point = PointId::mint("nx:test:point#1").expect("identity grammar");
+        let start_point = mint::<PointId>("nx:test:point#0");
+        let end_point = mint::<PointId>("nx:test:point#1");
         ir.geometry.points.extend([
             Point::new(
                 start_point.clone(),
@@ -1656,8 +1640,8 @@ fn an_edge_endpoint_within_the_document_tolerance_keeps_its_curve_range() {
                 None,
             ),
         ]);
-        let start = VertexId::mint("nx:test:vertex#0").expect("identity grammar");
-        let end = VertexId::mint("nx:test:vertex#1").expect("identity grammar");
+        let start = mint::<VertexId>("nx:test:vertex#0");
+        let end = mint::<VertexId>("nx:test:vertex#1");
         ir.geometry.vertices.extend([
             Vertex {
                 id: start.clone(),
@@ -1683,8 +1667,8 @@ fn boundary_coincidence_is_certified_between_uniform_samples() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
         let surfaces = [
-            SurfaceId::mint("nx:test:surface#0").expect("identity grammar"),
-            SurfaceId::mint("nx:test:surface#1").expect("identity grammar"),
+            mint::<SurfaceId>("nx:test:surface#0"),
+            mint::<SurfaceId>("nx:test:surface#1"),
         ];
         let surface = || {
             NurbsSurface::from_lanes(

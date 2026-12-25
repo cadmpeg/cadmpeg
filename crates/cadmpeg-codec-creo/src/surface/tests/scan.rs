@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::assert_field;
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::assert_unknown_visible_surface;
@@ -63,11 +64,10 @@ fn scan_preserves_linear_extrusion_type_variants() {
 #[test]
 fn scan_bounds_tabulated_cylinder_cubic_curve_replay() {
     let mut payload = visibgeom_payload(1, 0);
-    payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[
-        9, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7, 32, 0xfb, 0xe2,
-        0xf7, 36,
-    ]);
+    push_fields(
+        &mut payload,
+        "07 2c 04 01 00 00 09 13 e2 01 00 03 18 e6 0f e6 f8 04 f7 20 fb e2 f7 24",
+    );
     for separator in [
         vec![0x18, 0xf1, 0xf7, 32, 0xe2],
         vec![0x18, 0xe2],
@@ -184,12 +184,11 @@ fn torus_family_does_not_shorten_unframed_negative_world_scalar() {
 #[test]
 fn torus_parameter_trailer_retains_typed_outline_frame() {
     let mut payload = visibgeom_payload(1, 0);
-    payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[
-        0x01, 0x12, 0x50, 0x50, 0x48, 0x68, 0x10, 0x48, 0x14, 0x00, 0x2d, 0x43, 0xff, 0xff, 0xff,
-        0xa4, 0x41, 0x99, 0x48, 0x64, 0xf0, 0x48, 0x08, 0x00, 0x2f, 0x4a, 0x40,
-    ]);
-    payload.push(0xe3);
+    push_fields(
+        &mut payload,
+        "07 26 04 01 00 00 01 12 50 50 48 68 10 48 14 00 2d 43 ff ff ff a4 41 99 48 64 f0 48 \
+             08 00 2f 4a 40 e3",
+    );
     let data = build_prt("c", &[("VisibGeom", payload)]);
     let scan = container::scan_bytes_ok(data.clone());
 
@@ -319,9 +318,7 @@ fn cone_terminal_half_angle_bounds_the_parameter_body() {
     payload.extend_from_slice(&[7, 0x25, 4, 0x01, 0, 0]);
     payload.extend_from_slice(&[0xe3, 0x18, 0xe4]);
     payload.extend_from_slice(&half_angle);
-    payload.push(0xe3);
-    payload.extend_from_slice(&[0xfe; 12]);
-    payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0, 0xe4, 0xe3]);
+    push_fields(&mut payload, "e3 fe*12 08 22 04 01 00 00 e4 e3");
     let data = build_prt("c", &[("VisibGeom", payload)]);
     let scan = container::scan_bytes_ok(data.clone());
 
@@ -484,12 +481,11 @@ fn scan_resolves_section_scalar_cache_in_surface_rows() {
 #[test]
 fn scan_decodes_standard_and_compact_plane_envelopes() {
     let mut payload = visibgeom_payload(2, 0);
-    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 8]);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0xe4, 0x0f, 0xe4]);
-    payload.push(0xe3);
-    payload.extend_from_slice(&[8, 0x22, 4, 0xf6, 0, 0, 0x0e]);
-    payload.extend_from_slice(&[0xe4, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0xe4, 0x0f, 0xe4]);
-    payload.push(0xe3);
+    push_fields(
+        &mut payload,
+        "07 22 04 01 00 08 0f e4 e4 0f 0f 0f e4 e4 0f e4 e3 08 22 04 f6 00 00 0e e4 0f e4 0f \
+             0f e4 e4 0f e4 e3",
+    );
     let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.planes.envelopes.len(), 2);

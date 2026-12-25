@@ -3,6 +3,7 @@
 use super::circle_contains_point;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 const EPS_ON_CURVE: f64 = 1.0e-9;
@@ -47,11 +48,11 @@ impl PlanarEdge {
         use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
         use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 
-        let curve_id = CurveId::mint("test:model:curve#planar").expect("curve id");
-        let start_vertex = VertexId::mint("test:model:vertex#start").expect("vertex id");
-        let end_vertex = VertexId::mint("test:model:vertex#end").expect("vertex id");
+        let curve_id = mint::<CurveId>("test:model:curve#planar");
+        let start_vertex = mint::<VertexId>("test:model:vertex#start");
+        let end_vertex = mint::<VertexId>("test:model:vertex#end");
         let edge = Edge {
-            id: EdgeId::mint("test:model:edge#planar").expect("edge id"),
+            id: mint::<EdgeId>("test:model:edge#planar"),
             carrier: EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 start_vertex.clone(),
@@ -65,8 +66,8 @@ impl PlanarEdge {
             curve_id,
             start_vertex,
             end_vertex,
-            start_point: PointId::mint("test:model:point#start").expect("point id"),
-            end_point: PointId::mint("test:model:point#end").expect("point id"),
+            start_point: mint::<PointId>("test:model:point#start"),
+            end_point: mint::<PointId>("test:model:point#end"),
         }
     }
 
@@ -167,7 +168,7 @@ fn sketch_projection_shares_endpoint_constraint() {
     use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
-    let sketch = SketchId::mint("test:model:sketch#shared").expect("valid sketch ID");
+    let sketch = mint::<SketchId>("test:model:sketch#shared");
     let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
         start: Point2::new(0.0, 0.0),
         end: Point2::new(1.0, 0.0),
@@ -175,13 +176,13 @@ fn sketch_projection_shares_endpoint_constraint() {
     .expect("valid line");
     let entities = [
         SketchEntity::new(
-            SketchEntityId::mint("test:model:sketch-entity#first").expect("valid entity ID"),
+            mint::<SketchEntityId>("test:model:sketch-entity#first"),
             sketch.clone(),
             geometry.clone(),
         )
         .with_endpoint_refs(vec!["first".into(), "shared".into()]),
         SketchEntity::new(
-            SketchEntityId::mint("test:model:sketch-entity#second").expect("valid entity ID"),
+            mint::<SketchEntityId>("test:model:sketch-entity#second"),
             sketch.clone(),
             geometry,
         )
@@ -211,7 +212,7 @@ fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::stated_relation::SketchLocus;
 
-    let sketch = SketchId::mint("test:model:sketch#circle").expect("valid sketch ID");
+    let sketch = mint::<SketchId>("test:model:sketch#circle");
     let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
         center: Point2::new(0.0, -3.25),
         radius: cadmpeg_ir::scalar::Length::from(length(3.25)),
@@ -346,11 +347,11 @@ fn closed_square_edge(
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 
-    let curve_id = CurveId::mint("test:model:curve#square").expect("curve id");
-    let vertex = VertexId::mint("test:model:vertex#corner").expect("vertex id");
-    let point = PointId::mint("test:model:point#corner").expect("point id");
+    let curve_id = mint::<CurveId>("test:model:curve#square");
+    let vertex = mint::<VertexId>("test:model:vertex#corner");
+    let point = mint::<PointId>("test:model:point#corner");
     let edge = Edge {
-        id: EdgeId::mint("test:model:edge#square").expect("edge id"),
+        id: mint::<EdgeId>("test:model:edge#square"),
         carrier: EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             vertex.clone(),
@@ -463,13 +464,13 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 
-    let curve_id = CurveId::mint("test:model:curve#cubic").expect("curve id");
-    let start_vertex = VertexId::mint("test:model:vertex#start").expect("vertex id");
-    let end_vertex = VertexId::mint("test:model:vertex#end").expect("vertex id");
-    let start_point = PointId::mint("test:model:point#start").expect("point id");
-    let end_point = PointId::mint("test:model:point#end").expect("point id");
+    let curve_id = mint::<CurveId>("test:model:curve#cubic");
+    let start_vertex = mint::<VertexId>("test:model:vertex#start");
+    let end_vertex = mint::<VertexId>("test:model:vertex#end");
+    let start_point = mint::<PointId>("test:model:point#start");
+    let end_point = mint::<PointId>("test:model:point#end");
     let edge = Edge {
-        id: EdgeId::mint("test:model:edge#cubic").expect("edge id"),
+        id: mint::<EdgeId>("test:model:edge#cubic"),
         carrier: EdgeCarrier::unbounded(Some(curve_id.clone())),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             start_vertex.clone(),
@@ -757,7 +758,7 @@ fn a_ring_edge_circle_takes_the_shared_point_on_its_curve() {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::stated_relation::SketchLocus;
 
-    let sketch = SketchId::mint("synthetic:test:id#ring-sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#ring-sketch");
     let entity = |id: &str, definition, refs: [&str; 2]| {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
@@ -809,15 +810,15 @@ fn a_ring_edge_circle_takes_the_shared_point_on_its_curve() {
     assert_eq!(
         loci,
         &[
-            SketchLocus::End(SketchEntityId::mint("synthetic:test:id#first").unwrap()),
-            SketchLocus::Start(SketchEntityId::mint("synthetic:test:id#second").unwrap()),
+            SketchLocus::End(mint::<SketchEntityId>("synthetic:test:id#first")),
+            SketchLocus::Start(mint::<SketchEntityId>("synthetic:test:id#second")),
         ]
     );
     assert_eq!(
         constraints[1].definition.kind(),
         &SketchConstraintDefinitionInput::PointOnObject {
-            point: SketchLocus::End(SketchEntityId::mint("synthetic:test:id#first").unwrap()),
-            entity: SketchEntityId::mint("synthetic:test:id#ring").unwrap(),
+            point: SketchLocus::End(mint::<SketchEntityId>("synthetic:test:id#first")),
+            entity: mint::<SketchEntityId>("synthetic:test:id#ring"),
         }
     );
 }

@@ -3,6 +3,7 @@
 use super::*;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 fn header_bytes(end_condition: u32, depth: f64) -> Vec<u8> {
@@ -168,9 +169,10 @@ fn a_catalogue_record_ends_after_its_two_strings_before_an_object_or_the_stream_
 #[test]
 fn a_catalogue_record_that_writes_its_close_does_not_end_after_its_two_strings() {
     let mut closed = 0_u32.to_le_bytes().to_vec();
-    closed.extend(0.01_f64.to_le_bytes());
-    closed.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    closed.extend([255, 255, 1, 0, 12, 0]);
+    push_fields(
+        &mut closed,
+        "f64:0.01 01 00 00 00 00 00 00 00 00 00 00 00 ff ff 01 00 0c 00",
+    );
     closed.extend(b"moNodeName_c");
     let mut zeros = vec![0; 12];
     zeros.extend([1, 128]);
@@ -220,9 +222,7 @@ fn a_catalogue_prefix_ends_at_the_sentinel_before_an_object_or_the_stream_end() 
 #[test]
 fn a_catalogue_prefix_keeps_its_native_bytes_when_a_cstring_follows_or_no_object_does() {
     let mut native_then_cstring = words([1, 1, u32::MAX]);
-    native_then_cstring.extend(0x8001_u16.to_le_bytes());
-    native_then_cstring.extend([0; 6]);
-    native_then_cstring.extend([0xff, 0xfe, 0xff, 0x00]);
+    push_fields(&mut native_then_cstring, "u16:0x8001 00*6 ff fe ff 00");
     let mut other_bytes = words([1, 1, u32::MAX]);
     other_bytes.extend([0x11, 0x22, 0x33, 0x44]);
     for bytes in [native_then_cstring, other_bytes, words([1, 1, 0])] {
@@ -332,9 +332,7 @@ fn a_record_end_without_its_word_can_run_to_the_stream_end() {
 #[test]
 fn a_thread_pitch_can_stand_after_twenty_zero_bytes_of_a_record_end() {
     let mut lead = vec![0; 20];
-    lead.extend_from_slice(&0.00125_f64.to_le_bytes());
-    lead.extend_from_slice(&1_u32.to_le_bytes());
-    lead.extend_from_slice(&[0; 11]);
+    push_fields(&mut lead, "f64:0.00125 u32:1 00*11");
     assert_eq!(
         record_end_from(&record_lead(&lead, &[1, 128])),
         Ok(lead.len())
@@ -539,10 +537,7 @@ fn body_scope_keeps_pointer_and_identifier_only_forms() {
             bytes.extend(1_u16.to_le_bytes());
             bytes.extend(declaration("moCompSolidBody_c"));
             bytes.extend(declaration("moUnitComponent_c"));
-            bytes.extend([2, 0, 0, 0]);
-            bytes.extend([0; 39]);
-            bytes.extend([0xff; 16]);
-            bytes.extend([0; 22]);
+            push_fields(&mut bytes, "02 00 00 00 00*39 ff*16 00*22");
         }
         bytes.extend(2_u32.to_le_bytes());
         for word in [103_u32, 107, 27, 109, 53, 1] {

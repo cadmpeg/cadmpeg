@@ -3,6 +3,7 @@
 use super::{read, EndCondition, Family, Field, HoleData, TypeEnd};
 use crate::test_support::put_cstring;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn header(bytes: &mut Vec<u8>, end: u32, depth: f64) {
     bytes.extend(end.to_le_bytes());
@@ -170,9 +171,7 @@ fn second_form(words: [u32; 2], end: u16, prefix: bool) -> Vec<u8> {
     }
     bytes.extend(0u32.to_le_bytes());
     bytes.extend((u32::from(end) << 16).to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
-    bytes.extend(0.0f64.to_le_bytes());
-    bytes.extend(1u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:0 f64:0.0 u32:1");
     body(bytes, ["Label A", "Label B"], words, ["ISO", "Drill", "6"])
 }
 
@@ -205,11 +204,7 @@ fn a_complete_record_states_what_its_leading_fields_state() {
     bytes.extend(1u32.to_le_bytes());
     bytes.extend(1u32.to_le_bytes());
     put_cstring(&mut bytes, "Label D");
-    bytes.extend(0u32.to_le_bytes());
-    bytes.extend(1u32.to_le_bytes());
-    bytes.extend(0u32.to_le_bytes());
-    bytes.extend(0.006f64.to_le_bytes());
-    bytes.extend([0; 52]);
+    push_fields(&mut bytes, "u32:0 u32:1 u32:0 f64:0.006 00*52");
     put_cstring(&mut bytes, "Label E");
     bytes.extend([0; 12]);
     for value in [1u32, 1, u32::MAX, 0, 0] {

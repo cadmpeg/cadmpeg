@@ -5,6 +5,7 @@ use crate::records::{FeatureInputClass, FeatureInputName};
 use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn class(name: &str, offset: u64) -> FeatureInputClass {
     input_class(&format!("class-{offset}"), "lane", offset, name)
@@ -626,10 +627,7 @@ fn an_unread_body_list_blocks_the_factors_at_the_stream_end() {
     for factor in [2.0f64; 3] {
         interval.payload.extend_from_slice(&factor.to_le_bytes());
     }
-    interval.payload.extend_from_slice(&0u32.to_le_bytes());
-    interval.payload.extend_from_slice(&0u16.to_le_bytes());
-    interval.payload.extend_from_slice(&0u16.to_le_bytes());
-    interval.payload.extend_from_slice(&0u32.to_le_bytes());
+    push_fields(&mut interval.payload, "u32:0 u16:0 u16:0 u32:0");
     assert_unread_bodies(interval);
 }
 
@@ -676,9 +674,7 @@ fn two_tagged_references_match_a_body_count_of_two() {
     interval.identity_head(0x8045, 0x802b, 102);
     interval.first_scale([3.0; 3], 2);
     interval.body_reference(0x830e, 0x8083, 101);
-    interval
-        .payload
-        .extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+    push_fields(&mut interval.payload, "11 22 33 44");
     interval.body_reference(0x830e, 0x8083, 102);
     interval.fillet("Round1");
     assert_assumed_bodies(interval, [3.0; 3], &[101, 102]);
@@ -713,9 +709,7 @@ fn two_tagged_references_with_one_identity_charge_a_loss() {
     interval.identity_head(0x802d, 0x802b, 103);
     interval.first_scale([3.0; 3], 2);
     interval.body_reference(0x830e, 0x8083, 103);
-    interval
-        .payload
-        .extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+    push_fields(&mut interval.payload, "11 22 33 44");
     interval.body_reference(0x830e, 0x8083, 103);
     interval.fillet("Round1");
     assert_unread_bodies(interval);
@@ -749,9 +743,7 @@ fn stored_body_identities_are_written_to_the_history_feature() {
     interval.identity_head(0x8045, 0x802b, 102);
     interval.first_scale([3.0; 3], 2);
     interval.body_reference(0x830e, 0x8083, 101);
-    interval
-        .payload
-        .extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+    push_fields(&mut interval.payload, "11 22 33 44");
     interval.body_reference(0x830e, 0x8083, 102);
     interval.fillet("Round1");
     let mut scale = plane_record("Scale1", 1, 0, None);

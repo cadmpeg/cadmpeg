@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_test_support::design::bare_feature;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -419,7 +420,7 @@ fn the_current_state_keeps_the_lists_of_the_part() {
         values: list(1),
     }];
     let records = HashMap::new();
-    let body = cadmpeg_ir::ids::BodyId::mint("sldprt:brep:body#1").unwrap();
+    let body = mint::<cadmpeg_ir::ids::BodyId>("sldprt:brep:body#1");
     let names = Names::new(
         Persistent {
             faces: &stored,
@@ -733,7 +734,7 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<
         ctx: &ctx,
         workers: 1,
         names: &names,
-        definition: &ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
+        definition: &mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         features,
         solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
         caps: None,
@@ -764,7 +765,7 @@ fn the_feature_after_a_state_of_the_active_configuration_resolves_in_it() {
     assert_eq!(found.at, after(&features[0]));
     assert!(read(&features[..1], StateBase::Empty, current).is_empty());
     assert!(read(&features, StateBase::Empty, EvaluationStatus::Stale).is_empty());
-    let other = EvaluationId::mint("sldprt:model:evaluation#other").unwrap();
+    let other = mint::<EvaluationId>("sldprt:model:evaluation#other");
     assert!(read(&features, StateBase::Evaluation(other), current).is_empty());
 }
 
@@ -815,8 +816,8 @@ fn a_suppressed_feature_and_the_feature_after_it_resolve_in_the_same_state() {
 fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     let a = feature("a", dome(&[1]));
     let stored = |configuration: Option<&ConfigurationId>, content| Evaluation {
-        id: EvaluationId::mint("sldprt:model:evaluation#stored").unwrap(),
-        scope: ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
+        id: mint::<EvaluationId>("sldprt:model:evaluation#stored"),
+        scope: mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         configuration: configuration.cloned(),
         of: after(&a),
         status: EvaluationStatus::Current,
@@ -832,7 +833,7 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     let kept = |stored: Evaluation| {
         let mut between = Between {
             resolved: vec![Resolved {
-                feature: FeatureId::mint("sldprt:model:feature#b").unwrap(),
+                feature: mint::<FeatureId>("sldprt:model:feature#b"),
                 operation: dome(&[2]),
                 at: after(&a),
                 derived: vec![cadmpeg_ir::field_name!("definition")],
@@ -845,7 +846,7 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
             between.annotations.exactness().len(),
         )
     };
-    let other = ConfigurationId::mint("sldprt:model:configuration#other").unwrap();
+    let other = mint::<ConfigurationId>("sldprt:model:configuration#other");
     assert_eq!(kept(stored(None, content())), (1, 1));
     assert_eq!(kept(stored(Some(&other), None)), (1, 1));
     assert_eq!(kept(stored(Some(&other), content())), (0, 0));
@@ -1047,7 +1048,7 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     assert!(witness.direction.is_some());
     assert!(witness.endpoints.is_some());
 
-    let circle_id = CurveId::mint("synthetic:test:curve#circle").unwrap();
+    let circle_id = mint::<CurveId>("synthetic:test:curve#circle");
     let frame = OrthonormalFrame3::new(
         Vector3::from(UnitVector3::Z_AXIS),
         Vector3::from(UnitVector3::X_AXIS),
@@ -1105,7 +1106,7 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
         assert_eq!(witness.endpoints.is_some(), ends.is_some());
     }
 
-    let ellipse_id = CurveId::mint("synthetic:test:curve#ellipse").unwrap();
+    let ellipse_id = mint::<CurveId>("synthetic:test:curve#ellipse");
     let radii = OrderedMajorRadius::new(
         PositiveLength::new(3.0).unwrap(),
         PositiveLength::new(1.5).unwrap(),
@@ -1131,7 +1132,7 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     ));
     assert!(witness.point.is_some());
 
-    let nurbs_id = CurveId::mint("synthetic:test:curve#nurbs").unwrap();
+    let nurbs_id = mint::<CurveId>("synthetic:test:curve#nurbs");
     let nurbs = NurbsCurve::new(
         1,
         KnotVector::new(vec![0.0, 0.0, 1.0, 1.0]).unwrap(),
@@ -1163,7 +1164,7 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     assert!(matches!(witness.curves.as_slice(), [InlineCurve::Nurbs(_)]));
     assert!(witness.endpoints.is_some());
 
-    let placed_id = CurveId::mint("synthetic:test:curve#placed").unwrap();
+    let placed_id = mint::<CurveId>("synthetic:test:curve#placed");
     let placed = PlacedCurve::try_new(
         Box::new(SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::ZERO,
@@ -1207,11 +1208,11 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         .unwrap()
         .clone();
 
-    let proc_id = CurveId::mint("synthetic:test:curve#proc").unwrap();
+    let proc_id = mint::<CurveId>("synthetic:test:curve#proc");
     let proc_curve = Curve {
         id: proc_id.clone(),
         geometry: CurveGeometry::Procedural {
-            construction: ProceduralCurveId::mint("synthetic:test:proc#1").unwrap(),
+            construction: mint::<ProceduralCurveId>("synthetic:test:proc#1"),
             cache: None,
         },
         parameter_range: None,
@@ -1231,7 +1232,7 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
     assert!(witness.endpoints.is_some());
     assert!(!has_source_geometry(&witness));
 
-    let comp_id = CurveId::mint("synthetic:test:curve#composite").unwrap();
+    let comp_id = mint::<CurveId>("synthetic:test:curve#composite");
     let line_curve_id = edge4.carrier.curve().unwrap().clone();
     let comp = cadmpeg_ir::geometry::SolvedCurveGeometry::Composite {
         segments: cadmpeg_ir::geometry::CompositeCurveSegments::try_from(vec![
@@ -1386,9 +1387,9 @@ fn arc_bounded_fillet_and_chamfer_picks_bind_side_generator_and_witness() {
 
     let mut state = cube(&FACES);
     let face = |name: &str| FaceId::mint(format!("synthetic:cube:face#{name}")).unwrap();
-    let extrude_id = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-    let arc_id = SketchEntityId::mint("synthetic:test:sketch-entity#arc").unwrap();
-    let line_id = SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap();
+    let extrude_id = mint::<FeatureId>("synthetic:test:feature#boss");
+    let arc_id = mint::<SketchEntityId>("synthetic:test:sketch-entity#arc");
+    let line_id = mint::<SketchEntityId>("synthetic:test:sketch-entity#line");
     let arc_face_name = TopoName::Generated {
         kind: NameKind::Face,
         feature: extrude_id.clone(),
@@ -1586,7 +1587,7 @@ fn settled_from(
         ctx: &ctx,
         workers: 1,
         names: &names,
-        definition: &ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
+        definition: &mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         features: &features,
         solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
         caps: None,

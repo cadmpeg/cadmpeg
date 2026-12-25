@@ -24,6 +24,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -690,7 +691,7 @@ fn mapped_pcurve_endpoints_reject_duplicate_face_surfaces() {
 
 #[test]
 fn placed_plane_pcurve_mapping_uses_source_origin() {
-    let id = SurfaceId::mint("creo:visibgeom:surface#7").expect("identity grammar");
+    let id = mint::<SurfaceId>("creo:visibgeom:surface#7");
     let plane = |x| {
         SurfaceGeometry::Solved(plane_geometry(
             [x, 0.0, 0.0],

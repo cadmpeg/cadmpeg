@@ -11,6 +11,7 @@ use crate::carchive::rules::feature::is76;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{declaration, face_support_9000};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -70,15 +71,12 @@ fn a_through_end_without_a_display_object_writes_two_bytes() {
 /// line's range, point and direction `line`, six zero bytes, u16 `3` and the header and end `typ`.
 fn line_directed(line: [f64; 3], typ: u32) -> (Vec<u8>, usize) {
     let mut bytes = declaration("moDirectionSpec_c");
-    bytes.extend([1, 0, 0, 0, 0, 0]);
-    bytes.extend([0; 22]);
-    bytes.extend([1, 0, 0, 0, 0, 0, 0, 0]);
-    bytes.extend([0; 17]);
+    push_fields(
+        &mut bytes,
+        "01 00 00 00 00 00 00*22 01 00 00 00 00 00 00 00 00*17",
+    );
     bytes.extend(M12345);
-    bytes.extend([0; 4]);
-    bytes.extend(17000_u32.to_le_bytes());
-    bytes.extend([0; 12]);
-    bytes.extend([0xff; 4]);
+    push_fields(&mut bytes, "00*4 u32:17000 00*12 ff*4");
     for value in [0.0, 0.7, 0.3, 0.1, -0.2].into_iter().chain(line) {
         bytes.extend(f64::to_le_bytes(value));
     }
@@ -120,9 +118,7 @@ fn a_direction_plane_follows_its_handle_block_with_and_without_its_last_word() {
         // The null reference and fourteen zero bytes.
         bytes.extend([0; 2 + 14]);
         bytes.extend(M12345);
-        bytes.extend([0; 4]);
-        bytes.extend(17000_u32.to_le_bytes());
-        bytes.extend([0; 12]);
+        push_fields(&mut bytes, "00*4 u32:17000 00*12");
         bytes.extend(last);
         let frame = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
         for value in frame.into_iter().chain(normal) {
@@ -232,11 +228,7 @@ fn surface_faces(faces: u16) -> Vec<u8> {
 fn surface_end(faces: u16, flag: u32, trailing: usize) -> (Vec<u8>, usize, usize) {
     let mut bytes = surface_faces(faces);
     let tail = bytes.len();
-    bytes.extend(0xa0_u32.to_le_bytes());
-    bytes.extend(0x2b_u32.to_le_bytes());
-    bytes.extend([1, 0, 0]);
-    bytes.extend(0.0438_f64.to_le_bytes());
-    bytes.extend([0; 48]);
+    push_fields(&mut bytes, "u32:0xa0 u32:0x2b 01 00 00 f64:0.0438 00*48");
     bytes.extend(flag.to_le_bytes());
     bytes.extend(vec![0; trailing]);
     let end = bytes.len();
@@ -431,9 +423,7 @@ fn a_point_reference_holds_its_point_after_the_handle_block() {
     let block = |closing: [u8; 4]| {
         let mut bytes = vec![7; 5];
         bytes.extend((-12_345_i32).to_le_bytes().repeat(3));
-        bytes.extend([0; 4]);
-        bytes.extend(10_000_u32.to_le_bytes());
-        bytes.extend([0; 12]);
+        push_fields(&mut bytes, "00*4 u32:10000 00*12");
         bytes.extend(closing);
         for value in [0.0_f64, 0.0095, -0.0005] {
             bytes.extend(value.to_le_bytes());

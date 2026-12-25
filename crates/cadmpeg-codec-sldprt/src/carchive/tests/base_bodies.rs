@@ -12,6 +12,7 @@ use crate::test_support::history::history;
 use crate::test_support::records::history_feature;
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::{BTreeMap, HashMap};
 
 fn base_body_stream(trailer: bool) -> Vec<u8> {
@@ -60,9 +61,7 @@ fn base_body_head_parts(
     padding: usize,
 ) -> Vec<u8> {
     let mut head = Vec::new();
-    head.extend_from_slice(&[0; 6]);
-    head.extend_from_slice(&1_u16.to_le_bytes());
-    head.extend_from_slice(&0_u16.to_le_bytes());
+    push_fields(&mut head, "00*6 u16:1 u16:0");
     head.extend_from_slice(&input_count.to_le_bytes());
     head.extend_from_slice(input_bytes);
     head.extend_from_slice(&0_u32.to_le_bytes());
@@ -71,9 +70,7 @@ fn base_body_head_parts(
     for value in values {
         head.extend_from_slice(&value.to_le_bytes());
     }
-    head.extend_from_slice(&[0; 12]);
-    head.extend_from_slice(&0_u16.to_le_bytes());
-    head.extend_from_slice(&1_u16.to_le_bytes());
+    push_fields(&mut head, "00*12 u16:0 u16:1");
     head.extend(std::iter::repeat_n(0, padding));
     head.extend_from_slice(&1_u32.to_le_bytes());
     head
@@ -223,14 +220,7 @@ fn short_base_body_stream(mark: bool) -> Vec<u8> {
     bytes.extend(cstring("Base"));
     bytes.extend_from_slice(&[0x55; 19]);
     let mut tail = vec![0, 0xff, 0xff, 0, 0, 1];
-    tail.extend_from_slice(&[0xff; 8]);
-    tail.extend_from_slice(&(-1_f32).to_le_bytes());
-    tail.extend_from_slice(&[0; 24]);
-    tail.extend_from_slice(&0_u32.to_le_bytes());
-    tail.extend_from_slice(&0_u32.to_le_bytes());
-    tail.extend_from_slice(&0_u32.to_le_bytes());
-    tail.extend_from_slice(&2_u16.to_le_bytes());
-    tail.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(&mut tail, "ff*8 f32:-1 00*24 u32:0 u32:0 u32:0 u16:2 u32:0");
     assert_eq!(tail.len(), short::LEN);
     bytes.extend(tail);
     bytes.extend(base_body_head_bytes(&[17, 19]));
@@ -368,9 +358,7 @@ fn a_standard_atom_keeps_its_named_header_and_data() {
     use crate::layout::atom_data;
 
     let mut bytes = vec![0, 0];
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&0_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0x40]);
+    push_fields(&mut bytes, "u32:1 u16:0 00 40");
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend(cstring(""));
@@ -417,9 +405,7 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
         let mut bytes = base_body_stream(true);
         if limit == 2 {
             bytes = base_body_stream_with_parts(false, &[], false);
-            bytes.extend_from_slice(&[2, 0x80]);
-            bytes.extend_from_slice(&31_u32.to_le_bytes());
-            bytes.extend_from_slice(&0_u32.to_le_bytes());
+            push_fields(&mut bytes, "02 80 u32:31 u32:0");
             bytes.extend_from_slice(&[0; 12 + 16 + 8]);
             bytes.extend_from_slice(&[1, 0x80]);
             bytes.extend(cstring("Tail"));
