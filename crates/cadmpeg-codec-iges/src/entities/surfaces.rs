@@ -1119,11 +1119,41 @@ fn placed_carrier(
     transform: cadmpeg_ir::transform::Transform,
     basis: &SolvedSurfaceGeometry,
 ) -> Option<SolvedSurfaceGeometry> {
-    placed_surface(transform, basis).or_else(|| {
-        PlacedSurface::try_new(Box::new(basis.clone()), transform)
-            .ok()
-            .map(SolvedSurfaceGeometry::Transformed)
-    })
+    placed_surface(transform, basis).or_else(|| inline_placement(transform, basis))
+}
+
+fn inline_placement(
+    transform: cadmpeg_ir::transform::Transform,
+    basis: &SolvedSurfaceGeometry,
+) -> Option<SolvedSurfaceGeometry> {
+    PlacedSurface::try_new(Box::new(basis.clone()), transform)
+        .ok()
+        .map(SolvedSurfaceGeometry::Transformed)
+}
+
+/// The support of an offset by `distance` under `transform`, and the distance
+/// from it. A reflection reverses the normal of the placed support.
+fn placed_offset_support(
+    index: &ModelIndex<'_>,
+    support: &Surface,
+    transform: cadmpeg_ir::transform::Transform,
+    distance: FiniteReal,
+) -> Option<(SolvedSurfaceGeometry, FiniteReal)> {
+    let solved = support.geometry.solved()?;
+    let distance = FiniteReal::new(distance.get() * similarity_orientation(transform)?)?;
+    let definition = index
+        .procedural_surface_for_surface(support.id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(ProceduralSurface::definition);
+    let placed = match definition {
+        // The solved form of a swept surface does not have the parameters of
+        // its construction. An inline placement of it states no source
+        // parameters to a boundary.
+        Some(
+            ProceduralSurfaceDefinition::Extrusion(_) | ProceduralSurfaceDefinition::Revolution(_),
+        ) => inline_placement(transform, solved),
+        _ => placed_carrier(transform, solved),
+    };
+    Some((placed?, distance))
 }
 
 const TYPE128_CHUNK: usize = 16;
@@ -2993,19 +3023,13 @@ pub(super) fn project(
                 );
                 continue;
             };
-            // The construction offsets the placed support, whose normal a
-            // reflection turns about.
-            let (placed_support, placed_distance) = if entry.transform == 0 {
-                (None, signed_distance)
-            } else {
-                let placed = similarity_orientation(transform).and_then(|turn| {
-                    let distance = FiniteReal::new(signed_distance.get() * turn)?;
-                    Some((
-                        placed_carrier(transform, support.geometry.solved()?)?,
-                        distance,
-                    ))
-                });
-                let Some((placed, distance)) = placed else {
+            let mut offset_support = support_id;
+            let mut offset_distance = signed_distance;
+            let mut placed_support = None;
+            if transform != cadmpeg_ir::transform::Transform::identity() {
+                let Some((placed, distance)) =
+                    placed_offset_support(&index, support, transform, signed_distance)
+                else {
                     super::push_geometry_loss(
                         &mut losses,
                         entry,
@@ -3014,8 +3038,13 @@ pub(super) fn project(
                     );
                     continue;
                 };
-                (Some(placed), distance)
-            };
+                offset_support = crate::ids::surface(
+                    &crate::ids::Stem::directory(entry.sequence)
+                        .tail(crate::ids::Word::PlacedSource),
+                );
+                offset_distance = distance;
+                placed_support = Some(placed);
+            }
             let construction =
                 crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence));
             let solved = support.geometry.solved();
@@ -3066,11 +3095,8 @@ pub(super) fn project(
                     ),
                 );
             }
-            let stem = crate::ids::Stem::directory(entry.sequence);
-            let surface_id = crate::ids::surface(&stem);
-            let mut offset_support = support_id;
+            let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
             if let Some(geometry) = placed_support {
-                offset_support = crate::ids::surface(&stem.tail(crate::ids::Word::PlacedSource));
                 sequences.record_surface(&offset_support, entry.sequence);
 
                 ctx.charge_entities(1, "iges_geometry_surfaces")?;
@@ -3096,7 +3122,7 @@ pub(super) fn project(
             let admitted_payload =
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                     offset_support,
-                    placed_distance,
+                    offset_distance,
                 );
             let procedural = ProceduralSurface::new(
                 construction,

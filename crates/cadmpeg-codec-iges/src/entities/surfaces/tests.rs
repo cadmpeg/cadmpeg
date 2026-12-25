@@ -269,16 +269,18 @@ fn an_offset_indicator_that_is_no_support_normal_selects_the_likely_side() {
 }
 
 /// The offset by 2 along z of a support in the plane z = 0, under a quarter
-/// turn about x and under a mirror in z, each with a shift of 10 along x.
+/// turn about x, a mirror in z, and no motion. Only a motion needs a copy of
+/// the support.
 #[test]
 fn a_type_140_matrix_places_the_offset() {
     let supports = [(128, UNIT_SQUARE), (108, "108,0,0,1,0,0,0,0,0,0;")];
     let matrices = [
-        (0, "124,1,0,0,10,0,0,-1,0,0,1,0,0;", [10.0, -2.0, 0.0]),
-        (1, "124,1,0,0,10,0,1,0,0,0,0,-1,0;", [10.0, 0.0, -2.0]),
+        (0, "124,1,0,0,10,0,0,-1,0,0,1,0,0;", [10.0, -2.0, 0.0], 3),
+        (1, "124,1,0,0,10,0,1,0,0,0,0,-1,0;", [10.0, 0.0, -2.0], 3),
+        (0, "124,1,0,0,0,0,1,0,0,0,0,1,0;", [0.0, 0.0, 2.0], 2),
     ];
     for (entity_type, support) in supports {
-        for (form, matrix, [x, y, z]) in matrices {
+        for (form, matrix, [x, y, z], surfaces) in matrices {
             let result = decode(owned_test_file_with_fields(
                 &[
                     OwnedTestEntity::new(entity_type, 0, "SUPPORT", "00000000", support),
@@ -296,11 +298,70 @@ fn a_type_140_matrix_places_the_offset() {
             assert_eq!(
                 point_on_surface(&result, &id, 0.0, 0.0).get(),
                 Point3::new(x, y, z),
-                "{entity_type} {form}"
+                "{entity_type} {matrix}"
             );
+            assert_eq!(result.ir().geometry.surfaces.len(), surfaces);
             assert_lossless(&result);
             assert_valid_model(result.ir());
         }
+    }
+}
+
+/// The rectangle from the origin to (2, 1), as a tabulated cylinder over a line
+/// and as a spline surface, both with source parameters from 0 to 1. A face on
+/// an offset of it, on an offset of that offset, and on a shifted offset states
+/// its boundary in the parameters of the rectangle.
+#[test]
+fn a_boundary_on_an_offset_states_the_parameters_of_the_support() {
+    let cylinder = (122, "122,1,0,1,0;");
+    let spline = (
+        128,
+        "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,2,0,0,0,1,0,2,1,0,0,1,0,1;",
+    );
+    let first = "140,0,0,1,1,3;";
+    for (support, second, shift, height) in [
+        (cylinder, "140,0,0,1,1,5;", 0, 2),
+        (cylinder, "140,0,0,1,3,3;", 0, 3),
+        (spline, "140,0,0,1,1,5;", 0, 2),
+        (spline, "140,0,0,1,2,3;", 10, 12),
+    ] {
+        let model = format!("106,1,5,{height},0.5,0.25,1.5,0.25,1.5,0.75,0.5,0.75,0.5,0.25;");
+        let pcurve = "106,1,5,0,0.25,0.25,0.75,0.25,0.75,0.75,0.25,0.75,0.25,0.25;";
+        let matrix = format!("124,1,0,0,0,0,1,0,0,0,0,1,{shift};");
+        let result = decode(owned_test_file_with_fields(
+            &[
+                OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,0,0,0,2,0,0;"),
+                OwnedTestEntity::new(support.0, 0, "SUPPORT", "00010000", support.1),
+                OwnedTestEntity::new(140, 0, "FIRST", "00010000", first),
+                OwnedTestEntity::new(140, 0, "SECOND", "00010000", second),
+                OwnedTestEntity::new(106, 63, "MODEL", "00010000", model),
+                OwnedTestEntity::new(106, 63, "PCURVE", "00010500", pcurve),
+                OwnedTestEntity::new(142, 0, "ON_SURF", "00010000", "142,0,7,11,9,3;"),
+                OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,7,1,0,13;"),
+                OwnedTestEntity::new(124, 0, "PLACE", "00010000", matrix),
+            ],
+            FIXTURE_GLOBAL,
+            DirectoryFields {
+                transforms: &[(7, 17)],
+                ..DirectoryFields::default()
+            },
+        ));
+
+        let geometry = &result.ir().geometry;
+        assert_eq!(
+            geometry.faces.len(),
+            1,
+            "{} {second}: {:#?}",
+            support.0,
+            result.report().losses
+        );
+        assert_eq!(geometry.faces[0].surface.as_str(), "iges:model:surface#D7");
+        assert!(geometry
+            .coedges
+            .iter()
+            .all(|coedge| !coedge.pcurves.is_empty()));
+        assert_lossless(&result);
+        assert_valid_model(result.ir());
     }
 }
 

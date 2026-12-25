@@ -528,7 +528,6 @@ struct BrepSharedContext<'a, 'entry> {
     ir: &'a CadIr,
     surface_positions: &'a BTreeMap<String, usize>,
     curve_positions: &'a BTreeMap<String, usize>,
-    exact_procedural_surfaces: &'a BTreeSet<String>,
     shell_definitions: &'a BTreeMap<u32, ShellDefinition>,
     faces: &'a BTreeMap<u32, FaceDefinition>,
     loops: &'a BTreeMap<u32, Vec<LoopUse>>,
@@ -598,26 +597,11 @@ fn stage_brep_body<'a, 'entry>(
             let face_definition = &shared.faces[&face_sequence];
             let surface_id =
                 crate::ids::surface(&crate::ids::Stem::directory(face_definition.surface));
-            // A Type 128 states its parameters in the knots of its
-            // solved form, so an edge-use parameter curve reads it there.
             let Some(support_geometry) = shared
                 .surface_positions
                 .get(surface_id.as_str())
                 .and_then(|position| ir.geometry.surfaces.get(*position))
-                .map(|surface| match &surface.geometry {
-                    cadmpeg_ir::geometry::SurfaceGeometry::Procedural {
-                        construction,
-                        cache: Some(solved),
-                    } if shared
-                        .exact_procedural_surfaces
-                        .contains(construction.as_str()) =>
-                    {
-                        std::borrow::Cow::Owned(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                            solved.clone(),
-                        ))
-                    }
-                    geometry => std::borrow::Cow::Borrowed(geometry),
-                })
+                .map(|surface| &surface.geometry)
             else {
                 needs = Some(face_definition.surface);
                 valid = false;
@@ -687,7 +671,7 @@ fn stage_brep_body<'a, 'entry>(
                             &SurfaceSupport {
                                 sequence: face_definition.surface,
                                 id: &surface_id,
-                                geometry: &support_geometry,
+                                geometry: support_geometry,
                                 factor: shared.factor,
                             },
                             PcurveEndpointCheck {
@@ -807,7 +791,7 @@ fn stage_brep_body<'a, 'entry>(
                         &SurfaceSupport {
                             sequence: face_definition.surface,
                             id: &surface_id,
-                            geometry: &support_geometry,
+                            geometry: support_geometry,
                             factor: shared.factor,
                         },
                         PcurveEndpointCheck {
@@ -1929,20 +1913,7 @@ pub(super) fn project(
     // explicit B-rep from paying for either map.
     let mut surface_positions = BTreeMap::<String, usize>::new();
     let mut curve_positions = BTreeMap::<String, usize>::new();
-    let mut exact_procedural_surfaces = BTreeSet::<String>::new();
     if !body_definitions.is_empty() {
-        exact_procedural_surfaces.extend(
-            ir.geometry
-                .procedural_surfaces
-                .iter()
-                .filter(|procedural| {
-                    matches!(
-                        procedural.definition(),
-                        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Exact(_)
-                    )
-                })
-                .map(|procedural| procedural.id.as_str().to_owned()),
-        );
         for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
             if !surface_positions.contains_key(surface.id.as_str()) {
                 let key = format!("{}", surface.id);
@@ -1967,7 +1938,6 @@ pub(super) fn project(
             ir,
             surface_positions: &surface_positions,
             curve_positions: &curve_positions,
-            exact_procedural_surfaces: &exact_procedural_surfaces,
             shell_definitions: &shell_definitions,
             faces: &faces,
             loops: &loops,
@@ -2037,7 +2007,6 @@ pub(super) fn project(
             ir,
             surface_positions: &surface_positions,
             curve_positions: &curve_positions,
-            exact_procedural_surfaces: &exact_procedural_surfaces,
             shell_definitions: &shell_definitions,
             faces: &faces,
             loops: &loops,

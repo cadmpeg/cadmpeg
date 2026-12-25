@@ -361,6 +361,28 @@ pub(super) struct PcurveSupport<'a> {
     pub(super) factor: f64,
 }
 
+/// The surface whose parameters a parameter curve on `support` states: an
+/// offset has the parameters of its support.
+fn parameter_support<'a>(
+    index: &'a ModelIndex<'_>,
+    support: &PcurveSupport<'a>,
+) -> PcurveSupport<'a> {
+    let mut found = PcurveSupport { ..*support };
+    while let Some(ProceduralSurfaceDefinition::Offset(offset)) = index
+        .procedural_surface_for_surface(found.surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(ProceduralSurface::definition)
+    {
+        let Some(next) =
+            index.surfaces(offset.support().as_str(), cadmpeg_ir::index::StandardIndex)
+        else {
+            break;
+        };
+        found.surface_id = &next.id;
+        found.geometry = &next.geometry;
+    }
+    found
+}
+
 #[derive(Clone, Copy)]
 enum ProceduralSourceParameterMap {
     NotApplicable,
@@ -396,6 +418,10 @@ fn procedural_source_parameter_map(
     let directrix = match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(definition) => definition.directrix(),
         ProceduralSurfaceDefinition::Revolution(definition) => definition.directrix(),
+        // A Type 128 states its parameters in the knots of its solved form.
+        ProceduralSurfaceDefinition::Exact(_) => {
+            return ProceduralSourceParameterMap::NotApplicable
+        }
         _ => return ProceduralSourceParameterMap::Unavailable,
     };
     let directrix_is_line = index
@@ -416,29 +442,22 @@ fn pcurve_parameter_map(
             source_parameter_map_to_neutral(parameter_map, support.factor)
         }
         ProceduralSourceParameterMap::Unavailable => None,
-        ProceduralSourceParameterMap::NotApplicable => match support.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => Some((1.0, 0.0, 1.0, 0.0)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-                Some((1.0 / support.factor, 0.0, 1.0, 0.0))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-                Some((1.0 / support.factor, 0.0, 1.0, 0.0))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
+        ProceduralSourceParameterMap::NotApplicable => match support.geometry.solved()? {
+            SolvedSurfaceGeometry::Plane(_) => Some((1.0, 0.0, 1.0, 0.0)),
+            SolvedSurfaceGeometry::Cylinder(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
+            SolvedSurfaceGeometry::Cone(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
+            SolvedSurfaceGeometry::Sphere(_) => {
                 Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
+            SolvedSurfaceGeometry::Torus(_) => {
                 Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
+            SolvedSurfaceGeometry::Nurbs(_) => {
                 Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
             }
-            SurfaceGeometry::Procedural { .. } => None,
-            SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Polygonal(_)
-                | SolvedSurfaceGeometry::Transformed(_)
-                | SolvedSurfaceGeometry::Unknown { .. },
-            ) => None,
+            SolvedSurfaceGeometry::Polygonal(_)
+            | SolvedSurfaceGeometry::Transformed(_)
+            | SolvedSurfaceGeometry::Unknown { .. } => None,
         },
     }
 }
@@ -506,6 +525,7 @@ fn pcurve_geometry_for_curve_id(
     else {
         return Ok(None);
     };
+    let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
     let source_parameter_map = match source_map {
         ProceduralSourceParameterMap::Mapped(parameter_map) => Some(parameter_map),
@@ -960,6 +980,7 @@ fn source_curve_control_polygon_within_bounds(
     let Some(bounds) = bounds else {
         return Ok(true);
     };
+    let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
     let Some((u_factor, u_offset, v_factor, v_offset)) = pcurve_parameter_map(source_map, support)
     else {
