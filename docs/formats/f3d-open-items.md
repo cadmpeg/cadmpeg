@@ -2492,6 +2492,18 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Note.** The decoder retains independently admitted dimensions, parameter expressions and extent metadata on a neutral Hole. A readable entry-type word selects the active form; unmatched treatment parameters remain attached. An unresolved extent, entry-type or parameter association reports `feature.hole-parameters-independent-assumed`; an incomplete or conflicting shape reports `feature.design-operand-omitted`. The four sizing names remain source properties. A sizing block that gives no clearance specification reports `feature.hole-standard-sizing-assumed`. When face candidates miss the input state, the decoder reads the placement plane with `feature.hole-start-face-assumed`.
 
+### DR-471. Direction control 1 of an older Hole
+
+**Question.** Does direction control `1` of a Hole of type version `3` or `4` drill along the carrier normal, as in the later type versions?
+
+**Known.** `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" gives the place of the control in each type version, and value `0` as travel against the carrier normal.
+
+**Need.** A Hole of type version `3` or `4` with direction control `1` and its stored result.
+
+**Conflict.** None.
+
+**Note.** The decoder reads value `1` as travel along the carrier normal and reports `feature.hole-direction-control-assumed`.
+
 ### DR-124. Partial-curve operands in profile selections
 
 **Question.** What does the traversal flag of the entries of a group's first region that is the union of its further regions select, what does the kind `0` or `2` of a typed entry and the kind `0`, `2`, or `3` of a counted profile member select, how do the piece ordinal and piece count of the entries of other typed profile loops and the two nonzero incidence words of a counted profile member select a partial curve, which curve's direction sets the direction flag of the members of a coincident edge, and what sets the flag of a line entry that runs against its ring?
