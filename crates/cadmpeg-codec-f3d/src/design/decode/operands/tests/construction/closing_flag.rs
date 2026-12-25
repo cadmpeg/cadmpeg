@@ -2,9 +2,9 @@
 
 use super::parse_construction_operand_group;
 use crate::design::decode::operands::construction_groups::RecordFrame;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const GROUP: u32 = 355;
 const SCOPE: u32 = 354;
@@ -44,17 +44,20 @@ fn body_group(flags: &[u8]) -> Vec<u8> {
 
 fn parse(
     flags: &[u8],
-) -> Option<crate::records::topology::construction::DesignConstructionOperandGroup> {
+) -> Option<cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup> {
     let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#354",
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         SCOPE,
     )
     .unwrap();
     let header = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:group#355".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("325".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "325".to_owned(),
+        )
+        .unwrap(),
         record_index: GROUP,
     };
     parse_construction_operand_group(&body_group(flags), &scope, 0, &RecordFrame::from(&header))

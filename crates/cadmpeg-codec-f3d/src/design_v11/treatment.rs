@@ -20,14 +20,16 @@ use super::body::{chained, ruled, Source, MM_PER_CM};
 use super::read::Read;
 use crate::design::treatment_sets::{self, Bevel, BevelSet, Law, Round, Scalar};
 use crate::loss::F3dLossCode;
-use crate::records::feature::chamfer_set::{
+use cadmpeg_f3d_native::records::feature::chamfer_set::{
     DesignChamferCornerType, DesignChamferScope, DesignChamferSet,
 };
-use crate::records::feature::fillet_set::{DesignFilletScope, DesignFilletSetListForm};
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::DesignFilletRadiusGroup;
+use cadmpeg_f3d_native::records::feature::fillet_set::{
+    DesignFilletScope, DesignFilletSetListForm,
+};
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
 
 type Group = DesignConstructionOperandGroup;
 
@@ -50,7 +52,7 @@ impl Scalar<'_> {
                 let value = source.owned(literal, value, quantity, record);
                 if matches!(value, Dimension::Literal(_))
                     && source.scope.kind()
-                        != crate::records::feature::scope::DesignFeatureKind::Fillet
+                        != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Fillet
                 {
                     source.cached(record);
                 }

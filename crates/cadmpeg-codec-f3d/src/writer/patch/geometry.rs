@@ -191,7 +191,7 @@ fn patch_asm_geometry(
         .filter(|record| record.head() == "body")
         .filter_map(|body| {
             body_transforms
-                .get(&crate::ids::brep_entity_id(body.index))
+                .get(&cadmpeg_f3d_native::ids::brep_entity_id(body.index))
                 .and_then(|transform| {
                     body.ref_at(5)
                         .and_then(|reference| usize::try_from(reference).ok())
@@ -208,7 +208,7 @@ fn patch_asm_geometry(
                     reverse_v: false,
                     scale: 1.0,
                 })
-            .then(|| (crate::ids::brep_entity_id(record.index), chart))
+            .then(|| (cadmpeg_f3d_native::ids::brep_entity_id(record.index), chart))
         })
         .collect::<BTreeMap<_, _>>();
     let pcurve_geometry = pcurves
@@ -234,7 +234,7 @@ fn patch_asm_geometry(
         .iter()
         .filter(|record| record.head() == "pcurve")
         .filter_map(|record| {
-            let id = crate::ids::brep_entity_id(record.index);
+            let id = cadmpeg_f3d_native::ids::brep_entity_id(record.index);
             let PcurveEdit::Ref { periodic, .. } = pcurves.get(&id)? else {
                 return None;
             };
@@ -255,7 +255,7 @@ fn patch_asm_geometry(
         .iter()
         .filter(|record| record.head() == "body" || record.head() == "face")
     {
-        let id = crate::ids::brep_entity_id(entity.index);
+        let id = cadmpeg_f3d_native::ids::brep_entity_id(entity.index);
         let Some(color) = entity_colors.get(&id) else {
             continue;
         };
@@ -399,7 +399,7 @@ fn patch_asm_geometry(
             asm_edits.patch_transform(bytes, record, *transform)?;
             continue;
         }
-        let id = crate::ids::brep_entity_id(record.index);
+        let id = cadmpeg_f3d_native::ids::brep_entity_id(record.index);
         if let Some(edit) = ref_pcurve_geometry.get(&record.index) {
             asm_edits
                 .patch_pcurve(bytes, record, *edit)

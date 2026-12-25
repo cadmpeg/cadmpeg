@@ -2,14 +2,14 @@
 //! Exact copy-paste bodies operation scopes.
 
 use super::shared_frames::marked_record_reference;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::layout::copy_paste_bodies_scope_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::body_ops;
-use crate::records::feature::body_ops::DesignCopyPasteBodiesOperation;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::records::feature::body_ops;
+use cadmpeg_f3d_native::records::feature::body_ops::DesignCopyPasteBodiesOperation;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 /// Body-group reference offset of a scope without the marker word at offset 21.
 const UNMARKED_BODY_GROUP_REFERENCE: usize = 29;
@@ -68,7 +68,7 @@ pub(super) fn exact_copy_paste_bodies_operation(
             if actual != *expected {
                 return None;
             }
-            operands.push(crate::records::identity::Located {
+            operands.push(cadmpeg_f3d_native::records::identity::Located {
                 value: actual,
                 offset: u64::try_from(body_group_cursor + 1).ok()?,
             });
@@ -106,11 +106,11 @@ pub(super) fn exact_copy_paste_bodies_operation(
             let copied_at = source_at.checked_add(15)?;
             bodies.push(body_ops::DesignCopiedBody {
                 operand,
-                source: crate::records::identity::Located {
+                source: cadmpeg_f3d_native::records::identity::Located {
                     value: body_reference(source_at, 10)?,
                     offset: u64::try_from(source_at + 1).ok()?,
                 },
-                copied: crate::records::identity::Located {
+                copied: cadmpeg_f3d_native::records::identity::Located {
                     value: body_reference(
                         copied_at,
                         if ordinal + 1 == body_count { 6 } else { 10 },

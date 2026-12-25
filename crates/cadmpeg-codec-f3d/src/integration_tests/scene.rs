@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scene rows compose with document occurrence ownership and archive scope.
 
-use crate::records::scene::SceneBinding;
 use crate::test_support::scene::{override_row, with_world};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::scene::SceneBinding;
 
 #[test]
 fn native_scene_visibility_preserves_geometry_and_the_source_image() {

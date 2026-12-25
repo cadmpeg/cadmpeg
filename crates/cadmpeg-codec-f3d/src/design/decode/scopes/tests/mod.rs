@@ -20,8 +20,10 @@ fn parse_revolve_scope(
     records: &crate::metastream::IndexedRecordOffsets,
     record_index: u32,
     stream: &str,
-) -> crate::records::feature::scope::DesignParameterScope {
-    let class_tag = crate::records::references::DesignClassTag::try_from("331".to_owned()).unwrap();
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    let class_tag =
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("331".to_owned())
+            .unwrap();
     let mut scope = super::parameter_scope::parse_parameter_scope_with_type_guid(
         bytes,
         records,

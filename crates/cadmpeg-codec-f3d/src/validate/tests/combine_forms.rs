@@ -2,9 +2,9 @@
 //! The frame lengths that each `Combine` prologue form admits.
 
 use crate::design::test_support::parse_scope_record;
-use crate::records::feature::combine::DesignCombineForm;
 use crate::test_support::combine_lists::{COMPACT_LENGTH, EXTENDED_LENGTH, SCOPE};
 use crate::validate::assembly::combine_form_frame_holds;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineForm;
 
 #[test]
 fn a_frame_of_another_prologue_length_admits_operand_lists_and_no_standard_form() {

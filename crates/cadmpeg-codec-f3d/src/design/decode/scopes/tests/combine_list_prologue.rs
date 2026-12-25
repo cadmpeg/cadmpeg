@@ -5,8 +5,8 @@ use super::super::combine::{exact_combine_operation, ListForm};
 use super::super::parameter_scope::parameter_scope_payload_length;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::test_support::{indexed_record_offsets_for_test, parse_scope_record};
-use crate::records::feature::combine::{BooleanKind, DesignCombineForm};
 use crate::test_support::combine_lists::{COMPACT_LENGTH, EXTENDED_LENGTH, SCOPE, TARGET};
+use cadmpeg_f3d_native::records::feature::combine::{BooleanKind, DesignCombineForm};
 use std::collections::HashMap;
 
 #[test]

@@ -2,12 +2,12 @@
 
 use super::extrude_fallbacks::profile_group;
 use crate::design::feature_project::sweep_loft::loft_groups;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignLoftConstruction;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignLoftConstruction;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn loft_groups_with_roles(
     groups: &[(u32, DesignOperandRole)],

@@ -7,9 +7,9 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use super::{read, Sources};
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::loss::F3dLossCode;
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
-use crate::records::sketch_placement::{
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+use cadmpeg_f3d_native::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
 
@@ -91,7 +91,8 @@ fn read_curves(
 
 #[test]
 fn a_fixed_line_states_a_fixed_relation_of_its_entity() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let curves = [line(&scope, 10, 42, true), line(&scope, 11, 42, false)];
     let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
     let fixed = format!("{scope}:curve#10");
@@ -116,7 +117,8 @@ fn a_fixed_line_states_a_fixed_relation_of_its_entity() {
 
 #[test]
 fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let curves = [line(&scope, 10, 43, true)];
     let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
     assert!(sketches.constraints.is_empty());
@@ -149,7 +151,8 @@ fn circle(scope: &str, record_index: u32, owner: u32, fixed: bool) -> SketchCurv
 
 #[test]
 fn a_fixed_circle_states_a_fixed_relation_of_its_entity() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let curves = [circle(&scope, 10, 42, true), circle(&scope, 11, 42, false)];
     let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
     let fixed = format!("{scope}:curve#10");
@@ -174,7 +177,8 @@ fn a_fixed_circle_states_a_fixed_relation_of_its_entity() {
 
 #[test]
 fn a_fixed_circle_without_a_planar_entity_keeps_its_unprojected_loss() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let scope =
+        cadmpeg_f3d_native::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
     let curves = [circle(&scope, 10, 43, true)];
     let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
     assert!(sketches.constraints.is_empty());

@@ -15,17 +15,19 @@ use crate::design::dimensions::{DimensionConstraintInputs, TypedFrameConflicts};
 use crate::design::features::Feature;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
-use crate::ids::native_stream;
-use crate::records::dimensions::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
     DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,
 };
-use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameter, DesignParameterCompanion, DesignParameterOwner,
+};
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
 };
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::sketch_relations::SketchRelation;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelation;
 
 #[derive(Debug, Default)]
 pub(crate) struct Sketches {
@@ -92,7 +94,7 @@ pub(crate) fn read(
     losses: &mut Vec<LossNote>,
 ) -> Result<Sketches, CodecError> {
     let parallel = cadmpeg_core::parallelism() > 1;
-    let (planar_res, spatial_res) = crate::scoped::join(
+    let (planar_res, spatial_res) = cadmpeg_f3d_native::scoped::join(
         parallel,
         || {
             crate::design::sketch_project::project_planar_sketches(
@@ -133,7 +135,7 @@ pub(crate) fn read(
                     .native_ref
                     .as_deref()
                     .and_then(native_stream)
-                    .unwrap_or(crate::ids::DEFAULT_STREAM),
+                    .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM),
             )
             .or_default() += 1;
     }
@@ -191,7 +193,7 @@ pub(crate) fn read(
     {
         let circular = matches!(curve.geometry, Some(SketchCurveGeometry::Arc { .. }));
         unprojected
-            .entry(native_stream(&curve.id).unwrap_or(crate::ids::DEFAULT_STREAM))
+            .entry(native_stream(&curve.id).unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM))
             .or_default()[usize::from(circular)] += 1;
     }
     for (stream, [lines, circular]) in unprojected {
@@ -280,7 +282,7 @@ fn constraints(
     };
     let parallel = cadmpeg_core::parallelism() > 1;
     let (constraints_res, mut spatial, (dimensions, conflicts), spatial_dimensions) = if parallel {
-        crate::scoped::scope(|scope| {
+        cadmpeg_f3d_native::scoped::scope(|scope| {
             let spatial_handle = scope.spawn(|| {
                 crate::design::sketch_project::project_spatial_sketch_constraints(
                     sources.placements,

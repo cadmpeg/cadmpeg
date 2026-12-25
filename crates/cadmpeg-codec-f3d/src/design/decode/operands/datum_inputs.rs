@@ -12,22 +12,24 @@ use crate::design::decode::scopes::point_data::{
 use crate::design::decode::scopes::point_direction::{
     point_direction_carrier_at, PointDirectionBoundary,
 };
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::path_features::pipe::RECIPE_GUID;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisSource};
-use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
-use crate::records::feature::work_geometry::{
-    DesignWorkPointInputCarrier, POINT_DIRECTION_TYPE_GUID,
-};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::sketch_geometry::SketchPoint;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::work_axes::{
+    DesignWorkAxisCandidate, DesignWorkAxisSource,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    DesignWorkPointInputCarrier, POINT_DIRECTION_TYPE_GUID,
+};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::HashMap;
@@ -78,7 +80,7 @@ pub(crate) struct DatumInputRecords<'a> {
     pub(crate) headers: &'a [DesignRecordHeader],
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) sketch_points: &'a [SketchPoint],
-    pub(crate) types: &'a [crate::records::entity_header::SegmentType],
+    pub(crate) types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
 }
 
 pub(crate) fn read(

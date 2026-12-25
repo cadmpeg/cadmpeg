@@ -501,7 +501,7 @@ fn generated_source_less_unit_cube_writes_closed_shared_edge_shell() {
     f3d_native_mut(&mut source_less).tolerant_coedge_parameters =
         vec![cadmpeg_asm::brep::records::TolerantCoedgeParameters {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             coedge: tolerant_coedge,
             record_index: 0,

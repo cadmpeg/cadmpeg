@@ -119,7 +119,8 @@ fn variable_mesh_body_reads_matrix_flags_and_material_lengths() {
             assert_eq!(row["scope_reference_offset"], start + 514);
             assert_eq!(row["scene_node_reference_offset"], start + 559);
         }
-        let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
+        let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
+            json::from_value(wire).unwrap();
         assert_eq!(
             decoded.bodies()[0]
                 .placement
@@ -132,7 +133,7 @@ fn variable_mesh_body_reads_matrix_flags_and_material_lengths() {
         if compact {
             assert_eq!(
                 decoded.bodies()[0].placement.transform(),
-                crate::records::mesh::MeshAffineTransform::identity()
+                cadmpeg_f3d_native::records::mesh::MeshAffineTransform::identity()
             );
         }
     }

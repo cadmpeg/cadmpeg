@@ -2,18 +2,20 @@
 //! The regions of a counted profile-region selection.
 
 use super::*;
-use crate::records::feature::emboss::{DesignEmbossConstruction, DesignEmbossControlWords};
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::emboss::{
+    DesignEmbossConstruction, DesignEmbossControlWords,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignBaseFlangeScope, DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
     DesignScopePayloadMut, DesignSweepScope,
 };
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 fn scopes(operand: &DesignSketchProfileOperand) -> [DesignParameterScope; 4] {
     let scope = |payload: DesignScopePayload| {
         DesignParameterScope::try_empty("stream:scope", payload, 7).unwrap()
     };
-    let owner = |value| crate::records::identity::Located { value, offset: 0 };
+    let owner = |value| cadmpeg_f3d_native::records::identity::Located { value, offset: 0 };
     let mut emboss = scope(DesignScopePayload::Emboss(None));
     if let DesignScopePayloadMut::Emboss(slot) = emboss.payload_mut() {
         *slot = Some(DesignEmbossConstruction {
@@ -90,16 +92,18 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         native_ref: None,
     };
     let operand = DesignSketchProfileOperand::try_new(
-        crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
             text_record_index: None,
             selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
-                .unwrap(),
-            asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "300".to_owned(),
+            )
+            .unwrap(),
+            asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
             )
             .unwrap(),
@@ -111,8 +115,10 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                 atomic_regions: Vec::new(),
                 record_index: 11,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                    .unwrap(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "301".to_owned(),
+                )
+                .unwrap(),
                 region_count_offset: 0,
                 regions: vec![
                     DesignSketchProfileRegion {
@@ -128,13 +134,14 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                         members: vec![profile_region_member(100)],
                     },
                 ],
-                companion_class_tag: crate::records::references::DesignClassTag::try_from(
-                    "302".to_owned(),
-                )
-                .unwrap(),
+                companion_class_tag:
+                    cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                        "302".to_owned(),
+                    )
+                    .unwrap(),
                 companion_byte_offset: 0,
             }),
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "303".to_owned(),
             )
             .unwrap(),
@@ -324,8 +331,10 @@ fn region_member(
         curve_secondary_id: None,
         incidence_flag: reversed,
         incidence_values: piece.map(|value| {
-            crate::records::topology::sketch_profile::DesignRegionIncidence::try_from(value)
-                .unwrap()
+            cadmpeg_f3d_native::records::topology::sketch_profile::DesignRegionIncidence::try_from(
+                value,
+            )
+            .unwrap()
         }),
         incidence_words_offset: 0,
     }
@@ -334,19 +343,23 @@ fn region_member(
 fn sheet_metal_profile_operand(
     placement: &DesignSketchPlacement,
     regions: Vec<DesignSketchProfileRegion>,
-    atomic_regions: Vec<crate::records::topology::sketch_profile::DesignSketchProfileAtomicRegion>,
+    atomic_regions: Vec<
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileAtomicRegion,
+    >,
 ) -> DesignSketchProfileOperand {
     DesignSketchProfileOperand::try_new(
-        crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
             text_record_index: None,
             selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
-                .unwrap(),
-            asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "300".to_owned(),
+            )
+            .unwrap(),
+            asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
             )
             .unwrap(),
@@ -358,17 +371,20 @@ fn sheet_metal_profile_operand(
                 atomic_regions,
                 record_index: 11,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                    .unwrap(),
-                region_count_offset: 0,
-                regions,
-                companion_class_tag: crate::records::references::DesignClassTag::try_from(
-                    "302".to_owned(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "301".to_owned(),
                 )
                 .unwrap(),
+                region_count_offset: 0,
+                regions,
+                companion_class_tag:
+                    cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                        "302".to_owned(),
+                    )
+                    .unwrap(),
                 companion_byte_offset: 0,
             }),
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "303".to_owned(),
             )
             .unwrap(),

@@ -9,12 +9,12 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::hidden_occurrences::{
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::hidden_occurrences::{
     DesignHiddenOccurrence, HiddenPart, HIDDEN_OCCURRENCE_TYPE_GUID,
 };
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 use super::meta::stream_types_by_entity;
 use crate::metastream::IndexedRecordOffsets;
@@ -43,10 +43,10 @@ pub(crate) fn decode_hidden_occurrences(
         if entities.is_empty() {
             continue;
         }
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let occurrences = carriers
             .iter()
-            .filter(|carrier| crate::ids::native_stream(&carrier.id) == Some(stream.as_str()))
+            .filter(|carrier| cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream.as_str()))
             .map(|carrier| carrier.record_index)
             .chain(
                 references
@@ -60,7 +60,7 @@ pub(crate) fn decode_hidden_occurrences(
                     .iter()
                     .filter(|(_, (guid, _))| {
                         guid.eq_ignore_ascii_case(
-                    crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+                    cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
                 )
                     })
                     .filter_map(|(entity, _)| u32::try_from(entity).ok()),
@@ -211,7 +211,7 @@ pub(crate) fn carrier_records<'a>(
             Some((
                 carrier.id.as_str(),
                 (
-                    crate::ids::native_stream(&carrier.id)?,
+                    cadmpeg_f3d_native::ids::native_stream(&carrier.id)?,
                     carrier.record_index,
                 ),
             ))

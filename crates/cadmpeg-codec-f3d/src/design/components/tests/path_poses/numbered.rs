@@ -149,7 +149,7 @@ fn a_pose_with_a_superseded_chain_of_numbers_is_marked_and_passes_validation() {
     let rows = pose(EYE, [2.0, 3.0, 4.0]);
     let elements = [(100, Kind::Component), (SECOND_MODULE, Kind::Occurrence)];
     let mut state = |path: DesignComponentPath| {
-        carriers[at].current_pose = Some(crate::records::xref::XrefCurrentPose {
+        carriers[at].current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
             carrier_record_index: 900,
             frame_bytes: path.frame_bytes.clone(),
             transform: Some(rows.try_into().unwrap()),

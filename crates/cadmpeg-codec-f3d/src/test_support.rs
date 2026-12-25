@@ -65,12 +65,12 @@ pub(crate) fn placed_xref_reference(
     ordinal: u32,
     stream: &str,
     carrier_record_index: u64,
-) -> crate::records::xref::XrefReference {
-    crate::records::xref::XrefReference {
+) -> cadmpeg_f3d_native::records::xref::XrefReference {
+    cadmpeg_f3d_native::records::xref::XrefReference {
         id: format!("f3d:xref:reference#{ordinal}-occurrence-0"),
         ordinal,
         occurrence_ordinal: 0,
-        placement_source: Some(crate::records::xref::XrefPlacementSource {
+        placement_source: Some(cadmpeg_f3d_native::records::xref::XrefPlacementSource {
             frame_bytes: Vec::new().into(),
             occurrence_guid: None,
             stream: stream.into(),
@@ -94,8 +94,8 @@ pub(crate) fn unplaced_xref_reference(
     ordinal: u32,
     relative_path: &str,
     neutron_role: &str,
-) -> crate::records::xref::XrefReference {
-    crate::records::xref::XrefReference {
+) -> cadmpeg_f3d_native::records::xref::XrefReference {
+    cadmpeg_f3d_native::records::xref::XrefReference {
         id: format!("f3d:xref:reference#{ordinal}"),
         ordinal,
         occurrence_ordinal: 0,
@@ -116,8 +116,8 @@ pub(crate) fn unplaced_xref_reference(
 pub(crate) fn operand_group_frame(
     member_count_offset: u64,
     opaque_index_offset: u64,
-) -> crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-    crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
+) -> cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
+    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
         member_count_offset,
         auxiliary_records: Vec::new(),
         auxiliary_paths: Vec::new(),
@@ -168,14 +168,17 @@ pub(crate) fn component_occurrence(
     record_index: u32,
     component_record_index: u64,
     occurrence_guid: &str,
-) -> crate::records::feature::assembly_features::DesignComponentOccurrence {
-    use crate::records::feature::assembly_features::{
+) -> cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence {
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
     };
     DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
         id: format!("{stream}:design-component-occurrence#{record_index}"),
-        class_tag: crate::records::references::DesignClassTag::try_from("339".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "339".to_owned(),
+        )
+        .unwrap(),
         record_index,
         byte_offset: u64::from(record_index),
         component_record_index,
@@ -183,7 +186,7 @@ pub(crate) fn component_occurrence(
             .to_owned()
             .try_into()
             .unwrap(),
-        occurrence_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(
+        occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
             occurrence_guid.to_owned(),
         )
         .unwrap()
@@ -211,8 +214,8 @@ pub(crate) fn sketch_curve_identity(
     class_tag: &str,
     primary_id: u64,
     secondary_id: u64,
-) -> crate::records::sketch_geometry::SketchCurveIdentity {
-    crate::records::sketch_geometry::SketchCurveIdentity {
+) -> cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity {
+    cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity {
         id,
         record_index,
         owner_reference: Some(owner_reference),
@@ -235,7 +238,7 @@ pub(crate) fn stream_sketch_curve(
     record_index: u32,
     primary_id: u64,
     secondary_id: u64,
-) -> crate::records::sketch_geometry::SketchCurveIdentity {
+) -> cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity {
     sketch_curve_identity(
         format!("stream:curve-{record_index}"),
         record_index,
@@ -438,11 +441,11 @@ pub(crate) fn legacy_occurrence_record(
     bytes.push(0);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend(
-        crate::bytes::lp_utf16_bytes("11111111-2222-3333-4444-555555555555")
+        cadmpeg_f3d_native::bytes::lp_utf16_bytes("11111111-2222-3333-4444-555555555555")
             .expect("fixture UTF-16 code-unit count fits u32"),
     );
     bytes.extend(
-        crate::bytes::lp_utf16_bytes("66666666-7777-8888-9999-aaaaaaaaaaaa")
+        cadmpeg_f3d_native::bytes::lp_utf16_bytes("66666666-7777-8888-9999-aaaaaaaaaaaa")
             .expect("fixture UTF-16 code-unit count fits u32"),
     );
     bytes.push(0);
@@ -458,7 +461,8 @@ pub(crate) fn legacy_occurrence_record(
     }
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend(
-        crate::bytes::lp_utf16_bytes(role).expect("fixture UTF-16 code-unit count fits u32"),
+        cadmpeg_f3d_native::bytes::lp_utf16_bytes(role)
+            .expect("fixture UTF-16 code-unit count fits u32"),
     );
     bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     bytes
@@ -778,9 +782,9 @@ pub(crate) fn design_type_row(
     version: u32,
     module: &str,
     entities: &[u32],
-) -> crate::records::entity_header::SegmentType {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::identity::{Located, ReferenceRun};
+) -> cadmpeg_f3d_native::records::entity_header::SegmentType {
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
     SegmentType::try_new(
         "f3d:Design/MetaStream.dat:design-type#0".into(),
         SegmentTypeData {
@@ -806,7 +810,7 @@ pub(crate) fn design_type_row(
 }
 
 pub(crate) fn read_emboss_construction(
-    scope: &mut crate::records::feature::scope::DesignParameterScope,
+    scope: &mut cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     control_words: [u32; 2],
 ) {
     let construction = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
@@ -826,13 +830,15 @@ pub(crate) fn read_emboss_construction(
             draft.frame_length = 430;
             draft.paired_byte_offset = 430;
             draft.reference_count_offset = 235;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                41, 44, 48, 51, 60, 63, 66, 69, 72,
-            ]);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    41, 44, 48, 51, 60, 63, 66, 69, 72,
+                ]);
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
-            draft.payload =
-                crate::records::feature::scope::DesignScopePayload::Emboss(Some(construction));
+            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Emboss(
+                Some(construction),
+            );
         })
         .unwrap();
 }
