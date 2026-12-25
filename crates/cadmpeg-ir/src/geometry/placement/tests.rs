@@ -13,7 +13,12 @@ fn quarter_turn() -> Transform {
 }
 
 fn stretch() -> Transform {
-    crate::test_support::scale_xyz(2.0, 1.0, 1.0)
+    Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .expect("a finite placement")
 }
 
 #[test]

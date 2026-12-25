@@ -270,12 +270,3 @@ pub(crate) fn quarter_turn_z(x: f64, y: f64, z: f64) -> crate::transform::Transf
     ])
     .expect("finite quarter turn")
 }
-
-pub(crate) fn scale_xyz(x: f64, y: f64, z: f64) -> crate::transform::Transform {
-    crate::transform::Transform::affine([
-        [x, 0.0, 0.0, 0.0],
-        [0.0, y, 0.0, 0.0],
-        [0.0, 0.0, z, 0.0],
-    ])
-    .expect("finite scale")
-}
