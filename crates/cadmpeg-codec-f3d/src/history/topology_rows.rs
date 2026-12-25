@@ -13,7 +13,7 @@ use crate::records::feature::scope_layout::sole;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Smallest radial slope of a cone row, and the largest departure of its
 /// cross-section ratio from one.
@@ -385,6 +385,7 @@ pub(super) fn historical_topology(
             .collect(),
         pcurves: topology_some!(refs(brep.pcurves.iter().map(|entity| entity.id.as_str()))).into(),
         persistent_subentity_tags: crate::history_records::SharedVec::default(),
+        pick_tags: crate::history_records::SharedVec::default(),
         body_regions: topology_some!(relations(brep.bodies.iter().map(|body| {
             (
                 body.id.as_str(),
@@ -609,7 +610,46 @@ pub(crate) fn historical_topology_with_tags(
     topology
         .persistent_subentity_tags
         .sort_by_key(|tag| tag.entity_ref);
+    topology.pick_tags = pick_tags(&brep.asm).into();
     Ok(Some(topology))
+}
+
+/// The Design picks that the attributes of each face and edge of `brep` store,
+/// in entity order.
+fn pick_tags(
+    brep: &cadmpeg_asm::brep::AsmBrep,
+) -> Vec<crate::history_records::AsmHistoricalPickTags> {
+    use cadmpeg_ir::attributes::AttributeTarget;
+
+    let mut tagged = BTreeMap::<i64, (AsmHistoricalEntityKind, BTreeSet<u32>)>::new();
+    for attribute in &brep.attributes {
+        let (entity_kind, entity_ref) = match &attribute.target.entity {
+            AttributeTarget::Face(face) => {
+                (AsmHistoricalEntityKind::Face, stable_ref(face.as_str()))
+            }
+            AttributeTarget::Edge(edge) => {
+                (AsmHistoricalEntityKind::Edge, stable_ref(edge.as_str()))
+            }
+            _ => continue,
+        };
+        if let Some((entity_ref, pick)) = entity_ref.zip(crate::brep::tracked_pick(attribute)) {
+            tagged
+                .entry(entity_ref)
+                .or_insert_with(|| (entity_kind, BTreeSet::new()))
+                .1
+                .insert(pick);
+        }
+    }
+    tagged
+        .into_iter()
+        .map(
+            |(entity_ref, (entity_kind, picks))| crate::history_records::AsmHistoricalPickTags {
+                entity_ref,
+                entity_kind,
+                picks: picks.into_iter().collect(),
+            },
+        )
+        .collect()
 }
 
 /// The persistent design links attached to the bodies of `brep`.

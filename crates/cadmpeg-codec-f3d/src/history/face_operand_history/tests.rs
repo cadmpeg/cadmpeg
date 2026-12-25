@@ -75,6 +75,7 @@ mod drafted_face;
 mod own_name;
 mod prior_feature;
 mod simple_recipe;
+mod tagged_face;
 
 /// The first lane names the faces 100 and 104 of two bodies, and the other
 /// lanes name the feature 7 that made all faces of both.

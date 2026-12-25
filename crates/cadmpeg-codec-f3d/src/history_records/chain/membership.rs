@@ -30,6 +30,7 @@ pub(super) struct Memberships {
     surface_cones: FastSet<i64>,
     curve_axes: FastSet<i64>,
     persistent_subentity_tags: FastSet<i64>,
+    pick_tags: FastSet<i64>,
     body_regions: FastSet<i64>,
     region_shells: FastSet<i64>,
     shell_faces: FastSet<i64>,
@@ -187,6 +188,7 @@ impl Memberships {
             &mut self.persistent_subentity_tags,
             &rows.persistent_subentity_tags,
         )?;
+        apply_rows(&mut self.pick_tags, &rows.pick_tags)?;
         apply_rows(&mut self.body_regions, &rows.body_regions)?;
         apply_rows(&mut self.region_shells, &rows.region_shells)?;
         apply_rows(&mut self.shell_faces, &rows.shell_faces)?;

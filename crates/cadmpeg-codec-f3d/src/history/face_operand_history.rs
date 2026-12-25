@@ -983,6 +983,7 @@ impl FaceOperandPlan<'_> {
                 topology,
                 held: &held,
             };
+            let reported = batch.withdrawals.losses.len();
             if let Err(error) = bind_historical_face_operand_candidates(
                 operand,
                 &transition,
@@ -1003,6 +1004,13 @@ impl FaceOperandPlan<'_> {
                 }
                 drop_unmoved_face(operand, &transition, &mut caches.topology_queries);
                 bind_offset_face_motion(operand, &transition, self.operand_groups);
+                select_tagged_face(
+                    operand,
+                    topology,
+                    &mut caches.pick_tags,
+                    reported,
+                    &mut batch.withdrawals,
+                );
             }
         }
     }
@@ -1150,6 +1158,33 @@ fn bind_offset_face_motion(
     }
 }
 
+/// Select the one face of the preceding state that is tagged with the record
+/// index of `operand`. The tag takes the place of every rule that reads the
+/// names or the candidates of the recipe, whose losses follow the first
+/// `reported` ones.
+fn select_tagged_face<'a>(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    topology: &'a AsmHistoricalTopology,
+    pick_tags: &mut SnapshotCache<'a, AsmHistoricalTopology, super::pick_tags::PickTagIndex>,
+    reported: usize,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    let Some(face) = pick_tags
+        .get(topology, super::pick_tags::PickTagIndex::new)
+        .sole(AsmHistoricalEntityKind::Face, operand.record_index())
+    else {
+        return;
+    };
+    operand.resolved_face_slots = vec![face];
+    operand.resolved_active_face = None;
+    operand.recipe_face_bindings = None;
+    withdrawals.losses.truncate(reported);
+    withdrawals.kept_readings.remove(&operand.id);
+    withdrawals.deleted_candidates.remove(&operand.id);
+    withdrawals.faces.remove(&operand.id);
+    OwnNameFace::settle(&mut withdrawals.own_names, &operand.id);
+}
+
 /// Whether the face group of `operand` has no other member.
 fn is_sole_member(
     operand: &crate::records::topology::face::DesignFaceOperand,
@@ -1213,6 +1248,7 @@ pub(super) struct FaceOperandCaches<'a> {
     pub(super) recipe_topologies: RecipeTopologyCache<'a>,
     pub(super) face_recipes:
         SnapshotCache<'a, AsmHistoricalTopology, super::face_recipe::FaceRecipeIndex>,
+    pick_tags: SnapshotCache<'a, AsmHistoricalTopology, super::pick_tags::PickTagIndex>,
 }
 
 pub(super) fn bind_historical_face_operand_candidates<'a>(
@@ -1236,6 +1272,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         topology_queries,
         recipe_topologies,
         face_recipes,
+        ..
     } = caches;
     let stream = crate::ids::native_stream(&operand.id);
     let group_record = operand.group_record_index();

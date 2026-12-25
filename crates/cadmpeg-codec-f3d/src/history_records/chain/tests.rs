@@ -189,6 +189,14 @@ fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
                 reversed: changed,
             })
             .collect(),
+        pick_tags: keys
+            .iter()
+            .map(|&key| AsmHistoricalPickTags {
+                entity_ref: key,
+                entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+                picks: vec![if changed { 9 } else { 8 }],
+            })
+            .collect(),
         ..AsmHistoricalTopology::default()
     };
     for attribute in [10, 20] {

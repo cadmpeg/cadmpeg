@@ -60,7 +60,7 @@ fn bind_between(
 
 /// [`bind_between`] for an operation of `kind` that also gives each entity of
 /// `updated` another record.
-fn bind_operation(
+pub(super) fn bind_operation(
     kind: DesignFeatureKind,
     operand: DesignFaceOperand,
     (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
@@ -151,7 +151,9 @@ fn a_member_whose_own_name_is_kept_takes_no_deleted_face() {
 
 /// A recipe that no node binds to a face, and whose own-face name each face of
 /// `faces` carries in part.
-fn named_in_part(faces: &[i64]) -> (DesignFaceOperand, Vec<AsmHistoricalPersistentSubentityTag>) {
+pub(super) fn named_in_part(
+    faces: &[i64],
+) -> (DesignFaceOperand, Vec<AsmHistoricalPersistentSubentityTag>) {
     let mut operand = face_operand_21(1, &[0, -1, 3]);
     change_boundary(&mut operand, 103);
     for reference in &mut operand.recipe_references {
