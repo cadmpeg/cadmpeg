@@ -313,6 +313,7 @@ fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
                 value_offsets: Vec::new(),
                 orientation: None,
                 profile_scaling: None,
+                chain_selection: None,
                 solid_flag: None,
             }),
             sweep_profile: None,

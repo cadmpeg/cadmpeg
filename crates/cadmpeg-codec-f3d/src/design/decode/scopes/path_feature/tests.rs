@@ -457,6 +457,7 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
                         offset: 1_148_853,
                     }
                 ),
+                chain_selection: None,
                 solid_flag: None,
             }
         )
@@ -538,6 +539,7 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
                 record_indexes: vec![91, 92],
                 value_offsets: value_offsets.clone(),
                 orientation: None,
+                chain_selection: None,
                 solid_flag: None,
             }
         )

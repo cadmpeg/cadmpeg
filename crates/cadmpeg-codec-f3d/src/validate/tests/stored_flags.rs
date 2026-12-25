@@ -174,6 +174,7 @@ fn sweep_findings_with(
                         value,
                         offset: start + operation + delta,
                     }),
+                    chain_selection: None,
                     solid_flag: solid.map(|delta| flag(start + operation + delta)),
                 }),
                 sweep_profile: None,

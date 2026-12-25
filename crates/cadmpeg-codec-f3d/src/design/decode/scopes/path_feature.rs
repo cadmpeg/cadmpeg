@@ -1268,7 +1268,6 @@ pub(super) fn exact_path_feature_construction(
             {
                 return None;
             }
-            // The marker is the lead flag of the controls after the operation.
             let marker = bytes.get(start + compact_sweep::MARKER).copied();
             let compact = bytes
                 .get(start + compact_sweep::ZERO_RUN..start + compact_sweep::OPERATION)
@@ -1306,6 +1305,9 @@ pub(super) fn exact_path_feature_construction(
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, form),
                             profile_scaling: sweep_profile_scaling(bytes, op_offset, form),
+                            chain_selection: (compact || standard)
+                                .then(|| sweep_chain_selection(scope_body, op_offset, form))
+                                .flatten(),
                             solid_flag: (compact || standard)
                                 .then(|| sweep_solid_flag_offset(scope_body, op_offset, form))
                                 .flatten()
@@ -1354,6 +1356,11 @@ pub(super) fn exact_path_feature_construction(
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, SweepForm::Two),
                             profile_scaling: None,
+                            chain_selection: sweep_chain_selection(
+                                scope_body,
+                                op_offset,
+                                SweepForm::Two,
+                            ),
                             solid_flag: None,
                         },
                     ))
@@ -1376,8 +1383,7 @@ fn six_lane_form(bytes: &[u8], operation: usize) -> SweepForm {
 }
 
 /// Whether the controls after the result-operation u32 at `operation` are those
-/// of the short six-lane form in one reference spelling. A lead flag of zero
-/// leaves the other controls in place.
+/// of the short six-lane form in one reference spelling.
 fn is_short_sweep(bytes: &[u8], operation: usize, typed: bool) -> Option<bool> {
     let byte = |field: usize| bytes.get(operation.checked_add(field)?).copied();
     let names = |field: usize| {
@@ -1397,7 +1403,7 @@ fn is_short_sweep(bytes: &[u8], operation: usize, typed: bool) -> Option<bool> {
     let orientation = operation.checked_add(orientation_at + growth(faces) + growth(rail))?;
     let follow = short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION;
     Some(
-        matches!(byte(short_sweep::LEAD_FLAG)?, 0 | 1)
+        matches!(byte(short_sweep::CHAIN_SELECTION_FLAG)?, 0 | 1)
             && (!typed || names(SHORT_SWEEP_FIRST_REFERENCE)?)
             && byte(short_sweep::GUIDE_FLAG)? == u8::from(faces || rail)
             && byte(short_sweep::ZERO_BYTE)? == 0
@@ -1429,8 +1435,9 @@ fn short_sweep_fields(typed: bool) -> [usize; 3] {
 }
 
 /// Whether the controls after the result-operation u32 at `operation` are those
-/// of a two-lane Sweep: the lead bytes of the six-lane form, and the references
-/// to the `AgainstDistance` and `AlongDistance` owners between null references.
+/// of a two-lane Sweep: the chain-selection flag, lead word and zero pair of the
+/// six-lane form, and the references to the `AgainstDistance` and
+/// `AlongDistance` owners between null references.
 fn two_lane_controls_hold(bytes: &[u8], operation: usize, lanes: [u32; 2]) -> bool {
     let [along, against] = lanes;
     let field = |field: usize| operation.checked_add(field);
@@ -1441,36 +1448,38 @@ fn two_lane_controls_hold(bytes: &[u8], operation: usize, lanes: [u32; 2]) -> bo
         && reference(two_lane_sweep::ALONG_REFERENCE) == Some(along)
 }
 
-/// Whether the lead flag, the lead word and the zero pair of the long controls
-/// follow the result-operation u32 at `operation`.
+/// Whether the chain-selection flag, the lead word and the zero pair of the long
+/// controls follow the result-operation u32 at `operation`.
 fn sweep_lead_holds(bytes: &[u8], operation: usize) -> bool {
     let field = |field: usize| operation.checked_add(field);
-    field(six_lane_sweep::LEAD_FLAG).and_then(|at| bytes.get(at)) == Some(&1)
-        && field(six_lane_sweep::LEAD_WORD).and_then(|at| View::u32_le_at(bytes, at)) == Some(3)
+    matches!(
+        field(six_lane_sweep::CHAIN_SELECTION_FLAG).and_then(|at| bytes.get(at)),
+        Some(0 | 1)
+    ) && field(six_lane_sweep::LEAD_WORD).and_then(|at| View::u32_le_at(bytes, at)) == Some(3)
         && field(six_lane_sweep::ZERO_PAIR).and_then(|at| bytes.get(at..at.checked_add(2)?))
             == Some(&[0; 2])
 }
 
-/// The loss of a Sweep whose lead flag is zero.
-pub(super) fn sweep_lead_flag_loss(
+/// The chain-selection flag of a Sweep of `form` whose result-operation u32
+/// starts at `operation`.
+fn sweep_chain_selection(
     bytes: &[u8],
-    scope: &DesignParameterScope,
-    construction: &path_features::DesignSweepConstruction,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let at = usize::try_from(construction.operation_offset)
-        .ok()?
-        .checked_add(six_lane_sweep::LEAD_FLAG)?;
-    (bytes.get(at) == Some(&0)).then(|| {
-        crate::loss::F3dLossCode::FeatureSweepLeadFlagAssumed.note(format!(
-            "Sweep scope {} stores zero in the flag after its result operation; the controls that are read keep the places and meanings that they have with the value one (DR-621).",
-            scope.id
-        ))
+    operation: usize,
+    form: SweepForm,
+) -> Option<path_features::DesignStoredFlag> {
+    if form == SweepForm::Six && !sweep_lead_holds(bytes, operation) {
+        return None;
+    }
+    let at = operation.checked_add(six_lane_sweep::CHAIN_SELECTION_FLAG)?;
+    Some(path_features::DesignStoredFlag {
+        value: *bytes.get(at).filter(|value| **value <= 1)?,
+        offset: u64::try_from(at).ok()?,
     })
 }
 
 /// Offset of the solid flag in `bytes` of a Sweep scope body of `form` whose
-/// result-operation u32 starts at `op_offset`. In the six-lane form the lead
-/// flag, lead word, and zero pair must stand before it.
+/// result-operation u32 starts at `op_offset`. In the six-lane form the
+/// chain-selection flag, lead word, and zero pair must stand before it.
 fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize, form: SweepForm) -> Option<usize> {
     let leads = form != SweepForm::Six || sweep_lead_holds(bytes, op_offset);
     leads

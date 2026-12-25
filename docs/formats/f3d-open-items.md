@@ -4449,18 +4449,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The design operation states the stored orientation without a turn toward the rail, with `feature.sweep-rail-turn-assumed`, also for orientations `1` and `2` of a scope that lists a second path group.
 
-### DR-621. Lead flag of a Sweep scope
-
-**Question.** Which setting does the lead flag of a `Sweep` scope store?
-
-**Known.** The lead flag is the byte after the result-operation u32. In the compact prologue it is the marker at offset 25. It stores `0` or `1`. `f3d.md` §3.1 "The standard `Loft` scope stores its result operation" gives the controls that follow it. With the value `0`, the result operation and the solid flag keep their meanings.
-
-**Need.** Two saves of a `Sweep` that differ in the chain selection alone, and saves that change each other setting of the command alone, compared at this byte.
-
-**Conflict.** None.
-
-**Note.** The decoder reads the other controls as with the value `1` and reports `feature.sweep-lead-flag-assumed`. The setting is not stated.
-
 ### DR-485. Missing Decal image definitions
 
 **Question.** Which source image and target does a Decal scope select when its image definition is absent or has an unparsed frame?

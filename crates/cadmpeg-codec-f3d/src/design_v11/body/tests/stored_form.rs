@@ -10,8 +10,9 @@ use crate::records::feature::path_features::{
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut, DesignSweepScope};
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::options::BodyForm;
+use cadmpeg_ir::design::options::{BodyForm, NativeOption};
 use cadmpeg_ir::topology::BodyKind;
 
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +45,7 @@ fn swept_document(operation: DesignExtrudeOperation, flag: Option<u8>, made: Mad
                 value: 1,
                 offset: 153,
             }),
+            chain_selection: None,
             solid_flag: flag.map(|value| DesignStoredFlag { value, offset: 36 }),
         }),
         sweep_profile: None,
@@ -78,6 +80,32 @@ fn body(stated: &Stated) -> Option<BodyForm> {
         panic!("expected a sweep")
     };
     sweep.output.body.clone()
+}
+
+#[test]
+fn a_sweep_states_a_chain_selection_that_is_off() {
+    for (stored, expected) in [(None, None), (Some(1), None), (Some(0), Some(false))] {
+        let mut document = swept_document(DesignExtrudeOperation::NewBody, Some(1), Made::Solid);
+        let DesignScopePayloadMut::Sweep(Some(scope)) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("sweep scope")
+        };
+        scope.construction.as_mut().unwrap().chain_selection =
+            stored.map(|value| DesignStoredFlag { value, offset: 29 });
+        let FeatureOperation::Sweep(sweep) = document.stated().operation else {
+            panic!("expected a sweep")
+        };
+        assert_eq!(
+            sweep
+                .native_options
+                .get(&cadmpeg_ir::codec_name!("f3d:is_chain_selection")),
+            expected
+                .map(|on| NativeOption::Bool(Dimension::Literal(on)))
+                .as_ref(),
+            "{stored:?}"
+        );
+    }
 }
 
 fn inferred(stated: &Stated) -> Option<&str> {

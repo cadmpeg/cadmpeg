@@ -41,6 +41,11 @@ cadmpeg_core::named_optional_field!(
     "last_condition"
 );
 cadmpeg_core::named_optional_field!(deserialize_solid_flag, DesignStoredFlag, "solid_flag");
+cadmpeg_core::named_optional_field!(
+    deserialize_chain_selection,
+    DesignStoredFlag,
+    "chain_selection"
+);
 /// Exact construction carried by a Revolve, Loft, Sweep, or Pipe scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -447,6 +452,13 @@ pub(crate) struct DesignSweepConstruction {
         deserialize_with = "deserialize_profile_scaling"
     )]
     pub(crate) profile_scaling: Option<DesignSweepProfileScaling>,
+    /// Chain-selection flag after the result-operation u32.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_chain_selection"
+    )]
+    pub(crate) chain_selection: Option<DesignStoredFlag>,
     /// Solid flag after the result-operation u32, in a six-lane scope.
     #[serde(
         default,
@@ -536,7 +548,7 @@ pub(crate) const SHORT_SWEEP_REFERENCES: [usize; 3] = [4, 5, 8];
 pub(crate) enum DesignSweepBodyForm {
     /// Two scalar lanes.
     Two,
-    /// Six scalar lanes, with a u32 after the lead flag.
+    /// Six scalar lanes, with a u32 after the chain-selection flag.
     Six,
     /// Six scalar lanes, without that u32.
     ShortSix,

@@ -119,6 +119,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                chain_selection: None,
                 solid_flag: None,
             }
         ))
@@ -161,6 +162,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                chain_selection: None,
                 solid_flag: None,
             },
         ));
@@ -184,6 +186,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                chain_selection: None,
                 solid_flag: None,
             },
         ));
@@ -270,6 +273,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                chain_selection: None,
                 solid_flag: None,
             },
         ));

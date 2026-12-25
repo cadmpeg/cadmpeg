@@ -161,6 +161,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             operation,
                             operation_offset,
                             values,
+                            chain_selection,
                             solid_flag,
                             orientation,
                             profile_scaling,
@@ -239,6 +240,14 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 });
                 (guide_surface_groups || guideless_groups)
                     && sweep_flag_holds(scope, *operation_offset, *solid_flag)
+                    && chain_selection.is_none_or(|flag| {
+                        flag.set().is_some()
+                            && flag.offset.checked_sub(*operation_offset)
+                                == u64::try_from(
+                                    crate::layout::six_lane_sweep_controls::CHAIN_SELECTION_FLAG,
+                                )
+                                .ok()
+                    })
                     && sweep_controls_hold(
                         *operation_offset,
                         values.len(),

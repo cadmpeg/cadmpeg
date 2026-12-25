@@ -3088,8 +3088,8 @@ pub(crate) mod standard_sweep_prologue {
 /// Offsets are relative to the result-operation u32 of the Sweep scope.
 /// ```
 pub(crate) mod six_lane_sweep_controls {
-    /// Offset of `lead_flag` (`u8`). Spec §3.1.
-    pub(crate) const LEAD_FLAG: usize = 4;
+    /// Offset of `chain_selection_flag` (`u8`). Spec §3.1.
+    pub(crate) const CHAIN_SELECTION_FLAG: usize = 4;
     /// Offset of `lead_word` (`u32`, little-endian). Spec §3.1.
     pub(crate) const LEAD_WORD: usize = 5;
     /// Offset of `zero_pair` (`bytes[2]`). Spec §3.1.
@@ -3118,8 +3118,8 @@ pub(crate) mod six_lane_sweep_controls {
 /// Offsets are relative to the result-operation u32 of the Sweep scope.
 /// ```
 pub(crate) mod short_six_lane_sweep_controls {
-    /// Offset of `lead_flag` (`u8`). Spec §3.1.
-    pub(crate) const LEAD_FLAG: usize = 4;
+    /// Offset of `chain_selection_flag` (`u8`). Spec §3.1.
+    pub(crate) const CHAIN_SELECTION_FLAG: usize = 4;
     /// Offset of `guide_flag` (`u8`). Spec §3.1.
     pub(crate) const GUIDE_FLAG: usize = 5;
     /// Offset of `zero_byte` (`u8`). Spec §3.1.
