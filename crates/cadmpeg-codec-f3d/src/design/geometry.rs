@@ -2241,6 +2241,50 @@ fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bo
         .all(|id| spec.concrete.contains(id) || split_set.contains(id))
 }
 
+/// The regions of the faces `outers`, whose holes are the island rings `holes`,
+/// and whether a curve outside the arrangement can lie in one of them. `None`
+/// when a hole lies in no such face, a face has another hole, or such a curve
+/// does lie in a face.
+fn regions_of_matches(
+    faces: &[SketchArrangementFace],
+    outers: &[usize],
+    holes: &[(usize, usize)],
+) -> Option<(
+    Vec<crate::design::profiles::SketchProfileRegion>,
+    RingAssumptions,
+)> {
+    if holes.iter().any(|(face, _)| !outers.contains(face)) {
+        return None;
+    }
+    let mut assumptions = RingAssumptions::NONE;
+    let mut regions = Vec::new();
+    for face_index in outers {
+        let face = &faces[*face_index];
+        if face.excluded_island == ExcludedIsland::Present {
+            return None;
+        }
+        assumptions |=
+            RingAssumptions::ISLAND_ABSENCE.when(face.excluded_island == ExcludedIsland::Possible);
+        let islands = face.holes.as_ref()?;
+        let named = holes
+            .iter()
+            .filter(|(face, _)| face == face_index)
+            .map(|(_, hole)| islands[*hole].boundary.clone())
+            .collect::<Vec<_>>();
+        if named.len() != islands.len() {
+            return None;
+        }
+        regions.push(
+            crate::design::profiles::SketchProfileRegion::trimmed(
+                face.ring.boundary.clone(),
+                named,
+            )
+            .ok()?,
+        );
+    }
+    Some((regions, assumptions))
+}
+
 pub(super) fn arrangement_regions_matching_split_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2249,7 +2293,13 @@ pub(super) fn arrangement_regions_matching_split_rings(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+) -> Result<
+    Option<(
+        Vec<crate::design::profiles::SketchProfileRegion>,
+        RingAssumptions,
+    )>,
+    CodecError,
+> {
     if split_rings.is_empty() {
         return Ok(None);
     }
@@ -2306,35 +2356,7 @@ pub(super) fn arrangement_regions_matching_split_rings(
             _ => return Ok(None),
         }
     }
-    if holes.iter().any(|(face, _)| !outers.contains(face)) {
-        return Ok(None);
-    }
-    let mut regions = Vec::new();
-    for face_index in outers {
-        let face = &faces[face_index];
-        if face.excluded_island != ExcludedIsland::Absent {
-            return Ok(None);
-        }
-        let Some(islands) = face.holes.as_ref() else {
-            return Ok(None);
-        };
-        let named = holes
-            .iter()
-            .filter(|(face, _)| *face == face_index)
-            .map(|(_, hole)| islands[*hole].boundary.clone())
-            .collect::<Vec<_>>();
-        if named.len() != islands.len() {
-            return Ok(None);
-        }
-        let Ok(region) = crate::design::profiles::SketchProfileRegion::trimmed(
-            face.ring.boundary.clone(),
-            named,
-        ) else {
-            return Ok(None);
-        };
-        regions.push(region);
-    }
-    Ok(Some(regions))
+    Ok(regions_of_matches(&faces, &outers, &holes))
 }
 
 pub(super) fn arrangement_regions_matching_counted_named_rings(
@@ -2809,34 +2831,8 @@ fn match_member_rings(
             _ => return Ok(None),
         }
     }
-    if holes.iter().any(|(face, _)| !outers.contains(face)) {
-        return Ok(None);
-    }
-    let mut regions = Vec::new();
-    for face_index in outers {
-        let face = &faces[face_index];
-        match face.excluded_island {
-            ExcludedIsland::Present => return Ok(None),
-            ExcludedIsland::Possible => assumptions |= RingAssumptions::ISLAND_ABSENCE,
-            ExcludedIsland::Absent => {}
-        }
-        let islands = geometric!(face.holes.as_ref());
-        let named = holes
-            .iter()
-            .filter(|(face, _)| *face == face_index)
-            .map(|(_, hole)| islands[*hole].boundary.clone())
-            .collect::<Vec<_>>();
-        if named.len() != islands.len() {
-            return Ok(None);
-        }
-        regions.push(geometric!(
-            crate::design::profiles::SketchProfileRegion::trimmed(
-                face.ring.boundary.clone(),
-                named
-            )
-            .ok()
-        ));
-    }
+    let (regions, islands) = geometric!(regions_of_matches(faces, &outers, &holes));
+    assumptions |= islands;
     Ok(Some(MemberRingRegions {
         unnamed_split_ignored: false,
         identity_unique,
@@ -6115,88 +6111,13 @@ pub(crate) fn profile_nesting(
         }) {
             return None;
         }
-        let circle = if let [use_] = profile.as_slice() {
-            let entity = work.find_entity(entities, &use_.entity)?;
-            if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
-                Some(ProfileBoundary::Circle {
-                    center: center.get(),
-                    radius,
-                })
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let boundary = circle
-            .or_else(|| {
-                line_profile_vertices(profile, entities, tolerance, &work)
-                    .map(ProfileBoundary::Polygon)
-            })
-            .or_else(|| {
-                circular_arc_profile_segments(profile, entities, tolerance, &work)
-                    .map(ProfileBoundary::CircularArcLoop)
-            })
-            .or_else(|| {
+        let boundary =
+            exact_profile_boundary(profile, entities, tolerance, &work).or_else(|| {
                 nesting_spline_loop(profile, entities, tolerance, &work)
                     .map(ProfileBoundary::CertifiedLoop)
             })?;
-        if let ProfileBoundary::Polygon(vertices) = &boundary {
-            let area = polygon_edges(vertices)
-                .map(|(a, b)| a.u * b.v - b.u * a.v)
-                .sum::<f64>();
-            if !area.is_finite() || area == 0.0 {
-                return None;
-            }
-        }
-        let segments = match &boundary {
-            ProfileBoundary::Polygon(vertices) => polygon_edges(vertices)
-                .map(|(start, end)| PlanarSegment::Line { start, end })
-                .collect(),
-            ProfileBoundary::CircularArcLoop(segments) => segments.clone(),
-            ProfileBoundary::CertifiedLoop(_) => Vec::new(),
-            ProfileBoundary::Circle { .. } => Vec::new(),
-        };
-        if segments.iter().any(|segment| {
-            let (start, end) = segment.ends();
-            start == end
-        }) {
+        if boundary.meets_itself()? {
             return None;
-        }
-        for i in 0..segments.len() {
-            for j in i + 1..segments.len() {
-                if j != i + 1
-                    && !(i == 0 && j + 1 == segments.len())
-                    && boundary_segments_intersect(&segments[i], &segments[j])
-                {
-                    return None;
-                }
-            }
-        }
-        if let ProfileBoundary::CertifiedLoop(loop_) = &boundary {
-            let mut events: Vec<_> = loop_
-                .pieces
-                .iter()
-                .enumerate()
-                .map(|(index, piece)| Some((index, sweep_bounds(piece)?)))
-                .collect::<Option<_>>()?;
-            events.sort_by(|a, b| a.1[0].u.total_cmp(&b.1[0].u));
-            let mut active: Vec<(usize, [Point2; 2])> = Vec::new();
-            for (index, bounds) in events {
-                active.retain(|(_, previous)| previous[1].u >= bounds[0].u);
-                for (other, previous) in &active {
-                    let adjacent = index.abs_diff(*other) == 1
-                        || index.abs_diff(*other) + 1 == loop_.pieces.len();
-                    if !adjacent
-                        && previous[0].v <= bounds[1].v
-                        && bounds[0].v <= previous[1].v
-                        && !loop_.pieces[index].separated_from(&loop_.pieces[*other])
-                    {
-                        return None;
-                    }
-                }
-                active.push((index, bounds));
-            }
         }
         boundaries.push(boundary);
     }
@@ -6378,6 +6299,69 @@ struct CertifiedCurveTube {
 }
 
 impl ProfileBoundary {
+    /// Whether two pieces of the loop that are not neighbours can meet, or the
+    /// loop encloses no area. `None` when a piece has no bounds.
+    fn meets_itself(&self) -> Option<bool> {
+        if let Self::Polygon(vertices) = self {
+            let area = polygon_edges(vertices)
+                .map(|(a, b)| a.u * b.v - b.u * a.v)
+                .sum::<f64>();
+            if !area.is_finite() || area == 0.0 {
+                return Some(true);
+            }
+        }
+        let segments = match self {
+            Self::Polygon(vertices) => polygon_edges(vertices)
+                .map(|(start, end)| PlanarSegment::Line { start, end })
+                .collect(),
+            Self::CircularArcLoop(segments) => segments.clone(),
+            Self::CertifiedLoop(_) => Vec::new(),
+            Self::Circle { .. } => Vec::new(),
+        };
+        if segments.iter().any(|segment| {
+            let (start, end) = segment.ends();
+            start == end
+        }) {
+            return Some(true);
+        }
+        for i in 0..segments.len() {
+            for j in i + 1..segments.len() {
+                if j != i + 1
+                    && !(i == 0 && j + 1 == segments.len())
+                    && boundary_segments_intersect(&segments[i], &segments[j])
+                {
+                    return Some(true);
+                }
+            }
+        }
+        if let Self::CertifiedLoop(loop_) = self {
+            let mut events: Vec<_> = loop_
+                .pieces
+                .iter()
+                .enumerate()
+                .map(|(index, piece)| Some((index, sweep_bounds(piece)?)))
+                .collect::<Option<_>>()?;
+            events.sort_by(|a, b| a.1[0].u.total_cmp(&b.1[0].u));
+            let mut active: Vec<(usize, [Point2; 2])> = Vec::new();
+            for (index, bounds) in events {
+                active.retain(|(_, previous)| previous[1].u >= bounds[0].u);
+                for (other, previous) in &active {
+                    let adjacent = index.abs_diff(*other) == 1
+                        || index.abs_diff(*other) + 1 == loop_.pieces.len();
+                    if !adjacent
+                        && previous[0].v <= bounds[1].v
+                        && bounds[0].v <= previous[1].v
+                        && !loop_.pieces[index].separated_from(&loop_.pieces[*other])
+                    {
+                        return Some(true);
+                    }
+                }
+                active.push((index, bounds));
+            }
+        }
+        Some(false)
+    }
+
     fn outer_bounds(&self) -> Option<(Point2, Point2)> {
         match self {
             Self::Polygon(vertices) => {
@@ -6793,21 +6777,7 @@ impl CertifiedPiece {
 
     fn reversed(&self) -> Self {
         match *self {
-            Self::Exact(PlanarSegment::Line { start, end }) => Self::Exact(PlanarSegment::Line {
-                start: end,
-                end: start,
-            }),
-            Self::Exact(PlanarSegment::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            }) => Self::Exact(PlanarSegment::Arc {
-                center,
-                radius,
-                start_angle: end_angle,
-                end_angle: start_angle,
-            }),
+            Self::Exact(segment) => Self::Exact(segment.reversed()),
             Self::Tube(tube) => Self::Tube(CertifiedCurveTube {
                 start: tube.end,
                 end: tube.start,
@@ -6924,6 +6894,31 @@ pub(super) fn profile_loop_contains_points(
         .collect())
 }
 
+/// The boundary of a profile that is one circle, or that lines and circular
+/// arcs make.
+fn exact_profile_boundary(
+    profile: &[crate::design::sketches::SketchEntityUse],
+    entities: &[crate::design::sketches::SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<ProfileBoundary> {
+    if let [use_] = profile {
+        let entity = work.find_entity(entities, &use_.entity)?;
+        if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
+            return Some(ProfileBoundary::Circle {
+                center: center.get(),
+                radius,
+            });
+        }
+    }
+    line_profile_vertices(profile, entities, tolerance, work)
+        .map(ProfileBoundary::Polygon)
+        .or_else(|| {
+            circular_arc_profile_segments(profile, entities, tolerance, work)
+                .map(ProfileBoundary::CircularArcLoop)
+        })
+}
+
 fn profile_boundary(
     profile: &[crate::design::sketches::SketchEntityUse],
     sources: &ProfileEntities<'_>,
@@ -6931,21 +6926,8 @@ fn profile_boundary(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<ProfileBoundary>, CodecError> {
-    let entities = sources.entities;
-    if let [use_] = profile {
-        let entity = geometric!(work.find_entity(entities, &use_.entity));
-        if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
-            return Ok(Some(ProfileBoundary::Circle {
-                center: center.get(),
-                radius,
-            }));
-        }
-    }
-    if let Some(polygon) = line_profile_vertices(profile, entities, tolerance, work) {
-        return Ok(Some(ProfileBoundary::Polygon(polygon)));
-    }
-    if let Some(arc_loop) = circular_arc_profile_segments(profile, entities, tolerance, work) {
-        return Ok(Some(ProfileBoundary::CircularArcLoop(arc_loop)));
+    if let Some(exact) = exact_profile_boundary(profile, sources.entities, tolerance, work) {
+        return Ok(Some(exact));
     }
     Ok(
         certified_profile_loop(profile, sources, tolerance, work, ctx)?
@@ -7223,34 +7205,12 @@ fn profile_use_segment(
     entity: &crate::design::sketches::SketchEntity,
     reversed: bool,
 ) -> Option<PlanarSegment> {
-    match entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
-            let [start, end] = if reversed { [end, start] } else { [start, end] };
-            Some(PlanarSegment::Line {
-                start: start.get(),
-                end: end.get(),
-            })
-        }
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) => {
-            let (start_angle, end_angle) = if reversed {
-                (end_angle.get(), start_angle.get())
-            } else {
-                (start_angle.get(), end_angle.get())
-            };
-            Some(PlanarSegment::Arc {
-                center: center.get(),
-                radius,
-                start_angle,
-                end_angle,
-            })
-        }
-        _ => None,
-    }
+    let segment = entity.geometry.segment()?;
+    Some(if reversed {
+        segment.reversed()
+    } else {
+        segment
+    })
 }
 
 fn line_profile_vertices(
