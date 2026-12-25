@@ -1823,7 +1823,10 @@ fn decode_positional_torus_local_system_slots(
         let (value, next) = if token == 0x18
             && (cursor + 1 == body.len()
                 || body.get(cursor + 1).is_some_and(|byte| {
-                    matches!(byte, 0x0e | 0x0f | 0x10 | 0x18 | 0x41 | 0xe4..=0xe7)
+                    matches!(
+                        byte,
+                        0x0e | 0x0f | 0x10 | 0x18 | 0x19 | 0x32 | 0x41 | 0xe4..=0xe7
+                    ) || positive_dict_head(*byte).is_some()
                 })
                 || decode_tabulated_cylinder_first_coordinate(body, cursor + 1, cache).is_some()
                 || surface_row_tiny_literal(body, cursor + 1).is_some())
@@ -1836,11 +1839,17 @@ fn decode_positional_torus_local_system_slots(
             (1.0, cursor + 1)
         } else if token == 0x10 {
             (-1.0, cursor + 1)
+        } else if token == 0x19 {
+            ieee8(body, cursor, 0x3c)?
+        } else if token == 0x32 {
+            ieee8(body, cursor, 0xbc)?
         } else if token == 0x41 {
             ieee8(body, cursor, 0xbf)?
+        } else if let Some(head) = positive_dict_head(token) {
+            ieee7_dict(body, cursor, head)?
         } else {
-            decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
-                .or_else(|| surface_row_tiny_literal(body, cursor))?
+            surface_row_tiny_literal(body, cursor)
+                .or_else(|| decode_tabulated_cylinder_first_coordinate(body, cursor, cache))?
         };
         (value.is_finite() && next > cursor && next <= body.len()).then_some(())?;
         values[count] = value;

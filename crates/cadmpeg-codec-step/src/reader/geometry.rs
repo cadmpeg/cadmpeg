@@ -5291,30 +5291,6 @@ fn shift_periodic_parameter(value: f64, [lower, upper]: [f64; 2]) -> f64 {
     }
 }
 
-#[cfg(test)]
-fn surface_parameter_scales_for_step(
-    ir: &CadIr,
-    surface_id: &SurfaceId,
-    geometry: &SurfaceGeometry,
-    length_scale: f64,
-    angle_scale: f64,
-    source_curve_parameter_scales: &CurveParameterScales,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<[f64; 2]>, CodecError> {
-    procedural_surface_parameter_scales(
-        &mut SurfaceScaleLookup {
-            ir,
-            index: &mut SurfaceScaleIndex::default(),
-        },
-        surface_id,
-        geometry,
-        length_scale,
-        angle_scale,
-        source_curve_parameter_scales,
-        ctx,
-    )
-}
-
 struct SurfaceScaleLookup<'a> {
     ir: &'a CadIr,
     index: &'a mut SurfaceScaleIndex,

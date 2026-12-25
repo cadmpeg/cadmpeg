@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::test_support::selection_envelope_head;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::path_features::pipe::RECIPE_GUID;
 use crate::test_support::indexed_header;
@@ -11,21 +10,15 @@ const SELECTION: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 const IDENTITY: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
 
 fn selection(identity: &[u8], next: u32) -> Vec<u8> {
-    let mut bytes = selection_envelope_head(
+    crate::design::test_support::nested_selection_envelope(
         *b"369",
         INPUT,
-        INPUT + 3,
-        None,
-        1,
         "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
-    );
-    indexed_header(&mut bytes, *b"257", INPUT);
-    indexed_header(&mut bytes, *b"306", INPUT + 1);
-    indexed_header(&mut bytes, *b"359", INPUT + 2);
-    indexed_header(&mut bytes, *b"360", INPUT + 3);
-    bytes.extend_from_slice(identity);
-    indexed_header(&mut bytes, *b"400", next);
-    bytes
+        [*b"257", *b"306", *b"359", *b"360"],
+        identity,
+        *b"400",
+        next,
+    )
 }
 
 fn single(primary: u64) -> Vec<u8> {

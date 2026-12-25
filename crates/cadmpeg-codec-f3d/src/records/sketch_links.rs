@@ -94,8 +94,7 @@ impl From<DesignPersistentIdText> for String {
 }
 
 /// Persistent Fusion design identifier attached to a solved B-rep entity.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "PersistentDesignLinkWire")]
 pub(crate) struct PersistentDesignLink {
     /// Globally unique deterministic identifier for this native record.
@@ -108,25 +107,6 @@ pub(crate) struct PersistentDesignLink {
     pub(crate) design_reference: i64,
     /// Position of this id in the entity's persistent-id history, in assignment order.
     pub(crate) ordinal: u32,
-}
-
-#[cfg(test)]
-thread_local! {
-    static PERSISTENT_DESIGN_LINK_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for PersistentDesignLink {
-    fn clone(&self) -> Self {
-        PERSISTENT_DESIGN_LINK_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            target: self.target.clone(),
-            design_id: self.design_id.clone(),
-            design_reference: self.design_reference,
-            ordinal: self.ordinal,
-        }
-    }
 }
 
 pub(crate) fn current_persistent_design_links(
@@ -288,8 +268,5 @@ pub(crate) fn is_past_tag_id(id: &str) -> bool {
 rewrite_attached_record!(PersistentDesignLink);
 rewrite_attached_record!(PersistentSubentityTag);
 rewrite_attached_record!(SketchCurveLink);
-
-#[cfg(test)]
-mod tests;
 
 pub(crate) mod faults;

@@ -51,6 +51,7 @@ use cadmpeg_ir::codec::write::{
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
@@ -986,9 +987,16 @@ impl CodecBackend for FcstdCodec {
             let deferred = std::mem::take(&mut product_layer.deferred);
             let joint_records =
                 joint::transfer(ctx, &graph.objects, &graph.properties, &mut transfer_losses)?;
+            let coordinate_systems = graph
+                .objects
+                .iter()
+                .filter(|object| object.type_name == "PartDesign::CoordinateSystem")
+                .map(|object| object.id().as_str())
+                .collect::<HashSet<_>>();
             let (mut shapes_read, discarded_shapes) = if ctx.wants(Product::StoredStates) {
                 brep::pipeline::read(ctx, &graph.properties, &entry_records, |property| {
                     !product::copies::repeats_copies(property, &product_layer.records)
+                        && !coordinate_systems.contains(property.owner.as_str())
                 })?
             } else {
                 parse_listed_payloads(
@@ -1000,16 +1008,15 @@ impl CodecBackend for FcstdCodec {
                 )?
             };
             omitted_states = ctx.depth() == DecodeDepth::Design
-                && discarded_shapes
-                    .iter()
-                    .any(|shape| !product::copies::repeats_copies(shape, &product_layer.records));
+                && discarded_shapes.iter().any(|shape| {
+                    !product::copies::repeats_copies(shape, &product_layer.records)
+                        && !coordinate_systems.contains(shape.owner.as_str())
+                });
             omitted_history = ctx.depth() == DecodeDepth::Design
                 && !ctx.wants(Product::ModelingHistory)
-                && (graph
-                    .objects
-                    .iter()
-                    .any(|object| design::is_design_object(&object.type_name))
-                    || !design::draft::features(&graph.objects, &graph.properties).is_empty());
+                && (graph.objects.iter().any(|object| {
+                    design::is_design_object(&object.type_name) || object.type_name == "App::VarSet"
+                }) || !design::draft::features(&graph.objects, &graph.properties).is_empty());
             let mut element_maps_given_up = Vec::new();
             let (string_tables, mut element_maps) =
                 if keeps_native || ctx.wants(Product::ModelingHistory) {
@@ -1256,7 +1263,10 @@ impl CodecBackend for FcstdCodec {
             if ctx.depth() < DecodeDepth::Design {
                 let displayed = discarded_shapes
                     .iter()
-                    .filter(|shape| !product::copies::repeats_copies(shape, product_nodes))
+                    .filter(|shape| {
+                        !product::copies::repeats_copies(shape, product_nodes)
+                            && !coordinate_systems.contains(shape.owner.as_str())
+                    })
                     .filter(|shape| {
                         gui_graph.providers.iter().any(|provider| {
                             provider
@@ -1299,23 +1309,33 @@ impl CodecBackend for FcstdCodec {
                 process_beyond_depth = true;
             }
             if ctx.depth() >= DecodeDepth::Design {
-                let projection = design::v11::project(
+                let definition = product::document_definition_id()?;
+                let projection = project_layer(
                     ctx,
+                    &cadmpeg_ir::codec_id!("fcstd"),
                     &mut ir,
-                    product::document_definition_id()?,
-                    &design::v11::Document {
-                        graph: &graph,
-                        read: &read,
-                        features: &read_features,
-                    },
-                    &design::v11::Assembly {
-                        nodes: &product_layer,
-                        joints: &joint_records,
-                        topology: &topology_occurrences,
-                    },
-                    &stored_sketches,
                     &mut transfer_losses,
-                )?;
+                    |ir, losses| {
+                        design::v11::project(
+                            ctx,
+                            ir,
+                            definition,
+                            &design::v11::Document {
+                                graph: &graph,
+                                read: &read,
+                                features: &read_features,
+                            },
+                            &design::v11::Assembly {
+                                nodes: &product_layer,
+                                joints: &joint_records,
+                                topology: &topology_occurrences,
+                            },
+                            &stored_sketches,
+                            losses,
+                        )
+                    },
+                )?
+                .unwrap_or_default();
                 design_native_losses.retain(|loss| {
                     loss.feature
                         .as_ref()

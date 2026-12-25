@@ -212,6 +212,23 @@ fn prototype_analytic_local_frame(
             let axis = [slots[2], slots[5], slots[8]];
             return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
         }
+        if matches!(
+            record.family,
+            crate::surface::SurfacePrototypeFamily::Torus(_)
+        ) {
+            if let Some((values, end)) =
+                crate::scalar::decode_positional_torus_local_system_prefix(body, &cache)
+            {
+                if (end == body.len() || body.get(end..) == Some(&[0xe1]))
+                    && crate::scalar::rotation_plane_axes(values.as_raw()).is_some()
+                {
+                    let slots = values.get();
+                    let reference = [slots[0], slots[3], slots[6]];
+                    let axis = [slots[2], slots[5], slots[8]];
+                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                }
+            }
+        }
     }
     if !crate::scalar::axis_unit_matrix_body(body, &cache) {
         return Ok(generic);
@@ -1016,6 +1033,43 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
                             ),
                         );
                     }
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
+            crate::legacy_geometry::LegacySurfaceGeometry::Fillet(fillet)
+                if row.kind == crate::surface::SurfaceKind::Fillet =>
+            {
+                let Some(nurbs) =
+                    crate::decode::sweep::nurbs::rolling_ball_fillet_nurbs_surface(ctx, fillet)?
+                else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
+            crate::legacy_geometry::LegacySurfaceGeometry::TabulatedCylinder {
+                frame,
+                directrix,
+                v_bounds,
+            } if matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)) => {
+                let Some(nurbs) =
+                    crate::decode::sweep::nurbs::legacy_tabulated_cylinder_nurbs_surface(
+                        *frame, directrix, *v_bounds,
+                    )
+                else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
+            crate::legacy_geometry::LegacySurfaceGeometry::RuledSpline {
+                frame,
+                first,
+                second,
+                v_bounds,
+            } if matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)) => {
+                let Some(nurbs) = crate::decode::sweep::nurbs::legacy_ruled_spline_nurbs_surface(
+                    *frame, first, second, *v_bounds,
+                ) else {
                     continue;
                 };
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))

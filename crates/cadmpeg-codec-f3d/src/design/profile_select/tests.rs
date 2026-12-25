@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::operand_group_frame;
 use crate::test_support::stream_sketch_curve;
 
 use super::{
@@ -24,7 +23,6 @@ use crate::records::{
     sketch_relations::SketchRelationOperand,
     topology::{
         construction::DesignConstructionOperandGroup,
-        construction::DesignConstructionOperandGroupFrame,
         entity_selection::DesignEntitySelectionOperand,
         extrude_selection::DesignExtrudeSelectionGroup,
         extrude_selection::DesignExtrudeSelectionMember, extrude_selection::DesignOperandRole,
@@ -38,6 +36,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{HashMap, HashSet};
 
+use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
+
 mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
@@ -46,48 +46,26 @@ mod later_curve_boundary;
 mod loft_sketch_profile_binding;
 mod native_profile_picks;
 mod only_profile;
-mod resolution_rules;
+pub(super) mod resolution_rules;
 mod selection_fixtures;
 mod spatial_transition;
 mod typed_regions;
 mod unnamed_split;
 mod unprofiled_curves;
 
-use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
-
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
         crate::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "stream:group".into(),
-            scope_record_index: 7,
-            scope_reference_ordinal: 0,
-            record_index: 9,
-            byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
-                .unwrap(),
-            members: vec![
-                crate::records::identity::Located {
-                    value: 10,
-                    offset: 0,
-                },
-                crate::records::identity::Located {
-                    value: 11,
-                    offset: 11,
-                },
-            ],
-            lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18))
-                .unwrap(),
-            operand_role:
+            paired_class_tag: "277".to_owned().try_into().unwrap(),
+            ..crate::design::test_support::operand_group_draft(
+                "stream:group".into(),
+                7,
+                9,
+                crate::design::test_support::located_members(&[10, 11], 0),
                 crate::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::ROLE_0X5,
                 ),
-            role_offset: 0,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "277".to_owned(),
             )
-            .unwrap(),
-            paired_byte_offset: 0,
         },
     )
     .unwrap()

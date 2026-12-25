@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
+use super::configured::Levels;
 use super::EditError;
 use crate::design::configuration::{
     Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterCaches, ParameterOverride,
@@ -20,6 +21,7 @@ use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::program::ParameterProgram;
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
+use crate::design::timeline::Timelines;
 use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::CadIr;
@@ -188,12 +190,25 @@ impl CadIr {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        Ok(ParameterCaches::new(
-            Stated::of(&chain),
+        let levels = Levels {
+            arrangements: Vec::new(),
+            chain,
+        };
+        Ok(self.cache_under(record, &levels))
+    }
+
+    /// The cache of the parameter `record` under the overrides of `levels`.
+    fn cache_under<'a>(
+        &'a self,
+        record: &'a DesignParameter,
+        levels: &Levels<'a>,
+    ) -> Option<&'a ParameterValue> {
+        ParameterCaches::new(
+            levels.stated(),
             &|target| {
-                chain
-                    .iter()
-                    .find_map(|level| level.overrides.parameters.get(target))
+                levels
+                    .overrides()
+                    .find_map(|level| level.parameters.get(target))
             },
             &|target| self.design_parameter(target).ok(),
             &|program| {
@@ -203,7 +218,7 @@ impl CadIr {
                     .find(|candidate| &candidate.id == program)
             },
         )
-        .of(record))
+        .of(record)
     }
 
     /// The configuration that the current geometry holds for a definition's
@@ -267,8 +282,9 @@ impl CadIr {
 
     /// Resolves a dimension: a literal is its own value, and a bound
     /// dimension takes its parameter's cache in the active configuration of
-    /// the parameter's scope (§5.14), negated for `Negated`. `None` is a
-    /// bound dimension whose parameter holds no cache there.
+    /// the parameter's scope and the arrangements in force there (§5.11,
+    /// §5.14), negated for `Negated`. `None` is a bound dimension whose
+    /// parameter holds no cache there.
     ///
     /// # Errors
     ///
@@ -295,13 +311,33 @@ impl CadIr {
             Dimension::Parameter(parameter) => (parameter, false),
             Dimension::Negated(parameter) => (parameter, true),
         };
-        let scope = &self.design_parameter(parameter)?.scope;
+        let record = self.design_parameter(parameter)?;
+        let scope = &record.scope;
         let resolved_cfg = if use_active_fallback {
             self.active_configuration_of(scope)?
         } else {
             configuration
         };
-        let Some(cache) = self.parameter_cache(parameter, resolved_cfg)? else {
+        let chain = match resolved_cfg {
+            Some(configuration) => self.design.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        // A marked scope does not say which arrangements are in force. That
+        // matters only where one of them states something or is marked.
+        let arranged = self.design.arrangements.iter().any(|arrangement| {
+            &arrangement.scope == scope
+                && (arrangement.overrides != Overrides::default() || arrangement.unstated.is_some())
+        });
+        let arrangements = if arranged {
+            self.design.arrangements_in_force(scope, resolved_cfg)?
+        } else {
+            Vec::new()
+        };
+        let levels = Levels {
+            arrangements,
+            chain,
+        };
+        let Some(cache) = self.cache_under(record, &levels) else {
             return Ok(None);
         };
         cache_as(parameter, cache, negated).map(Some)
@@ -416,6 +452,35 @@ impl CadIr {
             }
         }
         Ok(None)
+    }
+
+    /// Moves the bodies of the current states of a scope to its unproduced
+    /// bodies where its history cannot have made them (§5.5): no feature that
+    /// is built can change a state. This is for a source that stores its
+    /// bodies beside a history and names no maker for each, and it runs when
+    /// the operations are final. A scope that is marked, or whose features or
+    /// configuration do not resolve, keeps what it states.
+    pub fn separate_unproduced_bodies(&mut self) {
+        let timelines = Timelines::new(&self.design);
+        let unproducing = |scope: &DesignScope| {
+            let timeline = timelines.of(scope);
+            let built = timeline.features.iter().filter(|held| !held.rolled_back);
+            let configuration = scope.active_configuration.as_ref();
+            scope.unstated.is_none()
+                && matches!(
+                    self.last_state_change(built.map(|held| held.feature), configuration),
+                    Ok(None)
+                )
+        };
+        let separate: Vec<bool> = self.design.scopes.iter().map(unproducing).collect();
+        for (scope, separate) in self.design.scopes.iter_mut().zip(separate) {
+            if separate {
+                let current = scope.current.iter_mut();
+                scope
+                    .unproduced
+                    .extend(current.flat_map(|state| state.bodies.drain(..)));
+            }
+        }
     }
 }
 

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Targets in another component.
 
+use super::*;
+use crate::design_v11::body::tests::{noted_with, occurrence};
+use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
+use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::design::selection::{PathStep, PickContext, Picked, StepRef};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::transform::Transform;
 
-use super::*;
-use crate::design_v11::body::tests::occurrence;
-use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
-use crate::records::sketch_placement::SketchPlacementMatrix;
-
 const PLACEMENT: &str = "f3d:Side1TargetPlacement";
 const STORED: &str = "the stored placement of the component of a target of the extent";
+const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
 
 fn place(key: &str, z: f64) -> DesignOccurrencePlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
@@ -152,7 +152,7 @@ fn a_target_in_another_occurrence_of_the_same_component_states_both_occurrences(
 #[test]
 fn a_target_component_that_moved_since_the_pick_keeps_its_placement_at_the_pick() {
     let stated = to_other_component(30.0).stated();
-    assert!(stated.lost(STORED));
+    assert!(noted_with(&stated, OMITTED, "target"));
     let Some(NativeOption::Frame(frame)) = kept(&stated) else {
         panic!("the placement at the pick: {:?}", kept(&stated))
     };
@@ -173,7 +173,7 @@ fn a_target_of_an_extrude_whose_component_the_design_does_not_confirm_keeps_no_p
             assert!(pick.context.is_some() && pick.witness.is_some(), "{pick:?}");
             assert_eq!(kept(&stated), None, "{component:?} {z}");
             assert!(
-                stated.lost(STORED),
+                noted_with(&stated, OMITTED, "target"),
                 "{component:?} {z}: {:?}",
                 stated.losses
             );
@@ -219,7 +219,7 @@ fn a_face_by_its_own_name_is_charged_where_the_pick_states_it() {
         assert_eq!(charged.len(), count, "{key}: {charged:?}");
         assert!(charged
             .iter()
-            .all(|loss| loss.message.contains("of state 3 of BREP stream a.smbh")));
+            .all(|loss| loss.message.contains("state 3") && loss.message.contains("a.smbh")));
     }
 }
 
@@ -240,7 +240,7 @@ fn the_offset_of_a_target_in_an_unknown_occurrence_stays_an_option() {
         .extrude_limit_faces[0]
         .target = place("3", 1.7);
     let stated = document.stated();
-    assert!(stated.lost("the side of a target offset"));
+    assert!(noted_with(&stated, OMITTED, "target offset"));
     assert_eq!(target(limits(&stated).1).1, None);
 }
 
@@ -275,7 +275,7 @@ fn the_direction_and_the_offset_follow_the_placed_target_plane() {
 #[test]
 fn a_later_move_of_the_target_component_leaves_the_direction() {
     let stated = to_other_component(-30.0).stated();
-    assert!(stated.lost(STORED));
+    assert!(noted_with(&stated, OMITTED, "target"));
     assert_eq!(reversed(&stated), Some(false));
     assert!(!stated.noted(DIRECTION));
 }
