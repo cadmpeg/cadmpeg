@@ -371,3 +371,33 @@ fn an_arc_turns_by_its_chord_and_the_cap_it_bounds() {
     ];
     assert_eq!(loop_winding(Point2::new(0.898, 0.053), crescent), 0);
 }
+
+#[test]
+fn two_segments_have_the_same_points_in_either_direction() {
+    use std::f64::consts::{PI, TAU};
+    let within = |a: Point2, b: Point2| (a.u - b.u).hypot(a.v - b.v) <= 1.0e-6;
+    let line = |start: (f64, f64), end: (f64, f64)| PlanarSegment::Line {
+        start: Point2::new(start.0, start.1),
+        end: Point2::new(end.0, end.1),
+    };
+    let arc = |start_angle: f64, end_angle: f64| PlanarSegment::Arc {
+        center: Point2::new(3.0, 4.0),
+        radius: positive_radius(2.0),
+        start_angle,
+        end_angle,
+    };
+    let rule = line((0.0, 0.0), (0.0, 5.0));
+    assert!(rule.same_points(&line((5.0e-7, 5.0), (0.0, 0.0)), within));
+    assert!(!rule.same_points(&line((2.0e-6, 5.0), (0.0, 0.0)), within));
+    let quarter = arc(0.5, 2.0);
+    assert!(quarter.same_points(&quarter.reversed(), within));
+    assert!(quarter.same_points(&arc(0.5 + TAU, 2.0 + TAU), within));
+    let (start, end) = quarter.ends();
+    assert!(!quarter.same_points(&PlanarSegment::Line { start, end }, within));
+    // The other half of the circle has the same ends.
+    assert!(!arc(0.0, PI).same_points(&arc(PI, TAU), within));
+    assert!(!arc(0.0, PI).same_points(&arc(0.0, -PI), within));
+    // Mirrored about the line v = 4, one half is the other.
+    let mirrored = |a: Point2, b: Point2| within(Point2::new(a.u, 8.0 - a.v), b);
+    assert!(arc(0.0, PI).same_points(&arc(PI, TAU), mirrored));
+}

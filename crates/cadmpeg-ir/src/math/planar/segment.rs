@@ -61,6 +61,58 @@ impl PlanarSegment {
         }
     }
 
+    /// The point halfway along the segment.
+    pub fn middle(&self) -> Point2 {
+        match self {
+            Self::Line { start, end } => {
+                Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v))
+            }
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => on_circle(*center, radius.get(), start_angle.midpoint(*end_angle)),
+        }
+    }
+
+    /// The segment from its last end to its first.
+    #[must_use]
+    pub const fn reversed(self) -> Self {
+        match self {
+            Self::Line { start, end } => Self::Line {
+                start: end,
+                end: start,
+            },
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => Self::Arc {
+                center,
+                radius,
+                start_angle: end_angle,
+                end_angle: start_angle,
+            },
+        }
+    }
+
+    /// Whether two lines or two arcs run through the same points, in either
+    /// direction. `close` compares a point of this segment with a point of
+    /// `other`; a caller that moves or mirrors this segment maps the first
+    /// point there. A full turn is compared from its seam.
+    pub fn same_points(&self, other: &Self, close: impl Fn(Point2, Point2) -> bool) -> bool {
+        if std::mem::discriminant(self) != std::mem::discriminant(other)
+            || !close(self.middle(), other.middle())
+        {
+            return false;
+        }
+        let ((start, end), (other_start, other_end)) = (self.ends(), other.ends());
+        close(start, other_start) && close(end, other_end)
+            || close(start, other_end) && close(end, other_start)
+    }
+
     /// The low and the high corner of a box that holds the segment.
     pub fn bounds(&self) -> [Point2; 2] {
         let (first, last) = self.ends();

@@ -113,32 +113,24 @@ fn a_twin_circle_piece_that_the_node_at_pi_bounds_is_refused() {
 
 #[test]
 fn an_arc_edge_matches_its_extent_across_angle_zero_and_in_either_direction() {
-    assert!(is_arc_edge(
+    assert!(is_edge(
         &arc(-0.5, 0.5),
         &[arc(TAU - 0.5, TAU + 0.5)],
         EPS_SAME_POINT
     ));
-    assert!(is_arc_edge(
+    assert!(is_edge(
         &arc(TAU - 0.5, TAU + 0.5),
         &[arc(0.5, -0.5)],
         EPS_SAME_POINT
     ));
-    assert!(is_arc_edge(
-        &arc(1.0, 2.0),
-        &[arc(2.0, 1.0)],
-        EPS_SAME_POINT
-    ));
+    assert!(is_edge(&arc(1.0, 2.0), &[arc(2.0, 1.0)], EPS_SAME_POINT));
 }
 
 #[test]
 fn an_arc_edge_with_the_same_sweep_from_another_start_does_not_match() {
-    assert!(!is_arc_edge(
-        &arc(1.0, 2.0),
-        &[arc(3.0, 4.0)],
-        EPS_SAME_POINT
-    ));
-    assert!(!is_arc_edge(&arc(0.0, PI), &[arc(PI, TAU)], EPS_SAME_POINT));
-    assert!(is_arc_edge(
+    assert!(!is_edge(&arc(1.0, 2.0), &[arc(3.0, 4.0)], EPS_SAME_POINT));
+    assert!(!is_edge(&arc(0.0, PI), &[arc(PI, TAU)], EPS_SAME_POINT));
+    assert!(is_edge(
         &arc(0.0, PI),
         &[arc(PI, TAU), arc(TAU, TAU + PI)],
         EPS_SAME_POINT
@@ -154,22 +146,14 @@ fn an_arc_edge_on_another_circle_does_not_match() {
         end_angle: PI,
     };
     let piece = arc(FRAC_PI_2, PI);
-    assert!(!is_arc_edge(
-        &piece,
-        &[edge((1.5, 2.0), 3.0)],
-        EPS_SAME_POINT
-    ));
-    assert!(!is_arc_edge(
-        &piece,
-        &[edge((1.0, 2.0), 3.5)],
-        EPS_SAME_POINT
-    ));
-    assert!(!is_arc_edge(
+    assert!(!is_edge(&piece, &[edge((1.5, 2.0), 3.0)], EPS_SAME_POINT));
+    assert!(!is_edge(&piece, &[edge((1.0, 2.0), 3.5)], EPS_SAME_POINT));
+    assert!(!is_edge(
         &piece,
         &[edge((1.0 + 2.0 * EPS_SAME_POINT, 2.0), 3.0)],
         EPS_SAME_POINT
     ));
-    assert!(is_arc_edge(
+    assert!(is_edge(
         &piece,
         &[edge(
             (1.0 + 0.5 * EPS_SAME_POINT, 2.0),
@@ -182,14 +166,14 @@ fn an_arc_edge_on_another_circle_does_not_match() {
 #[test]
 fn a_full_turn_arc_edge_matches_the_arc_edges_that_make_one_turn_on_its_circle() {
     let piece = arc(1.0, 1.0 + TAU);
-    assert!(is_arc_edge(
+    assert!(is_edge(
         &piece,
         &[arc(1.0, 1.0 + PI), arc(1.0 + TAU, 1.0 + PI)],
         EPS_SAME_POINT
     ));
-    assert!(is_arc_edge(&piece, &[arc(0.0, TAU)], EPS_SAME_POINT));
-    assert!(!is_arc_edge(&piece, &[arc(1.0, 1.0 + PI)], EPS_SAME_POINT));
-    assert!(!is_arc_edge(
+    assert!(is_edge(&piece, &[arc(0.0, TAU)], EPS_SAME_POINT));
+    assert!(!is_edge(&piece, &[arc(1.0, 1.0 + PI)], EPS_SAME_POINT));
+    assert!(!is_edge(
         &piece,
         &[arc(1.0, 1.0 + PI), arc(1.0 + PI, 1.0 + TAU), arc(1.0, 2.0)],
         EPS_SAME_POINT

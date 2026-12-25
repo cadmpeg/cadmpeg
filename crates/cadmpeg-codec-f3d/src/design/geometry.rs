@@ -7284,21 +7284,7 @@ impl CertifiedPiece {
     /// The piece traversed from its end to its start.
     fn reversed(&self) -> Self {
         match *self {
-            Self::Exact(PlanarSegment::Line { start, end }) => Self::Exact(PlanarSegment::Line {
-                start: end,
-                end: start,
-            }),
-            Self::Exact(PlanarSegment::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            }) => Self::Exact(PlanarSegment::Arc {
-                center,
-                radius,
-                start_angle: end_angle,
-                end_angle: start_angle,
-            }),
+            Self::Exact(segment) => Self::Exact(segment.reversed()),
             Self::Tube(tube) => Self::Tube(CertifiedCurveTube {
                 start: tube.end,
                 end: tube.start,
@@ -7738,34 +7724,12 @@ fn profile_use_segment(
     entity: &crate::design::sketches::SketchEntity,
     reversed: bool,
 ) -> Option<PlanarSegment> {
-    match entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
-            let [start, end] = if reversed { [end, start] } else { [start, end] };
-            Some(PlanarSegment::Line {
-                start: start.get(),
-                end: end.get(),
-            })
-        }
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) => {
-            let (start_angle, end_angle) = if reversed {
-                (end_angle.get(), start_angle.get())
-            } else {
-                (start_angle.get(), end_angle.get())
-            };
-            Some(PlanarSegment::Arc {
-                center: center.get(),
-                radius,
-                start_angle,
-                end_angle,
-            })
-        }
-        _ => None,
-    }
+    let segment = entity.geometry.curve()?.segment()?;
+    Some(if reversed {
+        segment.reversed()
+    } else {
+        segment
+    })
 }
 
 fn line_profile_vertices(

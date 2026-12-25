@@ -53,65 +53,47 @@ pub(super) fn validate(
     let Some(edges) = boundary_edges(entities, boundary, ctx)? else {
         return Ok(None);
     };
-    let lie_on_edges = pieces.iter().all(|piece| {
-        let PlanarSegment::Line { start: a, end: b } = piece else {
-            return is_arc_edge(piece, &edges, tolerance);
-        };
-        edges.iter().any(|edge| {
-            let PlanarSegment::Line { start: c, end: d } = edge else {
-                return false;
-            };
-            (point_distance(*a, *c) <= tolerance && point_distance(*b, *d) <= tolerance)
-                || (point_distance(*a, *d) <= tolerance && point_distance(*b, *c) <= tolerance)
-        })
-    });
+    let lie_on_edges = pieces.iter().all(|piece| is_edge(piece, &edges, tolerance));
     Ok(lie_on_edges.then_some(reading))
 }
 
-/// Whether `piece` is an arc with the extent of one arc edge on its circle,
-/// in either traversal direction. A full-turn piece is an edge when the arc
-/// edges on its circle together make one turn.
-fn is_arc_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
+/// Whether `piece` has the points of one edge, in either traversal direction.
+/// A full-turn piece is an edge when the arc edges on its circle together make
+/// one turn.
+fn is_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
     use std::f64::consts::TAU;
-    let PlanarSegment::Arc {
+    if let PlanarSegment::Arc {
         center,
         radius,
         start_angle,
         end_angle,
     } = piece
-    else {
-        return false;
-    };
-    let angular = tolerance / radius.get();
-    let extent = |from: f64, to: f64| (from.min(to).rem_euclid(TAU), (to - from).abs());
-    let (start, sweep) = extent(*start_angle, *end_angle);
-    let on_circle = edges
-        .iter()
-        .filter_map(|edge| {
-            let PlanarSegment::Arc {
-                center: other,
-                radius: other_radius,
-                start_angle: from,
-                end_angle: to,
-            } = edge
-            else {
-                return None;
-            };
-            (point_distance(*center, *other) <= tolerance
-                && (radius.get() - other_radius.get()).abs() <= tolerance)
-                .then(|| extent(*from, *to))
-        })
-        .collect::<Vec<_>>();
-    if sweep >= TAU - angular {
-        let turn = on_circle
-            .iter()
-            .map(|(_, other_sweep)| other_sweep)
-            .sum::<f64>();
-        return (turn - TAU).abs() <= angular;
+    {
+        let angular = tolerance / radius.get();
+        if (end_angle - start_angle).abs() >= TAU - angular {
+            let turn = edges
+                .iter()
+                .filter_map(|edge| match edge {
+                    PlanarSegment::Arc {
+                        center: other,
+                        radius: other_radius,
+                        start_angle: from,
+                        end_angle: to,
+                    } if point_distance(*center, *other) <= tolerance
+                        && (radius.get() - other_radius.get()).abs() <= tolerance =>
+                    {
+                        Some((to - from).abs())
+                    }
+                    _ => None,
+                })
+                .sum::<f64>();
+            return (turn - TAU).abs() <= angular;
+        }
     }
-    on_circle.iter().any(|(other_start, other_sweep)| {
-        let offset = (start - other_start).rem_euclid(TAU);
-        (sweep - other_sweep).abs() <= angular && (offset <= angular || TAU - offset <= angular)
+    edges.iter().any(|edge| {
+        piece.same_points(edge, |point, other| {
+            point_distance(point, other) <= tolerance
+        })
     })
 }
 

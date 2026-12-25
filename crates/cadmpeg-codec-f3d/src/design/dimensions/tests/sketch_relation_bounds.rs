@@ -537,3 +537,65 @@ fn nurbs_and_ellipse_offset_endpoint_frames_cover_closed_quantized_and_ellipse_p
     )
     .is_none());
 }
+
+#[test]
+fn mirrored_lines_and_arcs_match_within_the_given_tolerance() {
+    let point = |u: f64, v: f64| FinitePoint2::new(Point2::new(u, v)).unwrap();
+    let line = |start: FinitePoint2, end: FinitePoint2| {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end })
+    };
+    let arc = |center: FinitePoint2, start: f64, end: f64| {
+        SketchGeometry::Curve(PlanarCurve::Arc {
+            center,
+            radius: PositiveLength::new(5.0).unwrap(),
+            start: Angle::new(start).unwrap(),
+            end: Angle::new(end).unwrap(),
+        })
+    };
+    let mirrors = |first: &SketchGeometry, second: &SketchGeometry, linear_tolerance: f64| {
+        reflected_geometry_matches_at_tolerance(
+            first,
+            second,
+            &Point2::new(0.0, 0.0),
+            &Point2::new(0.0, 10.0),
+            linear_tolerance,
+        )
+    };
+    let near = -10.000_000_5;
+    let first = line(point(10.0, 0.0), point(10.0, 20.0));
+    let second = line(point(near, 0.0), point(near, 20.0));
+    assert!(mirrors(&first, &second, 1.0e-6));
+    assert!(!mirrors(&first, &second, 1.0e-7));
+    let first = arc(point(10.0, 0.0), 0.0, 1.0);
+    let second = arc(
+        point(near, 0.0),
+        std::f64::consts::PI - 1.0,
+        std::f64::consts::PI,
+    );
+    assert!(mirrors(&first, &second, 1.0e-6));
+    assert!(!mirrors(&first, &second, 1.0e-7));
+}
+
+#[test]
+fn a_half_circle_with_its_ends_on_the_axis_mirrors_the_other_half_only() {
+    use std::f64::consts::PI;
+    let half = |start: f64, end: f64| {
+        SketchGeometry::Curve(PlanarCurve::Arc {
+            center: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+            radius: PositiveLength::new(1.0).unwrap(),
+            start: Angle::new(start).unwrap(),
+            end: Angle::new(end).unwrap(),
+        })
+    };
+    let mirrors = |first: &SketchGeometry, second: &SketchGeometry| {
+        reflected_geometry_matches_at_tolerance(
+            first,
+            second,
+            &Point2::new(-1.0, 0.0),
+            &Point2::new(1.0, 0.0),
+            0.0,
+        )
+    };
+    assert!(mirrors(&half(0.0, PI), &half(PI, 2.0 * PI)));
+    assert!(!mirrors(&half(0.0, PI), &half(0.0, PI)));
+}

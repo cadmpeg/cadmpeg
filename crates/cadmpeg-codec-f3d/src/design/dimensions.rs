@@ -6635,6 +6635,11 @@ fn reflected_geometry_matches_at_tolerance(
     axis_end: &Point2,
     linear_tolerance: f64,
 ) -> bool {
+    let mirrors = |first: Point2, second: Point2| {
+        reflect_point(first, *axis_start, *axis_end).is_some_and(|reflected| {
+            sketch_points_close_at_tolerance(reflected, second, linear_tolerance)
+        })
+    };
     match (first, second) {
         (
             SketchGeometry::Curve(PlanarCurve::Nurbs(first)),
@@ -6645,40 +6650,13 @@ fn reflected_geometry_matches_at_tolerance(
                 sense,
                 ParameterRelation::Affine,
                 EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9,
-                |first, second| {
-                    reflect_point(first, *axis_start, *axis_end).is_some_and(|reflected| {
-                        sketch_points_close_at_tolerance(reflected, second, linear_tolerance)
-                    })
-                },
+                mirrors,
             )
         }),
         (
-            SketchGeometry::Curve(PlanarCurve::Point(first_position)),
-            SketchGeometry::Curve(PlanarCurve::Point(second_position)),
-        ) => reflect_point(first_position.get(), *axis_start, *axis_end)
-            .is_some_and(|reflected| sketch_points_close(reflected, second_position.get())),
-        (
-            SketchGeometry::Curve(PlanarCurve::Line {
-                start: first_start,
-                end: first_end,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Line {
-                start: second_start,
-                end: second_end,
-            }),
-        ) => {
-            let Some(reflected_start) = reflect_point(first_start.get(), *axis_start, *axis_end)
-            else {
-                return false;
-            };
-            let Some(reflected_end) = reflect_point(first_end.get(), *axis_start, *axis_end) else {
-                return false;
-            };
-            sketch_points_close(reflected_start, second_start.get())
-                && sketch_points_close(reflected_end, second_end.get())
-                || sketch_points_close(reflected_start, second_end.get())
-                    && sketch_points_close(reflected_end, second_start.get())
-        }
+            SketchGeometry::Curve(PlanarCurve::Point(first)),
+            SketchGeometry::Curve(PlanarCurve::Point(second)),
+        ) => mirrors(first.get(), second.get()),
         (
             SketchGeometry::Curve(PlanarCurve::Circle {
                 center: first_center,
@@ -6689,59 +6667,13 @@ fn reflected_geometry_matches_at_tolerance(
                 radius: second_radius,
             }),
         ) => {
-            let radius_scale = 1.0 + first_radius.get().abs().max(second_radius.get().abs());
-            (first_radius.get() - second_radius.get()).abs()
-                <= EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9 * radius_scale
-                && reflect_point(first_center.get(), *axis_start, *axis_end)
-                    .is_some_and(|reflected| sketch_points_close(reflected, second_center.get()))
+            linear_measurement_matches(first_radius.get(), second_radius.get(), linear_tolerance)
+                && mirrors(first_center.get(), second_center.get())
         }
-        (
-            SketchGeometry::Curve(
-                first @ PlanarCurve::Arc {
-                    center: first_center,
-                    radius: first_radius,
-                    start: first_start,
-                    end: first_end,
-                },
-            ),
-            SketchGeometry::Curve(
-                second @ PlanarCurve::Arc {
-                    center: second_center,
-                    radius: second_radius,
-                    start: second_start,
-                    end: second_end,
-                },
-            ),
-        ) => {
-            let radius_scale = 1.0 + first_radius.get().abs().max(second_radius.get().abs());
-            let first_sweep = (first_end.get() - first_start.get()).abs();
-            let second_sweep = (second_end.get() - second_start.get()).abs();
-            let sweep_scale = 1.0 + first_sweep.max(second_sweep);
-            if (first_radius.get() - second_radius.get()).abs()
-                > EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9 * radius_scale
-                || (first_sweep - second_sweep).abs()
-                    > EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9 * sweep_scale
-                || !reflect_point(first_center.get(), *axis_start, *axis_end)
-                    .is_some_and(|reflected| sketch_points_close(reflected, second_center.get()))
-            {
-                return false;
-            }
-            let (Some(first_ends), Some([second_start, second_end])) =
-                (first.ends(), second.ends())
-            else {
-                return false;
-            };
-            let [Some(reflected_start), Some(reflected_end)] =
-                first_ends.map(|end| reflect_point(end.get(), *axis_start, *axis_end))
-            else {
-                return false;
-            };
-            let [second_start, second_end] = [second_start.get(), second_end.get()];
-            sketch_points_close(reflected_start, second_start)
-                && sketch_points_close(reflected_end, second_end)
-                || sketch_points_close(reflected_start, second_end)
-                    && sketch_points_close(reflected_end, second_start)
-        }
+        (SketchGeometry::Curve(first), SketchGeometry::Curve(second)) => first
+            .segment()
+            .zip(second.segment())
+            .is_some_and(|(first, second)| first.same_points(&second, mirrors)),
         _ => false,
     }
 }
