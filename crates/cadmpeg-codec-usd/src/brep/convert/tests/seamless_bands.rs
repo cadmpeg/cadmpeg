@@ -10,7 +10,6 @@ use crate::brep::{AnalyticSurface, Brep, NurbsCurveRecord, SurfaceKind};
 
 const TAU: f64 = std::f64::consts::TAU;
 
-/// A loop of one use whose pcurve runs from `start` to `end`.
 fn circle(use_: usize, start: [f64; 2], end: [f64; 2]) -> LoopTrace {
     LoopTrace {
         uses: vec![use_],
@@ -134,8 +133,6 @@ fn a_value_that_is_not_finite_keeps_its_pcurve_range() {
     assert!(one_turn(&unit_cylinder(), &loops).is_none());
 }
 
-/// A loop whose control points start more than the fit before the turn
-/// keeps the pcurve range.
 #[test]
 fn a_hole_that_starts_just_before_the_turn_keeps_its_pcurve_range() {
     let mut hole = circle(1, [0.0, 0.5], [1.0, 0.5]);
@@ -144,8 +141,6 @@ fn a_hole_that_starts_just_before_the_turn_keeps_its_pcurve_range() {
     assert!(one_turn(&unit_cylinder(), &loops).is_none());
 }
 
-/// The face of `surface` between two full circles, each a `[radius, height]`,
-/// the first run toward +u and the second toward −u.
 fn band(
     surface: AnalyticSurface,
     circles: [[f64; 2]; 2],
@@ -162,10 +157,6 @@ fn band(
     }
 }
 
-/// A band of the unit cylinder between `z = 0` and `z = 1`, whose bottom
-/// circle runs toward +u and whose top circle runs toward −u with a record
-/// pcurve from `u = 0` to `u = −2π`. Converted, its surface spans one turn
-/// of `u` and each trim curve lies in that turn.
 #[test]
 fn a_seamless_cylinder_band_converts_on_one_turn_with_its_trims_in_it() {
     let brep = band(
@@ -183,7 +174,6 @@ fn a_seamless_cylinder_band_converts_on_one_turn_with_its_trims_in_it() {
     assert_pcurves_within(&converted.brep, 0, u, 1e-12 * TAU);
 }
 
-/// A loop that starts a rounding error before the turn fits it unmoved.
 #[test]
 fn a_loop_a_rounding_error_before_the_turn_keeps_its_place() {
     let loops = [
@@ -195,7 +185,6 @@ fn a_loop_a_rounding_error_before_the_turn_keeps_its_place() {
     assert!(whole.shifts.is_empty());
 }
 
-/// A hole just inside the end of the turn fits it unmoved.
 #[test]
 fn a_hole_just_inside_the_end_of_the_turn_keeps_its_place() {
     let mut hole = circle(1, [TAU - 2e-6, 0.5], [TAU - 1e-6, 0.5]);
@@ -206,7 +195,6 @@ fn a_hole_just_inside_the_end_of_the_turn_keeps_its_place() {
     assert!(whole.shifts.is_empty());
 }
 
-/// A loop that a face lists twice moves by one turn.
 #[test]
 fn a_loop_listed_twice_moves_once() {
     let loops = [
@@ -218,12 +206,6 @@ fn a_loop_listed_twice_moves_once() {
     assert_eq!(whole.shifts, [(1, TAU)]);
 }
 
-/// A forward band of a torus about `z` (major radius 3, tube radius 1)
-/// between its inner circle at `v = π`, run toward +u, and its bottom circle
-/// at `v = −π/2`, run toward −u with a record pcurve from `u = 0` to
-/// `u = −2π`. Converted, its surface spans one turn of `u` and the tube band
-/// from `π` to `3π/2`, and each trim curve lies on it: the bottom circle
-/// takes a turn of `u` and a turn of `v`.
 #[test]
 fn a_torus_band_converts_on_one_turn_and_its_tube_band() {
     let (major, minor) = (3.0, 1.0);

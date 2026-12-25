@@ -73,7 +73,6 @@ fn run(args: &[&str]) -> Ran {
     }
 }
 
-/// [`run`], which must exit 0.
 #[track_caller]
 fn succeeded(args: &[&str]) -> Ran {
     let ran = run(args);

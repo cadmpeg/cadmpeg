@@ -17,8 +17,6 @@ use crate::product::ProductNodes;
 
 use super::{joints, operations};
 
-/// The operation of each mirror of `nodes`, by its object. A mirror whose
-/// source has no occurrence below definition `root` has none.
 pub(super) fn project<'a>(
     ir: &CadIr,
     root: &ProductDefinitionId,
@@ -79,8 +77,6 @@ fn operation(
     )))
 }
 
-/// The path from definition `root` to the occurrence its first container
-/// places of object `object`.
 fn container_path(
     object: &str,
     root: &ProductDefinitionId,

@@ -10,7 +10,6 @@ use super::Writer;
 use crate::brep::nurbs::Nurbs;
 use crate::brep::patch::{reversed_loop, winding};
 
-/// The parameter-space curve of a pcurve use, in the direction of its coedge.
 fn use_curve(
     index: &ModelIndex<'_>,
     use_: &PcurveUse,
@@ -82,7 +81,6 @@ impl Writer<'_, '_> {
         trim_loops_of(&self.index, face)
     }
 
-    /// Writes `loops` as the trim-curve attributes of a `NurbsPatch` prim.
     pub(super) fn trim_attributes(&mut self, loops: &[Vec<Nurbs<2>>]) {
         let mut counts = Vec::new();
         let mut orders = Vec::new();

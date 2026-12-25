@@ -38,7 +38,6 @@ fn decode_alignment(
     .unwrap()
 }
 
-/// The joints projected from `scope` with `decoded` as its alignment.
 fn project_alignment(
     mut scope: DesignParameterScope,
     decoded: DesignAssemblyAlignment,
@@ -78,7 +77,6 @@ fn versioned_fixture(
     )
 }
 
-/// The `versioned_fixture` scope storing family name `name`.
 fn named_fixture(
     version: u32,
     reference_count: u32,
@@ -1055,7 +1053,6 @@ fn version_four_expanded_connector_guids_preserve_frames_and_alignment() {
     assert!(parse(&bytes, &scope, &types).is_none());
 }
 
-/// What a joint scope with stored state bytes states.
 struct StatedJoint {
     scope: DesignParameterScope,
     alignment: Option<DesignAssemblyAlignment>,
@@ -1063,13 +1060,10 @@ struct StatedJoint {
     assumed: Vec<cadmpeg_ir::report::loss::LossKind>,
 }
 
-/// A version-`version` joint with paths, whose three state bytes are `state`
-/// and whose no-result and rolled-back flags are `flags`.
 fn joint_with_state(version: u32, state: [u8; 3], flags: [u8; 2]) -> StatedJoint {
     joint_with_marker(version, state, None, flags)
 }
 
-/// As [`joint_with_state`], with `marker` in the byte before the two flags.
 fn joint_with_marker(
     version: u32,
     state: [u8; 3],
@@ -1083,11 +1077,8 @@ fn joint_with_marker(
     } else {
         append_paths(&mut bytes, &mut types);
     }
-    // The ordinal, eight zero bytes and the associated-reference count precede
-    // the state bytes.
     let state_at = usize::try_from(scope.feature_ordinal_offset()).unwrap() + 16;
     bytes[state_at..state_at + 3].copy_from_slice(&state);
-    // A reference and two zero bytes follow the two flags.
     let end = usize::try_from(scope.paired_byte_offset()).unwrap();
     let flags_at = end - 2 - 11 - 2;
     bytes[flags_at..flags_at + 2].copy_from_slice(&flags);
@@ -1217,20 +1208,16 @@ fn a_joint_without_a_result_that_is_not_suppressed_assumes_no_suppression() {
 #[test]
 fn a_joint_with_an_unproven_state_form_stays_native() {
     let cases: [(&[u32], [u8; 3], [u8; 2]); 11] = [
-        // A suppressed version-4 scope.
         (&[4], [1, 0, 0], [1, 0]),
         (&[4], [0, 1, 0], [1, 0]),
         (&[4], [1, 1, 0], [1, 0]),
-        // A set state byte without the no-result flag.
         (&[3, 4, 5], [1, 0, 0], [0, 0]),
         (&[3, 4, 5], [0, 1, 0], [0, 0]),
         (&[3, 4, 5], [1, 1, 0], [0, 1]),
         (&[3, 4, 5], [0, 0, 1], [0, 0]),
-        // State byte 2 in a suppressed scope.
         (&[3, 4, 5], [1, 0, 1], [1, 0]),
         (&[3, 4, 5], [0, 1, 1], [1, 0]),
         (&[3, 4, 5], [1, 1, 1], [1, 0]),
-        // A state byte above 1.
         (&[3, 4, 5], [2, 0, 0], [1, 0]),
     ];
     for (versions, state, flags) in cases {

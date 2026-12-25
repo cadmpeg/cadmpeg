@@ -75,7 +75,6 @@ pub(super) fn push_loft_legacy_body_carrier(
     out.push(carrier);
 }
 
-/// Parse one legacy Loft body carrier.
 pub(super) fn parse_loft_legacy_body_carrier(
     bytes: &[u8],
     scope: &DesignParameterScope,

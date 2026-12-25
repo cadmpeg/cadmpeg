@@ -47,9 +47,6 @@ fn a_clearly_longer_edge_wins() {
     );
 }
 
-/// Two triangles of a flat square in the parameter plane, with the surface
-/// normal `+z` at every corner: the mesh folds when a triangle's corners
-/// lie on the surface in the opposite turn.
 fn square(points: Vec<Point3>) -> super::Mesh {
     use cadmpeg_ir::math::Vector3;
     super::Mesh {
@@ -103,8 +100,6 @@ fn a_triangle_against_the_surface_normal_folds_the_mesh() {
         Point3::new(0.0, 1.0, 0.0),
     ]);
     assert!(!flat.folded());
-    // The fourth corner lands across the diagonal, turning the second
-    // triangle over.
     let folded = square(vec![
         Point3::new(0.0, 0.0, 0.0),
         Point3::new(1.0, 0.0, 0.0),
@@ -114,7 +109,6 @@ fn a_triangle_against_the_surface_normal_folds_the_mesh() {
     assert!(folded.folded());
 }
 
-/// The turned-over second triangle holds half the square's model area.
 #[test]
 fn the_folded_share_is_the_area_of_the_turned_triangles() {
     let flat = square(vec![
@@ -133,13 +127,9 @@ fn the_folded_share_is_the_area_of_the_turned_triangles() {
     assert!((folded.folded_share() - 0.5).abs() < 1e-12);
 }
 
-/// Height of a triangle's corners above its surface: twice the chord limit.
 const LIFT: f64 = 0.02;
-/// Chord limit of the lifted-triangle test.
 const CHORD: f64 = 0.01;
 
-/// A triangle whose sides are within the chord limit but whose corners lie
-/// off the surface misses the limit by a gap no split closes, so it stays.
 #[test]
 fn a_triangle_within_the_chord_limit_stays_whole() {
     use cadmpeg_core::decode::WorkBudget;
@@ -208,9 +198,6 @@ fn flips_transfer_fixed_sides_and_reciprocal_links() {
     );
 }
 
-/// The angle-sum test of a flip agrees with summing the two angles by
-/// `atan2` wherever the sum lies more than `1e-12` from the threshold, over
-/// corners of every shape and scale, and at the straight-angle limits.
 #[test]
 fn the_flip_test_agrees_with_the_summed_angles() {
     use cadmpeg_ir::math::portable::Portable;
@@ -228,7 +215,6 @@ fn the_flip_test_agrees_with_the_summed_angles() {
         }
     };
     let threshold = std::f64::consts::PI + FLIP_SLACK_SINE;
-    // A linear congruential sequence keeps the corners reproducible.
     let mut state = 0x2545_f491_4f6c_dd1d_u64;
     let mut next = || {
         state = state

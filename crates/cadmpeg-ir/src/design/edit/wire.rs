@@ -12,7 +12,6 @@ use serde_json::{Map, Value as Json};
 use super::{malformed, EditError};
 use crate::design::refs::{Member, Position};
 
-/// A state a record reads geometry from.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum StateRead {
     /// A fixed state: a `Pinned` anchor, or another stated position.
@@ -24,7 +23,6 @@ pub(super) enum StateRead {
     Current,
 }
 
-/// The ids a record mentions, as values or map keys, and the states it reads.
 #[derive(Debug, Default)]
 pub(super) struct Reads {
     pub(super) mentions: BTreeSet<String>,
@@ -48,8 +46,6 @@ fn unit_arm(value: &Json, arm: &str) -> bool {
         .is_some_and(|object| object.len() == 1 && kind(object) == Some(arm))
 }
 
-/// The position an object spells, where it spells one: `After` of a member,
-/// or `Start` of a container that `is_container` admits.
 fn position(object: &Map<String, Json>, is_container: &dyn Fn(&str) -> bool) -> Option<Position> {
     if object.len() != 2 {
         return None;
@@ -77,7 +73,6 @@ fn is_neutral(object: &Map<String, Json>) -> bool {
         && object.contains_key("measures")
 }
 
-/// Collects the ids a wire value mentions and the states it reads.
 pub(super) fn reads(value: &Json, is_container: &dyn Fn(&str) -> bool) -> Reads {
     let mut found = Reads::default();
     let mut stack = vec![value];
@@ -125,7 +120,6 @@ pub(super) fn reads(value: &Json, is_container: &dyn Fn(&str) -> bool) -> Reads 
     found
 }
 
-/// The ids a record mentions and the states it reads.
 pub(super) fn record_reads<T: Serialize>(
     record: &T,
     is_container: &dyn Fn(&str) -> bool,
@@ -134,8 +128,6 @@ pub(super) fn record_reads<T: Serialize>(
     Ok(reads(&json, is_container))
 }
 
-/// Writes a record, lets `edit` change its wire form, and reads it back
-/// through its strict reader where `edit` reports a change.
 pub(super) fn rewrite<T: Serialize + DeserializeOwned>(
     record: &mut T,
     edit: impl FnOnce(&mut Json) -> Result<bool, EditError>,
@@ -144,7 +136,6 @@ pub(super) fn rewrite<T: Serialize + DeserializeOwned>(
     if !edit(&mut json)? {
         return Ok(false);
     }
-    // Reading through `serde_erase` shares the single erased deserializer.
     *record = cadmpeg_core::serde_erase::from_json_value(&json).map_err(malformed)?;
     Ok(true)
 }
@@ -163,7 +154,6 @@ fn position_key(node: &Json) -> Option<(&str, &str)> {
     }
 }
 
-/// Tells whether a wire value is one of `positions`.
 fn position_matcher(positions: &[Position]) -> impl Fn(&Json) -> bool + '_ {
     let keys: HashSet<_> = positions
         .iter()
@@ -176,8 +166,6 @@ fn position_matcher(positions: &[Position]) -> impl Fn(&Json) -> bool + '_ {
     move |node| position_key(node).is_some_and(|key| keys.contains(&key))
 }
 
-/// Replaces every position of `from` with `to`, and reports whether it
-/// replaced one.
 pub(super) fn retarget(value: &mut Json, from: &[Position], to: &Json) -> bool {
     replace_nodes(value, position_matcher(from), to)
 }
@@ -195,8 +183,6 @@ pub(super) fn re_anchor(value: &mut Json, from: &[Position]) -> bool {
     replace_nodes(value, pinned, &cadmpeg_core::json!({ "kind": "current" }))
 }
 
-/// Replaces every outermost node that `matches` holds of with `to`, and
-/// reports whether it replaced one.
 fn replace_nodes(value: &mut Json, matches: impl Fn(&Json) -> bool, to: &Json) -> bool {
     let mut changed = false;
     let mut stack = vec![value];
@@ -215,7 +201,6 @@ fn replace_nodes(value: &mut Json, matches: impl Fn(&Json) -> bool, to: &Json) -
     changed
 }
 
-/// Every string a wire value holds, map keys included.
 fn strings(value: &Json) -> Vec<&str> {
     let mut found = Vec::new();
     let mut stack = vec![value];
@@ -313,8 +298,6 @@ pub(super) struct Target {
 }
 
 impl Target {
-    /// Whether the target lies in the deleted extent, whose records are
-    /// `lost`, or in a deleted evaluation, whose `StateRef`s are `states`.
     pub(super) fn deleted(&self, lost: &BTreeSet<String>, states: &HashSet<Json>) -> bool {
         match &self.state {
             Some(state) => states.contains(state),
@@ -336,9 +319,6 @@ pub(super) fn entity_ids(value: &Json) -> Vec<String> {
         .collect()
 }
 
-/// The instance target an object spells (`entity`, with `path` and `state`
-/// where stated), or the declared target of a declared measure (`Bodies`, or
-/// `State`).
 pub(super) fn target(object: &Map<String, Json>) -> Option<Target> {
     let instance = object.contains_key("entity")
         && object
@@ -372,7 +352,6 @@ pub(super) fn target(object: &Map<String, Json>) -> Option<Target> {
     }
 }
 
-/// Every target a model-class record states.
 pub(super) fn targets(record: &Json) -> Vec<Target> {
     let mut found = Vec::new();
     let mut stack = vec![record];
@@ -389,11 +368,6 @@ pub(super) fn targets(record: &Json) -> Vec<Target> {
     found
 }
 
-/// Whether a kept record's wire form names a record of `gone` by id, or a
-/// record of `lost`, the deleted part of the current geometry, outside a
-/// target into another state. A pick by an `Entity` name stays where its
-/// name mentions a deleted record (D51), and a witness holds no reference,
-/// so neither is read.
 pub(super) fn names_deleted(
     value: &Json,
     gone: &BTreeSet<String>,
@@ -431,8 +405,6 @@ pub(super) fn names_deleted(
     false
 }
 
-/// Removes `cached` from every measure of every neutral expression for which
-/// `stale` holds, and reports whether it removed one.
 pub(super) fn clear_measures(value: &mut Json, stale: &mut dyn FnMut(&Json) -> bool) -> bool {
     let mut changed = false;
     let mut stack = vec![value];

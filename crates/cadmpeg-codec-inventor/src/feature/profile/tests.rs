@@ -53,7 +53,6 @@ fn edge_naming_attribute_yields_its_naming_type_and_associative_id() {
             associative_id: 14,
         })
     );
-    // A vertex name and a truncated attribute name no sketch curve.
     assert_eq!(
         edge_name(super::NAMING_ATTRIBUTE, &naming_values(38, 14, 1)),
         None
@@ -123,9 +122,6 @@ fn entity(ordinal: u32, curve: PlanarCurve) -> ReadEntity {
     }
 }
 
-/// A 20 mm square from the origin with a 3 mm circle at its center, on the
-/// model XY plane. Square sides are entities 11 through 14; the circle is 15.
-/// The regions of a profile that names its regions.
 #[track_caller]
 fn regions_of(profile: ProfileRead) -> Vec<RegionRead> {
     let ProfileRead::Regions { regions, .. } = profile else {
@@ -200,7 +196,6 @@ fn edge(associative_id: i64, start: (f64, f64), end: (f64, f64)) -> ProfileEdge 
     }
 }
 
-/// An edge whose carrier passes through `middle` halfway along it.
 fn edge_through(
     associative_id: i64,
     start: (f64, f64),
@@ -232,8 +227,6 @@ pub(super) fn kernel_link(ordinal: u32, entity_id: u32) -> PmDcKernelEntityLink 
     )
 }
 
-/// Profile wires for the square (key 7) and the circle (key 8). The square
-/// wire starts its sides at `square_start`.
 fn profile_body(square_start: (f64, f64)) -> ProfileBody {
     ProfileBody {
         segment_token: cadmpeg_ir::identity_key!("segment"),
@@ -250,7 +243,6 @@ fn profile_body(square_start: (f64, f64)) -> ProfileBody {
             },
             ProfileWire {
                 key: 8,
-                // The circle runs through two half edges.
                 edges: vec![
                     edge(5, (13.0, 10.0), (7.0, 10.0)),
                     edge(5, (7.0, 10.0), (13.0, 10.0)),
@@ -501,7 +493,6 @@ fn rings_of_one_region_selection_nest_among_themselves() {
         selection,
         inner: false,
     };
-    // The last ring is a region selection of its own.
     let marks = [mark(0), mark(0), mark(0), mark(0), mark(1)];
     assert_eq!(
         super::inner_rings(&super::ring_nesting(&rings).expect("nesting"), &marks),
@@ -526,7 +517,6 @@ fn an_inner_loop_selection_is_only_a_hole_of_the_region_before_it() {
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
-    // An inner loop that no region selection encloses has no region.
     assert!(index
         .material_marked("segment", SKETCH_ORDINAL, &sketch, &[21], &[true])
         .is_none());
@@ -596,7 +586,6 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
-    // The circle alone selects the disc.
     let disc = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[21])
         .expect("resolved disc");
@@ -604,8 +593,6 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 1, &[])]);
 }
 
-/// A raw sketch entity record of `kind` at `ordinal`, in the sketch or block
-/// definition at one-based `sketch`.
 fn raw_entity(ordinal: u32, sketch: u32, kind: &serde_json::Value) -> PmDcSketchEntity {
     json::from_value(cadmpeg_core::json!({
         "id": format!("inventor:pmdc:sketch-entity#segment-{ordinal}"),
@@ -631,8 +618,6 @@ fn raw_entity(ordinal: u32, sketch: u32, kind: &serde_json::Value) -> PmDcSketch
 #[test]
 fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifiers() {
     let (mut sketch, mut entities) = square_with_hole();
-    // Block instance 16 places definition record 40, whose circle 41 has
-    // radius 0.3 cm about the definition origin, at (1, 1) cm.
     let instance = raw_entity(
         16,
         SKETCH_ORDINAL + 1,
@@ -681,8 +666,6 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
             reversed: false,
         }],
     ];
-    // The instance's associative identifier is 10, so its first placed
-    // curve, the circle, is 11.
     let instance_link = Located::new(
         PmDcEntityStyleLinkPayload {
             save_version_major: 22,
@@ -798,8 +781,6 @@ fn a_block_instance_orders_curves_by_definition_link_and_bases_on_max_sketch_id(
         "radius": 0.3,
         "state": 1,
     });
-    // Record 41 has a lower entity-style associative id (10) than record 40 (20),
-    // so placed ids number record 41 before record 40, starting at 5 + 1 = 6.
     let circle_later_id = raw_entity(40, 41, &circle_json);
     let circle_earlier_id = raw_entity(41, 41, &circle_json);
     let mut placed_first = entities[4].clone();
@@ -865,8 +846,6 @@ fn a_wire_that_does_not_close_leaves_the_selection_unresolved() {
 fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
     let (sketch, mut entities) = square_with_hole();
     let mut body = profile_body((0.0, 0.0));
-    // Swap associative ids between opposite sides of the square and repeat id 1
-    // on the other pair of sides.
     body.wires[0].edges[0]
         .name
         .as_mut()
@@ -894,7 +873,6 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
         region_list(index_unique.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [loop_region(&sketch, 0, &[1]), loop_region(&sketch, 1, &[])]
     );
-    // An identical non-construction duplicate curve makes the fallback ambiguous.
     entities.push(entity(
         16,
         PlanarCurve::Line {
@@ -910,8 +888,6 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
 
 #[test]
 fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
-    // A divider from (10, 0) to (10, 20) splits the square; the selection is
-    // its left half.
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(
         16,
@@ -1001,9 +977,6 @@ fn trimmed_boundary(
 #[test]
 fn an_arc_piece_entered_at_its_start_angle_runs_forward() {
     use std::f64::consts::FRAC_PI_2;
-    // The right half of a circle about (10, 10) from (10, 0) to (10, 20),
-    // closed below the middle by a radius along v = 10 and the lower half of
-    // the diameter. The wire enters the arc a hair below its start angle.
     let (sketch, mut entities) = square_with_hole();
     entities.extend([
         entity(
@@ -1052,7 +1025,6 @@ fn an_arc_piece_entered_at_its_start_angle_runs_forward() {
 #[test]
 fn a_ring_along_part_of_a_circle_runs_through_the_edge_middle() {
     use std::f64::consts::{FRAC_PI_2, PI};
-    // The right half of the 3 mm circle, closed by its vertical diameter.
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(
         16,
@@ -1247,17 +1219,14 @@ fn material_covers_an_unselected_loop_with_a_face_of_its_own() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let region = |outer, holes: &[usize]| loop_region(&sketch, outer, holes);
-    // The square alone bounds the material, which covers the circle in it.
     assert_eq!(
         region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [region(0, &[1]), region(1, &[])]
     );
-    // The section reading keeps the selected rings alone.
     assert_eq!(
         region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [region(0, &[])]
     );
-    // A selected circle is a hole, and no unselected loop remains.
     assert_eq!(
         region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
         [region(0, &[1])]
@@ -1281,7 +1250,6 @@ fn material_lists_the_selected_rings_alone_when_a_sketch_curve_lies_outside_the_
     let bodies = [profile_body((0.0, 0.0))];
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
-    // The unselected circle lies in the material, and the open line can cut it.
     assert_eq!(
         region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [loop_region(&sketch, 0, &[])]
@@ -1290,7 +1258,6 @@ fn material_lists_the_selected_rings_alone_when_a_sketch_curve_lies_outside_the_
         region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
         [loop_region(&sketch, 0, &[])]
     );
-    // With no unselected loop in the material, the open line changes nothing.
     assert_eq!(
         region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
         [loop_region(&sketch, 0, &[1])]

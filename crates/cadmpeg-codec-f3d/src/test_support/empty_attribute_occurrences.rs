@@ -19,19 +19,13 @@ pub(crate) fn attributed_local_component_design() -> (Vec<u8>, Vec<u8>) {
     nested_local_component_design_form(&[300], false, true, None)
 }
 
-/// The grounding of an attributed design.
 #[derive(Clone, Copy)]
 pub(crate) struct Grounding {
-    /// The occurrence records among 401 to 404 that are grounded to their
-    /// parent.
     pub(crate) to_parent: &'static [u32],
-    /// The type of the one timeline item.
     pub(crate) item_type: &'static str,
-    /// The pin that the item is, whose type is then the type of a pin.
     pub(crate) pin: Option<Pin>,
 }
 
-/// The attributed design with `grounding` and a timeline of one item.
 pub(crate) fn grounded_local_component_design(grounding: Grounding) -> (Vec<u8>, Vec<u8>) {
     nested_local_component_design_form(&[300], false, true, Some(grounding))
 }

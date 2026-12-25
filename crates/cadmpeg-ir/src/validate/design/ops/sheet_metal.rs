@@ -20,7 +20,6 @@ use super::super::records::DesignRecords;
 use super::super::sheets::named_rule;
 use super::options;
 
-/// Rule ids are unique, and each rule's tables and equations are ordered.
 pub(super) fn check_rules(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let mut ids = BTreeSet::new();
     for rule in &index.ir.design.sheet_metal_rules {
@@ -41,8 +40,6 @@ pub(super) fn check_rules(index: &DesignRecords<'_>, findings: &mut Vec<Finding>
     }
 }
 
-/// The tables and equations of the allowance of rule or feature `id` are
-/// ordered.
 fn check_allowance(id: &str, allowance: &BendAllowance, findings: &mut Vec<Finding>) {
     match allowance {
         BendAllowance::KFactorTable(table) => check_k_factor_table(id, table, findings),
@@ -52,8 +49,6 @@ fn check_allowance(id: &str, allowance: &BendAllowance, findings: &mut Vec<Findi
     }
 }
 
-/// Whether a feature of `kind` makes, flattens, or cuts a bend. A native kind
-/// can.
 fn has_bend(kind: &SheetMetalKind) -> bool {
     match kind {
         SheetMetalKind::AttachedBend { .. }
@@ -178,7 +173,6 @@ fn check_equations(id: &str, equations: &BendEquations, findings: &mut Vec<Findi
     }
 }
 
-/// A selection holds one pick, of a kind `allowed` admits.
 fn check_one(
     site: Site<'_, '_>,
     field: &str,
@@ -748,8 +742,6 @@ pub(super) fn check_sheet_metal(
                 findings,
             );
         }
-        // The attached plate, bend and unchanged corner operands are checked
-        // by the attached sheet-metal pass.
         SheetMetalKind::AttachedPlate { .. }
         | SheetMetalKind::AttachedBend { .. }
         | SheetMetalKind::UnchangedCorner { .. }
@@ -759,8 +751,6 @@ pub(super) fn check_sheet_metal(
     }
 }
 
-/// A `Louver.open_edge` picks a curve of the sketch its profile picks, where
-/// the profile names its sketch.
 fn check_open_edge(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
@@ -922,8 +912,6 @@ fn check_flange(site: Site<'_, '_>, flange: &Flange, findings: &mut Vec<Finding>
     check_relief(site, &flange.bend, findings);
 }
 
-/// A rip's faces pick faces and are not empty; a ruling or a line picks one
-/// face, and a line's ends differ.
 pub(super) fn check_rip(site: Site<'_, '_>, rip: &Rip, convert: bool, findings: &mut Vec<Finding>) {
     match rip {
         Rip::Faces { faces } => {

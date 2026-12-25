@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use crate::design::ids::{EvaluationId, ProcessStateId};
 use crate::ids::{Identity, NativeId};
 
-/// The separator between a delta record's qualifier and its id.
 const QUALIFIER_SEPARATOR: char = ' ';
 
 /// The key of one annotation, in its wire form.
@@ -105,7 +104,6 @@ impl AnnotationKey {
         }
     }
 
-    /// The key with each id it holds replaced by `map` of that id.
     pub(super) fn map<'m>(&self, mut map: impl FnMut(&str) -> &'m str) -> Self {
         match self.target() {
             AnnotationTarget::Entity(id) => Self(Arc::from(map(id))),
@@ -115,7 +113,6 @@ impl AnnotationKey {
         }
     }
 
-    /// Each id the key holds.
     pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
         let (first, second) = match self.target() {
             AnnotationTarget::Entity(id) => (id, None),
@@ -132,21 +129,18 @@ impl AnnotationKey {
 }
 
 impl From<Identity> for AnnotationKey {
-    /// The key of the top-level entity `id`.
     fn from(id: Identity) -> Self {
         Self(Arc::clone(id.shared_text()))
     }
 }
 
 impl From<&Identity> for AnnotationKey {
-    /// The key of the top-level entity `id`.
     fn from(id: &Identity) -> Self {
         Self(Arc::clone(id.shared_text()))
     }
 }
 
 impl From<&NativeId> for AnnotationKey {
-    /// The key of the native record `id`.
     fn from(id: &NativeId) -> Self {
         Self(Arc::from(id.as_str()))
     }

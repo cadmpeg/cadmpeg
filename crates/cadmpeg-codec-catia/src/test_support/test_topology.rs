@@ -12,7 +12,6 @@ const UNIT_SQUARE: [[f32; 3]; 4] = [
     [0.0, 1.0, 0.0],
 ];
 
-/// The edge table delimiter of one family.
 pub(crate) const fn edge_delimiter(family: u8) -> [u8; 8] {
     [0x10, family, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]
 }
@@ -131,7 +130,6 @@ pub(crate) fn fbb_only_quad_unmatched_edge_topology_stream() -> Vec<u8> {
     bytes
 }
 
-/// An indexed visualization-point table with one row per entry.
 pub(crate) fn visualization_point_table(entries: &[[f32; 3]]) -> Vec<u8> {
     let count = u32::try_from(entries.len())
         .expect("fixture value fits u32")
@@ -147,8 +145,6 @@ pub(crate) fn visualization_point_table(entries: &[[f32; 3]]) -> Vec<u8> {
     table
 }
 
-/// The point table entries of the FBB-only quad: its trim pivot 1, its trim boundary
-/// 10 to 17, and the separate handles 20 to 22 of the unmatched edge row.
 pub(crate) fn fbb_only_quad_point_entries() -> [[f32; 3]; 23] {
     let mut entries = [[9.0f32; 3]; 23];
     entries[1] = [0.5, 0.5, 0.0];

@@ -14,7 +14,6 @@ use cadmpeg_ir::units::FinitePoint2;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Millimetres. Allow angle-to-endpoint roundoff below the native join threshold.
 const OFFSET_AGREEMENT_MM: f64 = 1.0e-7;
 // Millimetres. SolidCraft joins endpoints this close before intersecting carriers.
 const JOIN_COINCIDENCE_MM: f64 = 1.0e-6;
@@ -22,7 +21,6 @@ const JOIN_COINCIDENCE_MM: f64 = 1.0e-6;
 const MIN_OFFSET_MM: f64 = 1.0e-9;
 // Square millimetres. The native refresh rejects a collapsed or reversed segment.
 const MIN_LINE_PROJECTION_MM2: f64 = 1.0e-9;
-// Sine of the angle below which a line crossing is ill-conditioned.
 const PARALLEL_SINE: f64 = 1.0e-12;
 // Relative distance. The solver can change intersection branches inside this band.
 const JOIN_TIE: f64 = 1.0e-9;
@@ -218,8 +216,6 @@ fn piece(
     })
 }
 
-/// The points where two carriers cross, or else the point where they come
-/// within the offset agreement of a contact. Two crossings that agree are one.
 fn intersections(first: Support, second: Support) -> Vec<Point2> {
     let found = match (first, second) {
         (Support::Line { start: a, end: b }, Support::Line { start: c, end: d }) => {

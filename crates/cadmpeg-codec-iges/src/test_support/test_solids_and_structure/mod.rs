@@ -300,7 +300,6 @@ pub(crate) fn line_font_definitions_file() -> Vec<u8> {
     owned_test_file_with_display(&entities, &[], &[(3, 1), (5, 2), (7, -5)])
 }
 
-/// [`leveled_line_file_on`] with the line on level 5.
 pub(crate) fn leveled_line_file(properties: &[(i64, &str, i64)]) -> Vec<u8> {
     leveled_line_file_on(5, properties)
 }

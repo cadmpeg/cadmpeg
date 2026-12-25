@@ -26,11 +26,8 @@ use crate::NativeRecord;
 /// document that places the component. `None` keeps the text.
 pub type Moved<'m> = &'m dyn Fn(&str) -> Option<String>;
 
-/// The fields that hold text of the source. Such a text is no identity, also
-/// where it has the form of one.
 const SOURCE_TEXT: [&str; 5] = ["name", "label", "source_name", "description", "expression"];
 
-/// Moves every identity of an entity.
 struct Scope<'m, 'a> {
     ctx: &'m DecodeContext<'a>,
     identity: Moved<'m>,
@@ -52,7 +49,6 @@ fn moved(text: &str, identity: Moved<'_>) -> Option<String> {
     is_valid_identity(text).then(|| identity(text)).flatten()
 }
 
-/// Moves each identity that `value` holds as a text or as an object key.
 fn rescope_value(value: &mut Value, identity: Moved<'_>) {
     match value {
         Value::String(text) => {

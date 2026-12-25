@@ -70,14 +70,12 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
         Vec<i64>,
     );
     let cases: Vec<RepeatCase> = vec![
-        // Empty delta on repeated family
         (
             vec![1, 1, 2, 3, 3, 3],
             AsmHistoricalEntityDelta::default(),
             AsmHistoricalRowDelta::default(),
             vec![],
         ),
-        // Insert single slot with repeat count 3 at front, middle, end
         (
             vec![2, 2, 5, 8],
             AsmHistoricalEntityDelta {
@@ -95,7 +93,6 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             },
             vec![2, 10],
         ),
-        // Pure shrink / delete repeated and single slots
         (
             vec![1, 1, 2, 3, 3, 3, 4, 5, 5],
             AsmHistoricalEntityDelta {
@@ -109,7 +106,6 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             },
             vec![1, 3, 4],
         ),
-        // Mixed grow and shrink across multiple runs
         (
             vec![1, 1, 1, 2, 4, 4, 6, 7, 7],
             AsmHistoricalEntityDelta {
@@ -128,7 +124,6 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             },
             vec![2, 4],
         ),
-        // Delete repeated slot without removing repeat row -> MembershipCoverage
         (
             vec![1, 1, 2],
             AsmHistoricalEntityDelta {
@@ -139,7 +134,6 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             AsmHistoricalRowDelta::default(),
             vec![],
         ),
-        // Remove absent repeat row (slot occurs once) -> RemovedRowAbsent
         (
             vec![1, 2, 2],
             AsmHistoricalEntityDelta::default(),
@@ -149,7 +143,6 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             },
             vec![],
         ),
-        // Coverage error at slot 1 AND RemovedRowAbsent at slot 5 -> RemovedRowAbsent wins
         (
             vec![1, 5, 9, 9],
             AsmHistoricalEntityDelta::default(),
@@ -159,7 +152,6 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             },
             vec![],
         ),
-        // Both set and removed on an existing repeat row
         (
             vec![2, 2, 2, 5],
             AsmHistoricalEntityDelta::default(),
@@ -169,7 +161,6 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             },
             vec![],
         ),
-        // Deleted absent before inserted present
         (
             vec![2, 2, 4],
             AsmHistoricalEntityDelta {
@@ -180,7 +171,6 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             AsmHistoricalRowDelta::default(),
             vec![],
         ),
-        // Invalid update
         (
             vec![2, 2, 5],
             AsmHistoricalEntityDelta {
@@ -191,7 +181,6 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             AsmHistoricalRowDelta::default(),
             vec![2],
         ),
-        // Unsorted family
         (
             vec![3, 1, 1],
             AsmHistoricalEntityDelta {

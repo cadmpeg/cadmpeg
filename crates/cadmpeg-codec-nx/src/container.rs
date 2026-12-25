@@ -44,23 +44,17 @@ use crate::layout::splmsstr_header as splmsstr;
 use crate::layout::ug_part_segment_index_row as index_row;
 use crate::loss::NxLossCode;
 
-/// The eight-byte signature used to identify an SPLMSSTR container.
 pub(crate) const MAGIC: &[u8; 8] = &splmsstr::MAGIC_VALUE;
 
 const LEGACY_UGII_PREFIX: &[u8; legacy_ugii_payload_prefix::VERSION] = b"\x0d\x01UGII  ";
 
-/// A directory entry from the `HEADER` or `FOOTER` region.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DirEntry {
-    /// The `/Root/...` path name.
     pub(crate) name: String,
-    /// Which region the entry was read from.
     pub(crate) region: Region,
-    /// Directory or file payload.
     pub(crate) body: DirEntryBody,
 }
 
-/// Payload of a directory entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DirEntryBody {
     /// A directory without a file payload.
@@ -74,7 +68,6 @@ pub(crate) enum DirEntryBody {
     },
 }
 
-/// Directory region containing an entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Region {
     /// The `HEADER` region near the start of the file.
@@ -83,7 +76,6 @@ pub(crate) enum Region {
     Footer,
 }
 
-/// Stable semantic classification of one named SPLMSSTR entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryContent {
     Directory,
@@ -104,7 +96,6 @@ pub(crate) enum EntryContent {
 }
 
 impl EntryContent {
-    /// Stable inspection label for this content family.
     pub(crate) fn role(self) -> ContainerRole {
         match self {
             Self::Directory => ContainerRole::Directory,
@@ -125,14 +116,10 @@ impl EntryContent {
         }
     }
 
-    /// Whether a decode at `container_only` depth retains the complete payload
-    /// as named opaque content. A full decode transfers a model-view image as an
-    /// asset instead.
     pub(crate) fn retains_opaque_payload_at(self, container_only: bool) -> bool {
         self.retains_opaque_payload() || (container_only && self == Self::ModelViewImage)
     }
 
-    /// Whether the codec retains the complete payload as named opaque content.
     pub(crate) fn retains_opaque_payload(self) -> bool {
         matches!(
             self,
@@ -155,7 +142,6 @@ impl DirEntry {
         }
     }
 
-    /// A file entry's start offset and bytes, when its span lies within `data`.
     pub(crate) fn payload_in<'a>(&self, data: &'a [u8]) -> Option<(u64, &'a [u8])> {
         let (offset, len) = self.file_span()?;
         let start = usize::try_from(offset).ok()?;
@@ -163,7 +149,6 @@ impl DirEntry {
         Some((offset, data.get(start..end)?))
     }
 
-    /// Classify this entry by its canonical storage path.
     pub(crate) fn content(&self) -> EntryContent {
         match self.body {
             DirEntryBody::Directory => EntryContent::Directory,
@@ -187,13 +172,11 @@ impl DirEntry {
     }
 }
 
-/// The view name of a `/Root/images/model_views/<view>` stream path.
 pub(crate) fn model_view_name(path: &str) -> Option<&str> {
     path.strip_prefix("/Root/images/model_views/")
         .filter(|view| !view.is_empty() && !view.contains('/'))
 }
 
-/// One 12-byte row in the canonical `UG_PART` segment index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SegmentIndexRow {
     /// First little-endian row word.
@@ -204,7 +187,6 @@ pub(crate) struct SegmentIndexRow {
     pub(crate) value: u32,
 }
 
-/// Self-bounded segment index at the start of the canonical `UG_PART` payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SegmentIndex<'a> {
     /// Complete 12-byte rows before the declared table end.
@@ -236,30 +218,20 @@ impl<'a> SegmentIndex<'a> {
     }
 }
 
-/// One segment-index word whose target frames a compressed stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SegmentStreamWrapper {
-    /// Zero-based segment-index row ordinal.
     pub(crate) row_ordinal: usize,
-    /// Zero-based word ordinal within the row.
     pub(crate) word_ordinal: usize,
-    /// Absolute file offset of the wrapper.
     pub(crate) wrapper_offset: usize,
-    /// Bytes from the wrapper start through its extension.
     pub(crate) wrapper_byte_len: usize,
-    /// Absolute file offset of the candidate zlib member.
     pub(crate) zlib_offset: usize,
     pub(crate) compressed_byte_len: usize,
 }
 
-/// Counted object-id table in `/Root/FastLoad/RMFastLoad`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RmFastLoadObjectIdTable {
-    /// Payload-relative offset of the `UGS::Solid::Topol` registry marker.
     pub(crate) registry_offset: usize,
-    /// Payload-relative offset of the four-byte count word.
     pub(crate) count_offset: usize,
-    /// Ordered fixed-width object-id members.
     pub(crate) object_ids: ObjectIdMembers<u32>,
 }
 
@@ -270,7 +242,6 @@ impl RmFastLoadObjectIdTable {
 }
 
 impl Region {
-    /// Return the directory-region label used in summaries.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Region::Header => "HEADER",
@@ -280,7 +251,6 @@ impl Region {
 }
 
 impl<'a> Container<'a> {
-    /// One loss for each deviation of the compound file of a legacy part.
     pub(crate) fn deviation_losses(&self) -> impl Iterator<Item = LossNote> + '_ {
         let deviations: &[String] = match &self.layout {
             ContainerLayout::LegacyCfb { deviations, .. } => deviations,
@@ -291,7 +261,6 @@ impl<'a> Container<'a> {
             .map(|deviation| NxLossCode::ContainerNoncanonical.note(deviation.clone()))
     }
 
-    /// An empty container that carries only externally supplied streams.
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
         Self {
@@ -307,7 +276,6 @@ impl<'a> Container<'a> {
             om_section_cache: OnceLock::new(),
         }
     }
-    /// Number of directory entries in a region.
     pub(crate) fn entry_count(&self, region: Region) -> usize {
         self.entries
             .iter()
@@ -324,8 +292,6 @@ impl<'a> Container<'a> {
         false
     }
 
-    /// Return an absolute source span only when it is wholly owned by one
-    /// catalogued directory entry.
     pub(crate) fn bounded_entry_bytes(&self, offset: u64, byte_len: u64) -> Option<&[u8]> {
         let bytes = (|| {
             let offset = usize::try_from(offset).ok()?;
@@ -349,8 +315,6 @@ impl<'a> Container<'a> {
         bytes
     }
 
-    /// Return bytes from an absolute offset through the end of its bounded
-    /// directory-entry span.
     pub(crate) fn bounded_entry_tail(&self, offset: u64) -> Option<&[u8]> {
         let bytes = (|| {
             let offset = usize::try_from(offset).ok()?;
@@ -370,7 +334,6 @@ impl<'a> Container<'a> {
         bytes
     }
 
-    /// Decode the self-bounded segment index in `/Root/UG_PART/UG_PART`.
     pub(crate) fn segment_index(&self) -> Option<(&DirEntry, SegmentIndex<'_>)> {
         let entry = self
             .entries
@@ -400,8 +363,6 @@ impl<'a> Container<'a> {
         ))
     }
 
-    /// Resolve every in-bounds compressed-stream wrapper addressed by the
-    /// canonical segment index, preserving row and word order.
     pub(crate) fn segment_stream_wrappers(
         &self,
     ) -> impl Iterator<Item = SegmentStreamWrapper> + '_ {
@@ -503,7 +464,6 @@ impl<'a> Container<'a> {
             })
     }
 
-    /// Locate independently size-framed NX object-model sections.
     pub(crate) fn om_sections(
         &self,
     ) -> Result<Vec<(EntryRef<'_>, crate::om::Section<'_>)>, CodecError> {
@@ -552,7 +512,6 @@ impl<'a> Container<'a> {
         Ok(result)
     }
 
-    /// Parse and cache the indexed object-model sections of every entry.
     fn indexed_section_cache(&self) -> &IndexedSectionCache<'a> {
         if let Some(cache) = self.indexed_section_layouts.get() {
             return cache;
@@ -608,8 +567,6 @@ impl<'a> Container<'a> {
         self.indexed_section_layouts.get_or_init(|| cache)
     }
 
-    /// Name the entries whose indexed-section search reached its work bound,
-    /// so their remaining sections were skipped.
     pub(crate) fn bounded_indexed_om_entries(&self) -> Vec<&DirEntry> {
         let (IndexedSectionCache::Borrowed {
             bounded_entries, ..
@@ -623,7 +580,6 @@ impl<'a> Container<'a> {
             .collect()
     }
 
-    /// Locate indexed NX object-model sections in catalogued file entries.
     pub(crate) fn indexed_om_sections(&self) -> Vec<(EntryRef<'_>, crate::om::IndexedSection<'_>)> {
         let mut result = Vec::new();
         match self.indexed_section_cache() {
@@ -645,10 +601,6 @@ impl<'a> Container<'a> {
         result
     }
 
-    /// Return the cached bytes and source offsets of every borrowed offset-store block.
-    ///
-    /// Owned inputs retain independent source-backed caches; these slices refer
-    /// only to an input borrowed for the container lifetime.
     pub(crate) fn cached_offset_data_block_bytes(
         &self,
     ) -> Option<&BTreeMap<String, (&'a [u8], u64)>> {
@@ -660,7 +612,6 @@ impl<'a> Container<'a> {
             })
     }
 
-    /// Extract child-part paths from catalogued external-reference payloads.
     pub(crate) fn external_reference_paths(&self) -> Vec<String> {
         self.external_reference_strings()
             .into_iter()
@@ -668,7 +619,6 @@ impl<'a> Container<'a> {
             .collect()
     }
 
-    /// Pair each external-reference entry with its in-bounds payload.
     fn external_reference_payloads(&self) -> Vec<(&DirEntry, &[u8])> {
         self.entries
             .iter()
@@ -677,7 +627,6 @@ impl<'a> Container<'a> {
             .collect()
     }
 
-    /// Extract child-part strings with their owning entry and payload offset.
     pub(crate) fn external_reference_strings(&self) -> Vec<(&DirEntry, usize, String)> {
         let mut out = Vec::new();
         for (entry, payload) in self.external_reference_payloads() {
@@ -693,7 +642,6 @@ impl<'a> Container<'a> {
         out
     }
 
-    /// Decode indexed EXTREFSTREAM record prefixes and sorted handle lanes.
     pub(crate) fn external_reference_records(&self) -> Vec<(&DirEntry, ExtrefRecord)> {
         let mut out = Vec::new();
         for (entry, payload) in self.external_reference_payloads() {
@@ -703,10 +651,6 @@ impl<'a> Container<'a> {
         out
     }
 
-    /// String table, empty strings included, and ordered entry slots of
-    /// `/Root/UG_PART/ExternalReferences`.
-    ///
-    /// Records outside the entry grammar contribute no entries.
     pub(crate) fn part_external_reference_entries(&self) -> Option<(Vec<String>, Vec<[u32; 4]>)> {
         let mut payloads = self
             .external_reference_payloads()
@@ -732,7 +676,6 @@ impl<'a> Container<'a> {
         ))
     }
 
-    /// Retain every record boundary from each valid EXTREFSTREAM index.
     pub(crate) fn external_reference_indexed_records(
         &self,
     ) -> Vec<(&DirEntry, ExtrefIndexedRecord)> {
@@ -746,7 +689,6 @@ impl<'a> Container<'a> {
         out
     }
 
-    /// Borrow the admitted object-id table from `/Root/FastLoad/RMFastLoad`.
     pub(crate) fn rmfastload_object_id_table(
         &self,
     ) -> Option<(&DirEntry, &RmFastLoadObjectIdTable)> {
@@ -769,8 +711,6 @@ impl<'a> Container<'a> {
         })() else {
             return Ok(None);
         };
-        // Search candidates in byte order and use the first span whose suffix
-        // parses as a modern product record.
         let mut candidate = None;
         let Some(search_end) = bytes.len().checked_sub(3) else {
             return Ok(None);
@@ -819,7 +759,6 @@ impl<'a> Container<'a> {
 
 const PART_EXTERNAL_REFERENCES: &str = "/Root/UG_PART/ExternalReferences";
 
-/// Decoded prefix of one indexed EXTREFSTREAM record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExtrefRecord {
     pub(crate) record_id: u32,
@@ -830,7 +769,6 @@ pub(crate) struct ExtrefRecord {
     pub(crate) tail_byte_len: usize,
 }
 
-/// One externally bounded record from a validated EXTREFSTREAM index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExtrefIndexedRecord {
     pub(crate) record_id: u32,
@@ -838,11 +776,8 @@ pub(crate) struct ExtrefIndexedRecord {
     pub(crate) byte_len: usize,
 }
 
-/// Furthest an external-reference string entry reaches past its offset: a
-/// 2-byte length prefix and up to `u16::MAX` string bytes.
 const EXTREF_ENTRY_REACH: usize = 2 + 65_535;
 
-/// What the string-table search knows about one payload offset.
 #[derive(Debug, Clone, Copy)]
 struct ExtrefReach {
     /// End of the run of whole UTF-8 scalars without control characters that
@@ -852,7 +787,6 @@ struct ExtrefReach {
     entries_to_end: Option<usize>,
 }
 
-/// Width of the UTF-8 scalar at `at` when it is not a control character.
 fn extref_text_scalar_width(payload: &[u8], at: usize) -> Option<usize> {
     let width = match *payload.get(at)? {
         0x00..=0x7f => 1,
@@ -865,15 +799,6 @@ fn extref_text_scalar_width(payload: &[u8], at: usize) -> Option<usize> {
     (!scalar.chars().any(char::is_control)).then_some(width)
 }
 
-/// Find the external-reference string table: the last `1` marker whose u32
-/// count is followed by exactly that many length-prefixed UTF-8 strings
-/// without control characters that end at the payload end. A string can hold
-/// zero bytes. Returns the marker offset, entry count and first entry offset.
-///
-/// Each entry fixes where the next one starts, so one backward pass counts
-/// the entries that lead from every offset to the payload end. A count is
-/// read at most [`EXTREF_ENTRY_REACH`] bytes after it is written, so only
-/// that window of offsets is kept.
 fn locate_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
     let len = payload.len();
     let window = len.min(EXTREF_ENTRY_REACH) + 1;
@@ -894,8 +819,6 @@ fn locate_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
             let text = at + 2;
             let end = text.checked_add(length)?;
             let run_end = reach[slot(text)].text_end;
-            // Bytes inside a scalar are continuation bytes, so a scalar start
-            // inside the run is a boundary of the run's scalars.
             let whole_scalars = end == run_end
                 || (end < run_end && extref_text_scalar_width(payload, end).is_some());
             if !whole_scalars {
@@ -1047,7 +970,6 @@ fn parse_extref_record_index(payload: &[u8]) -> Option<Vec<ExtrefIndexedRecord>>
     Some(records)
 }
 
-/// Decode the two exact empty indexed-record forms.
 pub(crate) fn parse_extref_empty_record(bytes: &[u8]) -> Option<bool> {
     match bytes {
         [1, 0, 0, 0, 0, 1] => Some(false),
@@ -1056,7 +978,6 @@ pub(crate) fn parse_extref_empty_record(bytes: &[u8]) -> Option<bool> {
     }
 }
 
-/// Decode exact adjacent persistent-handle and tagged-reference pairs.
 pub(crate) fn parse_extref_reference_pairs(
     bytes: &[u8],
 ) -> Vec<(usize, u32, crate::om::reference_value::Tagged28)> {
@@ -1083,7 +1004,6 @@ pub(crate) fn parse_extref_reference_pairs(
     pairs
 }
 
-/// Layout-specific facts of a parsed NX container.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ContainerLayout {
     /// Modern SPLMSSTR framing and its footer metadata.
@@ -1105,17 +1025,13 @@ pub(crate) enum ContainerLayout {
     },
 }
 
-/// The `FOOTER` region of a modern container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Footer {
-    /// `FOOTER` region offset.
     pub(crate) offset: u64,
-    /// Exact four-byte value following the counted FOOTER directory.
     pub(crate) fingerprint: [u8; 4],
 }
 
 impl ContainerLayout {
-    /// Version byte selected by this container's grammar.
     pub(crate) fn version(&self) -> u8 {
         match *self {
             Self::Modern { version, .. } | Self::LegacyCfb { version, .. } => version,
@@ -1135,26 +1051,16 @@ pub(crate) fn test_modern_layout(version: u8) -> ContainerLayout {
     }
 }
 
-/// A parsed NX container and its directory entries.
 #[derive(Debug, Clone)]
 pub(crate) struct Container<'a> {
-    /// The source image, or the materialized logical stream image for legacy CFB.
     pub(crate) data: SourceImage<'a>,
-    /// Facts owned by the container grammar that parsed the source.
     pub(crate) layout: ContainerLayout,
-    /// Modern entries from both regions or legacy CFB paths, in serialized
-    /// order.
     pub(crate) entries: Vec<DirEntry>,
-    /// Admitted active-object table, shared by selection and native extraction.
     pub(crate) fastload_table: Option<(usize, RmFastLoadObjectIdTable)>,
-    /// Cached source ranges for indexed object-model sections.
     pub(crate) indexed_section_layouts: OnceLock<IndexedSectionCache<'a>>,
-    /// Cached size-framed object-model sections when the container borrows its input.
     pub(crate) om_section_cache: OnceLock<FramedSectionCache<'a>>,
 }
 
-/// Parsed indexed sections borrow the input or retain an immutable source
-/// owner with checked ranges when the container owns its input.
 #[derive(Debug, Clone)]
 pub(crate) enum IndexedSectionCache<'a> {
     Borrowed {
@@ -1170,9 +1076,6 @@ pub(crate) enum IndexedSectionCache<'a> {
     },
 }
 
-/// Parsed size-framed sections retained when their source bytes are borrowed
-/// from the container input, or checked ranges with an immutable source owner
-/// when the container owns its input bytes.
 #[derive(Debug, Clone)]
 pub(crate) enum FramedSectionCache<'a> {
     Borrowed {
@@ -1185,7 +1088,6 @@ pub(crate) enum FramedSectionCache<'a> {
     },
 }
 
-/// Position in `om_sections()` and original canonical ordinal (including gaps).
 #[derive(Debug, Clone)]
 pub(crate) struct HistorySection {
     pub(crate) ordinal: usize,
@@ -1289,7 +1191,6 @@ fn parse_indexed_section_cache<'bytes>(
     (sections, layouts, bounded_entries)
 }
 
-/// Return whether `prefix` starts with [`MAGIC`].
 pub(crate) fn looks_like_nx(prefix: &[u8]) -> bool {
     prefix.starts_with(MAGIC)
 }
@@ -1328,7 +1229,6 @@ fn u48_le(d: &[u8], at: usize) -> u64 {
     v
 }
 
-/// Parse an SPLMSSTR file image.
 pub(crate) fn scan_bytes<'a>(
     data: impl Into<SourceImage<'a>>,
 ) -> Result<Container<'a>, CodecError> {
@@ -1371,11 +1271,8 @@ pub(crate) fn scan_bytes<'a>(
     Ok(container)
 }
 
-/// FOOTER offset value of a container whose HEADER directory is the complete
-/// directory.
 const ABSENT_FOOTER_OFFSET: u64 = 0xffff_ffff_ffff;
 
-/// Read the complete directory of a container that has no FOOTER region.
 fn header_directory(data: &[u8]) -> Result<Vec<DirEntry>, CodecError> {
     let (entries, _) = directory_region(
         data,
@@ -1387,8 +1284,6 @@ fn header_directory(data: &[u8]) -> Result<Vec<DirEntry>, CodecError> {
     Ok(entries)
 }
 
-/// Read the HEADER and FOOTER directories and the terminal fingerprint of a
-/// container whose FOOTER region begins at `footer_offset`.
 fn header_and_footer_directories(
     data: &[u8],
     footer_offset: u64,
@@ -1436,8 +1331,6 @@ fn header_and_footer_directories(
     let fingerprint_end = footer_end
         .checked_add(4)
         .ok_or_else(|| CodecError::Malformed("FOOTER fingerprint offset overflow".to_string()))?;
-    // The fingerprint is the last four bytes, which is what makes it an array
-    // here rather than a slice that a later read has to measure again.
     let Some(footer_fingerprint) = data
         .last_chunk::<4>()
         .copied()
@@ -1456,7 +1349,6 @@ fn header_and_footer_directories(
     ))
 }
 
-/// Open the legacy NX `UG_PART/UG_PART` stream from a validated CFB source.
 pub(crate) fn scan_legacy<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
@@ -1581,9 +1473,6 @@ fn directory_region(
     Ok((entries, at))
 }
 
-/// Try to read one directory entry at `o`: `name_len:u32 LE`, then that many bytes
-/// of printable ASCII beginning `/Root`, then a 16-byte payload. Returns the entry
-/// and the offset just past its payload.
 fn try_entry(
     data: &[u8],
     o: usize,
@@ -1624,7 +1513,6 @@ fn try_entry(
         return Ok(None);
     };
     let name = value.to_owned();
-    // Interpret the 16-byte payload as a file span when it lands within the file.
     let body = match (
         View::u64_le_at(data, payload),
         View::u64_le_at(data, payload + file_payload::SIZE),

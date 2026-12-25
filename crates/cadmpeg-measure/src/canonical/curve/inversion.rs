@@ -113,8 +113,6 @@ impl<'curve> CurveInverter<'curve> {
         })
     }
 
-    /// Look up or build the cached [`CurveSpanPower`] for `t` in the 2-slot
-    /// inline cache (non-periodic degree `1..=3` curves only).
     fn lookup_span_power(&mut self, t: f64) -> Option<&CurveSpanPower> {
         if self.curve.periodic() {
             return None;

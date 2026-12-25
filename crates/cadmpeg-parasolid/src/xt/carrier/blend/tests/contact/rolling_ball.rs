@@ -549,8 +549,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
         else {
             panic!("unexpected branch")
         };
-        // The section arc turns from the contact on `second` against the +z
-        // spine, so the contact on `first` is the `s = 1` rail.
         assert_eq!(
             nurbs.pole_rows().raw_points().first(),
             Some(&Point2::new(0.0, 1.0))
@@ -571,9 +569,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
             ),
             Ok(Some(Point2::new(0.0, 1.0)))
         );
-        // The section-circle point `(2, 0, 0)` is the contact on `second`.
-        // The contact pcurve on `first` places the `s = 1` rail at `(0, 2, 0)`,
-        // so the point does not certify that boundary.
         assert_eq!(
             blend_boundary_parameter_from_support_spine(
                 geometry_ctx,
@@ -586,8 +581,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
             ),
             Ok(None)
         );
-        // The same point lies on the section circle of `t = 0`, so the
-        // section-circle reading takes the `s = 1` boundary of `first`.
         assert_eq!(
             blend_boundary_parameter_on_section_circle(
                 geometry_ctx,
@@ -599,8 +592,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
             ),
             Ok(Some(Point2::new(0.0, 1.0)))
         );
-        // `(2, -1, 0)` lies at distance 3 from the spine, off the radius-2
-        // section circle.
         assert_eq!(
             blend_boundary_parameter_on_section_circle(
                 geometry_ctx,
@@ -848,8 +839,6 @@ fn rolling_ball_section_starts_at_the_contact_whose_arc_turns_against_the_spine(
     let close =
         |actual: Point3, expected: Point3| Point3::distance(actual, expected) <= CONTACT_TOLERANCE;
     crate::test_support::with_decode_context(|geometry_ctx| {
-        // Spine +z: (E_first × E_second) · T = 1, so `s = 0` is the contact on
-        // the second support.
         let (ir, surface) = blend(Vector3::new(0.0, 0.0, 1.0));
         let start = blend_surface_point(geometry_ctx, &ir, &surface, 3.0, 0.0)
             .expect("evaluation stays within session limits")
@@ -860,7 +849,6 @@ fn rolling_ball_section_starts_at_the_contact_whose_arc_turns_against_the_spine(
         assert!(close(start, Point3::new(2.0, 0.0, 3.0)), "{start:?}");
         assert!(close(end, Point3::new(0.0, 2.0, 3.0)), "{end:?}");
 
-        // Spine -z: the section starts at the contact on the first support.
         let (ir, surface) = blend(Vector3::new(0.0, 0.0, -1.0));
         let start = blend_surface_point(geometry_ctx, &ir, &surface, 3.0, 0.0)
             .expect("evaluation stays within session limits")
@@ -871,7 +859,6 @@ fn rolling_ball_section_starts_at_the_contact_whose_arc_turns_against_the_spine(
         assert!(close(start, Point3::new(0.0, 2.0, -3.0)), "{start:?}");
         assert!(close(end, Point3::new(2.0, 0.0, -3.0)), "{end:?}");
 
-        // The parametric normal B_u × B_s points away from the ball centre.
         let point = |u: f64, v: f64| {
             blend_surface_point(geometry_ctx, &ir, &surface, u, v)
                 .expect("evaluation stays within session limits")
@@ -895,7 +882,6 @@ fn a_nested_blend_contact_at_a_polyline_spine_vertex_lies_on_the_vertex_ball() {
 
     crate::test_support::with_decode_context(|geometry_ctx| {
         let (mut ir, surface) = two_plane_blend(Vector3::new(0.0, 0.0, 1.0));
-        // The spine turns at (2, 2, 0) from +z toward +y.
         let vertex = Point3::new(2.0, 2.0, 0.0);
         let spine = ir
             .geometry
@@ -917,8 +903,6 @@ fn a_nested_blend_contact_at_a_polyline_spine_vertex_lies_on_the_vertex_ball() {
             )
             .unwrap(),
         ));
-        // The vertex is the spine point nearest the centre, and the radial
-        // (-1, -1, 0.5) / 1.5 has a component along both segment tangents.
         let center = Point3::new(1.0, 1.0, 0.5);
         let direction = crate::xt::carrier::blend::surface_contact_direction(
             geometry_ctx,
@@ -972,8 +956,6 @@ fn a_cached_blend_frame_charges_no_work() {
     });
 }
 
-/// Supports x = 0 and y = 0, ball radius 2, centre line x = y = 2. The
-/// contact on x = 0 is (0, 2, z) and the contact on y = 0 is (2, 0, z).
 fn two_plane_blend(
     spine_direction: Vector3,
 ) -> (cadmpeg_ir::document::CadIr, cadmpeg_ir::ids::SurfaceId) {
@@ -1091,7 +1073,6 @@ fn support_ir(
     (ir, support)
 }
 
-/// The exact contact on `support` from `seed` for the ball at `center`.
 fn exact_contact_from_seed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &cadmpeg_ir::document::CadIr,
@@ -1176,8 +1157,6 @@ fn exact_rolling_ball_contact_rejects_a_support_point_off_the_ball_radius() {
             .unwrap(),
         ));
         let (_, center) = ball_over_support(ctx, &ir, &support, Point2::new(0.0, 3.0), RADIUS);
-        // The far side of the cylinder is a stationary point of the centre
-        // distance at 10, not at the ball radius 2.
         let far_side = Point2::new(std::f64::consts::PI, 3.0);
         assert!(exact_contact_from_seed(ctx, &ir, &support, center, RADIUS, far_side).is_none());
     });
@@ -1216,8 +1195,6 @@ fn rolling_ball_contact_on_a_flat_cone_lies_on_the_generator_of_the_centre() {
             .unwrap()
             .get()
         };
-        // The analytic parameters of the centre take its axial height, which
-        // a cone this close to a plane maps far from the centre.
         let axial = cadmpeg_ir::eval::analytic_surface_parameters_solved(
             ir.geometry.surfaces[0].geometry.solved().unwrap(),
             center,

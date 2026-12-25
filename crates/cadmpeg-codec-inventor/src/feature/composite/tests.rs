@@ -22,11 +22,8 @@ use crate::native::ActiveCarrierRecord;
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
 
-/// The record ordinal of the stored kernel carrier that the source links select.
 pub(crate) const STORED_CARRIER: u32 = 20;
 
-/// Two paired source and result selections of one composite in design segment
-/// `dc`, with the current carrier in segment `seg`.
 pub(crate) struct Fixture {
     pub(crate) feature: PmDcFeature,
     pub(crate) label: PmDcFeatureLabel,
@@ -233,7 +230,6 @@ impl Fixture {
         inventory
     }
 
-    /// A document that holds the two current bodies and the native feature.
     pub(crate) fn model(&self, _ctx: &DecodeContext<'_>) -> CadIr {
         let mut ir = CadIr::empty();
         for id in &self.bodies {
@@ -281,7 +277,6 @@ impl Fixture {
     }
 }
 
-/// Projects the composite records against the current geometry.
 fn project_records(
     ctx: &DecodeContext<'_>,
     inventory: &FeatureInventory,

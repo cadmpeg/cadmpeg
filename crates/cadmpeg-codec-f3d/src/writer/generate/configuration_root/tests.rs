@@ -45,7 +45,6 @@ fn documents() -> Vec<DesignConfiguration> {
     vec![table(TABLE, "1", &["small", "large"])]
 }
 
-/// `document` with a table of id `table_id` and rows `rows` after its tables.
 fn with_table(
     document: &DesignConfiguration,
     table_id: &str,
@@ -66,7 +65,6 @@ fn id(row: &str) -> cadmpeg_ir::design::ids::ConfigurationId {
     crate::ids::neutral_configuration_id(TABLE, row)
 }
 
-/// Configured objects that name no record.
 fn columns() -> Columns<'static> {
     Columns::linked(
         crate::design::configurations::ConfigurationTargets {
@@ -80,25 +78,19 @@ fn columns() -> Columns<'static> {
     )
 }
 
-/// The configurations the decoder states for `documents`, and their table.
 fn projection(documents: &[DesignConfiguration]) -> TableRows {
     columns().decoded(documents).unwrap()
 }
 
-/// The configurations the decoder states for `documents`.
 fn decoded(documents: &[DesignConfiguration]) -> Vec<Configuration> {
     projection(documents).configurations
 }
 
-/// A document to write and the configurations to write into its tables.
 struct Target {
     ir: CadIr,
     rows: Vec<Configuration>,
 }
 
-/// The plan of the root record of `target` over `documents`, with the losses
-/// of the written configuration documents before its own, and the documents
-/// it writes.
 fn planning(
     target: &Target,
     documents: &[DesignConfiguration],
@@ -118,8 +110,6 @@ fn planning(
     (plan, written.documents.into_owned())
 }
 
-/// A document over `documents` whose stored table names `flagged` active
-/// and whose design scopes state each of `scopes` active.
 fn document(
     documents: &[DesignConfiguration],
     flagged: &[cadmpeg_ir::design::ids::ConfigurationId],
@@ -146,11 +136,8 @@ fn document(
     Target { ir, rows }
 }
 
-/// Two texts: a table id and a row id, or a loss code and its message.
 type Pair = (String, String);
 
-/// The table id and row id the root record of `target` names, and the code and
-/// message of each loss.
 fn planned(target: &Target, documents: &[DesignConfiguration]) -> (Option<Pair>, Vec<Pair>) {
     let (plan, _) = planning(target, documents);
     let losses = plan
@@ -162,7 +149,6 @@ fn planned(target: &Target, documents: &[DesignConfiguration]) -> (Option<Pair>,
     (root, losses)
 }
 
-/// The message of the one loss that refuses the root record of `documents`.
 #[track_caller]
 fn refused_root_message(documents: &[DesignConfiguration]) -> String {
     let (root, losses) = planned(&document(documents, &[], &[]), documents);
@@ -317,7 +303,6 @@ fn the_generated_type_guid_is_derived_from_the_record_key() {
     ));
 }
 
-/// The document `configuration` at `index` as `plan` writes it.
 fn written_by(
     plan: &super::Plan,
     index: usize,
@@ -410,7 +395,6 @@ fn a_unique_table_id_avoids_every_other_table_id() {
     assert_eq!(root, Some(row("1-2", "large")));
 }
 
-/// `document` with the stated active row `row_id` of table `table_id`.
 fn stating(mut document: DesignConfiguration, table_id: &str, row_id: &str) -> DesignConfiguration {
     document
         .set_active_row(DesignConfigurationActiveRow {
@@ -422,8 +406,6 @@ fn stating(mut document: DesignConfiguration, table_id: &str, row_id: &str) -> D
     document
 }
 
-/// The document of [`documents`] with an empty table `2` that states row
-/// `x` of table `2` active.
 fn stating_an_empty_table() -> Vec<DesignConfiguration> {
     vec![stating(with_table(&documents()[0], "2", &[]), "2", "x")]
 }

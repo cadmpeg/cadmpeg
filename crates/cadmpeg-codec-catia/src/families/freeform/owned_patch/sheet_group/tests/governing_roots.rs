@@ -224,7 +224,6 @@ fn has_distant_sheet_root_rejects_wire_and_axis_groups_and_accepts_face_sheet() 
     let split_records = crate::wire::records::consolidated_records(&split_chain);
     let end = split_records.len();
     let last_offset = split_records[end - 1].byte_offset();
-    // Break contiguity between the 0x60 lump and 0x61 shell in distant_faces.
     let mut gapped = split_chain[..last_offset].to_vec();
     gapped.push(0xaa);
     gapped.extend_from_slice(&split_chain[last_offset..]);

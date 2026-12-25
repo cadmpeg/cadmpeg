@@ -436,8 +436,6 @@ fn a_helix_axis_below_the_unit_threshold_is_stored_and_refused() {
     assert!(helix.into_definition().is_err());
 }
 
-/// A form-2 `par_int_cur` over the block of [`surface_block`], restricted to the
-/// line from `first` to `second` in its parameter plane.
 fn form_two_par_int_cur(int_width: RefWidth, first: [f64; 2], second: [f64; 2]) -> Vec<u8> {
     let mut bytes = vec![0x0f];
     push_ident(&mut bytes, "par_int_cur");
@@ -489,8 +487,6 @@ fn a_form_two_par_int_cur_decodes_as_its_support_isoline() {
                 .transpose()
                 .expect("decode the support isoline")
         };
-        // The poles of the support lie at x = 0, 1 in the first row and at
-        // x = 2, 3 in the second, in centimetres.
         let curve = isoline([1.0, 0.0], [1.0, 1.0]).expect("form-2 isoline");
         assert_eq!(curve.degree(), 1);
         assert_eq!(curve.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
@@ -499,10 +495,7 @@ fn a_form_two_par_int_cur_decodes_as_its_support_isoline() {
             [Point3::new(10.0, 0.0, 0.0), Point3::new(30.0, 0.0, 0.0)]
         );
 
-        // A pcurve that crosses the support holds neither parameter fixed, so no
-        // NURBS curve reproduces it and the form is refused.
         assert!(isoline([0.0, 0.0], [1.0, 1.0]).is_none());
-        // A pcurve running only part of the support's domain would need a trim.
         assert!(isoline([1.0, 0.0], [1.0, 0.5]).is_none());
     }
 }

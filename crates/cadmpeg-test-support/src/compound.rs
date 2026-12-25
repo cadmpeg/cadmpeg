@@ -15,8 +15,6 @@ const CFB_FAT: u32 = 0xffff_fffd;
 /// One FAT sector, eight data sectors of 0x5a, and a directory with Root Entry
 /// plus a 4096-byte Payload stream.
 pub fn compound_fixture() -> Vec<u8> {
-    // A compile-time length: header sector, directory, eight data sectors,
-    // and the FAT sector.
     let mut file = [0_u8; CFB_SECTOR * 11].to_vec();
     file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     put_u16(&mut file, 24, 0x003e);
@@ -91,7 +89,6 @@ pub fn directory_entry(
     entry[120..128].copy_from_slice(&size.to_le_bytes());
 }
 
-/// Borrow one sector body, counting the header as sector 0.
 fn sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
     let start = (sector + 1) * CFB_SECTOR;
     &mut file[start..start + CFB_SECTOR]

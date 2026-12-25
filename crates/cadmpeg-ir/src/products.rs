@@ -259,7 +259,6 @@ pub fn stated_definitions(
         .filter(|definition| !definition.is_document_root())
 }
 
-/// The definitions that an occurrence of `model` places.
 pub(crate) fn placed_definitions(
     model: &crate::document::Model,
 ) -> std::collections::BTreeSet<&ProductDefinitionId> {
@@ -644,9 +643,6 @@ mod tests {
 
 #[cfg(test)]
 mod nonblank_literal_tests {
-    /// A whitespace-leading template fails the build, so the probe below is
-    /// the run-time reach the macro does not have: the `const { … }` block
-    /// evaluates the constructor at compile time at every use.
     #[test]
     fn a_formatted_literal_keeps_its_non_blank_prefix() {
         assert_eq!(
@@ -657,7 +653,6 @@ mod nonblank_literal_tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_kind, ProductDefinitionKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_source_name, String, "source_name");

@@ -136,7 +136,6 @@ pub fn bounds_area(links: &[Link], is_line: impl Fn(usize) -> bool) -> bool {
     links.len() > 2 || links.iter().any(|link| !is_line(link.curve))
 }
 
-/// The joints of a set of curves, numbered in ascending order.
 struct Joints {
     /// The joints of the start and the end of each curve.
     of: Vec<[usize; 2]>,
@@ -164,8 +163,6 @@ impl Joints {
         Self { of, at }
     }
 
-    /// Removes each curve with a free end until none has one, and tells which
-    /// curves are left.
     fn remove_loose(&mut self) -> Vec<bool> {
         let mut held = vec![true; self.of.len()];
         let mut count = self.at.iter().map(Vec::len).collect::<Vec<_>>();
@@ -189,7 +186,6 @@ impl Joints {
         held
     }
 
-    /// The connected parts of the curves that `held` marks.
     fn chains(&self, held: &[bool]) -> Vec<Chain> {
         let mut left = held.to_vec();
         let mut reached = vec![false; self.at.len()];
@@ -227,8 +223,6 @@ impl Joints {
         found
     }
 
-    /// The `count` links from `curve` on, which is entered at `joint`, where
-    /// no joint joins more than two ends.
     fn walk(&self, mut curve: usize, mut joint: usize, count: usize) -> Vec<Link> {
         let mut links = Vec::with_capacity(count);
         while links.len() < count {
