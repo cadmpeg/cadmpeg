@@ -180,6 +180,16 @@ pub struct FinFields {
     pub(crate) sense: Sense,
 }
 
+impl FinFields {
+    /// The FIN whose vertex this FIN begins at: its partner, or the
+    /// predecessor in its ring where it names no partner.
+    pub(crate) fn opening_fin(&self) -> Option<XmtTarget> {
+        self.other
+            .filter(|target| u32::from(*target) > 1)
+            .or(self.backward)
+    }
+}
+
 /// The host reading of a LOOP whose FINs all state a forward link but whose
 /// forward links are not all reciprocal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
