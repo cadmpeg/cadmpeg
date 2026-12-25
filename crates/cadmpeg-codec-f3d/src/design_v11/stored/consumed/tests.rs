@@ -125,7 +125,9 @@ fn run(ir: &mut CadIr, scope: &Scope, pairs: &[(u64, &str)]) -> (Restated, Vec<L
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut held = PairBodies::new();
     for (suffix, key) in pairs {
-        pair(&mut held, STREAM, *suffix, &body(key));
+        held.entry((STREAM.to_owned(), *suffix))
+            .and_modify(|held| *held = None)
+            .or_insert_with(|| Some(body(key)));
     }
     // The losses of an archive member's states join the document's losses
     // only after the states are committed.

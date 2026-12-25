@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::layout::pm_dc_sheet_metal_style_operand_prefix as wide;
 use crate::layout::pm_dc_sheet_metal_style_operand_prefix_legacy as legacy;
 use crate::layout::pm_dc_sheet_metal_style_operand_prefix_v19 as v19;
-use crate::pmdc::{Cursor, PmDcReference};
+use crate::pmdc::PmDcReference;
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 
 pub(crate) const TYPE: [u8; 16] = [
