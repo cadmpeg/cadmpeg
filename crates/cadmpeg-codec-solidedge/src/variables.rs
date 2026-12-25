@@ -17,8 +17,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -194,12 +194,14 @@ pub(crate) fn project(
         }
     };
     let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
-    let kept = filter_entries(ctx, cluster, types, entries, losses);
     let existing_features = features_in_scope(ir, definition);
+    let scope_sketches = sketch_profiles_in_scope(ir, &existing_features);
+    let diameters = sketch_diameters(ir, &scope_sketches);
+    let kept = filter_entries(ctx, cluster, types, entries, &diameters, losses);
     if kept.is_empty() {
         if !formulas.is_empty() || !external_links.is_empty() {
             link_sketch_dimensions(
-                &existing_features,
+                &scope_sketches,
                 &BTreeMap::new(),
                 &BTreeMap::new(),
                 &formulas,
@@ -296,7 +298,7 @@ pub(crate) fn project(
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
         links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
         link_sketch_dimensions(
-            &existing_features,
+            &scope_sketches,
             &dim_links,
             &by_oid,
             &formulas,
@@ -351,6 +353,7 @@ fn filter_entries(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     entries: Vec<NameEntry>,
+    diameters: &BTreeMap<u32, f64>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<KeptEntry> {
     let mut seen_names = BTreeSet::new();
@@ -441,7 +444,7 @@ fn filter_entries(
         let read = if is_double {
             read_double_value(object.bytes)
         } else {
-            read_dimension_value(ctx, object.bytes)
+            read_dimension_value(ctx, object.bytes, diameters.get(&entry.object_id))
         };
         if read.is_none() {
             losses.push(SolidEdgeLossCode::ParameterValueUnread.note(format!(
@@ -481,12 +484,24 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     })
 }
 
-fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadValue> {
+/// The value of a `CLSID_JDim` object. The header value of a diameter can be
+/// the radius, so without a trailing value the object has the `diameter` in
+/// millimetres that its sketch dimension agrees on with the circle, and only
+/// without that one its header value.
+fn read_dimension_value(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    diameter: Option<&f64>,
+) -> Option<ReadValue> {
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
     let raw = match kind_byte {
-        4 | 5 => tail.as_ref().map(|(value, _)| *value).or(primary)?,
+        4 | 5 => tail
+            .as_ref()
+            .map(|(value, _)| *value)
+            .or_else(|| diameter.map(|diameter| diameter / MM_PER_M))
+            .or(primary)?,
         _ => primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?,
     };
     if !raw.is_finite() {
@@ -1056,29 +1071,12 @@ fn apply_formula_to_dim<T>(
     }
 }
 
-/// Binds each sketch dimension constraint whose member object identifier
-/// matches a named `CLSID_JDim` parameter in the same scope when its literal
-/// quantity and value agree.
-///
-/// For an emitted literal sketch dimension whose member object is not in the
-/// `Name Manager object`, binds a direct `0E$1` reference to a kept parameter
-/// when quantity and value agree; reports
-/// other formulas and `0M` external links with one grouped
-/// `parameters.expression-unread` loss per kind.
-fn link_sketch_dimensions(
+/// The profile identifiers of each sketch that a feature of the scope owns.
+fn sketch_profiles_in_scope(
+    ir: &CadIr,
     scope_features: &BTreeSet<FeatureId>,
-    dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
-    by_oid: &BTreeMap<u32, BoundParam>,
-    formulas: &BTreeMap<u32, RelationFormula>,
-    external_links: &BTreeMap<u32, u32>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) {
-    if dim_links.is_empty() && formulas.is_empty() && external_links.is_empty() {
-        return;
-    }
-    let scope_sketches: BTreeMap<_, BTreeSet<u32>> = ir
-        .design
+) -> BTreeMap<SketchId, BTreeSet<u32>> {
+    ir.design
         .sketches
         .iter()
         .filter(|sketch| scope_features.contains(&sketch.owner))
@@ -1089,7 +1087,67 @@ fn link_sketch_dimensions(
             )
         })
         .filter(|(_, profiles): &(_, BTreeSet<u32>)| !profiles.is_empty())
-        .collect();
+        .collect()
+}
+
+/// The identifier of the member object that states `constraint`, a constraint
+/// of one of `scope_sketches`.
+fn constraint_member(
+    constraint: &SketchConstraint<Planar>,
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+) -> Option<u32> {
+    let profiles = scope_sketches.get(&constraint.sketch)?;
+    let (_, key) = constraint.id.as_str().rsplit_once('#')?;
+    let (profile, member) = key.split_once('-')?;
+    let (profile, member) = (profile.parse::<u32>().ok()?, member.parse::<u32>().ok()?);
+    (profiles.contains(&profile) && constraint.id == constraint_id(profile, member))
+        .then_some(member)
+}
+
+/// The diameter in millimetres that each diameter dimension of
+/// `scope_sketches` states, by its member object.
+fn sketch_diameters(
+    ir: &CadIr,
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+) -> BTreeMap<u32, f64> {
+    ir.design
+        .sketch_constraints
+        .iter()
+        .filter_map(|constraint| {
+            let SketchRelation::Radial {
+                measure: RadialMeasure::Diameter,
+                value: Dimension::Literal(value),
+                ..
+            } = &constraint.relation
+            else {
+                return None;
+            };
+            Some((constraint_member(constraint, scope_sketches)?, value.get()))
+        })
+        .collect()
+}
+
+/// Binds each sketch dimension constraint whose member object identifier
+/// matches a named `CLSID_JDim` parameter in the same scope when its literal
+/// quantity and value agree.
+///
+/// For an emitted literal sketch dimension whose member object is not in the
+/// `Name Manager object`, binds a direct `0E$1` reference to a kept parameter
+/// when quantity and value agree; reports
+/// other formulas and `0M` external links with one grouped
+/// `parameters.expression-unread` loss per kind.
+fn link_sketch_dimensions(
+    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
+    dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
+    by_oid: &BTreeMap<u32, BoundParam>,
+    formulas: &BTreeMap<u32, RelationFormula>,
+    external_links: &BTreeMap<u32, u32>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    if dim_links.is_empty() && formulas.is_empty() && external_links.is_empty() {
+        return;
+    }
     if scope_sketches.is_empty() {
         return;
     }
@@ -1099,22 +1157,9 @@ fn link_sketch_dimensions(
         if constraint.name.is_some() {
             continue;
         }
-        let Some(profiles) = scope_sketches.get(&constraint.sketch) else {
+        let Some(member) = constraint_member(constraint, scope_sketches) else {
             continue;
         };
-        let Some((_, key)) = constraint.id.as_str().rsplit_once('#') else {
-            continue;
-        };
-        let Some((profile_s, member_s)) = key.split_once('-') else {
-            continue;
-        };
-        let (Ok(id_profile), Ok(member)) = (profile_s.parse::<u32>(), member_s.parse::<u32>())
-        else {
-            continue;
-        };
-        if !profiles.contains(&id_profile) || constraint.id != constraint_id(id_profile, member) {
-            continue;
-        }
         if let Some((param_id, qty, param_val)) = dim_links.get(&member) {
             match (&mut constraint.relation, *qty) {
                 (

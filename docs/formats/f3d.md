@@ -5511,7 +5511,9 @@ root and a `model` tree. `model/docObjects/object` records form a flat tree.
 An object's `id` identifies it within the document; `parent` refers to its
 parent object's `id`. `strategy="setup"` identifies a setup.
 `strategy="folder"` identifies an operation group. An operation's parent
-chain identifies its setup. `displayName` holds the record name.
+chain identifies its setup. An operation whose parent chain holds no setup
+takes an assumed setup of the document, and each such operation reports
+`cam.setup-assumed`. `displayName` holds the record name.
 `Parameters/Parameter` elements hold named values. The `value` attribute
 holds the evaluated value text. `expression` holds the source expression;
 its spelling can differ from the evaluated value text. An `expression` that

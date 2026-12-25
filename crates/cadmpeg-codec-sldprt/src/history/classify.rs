@@ -9,7 +9,7 @@ use crate::records::{Feature, FeatureContent};
 use cadmpeg_ir::design::options::BooleanOp;
 use std::cell::OnceCell;
 
-use crate::history::literals::parse_dimension_length_mm;
+use crate::history::literals::parse_dimension_display_length;
 use crate::records::FeatureSource;
 
 pub(super) fn is_custom_property(feature: &Feature) -> bool {
@@ -548,7 +548,7 @@ pub(super) fn is_offset_plane(feature: &Feature) -> bool {
         && feature
             .parameters
             .get("D1")
-            .and_then(|value| parse_dimension_length_mm(value))
+            .and_then(|value| parse_dimension_display_length(value))
             .is_some()
 }
 

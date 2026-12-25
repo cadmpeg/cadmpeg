@@ -52,6 +52,7 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
@@ -486,7 +487,7 @@ impl Walk<'_, '_> {
             self.annotations
                 .field_exactness(sketch_id.as_ref(), "plane", Exactness::Derived)?;
         }
-        let mut loci = constraints::Loci::default();
+        let mut loci = constraints::Loci::new(key);
         let mut typed = BTreeSet::new();
         // The roles each point has on the curves that are neutral entities.
         let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();
@@ -508,6 +509,8 @@ impl Walk<'_, '_> {
                 });
             }
             loci.curves.insert(index, entity_id.clone());
+            loci.classes
+                .insert(entity_id.clone(), EntityClass::from(&geometry));
             typed.insert(curve_id.to_owned());
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
@@ -544,6 +547,14 @@ impl Walk<'_, '_> {
             };
             let entity_id = make::entity_id(&format!("{key}:{}", point.id));
             loci.points.insert(index, entity_id.clone());
+            for EntityRole { of, role } in &held {
+                let point = CurvePoint::ALL
+                    .into_iter()
+                    .find(|point| point.role() == *role);
+                if let Some(point) = point {
+                    loci.roles.insert((of.clone(), point), entity_id.clone());
+                }
+            }
             if is_origin {
                 origin = Some(entity_id.clone());
             }
