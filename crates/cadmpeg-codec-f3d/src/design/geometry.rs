@@ -20,6 +20,7 @@ use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain};
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
@@ -3748,18 +3749,12 @@ impl MirrorAxis {
     /// of the direction. `None` when the polyline crosses the axis or lies on
     /// it.
     fn side(&self, polyline: &[Point2]) -> Option<bool> {
-        let mut side = None;
-        for point in polyline {
-            let offset = (point.u - self.origin.u) * self.direction.v
-                - (point.v - self.origin.v) * self.direction.u;
-            if offset.abs() <= self.tolerance {
-                continue;
-            }
-            if *side.get_or_insert(offset < 0.0) != (offset < 0.0) {
-                return None;
-            }
+        let left = LinearForm::left_of(self.origin, [self.direction.u, self.direction.v]);
+        match Side::of(left.hull(polyline.iter().copied())?, self.tolerance) {
+            Side::Positive => Some(true),
+            Side::Negative => Some(false),
+            Side::On | Side::Both => None,
         }
-        side
     }
 }
 

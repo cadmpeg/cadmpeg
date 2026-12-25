@@ -814,6 +814,46 @@ fn class_registry_metadata_requires_a_complete_tail() {
 }
 
 #[test]
+fn an_arrangement_table_that_breaks_a_rule_is_given_up() {
+    for table in [
+        "<Arrangements><Arrangement",
+        r#"<Other><Arrangement Default="YES" Name="Model"/></Other>"#,
+        r#"<Arrangements><Set Default="YES" Name="Model"/></Arrangements>"#,
+        r#"<Arrangements><Arrangement Default="YES"/></Arrangements>"#,
+        r#"<Arrangements><Arrangement Default="yes" Name="Model"/></Arrangements>"#,
+        r#"<Arrangements><Arrangement Default="YES" Name="A"/><Arrangement Default="NO" Name="A"/></Arrangements>"#,
+        r#"<Arrangements><Arrangement Default="YES" Name="A"/><Arrangement Default="YES" Name="B"/></Arrangements>"#,
+    ] {
+        let result = decode_prt(crate::test_support::test_prt::prt_with_arrangement_table(
+            table.as_bytes(),
+        ));
+        assert!(result.ir().design.arrangements.is_empty(), "{table}");
+        assert_eq!(result.ir().geometry.bodies.len(), 1, "{table}");
+        let given_up = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains("The part states no arrangement"))
+            .map(|loss| &loss.code)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            given_up,
+            [&cadmpeg_ir::unknown::part::record_unreadable_kind()],
+            "{table}"
+        );
+    }
+
+    let empty = decode_prt(crate::test_support::test_prt::prt_with_arrangement_table(
+        b"<Arrangements/>",
+    ));
+    assert!(empty
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != cadmpeg_ir::unknown::part::record_unreadable_kind()));
+}
+
+#[test]
 fn decode_retains_nx_arrangement_configurations() {
     let result = decode_prt(prt_with_arrangements());
     let configurations = nx_arena::<super::Configuration>(result.ir(), "configurations");

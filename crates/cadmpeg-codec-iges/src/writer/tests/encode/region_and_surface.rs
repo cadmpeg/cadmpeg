@@ -1072,7 +1072,15 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
                 .map(|parameter| parameter["value"]["value"].as_f64())
                 .collect::<Option<Vec<_>>>()
                 .unwrap_or_else(|| panic!("{name}: missing Type 126 plane normal"));
-            assert_eq!(normal, vec![0.0, 0.0, 1.0], "{name}: Type 126 plane normal");
+            // Points off the plane by the resolution can tilt its normal by
+            // that part of the extent of the curve, which is 1.
+            assert!(
+                normal
+                    .iter()
+                    .zip([0.0, 0.0, 1.0])
+                    .all(|(stated, axis)| (stated - axis).abs() <= 1.0e-3),
+                "{name}: Type 126 plane normal {normal:?}"
+            );
         } else {
             let normal = parameters
                 .get(parameters.len().saturating_sub(3)..)

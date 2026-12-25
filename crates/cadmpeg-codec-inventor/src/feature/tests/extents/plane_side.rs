@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The side an extent-7 extrusion takes from its terminating plane.
 
+use super::surface::{add_profile_members, Member, Shape};
 use super::*;
 
 fn assert_normal_sense(operation: &Operation, expected: Option<bool>) {
@@ -85,6 +86,34 @@ fn extent_to_plane_slanted_keeps_the_stored_direction_with_a_loss() {
         },
     );
     assert!(feature.is_some());
+}
+
+#[test]
+fn extent_to_plane_slanted_takes_its_side_from_the_profile_curves() {
+    // The line along the travel +z through the profile point (x, y, 0) meets
+    // the plane at z = y + 25 mm.
+    let towards = |start: f64, end: f64, plane_side_assumed: bool, reversed: bool| {
+        let line = Member::profile(Shape::Line([0.0, start], [10.0, end]));
+        let feature = build_extent_extrusion(
+            ExtentCase {
+                plane_side_assumed,
+                ..ASSUMED_SIDE
+            },
+            &[(11, 44)],
+            Vec::new(),
+            IDENTITY_MATRIX,
+            |index| add_profile_members(index, &[line], false),
+            |_, _, _, projected| {
+                assert_normal_sense(projected.expect("slanted plane"), Some(reversed));
+            },
+        );
+        assert!(feature.is_some());
+    };
+    // The whole profile lies before the plane, or behind it.
+    towards(0.0, 0.0, false, false);
+    towards(-100.0, -100.0, false, true);
+    // The plane cuts the profile and states no side.
+    towards(-100.0, 100.0, true, false);
 }
 
 #[test]

@@ -5,12 +5,11 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{PlaneValue, Relation, ScalarDimension};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design::extrude::{
     ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtent, ReadExtrude, ReadInnerTaper,
-    ReadSide, ReadTermination,
+    ReadSide, ReadTermination, SideNames,
 };
 use crate::design::operand::ReadProfile;
 
@@ -28,11 +27,6 @@ pub(super) fn state(
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
     let part_extrusion = matches!(read.class, ExtrudeClass::PartExtrusion);
-    let (first_length, second_length) = if part_extrusion {
-        ("LengthFwd", "LengthRev")
-    } else {
-        ("Length", "Length2")
-    };
     let mut dropped = Vec::new();
     let (profile, partial) = stating.profile(&read.profile);
     if partial {
@@ -42,28 +36,27 @@ pub(super) fn state(
     let travel = travel_direction(read, stating);
     // The second side runs against the direction.
     let against = travel.map(|travel| travel.scale(-1.0));
-    let (span, first_draft, second_draft) = match &read.extent {
+    let (span, first, second) = match &read.extent {
         ReadExtent::OneSided { side } => (
             Some(Span::one_side(side_limit(
                 side,
                 stating,
-                first_length,
                 travel,
                 &mut dropped,
             ))),
-            side.draft,
+            Some(side),
             None,
         ),
         ReadExtent::TwoSided { first, second } => (
             Some(Span::between(
-                side_limit(second, stating, second_length, against, &mut dropped),
-                side_limit(first, stating, first_length, travel, &mut dropped),
+                side_limit(second, stating, against, &mut dropped),
+                side_limit(first, stating, travel, &mut dropped),
             )),
-            first.draft,
-            second.draft,
+            Some(first),
+            Some(second),
         ),
         ReadExtent::Symmetric { side } => (
-            match side_limit(side, stating, first_length, travel, &mut dropped) {
+            match side_limit(side, stating, travel, &mut dropped) {
                 Limit::Amount(amount) => Some(Span::symmetric(amount, SymmetricMeasure::Total)),
                 Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
                 _ => {
@@ -71,18 +64,11 @@ pub(super) fn state(
                     None
                 }
             },
-            side.draft,
+            Some(side),
             None,
         ),
     };
-    let draft = stated_draft(
-        read,
-        stating,
-        part_extrusion,
-        span.as_ref(),
-        first_draft,
-        second_draft,
-    );
+    let draft = stated_draft(read, stating, part_extrusion, span.as_ref(), first, second);
     let class = read.face_maker.as_deref();
     let mapped = class.and_then(face_maker_loops);
     let mut native_options = BTreeMap::new();
@@ -288,24 +274,23 @@ fn offset_plane(
 fn side_limit(
     side: &ReadSide,
     stating: &Stating<'_>,
-    name: &str,
     travel: Option<Vector3>,
     dropped: &mut Vec<&'static str>,
 ) -> Limit<Length> {
+    let SideNames {
+        length,
+        offset: offset_name,
+        ..
+    } = side.names;
     match &side.termination {
-        ReadTermination::Blind(length) => {
-            Limit::Amount(stating.dimension(name, Length::from(*length), length.get()))
+        ReadTermination::Blind(amount) => {
+            Limit::Amount(stating.dimension(length, Length::from(*amount), amount.get()))
         }
         ReadTermination::ThroughAll => Limit::ThroughAll,
         ReadTermination::ToFirst => Limit::Next,
         ReadTermination::ToLast => Limit::Last,
         ReadTermination::ToFace { selection, offset } => {
             let offset = offset.filter(|value| value.get() != 0.0);
-            let offset_name = if name == "Length2" {
-                "Offset2"
-            } else {
-                "Offset"
-            };
             match stating.end_plane(selection) {
                 Some(plane) => Limit::ToPlane(match offset {
                     Some(value) => {
@@ -340,31 +325,22 @@ fn stated_draft(
     stating: &Stating<'_>,
     part_extrusion: bool,
     span: Option<&Span<Length>>,
-    first_draft: Option<SlopeAngle>,
-    second_draft: Option<SlopeAngle>,
+    first: Option<&ReadSide>,
+    second: Option<&ReadSide>,
 ) -> Option<ExtrudeDraft> {
-    let draft_angle = |angle: SlopeAngle, name| {
-        let value = Angle::from(angle).negated();
-        stating.dimension(name, value, value.get())
+    let draft = |side: Option<&ReadSide>| {
+        side.and_then(|side| {
+            let value = Angle::from(side.draft?).negated();
+            Some(stating.dimension(side.names.taper, value, value.get()))
+        })
     };
     let mirrored = matches!(read.extent, ReadExtent::Symmetric { .. })
         && matches!(span, Some(Span::Between { .. }));
-    (first_draft.is_some() || second_draft.is_some()).then(|| ExtrudeDraft {
-        end: first_draft.map(|angle| draft_angle(angle, "TaperAngle")),
-        start: if mirrored {
-            first_draft.map(|angle| draft_angle(angle, "TaperAngle"))
-        } else {
-            second_draft.map(|angle| {
-                draft_angle(
-                    angle,
-                    if part_extrusion {
-                        "TaperAngleRev"
-                    } else {
-                        "TaperAngle2"
-                    },
-                )
-            })
-        },
+    let end = draft(first);
+    let start = draft(if mirrored { first } else { second });
+    (end.is_some() || start.is_some()).then_some(ExtrudeDraft {
+        end,
+        start,
         neutral: None,
         holes: if part_extrusion {
             read.inner_wire_taper.map(|mode| match mode {

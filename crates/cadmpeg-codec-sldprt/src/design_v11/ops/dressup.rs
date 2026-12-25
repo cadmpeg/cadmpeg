@@ -18,7 +18,8 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, OrderedSelection, Picks, RuleTerm, Selection, SelectionRule, SetSelection,
+    MemberOrder, Members, OrderedSelection, Picked, Picks, RuleTerm, Selection, SelectionRule,
+    SetSelection,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{
@@ -40,7 +41,9 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let stored = context.read.edges(reader.record);
     let faces = context.read.faces(reader.record);
+    let radii = radius_sets(&mut reader);
     let sets = match (&stored, &faces[..]) {
+        _ if radii.is_some() => radii.unwrap_or_default(),
         (None, [center, first, second]) if reader.record.parameters.is_empty() => {
             vec![FilletSet::FullRound {
                 center: round(&mut reader, center),
@@ -180,6 +183,54 @@ fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
         excluded: Vec::new(),
         resolved: None,
     }))
+}
+
+/// The sets of a fillet of edges that gives each edge its own radius object,
+/// one set for each radius dimension, in stream order. `None` where the edges
+/// share one dimension, or where an edge of the fillet has no name or no
+/// radius object.
+fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
+    let radii = reader.context.read.edge_radii(reader.record);
+    let lists = reader.context.read.fillet_lists(reader.record)?;
+    let [edges, others @ .., last] = &lists[..] else {
+        return None;
+    };
+    if others.len() < 3 || others.iter().any(|list| !list.is_empty()) {
+        return None;
+    }
+    if [edges.len(), last.len()] != [radii.len(); 2] {
+        return None;
+    }
+    let mut groups: Vec<(&str, Vec<Picked>)> = Vec::new();
+    for radius in radii {
+        let edge = radius.edge.as_ref();
+        let edge = edge.filter(|edge| matches!(edge, WalkedEntity::Edge(_)))?;
+        let picked = reader.entity(edge)?;
+        let name = radius.name.as_str();
+        match groups.iter_mut().find(|(group, _)| *group == name) {
+            Some((_, picks)) => picks.push(picked),
+            None => groups.push((name, vec![picked])),
+        }
+    }
+    let known = |(name, _): &(&str, Vec<Picked>)| reader.holds(name, &LENGTH);
+    if groups.len() < 2 || !groups.iter().all(known) {
+        return None;
+    }
+    let mut picks = Vec::new();
+    for (name, group) in groups {
+        picks.push((name, picks::named(group.into_iter().map(Some))?));
+    }
+    // One conic ratio shapes the section of every set.
+    let ratio = reader.dimensions().into_iter().find(|name| {
+        picks.iter().all(|(radius, _)| radius != name) && conic_rho(reader, name).is_some()
+    });
+    let profile = ratio.and_then(|name| conic_profile(reader, name));
+    let sets = picks.into_iter().map(|(name, picks)| {
+        let edges = reader.selection(picks);
+        let size = radius_size(reader, Some(name));
+        edge_set(edges, size, profile.clone())
+    });
+    Some(sets.collect())
 }
 
 /// Whether the second object list of a fillet of edges selects faces.

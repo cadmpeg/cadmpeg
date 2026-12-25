@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
@@ -119,6 +119,7 @@ impl Reader<'_> {
                 let value = self.named_size(name, &LENGTH, PositiveLength::new)?;
                 return Some(ThinWall::new(Thickness::Symmetric(value)));
             }
+            (3, false) if name == "D5" => return self.wall_of_two_sides(),
             _ => return None,
         };
         let value = self.named_size(name, &LENGTH, PositiveLength::new)?;
@@ -126,6 +127,22 @@ impl Reader<'_> {
             value: Some(value),
             side: Some(side),
         }))
+    }
+
+    /// The wall of a thin extrude with the thickness `D5` on one side of an open
+    /// profile and `D6` on the other, where the solid shows the sides. The left
+    /// side of the profile is the outside.
+    fn wall_of_two_sides(&mut self) -> Option<ThinWall> {
+        let mut names = ["D5", "D6"];
+        let [first, second] = names.map(|name| self.value(name, &LENGTH, PositiveLength::new));
+        let thicknesses = [first?.0?.get(), second?.0?.get()];
+        let sketch = self.profile_sketch()?;
+        if !super::wall_witness::first_on_left(self, &sketch, thicknesses)? {
+            names.reverse();
+        }
+        let [outside, inside] = names.map(|name| self.named_size(name, &LENGTH, Length::new));
+        self.inferred("definition.operation.value.output.body.thickness");
+        Some(ThinWall::new(Thickness::Offsets { outside, inside }))
     }
 
     /// The form of a result that is a `sheet` or a solid.
