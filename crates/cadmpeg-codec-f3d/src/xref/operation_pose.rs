@@ -71,12 +71,12 @@ impl OperationPose {
                         self.table_version,
                         table.path_record_indices.len(),
                         table.applied_count,
-                        table.entry_count,
+                        table.rolled_back,
                     ),
                     (Some(1), 1..=2, 2.., _)
                         | (Some(2), 1..=3, 2.., _)
                         | (Some(4), 2, _, _)
-                        | (Some(4), 3, _, 1)
+                        | (Some(4), 3, 1, false)
                 )
                 && (self.table_version != Some(4)
                     || self.path_ordinal.is_some() && table.crosses_segment)
@@ -94,9 +94,10 @@ pub(super) struct DirectPose {
     pub(super) path_ordinal: Option<u32>,
     /// Whether a reference to another segment follows the path ordinals.
     crosses_segment: bool,
-    entry_count: u32,
     /// The number of entries up to the cursor.
     applied_count: u32,
+    /// Whether entries of rolled-back items follow the cursor.
+    rolled_back: bool,
     current_flags: [u8; 2],
 }
 
@@ -290,7 +291,6 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
 fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let header = parse_header(body, form)?;
     let (cursor, entries) = parse_entries(body, header.next_offset)?;
-    let entry_count = u32::try_from(entries.len()).ok()?;
     if entries.is_empty() {
         // A table that names an occurrence, by record or by number, and has no entry
         // for it stays native.
@@ -313,8 +313,8 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
             path_record_indices: header.path_record_indices,
             path_ordinal: header.path_numbers.first().copied(),
             crosses_segment: header.crosses_segment,
-            entry_count,
             applied_count: u32::try_from(cursor).ok()?.checked_add(1)?,
+            rolled_back: cursor + 1 < entries.len(),
             current_flags: current.flags,
         })
     })
