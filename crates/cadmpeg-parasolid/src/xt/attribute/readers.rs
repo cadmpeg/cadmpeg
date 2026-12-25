@@ -25,50 +25,6 @@ use super::entity_references::EntityReferences;
 use super::name_references::NameReferences;
 use super::value_records;
 
-/// Owner-flag layouts admitted by the attribute-definition grammar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LegalOwnerFlags {
-    /// Fourteen flags in the compact definition layout.
-    Fourteen([bool; 14]),
-    /// Sixteen flags in the extended definition layout.
-    Sixteen([bool; 16]),
-}
-
-impl LegalOwnerFlags {
-    /// Borrow the declared owner flags in declaration order.
-    pub fn as_slice(&self) -> &[bool] {
-        match self {
-            Self::Fourteen(flags) => flags,
-            Self::Sixteen(flags) => flags,
-        }
-    }
-
-    /// Fixed-width native JSON representation, padded after the source flags.
-    pub fn padded(self) -> [u8; 16] {
-        let mut padded = [0; 16];
-        for (byte, flag) in padded.iter_mut().zip(self.as_slice()) {
-            *byte = u8::from(*flag);
-        }
-        padded
-    }
-}
-
-impl TryFrom<&[u8]> for LegalOwnerFlags {
-    type Error = &'static str;
-    fn try_from(flags: &[u8]) -> Result<Self, Self::Error> {
-        if !flags.iter().all(|flag| matches!(flag, 0 | 1)) {
-            return Err("legal_owner_flags must be binary");
-        }
-        if let Ok(flags) = <[u8; 16]>::try_from(flags) {
-            Ok(Self::Sixteen(flags.map(|flag| flag == 1)))
-        } else if let Ok(flags) = <[u8; 14]>::try_from(flags) {
-            Ok(Self::Fourteen(flags.map(|flag| flag == 1)))
-        } else {
-            Err("attribute owner flags require fourteen or sixteen bytes")
-        }
-    }
-}
-
 /// One framed type-81 Parasolid entity/attribute-list record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entity51Record {

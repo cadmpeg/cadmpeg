@@ -6,8 +6,12 @@ use std::io::{Cursor, Read, Write};
 
 use zip::CompressionMethod;
 
+use crate::test_support::body_map_fixture::{
+    f3d_with_model_breps_and_zero_pair_carrier, ModelBlob,
+};
 use crate::test_support::cross_document_reference;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::smbh_header_fixture::synthetic_smbh;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::{manifest_archive, root_manifest_archive};
@@ -317,6 +321,39 @@ pub(crate) fn f3z_archive(root_name: &str, members: &[(&str, &[u8])]) -> Vec<u8>
         root_name,
         members,
         br#"{"name":"Autodesk Design Description","version":"0.1","designDescription":{"id":"0","designGraphs":[]}}"#,
+    )
+}
+
+/// An archive whose root places two parents, `first.f3d` and `second.f3d`,
+/// that each place `component.f3d`. That member passes the archive scan and
+/// fails inside its decode: no body map names one of its B-rep entries.
+pub(crate) fn f3z_with_shared_failing_member() -> Vec<u8> {
+    let geometry = synthetic_geometry_smbh();
+    let model = ModelBlob {
+        basename: "BREP.model.smbh",
+        smbh: &geometry,
+        selector: 0,
+    };
+    let component = f3d_with_model_breps_and_zero_pair_carrier(
+        &[model],
+        "BREP.other.smbh",
+        &[("BREP.third.smbh", &geometry)],
+    );
+    let root = f3d_without_brep(
+        "assembly-design",
+        "root.f3d",
+        &[("first.f3d", XREF_ROLE), ("second.f3d", XREF_ROLE)],
+    );
+    let first = f3d_without_brep("design", "first.f3d", &[("component.f3d", XREF_ROLE)]);
+    let second = f3d_without_brep("design", "second.f3d", &[("component.f3d", XREF_ROLE)]);
+    f3z_archive(
+        "root.f3d",
+        &[
+            ("root.f3d", &root),
+            ("first.f3d", &first),
+            ("second.f3d", &second),
+            ("component.f3d", &component),
+        ],
     )
 }
 

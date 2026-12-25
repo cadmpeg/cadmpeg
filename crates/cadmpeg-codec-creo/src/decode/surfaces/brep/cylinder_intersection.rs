@@ -15,7 +15,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::Point3;
 
 use crate::curve::TwoChartPcurveSamples;
-use crate::decode::analytic::stored_samples::{paired_points, EPS_STORED_SAMPLE};
+use crate::decode::analytic::stored_samples::{record_points, EPS_STORED_SAMPLE};
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
 use crate::decode::uniqueness::exactly_one;
 use crate::vecmath::{add, dot, normalize, points_agree_within, scale};
@@ -712,30 +712,6 @@ fn parallel_axis_cone_curve(
     })
 }
 
-/// The model points of the stored samples. `reconciled` gives the one point
-/// for the points that the two charts give to the sample with this index.
-fn mapped_samples(
-    ctx: &DecodeContext<'_>,
-    record: &TwoChartPcurveSamples,
-    surfaces: [&SurfaceGeometry; 2],
-    reconciled: impl Fn(usize, [[f64; 3]; 2]) -> Option<[f64; 3]>,
-) -> Result<Option<Vec<[f64; 3]>>, CodecError> {
-    let mut mapped = ctx.alloc_filled(
-        record.samples.len(),
-        [0.0; 3],
-        "Creo paired cylinder samples",
-    )?;
-    for (index, (sample, target)) in record.samples.iter().zip(&mut mapped).enumerate() {
-        let Some(point) =
-            paired_points(ctx, surfaces, *sample)?.and_then(|pair| reconciled(index, pair))
-        else {
-            return Ok(None);
-        };
-        *target = point;
-    }
-    Ok(Some(mapped))
-}
-
 /// The curve in which two cylinders meet, or a cylinder and a cone with a
 /// parallel axis, when it projects back onto both surfaces.
 pub(super) fn carrier(
@@ -749,7 +725,7 @@ pub(super) fn carrier(
     };
     let curve = match (first, second) {
         (SolvedSurfaceGeometry::Cylinder(first), SolvedSurfaceGeometry::Cylinder(second)) => {
-            let Some(samples) = mapped_samples(ctx, record, surfaces, |index, [first, second]| {
+            let Some(samples) = record_points(ctx, record, surfaces, |index, [first, second]| {
                 if agrees(first, second) {
                     return Some(first);
                 }
@@ -772,7 +748,7 @@ pub(super) fn carrier(
         (SolvedSurfaceGeometry::Cylinder(cylinder), SolvedSurfaceGeometry::Cone(cone))
         | (SolvedSurfaceGeometry::Cone(cone), SolvedSurfaceGeometry::Cylinder(cylinder)) => {
             let on_cylinder = usize::from(matches!(second, SolvedSurfaceGeometry::Cylinder(_)));
-            let Some(samples) = mapped_samples(ctx, record, surfaces, |_, pair| {
+            let Some(samples) = record_points(ctx, record, surfaces, |_, pair| {
                 points_agree_within(pair[0], pair[1], EPS_STORED_SAMPLE)
                     .then_some(pair[on_cylinder])
             })?

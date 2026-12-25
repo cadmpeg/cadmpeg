@@ -74,6 +74,16 @@ impl<T> NameField<String, u64, T> {
 }
 
 impl NameField<&str, usize, ()> {
+    /// The field with its own copy of the name.
+    pub(crate) fn into_owned(self) -> NameField<String, usize, ()> {
+        NameField {
+            form: self.form,
+            value: self.value.to_owned(),
+        }
+    }
+}
+
+impl NameField<String, usize, ()> {
     pub(crate) fn into_native(
         self,
         source_offset: impl FnOnce(u64) -> Option<u64>,
@@ -83,7 +93,7 @@ impl NameField<&str, usize, ()> {
             atom: code.atom,
             target: source_offset(u64_from_index(code.offset)),
         });
-        NameField::new(self.value.to_owned(), offset, code).ok()
+        NameField::new(self.value, offset, code).ok()
     }
 }
 
@@ -186,15 +196,20 @@ mod tests {
     fn source_name_mapping_keeps_optional_noncontiguous_source_positions() {
         let bytes = [0x66, 128, 1, 3, 3, b'A', 0];
         let field = scan_test(&bytes).pop().unwrap();
-        let native = field.clone().into_native(|_| Some(900)).unwrap();
+        let native = field
+            .clone()
+            .into_owned()
+            .into_native(|_| Some(900))
+            .unwrap();
         assert_eq!(native.offset(), 0);
         assert_eq!(native.code().unwrap().offset, 1);
         assert_eq!(*native.code().unwrap().target, Some(900));
         assert_eq!(native.value(), "A");
-        let unmapped = field.into_native(|_| None).unwrap();
+        let unmapped = field.into_owned().into_native(|_| None).unwrap();
         assert_eq!(*unmapped.code().unwrap().target, None);
         let leading = scan_test(&[3, 3, b'A', 0]).pop().unwrap();
         let leading = leading
+            .into_owned()
             .into_native(|_| panic!("leading name has no type token"))
             .unwrap();
         assert_eq!(leading.offset(), 0);

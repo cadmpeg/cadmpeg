@@ -65,12 +65,11 @@ pub mod parameter_line;
 #[doc(hidden)]
 pub mod parameter_table;
 pub use loss::{
-    carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
-    edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
-    feature_lowered, fit_dropped, fit_restated, general_tolerance_dropped, link_unwritten,
-    listed_message, native_records_omitted, output_empty, parameter_flattened, parameter_renamed,
-    partial_topology_omitted, record_invalid, record_residual_unavailable, rule_invalid,
-    solid_partial, value_quantized, value_unwritable,
+    definition_placed, dependency_cycle_broken, edit_dropped, edit_dropped_note, edit_unverified,
+    evaluation_missing, evaluation_stale, face_partial, feature_lowered, fit_dropped, fit_restated,
+    general_tolerance_dropped, link_unwritten, listed_message, native_records_omitted,
+    output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
+    record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
 #[doc(hidden)]
@@ -393,6 +392,7 @@ fn finish_plan_output<E: EncoderBackend>(
     let displaced = losses
         .iter()
         .any(|loss| loss.code.local_code() == target::SOURCE_DIALECT_DISPLACED);
+    losses.extend(loss::carried_source_losses(input.fidelity, &write_path));
     losses.extend(body_losses);
     if identity.is_some() {
         let marked = input
