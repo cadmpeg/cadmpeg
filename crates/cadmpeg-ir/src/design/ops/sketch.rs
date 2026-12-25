@@ -144,7 +144,7 @@ impl SketchPlane {
     #[must_use]
     pub fn normal(&self) -> Option<UnitVector3> {
         match self {
-            Self::Placed(construction) => construction.resolved.map(|frame| frame.z_axis),
+            Self::Placed(construction) => construction.resolved.as_ref().map(|frame| frame.z_axis),
             Self::Block => None,
         }
     }
