@@ -14524,6 +14524,25 @@ Parsed by:
 | 11 | 9 | `zero_run` | `bytes[9]` | little | spec | Their fold-scope prefix contains the indexed header |
 | 20 | 1 | `extension` | `u8` | little | spec | Their fold-scope prefix contains the indexed header |
 
+## `sheet_metal_corner_closure_prefix`
+
+Spec §3.1 · layout: byte offsets · size: not stated
+
+Offsets are relative to the primary indexed header of a scope whose extension byte is 0. Extension byte 1 inserts a zero u32 after it.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/corner_closure.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | is the fold-scope prefix, a u32 that is `0` for the default alignment |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | is the fold-scope prefix, a u32 that is `0` for the default alignment |
+| 20 | 1 | `extension` | `u8` | little | spec | is the fold-scope prefix, a u32 that is `0` for the default alignment · value `0` |
+| 21 | 4 | `alignment` | `u32` | little | spec | is the fold-scope prefix, a u32 that is `0` for the default alignment |
+| 25 | 4 | `bend_transition` | `u32` | little | spec | the u32 bend transition |
+| 29 | 4 | `closure_type` | `u32` | little | spec | the u32 closure type and a reference to the common |
+| 33 | 1 | `settings` | `u8` | little | spec | Presence byte of the settings reference. A complete local reference occupies 11 or 51 bytes. |
+
 ## `sheet_metal_bend_line`
 
 Spec §3.1 · layout: byte offsets · size: not stated

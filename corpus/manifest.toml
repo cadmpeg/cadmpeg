@@ -1419,6 +1419,30 @@ sha256 = "37e87e3ada491c9052e5ae2cb9f8eea7795cf7299de530054cbaa6757c315bbe"
 notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with its top face picked as the face that stays in place; 1 body, 4800 mm3."
 
 [[file]]
+filename = "f3d/corner_closure_square_relief.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "bfefcfec62c46b352c6dc9394f92908d81cb88ded5e82712bfb271ace4c468e2"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with a 15 mm edge flange along its right edge and another along its back edge, the corner between them closed with a 6 mm square corner relief; 1 body, 7949.34 mm3."
+
+[[file]]
+filename = "f3d/rip_between_points.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "5da5bcae184b18e97ebb606dd1bce868abd2b61b8c666b9b9a48627d4abb5297"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal and ripped with a 1 mm gap between a point 5 mm along its left edge and the front end of its right edge; 2 bodies, 2031.11 mm3 and 2630.54 mm3."
+
+[[file]]
 filename = "f3d/edge_flange_two_mitered.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -1045,5 +1045,6 @@ pub(crate) mod contour;
 pub(crate) mod convert;
 pub(crate) mod fold;
 mod identity_rewrite;
+pub(crate) mod seam;
 
 pub(crate) mod edge;
