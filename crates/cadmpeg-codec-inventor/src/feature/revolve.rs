@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolve controls and parameter dimensions.
 
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -23,7 +23,8 @@ use super::{
 };
 use crate::layout::pm_dc_feature_dimension_tail as dimension_tail;
 use crate::loss::InventorLossCode;
-use crate::pmdc::{type_id_string, Cursor, PmDcListMetadata, PmDcReference};
+use crate::pmdc::{type_id_string, PmDcListMetadata, PmDcReference};
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 use crate::sketch::read::{ReadEntity, ReadSketch};
 
@@ -38,7 +39,7 @@ pub(crate) const DIMENSION_TYPE: [u8; 16] = [
 pub(crate) struct DimensionPayload {
     pub(crate) header_value: u32,
     pub(crate) header_id: u16,
-    pub(crate) item_count: u32,
+    pub(crate) item_count: usize,
     pub(crate) metadata: Option<PmDcListMetadata>,
     pub(crate) items: NativeBytes<Vec<u8>>,
     pub(crate) annotation: NativeBytes<[u8; 5]>,
@@ -72,25 +73,15 @@ pub(super) fn parse_dimension(
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("feature dimension header value")?;
     let header_id = cursor.u16("feature dimension header id")?;
-    if cursor.u32("feature dimension list marker")? != 0x3000_0002 {
-        return Err(CodecError::malformed(
-            "Inventor feature dimension list marker is invalid",
-        ));
-    }
-    let count = cursor.u32("feature dimension item count")?;
-    let metadata = if count == 0 {
-        None
-    } else {
-        Some(PmDcListMetadata::U32(
-            cursor.u32_array("feature dimension list metadata")?,
-        ))
-    };
+    // The list holds bytes.
+    let (count, metadata) = cursor.list_head(2, 1, "feature dimension list", Cursor::u32_array)?;
+    let metadata = metadata.map(PmDcListMetadata::U32);
     let mut source = cursor.into_view();
     let data_len = source
         .remaining()
         .checked_sub(dimension_tail::LEN)
         .ok_or_else(|| CodecError::truncated(source.location(), "feature dimension tail"))?;
-    if (count == 0 && data_len != 0) || bounded_len(u64::from(count), 1, data_len).is_none() {
+    if (count == 0 && data_len != 0) || count > data_len {
         return Err(CodecError::malformed(
             "Inventor feature dimension count disagrees with its annotation data",
         ));

@@ -114,19 +114,13 @@ pub(super) fn transfer_primitive_appearance(
         return Ok(());
     }
     plan.appearances.push(Appearance {
-        id: appearance_id.clone(),
         name: Some(format!("{provider_name} {label} appearance")),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
         schema: Some(format!("FCStd ViewProvider {label} style")),
-        category: None,
         base_color,
-        textures: Vec::new(),
         properties: admitted_size
             .map(|width| [(property, width)].into())
             .unwrap_or_default(),
+        ..Appearance::new(appearance_id.clone())
     });
     for (index, position) in targets.into_iter().enumerate() {
         let id = binding_id(format_args!(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The appearances and bindings that a GUI transfer adds to the model.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -50,14 +50,8 @@ impl AppearancePlan {
         object_id: &str,
     ) {
         self.bindings.push(AppearanceBinding {
-            id,
-            target: target.into(),
-            appearance: appearance.clone(),
-            precedence: None,
             source_entity_id: Some(object_id.to_owned()),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(id, target, appearance.clone())
         });
     }
 

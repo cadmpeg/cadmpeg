@@ -594,3 +594,61 @@ fn a_face_component_takes_its_identity_where_its_class_has_no_list() {
     let own = named("moExtensionSurfIdRep_c");
     assert!(matches!(own, Some(WalkedEntity::Identity(_))), "{own:?}");
 }
+
+/// A feature's block points back to its child features or holds them. Another object in it is no
+/// child.
+#[test]
+fn a_feature_keeps_the_numbers_of_its_children() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        for (index, at, number) in [(3, 10, 21), (5, 20, 22), (7, 30, 23)] {
+            reader.positions.insert(index, at);
+            reader.feature_numbers.insert(at, number);
+        }
+        reader.positions.insert(9, 25);
+        reader.open.push(("moPlanarSurface_c".into(), 30));
+        let pointer = |index| Ptr::Ref { index, class: None };
+        let held = Ptr::Obj {
+            class: "moProfileFeature_c".into(),
+            value: V::map([("oid", V::from(24_u32))]),
+        };
+        let children = vec![pointer(5), pointer(9), Ptr::Null, held, pointer(3)];
+        reader.note_children(&V::from(children));
+        reader.note_children(&V::from(vec![Ptr::Null]));
+        assert_eq!(reader.feature_children, [(23, vec![22, 24, 21])]);
+    });
+}
+
+/// The mark record of a fillet writes the first of its object lists. The lists of another class are
+/// not kept.
+#[test]
+fn a_fillet_keeps_what_the_members_of_its_lists_name() {
+    let ctx = service_decode_context();
+    let bytes = [0; 64];
+    let read = |owners: &[&str]| {
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let face = WalkedEntity::Face(vec![74, 5, 7, 0, 1]);
+        reader.entities.insert(40, Some(face));
+        reader.positions.insert(9, 40);
+        for (at, class) in owners.iter().enumerate() {
+            reader.open.push(((*class).into(), at));
+        }
+        reader.open.push(("suObList".into(), 30));
+        if reader.starts_fillet_list() {
+            let earlier = Ptr::Ref {
+                index: 9,
+                class: Some("moCompFace_c".into()),
+            };
+            reader.note_fillet_member(34, &earlier);
+            reader.note_fillet_member(36, &Ptr::Null);
+        }
+        reader.fillet_lists
+    };
+    let kept = vec![WalkedList {
+        at: 30,
+        members: vec![Some(WalkedEntity::Face(vec![74, 5, 7, 0, 1])), None],
+    }];
+    assert_eq!(read(&["Fillet_c"]), kept);
+    assert_eq!(read(&["Fillet_c", "moPMarkRecord_c"]), kept);
+    assert_eq!(read(&["Chamfer_c"]), []);
+    assert_eq!(read(&["Fillet_c", "edgeRadiusObject_c"]), []);
+}

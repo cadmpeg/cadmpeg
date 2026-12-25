@@ -145,19 +145,8 @@ pub(super) fn material_appearance(
             .ok_or_else(|| CodecError::malformed(format_args!("GUI material {name} is non-finite")))
     };
     Ok(Appearance {
-        id,
         name: Some(format!("{provider_name} face {} material", index + 1)),
         asset_guid: (!material.uuid.is_empty()).then(|| material.uuid.clone()),
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: Some("FCStd ShapeAppearance".into()),
-        category: None,
-        base_color: Some(decode_color(
-            material.diffuse,
-            Some(material.transparency.get()),
-        )?),
-        textures: Vec::new(),
         properties: [
             (
                 cadmpeg_core::nonblank_literal!("ambient_packed"),
@@ -181,5 +170,10 @@ pub(super) fn material_appearance(
             ),
         ]
         .into(),
+        ..Appearance::of_color(
+            id,
+            "FCStd ShapeAppearance",
+            decode_color(material.diffuse, Some(material.transparency.get()))?,
+        )
     })
 }

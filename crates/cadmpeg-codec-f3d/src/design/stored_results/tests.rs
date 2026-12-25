@@ -4,6 +4,7 @@ use super::{body_producers, read};
 use crate::design::feature_project::paste_copy::tests::{component_body, paste_scope};
 use crate::design::features::ordinals;
 use crate::design::test_support::synthetic_feature_timelines;
+use crate::records::bodies::by_entity::BodyRows;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::ids::BodyId;
@@ -11,7 +12,12 @@ use cadmpeg_ir::ids::BodyId;
 fn results(scope: &DesignParameterScope, bindings: &[DesignBodyBinding]) -> Option<Vec<BodyId>> {
     let scopes = std::slice::from_ref(scope);
     let timelines = synthetic_feature_timelines(scopes);
-    let mut producers = read(scopes, &timelines, &ordinals(scopes, &timelines), bindings);
+    let mut producers = read(
+        scopes,
+        &timelines,
+        &ordinals(scopes, &timelines),
+        &BodyRows::new(bindings),
+    );
     assert_eq!(producers.len(), 1);
     producers.remove(0).results
 }
@@ -63,7 +69,7 @@ fn a_scope_outside_the_timeline_is_no_producer() {
         &scopes,
         &timelines,
         &ordinals(&scopes, &timelines),
-        std::slice::from_ref(&binding),
+        &BodyRows::new(std::slice::from_ref(&binding)),
     );
     let ids = producers
         .iter()
@@ -106,13 +112,14 @@ fn base_history_bindings_keep_the_complete_result_order() {
     second.body = None;
     second.history_only = true;
     let bindings = [first, second];
-    let rows = super::history_bindings(&scope, &bindings).unwrap();
+    let rows = super::history_bindings(&scope, &BodyRows::new(&bindings)).unwrap();
     assert_eq!(
         rows.iter().map(|row| row.entity_suffix).collect::<Vec<_>>(),
         [20, 30]
     );
-    assert!(super::history_bindings(&scope, &bindings[..1]).is_none());
+    assert!(super::history_bindings(&scope, &BodyRows::new(&bindings[..1])).is_none());
     let mut ambiguous = bindings.to_vec();
     ambiguous.push(bindings[1].clone());
-    assert!(super::history_bindings(&scope, &ambiguous).is_none());
+    ambiguous[2].asm_body_key += 1;
+    assert!(super::history_bindings(&scope, &BodyRows::new(&ambiguous)).is_none());
 }

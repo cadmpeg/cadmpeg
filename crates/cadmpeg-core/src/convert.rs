@@ -84,6 +84,11 @@ pub fn truncate_f64_to_u8(value: f64) -> Option<u8> {
     truncated_within(value, 0.0..256.0).map(|value| value as u8)
 }
 
+/// The integer nearest to `fraction` of 255, for a fraction from zero to one.
+pub fn unit_f64_to_u8(fraction: f64) -> u8 {
+    (fraction * 255.0).round() as u8
+}
+
 /// Truncates a finite `f64` to a `u16` when the result fits.
 pub fn truncate_f64_to_u16(value: f64) -> Option<u16> {
     truncated_within(value, 0.0..65_536.0).map(|value| value as u16)

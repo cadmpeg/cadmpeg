@@ -48,44 +48,8 @@ const NO_MATCH: &str = "its stored shape is not that of its source at its placem
 pub(super) fn is_clone(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "Part::FeaturePython"
         && property(properties, "PathResource").is_none()
-        && property(properties, "Proxy").is_some_and(names_clone)
-}
-
-fn names_clone(proxy: &PropertyRecord) -> bool {
-    proxy.is_python_class("draftobjects.clone", "Clone")
-}
-
-/// The objects of `objects` that are clones outside a CAM job.
-pub(crate) fn clones<'a>(
-    objects: &'a [ObjectRecord],
-    properties: &[PropertyRecord],
-) -> HashSet<&'a str> {
-    let named = properties
-        .iter()
-        .filter(|property| property.name == "Proxy" && names_clone(property))
-        .map(|property| property.owner.as_str())
-        .collect::<HashSet<_>>();
-    if named.is_empty() {
-        return HashSet::new();
-    }
-    let mut owned = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if named.contains(property.owner.as_str()) {
-            owned
-                .entry(property.owner.as_str())
-                .or_default()
-                .push(property);
-        }
-    }
-    objects
-        .iter()
-        .filter(|object| {
-            owned
-                .get(object.id().as_str())
-                .is_some_and(|owned| is_clone(object, owned))
-        })
-        .map(|object| object.id().as_str())
-        .collect()
+        && property(properties, "Proxy")
+            .is_some_and(|proxy| proxy.is_python_class("draftobjects.clone", "Clone"))
 }
 
 /// The clone of `owned`. `settle` compares it with its stored shape.

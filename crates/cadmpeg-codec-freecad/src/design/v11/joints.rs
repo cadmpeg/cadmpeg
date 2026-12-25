@@ -296,7 +296,8 @@ pub(super) fn project(
                             format!(
                                 "distance joint {} names an element whose shape is in another \
                                  document or is not decoded; the joint has the one form that the \
-                                 element types allow at the saved positions",
+                                 element types allow at the saved positions, with the radius that \
+                                 the positions give a cylinder",
                                 record.object()
                             ),
                         ));

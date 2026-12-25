@@ -137,20 +137,12 @@ pub(super) fn transfer_topology_colors(
         )?;
         if bound > 0 || subelements.unbound > 0 {
             plan.appearances.push(Appearance {
-                id: appearance_id,
                 name: Some(format!(
                     "{provider_name} {}{number} appearance",
                     kind.name()
                 )),
-                asset_guid: None,
-                library_id: None,
-                visual_guid: None,
-                physical_token: None,
-                schema: Some(schema.into()),
-                category: None,
-                base_color: Some(decode_color(packed, None)?),
-                textures: Vec::new(),
                 properties: inherited_properties.clone(),
+                ..Appearance::of_color(appearance_id, schema, decode_color(packed, None)?)
             });
         }
     }

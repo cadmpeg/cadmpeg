@@ -125,7 +125,9 @@ fn run(ir: &mut CadIr, scope: &Scope, pairs: &[(u64, &str)]) -> (Restated, Vec<L
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut held = PairBodies::new();
     for (suffix, key) in pairs {
-        pair(&mut held, STREAM, *suffix, &body(key));
+        held.entry((STREAM.to_owned(), *suffix))
+            .and_modify(|held| *held = None)
+            .or_insert_with(|| Some(body(key)));
     }
     // The losses of an archive member's states join the document's losses
     // only after the states are committed.
@@ -239,12 +241,77 @@ fn a_suffix_that_no_pair_names_is_the_one_body_that_the_state_adds() {
         loss.code,
         F3dLossCode::FeatureBaseFeatureStateBodyAssumed.kind()
     );
+    assert!(loss.message.contains("the body entity suffix 7;"));
+}
 
-    // Two such suffixes leave the order of the bodies open.
-    let (mut ir, scope) = document(base(&[7, 8]), &[("base", &["a", "b"])]);
-    let before = ir.design.features[1].clone();
-    run(&mut ir, &scope, &[]);
-    assert_eq!(ir.design.features[1], before);
+#[test]
+fn suffixes_that_no_pair_names_are_the_other_bodies_that_the_state_adds() {
+    for (suffixes, pairs, expected, named) in [
+        (
+            &[7, 8, 9][..],
+            &[][..],
+            &["a", "b", "c"][..],
+            "the body entity suffixes 7, 8, 9, and no record states which body",
+        ),
+        // A pair names one of the bodies, and its suffix keeps its place.
+        (
+            &[7, 8, 9][..],
+            &[(8, "a")][..],
+            &["b", "a", "c"][..],
+            "the body entity suffixes 7, 9, and no record states which body",
+        ),
+        // One suffix is left for the one other body.
+        (
+            &[7, 8, 9][..],
+            &[(7, "c"), (8, "a")][..],
+            &["c", "a", "b"][..],
+            "the body entity suffix 9;",
+        ),
+    ] {
+        let (mut ir, scope) = document(
+            base(suffixes),
+            &[("before", &["x"]), ("base", &["x", "a", "b", "c"])],
+        );
+        let (_, losses) = run(&mut ir, &scope, pairs);
+        let FeatureOperation::Stored { bodies, .. } = &ir.design.features[1].definition.operation
+        else {
+            panic!("expected stored bodies")
+        };
+        let expected = expected.iter().map(|key| body(key)).collect::<Vec<_>>();
+        assert_eq!(bodies.as_deref(), Some(expected.as_slice()));
+        let [loss] = losses.as_slice() else {
+            panic!("expected one loss, got {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            F3dLossCode::FeatureBaseFeatureStateBodyAssumed.kind()
+        );
+        assert!(loss.message.contains(named), "{}", loss.message);
+    }
+}
+
+#[test]
+fn suffixes_that_no_pair_names_stay_native_where_the_state_adds_another_count() {
+    for (suffixes, after, pairs) in [
+        // Fewer bodies than suffixes, then more.
+        (&[7, 8][..], &["x", "a"][..], &[][..]),
+        (&[7, 8][..], &["x", "a", "b", "c"][..], &[][..]),
+        // One other body for two suffixes without a pair.
+        (&[7, 8, 9][..], &["x", "a", "b"][..], &[(7, "a")][..]),
+        // The state before the feature holds the body that a pair names.
+        (&[7, 8][..], &["x", "a"][..], &[(7, "x")][..]),
+        // One suffix twice does not select two bodies.
+        (&[7, 7][..], &["x", "a", "b"][..], &[][..]),
+        // The pairs of a suffix select two bodies.
+        (&[7, 8][..], &["x", "a", "b"][..], &[(7, "a"), (7, "b")][..]),
+    ] {
+        let (mut ir, scope) = document(base(suffixes), &[("before", &["x"]), ("base", after)]);
+        let before = ir.design.features[1].clone();
+        let (restated, found) = run(&mut ir, &scope, pairs);
+        assert_eq!(ir.design.features[1], before);
+        assert!(restated.0.is_empty());
+        assert_eq!(found, losses());
+    }
 }
 
 fn eval_with_base(

@@ -38,7 +38,7 @@ use crate::annotation::hosts::Hosts;
 use crate::annotation::{
     bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
 };
-use crate::design::{clone, is_design_object};
+use crate::design::{draft, is_design_object};
 use crate::facts::{attribute, link_targets, link_text, point, Facts};
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord};
@@ -379,11 +379,11 @@ pub(crate) fn targets_feature(
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
 ) -> bool {
-    let clones = clone::clones(objects, properties);
+    let drafted = draft::features(objects, properties);
     let names = objects
         .iter()
         .filter(|object| {
-            is_design_object(&object.type_name) || clones.contains(object.id().as_str())
+            is_design_object(&object.type_name) || drafted.contains(object.id().as_str())
         })
         .map(|object| id_key(object.id()))
         .collect::<BTreeSet<_>>();

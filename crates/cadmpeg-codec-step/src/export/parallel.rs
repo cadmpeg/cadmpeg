@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parallel-safe topology precomputation and shape-item emission dispatch.
 
-use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::BTreeSet;
 use std::hash::BuildHasher;
 use std::ops::Range;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ForkOptions};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::approximation::{
@@ -115,14 +114,6 @@ impl<'a> Builder<'a> {
                 continue;
             }
 
-            let mut dispatch: Vec<(usize, usize)> = wave_indices
-                .iter()
-                .enumerate()
-                .map(|(slot, &reg_idx)| (slot, reg_idx))
-                .collect();
-            dispatch
-                .sort_unstable_by_key(|&(_, reg_idx)| (Reverse(plan[reg_idx].face_count), reg_idx));
-
             let forks = {
                 let sources = ChunkSources {
                     tables: &self.tables,
@@ -130,26 +121,27 @@ impl<'a> Builder<'a> {
                     helix_surfaces: &self.helix_surfaces,
                     helix_curves: &self.helix_curves,
                 };
-                self.context
-                    .fork_each(workers, &dispatch, |fork_ctx, &(_, reg_idx)| {
-                        let meta = &plan[reg_idx];
+                self.context.fork_each_with(
+                    ForkOptions {
+                        workers,
+                        max_inflight_weight: None,
+                    },
+                    &wave_indices,
+                    |&index| u64_from_index(plan[index].face_count),
+                    |fork_ctx, &index| {
+                        let meta = &plan[index];
                         Some(emit_brep_region_chunk(
                             &sources,
                             fork_ctx,
-                            regions[reg_idx].region.id.as_str(),
+                            regions[index].region.id.as_str(),
                             meta.shells(),
                             meta.is_closed(),
                         ))
-                    })
+                    },
+                )
             };
+            let mut forks = forks.into_iter();
 
-            let mut ordered_results: Vec<Option<cadmpeg_core::decode::Forked<ChunkOutcome<'a>>>> =
-                (0..wave_indices.len()).map(|_| None).collect();
-            for ((slot, _), forked) in dispatch.into_iter().zip(forks) {
-                ordered_results[slot] = Some(forked);
-            }
-
-            let mut wave_pos = 0_usize;
             let Some(&last_wave_reg) = wave_indices.last() else {
                 continue;
             };
@@ -165,10 +157,7 @@ impl<'a> Builder<'a> {
                     cursor += 1;
                     continue;
                 }
-                debug_assert_eq!(wave_indices[wave_pos], cursor);
-                let slot = ordered_results[wave_pos].take();
-                wave_pos += 1;
-                let Some(forked) = slot else {
+                let Some(forked) = forks.next() else {
                     refused_at = Some(cursor);
                     break;
                 };
@@ -401,6 +390,7 @@ impl<'a> Builder<'a> {
         for (id, r) in chunk.curve_refs {
             self.curve_refs.insert(id, map_ref(r));
         }
+        self.consumed_curves.extend(chunk.consumed_curves);
         for (id, mut refs) in chunk.edge_refs {
             for r in &mut refs {
                 *r = map_ref(*r);
@@ -1337,6 +1327,7 @@ struct RegionChunk<'a> {
     emitter: ChunkEmitter,
     surface_refs: FastMap<&'a str, WrittenSurface>,
     curve_refs: FastMap<&'a str, Ref>,
+    consumed_curves: BTreeSet<&'a str>,
     edge_refs: FastMap<&'a str, Vec<Ref>>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
     edge_midpoints: FastMap<&'a str, Ref>,
@@ -1404,6 +1395,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 emitter: ChunkEmitter::new(tables.schema),
                 surface_refs: FastMap::default(),
                 curve_refs: FastMap::default(),
+                consumed_curves: BTreeSet::new(),
                 edge_refs: FastMap::default(),
                 edge_occurrence_refs: FastMap::default(),
                 edge_midpoints: FastMap::default(),
@@ -1505,6 +1497,10 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
 
     fn insert_curve(&mut self, id: &'a str, r: Ref) {
         self.chunk.curve_refs.insert(id, r);
+    }
+
+    fn note_consumed_curve(&mut self, id: &'a str) {
+        self.chunk.consumed_curves.insert(id);
     }
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>> {
