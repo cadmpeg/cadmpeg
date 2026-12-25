@@ -10,7 +10,7 @@ use crate::test_support::test_object_graph::{
 };
 use crate::test_support::test_product::{
     embedded, entity, external, frame, instance, linked_identity, own_identity, plain,
-    representation, stream, tag, with_entity, with_list, DOCUMENT,
+    prefixed_identity, representation, stream, tag, with_entity, with_list, DOCUMENT,
 };
 
 const CATALOG: [&str; 14] = [
@@ -83,20 +83,11 @@ impl Stored {
 
     /// The same record with the 59-byte type identity.
     pub(crate) fn with_wide_type(mut self, number: [u8; 2]) -> Self {
-        let mut identity = vec![0x11, 0x03];
-        identity.extend(TYPES);
-        identity.extend([
-            0x14, 0, 0, 0, 0x12, 0, 0x02, 0x10, 0x80, 0x94, 0x19, 0xd2, 0, 0, 0x42, 0x8a, 0x37,
-            0x80, 0xbb, 0x56, 0, 0x04,
-        ]);
-        identity.extend(number);
-        identity.extend([0, 0x0c]);
-        identity.extend([0; 10]);
-        identity.push(0x04);
-        identity.extend([0; 4]);
-        self.kind = vec![0xe5, 59, 0, 0, 0];
-        self.kind.extend(identity);
-        self.kind.push(0x86);
+        let prefix = [
+            0x80, 0x94, 0x19, 0xd2, 0, 0, 0x42, 0x8a, 0x37, 0x80, 0xbb, 0x56,
+        ];
+        let number = u32::from_be_bytes([0, 0x04, number[0], number[1]]);
+        self.kind = prefixed_identity(TYPES, prefix, number, 0);
         self
     }
 

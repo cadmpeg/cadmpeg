@@ -443,6 +443,7 @@ fn unseeded_nurbs_completion_accepts_only_a_tolerance_certified_coarse_fit() {
         });
     }
 }
+
 #[test]
 fn empty_support_uv_phases_skip_at_local_geometry_work_limit() {
     crate::test_support::with_decode_context(|ctx| {
