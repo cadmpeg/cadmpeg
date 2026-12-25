@@ -8,7 +8,7 @@
 //! and the other bounds the second and is named as the face of that curve.
 
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
@@ -50,11 +50,10 @@ pub(super) fn first_on_left(
         .iter()
         .filter(|entity| entity.sketch == *sketch);
     let curves = entities.filter(|entity| entity.construction != Some(true));
-    let mut curves = curves.filter_map(|entity| match &entity.definition {
-        EntityDefinition::Free(PlanarCurve::Point(_)) | EntityDefinition::Defined { .. } => None,
-        EntityDefinition::Free(curve) => Some(curve),
-    });
-    let PlanarCurve::Line { start, end } = curves.next()? else {
+    let curves = curves.map(|entity| entity.definition.solved_curve());
+    let mut curves = curves.filter(|curve| !matches!(curve, Some(PlanarCurve::Point(_))));
+    // A curve whose form is not solved is the first one all the same.
+    let Some(PlanarCurve::Line { start, end }) = curves.next()? else {
         return None;
     };
     let (start, end) = (place(*start), place(*end));

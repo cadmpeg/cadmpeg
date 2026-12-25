@@ -524,6 +524,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         if let Some(radius) = reader.named_size("D7", &LENGTH, Length::new) {
             let name = cadmpeg_ir::codec_name!("sldprt:thin_fillet_radius");
             native_options.insert(name, NativeOption::Length(radius));
+            reader.out.thin_corners.push(reader.feature.id.clone());
         }
     }
     let travel = sketch

@@ -141,7 +141,7 @@ impl Reader<'_> {
             names.reverse();
         }
         let [outside, inside] = names.map(|name| self.named_size(name, &LENGTH, Length::new));
-        self.inferred("definition.operation.value.output.body.value.thickness");
+        self.inferred("definition.operation.value.output.body.thickness");
         Some(ThinWall::new(Thickness::Offsets { outside, inside }))
     }
 

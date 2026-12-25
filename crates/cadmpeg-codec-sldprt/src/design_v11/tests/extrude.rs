@@ -1797,7 +1797,7 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
     use cadmpeg_ir::design::options::{Thickness, ThinWall};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let sized = |first: &'static str, second: &'static str, named: [u32; 2]| {
+    let headed = |first: &'static str, second: &'static str, named: [u32; 2], unsolved: bool| {
         let dimensions = [("D1", "10"), ("D5", first), ("D6", second), ("D7", "0.5mm")];
         let solid = Solid {
             start: 0.0,
@@ -1811,6 +1811,16 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
         let walls = |objects: &mut Objects<'_>, record: &str, stated: &mut DesignRead| {
             // The profile is the first side of the square alone.
             stated.sketch_entities.truncate(1);
+            if unsolved {
+                // Its first curve is one that the design does not solve.
+                let id = "sldprt:model:sketch-entity#test:native";
+                let entity = SketchEntity::new(
+                    SketchEntityId::mint(id).unwrap(),
+                    stated.sketches[0].id.clone(),
+                    SketchGeometry::native(cadmpeg_core::nonblank_literal!("curve")),
+                );
+                stated.sketch_entities.insert(0, entity);
+            }
             stated.sketches[0].profiles = crate::design_read::sketches::SketchProfiles::default();
             let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
             exact.insert_thin_walls(&lane.id, vec![(at, 3)]);
@@ -1845,6 +1855,7 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
         };
         boss_of("moBossThin_c", &dimensions, Some(solid), walls, names)
     };
+    let sized = |first, second, named| headed(first, second, named, false);
     let sides = |boss: &Boss| match &boss.extrude.output.body {
         Some(BodyForm::Thin(ThinWall {
             thickness:
@@ -1869,6 +1880,8 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
     let radius = cadmpeg_ir::codec_name!("sldprt:thin_fillet_radius");
     assert!(left.extrude.native_options.contains_key(&radius));
     assert!(!left.unread("a dimension that no operand holds"));
+    assert!(left.noted(SldprtLossCode::FeatureThinCornerRadiusRetained));
+    assert_eq!(sides(&headed("8mm", "2mm", [74, 78], true)), None);
     assert_eq!(
         sides(&sized("2mm", "8mm", [78, 74])),
         Some(["D6", "D5"].map(str::to_owned))

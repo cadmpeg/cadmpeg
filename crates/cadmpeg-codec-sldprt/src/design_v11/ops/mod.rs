@@ -63,6 +63,8 @@ pub(super) struct Out {
     sweep_options: Vec<FeatureId>,
     /// The body splits taken to keep every piece.
     split_pieces: Vec<FeatureId>,
+    /// The thin extrusions whose corner radius is a native option.
+    thin_corners: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
     /// The sweeps whose path runs against some of its curves.
     sweep_paths: Vec<FeatureId>,
@@ -334,6 +336,17 @@ impl Out {
                 self.split_pieces.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
+        }
+        if !self.thin_corners.is_empty() {
+            let features = self.thin_corners.iter();
+            notes.push(
+                SldprtLossCode::FeatureThinCornerRadiusRetained.note(format!(
+                "a thin wall has no neutral corner radius; {} thin extrusions keep theirs as the \
+                 native option `sldprt:thin_fillet_radius`: {}",
+                self.thin_corners.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )),
+            );
         }
         if !self.sweep_paths.is_empty() {
             let features = self.sweep_paths.iter();
