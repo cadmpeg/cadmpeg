@@ -50,6 +50,27 @@ pub(crate) fn other_type_row(meta_stream: &str, identity: u64) -> SegmentType {
     )
 }
 
+/// One row of the persistent entity-selection type that lists `identities`.
+pub(crate) fn persistent_selection_row(
+    meta_stream: &str,
+    identities: impl IntoIterator<Item = u64>,
+) -> SegmentType {
+    use crate::records::feature::path_features::pipe::{PERSISTENT_GUID, SELECTION_BASE};
+    let mut row = registered_row(
+        meta_stream,
+        PERSISTENT_GUID,
+        500,
+        "Fusion",
+        BaseTypeGuid::Guid {
+            value: SELECTION_BASE.to_owned().try_into().unwrap(),
+            offset: 0,
+        },
+        identities,
+    );
+    row.set_version(1);
+    row
+}
+
 /// One component naming-space row that registers `identities`.
 pub(crate) fn component_row(
     meta_stream: &str,

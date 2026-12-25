@@ -119,6 +119,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterPositionHistoryBaked,
     /// A mirror keeps the stored plane, because its source names the plane by a record that the writer cannot follow.
     WriterMirrorPlaneBaked,
+    /// An offset plane keeps its place, and the component of its parent plane is not written.
+    WriterPlaneComponentOmitted,
     /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
     WriterSuppressedOccurrenceOmitted,
     /// A component that only suppressed occurrences reach is left out with its bodies and features.
@@ -177,6 +179,7 @@ impl SolidcraftLossCode {
         Self::WriterProductMarkerOmitted,
         Self::WriterPositionHistoryBaked,
         Self::WriterMirrorPlaneBaked,
+        Self::WriterPlaneComponentOmitted,
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
@@ -232,6 +235,7 @@ impl SolidcraftLossCode {
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
             Self::WriterMirrorPlaneBaked => "writer.mirror-plane-baked",
+            Self::WriterPlaneComponentOmitted => "writer.plane-component-omitted",
             Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
             Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
             Self::WriterSuppressedOccurrenceFeatureOmitted => {
@@ -288,6 +292,7 @@ impl SolidcraftLossCode {
             | Self::WriterSketchTextOmitted
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
+            | Self::WriterPlaneComponentOmitted
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
@@ -318,7 +323,8 @@ impl SolidcraftLossCode {
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
             | Self::WriterPositionHistoryBaked
-            | Self::WriterMirrorPlaneBaked => LossTaxonomy::FeatureHistoryRetained,
+            | Self::WriterMirrorPlaneBaked
+            | Self::WriterPlaneComponentOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
             | Self::AssemblyJointLimitsUnread
@@ -447,6 +453,7 @@ mod tests {
                 "writer.product-marker-omitted",
                 "writer.position-history-baked",
                 "writer.mirror-plane-baked",
+                "writer.plane-component-omitted",
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",
