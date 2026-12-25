@@ -445,11 +445,30 @@ fn a_trimmed_constituent_stays_whole_where_its_free_composite_is_not_written() {
             && loss.message.contains("test:model:curve#free")
     }));
     let segments = loose_segments(decode(generated.bytes).ir());
+    // The composite of the body, the edge on the constituent, and the whole
+    // constituent, of which `middle` halves the length.
+    assert_eq!(segments.len(), 3, "{segments:?}");
+    let [middle_at, end_at] = [middle, end].map(|point| {
+        let point = point.get();
+        [point.x, point.y, point.z]
+    });
+    let first = std::array::from_fn(|axis| 2.0 * middle_at[axis] - end_at[axis]);
+    let same = |left: [f64; 3], right: [f64; 3]| {
+        left.iter()
+            .zip(right)
+            .all(|(left, right)| (left - right).abs() <= 1.0e-9)
+    };
+    assert!(
+        segments
+            .iter()
+            .any(|[from, to]| near(*from, start) && near(*to, middle)),
+        "{segments:?}"
+    );
     for stop in [middle, end] {
         assert!(
             segments
                 .iter()
-                .any(|[from, to]| near(*from, start) && near(*to, stop)),
+                .any(|[from, to]| same(*from, first) && near(*to, stop)),
             "{segments:?}"
         );
     }
