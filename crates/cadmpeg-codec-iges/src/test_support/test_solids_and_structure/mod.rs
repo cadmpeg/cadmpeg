@@ -120,17 +120,41 @@ pub(crate) fn explicit_tetrahedron_solid_file_with_options(
     transformed: bool,
     inconsistent_radial_sense: bool,
 ) -> Vec<u8> {
-    explicit_tetrahedron_solid_file_extended(transformed, inconsistent_radial_sense, false)
+    explicit_tetrahedron_solid_file_extended(transformed, inconsistent_radial_sense, Vec::new())
 }
 
 pub(crate) fn explicit_tetrahedron_solid_with_boolean_file() -> Vec<u8> {
-    explicit_tetrahedron_solid_file_extended(false, false, true)
+    explicit_tetrahedron_solid_file_extended(
+        false,
+        false,
+        vec![
+            OwnedTestEntity::new(158, 0, "SPHERE", "00000000", "158,1,2,2,2;"),
+            OwnedTestEntity::new(180, 1, "MIXED", "00000000", "180,3,-55,-57,1;"),
+            OwnedTestEntity::new(184, 1, "ASSEMBLY", "00000200", "184,2,55,57,0,0;"),
+            OwnedTestEntity::new(430, 1, "BREPINST", "00000000", "430,55;"),
+        ],
+    )
+}
+
+/// Two Type 186 solids, at D55 and D57, of one shell.
+pub(crate) fn two_solids_of_one_shell_file() -> Vec<u8> {
+    explicit_tetrahedron_solid_file_extended(
+        false,
+        false,
+        vec![OwnedTestEntity::new(
+            186,
+            0,
+            "SOLID2",
+            "00000000",
+            "186,53,1,0;",
+        )],
+    )
 }
 
 fn explicit_tetrahedron_solid_file_extended(
     transformed: bool,
     inconsistent_radial_sense: bool,
-    with_boolean: bool,
+    more: Vec<OwnedTestEntity>,
 ) -> Vec<u8> {
     let mut entities =
         vec![
@@ -200,14 +224,7 @@ fn explicit_tetrahedron_solid_file_extended(
             "124,1,0,0,10,0,1,0,20,0,0,1,30;",
         ));
     }
-    if with_boolean {
-        entities.extend([
-            OwnedTestEntity::new(158, 0, "SPHERE", "00000000", "158,1,2,2,2;"),
-            OwnedTestEntity::new(180, 1, "MIXED", "00000000", "180,3,-55,-57,1;"),
-            OwnedTestEntity::new(184, 1, "ASSEMBLY", "00000200", "184,2,55,57,0,0;"),
-            OwnedTestEntity::new(430, 1, "BREPINST", "00000000", "430,55;"),
-        ]);
-    }
+    entities.extend(more);
     let transforms: &[(u32, i64)] = if transformed { &[(55, 57)] } else { &[] };
     owned_test_file_with_fields(
         &entities,

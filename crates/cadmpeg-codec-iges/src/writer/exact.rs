@@ -9,11 +9,12 @@ use super::{
 use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
-use cadmpeg_ir::geometry::periods::joint;
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -184,33 +185,17 @@ fn named_pcurve_id(index: &TopologyIndex<'_>, kind: &str, coedge: &Coedge) -> Op
     (!index.pcurves.contains_key(id.as_str())).then_some(id)
 }
 
-/// An edge line or circle on a revolved support, stated as the parameter
-/// line `uv(t) = mid_uv + rate (t - mid)` over its edge range.
+/// An edge line or circle on a revolved support as a parameter line.
 struct Segment<'ir> {
     coedge: &'ir Coedge,
-    range: [f64; 2],
-    mid: f64,
-    mid_uv: Point2,
-    rate: Point2,
+    line: ParameterLine,
     tolerance: f64,
 }
 
 impl Segment<'_> {
-    fn at(&self, parameter: f64) -> Point2 {
-        Point2::new(
-            self.rate.u.mul_add(parameter - self.mid, self.mid_uv.u),
-            self.rate.v.mul_add(parameter - self.mid, self.mid_uv.v),
-        )
-    }
-
     /// The parameters at the coedge's start and end.
     fn ends(&self) -> [Point2; 2] {
-        let [start, end] = self.range.map(|parameter| self.at(parameter));
-        if self.coedge.sense == Sense::Reversed {
-            [end, start]
-        } else {
-            [start, end]
-        }
+        self.line.ends(self.coedge.sense)
     }
 }
 
@@ -236,13 +221,9 @@ fn segment_candidate<'ir>(
     let PcurveGeometry::Line(line) = form.image(carrier, mid)?.pcurve else {
         return None;
     };
-    let (origin, rate) = (line.origin().get(), *line.direction().as_raw());
     let segment = Segment {
         coedge,
-        range,
-        mid,
-        mid_uv: Point2::new(rate.u.mul_add(mid, origin.u), rate.v.mul_add(mid, origin.v)),
-        rate,
+        line: ParameterLine::of(&line, range, mid),
         tolerance: effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge)),
     };
     Some((segment, geometry))
@@ -260,29 +241,14 @@ fn revolved_segment<'ir>(
     let Some((segment, carrier)) = segment_candidate(ctx, index, form, coedge) else {
         return Ok(None);
     };
-    let [start, end] = segment.range;
-    for step in 0..=SEGMENT_SAMPLES {
-        let parameter = (end - start).mul_add(f64::from(step) / f64::from(SEGMENT_SAMPLES), start);
-        let uv = segment.at(parameter);
-        let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx);
-        let on_edge = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-            admission, &carrier, parameter,
-        ))?;
-        let on_support = finite_or_refusal(cadmpeg_ir::eval::model_surface_point(
-            admission,
-            &index.model,
-            &surface.geometry,
-            uv.u,
-            uv.v,
-        ))?;
-        let meets = on_edge
-            .zip(on_support)
-            .is_some_and(|(edge, support)| edge.get().distance(support.get()) <= segment.tolerance);
-        if !meets {
-            return Ok(None);
-        }
-    }
-    Ok(Some(segment))
+    let follows = segment.line.follows(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
+        &index.model,
+        &surface.geometry,
+        &carrier,
+        segment.tolerance,
+    )?;
+    Ok(follows.then_some(segment))
 }
 
 /// The checked parameter line of each coedge in `loops`, by loop, or none
@@ -311,7 +277,7 @@ fn revolved_loop_segments<'ir>(
     Ok(Some(segments))
 }
 
-/// Samples per edge at which the writer checks a computed parameter line.
+/// Samples at which the writer checks a line along a pole.
 const SEGMENT_SAMPLES: u32 = 8;
 
 /// One coedge of a loop on a revolved support: its parameter line and, where
@@ -332,10 +298,7 @@ struct LoopChain<'ir> {
 impl LoopChain<'_> {
     fn shift(&mut self, shift: Point2) {
         for piece in &mut self.pieces {
-            piece.segment.mid_uv = Point2::new(
-                piece.segment.mid_uv.u + shift.u,
-                piece.segment.mid_uv.v + shift.v,
-            );
+            piece.segment.line.shift(shift.into());
             if let Some(pole) = &mut piece.pole {
                 *pole = pole.map(|point| Point2::new(point.u + shift.u, point.v + shift.v));
             }
@@ -411,12 +374,12 @@ fn closed_chain<'ir>(
     segments: Vec<Segment<'ir>>,
 ) -> Result<Option<LoopChain<'ir>>, CodecError> {
     let mut pieces: Vec<Piece<'ir>> = Vec::new();
+    let mut walk = LoopWalk::new(periods);
     for mut segment in segments {
+        let joint = walk.step(segment.ends().map(Into::into));
+        segment.line.shift(joint.shift);
         if let Some(previous) = pieces.last_mut() {
             let [_, end] = previous.segment.ends();
-            let [start, _] = segment.ends();
-            let [du, dv] = joint(end.into(), start.into(), periods).shift;
-            segment.mid_uv = Point2::new(segment.mid_uv.u + du, segment.mid_uv.v + dv);
             let [start, _] = segment.ends();
             match join(ctx, index, surface, end, start, previous.segment.tolerance)? {
                 Join::Coincident => {}
@@ -429,20 +392,21 @@ fn closed_chain<'ir>(
             pole: None,
         });
     }
-    let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
+    let (Some(first), Some(last), Some(closing)) = (pieces.first(), pieces.last(), walk.closing())
+    else {
         return Ok(None);
     };
     let [start, _] = first.segment.ends();
     let [_, end] = last.segment.ends();
-    let turns = joint(start.into(), end.into(), periods).shift;
-    let target = Point2::new(start.u - turns[0], start.v - turns[1]);
+    let turns = closing.shift;
+    let target = Point2::new(start.u + turns[0], start.v + turns[1]);
     let pole = match join(ctx, index, surface, end, target, last.segment.tolerance)? {
         Join::Coincident => None,
         Join::Pole => Some([end, target]),
         Join::Open => return Ok(None),
     };
     let winding = turns.map(|turn| {
-        let whole = (-turn / TAU).round();
+        let whole = (turn / TAU).round();
         if whole >= 1.0 {
             1
         } else if whole <= -1.0 {
@@ -526,12 +490,8 @@ fn piece_pcurves(index: &TopologyIndex<'_>, piece: &Piece<'_>) -> Option<Vec<Pcu
         let range = FiniteVector::from([FiniteReal::new(start)?, FiniteReal::new(end)?]);
         Some((nurbs, range))
     };
-    let [start, end] = segment.range;
-    let (nurbs, range) = line(
-        start,
-        end,
-        [start, end].map(|parameter| segment.at(parameter)),
-    )?;
+    let [start, end] = segment.line.range();
+    let (nurbs, range) = line(start, end, segment.line.ends(Sense::Forward))?;
     let (nurbs, range) = if segment.coedge.sense == Sense::Reversed {
         reverse_nurbs(&nurbs, range).ok()?
     } else {

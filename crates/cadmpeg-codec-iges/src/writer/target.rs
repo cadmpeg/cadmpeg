@@ -72,18 +72,10 @@ fn synthesized_body(
     let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(input.ir, ctx)?;
     let (synthesis, native) = synthesis_and_dispositions(ctx, token, &recovered.document, version)?;
     losses.extend(synthesis.losses.clone());
-    if !recovered.sampled_agreements.is_empty() {
-        losses.push(IgesLossCode::EdgePcurveAgreementSampled.note(format!(
-            "{} recovered edge(s) have coedge curves compared at five parameters; agreement between samples is not established",
-            recovered.sampled_agreements.len()
-        )));
-    }
-    if !recovered.sampled_fits.is_empty() {
-        losses.push(IgesLossCode::EdgePcurveSampledToBspline.note(format!(
-            "{} recovered edge(s) were fitted as B-splines with sampled residual at most {} model length units",
-            recovered.sampled_fits.len(), recovered.residual_limit
-        )));
-    }
+    losses.extend(recovered.sampled.losses(
+        |text| IgesLossCode::EdgePcurveAgreementSampled.note(text),
+        |text| IgesLossCode::EdgePcurveSampledToBspline.note(text),
+    ));
     Ok(super::body(
         synthesis.bytes,
         WritePath::Synthesized { consumption },

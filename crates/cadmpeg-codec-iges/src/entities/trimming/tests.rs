@@ -717,8 +717,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             ctx,
             &candidates[0],
             &index,
-            Point3::new(10.0, 0.0, 0.0),
-            Point3::new(11.0, 0.0, 0.0),
+            [Point3::new(10.0, 0.0, 0.0), Point3::new(11.0, 0.0, 0.0)],
             EPS_BOUNDARY_ENDPOINT_MATCH,
         )
     )
@@ -728,8 +727,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             ctx,
             &candidates[1],
             &index,
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
             EPS_BOUNDARY_ENDPOINT_MATCH,
         ))
         .unwrap()
