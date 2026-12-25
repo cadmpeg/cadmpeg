@@ -621,6 +621,19 @@ const PROJECTED_LINE_IDENTITY: &str = "moPLineProjIdRep_c";
 /// it wraps the identity of one.
 const EXTENSION_NEIGHBOR_IDENTITY: &str = "moSurfExtNeighborIdRep_c";
 
+/// The data of a surface extension (`moExtendRefSurfaceData_c`) that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedExtension {
+    /// Where the data ends: the object of its limit follows.
+    pub(crate) at: usize,
+    /// What each of its edges names.
+    pub(crate) edges: Vec<Option<WalkedEntity>>,
+    /// Whether it ends at the entity that the next object names, not at a distance.
+    pub(crate) up_to: bool,
+    /// Whether the feature makes faces of its own (`moExtensionSurfIdRep_c`).
+    pub(crate) own_faces: bool,
+}
+
 /// One `moFaceRef_c` object read inside an archive walk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WalkedFaceReference {
@@ -797,6 +810,17 @@ pub(crate) struct WalkedList {
     pub(crate) at: usize,
     /// What each member names, where it names an entity.
     pub(crate) members: Vec<Option<WalkedEntity>>,
+}
+
+impl WalkedEntity {
+    /// Whether the entity is a face.
+    pub(crate) fn names_face(&self) -> bool {
+        match self {
+            Self::Face(_) => true,
+            Self::Identity(hop) => !hop.names_edge(),
+            _ => false,
+        }
+    }
 }
 
 /// The classes of the components that a [`WalkedEntity`] states.
@@ -1038,6 +1062,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     /// The number of each feature read, by the position of its tag.
     pub(crate) feature_numbers: LayeredMap<usize, u32>,
+    /// The surface extensions read, in stream order.
+    pub(crate) extensions: Vec<WalkedExtension>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// Where the closing word of each `moCombineBodies_c` object read stands, and that word, in
@@ -1270,6 +1296,7 @@ pub(crate) struct Snapshot {
     handle_value: Option<f64>,
     feature_children: usize,
     feature_numbers: LayeredMap<usize, u32>,
+    extensions: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1363,6 +1390,7 @@ impl<'b> Reader<'b> {
             handle_value: None,
             feature_children: Vec::new(),
             feature_numbers: LayeredMap::default(),
+            extensions: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1503,6 +1531,7 @@ impl<'b> Reader<'b> {
             handle_value: self.handle_value,
             feature_children: self.feature_children.len(),
             feature_numbers: self.feature_numbers.clone(),
+            extensions: self.extensions.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1583,6 +1612,7 @@ impl<'b> Reader<'b> {
         self.handle_value = snapshot.handle_value;
         self.feature_children.truncate(snapshot.feature_children);
         self.feature_numbers = snapshot.feature_numbers;
+        self.extensions.truncate(snapshot.extensions);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);

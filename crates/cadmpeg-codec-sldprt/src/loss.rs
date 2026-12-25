@@ -1071,6 +1071,9 @@ pub(crate) enum SldprtLossCode {
     /// defining component paths supply the boundary, which no stored result
     /// tests.
     DesignPlanarBoundaryDefiningPaths,
+    /// Surface extensions whose method rests on whether they make faces of
+    /// their own.
+    DesignExtensionMethodAssumed,
     /// Scales whose center word the decoder reads as the centroid or the
     /// model origin. Both readings are assumed.
     DesignScaleCenterAssumed,
@@ -1621,6 +1624,7 @@ impl SldprtLossCode {
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
             Self::DesignPatternAxisFromCopies => "design.pattern-axis-from-copies",
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
+            Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -2005,6 +2009,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisContradicted
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignExtensionMethodAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -2242,6 +2247,7 @@ impl SldprtLossCode {
             | Self::DesignPatternAxisContradicted
             | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignExtensionMethodAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -3000,6 +3006,7 @@ mod tests {
                 "design.pattern-axis-contradicted",
                 "design.pattern-axis-from-copies",
                 "design.planar-boundary-defining-paths",
+                "design.extension-method-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
