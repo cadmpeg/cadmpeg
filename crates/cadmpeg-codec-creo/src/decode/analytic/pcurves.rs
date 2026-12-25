@@ -2413,11 +2413,7 @@ pub(in crate::decode) fn bounded_cylinder_circle_parameter_range(
         else {
             continue;
         };
-        let Some([angular, axial]) =
-            crate::surface::cylinder_frame_readers::rotation_cylinder_parameter_bounds(
-                &record.body,
-                frame,
-            )
+        let Some([angular, axial]) = crate::surface::bends::parameter_bounds(&record.body, frame)
         else {
             continue;
         };

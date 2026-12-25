@@ -57,9 +57,7 @@ use cadmpeg_parasolid::deltas::group::GroupReferenceStatus;
 use cadmpeg_parasolid::records::group::GroupSelector;
 use group_record::GroupOrigin;
 
-use cadmpeg_parasolid::xt::attribute::{
-    attribute_facts_with_primary, AttributeFacts, LegalOwnerFlags,
-};
+use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeFacts};
 use cadmpeg_parasolid::xt::graph::{ParsedStreams, StreamView};
 
 use std::collections::BTreeMap;
@@ -1360,12 +1358,22 @@ mod blend_surface_wire_tests {
     }
 }
 
-fn default_legal_owner_flag_count() -> u8 {
+fn default_legal_owner_flag_count() -> usize {
     16
 }
 
-fn is_default_legal_owner_flag_count(value: impl std::borrow::Borrow<u8>) -> bool {
+fn is_default_legal_owner_flag_count(value: impl std::borrow::Borrow<usize>) -> bool {
     *value.borrow() == default_legal_owner_flag_count()
+}
+
+/// The stored bytes of legal-owner flags: one for each flag, then zeros up to
+/// the default count.
+fn legal_owner_flag_bytes(flags: &[bool]) -> impl Iterator<Item = u8> + Clone + '_ {
+    flags
+        .iter()
+        .map(|flag| u8::from(*flag))
+        .chain(std::iter::repeat(0))
+        .take(flags.len().max(default_legal_owner_flag_count()))
 }
 
 /// Named Parasolid attribute class declared in one inflated body stream.
@@ -1393,7 +1401,7 @@ pub(super) struct ParasolidAttributeDefinition {
     /// Optional stream-local field-name-list target.
     pub(super) field_names_xmt: Option<XmtTarget>,
     /// Ordered legal-owner flags.
-    pub(super) legal_owner_flags: LegalOwnerFlags,
+    pub(super) legal_owner_flags: Vec<bool>,
     /// One serialized code for every declared field.
     pub(super) field_codes: Vec<AttributeField>,
     /// Offset of the declaration in the inflated stream.
@@ -1401,7 +1409,7 @@ pub(super) struct ParasolidAttributeDefinition {
 }
 
 #[derive(Serialize)]
-struct ParasolidAttributeDefinitionRef<'a> {
+struct ParasolidAttributeDefinitionRef<'a, F> {
     id: &'a str,
     stream_ordinal: u32,
     xmt: u32,
@@ -1412,9 +1420,9 @@ struct ParasolidAttributeDefinitionRef<'a> {
     type_id: u32,
     action_codes: [AttributeAction; 8],
     field_names_xmt: u32,
-    legal_owner_flags: NativeBytes<[u8; 16]>,
+    legal_owner_flags: F,
     #[serde(skip_serializing_if = "is_default_legal_owner_flag_count")]
-    legal_owner_flag_count: u8,
+    legal_owner_flag_count: usize,
     field_count: usize,
     field_codes: &'a [AttributeField],
     inflated_offset: u64,
@@ -1433,9 +1441,10 @@ impl Serialize for ParasolidAttributeDefinition {
             type_id: self.type_id.get(),
             action_codes: self.action_codes,
             field_names_xmt: XmtTarget::to_wire(self.field_names_xmt),
-            legal_owner_flags: (self.legal_owner_flags.padded()).into(),
-            legal_owner_flag_count: u8::try_from(self.legal_owner_flags.as_slice().len())
-                .map_err(serde::ser::Error::custom)?,
+            legal_owner_flags: NativeBytes::iter_wire(legal_owner_flag_bytes(
+                &self.legal_owner_flags,
+            )),
+            legal_owner_flag_count: self.legal_owner_flags.len(),
             field_count: self.field_codes.len(),
             field_codes: &self.field_codes,
             inflated_offset: self.inflated_offset,
@@ -1467,13 +1476,13 @@ struct ParasolidAttributeDefinitionWire {
     /// Stream-local field-name-list identity; `1` is null.
     field_names_xmt: u32,
     /// Ordered legal-owner flags.
-    legal_owner_flags: NativeBytes<[u8; 16]>,
+    legal_owner_flags: NativeBytes,
     /// Number of legal-owner flags serialized by the definition.
     #[serde(
         default = "default_legal_owner_flag_count",
         skip_serializing_if = "is_default_legal_owner_flag_count"
     )]
-    legal_owner_flag_count: u8,
+    legal_owner_flag_count: usize,
     /// Declared number of fields.
     field_count: usize,
     /// One serialized code for every declared field.
@@ -1486,9 +1495,8 @@ struct ParasolidAttributeDefinitionWire {
 impl From<ParasolidAttributeDefinition> for ParasolidAttributeDefinitionWire {
     fn from(value: ParasolidAttributeDefinition) -> Self {
         Self {
-            legal_owner_flag_count: u8::try_from(value.legal_owner_flags.as_slice().len())
-                .expect("fixture value fits u8"),
-            legal_owner_flags: (value.legal_owner_flags.padded()).into(),
+            legal_owner_flag_count: value.legal_owner_flags.len(),
+            legal_owner_flags: legal_owner_flag_bytes(&value.legal_owner_flags).collect(),
             field_count: value.field_codes.len(),
             id: value.id,
             stream_ordinal: value.stream_ordinal,
@@ -1509,14 +1517,22 @@ impl From<ParasolidAttributeDefinition> for ParasolidAttributeDefinitionWire {
 impl TryFrom<ParasolidAttributeDefinitionWire> for ParasolidAttributeDefinition {
     type Error = &'static str;
     fn try_from(wire: ParasolidAttributeDefinitionWire) -> Result<Self, Self::Error> {
-        let count = usize::from(wire.legal_owner_flag_count);
-        let flags = wire
+        if !wire
             .legal_owner_flags
-            .get(..count)
-            .ok_or("attribute owner flag count exceeds the wire array")?;
-        let legal_owner_flags = LegalOwnerFlags::try_from(flags)?;
-        if wire.legal_owner_flags != legal_owner_flags.padded() {
-            return Err("attribute owner flag padding is nonzero");
+            .iter()
+            .all(|flag| matches!(flag, 0 | 1))
+        {
+            return Err("attribute owner flags must be binary");
+        }
+        let legal_owner_flags = wire
+            .legal_owner_flags
+            .get(..wire.legal_owner_flag_count)
+            .ok_or("attribute owner flag count exceeds the stored flags")?
+            .iter()
+            .map(|flag| *flag == 1)
+            .collect::<Vec<_>>();
+        if !legal_owner_flag_bytes(&legal_owner_flags).eq(wire.legal_owner_flags.iter().copied()) {
+            return Err("attribute owner flags have other bytes than their padding");
         }
         if wire.field_count != wire.field_codes.len() {
             return Err("attribute field count disagrees with field codes");
@@ -2214,8 +2230,7 @@ pub(super) fn parasolid_attribute_facts(
     Ok(facts)
 }
 
-/// Retain the settled attribute-class declarations. A declaration whose
-/// owner-flag extent the native layout does not hold gives no row.
+/// Retain the settled attribute-class declarations.
 pub(super) fn parasolid_attribute_definitions(
     facts: &[(usize, AttributeFacts)],
 ) -> Result<Vec<ParasolidAttributeDefinition>, CodecError> {
@@ -2224,14 +2239,6 @@ pub(super) fn parasolid_attribute_definitions(
         let ordinal = u32::try_from(*stream_ordinal)
             .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
         for class in &facts.classes {
-            let flags = class
-                .legal_owner_flags
-                .iter()
-                .map(|flag| u8::from(*flag))
-                .collect::<Vec<_>>();
-            let Ok(legal_owner_flags) = LegalOwnerFlags::try_from(flags.as_slice()) else {
-                continue;
-            };
             records.push(ParasolidAttributeDefinition {
                 id: parasolid_record_id(
                     *stream_ordinal,
@@ -2250,7 +2257,7 @@ pub(super) fn parasolid_attribute_definitions(
                 type_id: class.type_id,
                 action_codes: class.actions,
                 field_names_xmt: class.field_names_xmt,
-                legal_owner_flags,
+                legal_owner_flags: class.legal_owner_flags.clone(),
                 field_codes: class.field_codes.clone(),
                 inflated_offset: cadmpeg_core::decode::u64_from_index(class.offset),
             });

@@ -32,7 +32,7 @@ pub fn surface_rows(data: &[u8]) {
 
 /// Exercise Creo PSB scalar decoding.
 pub fn scalar(data: &[u8]) {
-    let cache = ScalarCache::from_section_checked(data);
+    let cache = ScalarCache::from_section(data);
     let mut offset = 0usize;
     while offset < data.len() {
         match decode_in_lane(data, offset, &cache) {
