@@ -321,6 +321,12 @@ def format_memory_sample(sample: tuple[float, float]) -> str:
     return f'memory used {used_mib:.0f} MiB, swap used {swap_mib:.0f} MiB'
 
 
+def empty_harness_crates(raw: str | None = None) -> frozenset[str]:
+    """Return the crate names configured in `CI_RUSTC_EMPTY_HARNESS`."""
+    value = os.environ.get('CI_RUSTC_EMPTY_HARNESS', '') if raw is None else raw
+    return frozenset(part.strip() for part in value.split(',') if part.strip())
+
+
 def empty_harness(argv: list[str]) -> list[str]:
     """Return a test harness's rustc command with an empty crate root."""
     return [*(os.devnull if arg.endswith('.rs') else arg for arg in argv), '--cap-lints', 'allow']
@@ -400,7 +406,7 @@ def main() -> int:
     clippy = is_clippy_driver(rustc_argv[0])
     is_test = '--test' in rustc_argv
     kind = ('clippy-' if clippy else '') + ('test' if is_test else 'lib')
-    is_empty = is_test and not clippy and name == os.environ.get('CI_RUSTC_EMPTY_HARNESS')
+    is_empty = is_test and not clippy and name in empty_harness_crates()
     if is_empty:
         rustc_argv = empty_harness(rustc_argv)
         gib = DEPENDENCY_GIB
