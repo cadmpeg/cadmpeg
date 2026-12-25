@@ -1324,24 +1324,6 @@ fn set_parameter_expression_refuses_an_ill_typed_tree() {
     assert_eq!(cache(&document, 1), Some(ParameterValue::Number(real(3.0))));
 }
 
-/// `0.1 + 0.2 - 0.3` leaves a rounding error of 5.6e-17 where the source stores
-/// zero.
-#[test]
-fn a_number_that_cancels_agrees_with_a_stored_zero() {
-    let stored = |value: f64| Value::Number {
-        value: real(value),
-        quantity: Quantity::REAL,
-    };
-    let agrees = |text: &str, value: f64| {
-        let evaluated = value_of(text).unwrap();
-        evaluated.agrees(&stored(value), &Tolerances::default(), false)
-    };
-    assert!(agrees("0.1 + 0.2 - 0.3", 0.0));
-    assert!(!agrees("1e-8", 0.0));
-    assert!(agrees("1e6 + 1e-4", 1e6));
-    assert!(!agrees("1e6 + 1e-2", 1e6));
-}
-
 #[test]
 fn parameter_expression_matches_checks_the_whole_tree_without_a_cache() {
     let length = ValueKind::Quantity(Quantity::LENGTH);
@@ -2003,5 +1985,6 @@ fn configured() -> CadIr {
 
 mod feature_overrides;
 mod state_delta;
+mod stored_values;
 mod unproduced;
 mod wire_form;
