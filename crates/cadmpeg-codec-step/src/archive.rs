@@ -8,6 +8,7 @@ use std::path::Path;
 
 use cadmpeg_container::{ArchiveSnapshot, MemberPath};
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::percent_decoded;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -179,8 +180,9 @@ pub(crate) fn root_references(
                 query,
                 fragment,
             } => {
-                let entry = archive
-                    .entry(&member)
+                let entry = percent_decoded(&member)
+                    .and_then(|name| archive.entry(&name))
+                    .or_else(|| archive.entry(&member))
                     .ok_or("the archive has no such member")?;
                 Ok(reference_note(
                     "internal resource ",

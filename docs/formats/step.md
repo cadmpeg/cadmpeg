@@ -949,8 +949,9 @@ member and cannot leave the archive root. The codec normalizes `.` components,
 processes `..` only
 while a parent member remains, rejects an absolute path, an empty path
 component, or traversal above the root, and treats a URI scheme or network-path
-reference as external. It checks the resulting member name against the archive
-central directory. Root ANCHOR forwarding is resolved before this member
+reference as external. It replaces each `%XX` escape of the resulting path by
+its byte and checks the member name against the archive central directory. When
+no member has that name, it checks the path as written. Root ANCHOR forwarding is resolved before this member
 check. A resolved URI must name an anchor with the same fragment; the anchor
 item is the referenced entity or value, and a URI-valued anchor forwards the
 resolution again. If the target does not meet these rules, the Part 21 result

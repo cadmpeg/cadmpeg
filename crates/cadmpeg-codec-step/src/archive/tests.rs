@@ -419,6 +419,25 @@ fn a_reference_to_an_absent_member_keeps_the_geometry_of_the_root() {
 }
 
 #[test]
+fn a_percent_escape_in_a_reference_names_the_character_of_the_member_name() {
+    let root = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('zip references'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;#10=<my%20part.stp#x>;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
+    let bytes = step_zip(&[
+        (ROOT_NAME, root, CompressionMethod::Stored),
+        ("my part.stp", b"child", CompressionMethod::Stored),
+    ]);
+    let summary = StepCodec::default()
+        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
+        .expect("inspect the root");
+    assert!(summary
+        .notes
+        .iter()
+        .any(|note| note == "internal resource #10 -> my part.stp#x"));
+    assert!(summary.losses.iter().all(
+        |loss| loss.code != crate::loss::StepLossCode::ContainerReferenceUnresolved.kind()
+    ));
+}
+
+#[test]
 fn codec_checks_forwarded_root_references_without_decoding_the_subsidiary() {
     let root = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('zip forwarded reference'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;<target>=<parts/child.p21#target>;ENDSEC;REFERENCE;#10=<#target>;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let bytes = step_zip(&[
