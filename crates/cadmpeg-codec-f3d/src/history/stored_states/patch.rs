@@ -258,10 +258,10 @@ struct Graph {
     multi_counts: FastMap<(u8, usize), u32>,
     /// Number of nodes with count >= 2 in each entity arena.
     duplicate_keys: [usize; ENTITY_ARENAS],
-    /// Single shared reverse index from graph node id to `(arena_id, row)`.
-    /// Falls back to `row_overflow` when more than one row maps to a node.
-    row_slots: Vec<u32>,
-    row_arenas: Vec<u8>,
+    /// Inline 2-slot reverse index from graph node id to `(arena_id, row)`.
+    /// Falls back to `row_overflow` only when 3+ rows map to one node.
+    row_slots: Vec<[u32; 2]>,
+    row_arenas: Vec<[u8; 2]>,
     row_overflow: FastMap<u32, Vec<(u8, u32)>>,
 }
 
@@ -283,8 +283,8 @@ impl Graph {
         self.visit_marks.push(0);
         self.key_arena.push(UNUSED_ARENA);
         self.key_counts.push(0);
-        self.row_slots.push(NO_ROW);
-        self.row_arenas.push(UNUSED_ARENA);
+        self.row_slots.push([NO_ROW, NO_ROW]);
+        self.row_arenas.push([UNUSED_ARENA, UNUSED_ARENA]);
         Ok(node)
     }
 
@@ -294,20 +294,33 @@ impl Graph {
             return;
         }
         let key_idx = index_from_u32(key);
-        match self.row_slots[key_idx] {
+        let slots = &mut self.row_slots[key_idx];
+        match slots[0] {
             NO_ROW => {
-                self.row_slots[key_idx] = row;
-                self.row_arenas[key_idx] = arena;
+                slots[0] = row;
+                self.row_arenas[key_idx][0] = arena;
             }
             MULTI_ROW => {
                 self.row_overflow.entry(key).or_default().push((arena, row));
             }
-            existing => {
-                let existing_arena = self.row_arenas[key_idx];
-                self.row_slots[key_idx] = MULTI_ROW;
-                self.row_arenas[key_idx] = MULTI_ARENA;
-                self.row_overflow
-                    .insert(key, vec![(existing_arena, existing), (arena, row)]);
+            first => {
+                if slots[1] == NO_ROW {
+                    slots[1] = row;
+                    self.row_arenas[key_idx][1] = arena;
+                } else {
+                    let second = slots[1];
+                    let arenas = &mut self.row_arenas[key_idx];
+                    let first_arena = arenas[0];
+                    let second_arena = arenas[1];
+                    slots[0] = MULTI_ROW;
+                    slots[1] = NO_ROW;
+                    arenas[0] = MULTI_ARENA;
+                    arenas[1] = UNUSED_ARENA;
+                    self.row_overflow.insert(
+                        key,
+                        vec![(first_arena, first), (second_arena, second), (arena, row)],
+                    );
+                }
             }
         }
     }
@@ -318,8 +331,9 @@ impl Graph {
             return;
         }
         let key_idx = index_from_u32(key);
-        let slot = &mut self.row_slots[key_idx];
-        match *slot {
+        let slots = &mut self.row_slots[key_idx];
+        let arenas = &mut self.row_arenas[key_idx];
+        match slots[0] {
             NO_ROW => {}
             MULTI_ROW => {
                 if let std::collections::hash_map::Entry::Occupied(mut entry) =
@@ -329,21 +343,38 @@ impl Graph {
                     if let Some(pos) = rows.iter().position(|&pair| pair == (arena, row)) {
                         rows.swap_remove(pos);
                     }
-                    if rows.is_empty() {
-                        entry.remove();
-                        *slot = NO_ROW;
-                        self.row_arenas[key_idx] = UNUSED_ARENA;
-                    } else if rows.len() == 1 {
-                        let (only_arena, only_row) = rows[0];
-                        *slot = only_row;
-                        self.row_arenas[key_idx] = only_arena;
-                        entry.remove();
+                    match rows.len() {
+                        0 => {
+                            entry.remove();
+                            *slots = [NO_ROW, NO_ROW];
+                            *arenas = [UNUSED_ARENA, UNUSED_ARENA];
+                        }
+                        1 => {
+                            let (a0, r0) = rows[0];
+                            *slots = [r0, NO_ROW];
+                            *arenas = [a0, UNUSED_ARENA];
+                            entry.remove();
+                        }
+                        2 => {
+                            let (a0, r0) = rows[0];
+                            let (a1, r1) = rows[1];
+                            *slots = [r0, r1];
+                            *arenas = [a0, a1];
+                            entry.remove();
+                        }
+                        _ => {}
                     }
                 }
             }
-            existing if existing == row && self.row_arenas[key_idx] == arena => {
-                *slot = NO_ROW;
-                self.row_arenas[key_idx] = UNUSED_ARENA;
+            first if first == row && arenas[0] == arena => {
+                slots[0] = slots[1];
+                slots[1] = NO_ROW;
+                arenas[0] = arenas[1];
+                arenas[1] = UNUSED_ARENA;
+            }
+            _ if slots[1] == row && arenas[1] == arena => {
+                slots[1] = NO_ROW;
+                arenas[1] = UNUSED_ARENA;
             }
             _ => {}
         }
@@ -351,10 +382,11 @@ impl Graph {
 
     #[inline]
     fn push_rows_below(&self, arena: u8, key: u32, limit: u32, out: &mut Vec<usize>) {
-        let Some(&slot) = self.row_slots.get(index_from_u32(key)) else {
+        let key_idx = index_from_u32(key);
+        let Some(&slots) = self.row_slots.get(key_idx) else {
             return;
         };
-        match slot {
+        match slots[0] {
             NO_ROW => {}
             MULTI_ROW => {
                 if let Some(rows) = self.row_overflow.get(&key) {
@@ -365,9 +397,13 @@ impl Graph {
                     }
                 }
             }
-            single => {
-                if self.row_arenas[index_from_u32(key)] == arena && single < limit {
-                    out.push(index_from_u32(single));
+            first => {
+                let arenas = self.row_arenas[key_idx];
+                if arenas[0] == arena && first < limit {
+                    out.push(index_from_u32(first));
+                }
+                if slots[1] != NO_ROW && arenas[1] == arena && slots[1] < limit {
+                    out.push(index_from_u32(slots[1]));
                 }
             }
         }
@@ -788,6 +824,21 @@ trait Row: Clone + RewriteIdentities {
     ) -> Result<(), CodecError> {
         Ok(())
     }
+
+    /// Cached interned node id for `edge.curve()` or `vertex.point`, populated
+    /// only after `edges` has inserted referenced ids into `graph`.
+    fn aux_node(&self, _graph: &Graph) -> u32 {
+        NONE_U32
+    }
+
+    /// Cached interned node ids for `[edge.ends.start, edge.ends.end]`.
+    fn end_nodes(&self, _graph: &Graph) -> [u32; 2] {
+        [NONE_U32, NONE_U32]
+    }
+}
+
+fn find_packed(graph: &Graph, id: &str) -> u32 {
+    graph.find(id).map_or(NONE_U32, pack_pos)
 }
 
 macro_rules! entity_rows {
@@ -812,9 +863,59 @@ macro_rules! entity_rows {
     )*};
 }
 entity_rows!(
-    Body; Region => body; Shell => region; Face => shell; Loop; Coedge; Edge; Vertex; Point;
+    Body; Region => body; Shell => region; Face => shell; Loop; Coedge; Point;
     Surface; Curve; Pcurve;
 );
+
+impl Row for Edge {
+    fn key(&self) -> Option<&str> {
+        Some(self.id.as_str())
+    }
+
+    fn edges(
+        &self,
+        ctx: &DecodeContext<'_>,
+        graph: &mut Graph,
+        key: usize,
+        edges: &mut Vec<Link>,
+    ) -> Result<(), CodecError> {
+        depends(ctx, graph, key, self.id.as_str(), self, edges)
+    }
+
+    fn aux_node(&self, graph: &Graph) -> u32 {
+        self.curve()
+            .map_or(NONE_U32, |id| find_packed(graph, id.as_str()))
+    }
+
+    fn end_nodes(&self, graph: &Graph) -> [u32; 2] {
+        self.ends.as_ref().map_or([NONE_U32, NONE_U32], |ends| {
+            [
+                find_packed(graph, ends.start.as_str()),
+                find_packed(graph, ends.end.as_str()),
+            ]
+        })
+    }
+}
+
+impl Row for Vertex {
+    fn key(&self) -> Option<&str> {
+        Some(self.id.as_str())
+    }
+
+    fn edges(
+        &self,
+        ctx: &DecodeContext<'_>,
+        graph: &mut Graph,
+        key: usize,
+        edges: &mut Vec<Link>,
+    ) -> Result<(), CodecError> {
+        depends(ctx, graph, key, self.id.as_str(), self, edges)
+    }
+
+    fn aux_node(&self, graph: &Graph) -> u32 {
+        find_packed(graph, self.point.as_str())
+    }
+}
 
 macro_rules! native_rows {
     ($($type:ident => $owner:ident;)*) => {$(
@@ -905,6 +1006,10 @@ struct Arena {
     kept_nodes: Vec<u32>,
     /// Whether each row is a subset curve.
     subsets: Vec<bool>,
+    /// Cached interned node of `edge.curve()` (arena 6) or `vertex.point` (arena 7).
+    aux_nodes: Vec<u32>,
+    /// Cached interned nodes of `[edge.ends.start, edge.ends.end]` (arena 6).
+    end_nodes: Vec<[u32; 2]>,
 }
 
 impl Arena {
@@ -1327,6 +1432,8 @@ impl Arena {
                     }
                 }
 
+                let track_aux = matches!(arena_id, 6 | 7);
+                let track_ends = arena_id == 6;
                 let prefix_edges = prefix_len
                     .checked_sub(1)
                     .map_or(0, |before| index_from_u32(self.ends[before]));
@@ -1338,10 +1445,26 @@ impl Arena {
                 let old_tail_ends = self.ends.split_off(prefix_len);
                 let old_tail_edges = self.edges.split_off(prefix_edges);
                 let old_tail_subsets = self.subsets.split_off(prefix_len);
+                let old_tail_aux = if track_aux {
+                    self.aux_nodes.split_off(prefix_len)
+                } else {
+                    Vec::new()
+                };
+                let old_tail_end_nodes = if track_ends {
+                    self.end_nodes.split_off(prefix_len)
+                } else {
+                    Vec::new()
+                };
 
                 self.keys.reserve(seg_rows);
                 self.subsets.reserve(seg_rows);
                 self.ends.reserve(seg_rows);
+                if track_aux {
+                    self.aux_nodes.reserve(seg_rows);
+                }
+                if track_ends {
+                    self.end_nodes.reserve(seg_rows);
+                }
 
                 let mut matched_segments = Vec::with_capacity(segments.len());
                 let mut cursor = prefix_len;
@@ -1354,6 +1477,14 @@ impl Arena {
                             self.keys.extend_from_slice(&old_tail_keys[rel..rel + l]);
                             self.subsets
                                 .extend_from_slice(&old_tail_subsets[rel..rel + l]);
+                            if track_aux {
+                                self.aux_nodes
+                                    .extend_from_slice(&old_tail_aux[rel..rel + l]);
+                            }
+                            if track_ends {
+                                self.end_nodes
+                                    .extend_from_slice(&old_tail_end_nodes[rel..rel + l]);
+                            }
                             let old_e_start = rel
                                 .checked_sub(1)
                                 .map_or(0, |b| index_from_u32(old_tail_ends[b]) - prefix_edges);
@@ -1402,6 +1533,12 @@ impl Arena {
                                     self.keys.push(key_u32);
                                     self.edges.extend_from_slice(added);
                                     self.subsets.push(row.subset());
+                                    if track_aux {
+                                        self.aux_nodes.push(row.aux_node(graph));
+                                    }
+                                    if track_ends {
+                                        self.end_nodes.push(row.end_nodes(graph));
+                                    }
                                 } else {
                                     let old_idx = index_from_u32(origin);
                                     let rel = old_idx - prefix_len;
@@ -1412,6 +1549,12 @@ impl Arena {
                                     let end = index_from_u32(old_tail_ends[rel]) - prefix_edges;
                                     self.edges.extend_from_slice(&old_tail_edges[start..end]);
                                     self.subsets.push(old_tail_subsets[rel]);
+                                    if track_aux {
+                                        self.aux_nodes.push(old_tail_aux[rel]);
+                                    }
+                                    if track_ends {
+                                        self.end_nodes.push(old_tail_end_nodes[rel]);
+                                    }
                                 }
                                 self.ends
                                     .push(id_from_index(self.edges.len()).ok_or_else(too_many)?);
@@ -1439,10 +1582,14 @@ impl Arena {
                 if origins_vec.len() != rows.len() {
                     return Err(mismatch());
                 }
+                let track_aux = matches!(arena_id, 6 | 7);
+                let track_ends = arena_id == 6;
                 let old_keys = std::mem::take(&mut self.keys);
                 let old_edges = std::mem::take(&mut self.edges);
                 let old_ends = std::mem::take(&mut self.ends);
                 let old_subsets = std::mem::take(&mut self.subsets);
+                let old_aux = std::mem::take(&mut self.aux_nodes);
+                let old_end_nodes = std::mem::take(&mut self.end_nodes);
 
                 let mut reused = Vec::new();
                 reused.resize(old_keys.len(), false);
@@ -1451,6 +1598,12 @@ impl Arena {
                 self.edges.reserve(old_edges.len());
                 self.ends.reserve(rows.len());
                 self.subsets.reserve(rows.len());
+                if track_aux {
+                    self.aux_nodes.reserve(rows.len());
+                }
+                if track_ends {
+                    self.end_nodes.reserve(rows.len());
+                }
 
                 for (&origin, row) in origins_vec.iter().zip(rows) {
                     if origin == NEW {
@@ -1470,6 +1623,12 @@ impl Arena {
                         self.keys.push(key_u32);
                         self.edges.extend_from_slice(added);
                         self.subsets.push(row.subset());
+                        if track_aux {
+                            self.aux_nodes.push(row.aux_node(graph));
+                        }
+                        if track_ends {
+                            self.end_nodes.push(row.end_nodes(graph));
+                        }
                     } else {
                         let before = index_from_u32(origin);
                         if reused.get(before).is_none_or(|&used| used) {
@@ -1483,6 +1642,12 @@ impl Arena {
                         let end = index_from_u32(old_ends[before]);
                         self.edges.extend_from_slice(&old_edges[start..end]);
                         self.subsets.push(old_subsets[before]);
+                        if track_aux {
+                            self.aux_nodes.push(old_aux[before]);
+                        }
+                        if track_ends {
+                            self.end_nodes.push(old_end_nodes[before]);
+                        }
                     }
                     self.ends
                         .push(id_from_index(self.edges.len()).ok_or_else(too_many)?);
@@ -1514,15 +1679,25 @@ impl Arena {
                 })
             }
             None => {
+                let track_aux = matches!(arena_id, 6 | 7);
+                let track_ends = arena_id == 6;
                 let old_keys = std::mem::take(&mut self.keys);
                 let old_edges = std::mem::take(&mut self.edges);
                 let old_ends = std::mem::take(&mut self.ends);
                 let old_subsets = std::mem::take(&mut self.subsets);
+                self.aux_nodes.clear();
+                self.end_nodes.clear();
 
                 self.keys.reserve(rows.len());
                 self.edges.reserve(old_edges.len());
                 self.ends.reserve(rows.len());
                 self.subsets.reserve(rows.len());
+                if track_aux {
+                    self.aux_nodes.reserve(rows.len());
+                }
+                if track_ends {
+                    self.end_nodes.reserve(rows.len());
+                }
 
                 for row in rows {
                     let (key, key_u32) = match row.key() {
@@ -1541,6 +1716,12 @@ impl Arena {
                     self.keys.push(key_u32);
                     self.edges.extend_from_slice(added);
                     self.subsets.push(row.subset());
+                    if track_aux {
+                        self.aux_nodes.push(row.aux_node(graph));
+                    }
+                    if track_ends {
+                        self.end_nodes.push(row.end_nodes(graph));
+                    }
                     self.ends
                         .push(id_from_index(self.edges.len()).ok_or_else(too_many)?);
                 }
@@ -2656,7 +2837,7 @@ impl Patch {
             };
             for &node_u32 in nodes.as_slice() {
                 let node = index_from_u32(node_u32);
-                let Some(&slot) = self.graph.row_slots.get(node) else {
+                let Some(&slots) = self.graph.row_slots.get(node) else {
                     continue;
                 };
                 let mut push_pair = |arena_tag: u8, row: u32| {
@@ -2689,7 +2870,7 @@ impl Patch {
                         _ => {}
                     }
                 };
-                match slot {
+                match slots[0] {
                     NO_ROW => {}
                     MULTI_ROW => {
                         if let Some(pairs) = self.graph.row_overflow.get(&node_u32) {
@@ -2698,8 +2879,12 @@ impl Patch {
                             }
                         }
                     }
-                    row => {
-                        push_pair(self.graph.row_arenas[node], row);
+                    first => {
+                        let arenas = self.graph.row_arenas[node];
+                        push_pair(arenas[0], first);
+                        if slots[1] != NO_ROW {
+                            push_pair(arenas[1], slots[1]);
+                        }
                     }
                 }
             }
@@ -3171,11 +3356,11 @@ mod tests {
         graph.remove_row(0, 2, 10);
         graph.remove_row(0, 2, 7);
         graph.remove_row(1, 2, 4);
-        assert_eq!(graph.row_slots[2], 3);
-        assert_eq!(graph.row_arenas[2], 0);
+        assert_eq!(graph.row_slots[2], [3, NO_ROW]);
+        assert_eq!(graph.row_arenas[2], [0, UNUSED_ARENA]);
         assert!(graph.row_overflow.is_empty());
         graph.remove_row(0, 2, 3);
-        assert_eq!(graph.row_slots[2], NO_ROW);
+        assert_eq!(graph.row_slots[2], [NO_ROW, NO_ROW]);
 
         // Seed 0 -> 1 -> 2, and 0 -> 3 -> 4; node 5 starts unreachable.
         graph.link(&[(0, 1), (1, 2), (0, 3), (3, 4)]);
@@ -3279,5 +3464,40 @@ mod tests {
 
         // Same seed set as before with no edits -> Unchanged.
         assert_eq!(graph.reach(&[0]), ReachDelta::Unchanged);
+    }
+
+    #[test]
+    fn graph_inline_two_slot_and_three_slot_overflow() {
+        let mut graph = Graph::default();
+        let node = graph.node("n0").unwrap();
+        graph.insert_row(0, pack_pos(node), 10);
+        assert_eq!(graph.row_slots[node], [10, NO_ROW]);
+        assert_eq!(graph.row_arenas[node], [0, UNUSED_ARENA]);
+        assert!(graph.row_overflow.is_empty());
+
+        graph.insert_row(1, pack_pos(node), 20);
+        assert_eq!(graph.row_slots[node], [10, 20]);
+        assert_eq!(graph.row_arenas[node], [0, 1]);
+        assert!(graph.row_overflow.is_empty());
+
+        graph.insert_row(2, pack_pos(node), 30);
+        assert_eq!(graph.row_slots[node], [MULTI_ROW, NO_ROW]);
+        assert_eq!(
+            graph.row_overflow.get(&pack_pos(node)).map(Vec::len),
+            Some(3)
+        );
+
+        graph.remove_row(1, pack_pos(node), 20);
+        assert!(graph.row_overflow.is_empty());
+        assert_ne!(graph.row_slots[node][0], MULTI_ROW);
+        assert_ne!(graph.row_slots[node][1], NO_ROW);
+
+        graph.remove_row(0, pack_pos(node), 10);
+        assert_eq!(graph.row_slots[node], [30, NO_ROW]);
+        assert_eq!(graph.row_arenas[node], [2, UNUSED_ARENA]);
+
+        graph.remove_row(2, pack_pos(node), 30);
+        assert_eq!(graph.row_slots[node], [NO_ROW, NO_ROW]);
+        assert_eq!(graph.row_arenas[node], [UNUSED_ARENA, UNUSED_ARENA]);
     }
 }
