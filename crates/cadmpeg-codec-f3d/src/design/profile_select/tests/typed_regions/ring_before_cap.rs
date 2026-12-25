@@ -8,7 +8,6 @@ use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) type SketchPoint = (f64, f64);
