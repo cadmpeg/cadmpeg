@@ -290,6 +290,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/check-build-reuse.py
 
+      - name: Upload rustc telemetry
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustc-telemetry-lint
+          path: ${{ runner.temp }}/cadmpeg-telemetry
+          if-no-files-found: ignore
+
   # A change to one codec runs two shards on separate runners: the codec's unit
   # tests, and everything else. Any wider change runs one `workspace` shard.
   test-shards:
@@ -303,6 +311,9 @@ jobs:
       CI_TEST_SHARD: ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -340,7 +351,7 @@ jobs:
         # on `main` from the same files. Without such a save the job compiles
         # them. `main` and the nightly run always do.
         id: crates
-        if: github.event_name == 'pull_request' && matrix.shard != 'workspace'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' && startsWith(needs.changes.outputs.codec_scope, '["') && !contains(needs.changes.outputs.codec_scope, ',')
         run: python3 scripts/ci_crate_reuse.py key >> "$GITHUB_OUTPUT"
 
       - name: Restore the crates below the codec
@@ -357,6 +368,79 @@ jobs:
       - name: Mark the files of the restored crates as unchanged
         if: steps.saved.outputs.cache-hit == 'true'
         run: python3 scripts/ci_crate_reuse.py restore
+
+      - name: Record cache and queue telemetry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_KEY: ${{ steps.crates.outputs.key }}
+          CACHE_HIT: ${{ steps.saved.outputs.cache-hit }}
+          JOB_DISPLAY_NAME: ${{ matrix.shard }} tests (stable)
+        run: |
+          python3 - <<'PYTHON'
+          from datetime import datetime
+          import json
+          import os
+          import subprocess
+
+          def gh_json(endpoint: str):
+              result = subprocess.run(
+                  ["gh", "api", endpoint],
+                  check=True,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  timeout=15,
+              )
+              return json.loads(result.stdout)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          cache_key = os.environ.get("CACHE_KEY", "")
+          cache_hit = os.environ.get("CACHE_HIT", "")
+          if not cache_key:
+              save_status = "not requested"
+          elif cache_hit == "true":
+              save_status = "hit"
+          else:
+              try:
+                  runs = gh_json(f"repos/{repo}/actions/workflows/crate-saves.yml/runs?per_page=10").get("workflow_runs", [])
+                  active = [r for r in runs if r.get("status") in {"in_progress", "queued", "waiting", "pending", "requested"}]
+                  if active:
+                      run = active[0]
+                      save_status = f"miss (save still building: run {run['id']} {run['status']})"
+                  elif runs:
+                      run = runs[0]
+                      save_status = f"miss (evicted or absent; latest save run {run['id']} {run.get('conclusion')} at {run.get('updated_at')})"
+                  else:
+                      save_status = "miss (evicted or absent)"
+              except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+                  save_status = "miss (save status unavailable)"
+
+          queue_wait = "unavailable"
+          try:
+              run_id = os.environ["GITHUB_RUN_ID"]
+              attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+              job_name = os.environ["JOB_DISPLAY_NAME"]
+              jobs = gh_json(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100").get("jobs", [])
+              job = next((item for item in jobs if item.get("name") == job_name), None)
+              if job and job.get("created_at") and job.get("started_at"):
+                  created = datetime.fromisoformat(job["created_at"].replace("Z", "+00:00"))
+                  started = datetime.fromisoformat(job["started_at"].replace("Z", "+00:00"))
+                  queue_wait = f"{max(0, int((started - created).total_seconds()))}s"
+          except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+              pass
+
+          print(f"crate-saves: {save_status}; queue wait: {queue_wait}")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as summary:
+                  summary.write(
+                      "### Cache and queue telemetry\n\n"
+                      "| Metric | Value |\n"
+                      "| --- | --- |\n"
+                      f"| `crate-saves` | {save_status} |\n"
+                      f"| Job queue wait | {queue_wait} |\n"
+                  )
+          PYTHON
 
       - name: Fetch external Fusion history fixtures
         # The Fusion codec's unit tests read them.
@@ -444,6 +528,18 @@ jobs:
         # would pay for the whole workspace again.
         run: python3 scripts/ci_cargo.py test --doc
 
+      - name: Layout tables
+        if: needs.changes.outputs.layout == 'true' && matrix.shard != 'codec'
+        run: cargo test -q -p cadmpeg-layout-tables
+
+      - name: Upload rustc and test telemetry
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustc-telemetry-linux-${{ matrix.shard }}
+          path: ${{ runner.temp }}/cadmpeg-telemetry
+          if-no-files-found: ignore
+
   # The branch rule requires this check by name, and GitHub counts a skipped
   # required check as passed. `always()` keeps the job from being skipped when
   # a shard fails or the run is cancelled.
@@ -460,7 +556,7 @@ jobs:
 
   features:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || ((needs.changes.outputs.schema == 'true' || needs.changes.outputs.sldprt_cli == 'true' || needs.changes.outputs.step_cli == 'true' || needs.changes.outputs.layout == 'true') && github.event.pull_request.draft != true)) }}
+    if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || ((needs.changes.outputs.schema == 'true' || needs.changes.outputs.sldprt_cli == 'true' || needs.changes.outputs.step_cli == 'true' || (needs.changes.outputs.layout == 'true' && needs.changes.outputs.rust != 'true')) && github.event.pull_request.draft != true)) }}
     name: schema / feature gates (stable)
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -512,7 +608,7 @@ jobs:
         run: cargo test -q -p cadmpeg --no-default-features --features step --test integration delayed_step_archive_root_inspects_and_loads_with_step
 
       - name: Layout tables
-        if: needs.changes.outputs.layout == 'true'
+        if: needs.changes.outputs.layout == 'true' && needs.changes.outputs.rust != 'true'
         run: cargo test -q -p cadmpeg-layout-tables
 
   fuzz:
@@ -739,6 +835,14 @@ jobs:
           pkill -x cargo || true
           pkill -x rustc || true
           pkill -f '/target/debug/deps/' || true
+
+      - name: Upload rustc and test telemetry
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rustc-telemetry-${{ runner.os }}
+          path: ${{ runner.temp }}/cadmpeg-telemetry
+          if-no-files-found: ignore
 
   # RustSec advisory scan of a changed dependency tree; audit.yml scans daily.
   audit:

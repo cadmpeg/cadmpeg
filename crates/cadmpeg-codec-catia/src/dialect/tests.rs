@@ -9,7 +9,8 @@ use super::{
     DECLARED_SERVICE_PACK, DECLARED_VERSION,
 };
 use crate::test_support::test_container::{
-    outer_body_catpart, outer_container_catpart, summary_preview_segment,
+    outer_body_catpart, outer_container_catpart, outer_package_catpart, summary_preview_segment,
+    summary_property_sets,
 };
 use crate::variant::Variant;
 use cadmpeg_core::dialect::Admission;
@@ -137,7 +138,8 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
 
 #[test]
 fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
-    let bytes = outer_body_catpart(&summary_preview_segment());
+    let props = summary_property_sets(true);
+    let bytes = outer_package_catpart(&[("CATPropertySets", &props)]);
     let scan = crate::test_support::scan_service(bytes.as_slice());
     let matched = classify_service(&scan);
 
@@ -149,4 +151,17 @@ fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
 
     assert_eq!(matched.dialect().as_str(), "catia:unknown");
     assert_eq!(matched.admission(), &Admission::Residual);
+
+    // A release tuple without `<HotFix>` omits `last_save_hot_fix`.
+    let no_hf_props = summary_property_sets(false);
+    let no_hf = outer_package_catpart(&[("CATPropertySets", &no_hf_props)]);
+    let no_hf_matched = classify_service(&crate::test_support::scan_service(no_hf.as_slice()));
+    assert_eq!(no_hf_matched.declared()[DECLARED_RELEASE], "12");
+    assert!(!no_hf_matched.declared().contains_key(DECLARED_HOT_FIX));
+
+    // A `FINJPL 0x01010003` segment without an outer `CATPropertySets` stream declares nothing.
+    let finjpl_only = outer_body_catpart(&summary_preview_segment());
+    let finjpl_matched =
+        classify_service(&crate::test_support::scan_service(finjpl_only.as_slice()));
+    assert!(finjpl_matched.declared().is_empty());
 }

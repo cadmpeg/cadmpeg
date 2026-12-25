@@ -631,47 +631,14 @@ enum NurbsBoundaryKind {
 fn extrusion_plane_boundary_curve(
     nurbs: &NurbsSurface,
     surface_id: u32,
-    curve_row_id: u32,
     plane: PlaneEquation,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<(CurveGeometry, NurbsBoundaryKind)> {
-    if let Some(geometry) = nurbs_plane_boundary_curve(nurbs, surface_id, plane, refusal) {
+    if let Some(geometry) = nurbs_plane_boundary_curve(nurbs, plane) {
         return Some((geometry, NurbsBoundaryKind::ExtrusionPlane));
     }
-    let refused = refusal.take_records();
-    let mut fallback_losses = Vec::new();
-    let fallback =
-        cubic_extrusion_plane_generator_curve(nurbs, surface_id, plane, &mut fallback_losses)
-            .map(|geometry| (geometry, NurbsBoundaryKind::ExtrusionPlaneSectionGenerator));
-    if fallback.is_none() {
-        losses.extend(fallback_losses);
-        note_boundary_lane_records(curve_row_id, &refused, losses);
-    }
-    fallback
-}
-
-fn note_refused_boundary_lanes(
-    curve_row_id: u32,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    let records = refusal.take_records();
-    note_boundary_lane_records(curve_row_id, &records, losses);
-}
-
-fn note_boundary_lane_records(
-    curve_row_id: u32,
-    records: &[String],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    for record in records {
-        let message = format!(
-            "VisibGeom curve-topology row {curve_row_id} states no NURBS boundary carrier: \
-         {record}"
-        );
-        losses.push(crate::loss::CreoLossCode::NurbsBoundaryCarrierUnresolved.note(message));
-    }
+    cubic_extrusion_plane_generator_curve(nurbs, surface_id, plane, losses)
+        .map(|geometry| (geometry, NurbsBoundaryKind::ExtrusionPlaneSectionGenerator))
 }
 
 pub(in super::super) fn transfer_nurbs_boundary_curves(
@@ -717,8 +684,6 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         let Some(second_geometry) = geometry(second.id) else {
             continue;
         };
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        let refusal = &mut refusal;
         let resolved = match (first.kind, second.kind, first_geometry, second_geometry) {
             (
                 crate::surface::SurfaceKind::Extrusion(_),
@@ -732,7 +697,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
                     origin: [origin.x, origin.y, origin.z],
                     normal: [normal.x, normal.y, normal.z],
                 };
-                extrusion_plane_boundary_curve(nurbs, first.id, row.id, plane, refusal, losses)
+                extrusion_plane_boundary_curve(nurbs, first.id, plane, losses)
             }
             (
                 crate::surface::SurfaceKind::Plane,
@@ -746,25 +711,18 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
                     origin: [origin.x, origin.y, origin.z],
                     normal: [normal.x, normal.y, normal.z],
                 };
-                extrusion_plane_boundary_curve(nurbs, second.id, row.id, plane, refusal, losses)
+                extrusion_plane_boundary_curve(nurbs, second.id, plane, losses)
             }
             (
                 crate::surface::SurfaceKind::Extrusion(_),
                 crate::surface::SurfaceKind::Extrusion(_),
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(first_nurbs)),
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(second_nurbs)),
-            ) => shared_extrusion_generator_curve(
-                first_nurbs,
-                first.id,
-                second_nurbs,
-                second.id,
-                refusal,
-            )
-            .map(|geometry| (geometry, NurbsBoundaryKind::SharedExtrusionGenerator)),
+            ) => shared_extrusion_generator_curve(first_nurbs, second_nurbs)
+                .map(|geometry| (geometry, NurbsBoundaryKind::SharedExtrusionGenerator)),
             _ => None,
         };
         let Some((geometry, kind)) = resolved else {
-            note_refused_boundary_lanes(row.id, refusal, losses);
             continue;
         };
         if let Some(boundary_endpoints) = nonperiodic_nurbs_endpoint_points(ctx, &geometry)? {
@@ -1454,29 +1412,6 @@ mod tests {
 
         assert!(result.ids.is_empty());
         assert!(ir.geometry.curves.is_empty());
-    }
-
-    #[test]
-    fn refused_boundary_lanes_name_the_curve_topology_row_and_continue() {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        refusal.note(
-            "creo VisibGeom surface row 7 boundary curve record",
-            &cadmpeg_ir::geometry::nurbs::NurbsError::Structure("knot vector".to_owned()),
-        );
-        let mut losses = Vec::new();
-
-        super::note_refused_boundary_lanes(41, &mut refusal, &mut losses);
-
-        let [note] = losses.as_slice() else {
-            panic!("one loss note per refused record");
-        };
-        assert_eq!(
-            note.code,
-            crate::loss::CreoLossCode::NurbsBoundaryCarrierUnresolved.kind()
-        );
-        assert!(note.message.contains("row 41"), "{}", note.message);
-        assert!(note.message.contains("surface row 7"), "{}", note.message);
-        assert!(refusal.take_records().is_empty());
     }
 
     #[test]
