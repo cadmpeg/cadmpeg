@@ -152,11 +152,16 @@ pub(crate) struct ExactProfiles {
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     /// The display dimensions that the walk of each lane read.
     displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
+    /// The numbers of the child features that each feature object of each lane
+    /// names, by its own number.
+    children: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The body mirrors that the walk of each lane read.
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
     /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
+    /// What the components of each object list of a fillet name, by lane.
+    fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
     /// The lists of the edge references of each lane, by the place of their
     /// marker.
     edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
@@ -389,6 +394,53 @@ impl ExactProfiles {
             .collect()
     }
 
+    /// Keep the child features that the objects of the lane `lane` name.
+    pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
+        self.children.insert(lane.to_owned(), children);
+    }
+
+    /// The numbers of the child features that the object of the feature with
+    /// the number `feature` names in the lane `lane`. None where two objects
+    /// differ.
+    pub(crate) fn children(&self, lane: &str, feature: u32) -> &[u32] {
+        let held = self.children.get(lane).into_iter().flatten();
+        let mut held = held.filter(|(owner, _)| *owner == feature);
+        let first = held.next().map_or(&[][..], |(_, children)| children);
+        if held.all(|(_, other)| other == first) {
+            first
+        } else {
+            &[]
+        }
+    }
+
+    /// The edges that the components in `span` of the lane `lane` name, each
+    /// by the lists of its faces. `None` where a component names another kind
+    /// of entity or one that the walk did not read, or the walk stopped
+    /// before the end of the span.
+    pub(crate) fn edges_in(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        use crate::carchive::reader::WalkedEntity;
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let entities = self.entities.get(lane)?;
+        let first = entities.partition_point(|(end, _)| *end <= span.start);
+        let held = entities[first..].iter();
+        held.take_while(|(end, _)| *end <= span.end)
+            .map(|(_, entity)| entity.as_ref())
+            .map(|entity| {
+                entity.filter(|entity| match entity {
+                    WalkedEntity::Edge(_) | WalkedEntity::Beside(_) => true,
+                    WalkedEntity::Identity(hop) => hop.names_edge(),
+                    _ => false,
+                })
+            })
+            .collect()
+    }
+
     /// Keep the body mirrors that the walk of the lane `lane` read.
     pub(crate) fn insert_mirrors(
         &mut self,
@@ -446,6 +498,30 @@ impl ExactProfiles {
         let mut holes = holes.filter(|(hole, ..)| *hole == object);
         let (_, at, count) = *holes.next().filter(|_| holes.next().is_none())?;
         self.bodies_at(lane, at, count)
+    }
+
+    /// Keep what the object lists of the fillets of the lane `lane` name.
+    pub(crate) fn insert_fillet_lists(
+        &mut self,
+        lane: &str,
+        lists: Vec<crate::carchive::reader::WalkedList>,
+    ) {
+        self.fillet_lists.insert(lane.to_owned(), lists);
+    }
+
+    /// What the object lists of the fillet in `span` of the lane `lane` name,
+    /// each member in order. `None` where the walk stopped in the object.
+    pub(crate) fn fillet_lists(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&[Option<crate::carchive::reader::WalkedEntity>]>> {
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let lists = self.fillet_lists.get(lane)?.iter();
+        let own = lists.filter(|list| span.contains(&list.at));
+        Some(own.map(|list| list.members.as_slice()).collect())
     }
 
     /// Whether the walk of the lane `lane` stopped before the end of `span`.

@@ -2852,7 +2852,11 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
-    ir.source = Some(crate::assemble::source_meta(scan, matched)?);
+    ir.source = Some(crate::assemble::source_meta(
+        scan,
+        matched,
+        &mut body.losses,
+    )?);
     body.notes = crate::container::notes(scan);
     let admission = if ctx.container_only() {
         crate::product::admission(

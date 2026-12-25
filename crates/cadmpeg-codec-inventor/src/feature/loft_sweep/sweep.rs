@@ -270,20 +270,11 @@ fn prove(
     .ok_or(NativeReason::ResultTopology)
 }
 
-/// The loss of the slot 9 orientation law for a typed sweep whose section is
-/// not one whole circle.
-pub(super) fn orientation_law_loss() -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.note(
-        "Typed Inventor sweep leaves its orientation law unstated: slot 9 value 0 turns the section with the path, and the neutral sweep carries no orientation for a non-circular section."
-            .to_owned(),
-    )
-}
-
 pub(super) fn project(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Result<Option<cadmpeg_ir::report::loss::LossNote>, NativeReason> {
+) -> Result<(), NativeReason> {
     let token = source.identity.segment_token.as_str();
     let links = operands(
         source,
@@ -360,7 +351,6 @@ pub(super) fn project(
         &path,
         section.as_ref(),
     )?;
-    let law_loss = circle.is_none().then(orientation_law_loss);
     index.note_operation(
         &source.id(),
         super::super::operation::Operation::Sweep {
@@ -369,7 +359,7 @@ pub(super) fn project(
             op: links.op,
         },
     );
-    Ok(law_loss)
+    Ok(())
 }
 
 #[cfg(test)]

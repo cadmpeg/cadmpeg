@@ -3,12 +3,13 @@
 
 use super::body_closures::stable_ref;
 use crate::history_records::fast_map::FastMap;
-use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::keyed_rows::{sized_unique_rows, KeyedRows};
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint, AsmHistoricalRelation,
-    AsmHistoricalRow, AsmHistoricalTopology,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology,
 };
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
@@ -18,23 +19,36 @@ use std::collections::BTreeMap;
 /// cross-section ratio from one.
 const EPS_CONE_SLOPE: f64 = 1.0e-9;
 
-/// The rows of one state by key, with `None` at a key that several rows have.
-pub(super) fn unique_rows<K: Eq + std::hash::Hash, V>(
-    rows: impl IntoIterator<Item = (K, V)>,
-) -> FastMap<K, Option<V>> {
-    let rows = rows.into_iter();
-    let (least, most) = rows.size_hint();
-    sized_unique_rows(most.unwrap_or(least), rows)
+/// The surface that the one row of `face` binds to it.
+pub(super) fn surface_of_face(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
+    sole(
+        topology
+            .face_surfaces
+            .iter()
+            .filter(|binding| binding.entity == face),
+    )
+    .map(|binding| binding.carrier)
 }
 
-fn sized_unique_rows<K: Eq + std::hash::Hash, V>(
-    capacity: usize,
-    rows: impl IntoIterator<Item = (K, V)>,
-) -> FastMap<K, Option<V>> {
-    let mut table =
-        FastMap::with_capacity_and_hasher(capacity, std::hash::BuildHasherDefault::default());
-    cadmpeg_core::decode::extend_unique(&mut table, rows);
-    table
+/// The one plane row of `surface`.
+pub(super) fn plane_of_surface(
+    topology: &AsmHistoricalTopology,
+    surface: i64,
+) -> Option<&AsmHistoricalPlane> {
+    sole(
+        topology
+            .surface_planes
+            .iter()
+            .filter(|plane| plane.surface == surface),
+    )
+}
+
+/// The one plane row of the one surface of `face`.
+pub(super) fn plane_of_face(
+    topology: &AsmHistoricalTopology,
+    face: i64,
+) -> Option<&AsmHistoricalPlane> {
+    plane_of_surface(topology, surface_of_face(topology, face)?)
 }
 
 /// The owner of each member of `relations`, `None` for a member that the rows
@@ -640,3 +654,6 @@ pub(super) fn last_body_design_links(
         )
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

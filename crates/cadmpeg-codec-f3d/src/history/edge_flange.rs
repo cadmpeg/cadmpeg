@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::added_cylinders::{coaxial_radii, parallel_directions, AddedCylinders};
+use super::cache::SnapshotCache;
 use super::edge_operand_history::historical_edge_axis;
 use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
 use crate::records::feature::scope::DesignParameterScope;
@@ -16,9 +17,10 @@ pub(super) fn inside_radius_for_scope(
     histories: &[AsmHistory],
 ) -> Option<PositiveLength> {
     let added = AddedCylinders::of_scope(scope, histories)?;
+    let mut contexts = SnapshotCache::default();
     let axes = [
-        historical_edge_axis(edge_slots[0], &added.before)?.1,
-        historical_edge_axis(edge_slots[1], &added.before)?.1,
+        historical_edge_axis(edge_slots[0], &added.before, &mut contexts)?.1,
+        historical_edge_axis(edge_slots[1], &added.before, &mut contexts)?.1,
     ];
     common_inside_radius(added.iter(), axes, thickness)
 }

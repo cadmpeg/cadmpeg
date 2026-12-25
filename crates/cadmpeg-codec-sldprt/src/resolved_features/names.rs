@@ -75,10 +75,6 @@ fn native_id_matches(id: &str, family: &str, lane_key: &str, offset: usize) -> b
         .is_some_and(|tail| decimal_matches(tail, offset))
 }
 
-pub(crate) fn utf16_units(units: &[u8]) -> impl Iterator<Item = u16> + '_ {
-    (0..units.len() / 2).filter_map(|index| View::u16_le_at(units, index * 2))
-}
-
 /// The marker that opens every object-name record of a lane: the lane's
 /// name class token, then the UTF-16 name prefix.
 pub(crate) fn name_marker(payload: &[u8]) -> [u8; 5] {
@@ -119,7 +115,7 @@ fn payload_name_candidates(
 
 fn payload_names(payload: &[u8]) -> impl Iterator<Item = (usize, Option<ObjectId>, &[u8])> {
     payload_name_candidates(payload).filter(|(_, _, units)| {
-        std::char::decode_utf16(utf16_units(units))
+        std::char::decode_utf16(crate::framed_string::utf16_units(units))
             .all(|character| character.is_ok_and(|character| !character.is_control()))
     })
 }
@@ -176,7 +172,7 @@ pub(crate) fn first_object_name_value_mismatch<'a>(
         .zip(payload_names(payload))
         .enumerate()
         .find_map(|(index, (actual, (_, _, units)))| {
-            let expected = std::char::decode_utf16(utf16_units(units));
+            let expected = std::char::decode_utf16(crate::framed_string::utf16_units(units));
             if actual.value.chars().eq(expected.filter_map(Result::ok)) {
                 None
             } else {
