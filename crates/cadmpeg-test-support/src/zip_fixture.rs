@@ -108,6 +108,20 @@ pub fn stored_archive(members: &[(&str, &[u8])]) -> Vec<u8> {
     )
 }
 
+/// `archive` cut before its central directory: the local headers and payloads.
+///
+/// # Panics
+///
+/// Panics if `archive` has no central directory.
+#[must_use]
+pub fn local_members(archive: &[u8]) -> &[u8] {
+    let directory = archive
+        .windows(4)
+        .position(|window| window == b"PK\x01\x02")
+        .expect("a central directory");
+    &archive[..directory]
+}
+
 /// `plain` as one final stored DEFLATE block (RFC 1951 section 3.2.4).
 ///
 /// # Panics

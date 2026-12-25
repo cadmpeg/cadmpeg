@@ -351,6 +351,17 @@ fn codec_decodes_step_zip_root_and_reports_archive_members() {
 }
 
 #[test]
+fn members_recovered_from_local_headers_are_charged() {
+    let root = include_bytes!("../../tests/fixtures/ap242_minimal.p21");
+    let bytes = step_zip(&[(ROOT_NAME, root, CompressionMethod::Deflated)]);
+    let decoded = decode_source(cadmpeg_test_support::zip_fixture::local_members(&bytes));
+    assert_eq!(decoded.ir().geometry, decode_source(root).ir().geometry);
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::StepLossCode::ContainerDirectoryRecovered.kind()
+    }));
+}
+
+#[test]
 fn codec_resolves_root_references_relative_to_the_archive_directory() {
     let root = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('zip references'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;#10=<parts/child.p21?query=../outside#target>;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let bytes = step_zip(&[

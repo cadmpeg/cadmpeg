@@ -126,7 +126,11 @@ pub(crate) fn scan<'a>(
             "ZIP has no root Document.xml".into(),
         ));
     }
-    let mut losses = Vec::new();
+    let mut losses: Vec<_> = archive
+        .recovery_note()
+        .map(|note| crate::loss::FreecadLossCode::ContainerDirectoryRecovered.note(note))
+        .into_iter()
+        .collect();
     let mut persistence = None;
     // Opening the entry is the part; a Part refusal while admitting its tree
     // gives the part up too. A declaration that does not admit refuses the

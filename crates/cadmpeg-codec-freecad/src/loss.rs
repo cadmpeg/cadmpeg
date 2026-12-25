@@ -236,6 +236,9 @@ pub(crate) enum FreecadLossCode {
     FileVersionNoncanonical,
     /// Persistence file-version declaration cannot select a legacy map encoding.
     FileVersionUnverified,
+    /// The ZIP central directory did not read, and the members come from
+    /// their local headers.
+    ContainerDirectoryRecovered,
     /// Nonempty inline legacy map has no verified file-version interpretation.
     ElementMapVersionUnresolved,
     /// A sketch's attachment support names an object no design record
@@ -395,6 +398,7 @@ impl FreecadLossCode {
             Self::ProgramVersionNoncanonical => "metadata.program-version-noncanonical",
             Self::FileVersionNoncanonical => "metadata.file-version-noncanonical",
             Self::FileVersionUnverified => "metadata.file-version-unverified",
+            Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::ElementMapVersionUnresolved => "element-map.version-unresolved",
             Self::DesignComponentUnstated => "design.component-unstated",
             Self::DesignSketchSupportUnread => "design.sketch-support-unread",
@@ -506,6 +510,7 @@ impl FreecadLossCode {
             | Self::ProgramVersionNoncanonical
             | Self::FileVersionNoncanonical
             | Self::FileVersionUnverified
+            | Self::ContainerDirectoryRecovered
             | Self::ElementMapVersionUnresolved
             | Self::DesignComponentUnstated
             | Self::DesignSketchSupportUnread
@@ -613,7 +618,8 @@ impl FreecadLossCode {
             | Self::PersistencePropertyRepeated
             | Self::ProgramVersionNoncanonical
             | Self::FileVersionNoncanonical
-            | Self::FileVersionUnverified => LossTaxonomy::NoncanonicalSourceSyntax,
+            | Self::FileVersionUnverified
+            | Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ElementMapVersionUnresolved => LossTaxonomy::RecordNotTyped,
             Self::DesignComponentUnstated
             | Self::DesignSketchSupportUnread
@@ -645,7 +651,8 @@ impl FreecadLossCode {
             | Self::PersistenceCountNoncanonical
             | Self::ElementMapStringReferenceDangling
             | Self::ProgramVersionNoncanonical
-            | Self::FileVersionNoncanonical => Some(Severity::Warning),
+            | Self::FileVersionNoncanonical
+            | Self::ContainerDirectoryRecovered => Some(Severity::Warning),
             _ => None,
         }
     }
@@ -768,6 +775,7 @@ mod tests {
                 "metadata.program-version-noncanonical",
                 "metadata.file-version-noncanonical",
                 "metadata.file-version-unverified",
+                "container.directory-recovered",
                 "element-map.version-unresolved",
                 "design.sketch-support-unread",
                 "design.component-unstated",
@@ -827,6 +835,7 @@ mod tests {
                 ("element-map.string-reference-dangling", Severity::Warning),
                 ("metadata.program-version-noncanonical", Severity::Warning),
                 ("metadata.file-version-noncanonical", Severity::Warning),
+                ("container.directory-recovered", Severity::Warning),
             ]
         );
     }

@@ -36,10 +36,14 @@ pub(crate) fn source<'a>(
         let (matched, loss) = crate::dialect::classify(&header)?;
         let layers = DialectLayers::of(crate::dialect::package(&package.root_name))
             .with(matched.with_instance(package.root_name.clone()))?;
+        let recovered = package
+            .snapshot
+            .recovery_note()
+            .map(|note| UsdLossCode::ContainerDirectoryRecovered.note(note));
         return Ok(Source {
             header,
             layers,
-            losses: loss.into_iter().collect(),
+            losses: recovered.into_iter().chain(loss).collect(),
             layer: package.root,
             package: Some(package),
         });

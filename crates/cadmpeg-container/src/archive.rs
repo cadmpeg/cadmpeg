@@ -512,6 +512,16 @@ impl<'a> ArchiveSnapshot<'a> {
             .map(|recovery| recovery.reason.as_str())
     }
 
+    /// The text of the loss that reports a recovery from the local headers.
+    pub fn recovery_note(&self) -> Option<String> {
+        self.recovery_reason().map(|reason| {
+            format!(
+                "the ZIP central directory is unreadable ({reason}); members were recovered \
+                 from their local headers"
+            )
+        })
+    }
+
     /// Unframed remainder after the bounded local walk. Offsets are relative to
     /// this archive view. These bytes remain source-only, never expanded data.
     pub fn recovery_tail(&self) -> Option<ByteRange> {

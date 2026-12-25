@@ -20,6 +20,20 @@ fn a_package_stores_its_root_layer_aligned() {
 }
 
 #[test]
+fn members_recovered_from_local_headers_are_charged() {
+    let bytes = package(&[("root.usda", LAYER)]).0;
+    let cut = cadmpeg_test_support::zip_fixture::local_members(&bytes);
+    let decoded = crate::test_support::decode_bytes(cut);
+    let [loss] = decoded.report().losses.as_slice() else {
+        panic!("one loss: {:#?}", decoded.report().losses);
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::UsdLossCode::ContainerDirectoryRecovered.kind()
+    );
+}
+
+#[test]
 fn a_package_whose_first_member_is_no_layer_is_refused() {
     let bytes = package(&[("texture.png", LAYER)]).0;
     with_root(&bytes, |ctx, root| {
