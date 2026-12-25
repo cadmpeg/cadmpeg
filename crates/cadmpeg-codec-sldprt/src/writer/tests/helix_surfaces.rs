@@ -139,7 +139,7 @@ fn decode_reads_native_axis_helix() {
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
-/// One KeyWords feature written over the triangle body. `{body}`, `{face}`,
+/// One `KeyWords` feature written over the triangle body. `{body}`, `{face}`,
 /// `{edge}` and `{edge1}` in `xml` and `properties` stand for the ids that the
 /// body decodes to.
 struct BodyKeywordCase {
