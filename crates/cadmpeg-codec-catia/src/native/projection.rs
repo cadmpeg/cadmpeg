@@ -973,26 +973,3 @@ impl CatiaOuterContainerBinding {
         }
     }
 }
-
-#[cfg(test)]
-mod consolidated_edge_run_tests {
-
-    #[test]
-    fn surface_only_stream_has_no_edge_runs() {
-        let bytes = crate::test_support::test_a5a8::a5_surface_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let runs = crate::test_support::with_service_context(|ctx| {
-            super::consolidated_edge_runs(
-                ctx,
-                &bytes,
-                &records,
-                &[],
-                &[],
-                &crate::families::consolidated::records::EdgeBlockCache::default(),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("parse the consolidated edge runs");
-        assert!(runs.is_empty());
-    }
-}

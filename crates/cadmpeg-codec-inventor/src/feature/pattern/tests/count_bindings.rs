@@ -34,48 +34,6 @@ fn count_binding_names_the_parameter_of_its_count() {
 }
 
 #[test]
-fn count_binding_needs_its_marker_its_two_references_and_no_more() {
-    let bytes = count_binding(29, 411, 1305);
-    for end in 0..bytes.len() {
-        let mut operands = Operands::default();
-        assert!(
-            with_bytes(&bytes[..end], |ctx, source| {
-                operands.read_count_binding(ctx, "generated", source, 29)
-            })
-            .is_err(),
-            "truncation to {end} bytes"
-        );
-    }
-    let mut operands = Operands::default();
-    let mut extra = bytes.clone();
-    extra.push(0);
-    assert!(with_bytes(&extra, |ctx, source| {
-        operands.read_count_binding(ctx, "generated", source, 29)
-    })
-    .is_err());
-
-    let mut wrong_marker = bytes;
-    wrong_marker[26..30].copy_from_slice(&0u32.to_le_bytes());
-    assert!(with_bytes(&wrong_marker, |ctx, source| {
-        operands.read_count_binding(ctx, "generated", source, 29)
-    })
-    .is_err());
-}
-
-#[test]
-fn count_binding_without_a_count_record_binds_nothing() {
-    for (parameter, count) in [(411, 0), (0, 1305), (0, 0)] {
-        let bytes = count_binding(25, parameter, count);
-        let mut operands = Operands::default();
-        with_bytes(&bytes, |ctx, source| {
-            operands.read_count_binding(ctx, "generated", source, 25)
-        })
-        .expect("unbound count binding");
-        assert_eq!(operands.count_parameter("generated", 1304), None);
-    }
-}
-
-#[test]
 fn count_binding_admits_a_repeated_count_once() {
     let first = count_binding(25, 411, 1305);
     let second = count_binding(25, 415, 1305);

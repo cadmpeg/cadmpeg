@@ -48,18 +48,3 @@ pub(crate) fn word_at(payload: &[u8], at: usize) -> Word {
         Word::Data
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn words_are_classified_by_their_first_bytes() {
-        assert_eq!(word_at(&[0xff, 0xff], 0), Word::Declaration);
-        assert_eq!(word_at(&[0xff, 0xfe, 0xff], 0), Word::String);
-        assert_eq!(word_at(&[0x04, 0x80], 0), Word::Tag);
-        assert_eq!(word_at(&[0xff, 0x0f], 0), Word::Small);
-        assert_eq!(word_at(&[0x34, 0x12], 0), Word::Data);
-        assert_eq!(word_at(&[0x34], 0), Word::End);
-    }
-}

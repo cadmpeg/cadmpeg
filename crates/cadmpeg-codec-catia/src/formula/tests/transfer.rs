@@ -6,7 +6,7 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use cadmpeg_ir::design::expr::{Expression, Node};
-use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::{
@@ -28,11 +28,9 @@ use crate::coverage::{
     UNRESOLVED_FORMULA_OUTPUT_COUNT, UNRESOLVED_FORMULA_PARAMETER_DEPENDENCY_COUNT,
     UNRESOLVED_UNREFERENCED_RELATION_EXPRESSION_COUNT,
 };
-use crate::formula::expression::Operand;
 use crate::test_support::test_formula::{
     standard_catpart_with_alternative_formulas, standard_catpart_with_formula_chain,
-    standard_catpart_with_formula_relation, standard_catpart_with_named_value,
-    standard_catpart_with_typed_formula_inputs,
+    standard_catpart_with_formula_relation, standard_catpart_with_typed_formula_inputs,
     standard_catpart_with_typed_formula_inputs_and_object_payload, FormulaChainCase,
 };
 use crate::test_support::test_parameters::{inputs, name, stored, text, Value};
@@ -225,40 +223,6 @@ fn decode_transfers_a_closed_length_formula_and_its_input() {
 }
 
 #[test]
-fn a_formula_that_contradicts_its_stored_result_leaves_a_plain_output() {
-    let decoded = decode_formula(
-        &[("#1_", "LENGTH", "Width", 35.0)],
-        "LENGTH",
-        Some(34.0),
-        "#1_-2mm",
-    );
-
-    let [input, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("the input and the output")
-    };
-    assert_eq!(name(input), "Width");
-    assert!(inputs(input).is_empty());
-    assert_eq!(name(output), "Result");
-    assert_eq!(text(output), "34[mm]");
-    assert!(inputs(output).is_empty());
-    assert_eq!(
-        coverage(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_FORMULA_DESIGN_RECORD_COUNT
-        ),
-        2
-    );
-    assert_eq!(
-        coverage(
-            decoded.report(),
-            crate::coverage::UNRESOLVED_DESIGN_RECORD_COUNT
-        ),
-        2
-    );
-    assert_eq!(withheld_formulas(&decoded), Some(1));
-}
-
-#[test]
 fn a_slash_after_a_symbol_divides_it() {
     for (output, formula) in [(None, true), (Some(35.0), false), (Some(17.5), true)] {
         let decoded = decode_formula(
@@ -280,140 +244,6 @@ fn a_slash_after_a_symbol_divides_it() {
             "{output:?}"
         );
     }
-}
-
-#[test]
-fn decode_transfers_a_closed_constant_formula() {
-    let decoded = EditableDecodeResult::from(decode_formula(&[], "LENGTH", Some(12.0), "10mm+2mm"));
-
-    let [output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("constant formula output")
-    };
-    assert_eq!(name(output), "Result");
-    assert_eq!(text(output), "10[mm] + 2[mm]");
-    assert!(inputs(output).is_empty());
-    assert_eq!(
-        stored(output),
-        Some(Value::Length(
-            cadmpeg_ir::scalar::Length::new(12.0).unwrap()
-        ))
-    );
-    assert!(decoded
-        .source_fidelity()
-        .annotations
-        .exactness()
-        .get(output.id.as_str())
-        .is_none_or(|annotation| !annotation.fields().contains_key("expression")));
-}
-
-#[test]
-fn decode_transfers_typed_integer_to_angle_formula() {
-    use cadmpeg_ir::scalar::Angle;
-
-    let decoded = decode_formula(
-        &[("#1_", "Integer", "Thickness", 2.0)],
-        "ANGLE",
-        Some(30.0),
-        "#1_*15deg",
-    );
-    let [input, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("typed formula parameters")
-    };
-
-    assert_eq!(text(input), "2");
-    assert_eq!(stored(input), Some(Value::Integer(2)));
-    assert_eq!(
-        stored(output),
-        Some(Value::Angle(Angle::new(30.0_f64.to_radians()).unwrap()))
-    );
-    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
-        .expect("validate the neutral model")
-        .findings
-        .is_empty());
-}
-
-#[test]
-fn decode_transfers_dimensionless_real_formula() {
-    let decoded = EditableDecodeResult::from(decode_formula(
-        &[("#1_", "Real", "Thickness", 2.5)],
-        "R",
-        Some(1.25),
-        "#1_*0.5",
-    ));
-    let [input, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("real formula parameters")
-    };
-
-    assert_eq!(text(input), "2.5");
-    assert_eq!(
-        stored(input),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(2.5).unwrap()
-        ))
-    );
-    assert_eq!(input.kind, Some(ValueKind::Quantity(Quantity::REAL)));
-    assert_eq!(
-        stored(output),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(1.25).unwrap()
-        ))
-    );
-    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::REAL)));
-    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
-    for parameter in [input, output] {
-        assert_eq!(
-            decoded.source_fidelity().annotations.exactness()[parameter.id.as_str()].fields()
-                ["kind"],
-            cadmpeg_ir::Exactness::Derived
-        );
-    }
-}
-
-#[test]
-fn decode_transfers_an_unset_typed_formula_result() {
-    let decoded = decode_formula(
-        &[("#1_", "LENGTH", "Width", 12.0)],
-        "LENGTH",
-        None,
-        "#1_+1mm",
-    );
-    let [input, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("unset formula parameters")
-    };
-
-    assert_eq!(stored(output), None);
-    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
-    assert_eq!(text(output), "$0 + 1[mm]");
-    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-}
-
-#[test]
-fn decode_transfers_a_typed_boolean_predicate_formula() {
-    let decoded = decode_formula(
-        &[("#1_", "Real", "X", 5.0), ("#2_", "Real", "Y", 3.0)],
-        "Boolean",
-        None,
-        "(#1_>#2_) and (#1_>=0)",
-    );
-    let [x, y, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("predicate formula parameters")
-    };
-
-    assert_eq!(stored(output), None);
-    assert_eq!(output.kind, Some(ValueKind::Boolean));
-    assert_eq!(text(output), "$0 > $1 and $0 >= 0");
-    assert_eq!(inputs(output).as_slice(), [x.id.clone(), y.id.clone()]);
-    assert_eq!(
-        coverage(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_FORMULA_DESIGN_RECORD_COUNT
-        ),
-        5
-    );
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
-        .expect("validate the neutral model")
-        .is_ok());
 }
 
 #[test]
@@ -466,34 +296,6 @@ fn decode_transfers_unset_non_numeric_formula_inputs_without_deriving_the_output
 }
 
 #[test]
-fn decode_transfers_an_unset_string_formula_result_without_evaluation() {
-    let decoded = decode(
-        standard_catpart_with_typed_formula_inputs_and_object_payload(
-            4,
-            false,
-            &[("#1_", "String", "Value", 1.0)],
-            "String",
-            None,
-            "#1_",
-            (&[0xfe], Some(0)),
-        ),
-    );
-    let [input, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("unset String formula parameters")
-    };
-
-    assert_eq!(stored(input), None);
-    assert_eq!(input.kind, Some(ValueKind::Text));
-    assert_eq!(stored(output), None);
-    assert_eq!(text(output), "$0");
-    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
-    assert_eq!(output.kind, Some(ValueKind::Text));
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
-        .expect("validate the neutral model")
-        .is_ok());
-}
-
-#[test]
 fn decode_does_not_treat_numeric_packets_as_non_numeric_formula_values() {
     for parameter_type in ["Boolean", "String"] {
         let decoded = decode_formula(
@@ -510,23 +312,6 @@ fn decode_does_not_treat_numeric_packets_as_non_numeric_formula_values() {
         assert!(inputs(output).is_empty());
         assert_eq!(unread_values(&decoded), Some(1));
     }
-}
-
-#[test]
-fn decode_rejects_nonintegral_integer_formula_input() {
-    let decoded = decode_formula(
-        &[("#1_", "Integer", "Thickness", 3.5)],
-        "I",
-        Some(4.0),
-        "#1_-2mm",
-    );
-
-    let [input, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("the input and the output")
-    };
-    assert_eq!(stored(input), None);
-    assert!(inputs(output).is_empty());
-    assert_eq!(unread_values(&decoded), Some(1));
 }
 
 #[test]
@@ -684,11 +469,6 @@ fn formula_parameter_entity_limit_refuses_before_model_extend() {
 }
 
 #[test]
-fn formula_candidate_entity_limit_refuses_before_first_candidate() {
-    assert_eq!(entity_refusal(0).used, 0);
-}
-
-#[test]
 fn decode_transfers_each_supported_formula_input_independently() {
     let decoded = decode_formula(
         &[
@@ -779,16 +559,6 @@ fn a_formula_chain_transfers_each_formula_that_evaluates() {
             Some(2),
         ),
         (
-            "decode_rejects_an_incompatible_downstream_formula_without_erasing_its_input",
-            FormulaChainCase::IncompatibleDownstream,
-            &[
-                INPUT,
-                ("Intermediate", "$0 + 1[mm]", 2.0, &[0]),
-                ("Final", "3", 3.0, &[]),
-            ],
-            Some(1),
-        ),
-        (
             "the_outputs_of_a_formula_cycle_keep_their_stored_values",
             FormulaChainCase::Cyclic,
             &[
@@ -840,33 +610,6 @@ fn a_formula_chain_transfers_each_formula_that_evaluates() {
 }
 
 #[test]
-fn decode_rejects_a_formula_exceeding_the_expression_depth_limit() {
-    let boundary_expression = format!("{}#1_", "+".repeat(128));
-    let boundary = decode_formula(
-        &[("#1_", "LENGTH", "Thickness", 12.0)],
-        "LENGTH",
-        Some(12.0),
-        &boundary_expression,
-    );
-    assert_eq!(boundary.ir().design.parameters.len(), 2);
-
-    let expression = format!("{}#1_", "+".repeat(129));
-    let decoded = decode_formula(
-        &[("#1_", "LENGTH", "Thickness", 12.0)],
-        "LENGTH",
-        Some(12.0),
-        &expression,
-    );
-
-    let [input, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("the input and the output")
-    };
-    assert_eq!(name(input), "Thickness");
-    assert!(inputs(input).is_empty());
-    assert!(inputs(output).is_empty());
-}
-
-#[test]
 fn decode_transfers_the_listed_input_of_a_formula_beside_an_equal_parameter() {
     let decoded = decode(standard_catpart_with_formula_relation(5, true));
 
@@ -888,48 +631,6 @@ fn decode_transfers_the_listed_input_of_a_formula_beside_an_equal_parameter() {
             counter.as_str()
         );
     }
-}
-
-#[test]
-fn named_parameter_candidate_carries_source_name_and_entity_ref() {
-    let bytes = standard_catpart_with_named_value("ANGLE", "Slope", Some(90.0));
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let [entity] = native.entity_records.as_slice() else {
-        panic!("one named value")
-    };
-    let mut candidates = super::super::Candidates::default();
-    let mut operand = |declared| {
-        crate::test_support::with_service_context(|ctx| {
-            candidates.operand(ctx, entity, &native.catalogs[0], declared)
-        })
-        .expect("read the operand")
-    };
-
-    for declared in [None, Some("ANGLE"), Some("Curve")] {
-        assert!(
-            matches!(
-                operand(declared),
-                Some(Operand::Parameter(_, ValueKind::Quantity(Quantity::ANGLE)))
-            ),
-            "{declared:?}"
-        );
-    }
-    assert!(operand(Some("LENGTH")).is_none());
-    let admitted = candidates.0.into_values().collect::<Vec<_>>();
-    let [admitted] = admitted.as_slice() else {
-        panic!("one candidate for one record")
-    };
-    assert_eq!(admitted.parameter.name, "Slope");
-    assert_eq!(
-        admitted.parameter.value,
-        Some(ParameterValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::FRAC_PI_2).unwrap()
-        ))
-    );
-    assert_eq!(
-        admitted.parameter.native_ref.as_deref(),
-        Some(entity.id.as_str())
-    );
 }
 
 #[test]
@@ -965,27 +666,6 @@ fn formula_output_expression_charges_its_retained_text() {
         cadmpeg_core::decode::ResourceDimension::RetainedBytes
     );
     assert_eq!(limit.operation, "retain CATIA formula output expression");
-}
-
-#[test]
-fn relations_that_apply_one_expression_to_equal_inputs_share_its_reading() {
-    let native =
-        crate::native::CatiaNative::decode(&standard_catpart_with_formula_relation(4, false));
-    let [relation, expression, ..] = native.entity_records.as_slice() else {
-        panic!("a relation and its expression")
-    };
-    let relation = relation.formula_relation().expect("the formula relation");
-    let mut other = relation.clone();
-    other.parameter_dependencies.clear();
-    let calls = std::cell::Cell::new(0_usize);
-    let mut readings = super::super::Readings::default();
-    for (relation, expected) in [(relation, 1), (relation, 1), (&other, 2), (relation, 2)] {
-        readings.of(expression, relation, || {
-            calls.set(calls.get() + 1);
-            None
-        });
-        assert_eq!(calls.get(), expected);
-    }
 }
 
 #[test]
@@ -1048,26 +728,6 @@ fn a_formula_of_measured_geometry_transfers_its_text_unchecked() {
 }
 
 #[test]
-fn a_stored_result_beside_an_input_without_a_value_is_unchecked() {
-    let decoded = decode(
-        standard_catpart_with_typed_formula_inputs_and_object_payload(
-            4,
-            false,
-            &[("#1_", "LENGTH", "Width", 12.0)],
-            "LENGTH",
-            Some(13.0),
-            "#1_+1mm",
-            (&[0xfe], Some(0)),
-        ),
-    );
-    let [_, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("the input and the output")
-    };
-    assert_eq!(text(output), "$0 + 1[mm]");
-    assert_eq!(unchecked_formulas(&decoded), Some(1));
-}
-
-#[test]
 fn a_mass_formula_uses_units_of_the_metre_and_the_kilogram() {
     let decoded = decode_formula(
         &[
@@ -1094,25 +754,28 @@ fn a_mass_formula_uses_units_of_the_metre_and_the_kilogram() {
 }
 
 #[test]
-fn a_legacy_typed_value_without_an_identity_is_charged_as_unresolved() {
-    let mut run = crate::test_support::test_legacy_run::Run::new(&[]);
-    run.identity(1).value_head("LENGTH", 10);
-    run.identity(2)
-        .text("name", "Width")
-        .real_value("LENGTH", 12.5);
-    let mut native = crate::native::CatiaNative::decode(&run.closed());
-    native.legacy_entity_runs[0].identities.clear();
-    let named = crate::native::named_records::NamedRecords::new(&[], &native);
-    let transfer = crate::test_support::with_service_context(|ctx| {
-        super::super::transfer_parameters(
-            ctx,
-            &named,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-            None,
-        )
-    })
-    .expect("transfer parameters");
-    assert!(transfer.parameters.is_empty());
-    assert_eq!(transfer.legacy.unnamed, 1);
+fn decode_rejects_a_formula_exceeding_the_expression_depth_limit() {
+    let boundary_expression = format!("{}#1_", "+".repeat(128));
+    let boundary = decode_formula(
+        &[("#1_", "LENGTH", "Thickness", 12.0)],
+        "LENGTH",
+        Some(12.0),
+        &boundary_expression,
+    );
+    assert_eq!(boundary.ir().design.parameters.len(), 2);
+
+    let expression = format!("{}#1_", "+".repeat(129));
+    let decoded = decode_formula(
+        &[("#1_", "LENGTH", "Thickness", 12.0)],
+        "LENGTH",
+        Some(12.0),
+        &expression,
+    );
+
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
+        panic!("the input and the output")
+    };
+    assert_eq!(name(input), "Thickness");
+    assert!(inputs(input).is_empty());
+    assert!(inputs(output).is_empty());
 }

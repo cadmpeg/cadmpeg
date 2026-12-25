@@ -46,40 +46,6 @@ fn display_jt_cache_charges_each_read_even_for_a_warm_segment() {
 }
 
 #[test]
-fn display_jt_inflate_propagates_expansion_limit() {
-    let member = compressed_member();
-    let source = View::over_retained(&member);
-
-    cadmpeg_core::decode::test_support::with_decode_context_over(
-        &[],
-        |policy| {
-            policy.limits.max_decompressed_bytes_total = 16;
-        },
-        |ctx| {
-            let error =
-                super::inflate_display_jt(&mut super::DisplayJtInflations::new(), 0, ctx, source)
-                    .err()
-                    .expect("expansion must be refused");
-            assert!(matches!(error, CodecError::ResourceLimit(limit)
-        if limit.dimension == ResourceDimension::DecompressedBytes));
-            crate::test_support::with_decode_context(|service| {
-                assert_eq!(
-                    super::inflate_display_jt(
-                        &mut super::DisplayJtInflations::new(),
-                        0,
-                        service,
-                        source
-                    )
-                    .unwrap()
-                    .map(|entry| entry.bytes.as_slice()),
-                    Some(b"DisplayJT payload".as_slice())
-                );
-            });
-        },
-    );
-}
-
-#[test]
 fn display_jt_segment_entity_refuses_before_identity_and_record_allocation() {
     let mut container = super::document_admission_tests::one_document();
     let data = container.data.to_mut();

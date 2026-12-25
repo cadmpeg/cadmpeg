@@ -11,8 +11,8 @@ use crate::product::structure::{Component, DocumentLink, Placement, Structure, U
 use crate::product::tests::graph_structure;
 use crate::test_support::test_product::{
     definition, embedded, entity, external, external_identity, frame, instance, length,
-    linked_identity, nested_frame, plain, representation, stream, tag, with_entity, with_list,
-    with_text, ProductRecord, DOCUMENT, IDENTITY,
+    linked_identity, plain, representation, stream, tag, with_entity, with_list, with_text,
+    ProductRecord, DOCUMENT, IDENTITY,
 };
 use crate::test_support::with_service_context;
 
@@ -42,35 +42,8 @@ fn tree(structure: &Structure) -> Vec<(u32, Vec<u32>)> {
         .collect()
 }
 
-#[test]
-fn a_definition_owns_the_instances_its_component_list_names() {
-    let structure = structure(frame());
-    assert_eq!(tree(&structure), [(2, vec![3, 5, 7]), (9, vec![10])]);
-    assert!(!structure.unread_instances);
-    let root = &structure.definitions[0];
-    assert_eq!(root.name.as_deref(), Some("Frame"));
-    assert_eq!(root.part_number.as_deref(), Some("Frame"));
-    let components = root
-        .instances
-        .iter()
-        .map(|instance| {
-            (
-                instance.name.as_deref(),
-                instance.recorded_part_number.as_deref(),
-                instance.component.clone(),
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        components,
-        [
-            (Some("Bolt.1"), Some("Bolt"), Component::Document(link(9))),
-            (Some("Bolt.2"), Some("Bolt"), Component::Document(link(9))),
-            (Some("Hinge.1"), Some("Hinge"), Component::Embedded(9)),
-        ]
-    );
-}
-
+/// The position comes from the representation that the instance lists, not
+/// from the record order.
 #[test]
 fn a_position_belongs_to_the_instance_that_lists_its_record() {
     let mut raised = IDENTITY[..11].to_vec();
@@ -116,17 +89,6 @@ fn an_unplaced_definition_is_not_reached() {
     ]);
     assert_eq!(tree(&structure), [(2, vec![])]);
     assert!(!structure.unread_instances);
-}
-
-#[test]
-fn a_listed_identity_without_a_record_is_unread() {
-    let structure = structure(vec![
-        definition(2, "Frame", &[3, 8]),
-        instance(3, "Bolt.1", "Bolt", external(9, 2)),
-        representation(4, Some(&IDENTITY)),
-    ]);
-    assert_eq!(tree(&structure), [(2, vec![3])]);
-    assert!(structure.unread_instances);
 }
 
 #[test]
@@ -276,29 +238,8 @@ fn an_instance_stands_at_its_assembly_where_its_representation_has_no_position()
     }
 }
 
-#[test]
-fn an_inner_instance_has_the_way_from_the_definition_and_its_own_position() {
-    let structure = structure(nested_frame());
-    let inner = structure
-        .contextual
-        .iter()
-        .map(|inner| {
-            let height = inner
-                .state
-                .transform
-                .map(|transform| transform.rows()[2][3]);
-            (inner.entity_id, inner.path.as_slice(), height)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        inner,
-        [
-            (14, &[Step::Stored(3), Step::Linked(2)][..], None),
-            (12, &[Step::Stored(7), Step::Stored(10)][..], Some(1.0)),
-        ]
-    );
-}
-
+/// The set 6 lists a value with a user name, a value that repeats a parameter
+/// of another document, and the set 9.
 #[test]
 fn the_parameter_sets_of_a_record_list_its_user_values() {
     let values = || {

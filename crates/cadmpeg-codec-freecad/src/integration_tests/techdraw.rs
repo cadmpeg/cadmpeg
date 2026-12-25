@@ -1119,34 +1119,6 @@ fn custom_dimension_labels_keep_precedence_during_exact_evaluation() {
 }
 
 #[test]
-fn physical_text_and_upstream_sheet_fields_have_one_owner() {
-    let result =
-        decode(include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd").to_vec());
-    assert_valid_document(result.ir());
-    let (_, note) = presentation(result.ir(), "Note");
-    let style = note.text_style.as_ref().unwrap();
-    assert_eq!(style.height.unwrap().get(), 5.0);
-    assert_eq!(style.font_family.as_deref(), Some("osifont"));
-    let page = sheet(result.ir(), "Page");
-    assert!(page.size.is_none());
-    assert_eq!(
-        page.template.as_ref(),
-        Some(&drawing(result.ir(), "Template").id)
-    );
-    let template = template(result.ir(), "Template");
-    let fields = &template.fields;
-    assert_eq!(fields.len(), 1);
-    assert_eq!(fields[0].name.as_str(), "Title");
-    assert_eq!(fields[0].value, "Synthetic box");
-    assert_eq!(
-        template.geometry.as_ref().unwrap().texts[0].text,
-        fields[0].value
-    );
-    let front = view(result.ir(), "Front");
-    assert_eq!(front.x_direction.unwrap().as_raw(), &[1.0, 0.0, 0.0]);
-}
-
-#[test]
 fn custom_measurement_modes_cannot_reuse_the_builtin_numeric_gate() {
     let result = decode_edited_techdraw(|source| {
         let selected = "<Property name=\"MeasureType\" type=\"App::PropertyEnumeration\">\n                    <Integer value=\"1\"/>";

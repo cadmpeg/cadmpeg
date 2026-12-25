@@ -325,42 +325,6 @@ fn append_value_record<'a>(
 }
 
 #[cfg(test)]
-fn entity_52_integer_record_at(
-    bytes: &[u8],
-    offset: usize,
-) -> Result<Option<ValueRecord<CountedValues<u32>>>, CodecError> {
-    let Some(frame) = value_record_frame_at(bytes, offset) else {
-        return Ok(None);
-    };
-    let ValuePayload::Integers(value) = frame.payload else {
-        return Ok(None);
-    };
-    Ok(Some(retained(
-        frame.offset,
-        frame.end,
-        frame.xmt,
-        value.materialize()?,
-    )))
-}
-#[cfg(test)]
-fn entity_53_double_record_at(
-    bytes: &[u8],
-    offset: usize,
-) -> Result<Option<ValueRecord<CountedValues<f64>>>, CodecError> {
-    let Some(frame) = value_record_frame_at(bytes, offset) else {
-        return Ok(None);
-    };
-    let ValuePayload::Doubles(value) = frame.payload else {
-        return Ok(None);
-    };
-    Ok(Some(retained(
-        frame.offset,
-        frame.end,
-        frame.xmt,
-        value.materialize()?,
-    )))
-}
-#[cfg(test)]
 fn entity_54_string_record_at(
     bytes: &[u8],
     offset: usize,

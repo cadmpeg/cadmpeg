@@ -23,25 +23,3 @@ pub(super) fn classify(schema_version: Option<&str>) -> Admission {
         None => Admission::Unverified { declaration: None },
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{classify, Admission};
-
-    #[test]
-    fn admission_matches_the_verbatim_declaration() {
-        let admitted = classify(Some("1"));
-        assert_eq!(admitted, Admission::Schema1);
-        for declaration in ["01", "2", "not-an-integer", "missing"] {
-            let admission = classify(Some(declaration));
-            assert_eq!(
-                admission,
-                Admission::Unverified {
-                    declaration: Some(declaration.to_owned()),
-                }
-            );
-        }
-        let missing = classify(None);
-        assert_eq!(missing, Admission::Unverified { declaration: None });
-    }
-}

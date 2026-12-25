@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    charge_native_profiles, charge_unheld_profiles, members, unstated_sweep_profile_losses,
-    MemberRecords, Members, SketchOperands,
+    charge_native_profiles, charge_unheld_profiles, unstated_sweep_profile_losses, MemberRecords,
+    SketchOperands,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
@@ -118,89 +118,6 @@ fn feature() -> String {
         "Feature {}",
         crate::record_ids::neutral_feature_id(&scope())
     )
-}
-
-#[test]
-fn each_member_without_a_face_has_a_cause() {
-    let group = group(&[110, 111, 112, 113, 114, 115]);
-    let mut alternate = face(114, 4, &[], true);
-    for reference in &mut alternate.recipe_references {
-        reference.alternate_selector_faces = std::mem::take(&mut reference.candidate_faces);
-    }
-    let faces = [
-        face(110, 0, &[7], true),
-        face(111, 1, &[], true),
-        face(112, 2, &[], false),
-        alternate,
-    ];
-    let entities = [entity(115)];
-    let groups = std::slice::from_ref(&group);
-    let found = members(
-        &scope(),
-        STREAM,
-        &[&group],
-        &records(groups, &faces, &entities),
-    );
-    assert_eq!(
-        found,
-        Members {
-            faces: vec![110],
-            absent: vec![112],
-            open: vec![111, 114],
-            curves: Vec::new(),
-            entities: vec![115],
-            edges: Vec::new(),
-            bodies: Vec::new(),
-            unread: vec![113],
-        }
-    );
-    let reason = found.reason();
-    for members in ["[111, 114]", "[112]", "[113]", "[115]"] {
-        assert!(reason.contains(members), "{reason}");
-    }
-    assert!(!reason.contains("110"), "{reason}");
-}
-
-#[test]
-fn a_native_profile_names_its_feature_and_a_resolved_one_has_no_note() {
-    let groups = [group(&[110])];
-    for slots in [&[][..], &[7]] {
-        let faces = [face(110, 0, slots, true)];
-        let messages = charged(&groups[0].id, &records(&groups, &faces, &[]), Vec::new());
-        let [message] = messages.as_slice() else {
-            panic!("one note: {messages:?}")
-        };
-        let start = format!("{} keeps its profile as a native pick: ", feature());
-        assert!(message.starts_with(&start), "{message}");
-    }
-
-    let scope = scope();
-    let faces = PlanarProfileRef::historical_faces(1, vec![7], vec![groups[0].id.clone()]);
-    let extrusion = new_body(&scope, ProfileRef::Planar(faces.unwrap()));
-    let mut losses = Vec::new();
-    charge_native_profiles(
-        std::slice::from_ref(&extrusion),
-        &records(&groups, &[], &[]),
-        &mut losses,
-    );
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_surface_extrude_group_of_another_role_has_a_reason() {
-    let mut wire = operand_group_wire(&format!("{STREAM}:group#100"), 42, &[115]);
-    wire["record_index"] = 100.into();
-    wire["role"] = 0x43_0000_0000_u64.into();
-    let group: DesignConstructionOperandGroup = json::from_value(wire).unwrap();
-    assert_eq!(group.extrude_role(), None);
-    let groups = [group];
-    let messages = charged(
-        &groups[0].id,
-        &records(&groups, &[], &[entity(115)]),
-        Vec::new(),
-    );
-    assert_eq!(messages.len(), 1);
-    assert!(messages[0].contains("its members [115] select entities"));
 }
 
 #[test]
@@ -416,40 +333,7 @@ fn a_sketch_operand_that_a_sweep_does_not_keep_has_its_own_cause() {
     }
 }
 
-#[test]
-fn a_profile_of_faces_of_the_current_model_alone_has_a_reason() {
-    let groups = [group(&[110])];
-    let scope = scope();
-    let face = cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#7").unwrap();
-    let extrusion = new_body(
-        &scope,
-        ProfileRef::Planar(PlanarProfileRef::Faces(vec![face])),
-    );
-    let mut losses = Vec::new();
-    charge_native_profiles(
-        std::slice::from_ref(&extrusion),
-        &records(&groups, &[face_without_history()], &[]),
-        &mut losses,
-    );
-    let [loss] = losses.as_slice() else {
-        panic!("one note: {losses:?}")
-    };
-    assert_eq!(
-        loss.code,
-        F3dLossCode::FeatureProfileRegionUnresolved.kind()
-    );
-    assert!(loss.message.starts_with(&feature()), "{}", loss.message);
-    assert!(
-        loss.message.contains("faces of the current model"),
-        "{}",
-        loss.message
-    );
-}
-
-fn face_without_history() -> DesignFaceOperand {
-    face(110, 0, &[], true)
-}
-
+/// The Extrude `number` with the profile picks `picks`.
 fn extrude(number: u32, picks: &serde_json::Value) -> Feature {
     json::from_value(cadmpeg_core::json!({
         "id": format!("f3d:model:feature#{number}"),

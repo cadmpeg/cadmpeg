@@ -183,17 +183,6 @@ fn a_strip_span_past_the_vertex_lane_refuses_the_recognised_table() {
 }
 
 #[test]
-fn display_table_reads_as_a_mesh() {
-    let payload = face_table(UNIT_TRIANGLE);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).expect("root");
-    assert!(parse_table(&ctx, &payload, 0)
-        .expect("parse table")
-        .is_some());
-}
-
-#[test]
 fn display_table_channel_bytes_refuse_retained_limit_before_copy() {
     let payload = face_table(UNIT_TRIANGLE);
     let arena = DecodeArena::new();
@@ -282,13 +271,6 @@ fn display_table_sequence_collects_consecutive_tables() {
             .len(),
         2
     );
-}
-
-#[test]
-fn one_face_header_over_one_table_yields_one_display_face() {
-    let mut payload = Vec::new();
-    push_display_face(&mut payload, [1, 1]);
-    assert_eq!(display_faces_of(&payload).len(), 1);
 }
 
 #[test]

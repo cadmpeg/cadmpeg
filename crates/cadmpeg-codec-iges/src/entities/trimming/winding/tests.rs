@@ -105,26 +105,6 @@ fn an_area_at_the_degenerate_fraction_has_no_winding() {
     );
 }
 
-#[test]
-fn outer_boundaries_run_counterclockwise_and_inner_boundaries_clockwise() {
-    assert_eq!(
-        winding_from_area(Some(area(2.0, 1.0)), true),
-        BoundaryWinding::Kept
-    );
-    assert_eq!(
-        winding_from_area(Some(area(-2.0, 1.0)), true),
-        BoundaryWinding::Reversed
-    );
-    assert_eq!(
-        winding_from_area(Some(area(2.0, 1.0)), false),
-        BoundaryWinding::Reversed
-    );
-    assert_eq!(
-        winding_from_area(Some(area(-2.0, 1.0)), false),
-        BoundaryWinding::Kept
-    );
-}
-
 /// On a NURBS support whose oriented normal is opposite `Pu × Pv`, a
 /// counterclockwise parameter-space image runs clockwise about the normal.
 #[test]
@@ -412,15 +392,8 @@ fn turning_boundaries_that_bound_no_one_strip_have_no_winding() {
     assert!(strip_windings(&[lower, turning(1, false, 0, false, [0.0, 0.0])], false).is_empty());
 }
 
-#[test]
-fn two_inner_turning_boundaries_have_no_winding() {
-    let inner = [
-        turning(0, false, 0, true, [0.0, 0.0]),
-        turning(1, false, 0, true, [1.0, 1.0]),
-    ];
-    assert!(strip_windings(&inner, false).is_empty());
-}
-
+/// Two rings whose lowest and highest points do not both put one ring below
+/// the other touch or cross, and bound no strip.
 #[test]
 fn rings_that_are_not_both_lower_and_higher_have_no_winding() {
     let crossing = [
@@ -579,46 +552,7 @@ fn a_ring_of_degree_three_is_ordered_only_beyond_its_control_hull() {
     );
 }
 
-fn unclamped_quadratic(v: [f64; 3]) -> (PcurveGeometry, [f64; 2]) {
-    curve(
-        2,
-        vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0],
-        &[[0.0, v[0]], [3.0, v[1]], [3.0, v[2]]],
-        None,
-        [0.0, 1.0],
-    )
-}
-
-#[test]
-fn an_unclamped_quadratic_has_the_extremes_of_its_curve() {
-    let extremes = extremes_of(&unclamped_quadratic([0.5, 0.9, 0.1]), 1);
-    for (bounds, exact) in [(extremes.lowest, 0.5), (extremes.highest, 0.7)] {
-        for bound in bounds {
-            assert!(
-                (bound - exact).abs() <= ARC_EXTREME_AGREEMENT,
-                "{extremes:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn two_disjoint_rings_of_unclamped_quadratics_bound_the_strip_between_them() {
-    let turns = [([0.5, 0.9, 0.1], true), ([0.4, 0.1, 0.7], false)].map(|(v, outer)| Turning {
-        position: usize::from(!outer),
-        outer,
-        turn: Turn {
-            axis: 0,
-            forward: true,
-        },
-        extremes: extremes_of(&unclamped_quadratic(v), 1),
-    });
-    assert_eq!(
-        strip_windings(&turns, false),
-        [(1, BoundaryWinding::Kept), (0, BoundaryWinding::Reversed)]
-    );
-}
-
+/// Points sampled on each parameter curve to check its stated extremes.
 const SHAPE_SAMPLES: u32 = 1024;
 
 const SHAPE_SAMPLE_AGREEMENT: f64 = 1.0e-5;

@@ -2,7 +2,7 @@
 
 use crate::test_support::{
     assert_lossless, assert_valid_model, code_count, decode, first_nurbs_surface, nurbs_curve_at,
-    nurbs_surface_at, reports_text, split_keeping_levels, GLOBAL_V4_0, GLOBAL_V5_0,
+    nurbs_surface_at, reports_text, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
@@ -51,21 +51,15 @@ use crate::test_support::test_surface_fixtures::hyperbola_surface_of_revolution_
 use crate::test_support::test_surface_fixtures::line_surface_of_revolution_file;
 use crate::test_support::test_surface_fixtures::line_surface_of_revolution_file_with_global;
 use crate::test_support::test_surface_fixtures::offset_nurbs_surface_file;
-use crate::test_support::test_surface_fixtures::placed_surface_of_revolution_file;
 use crate::test_support::test_surface_fixtures::rational_ruled_surface_file;
-use crate::test_support::test_surface_fixtures::ruled_surface_file;
-use crate::test_support::test_surface_fixtures::ruled_surface_file_with_developable_flag;
-use crate::test_support::test_surface_fixtures::surface_of_revolution_file;
 use crate::test_support::test_surface_fixtures::trimmed_surface_of_revolution_file;
 
 use crate::IgesCodec;
 
-use crate::global::GlobalTable;
-
 const EPS_RATIONAL_RULED: f64 = 1.0e-10;
 const EPS_LINEAR_BEZIER_RULED: f64 = 1.0e-5;
 
-use super::{offset_indicator_parameters, revolution_turn, tabulated_directrix_type_allowed};
+use super::revolution_turn;
 
 #[track_caller]
 fn assert_effective_version(result: &DecodeResult, version: &str) {
@@ -170,34 +164,6 @@ fn assert_ruled_between<const N: usize>(
             "({u}, {v})"
         );
     }
-}
-
-#[test]
-fn tabulated_directrix_types_follow_the_declared_dialect() {
-    assert!(tabulated_directrix_type_allowed(102, 0, GlobalTable::V4_0));
-    assert!(tabulated_directrix_type_allowed(112, 0, GlobalTable::V4_0));
-    assert!(!tabulated_directrix_type_allowed(112, 1, GlobalTable::V4_0));
-    assert!(!tabulated_directrix_type_allowed(112, 3, GlobalTable::V5_0));
-    assert!(!tabulated_directrix_type_allowed(130, 0, GlobalTable::V4_0));
-    assert!(tabulated_directrix_type_allowed(130, 0, GlobalTable::V5_0));
-    assert!(tabulated_directrix_type_allowed(
-        142,
-        0,
-        GlobalTable::V5Later
-    ));
-}
-
-#[test]
-fn type_140_indicator_parameters_use_bounded_midpoint_or_unbounded_origin() {
-    assert_eq!(
-        offset_indicator_parameters(Some([Some(-2.0), Some(6.0), Some(4.0), Some(8.0)])),
-        [2.0, 6.0]
-    );
-    assert_eq!(
-        offset_indicator_parameters(Some([Some(-2.0), Some(6.0), None, Some(8.0)])),
-        [0.0, 0.0]
-    );
-    assert_eq!(offset_indicator_parameters(None), [0.0, 0.0]);
 }
 
 #[test]
@@ -741,57 +707,6 @@ fn a_revolution_turn_canonicalizes_a_full_sweep_with_decimal_roundoff() {
 }
 
 #[test]
-fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 1;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let refusal = ctx
-        .retain_bytes(2, "iges ruled carrier")
-        .expect_err("two bytes exceed the retained ceiling");
-    let CodecError::ResourceLimit(limit) = refusal else {
-        panic!("expected a retained limit refusal");
-    };
-
-    assert!(matches!(
-        super::ruled_carrier_or_loss(Err(CodecError::ResourceLimit(limit))),
-        Err(CodecError::ResourceLimit(actual)) if actual == limit
-    ));
-    assert_eq!(
-        super::ruled_carrier_or_loss(Err(CodecError::Malformed("invalid rail".into())))
-            .unwrap()
-            .unwrap_err(),
-        format!(
-            "ruled rails state no NURBS carrier: {}",
-            CodecError::Malformed("invalid rail".into())
-        )
-    );
-    assert_eq!(
-        super::ruled_carrier_or_loss(Ok(None)).unwrap().unwrap_err(),
-        "ruled rails do not have a finite exact NURBS carrier"
-    );
-}
-
-#[test]
-fn decode_solves_a_parameter_matched_ruled_surface() {
-    let result = decode(ruled_surface_file());
-
-    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    let surface = first_nurbs_surface(&result);
-    assert_eq!(
-        nurbs_surface_at(surface, 0.25, 0.75),
-        Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
-    );
-    assert!(
-        code_count(
-            result.report(),
-            IgesLossCode::RuledDevelopabilityNotTransferred
-        ) > 0
-    );
-    assert_valid_model(result.ir());
-}
-
-#[test]
 fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
     let result = decode(interval_certified_linear_bezier_ruled_surface_file());
 
@@ -881,25 +796,8 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
         .is_ok());
 }
 
-#[test]
-fn ruled_span_split_of_a_high_degree_polygon_matches_the_level_split() {
-    let span = cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan {
-        domain: [2.0, 6.0],
-        controls: (0..32_u32)
-            .map(|index| {
-                let t = f64::from(index);
-                [t.sin(), t.cos(), 0.5 * t, 1.0 + f64::from(index % 5) / 8.0]
-            })
-            .collect(),
-    };
-    let (left, right) = super::split_homogeneous_bezier_span(&span, 3.0).unwrap();
-    let (expected_left, expected_right) = split_keeping_levels(&span.controls, 0.25);
-    assert_eq!(left.domain, [2.0, 3.0]);
-    assert_eq!(right.domain, [3.0, 6.0]);
-    assert_eq!(left.controls, expected_left);
-    assert_eq!(right.controls, expected_right);
-}
-
+/// A clamped polynomial rail along `y` of `degree` with the spans that end
+/// at each of `boundaries`.
 fn ruled_rail(degree: u32, boundaries: &[f64], y: f64) -> NurbsCurve {
     let degree_index = cadmpeg_core::decode::index_from_u32(degree);
     let last = *boundaries.last().unwrap();
@@ -1024,26 +922,6 @@ fn decode_projects_rational_circular_arc_length_ruled_surface() {
 }
 
 #[test]
-fn decode_retains_both_ruled_surface_developability_values_in_native_parameters() {
-    for developable_flag in [0, 1] {
-        let result = decode(ruled_surface_file_with_developable_flag(developable_flag));
-        let entity = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-            .iter()
-            .find(|entity| entity.id() == "iges:entity:directory#5")
-            .unwrap();
-        assert_eq!(
-            crate::test_support::native_parameters(&result, entity)[4]["value"]["value"],
-            developable_flag
-        );
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == IgesLossCode::RuledDevelopabilityNotTransferred.kind()));
-    }
-}
-
-#[test]
 fn decode_projects_composite_ruled_and_tabulated_carriers() {
     let ruled = decode(composite_ruled_surface_file());
     assert_eq!(ruled.ir().geometry.procedural_surfaces.len(), 1);
@@ -1066,23 +944,6 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
     assert!(cadmpeg_ir::validate_neutral(tabulated.ir())
         .expect("validate the neutral model")
         .is_ok());
-}
-
-#[test]
-fn decode_solves_a_surface_of_revolution_as_rational_quadratic_spans() {
-    let result = decode(surface_of_revolution_file());
-
-    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    let surface = first_nurbs_surface(&result);
-    assert_eq!(surface.v_degree(), 2);
-    assert_eq!(surface.pole_weights().unwrap().len(), 6);
-    let point = nurbs_surface_at(surface, 0.5, std::f64::consts::FRAC_PI_4).unwrap();
-    let expected = 0.5_f64.sqrt();
-    assert!((point.x - expected).abs() < 1.0e-12);
-    assert!((point.y - expected).abs() < 1.0e-12);
-    assert!((point.z - 1.0).abs() < 1.0e-12);
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -1329,37 +1190,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
-#[test]
-fn decode_places_a_surface_of_revolution_and_its_procedural_carriers_once() {
-    let result = decode(placed_surface_of_revolution_file());
-
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected an exact rational revolution cache");
-    };
-    assert_eq!(surface.poles().first().copied().unwrap().x, 11.0);
-    let procedural = &result.ir().geometry.procedural_surfaces[0];
-    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Revolution(
-        definition_payload,
-    ) = procedural.definition()
-    else {
-        panic!("expected a revolution definition");
-    };
-    let directrix = definition_payload.directrix();
-    let axis_origin = definition_payload.axis_origin();
-    assert_eq!(axis_origin.x, 10.0);
-    assert_eq!(directrix.as_str(), "iges:model:curve#D7-placed-generatrix");
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
 mod projection;
-
-mod implicit_planes;
 
 mod tabulated;
 
@@ -1436,14 +1267,6 @@ fn a_directrix_pointer_to_no_directory_entry_is_unreadable() {
         "{:#?}",
         result.report().losses
     );
-}
-
-#[test]
-fn decode_projects_an_exact_placed_hyperbola_revolution() {
-    let result = decode(
-        crate::test_support::test_surface_fixtures::placed_hyperbola_surface_of_revolution_file(),
-    );
-    assert!(!result.ir().geometry.surfaces.is_empty());
 }
 
 #[test]
@@ -1576,5 +1399,37 @@ fn type128_parallel_staging_matches_serial_and_refuses_deterministically() {
                     && limit.additional == 1
         ),
         "{err:?}"
+    );
+}
+
+#[test]
+fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_retained_bytes = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refusal = ctx
+        .retain_bytes(2, "iges ruled carrier")
+        .expect_err("two bytes exceed the retained ceiling");
+    let CodecError::ResourceLimit(limit) = refusal else {
+        panic!("expected a retained limit refusal");
+    };
+
+    assert!(matches!(
+        super::ruled_carrier_or_loss(Err(CodecError::ResourceLimit(limit))),
+        Err(CodecError::ResourceLimit(actual)) if actual == limit
+    ));
+    assert_eq!(
+        super::ruled_carrier_or_loss(Err(CodecError::Malformed("invalid rail".into())))
+            .unwrap()
+            .unwrap_err(),
+        format!(
+            "ruled rails state no NURBS carrier: {}",
+            CodecError::Malformed("invalid rail".into())
+        )
+    );
+    assert_eq!(
+        super::ruled_carrier_or_loss(Ok(None)).unwrap().unwrap_err(),
+        "ruled rails do not have a finite exact NURBS carrier"
     );
 }

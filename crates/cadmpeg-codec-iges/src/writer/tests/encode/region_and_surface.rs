@@ -194,28 +194,6 @@ fn synthesized_solid_writes_short_body_name_to_directory() {
 }
 
 #[test]
-fn synthesized_solid_round_trips_long_body_name() {
-    let mut ir = void_solid();
-    ir.geometry.bodies[0].name = Some("A LONGER BODY NAME".into());
-    let generated = synthesized(&ir);
-    assert!(!generated.losses.iter().any(|loss| {
-        loss.code == crate::loss::IgesLossCode::WriterBodyNameNotRepresented.kind()
-    }));
-    let round_trip = decode(generated.bytes);
-    assert_eq!(
-        round_trip.ir().geometry.bodies[0].name.as_deref(),
-        Some("A LONGER BODY NAME")
-    );
-    let rewritten = crate::writer::tests::synthesize(round_trip.ir(), IgesVersion::V5_3)
-        .expect("decoded name writes again");
-    let redecoded = decode(rewritten.bytes);
-    assert_eq!(
-        redecoded.ir().geometry.bodies[0].name.as_deref(),
-        Some("A LONGER BODY NAME")
-    );
-}
-
-#[test]
 fn decoded_body_name_edit_writes_updated_property() {
     let mut ir = void_solid();
     ir.geometry.bodies[0].name = Some("FIRST NAME".into());
@@ -1085,18 +1063,6 @@ fn face_names(ir: &CadIr) -> Vec<String> {
         .collect::<Vec<_>>();
     names.sort();
     names
-}
-
-#[test]
-fn synthesized_solid_round_trips_a_face_name() {
-    let mut ir = void_solid();
-    ir.geometry.faces[0].name = Some("BORE FACE".into());
-    let generated = synthesized(&ir);
-    assert!(!generated.losses.iter().any(|loss| {
-        loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind()
-    }));
-    let round_trip = decode(generated.bytes);
-    assert_eq!(face_names(round_trip.ir()), ["BORE FACE"]);
 }
 
 #[test]

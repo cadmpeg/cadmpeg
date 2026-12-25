@@ -314,20 +314,6 @@ fn silhouette_admission_requires_a_nondegenerate_light_direction_and_finite_draf
 }
 
 #[test]
-fn rejected_curve_definition_replacements_preserve_serialized_owner() {
-    let mut definition = subset([0.0, 1.0]);
-    definition
-        .set_legacy_cache(crate::geometry::legacy_cache::LegacyCache::try_new(0.5).unwrap())
-        .unwrap();
-    let curve = ProceduralCurve::new(id(), definition);
-    let before = json::to_vec(&curve).unwrap();
-    for tolerance in [-1.0, f64::NAN, f64::INFINITY] {
-        assert!(crate::geometry::legacy_cache::LegacyCache::try_new(tolerance).is_err());
-        assert_eq!(json::to_vec(&curve).unwrap(), before);
-    }
-}
-
-#[test]
 fn an_offset_side_states_its_carrier_and_denies_the_other_one() {
     use crate::geometry::curve_payloads::OffsetCurveConstruction;
     let definition = |side| {

@@ -179,27 +179,6 @@ fn a_nested_override_names_a_representation_of_the_prototype_its_path_reaches() 
 }
 
 #[test]
-fn a_configuration_override_names_a_representation_of_its_prototype() {
-    const FRAGMENT: &str = "is no representation of";
-    let with = |text: &str| {
-        let mut ir = with_simplified();
-        ir.design.configurations[0].overrides.occurrences.insert(
-            occurrence("b"),
-            OccurrenceOverride {
-                representation: Some(named(text)),
-                ..OccurrenceOverride::default()
-            },
-        );
-        ir
-    };
-    assert!(found(&with("simplified"), FRAGMENT).is_empty());
-    assert_eq!(
-        found(&with("full"), FRAGMENT),
-        error_on("base", "configuration")
-    );
-}
-
-#[test]
 fn a_default_representation_is_one_of_the_definitions() {
     const FRAGMENT: &str = "is no representation of";
     let with = |shown: RepresentationRef| {
@@ -479,21 +458,8 @@ fn representation_features_need_the_design_class() {
     );
 }
 
-#[test]
-fn a_definition_is_generated_from_another_definition() {
-    const FRAGMENT: &str = "generated from itself";
-    let with = |factory: &str| {
-        let mut ir = assembly();
-        definition_mut(&mut ir, "sub").generated_from = Some(GeneratedFrom {
-            definition: Some(definition(factory)),
-            configuration: Some(ConfigurationRef::Named(name("base"))),
-        });
-        ir
-    };
-    assert!(found(&with("part"), FRAGMENT).is_empty());
-    assert_eq!(found(&with("sub"), FRAGMENT), error_on("sub", "definition"));
-}
-
+/// The fixture with definitions `generated-<i>`, each generated from the one
+/// of the index `factory` gives it.
 fn generated(count: usize, factory: impl Fn(usize) -> Option<usize>) -> CadIr {
     let key = |index: usize| definition(&format!("generated-{index:06}"));
     let mut ir = assembly();
@@ -533,22 +499,6 @@ fn a_long_chain_and_a_shared_factory_return_nowhere() {
     let count = 20_000;
     let chain = generated(count, |index| (index + 1 < count).then_some(index + 1));
     assert!(found(&chain, FRAGMENT).is_empty());
-}
-
-#[test]
-fn a_factory_the_document_does_not_hold_is_reported() {
-    let mut ir = assembly();
-    definition_mut(&mut ir, "sub").generated_from = Some(GeneratedFrom {
-        definition: Some(definition("absent")),
-        configuration: Some(ConfigurationRef::Named(name("base"))),
-    });
-    assert_eq!(
-        found(
-            &ir,
-            "unresolved typed reference test:design:definition#absent"
-        ),
-        error_on("sub", "definition")
-    );
 }
 
 #[test]

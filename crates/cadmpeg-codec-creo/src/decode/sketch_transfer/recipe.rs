@@ -139,26 +139,6 @@ pub(in super::super) fn current_additive_feature_recipe(
         .then(|| recipe.kind())
 }
 
-#[cfg(test)]
-pub(in super::super) fn first_material_feature_by_definition_order(
-    target_feature_id: u32,
-    material_definition_offsets: &[(u32, usize)],
-) -> bool {
-    let mut offsets = BTreeMap::new();
-    for &(feature_id, offset) in material_definition_offsets {
-        if offsets.insert(feature_id, offset).is_some() {
-            return false;
-        }
-    }
-    let Some(target_offset) = offsets.get(&target_feature_id).copied() else {
-        return false;
-    };
-    offsets
-        .into_iter()
-        .filter(|(feature_id, _)| *feature_id != target_feature_id)
-        .all(|(_, offset)| offset > target_offset)
-}
-
 pub(in super::super) fn feature_is_first_material_operation(
     scan: &ContainerScan,
     feature_id: u32,

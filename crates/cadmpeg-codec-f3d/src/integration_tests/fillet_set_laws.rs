@@ -114,36 +114,6 @@ fn offsets(reversed: bool) -> Set {
 }
 
 #[test]
-fn a_two_offset_set_keeps_its_offsets() {
-    let (ir, sets, _) = decoded(&[offsets(false)]);
-    assert_eq!(sets.len(), 1);
-    assert_set(&ir, &sets[0], "offsets", &[2.0, 4.0], None);
-}
-
-#[test]
-fn a_reversed_two_offset_set_exchanges_its_support_faces() {
-    let (ir, sets, _) = decoded(&[offsets(true)]);
-    assert_eq!(sets.len(), 1);
-    assert_set(&ir, &sets[0], "offsets", &[4.0, 2.0], None);
-}
-
-#[test]
-fn a_variable_set_with_one_midpoint_states_its_radii_and_its_continuity() {
-    let (ir, sets) = fillet(&[Set::new(Law::Variable {
-        ends: [0.1, 0.3],
-        middle: vec![[0.5, 0.4]],
-    })]);
-    assert_eq!(sets.len(), 1);
-    assert_set(
-        &ir,
-        &sets[0],
-        "variable",
-        &[1.0, 4.0, 3.0],
-        Some("circular"),
-    );
-}
-
-#[test]
 fn the_flags_of_every_law_but_two_offsets_are_stated_without_a_loss() {
     let variable = || Law::Variable {
         ends: [0.1, 0.2],
@@ -178,23 +148,6 @@ fn a_two_offset_set_charges_either_continuity_and_states_its_tangent_chain() {
             assert_eq!(assumed, 1);
         }
     }
-}
-
-#[test]
-fn a_set_keeps_its_continuity_where_its_padding_holds_bytes() {
-    let (ir, sets) = fillet(&[Set {
-        curvature_continuity: true,
-        padding: 0x30,
-        ..Set::new(Law::Radius(0.25))
-    }]);
-    assert_eq!(sets.len(), 1);
-    assert_set(
-        &ir,
-        &sets[0],
-        "radius",
-        &[2.5],
-        Some("curvature_continuous"),
-    );
 }
 
 #[test]

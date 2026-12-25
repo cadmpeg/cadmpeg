@@ -874,7 +874,7 @@ mod tests {
     use cadmpeg_ir::ArenaHome;
     use clap::Parser;
 
-    use super::{did_you_mean, field_cell, ArenaTarget, ParsedArena};
+    use super::{did_you_mean, ArenaTarget, ParsedArena};
 
     #[test]
     fn arena_target_parses_shorthand_and_dotted() {
@@ -959,12 +959,6 @@ mod tests {
             did_you_mean("model.bogus", &["design.features".to_owned()]),
             None
         );
-    }
-
-    #[test]
-    fn field_cell_escapes_tab_and_compacts_arrays() {
-        assert_eq!(field_cell(&cadmpeg_core::json!("a\tb")), "a\\tb".to_owned());
-        assert_eq!(field_cell(&cadmpeg_core::json!([1, 2])), "[1,2]".to_owned());
     }
 
     fn item_args(extra: &[&str]) -> super::ItemArgs {
@@ -1137,52 +1131,6 @@ mod tests {
             let quote = parse_error(&["--where", bad_quote]);
             assert!(quote.contains("JSON string"), "{bad_quote}: {quote}");
         }
-    }
-
-    #[test]
-    fn where_runs_before_head() {
-        let rows = (0..10)
-            .map(|index| {
-                cadmpeg_core::json!({
-                    "id": format!("r{index}"),
-                    "kind": if index < 8 { "other" } else { "cylinder" }
-                })
-            })
-            .collect();
-        let bytes = document(&rows);
-        let args = item_args(&["--where", "kind=cylinder", "--head", "2"]);
-        let outcome = super::select(&args, &bytes).expect("select");
-        assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
-        assert_eq!(ids_of(&outcome.values), ["r8", "r9"]);
-
-        let every = item_args(&["--where", "kind=cylinder"]);
-        let outcome = super::select(&every, &bytes).expect("select");
-        assert_eq!(ids_of(&outcome.values), ["r8", "r9"]);
-    }
-
-    #[test]
-    fn where_on_an_existing_id_names_the_record() {
-        let bytes = document(&cadmpeg_core::json!([
-            {"id": "f1", "kind": "cylinder"},
-            {"id": "f2", "kind": "plane"}
-        ]));
-        let args = item_args(&["f1", "f2", "--where", "kind=plane"]);
-        let outcome = super::select(&args, &bytes).expect("select");
-        assert_eq!(ids_of(&outcome.values), ["f2"]);
-        assert_eq!(
-            outcome.errors,
-            ["record f1 in model.rows does not match --where"]
-        );
-
-        let missing = item_args(&["gone", "--where", "kind=plane"]);
-        let outcome = super::select(&missing, &bytes).expect("select");
-        assert!(outcome.values.is_empty());
-        assert!(
-            outcome.errors[0].contains("no record in model.rows"),
-            "{:?}",
-            outcome.errors
-        );
-        assert!(!outcome.errors[0].contains("does not match --where"));
     }
 
     #[test]

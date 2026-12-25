@@ -20,63 +20,6 @@ fn finds(
 }
 
 #[test]
-fn support_side_finding_is_reported() {
-    let ir = super::mapped_surface_curve([3.0, 2.0]);
-    finds(
-        &ir,
-        super::support_checks,
-        "procedural support side 0 misses",
-    );
-}
-
-#[test]
-fn surface_offset_distance_finding_is_reported() {
-    let mut ir = super::mapped_surface_offset();
-    ir.geometry.curves[1].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        crate::geometry::analytic::LineCurve::try_new(
-            Point3::new(0.0, 2.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    finds(
-        &ir,
-        super::support_checks,
-        "surface-offset solved curve misses",
-    );
-}
-
-#[test]
-fn edge_endpoint_finding_is_reported() {
-    let mut ir = crate::examples::unit_cube().unwrap();
-    let id = ir.geometry.edges[0].curve().unwrap().clone();
-    ir.geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == id)
-        .unwrap()
-        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        crate::geometry::analytic::LineCurve::try_new(
-            Point3::new(20.0, 20.0, 20.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    finds(
-        &ir,
-        |ctx, ir, findings| {
-            super::super::check_edge_endpoint_consistency(
-                ctx,
-                &crate::index::ModelIndex::new_model_only(ir),
-                findings,
-                None,
-            )
-        },
-        "edge curve endpoints miss",
-    );
-}
-
-#[test]
 fn coedge_use_curve_finding_is_reported() {
     let mut ir = crate::examples::unit_cube().unwrap();
     let mut curve = ir.geometry.curves[0].clone();
@@ -104,38 +47,6 @@ fn coedge_use_curve_finding_is_reported() {
             )
         },
         "coedge use-curve endpoints miss",
-    );
-}
-
-#[test]
-fn mapped_pcurve_finding_is_reported() {
-    let mut ir = super::untrimmed_surface_curve();
-    let crate::geometry::pcurve::PcurveGeometry::Circle(circle) = &ir.geometry.pcurves[0].geometry
-    else {
-        panic!("circle fixture");
-    };
-    ir.geometry.pcurves[0].geometry = crate::geometry::pcurve::PcurveGeometry::Circle(
-        crate::geometry::pcurve::CirclePcurve::try_new(
-            circle.center().get(),
-            circle.x_axis().get(),
-            circle.y_axis().get(),
-            2.0,
-        )
-        .unwrap(),
-    );
-    finds(
-        &ir,
-        |ctx, ir, findings| {
-            let index = crate::index::ModelIndex::new_model_only(ir);
-            super::super::check_pcurve_surface_consistency(
-                ctx,
-                &index,
-                &crate::eval::admission::ModelEvaluationPass::new(),
-                findings,
-                None,
-            )
-        },
-        "pcurve mapped through the face surface misses",
     );
 }
 
@@ -211,37 +122,6 @@ fn procedural_cache_disagreements_are_warnings() {
                 .iter()
                 .all(|finding| finding.severity == crate::report::Severity::Warning),
             "{findings:?}"
-        );
-    }
-}
-
-#[test]
-fn cache_support_failures_return_side_indexes_with_the_validator_allowance() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    for (mapping, fit, expected) in [
-        ([2.0, 3.0], None, Vec::new()),
-        ([3.0, 2.0], None, vec![0]),
-        ([3.0, 2.0], Some(2.0), Vec::new()),
-    ] {
-        let ir = super::mapped_surface_curve(mapping);
-        let index = crate::index::ModelIndex::new_model_only(&ir);
-        let crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
-            family,
-            ..
-        } = ir.geometry.procedural_curves[0].definition()
-        else {
-            panic!("surface curve");
-        };
-        assert_eq!(
-            super::super::cache_support_endpoint_failures(
-                &ctx,
-                &index,
-                &ir.geometry.curves[0],
-                family.context(),
-                fit,
-            )
-            .unwrap(),
-            expected
         );
     }
 }

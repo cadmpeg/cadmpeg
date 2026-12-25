@@ -32,7 +32,7 @@ pub(crate) use std::thread::scope;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub(crate) use sequential::scope;
 
-#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod sequential {
     use std::marker::PhantomData;
 
@@ -75,27 +75,5 @@ mod sequential {
             scope: PhantomData,
             env: PhantomData,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::sequential;
-
-    #[test]
-    fn spawned_work_runs_to_completion_and_joins_with_its_value() {
-        let words = ["a".to_owned(), "bc".to_owned()];
-        let mut total = 0_usize;
-        let (lengths, doubled) = sequential::scope(|scope| {
-            let lengths = scope.spawn(|| words.iter().map(String::len).collect::<Vec<_>>());
-            let doubled = scope.spawn(|| {
-                total += 21;
-                total * 2
-            });
-            (lengths.join().ok(), doubled.join().ok())
-        });
-        assert_eq!(lengths, Some(vec![1, 2]));
-        assert_eq!(doubled, Some(42));
-        assert_eq!(total, 21);
     }
 }

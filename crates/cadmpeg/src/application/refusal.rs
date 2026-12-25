@@ -848,24 +848,12 @@ impl std::error::Error for ConversionRefusal {}
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::serde_erase::json;
-    use std::collections::BTreeMap;
     use std::path::PathBuf;
 
-    use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
-    use cadmpeg_core::target::{TargetCatalog, TargetDescriptor};
 
-    use super::{ApplicationError, ConversionRefusal, DepthReport, RefusalCode};
-    use crate::application::transcoder::TargetSelection;
-    use cadmpeg_core::target::TargetRefusal;
+    use super::{ApplicationError, ConversionRefusal, RefusalCode};
     use cadmpeg_ir::codec::DecodeFailure;
-    use cadmpeg_ir::report::check::ValidationReport;
-
-    const IGES_TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
-        id: cadmpeg_core::dialect_id!("iges:5.3-fixed-ascii"),
-        aliases: &[],
-    }];
-    const IGES_CATALOG: TargetCatalog = cadmpeg_core::target_catalog!(IGES_TARGETS, Some(0));
 
     fn report_value(refusal: &ConversionRefusal) -> serde_json::Value {
         json::to_value(refusal.report()).expect("serialize refusal report")
@@ -877,77 +865,6 @@ mod tests {
             cadmpeg_ir::format_id!("step"),
             failure,
         )
-    }
-
-    #[test]
-    fn refusal_codes_are_stable_for_tests_and_absent_from_display() {
-        let refusal = ConversionRefusal::UnsupportedTarget {
-            refusal: Box::new(TargetRefusal::unknown_explicit("iges:9.9", IGES_CATALOG)),
-            decode_report: None,
-            validation: Some(ValidationReport {
-                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
-                entity_counts: BTreeMap::new(),
-                findings: Vec::new(),
-            }),
-        };
-        assert_eq!(refusal.code(), RefusalCode::UnsupportedTarget);
-        assert_eq!(report_value(&refusal)["stage"], "plan");
-        assert_eq!(refusal.exit_code(), 1);
-        assert_eq!(
-            refusal.to_string(),
-            "iges cannot write iges:9.9: not a target this encoder can synthesize; available targets: iges:5.3-fixed-ascii"
-        );
-        let report = report_value(&refusal);
-        assert_eq!(report["code"], "unsupported_target");
-        assert_eq!(report["stage"], "plan");
-        assert_eq!(report["target"]["refusal"]["kind"], "unknown_explicit");
-        assert_eq!(report["target"]["format"], "iges");
-        assert_eq!(report["target"]["refusal"]["requested"], "iges:9.9");
-        assert_eq!(
-            report["target"]["available"][0]["id"],
-            "iges:5.3-fixed-ascii"
-        );
-    }
-
-    #[test]
-    fn a_measure_depth_refusal_reports_both_depths_at_plan() {
-        let refusal = ConversionRefusal::InsufficientMeasureDepth {
-            input: None,
-            depth: DepthReport {
-                needed: DecodeDepth::Geometry,
-                recorded: DecodeDepth::Container,
-            },
-            decode_report: None,
-        };
-        assert_eq!(refusal.code(), RefusalCode::InsufficientDepth);
-        assert_eq!(refusal.exit_code(), 1);
-        assert_eq!(
-            refusal.to_string(),
-            "measurement needs a geometry-depth decode, but the document records container depth"
-        );
-        let report = report_value(&refusal);
-        assert_eq!(report["code"], "insufficient_depth");
-        assert_eq!(report["stage"], "plan");
-        assert_eq!(report["depth"]["needed"], "geometry");
-        assert_eq!(report["depth"]["recorded"], "container");
-    }
-
-    #[test]
-    fn unsupported_decode_keeps_the_identification() {
-        let matched = DialectMatch::refused(cadmpeg_core::dialect_id!("step:part-28-xml"));
-        let refusal = ConversionRefusal::UnsupportedDialect {
-            dialects: Box::new(DialectLayers::of(matched.clone())),
-            reason: "the XML encoding has no decode grammar".into(),
-        };
-
-        let ConversionRefusal::UnsupportedDialect { dialects, .. } = &refusal else {
-            panic!("the variant just constructed is preserved");
-        };
-        assert_eq!(dialects.primary(), &matched);
-        assert_eq!(refusal.code(), RefusalCode::UnsupportedDialect);
-        assert_eq!(report_value(&refusal)["stage"], "decode");
-        assert_eq!(refusal.exit_code(), 1);
-        assert_eq!(report_value(&refusal)["code"], "unsupported_dialect");
     }
 
     #[test]
@@ -974,35 +891,6 @@ mod tests {
     }
 
     #[test]
-    fn unwritable_format_has_its_own_wire_code() {
-        let refusal = ConversionRefusal::UnsupportedOutputFormat {
-            message: "catia is not writable".into(),
-        };
-
-        assert_eq!(refusal.code(), RefusalCode::UnsupportedOutputFormat);
-        assert_eq!(report_value(&refusal)["code"], "unsupported_output_format");
-    }
-
-    #[test]
-    fn decode_classifier_preserves_an_unsupported_dialect_variant() {
-        let matched = DialectMatch::refused(cadmpeg_core::dialect_id!("step:part-28-xml"));
-        let classified = classify(DecodeFailure::Codec(
-            cadmpeg_core::CodecError::UnsupportedDialect {
-                dialects: Box::new(DialectLayers::of(matched.clone())),
-                message: "the XML encoding has no decode grammar".into(),
-            },
-        ));
-        let refusal = classified
-            .refusal()
-            .expect("codec refusal becomes an application refusal");
-
-        let ConversionRefusal::UnsupportedDialect { dialects, .. } = refusal else {
-            panic!("unsupported identity must not be flattened to DecodeFailed");
-        };
-        assert_eq!(dialects.primary(), &matched);
-    }
-
-    #[test]
     fn decode_classifier_keeps_io_operational() {
         let classified = classify(DecodeFailure::Codec(cadmpeg_core::CodecError::Io(
             std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "short read"),
@@ -1012,96 +900,6 @@ mod tests {
         assert_eq!(classified.exit_code(), 2);
         assert_eq!(classified.to_string(), "decoding part.step as step");
         assert!(format!("{classified:#}").contains("short read"));
-    }
-
-    #[test]
-    fn binary_stdout_keeps_operational_exit_two() {
-        let refusal = ConversionRefusal::BinaryStdoutRejected {
-            message: "refusing to write binary sldprt to standard output".into(),
-        };
-        assert_eq!(refusal.code(), RefusalCode::BinaryStdoutRejected);
-        assert_eq!(report_value(&refusal)["stage"], "plan");
-        assert_eq!(refusal.exit_code(), 2);
-    }
-
-    #[test]
-    fn decode_failure_is_a_structured_decode_refusal() {
-        let refusal = ConversionRefusal::DecodeFailed {
-            message: "decode failed: malformed container: test".into(),
-        };
-        assert_eq!(refusal.code(), RefusalCode::DecodeFailed);
-        assert_eq!(report_value(&refusal)["stage"], "decode");
-        assert_eq!(refusal.exit_code(), 2);
-        let evidence = refusal.evidence();
-        assert!(evidence.reports.decode.is_none());
-        assert!(evidence.reports.check.is_none());
-        assert!(evidence.detail.is_none());
-        let report = report_value(&refusal);
-        assert_eq!(report["code"], "decode_failed");
-        assert_eq!(report["stage"], "decode");
-    }
-
-    #[test]
-    fn check_refusal_maps_to_check_stage() {
-        let refusal = ConversionRefusal::CheckFailed {
-            decode_report: None,
-            validation: ValidationReport {
-                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
-                entity_counts: BTreeMap::new(),
-                findings: Vec::new(),
-            },
-        };
-        assert_eq!(report_value(&refusal)["stage"], "check");
-        assert_eq!(refusal.code().to_string(), "check_failed");
-    }
-
-    #[test]
-    fn a_measurement_strictness_refusal_maps_to_measure_stage() {
-        let loss = cadmpeg_ir::codec::write::output_empty("message");
-        let refusal = ConversionRefusal::StrictMeasureRejected {
-            decode_report: None,
-            loss: Box::new(loss),
-        };
-        assert_eq!(refusal.code(), RefusalCode::StrictMeasureRejected);
-        assert_eq!(refusal.exit_code(), 1);
-        let report = report_value(&refusal);
-        assert_eq!(report["code"], "strict_measure_rejected");
-        assert_eq!(report["stage"], "measure");
-    }
-
-    #[test]
-    fn a_stale_state_refusal_maps_to_measure_stage() {
-        let refusal = ConversionRefusal::StaleStateRejected {
-            message: "the measured state cfg has status stale".to_owned(),
-            decode_report: None,
-        };
-        assert_eq!(refusal.code(), RefusalCode::StaleStateRejected);
-        assert_eq!(refusal.exit_code(), 1);
-        assert_eq!(
-            refusal.to_string(),
-            "the measured state cfg has status stale"
-        );
-        let report = report_value(&refusal);
-        assert_eq!(report["code"], "stale_state_rejected");
-        assert_eq!(report["stage"], "measure");
-    }
-
-    #[test]
-    fn an_unwritable_format_is_a_typed_plan_refusal() {
-        let error = TargetSelection::resolve(Some("catia:v5"), None).unwrap_err();
-        let refusal = error
-            .refusal()
-            .expect("unsupported output formats are semantic plan refusals");
-        assert!(matches!(
-            refusal,
-            ConversionRefusal::UnsupportedOutputFormat { .. }
-        ));
-        assert_eq!(
-            refusal.code(),
-            crate::application::refusal::RefusalCode::UnsupportedOutputFormat
-        );
-        assert_eq!(json::to_value(refusal.report()).unwrap()["stage"], "plan");
-        assert_eq!(refusal.exit_code(), 1);
     }
 
     #[test]

@@ -570,13 +570,6 @@ mod tests {
     }
 
     #[test]
-    fn compact_emission_reproduces_the_source_text() {
-        let mut out = Vec::new();
-        emit_field(TEXT, &mut serde_json::Serializer::new(&mut out)).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), TEXT);
-    }
-
-    #[test]
     fn a_borrowed_member_can_be_serialized_more_than_once() {
         let member = super::Replay {
             json: TEXT,

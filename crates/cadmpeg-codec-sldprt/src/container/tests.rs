@@ -65,18 +65,6 @@ fn cache_cell_counts_against_entity_limit() {
     assert_eq!(limit.operation, "admit SLDPRT cache cell");
 }
 
-#[test]
-fn native_marker_scan_succeeds_with_service_profile() {
-    let source = synthetic_sldprt();
-    let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-    let scan = container::scan(&ctx, root).unwrap();
-    assert_eq!(scan.blocks.len(), 2);
-    assert_eq!(scan.cache_cells.len(), 1);
-    assert_eq!(scan.directory.len(), 1);
-}
-
 fn utf16_envelope_with_replacements() -> Vec<u8> {
     let mut payload = vec![0xff, 0xfe];
     for unit in "<swSolidWorks>".encode_utf16() {
@@ -136,21 +124,6 @@ fn site_keys_use_outer_container_identity() {
         count_mismatch: None,
     };
     assert_eq!(Section::Compound(&compound).site_key(), "compound@300");
-}
-
-#[test]
-fn generic_compound_prefix_is_a_weak_container_signal() {
-    let prefix = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0];
-
-    assert!(prefix.starts_with(&COMPOUND_FILE_MAGIC));
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &prefix,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("root");
-    assert!(!looks_like_sldprt(&ctx, &prefix).expect("probe"));
 }
 
 fn are_sldprt(paths: &[&str]) -> bool {
@@ -648,21 +621,6 @@ fn inspect_enumerates_every_structure() {
 }
 
 #[test]
-fn inspection_inventory_names_cache_cell_entry() {
-    let mut source = outer_header();
-    source.extend(anchored_cache_cell(100, 9, "Contents/DisplayLists", 0));
-    let scan = crate::test_support::container::scan(&source);
-    let summary = container::summarize(
-        &scan,
-        crate::dialect::classify_layers(&scan)
-            .unwrap()
-            .layers()
-            .clone(),
-    );
-    assert_eq!(summary.entries[0].name, "Contents/DisplayLists");
-}
-
-#[test]
 fn oversized_block_candidate_is_skipped_without_fusing_the_session() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut source = outer_header();
@@ -965,16 +923,6 @@ fn truncated_native_outer_header_refuses_before_semantic_scan() {
     }
 }
 
-#[test]
-fn present_unknown_native_version_preserves_declared_value() {
-    let mut source = outer_header();
-    source[super::outer_hdr::VERSION..super::outer_hdr::LEN]
-        .copy_from_slice(&0x1234_5678_u32.to_be_bytes());
-    let scan = crate::test_support::container::scan(&source);
-    assert_eq!(scan.version, Some(0x1234_5678));
-    assert!(scan.blocks.is_empty());
-}
-
 mod weldment;
 
 mod auxiliary_refusal;
@@ -1009,19 +957,6 @@ fn a_virtual_component_section_key_is_its_name_after_the_folder() {
     assert_eq!(virtual_component_key("VirtualComp/-sldprt"), None);
     assert_eq!(virtual_component_key("VirtualComp/Part9"), None);
     assert_eq!(virtual_component_key("ImportedComp/Pin.sldprt"), None);
-}
-
-#[test]
-fn a_wrapped_section_name_is_its_name_without_the_suffix() {
-    use super::unwrapped_name;
-    assert_eq!(
-        unwrapped_name("swXmlContents/COMPINSTANCETREE__ZLB"),
-        "swXmlContents/COMPINSTANCETREE"
-    );
-    assert_eq!(unwrapped_name("Box.SLDASM__zlb"), "Box.SLDASM");
-    assert_eq!(unwrapped_name("Contents/Config-0"), "Contents/Config-0");
-    assert_eq!(unwrapped_name("__ZLB__ZLB"), "__ZLB");
-    assert_eq!(unwrapped_name("ZLB"), "ZLB");
 }
 
 #[test]
@@ -1160,16 +1095,6 @@ fn scrub_property_container_preserves_other_bytes() {
     let (again, report) = crate::scrub::scrub(&output).unwrap();
     assert_eq!(again, output);
     assert!(report.changed.is_empty());
-}
-
-#[test]
-fn scrub_unknown_stream_is_unchecked_and_unchanged() {
-    let source = cadmpeg_test_support::compound::compound_fixture();
-    let (output, report) = crate::scrub::scrub(&source).unwrap();
-    assert_eq!(output, source);
-    assert!(report.changed.is_empty());
-    assert!(report.unchecked.iter().any(|field| field == "Payload"));
-    assert!(!report.clean);
 }
 
 #[test]

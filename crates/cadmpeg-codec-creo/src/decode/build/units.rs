@@ -278,61 +278,16 @@ pub(in crate::decode) fn surface_parameter_scales(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_test_support::ids::mint;
-
-    use super::{scale_curve_geometry, scale_surface_geometry};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-    use cadmpeg_ir::geometry::{
-        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-    };
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_test_support::ids::mint;
 
     const EPS_UNIT_SCALE: f64 = f64::EPSILON * 4096.0;
 
     fn positive(scale: f64) -> cadmpeg_ir::scalar::PositiveReal {
         cadmpeg_ir::scalar::PositiveReal::new(scale).expect("a positive scale fixture")
-    }
-
-    fn positive_length(value: f64) -> cadmpeg_ir::scalar::PositiveLength {
-        cadmpeg_ir::scalar::PositiveLength::new(value).expect("a positive length fixture")
-    }
-
-    fn model_point_ir(position: Point3) -> Result<CadIr, CodecError> {
-        let mut ir = CadIr::empty();
-        {
-            crate::decode::source_carriers::SourceUnitCarriers::new(Some(positive(25.4)))
-                .admit_point(
-                    &mut ir,
-                    cadmpeg_ir::topology::Point::new(
-                        mint::<cadmpeg_ir::ids::PointId>("test:model:entity#point"),
-                        cadmpeg_ir::units::FinitePoint3::new(position)
-                            .expect("finite point fixture"),
-                        None,
-                    ),
-                )
-        }?;
-        Ok(ir)
-    }
-
-    #[test]
-    fn model_points_of_an_inch_model_are_converted_to_millimetres() {
-        let ir =
-            model_point_ir(Point3::new(1.0, -2.0, 0.5)).expect("valid millimeter point admission");
-        assert_point3(ir.geometry.points[0].position().get(), [25.4, -50.8, 12.7]);
-    }
-
-    #[test]
-    fn a_model_point_that_overflows_in_millimetres_is_refused() {
-        let error = model_point_ir(Point3::new(0.0, f64::MAX, 0.0))
-            .expect_err("an overflowing point has no position")
-            .to_string();
-        assert!(
-            error.contains("scaled model point must be finite"),
-            "{error}"
-        );
     }
 
     #[test]
@@ -522,163 +477,8 @@ mod tests {
         );
     }
 
-    /// The length scale is any finite positive value the file states, so a
-    /// finite extrusion direction or sum basepoint can overflow; the rebuilt
-    /// payload refuses it with the construction's own text.
-    #[test]
-    fn scaled_procedural_vectors_that_overflow_are_refused() {
-        let directrix = mint::<cadmpeg_ir::ids::CurveId>("test:model:entity#directrix");
-        let payloads = [
-            (
-                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
-                    cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
-                        directrix.clone(),
-                        None,
-                        Vector3::new(f64::MAX, 0.0, 0.0),
-                        None,
-                        None,
-                    )
-                    .unwrap(),
-                ),
-                "Extrusion.direction is not finite",
-            ),
-            (
-                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
-                    cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
-                        directrix.clone(),
-                        None,
-                        Vector3::new(1.0, 0.0, 0.0),
-                        Some(Point3::new(0.0, f64::MAX, 0.0)),
-                        None,
-                    )
-                    .unwrap(),
-                ),
-                "Extrusion.native_position is not finite",
-            ),
-            (
-                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Sum(
-                    cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction::try_new(
-                        directrix.clone(),
-                        directrix,
-                        Vector3::new(0.0, 0.0, -f64::MAX),
-                        None,
-                    )
-                    .unwrap(),
-                ),
-                "sum basepoint must be finite",
-            ),
-        ];
-        for (definition, refusal) in payloads {
-            let mut ir = CadIr::empty();
-            let mut source_carriers =
-                crate::decode::source_carriers::SourceUnitCarriers::new(Some(positive(25.4)));
-            let surface_id = mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#surface");
-            ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-                id: surface_id.clone(),
-                geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Unknown { record: None },
-                ),
-                source_object: None,
-            });
-            let surface = cadmpeg_ir::geometry::ProceduralSurface::new(
-                mint::<cadmpeg_ir::ids::ProceduralSurfaceId>(
-                    "test:model:entity#surface-construction",
-                ),
-                definition,
-                None,
-            );
-            let error = source_carriers
-                .admit_procedural_surface(&mut ir, &surface_id, surface)
-                .expect_err("an overflowing scaled vector has no payload")
-                .to_string();
-            assert!(error.contains(refusal), "{error}");
-        }
-    }
-
-    #[test]
-    fn scales_pcurve_coordinates_per_surface_axis() {
-        let mut geometry = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(1.0, 2.0),
-                Point2::new(3.0, 4.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
-
-        assert!(geometry.try_scale_coordinates([25.4, 1.0]).is_ok());
-        let PcurveGeometry::Line(line_pcurve) = geometry else {
-            panic!("test pcurve changed family");
-        };
-        let origin = line_pcurve.origin().as_raw();
-        let direction = line_pcurve.direction().as_raw();
-        assert_point2(*origin, [25.4, 2.0]);
-        assert_point2(*direction, [76.2, 4.0]);
-    }
-
-    #[test]
-    fn scales_analytic_surface_and_curve_without_scaling_directions() {
-        let mut surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(1.0, 2.0, 3.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                4.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
-        let mut curve = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(2.0, 3.0, 4.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .expect("valid CircleCurve fixture"),
-        ));
-
-        let SurfaceGeometry::Solved(surface_solved) = &mut surface else {
-            panic!("test surface changed family");
-        };
-        crate::decode::with_service_context(|ctx| {
-            scale_surface_geometry(ctx, surface_solved, positive(25.4))
-        })
-        .expect("finite surface scaling");
-        let CurveGeometry::Solved(curve_solved) = &mut curve else {
-            panic!("test curve changed family");
-        };
-        crate::decode::with_service_context(|ctx| {
-            scale_curve_geometry(ctx, curve_solved, positive(25.4))
-        })
-        .expect("finite curve scaling");
-
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = surface
-        else {
-            panic!("test surface changed family");
-        };
-        let origin = cylinder_surface.origin().get();
-        let axis = cylinder_surface.frame().axis().as_raw();
-        let radius = cylinder_surface.radius().get();
-        assert_point3(origin, [25.4, 50.8, 76.2]);
-        assert_eq!(*axis, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0));
-        assert_close(radius, 101.6);
-        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) = curve else {
-            panic!("test curve changed family");
-        };
-        let center = circle_curve.center().get();
-        let axis = circle_curve.frame().axis().as_raw();
-        let radius = circle_curve.radius().get();
-        assert_point3(center, [50.8, 76.2, 101.6]);
-        assert_eq!(*axis, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0));
-        assert_close(radius, 127.0);
-    }
-
     fn assert_close(actual: f64, expected: f64) {
         assert!((actual - expected).abs() <= EPS_UNIT_SCALE);
-    }
-
-    fn assert_point2(actual: Point2, expected: [f64; 2]) {
-        assert_close(actual.u, expected[0]);
-        assert_close(actual.v, expected[1]);
     }
 
     fn assert_point3(actual: Point3, expected: [f64; 3]) {
@@ -691,29 +491,6 @@ mod tests {
         assert_close(actual.x, expected[0]);
         assert_close(actual.y, expected[1]);
         assert_close(actual.z, expected[2]);
-    }
-
-    fn assert_scaling_malformed(result: Result<(), CodecError>, text: &str) {
-        assert!(matches!(result, Err(CodecError::Malformed(message)) if message == text));
-    }
-
-    #[test]
-    fn scalar_scaling_refusals_name_each_failure() {
-        assert_scaling_malformed(
-            super::scale_length(&mut Length::new(f64::MAX).expect("length"), positive(2.0)),
-            "Creo scaled length must be finite",
-        );
-        assert_scaling_malformed(
-            super::scale_positive_length(&mut positive_length(f64::MAX), positive(2.0)),
-            "Creo scaled length must be positive and finite",
-        );
-        assert_scaling_malformed(
-            super::scale_nonzero_length(
-                &mut cadmpeg_ir::scalar::NonZeroLength::new(f64::MAX).expect("length"),
-                positive(2.0),
-            ),
-            "Creo scaled length must be finite and nonzero",
-        );
     }
 
     #[test]

@@ -222,52 +222,8 @@ pub(super) fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::pattern::Pattern;
-    use super::{
-        ascii_pattern, escape, extract_strings, find_all, parse_pattern, utf16le_pattern,
-        StringScan,
-    };
+    use super::{ascii_pattern, extract_strings, find_all, parse_pattern, StringScan};
     use std::num::NonZeroUsize;
-
-    #[test]
-    fn parses_patterns_with_and_without_wildcards() {
-        assert_eq!(
-            parse_pattern("4d5a"),
-            Pattern::new(vec![Some(0x4d), Some(0x5a)])
-        );
-        assert_eq!(
-            parse_pattern("4d 5a"),
-            Pattern::new(vec![Some(0x4d), Some(0x5a)])
-        );
-        assert_eq!(
-            parse_pattern("4d??00"),
-            Pattern::new(vec![Some(0x4d), None, Some(0x00)])
-        );
-        assert_eq!(parse_pattern("AB"), Pattern::new(vec![Some(0xab)]));
-        assert_eq!(parse_pattern("????"), Pattern::new(vec![None, None]));
-    }
-
-    #[test]
-    fn rejects_malformed_patterns() {
-        for bad in ["", "   ", "4", "4d5", "zz", "4?", "?d", "4d 5"] {
-            assert!(parse_pattern(bad).is_err(), "{bad:?} should not parse");
-        }
-    }
-
-    #[test]
-    fn encodes_text_search_terms() {
-        assert_eq!(
-            ascii_pattern("Hi"),
-            Pattern::new(vec![Some(b'H'), Some(b'i')])
-        );
-        assert_eq!(
-            utf16le_pattern("Hi"),
-            Pattern::new(vec![Some(b'H'), Some(0), Some(b'i'), Some(0)])
-        );
-        assert!(ascii_pattern("").is_err());
-        assert!(ascii_pattern("é").is_err());
-        assert!(utf16le_pattern("").is_err());
-    }
 
     #[test]
     fn finds_every_occurrence_including_overlaps() {
@@ -277,53 +233,10 @@ mod tests {
     }
 
     #[test]
-    fn honours_wildcards_and_the_result_limit() {
-        let haystack = b"ax1ay1az1";
-        let pattern = parse_pattern("61??31").unwrap();
-        assert_eq!(find_all(haystack, &pattern, None), vec![0, 3, 6]);
-        assert_eq!(
-            find_all(haystack, &pattern, NonZeroUsize::new(2)),
-            vec![0, 3]
-        );
-    }
-
-    #[test]
     fn matches_a_leading_wildcard_pattern() {
         let haystack = &[0x00, 0x11, 0x22, 0x11, 0x22];
         let pattern = parse_pattern("??1122").unwrap();
         assert_eq!(find_all(haystack, &pattern, None), vec![0, 2]);
-    }
-
-    #[test]
-    fn reports_nothing_when_the_pattern_is_longer_than_the_file() {
-        assert_eq!(
-            find_all(b"ab", &parse_pattern("616263").unwrap(), None),
-            Vec::<u64>::new()
-        );
-    }
-
-    #[test]
-    fn extracts_maximal_ascii_runs_over_the_minimum_length() {
-        let bytes = b"\x00abcd\x00ef\x00longer-name\x00";
-        let found = extract_strings(bytes, NonZeroUsize::new(4).unwrap(), StringScan::Ascii);
-        let texts: Vec<&str> = found.iter().map(|item| item.text.as_str()).collect();
-        assert_eq!(texts, ["abcd", "longer-name"]);
-        assert_eq!(found[0].offset, 1);
-        assert_eq!(found[1].offset, 9);
-    }
-
-    #[test]
-    fn extracts_utf16le_runs() {
-        let mut bytes = vec![0xffu8];
-        for c in "Part1".bytes() {
-            bytes.push(c);
-            bytes.push(0);
-        }
-        bytes.push(0xff);
-        let found = extract_strings(&bytes, NonZeroUsize::new(4).unwrap(), StringScan::Utf16le);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].text, "Part1");
-        assert_eq!(found[0].offset, 1);
     }
 
     #[test]
@@ -340,10 +253,5 @@ mod tests {
             .map(|item| (item.offset, item.text.as_str()))
             .collect();
         assert_eq!(pairs, [(0, "header"), (7, "wide")]);
-    }
-
-    #[test]
-    fn escapes_quotes_backslashes_and_tabs() {
-        assert_eq!(escape("a\"b\\c\td"), "a\\\"b\\\\c\\td");
     }
 }

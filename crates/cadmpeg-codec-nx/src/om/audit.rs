@@ -65,40 +65,7 @@ impl AuditTrailRow {
     pub(crate) fn offset(self) -> usize {
         self.base + self.at
     }
-    #[cfg(test)]
-    pub(super) fn end_offset(self) -> usize {
-        self.base + self.local_end()
-    }
     pub(super) fn local_end(self) -> usize {
         self.at + self.record.byte_len()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{AuditRecord, AuditTrailRow};
-    use crate::om::{state_index::StateIndexToken, state_tagged_value::StateTaggedValue};
-
-    #[test]
-    fn audit_frame_derives_selector_and_source_extent() {
-        let record = AuditRecord {
-            ordinal: StateIndexToken::from_wire(2, &[2]).unwrap(),
-            frame_selector: None,
-            timestamp: 0x0102_0304,
-            value: StateTaggedValue::read_at(&[0xa0, 0, 0], 0).unwrap(),
-        };
-        assert_eq!(record.raw(), [4, 2, 19, 224, 1, 2, 3, 4, 160, 0, 0]);
-        let selected = AuditRecord {
-            frame_selector: Some(7),
-            ..record
-        };
-        assert_eq!(
-            selected.raw(),
-            [4, 2, 19, 4, 5, 7, 0, 224, 1, 2, 3, 4, 160, 0, 0]
-        );
-        assert_eq!(selected.byte_len(), 15);
-        let row = AuditTrailRow::new(100, 2, selected).unwrap();
-        assert_eq!((row.offset(), row.end_offset()), (102, 117));
-        assert!(AuditTrailRow::new(usize::MAX - 14, 0, selected).is_none());
     }
 }

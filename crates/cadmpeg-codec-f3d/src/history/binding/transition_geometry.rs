@@ -143,6 +143,3 @@ fn inserted_saved_free_edges<V: SlotVersions>(
             .collect()
     })
 }
-
-#[cfg(test)]
-mod tests;

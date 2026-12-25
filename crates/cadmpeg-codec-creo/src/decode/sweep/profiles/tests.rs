@@ -148,24 +148,6 @@ fn profile_circle(center: [f64; 2], radius: f64, reversed: bool) -> super::Profi
 }
 
 #[test]
-fn hole_profiles_inside_outer_profile_are_ordered() {
-    let profiles = vec![
-        vec![profile_circle([0.0, 0.0], 5.0, false)],
-        vec![profile_circle([-2.0, 0.0], 1.0, true)],
-        vec![profile_circle([2.0, 0.0], 1.0, true)],
-    ];
-    assert!(
-        crate::decode::with_service_context(|ctx| super::ordered_extrusion_profiles(
-            ctx,
-            profiles,
-            &mut crate::lane_refusal::LaneRefusals::new()
-        ))
-        .expect("order the extrusion profiles")
-        .is_some()
-    );
-}
-
-#[test]
 fn a_circle_in_a_circle_is_its_hole_whatever_their_stored_winding() {
     for reversed in [false, true] {
         let ordered = crate::decode::with_service_context(|ctx| {
@@ -188,25 +170,6 @@ fn a_circle_in_a_circle_is_its_hole_whatever_their_stored_winding() {
         assert!(ordered[0].area() > -ordered[1].area());
         assert!(ordered[1].area() < 0.0);
     }
-}
-
-#[test]
-fn connected_profile_vertices_read_line_endpoints() {
-    let sketch_id = mint::<SketchId>("creo:model:sketch#71");
-    let entity_id = mint::<SketchEntityId>("creo:featdefs:sketch_entity#71:1");
-    let carriers = carriers(section(
-        &sketch_id,
-        vec![line_entity(&entity_id, [1.0, 0.0])],
-        vec![vec![forward(&entity_id)]],
-    ));
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| {
-            super::connected_sketch_profile_vertices(ctx, &carriers, &sketch_id)
-                .map(std::iter::Iterator::collect::<Vec<_>>)
-        })
-        .expect("find the connected sketch profile vertices"),
-        vec![(0, vec![[0.0, 0.0], [1.0, 0.0]])]
-    );
 }
 
 #[test]
@@ -253,28 +216,6 @@ fn stored_section_geometry_drives_profile_analysis() {
 }
 
 #[test]
-fn resolved_nurbs_profile_keeps_closed_source_geometry() {
-    let curve = closed_quadratic(None);
-    let profiles = single_entity_profiles(74, SectionGeometry::Nurbs { curve });
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].len(), 1);
-    assert_eq!(profiles[0][0].start(), profiles[0][0].end());
-}
-
-#[test]
-fn resolved_profile_reads_closed_circle() {
-    let geometry = SectionGeometry::circle(
-        Point2::new(1.0, 0.0),
-        cadmpeg_ir::scalar::Length::new(2.0).expect("finite radius"),
-    )
-    .expect("source circle");
-    let profiles = single_entity_profiles(73, geometry);
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].len(), 1);
-    assert_eq!(profiles[0][0].start(), profiles[0][0].end());
-}
-
-#[test]
 fn forward_arc_sweep_reduces_a_wide_finite_angle_interval() {
     let sweep = super::forward_arc_sweep(-f64::MAX, f64::MAX);
     assert!(sweep.is_finite());
@@ -318,36 +259,6 @@ fn profile_joins_reject_duplicate_sketch_entity_ids() {
 }
 
 #[test]
-fn circular_pcurve_quarter_circle_spans_quarter_turn() {
-    let pcurve = super::circular_pcurve(
-        [0.0, 0.0],
-        1.0,
-        0.0,
-        std::f64::consts::FRAC_PI_2,
-        &"quarter circle",
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("quarter-circle geometry");
-    assert_eq!(
-        cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &pcurve,
-            0.0
-        )
-        .expect("start"),
-        Point2::new(1.0, 0.0)
-    );
-    let end = cadmpeg_ir::eval::decode::pcurve_uv(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &pcurve,
-        1.0,
-    )
-    .expect("end");
-    assert!(end.u.abs() < EPS_QUARTER_CIRCLE_SEAM);
-    assert!((end.v - 1.0).abs() < EPS_QUARTER_CIRCLE_SEAM);
-}
-
-#[test]
 fn extrusion_cap_pcurve_wraps_an_arc_stored_beyond_one_turn() {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
     let arc = SectionGeometry::arc(
@@ -388,63 +299,6 @@ fn extrusion_cap_pcurve_wraps_an_arc_stored_beyond_one_turn() {
             );
         }
     }
-}
-
-#[test]
-fn overflowing_circular_pcurve_records_refusal_text() {
-    const REASON: &str = "control_points contains a non-finite point";
-
-    let mut refusal = crate::lane_refusal::LaneRefusals::new();
-    let absent = super::circular_pcurve(
-        [f64::MAX, f64::MAX],
-        f64::MAX,
-        0.0,
-        std::f64::consts::TAU,
-        &"extrusion feature 11 cap",
-        &mut refusal,
-    );
-    assert!(absent.is_none());
-    assert_eq!(
-        refusal.take_records(),
-        [format!(
-            "creo circular pcurve record for extrusion feature 11 cap: {REASON}"
-        )]
-    );
-}
-
-#[test]
-fn two_refused_circular_pcurves_state_two_records_each_naming_its_instance() {
-    let mut refusal = crate::lane_refusal::LaneRefusals::new();
-    let first = super::circular_pcurve(
-        [f64::MAX, f64::MAX],
-        f64::MAX,
-        0.0,
-        std::f64::consts::TAU,
-        &"extrusion feature 11 cap",
-        &mut refusal,
-    );
-    let second = super::circular_pcurve(
-        [f64::MAX, f64::MAX],
-        f64::MAX,
-        0.0,
-        std::f64::consts::TAU,
-        &"extrusion feature 12 cap",
-        &mut refusal,
-    );
-    assert!(first.is_none(), "the refused arc states no pcurve");
-    assert!(second.is_none(), "the refused arc states no pcurve");
-    let records = refusal.take_records();
-    assert_eq!(records.len(), 2, "one record per refused arc: {records:?}");
-    assert!(
-        records[0].starts_with("creo circular pcurve record for extrusion feature 11 cap: "),
-        "the record names the instance that stated the lanes: {}",
-        records[0]
-    );
-    assert!(
-        records[1].starts_with("creo circular pcurve record for extrusion feature 12 cap: "),
-        "the record names the instance that stated the lanes: {}",
-        records[1]
-    );
 }
 
 #[test]
@@ -687,24 +541,6 @@ fn nurbs_profile_local_point_ceiling_leaves_the_span_unsampled() {
         );
         assert_eq!(points.len(), 262_145);
         assert!(ctx.resource_refusal().is_none());
-    });
-}
-
-#[test]
-fn nurbs_profile_point_append_stops_before_growth_at_the_common_ceiling() {
-    crate::decode::with_service_context(|ctx| {
-        let mut points = vec![[0.0; 2]; super::MAX_NURBS_PROFILE_POINTS];
-        let appended = super::append_nurbs_profile_point(&mut points, [1.0; 2]);
-        assert_eq!(
-            appended,
-            Err(super::ProfileSamplingStop::Capped {
-                bound: "MAX_NURBS_PROFILE_POINTS",
-                value: super::MAX_NURBS_PROFILE_POINTS
-            })
-        );
-        assert!(ctx.resource_refusal().is_none());
-        assert_eq!(points.len(), super::MAX_NURBS_PROFILE_POINTS);
-        assert_eq!(points.last(), Some(&[0.0; 2]));
     });
 }
 

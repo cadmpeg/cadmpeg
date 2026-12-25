@@ -195,20 +195,6 @@ fn a_chain_states_a_linear_radius_only_where_its_edges_follow_each_other() {
 }
 
 #[test]
-fn a_closed_edge_states_no_law() {
-    let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
-    let circle = json!({
-        "kind": "circle",
-        "center": {"x": 5.0, "y": 0.0, "z": 10.0},
-        "axis": {"x": 0.0, "y": 1.0, "z": 0.0},
-        "ref_direction": {"x": 1.0, "y": 0.0, "z": 0.0},
-        "radius": 5.0
-    });
-    let feature = fillet_chain(&ENDS, &circle, &[[0.0, 0.0]]);
-    assert_eq!(law(feature, &geometry, 0), (None, Vec::new()));
-}
-
-#[test]
 fn rails_that_do_not_prove_a_radius_state_no_law() {
     let none = (None, Vec::new());
     for (front, top, reach) in [

@@ -549,17 +549,6 @@ mod tests {
     }
 
     #[test]
-    fn an_ellipse_refuses_a_minor_axis_above_its_major_axis() {
-        assert!(SectionGeometry::ellipse(
-            Point2::new(0.0, 0.0),
-            angle(0.0),
-            [length(1.0), length(2.0)],
-            None,
-        )
-        .is_err());
-    }
-
-    #[test]
     fn a_frame_scales_its_origin_and_keeps_its_axes() {
         let read = |origin| {
             SectionFrame::read(

@@ -228,24 +228,6 @@ fn loop_corner_vertices_into(
     true
 }
 
-#[cfg(test)]
-fn loop_corner_vertices(
-    edges: &[i64],
-    endpoints: &FastMap<i64, Option<[i64; 2]>>,
-) -> Option<Vec<Vec<i64>>> {
-    let mut ends_buf = Vec::new();
-    let mut vertices_buf = Vec::new();
-    if !loop_corner_vertices_into(edges, endpoints, &mut ends_buf, &mut vertices_buf) {
-        return None;
-    }
-    Some(
-        vertices_buf
-            .into_iter()
-            .map(|cv| cv.as_slice().to_vec())
-            .collect(),
-    )
-}
-
 impl FaceRecipeIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let endpoints = super::topology_cache::endpoint_index(topology);

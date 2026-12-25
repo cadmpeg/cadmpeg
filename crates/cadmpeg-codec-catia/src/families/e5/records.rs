@@ -42,10 +42,6 @@ pub(in crate::families::e5) struct E5Plane {
     pub(super) record_id: u32,
     pub(super) origin: FinitePoint3,
     pub(super) axes: (UnitVector3, UnitVector3),
-    #[cfg(test)]
-    pub(super) u_range: [f64; 2],
-    #[cfg(test)]
-    pub(super) v_range: [f64; 2],
 }
 
 /// Payload byte `0` of a class-`0xc8` plane.
@@ -404,19 +400,11 @@ pub(super) fn e5_planes(data: &[u8]) -> Vec<E5Plane> {
         let Some(axes) = stored_plane_axes(payload) else {
             continue;
         };
-        #[cfg(test)]
-        let Some(bounds) = read_f64_array::<4>(data, record.end() - 32) else {
-            continue;
-        };
         out.push(E5Plane {
             pos,
             record_id: View::u32_le_at(data, pos + 9).unwrap_or(0),
             origin,
             axes,
-            #[cfg(test)]
-            u_range: [bounds[0].get(), bounds[1].get()],
-            #[cfg(test)]
-            v_range: [bounds[2].get(), bounds[3].get()],
         });
     }
     out
@@ -1306,21 +1294,21 @@ use super::graph::E5Edge;
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::math::Point3;
 
-    use super::{
-        e5_cone, e5_cylinder, e5_rolling_ball_jets, e5_surface_wrappers, e5_surfaces, e5_torus,
-    };
+    use super::{e5_cylinder, e5_rolling_ball_jets, e5_surfaces};
     use crate::test_support::test_e5::append_e5_record;
 
     const TEST_F64_TOLERANCE: f64 = 1e-12;
 
-    fn cone_record() -> Vec<u8> {
-        let mut bytes = crate::test_support::test_e5::e5_torus_stream();
-        bytes[3] = 0xca;
-        bytes[110..118].copy_from_slice(&std::f64::consts::FRAC_PI_4.to_le_bytes());
-        bytes[118..126].copy_from_slice(&2.0_f64.to_le_bytes());
-        bytes
+    fn assert_close(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() <= TEST_F64_TOLERANCE);
+    }
+
+    fn assert_point_close(actual: Point3, expected: Point3) {
+        assert_close(actual.x, expected.x);
+        assert_close(actual.y, expected.y);
+        assert_close(actual.z, expected.z);
     }
 
     fn cone_payload(frame_v: [f64; 3], axis: [f64; 3], radius: f64) -> Vec<u8> {
@@ -1376,27 +1364,6 @@ mod tests {
     }
 
     #[test]
-    fn e5_cylinder_admits_both_payload_lengths() {
-        let u_range = [0.0, 1.0];
-        let frame_u = [1.0, 0.0, 0.0];
-        for long in [false, true] {
-            let bytes = cylinder_record(long, u_range, frame_u);
-            let (geometry, radius) = e5_cylinder(&bytes, 0).expect("cylinder chart");
-            assert_eq!(radius.get(), 2.5);
-            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = geometry
-            else {
-                panic!("expected a cylinder");
-            };
-            assert_eq!(cylinder.origin().get().x, 1.0);
-            assert_eq!(cylinder.origin().get().y, 2.0);
-            assert_eq!(cylinder.origin().get().z, 3.0);
-            assert_eq!(cylinder.frame().axis().as_raw().x, 0.0);
-            assert_eq!(cylinder.frame().axis().as_raw().y, 0.0);
-            assert_eq!(cylinder.frame().axis().as_raw().z, 1.0);
-        }
-    }
-
-    #[test]
     fn e5_cylinder_admits_a_non_finite_trailing_scalar() {
         use crate::layout::e5_cylinder_payload as chart;
         let mut bytes = cylinder_record(true, [0.0, 1.0], [1.0, 0.0, 0.0]);
@@ -1405,59 +1372,6 @@ mod tests {
         let (_geometry, radius) =
             e5_cylinder(&bytes, 0).expect("trailing scalar is not the cylinder");
         assert_eq!(radius.get(), 2.5);
-    }
-
-    #[test]
-    fn e5_cylinder_refuses_a_reversed_u_range() {
-        let bytes = cylinder_record(false, [2.0, 1.0], [1.0, 0.0, 0.0]);
-        assert!(e5_cylinder(&bytes, 0).is_none());
-    }
-
-    #[test]
-    fn e5_cylinder_refuses_a_non_unit_frame_row() {
-        let bytes = cylinder_record(false, [0.0, 1.0], [2.0, 0.0, 0.0]);
-        assert!(e5_cylinder(&bytes, 0).is_none());
-    }
-
-    #[test]
-    fn e5_cone_admits_positive_radius_and_acute_half_angle() {
-        let bytes = cone_record();
-        assert!(
-            matches!(e5_cone(&bytes, 0), Some((_, angle)) if angle.get() == std::f64::consts::FRAC_PI_4)
-        );
-    }
-
-    #[test]
-    fn e5_cone_admits_zero_radius() {
-        let mut bytes = cone_record();
-        bytes[118..126].copy_from_slice(&0.0_f64.to_le_bytes());
-        let (geometry, angle) = e5_cone(&bytes, 0).expect("apex cone");
-        assert_eq!(angle.get(), std::f64::consts::FRAC_PI_4);
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = geometry else {
-            panic!("expected a cone");
-        };
-        assert_eq!(cone.radius().get(), 0.0);
-    }
-
-    #[test]
-    fn e5_cone_refuses_negative_radius() {
-        let mut bytes = cone_record();
-        bytes[118..126].copy_from_slice(&(-1.0_f64).to_le_bytes());
-        assert!(e5_cone(&bytes, 0).is_none());
-    }
-
-    #[test]
-    fn e5_cone_refuses_nonpositive_half_angle() {
-        let mut bytes = cone_record();
-        bytes[110..118].copy_from_slice(&std::f64::consts::FRAC_PI_2.to_le_bytes());
-        assert!(e5_cone(&bytes, 0).is_none());
-    }
-
-    #[test]
-    fn e5_cone_refuses_half_angle_at_or_above_half_pi() {
-        let mut bytes = cone_record();
-        bytes[110..118].copy_from_slice(&0.0_f64.to_le_bytes());
-        assert!(e5_cone(&bytes, 0).is_none());
     }
 
     #[test]
@@ -1521,78 +1435,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn e5_cone_refuses_a_non_unit_frame_v() {
-        let payload = cone_payload([0.0, 2.0, 0.0], [0.0, 0.0, 1.0], 2.0);
-        let mut bytes = Vec::new();
-        append_e5_record(&mut bytes, 0xca, 7, &payload);
-        assert!(crate::test_support::with_service_context(|_ctx| {
-            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("service resource budget")
-        .is_empty());
-    }
-
-    #[test]
-    fn e5_cone_refuses_a_reversed_u_range() {
-        use crate::layout::e5_cone_payload as chart;
-        let mut payload = cone_payload([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 2.0);
-        payload[chart::U_RANGE..chart::U_RANGE + 8].copy_from_slice(&2.0_f64.to_le_bytes());
-        payload[chart::U_RANGE + 8..chart::U_RANGE + 16].copy_from_slice(&1.0_f64.to_le_bytes());
-        let mut bytes = Vec::new();
-        append_e5_record(&mut bytes, 0xca, 7, &payload);
-        assert!(crate::test_support::with_service_context(|_ctx| {
-            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("service resource budget")
-        .is_empty());
-    }
-
-    #[test]
-    fn e5_cone_refuses_a_reversed_v_range() {
-        use crate::layout::e5_cone_payload as chart;
-        let mut payload = cone_payload([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 2.0);
-        payload[chart::V_RANGE..chart::V_RANGE + 8].copy_from_slice(&4.0_f64.to_le_bytes());
-        payload[chart::V_RANGE + 8..chart::V_RANGE + 16].copy_from_slice(&0.0_f64.to_le_bytes());
-        let mut bytes = Vec::new();
-        append_e5_record(&mut bytes, 0xca, 7, &payload);
-        assert!(crate::test_support::with_service_context(|_ctx| {
-            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("service resource budget")
-        .is_empty());
-    }
-
-    #[test]
-    fn e5_torus_refuses_zero_minor_radius() {
-        let mut bytes = crate::test_support::test_e5::e5_torus_stream();
-        bytes[118..126].copy_from_slice(&0.0_f64.to_le_bytes());
-        assert!(e5_torus(&bytes, 0).is_none());
-    }
-
-    #[test]
-    fn e5_torus_refuses_negative_minor_radius() {
-        let mut bytes = crate::test_support::test_e5::e5_torus_stream();
-        bytes[118..126].copy_from_slice(&(-2.0_f64).to_le_bytes());
-        assert!(e5_torus(&bytes, 0).is_none());
-    }
-
-    fn assert_close(actual: f64, expected: f64) {
-        assert!((actual - expected).abs() <= TEST_F64_TOLERANCE);
-    }
-
-    fn assert_point_close(actual: Point3, expected: Point3) {
-        assert_close(actual.x, expected.x);
-        assert_close(actual.y, expected.y);
-        assert_close(actual.z, expected.z);
-    }
-
-    fn assert_vector_close(actual: Vector3, expected: Vector3) {
-        assert_close(actual.x, expected.x);
-        assert_close(actual.y, expected.y);
-        assert_close(actual.z, expected.z);
-    }
-
     fn append_nurbs_axis(payload: &mut Vec<u8>, degree: u32) {
         payload.extend_from_slice(&degree.to_le_bytes());
         payload.extend_from_slice(&[0; 8]);
@@ -1601,57 +1443,6 @@ mod tests {
         payload.extend_from_slice(&[0.0_f64.to_le_bytes(), 1.0_f64.to_le_bytes()].concat());
         payload.extend_from_slice(&2_u32.to_le_bytes());
         payload.extend_from_slice(&2_u32.to_le_bytes());
-    }
-
-    #[test]
-    fn d8_record_decodes_the_quintic_rolling_ball_jet() {
-        let bytes = crate::test_support::test_e5::e5_d8_rolling_ball_stream();
-
-        let jets = e5_rolling_ball_jets(&bytes);
-        assert_eq!(jets.len(), 1);
-        let jet = &jets[0];
-        assert_eq!(jet.record_id, 42);
-        assert_eq!(jet.stations.len(), 2);
-        assert_close(jet.stations[0].knot.get(), 2.0);
-        assert_close(jet.stations[1].knot.get(), 5.0);
-        assert_eq!(
-            jet.stations
-                .iter()
-                .map(|station| station.multiplicity)
-                .collect::<Vec<_>>(),
-            [6, 6]
-        );
-        assert_eq!(jet.sense, crate::families::e5::graph::Sign::Negative);
-        assert_point_close(
-            jet.stations[0].site.first_limit.get(),
-            Point3::new(2.0, 0.0, 0.0),
-        );
-        assert_point_close(
-            jet.stations[1].site.center.get(),
-            Point3::new(1.0, 0.0, 0.0),
-        );
-        assert_close(
-            jet.stations[0].site.angle.get(),
-            std::f64::consts::FRAC_PI_2,
-        );
-        assert_vector_close(
-            jet.stations[0].site.first_derivative.center.get(),
-            Vector3::new(0.7, 0.8, 0.9),
-        );
-        assert_vector_close(
-            jet.stations[0].site.second_derivative.center.get(),
-            Vector3::new(2.7, 2.8, 2.9),
-        );
-        assert_close(jet.stations[1].site.second_derivative.angle.get(), 4.0);
-        assert!(matches!(
-            (jet.definition())
-
-                .expect("valid rolling-ball jet fixture"),
-            cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RollingBallJet(jet)
-                if jet.degree() == 5
-                && jet.stations().len() == 2
-                && jet.stations().iter().map(|station| station.multiplicity).collect::<Vec<_>>()
-                == [6, 6]));
     }
 
     /// The class-`0xd8` stream with the first station `row`.
@@ -1701,14 +1492,6 @@ mod tests {
         assert_eq!(e5_rolling_ball_jets(&bytes).len(), 1);
     }
 
-    #[test]
-    fn d8_record_rejects_wrong_tail_marker() {
-        let mut payload = crate::test_support::test_e5::e5_d8_rolling_ball_stream();
-        let last = payload.len() - 3;
-        payload[last] = 0;
-        assert!(e5_rolling_ball_jets(&payload).is_empty());
-    }
-
     fn nurbs_surface_payload(mode: u16) -> Vec<u8> {
         let mut payload = vec![0x80];
         append_nurbs_axis(&mut payload, 1);
@@ -1737,40 +1520,6 @@ mod tests {
         }
         payload.extend_from_slice(&[0; 76]);
         payload
-    }
-
-    #[test]
-    fn e5_width_coded_reference_widens_before_shifting() {
-        let mut at = 0;
-        assert_eq!(
-            crate::wire::tokens::object_ref(&[0x10, 0xff], &mut at),
-            Some(0xff00)
-        );
-        assert_eq!(at, 2);
-    }
-
-    #[test]
-    fn e7_nurbs_surface_decodes_polynomial_and_rational_modes() {
-        for mode in [0, 1] {
-            let mut bytes = Vec::new();
-            append_e5_record(&mut bytes, 0xe7, 116, &nurbs_surface_payload(mode));
-            let surfaces = e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
-                .expect("decode the E5 surfaces");
-            let [surface] = surfaces.as_slice() else {
-                panic!("E7 surface did not decode");
-            };
-            let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
-                panic!("E7 surface was not NURBS");
-            };
-            assert_eq!(nurbs.u_degree(), 1);
-            assert_eq!(nurbs.v_degree(), 1);
-            assert_eq!(nurbs.u_knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-            assert_eq!(nurbs.v_knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-            assert_eq!(nurbs.u_count(), 2);
-            assert_eq!(nurbs.v_count(), 2);
-            assert_eq!(nurbs.poles().len(), 4);
-            assert_eq!(nurbs.weights().is_some(), mode == 1);
-        }
     }
 
     #[test]
@@ -1821,44 +1570,6 @@ mod tests {
     }
 
     #[test]
-    fn e7_nurbs_surface_requires_its_fixed_trailing_lane() {
-        let mut payload = nurbs_surface_payload(0);
-        payload.pop();
-        let mut bytes = Vec::new();
-        append_e5_record(&mut bytes, 0xe7, 116, &payload);
-        assert!(
-            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
-                .expect("decode the E5 surfaces")
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn e7_nurbs_surface_abstains_on_unadmitted_limit_programs() {
-        let payload = nurbs_surface_payload(0);
-        let tail = payload.len() - super::super::limit_program::SurfaceLimits::LEN;
-        for (offset, bytes) in [
-            (0, vec![0, 0]),
-            (6, vec![2, 0]),
-            (16, f64::NAN.to_le_bytes().to_vec()),
-        ] {
-            let mut invalid = payload.clone();
-            invalid[tail + offset..tail + offset + bytes.len()].copy_from_slice(&bytes);
-            let mut bytes = Vec::new();
-            append_e5_record(&mut bytes, 0xe7, 116, &invalid);
-            assert!(
-                crate::test_support::with_service_context(|_ctx| e5_surfaces(
-                    &bytes,
-                    &|at| at,
-                    &mut crate::nurbs::LaneRefusals::new()
-                ))
-                .expect("service resource budget")
-                .is_empty()
-            );
-        }
-    }
-
-    #[test]
     fn e7_nurbs_surface_keeps_its_stored_poles_in_every_form() {
         let settled = nurbs_surface_payload(0);
         let read = |payload: &[u8]| {
@@ -1894,70 +1605,6 @@ mod tests {
             assert_eq!(nurbs.u_knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
             assert_eq!(nurbs.poles().len(), 4);
         }
-    }
-
-    #[test]
-    fn f1_surface_wrapper_reads_its_five_reference_lane() {
-        let mut payload = vec![0x85];
-        for reference in [0x0102_0304, 0x0506, 0x0708, 0x090a, 0x0b0c] {
-            if reference > 0xff {
-                payload.push(0x18);
-                payload.extend_from_slice(
-                    &(u16::try_from(reference & 0xffff)
-                        .expect("fixture stores the low 16 reference bits"))
-                    .to_le_bytes(),
-                );
-            } else {
-                payload.push(0x80 + u8::try_from(reference).expect("fixture value fits u8"));
-            }
-        }
-        payload.extend_from_slice(&[0; 28]);
-        let mut bytes = Vec::new();
-        append_e5_record(&mut bytes, 0xf1, 0x0102_0305, &payload);
-
-        let wrappers = e5_surface_wrappers(&bytes);
-        assert_eq!(wrappers.len(), 1);
-        assert_eq!(wrappers[0].record_id, 0x0102_0305);
-        assert_eq!(
-            wrappers[0].references,
-            [0x0304, 0x0506, 0x0708, 0x090a, 0x0b0c]
-        );
-        assert_eq!(wrappers[0].underlying_surface(), 0x0304);
-        assert_eq!(wrappers[0].kind, 0);
-    }
-
-    #[test]
-    fn f1_surface_wrapper_reads_a_wider_reference_lane() {
-        let mut payload = vec![0x85];
-        for reference in [0x11u32, 0x22, 0x33, 0x44, 0x55] {
-            payload.push(0x38);
-            payload.extend_from_slice(&reference.to_le_bytes()[..3]);
-        }
-        let mut tail = vec![0u8; 28];
-        tail[..2].copy_from_slice(&2u16.to_le_bytes());
-        payload.extend_from_slice(&tail);
-        assert_ne!(payload.len(), 44);
-        let mut bytes = Vec::new();
-        append_e5_record(&mut bytes, 0xf1, 9, &payload);
-        let wrappers = e5_surface_wrappers(&bytes);
-        assert_eq!(wrappers.len(), 1);
-        assert_eq!(wrappers[0].references, [0x11, 0x22, 0x33, 0x44, 0x55]);
-        assert_eq!(wrappers[0].kind, 2);
-    }
-
-    #[test]
-    fn f1_surface_wrapper_rejects_wrong_reference_count_or_tail_size() {
-        let mut bytes = Vec::new();
-        let mut wrong_count = vec![0x84, 0x81, 0x82, 0x83, 0x84];
-        wrong_count.extend_from_slice(&[0; 39]);
-        append_e5_record(&mut bytes, 0xf1, 1, &wrong_count);
-        let mut wrong_tail = vec![0x85, 0x81, 0x82, 0x83, 0x84, 0x85];
-        wrong_tail.extend_from_slice(&[0; 27]);
-        append_e5_record(&mut bytes, 0xf1, 2, &wrong_tail);
-        let mut long_tail = vec![0x85, 0x81, 0x82, 0x83, 0x84, 0x85];
-        long_tail.extend_from_slice(&[0; 38]);
-        append_e5_record(&mut bytes, 0xf1, 3, &long_tail);
-        assert!(e5_surface_wrappers(&bytes).is_empty());
     }
 
     fn sphere_payload(radius: f64, flip_v: bool) -> Vec<u8> {

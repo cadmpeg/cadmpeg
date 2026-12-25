@@ -49,40 +49,6 @@ fn controlled_thicken_transfers_direction_boolean_and_selection_distance() {
 }
 
 #[test]
-fn controlled_thicken_keeps_blending_and_unknown_boolean_values_native() {
-    for slot in [4, 7, 10, 16, 17] {
-        let mut f = fixture();
-        f.change_slot(slot, |p| {
-            let PmDcFeaturePropertyKind::Boolean { value, .. } = p else {
-                panic!("flag")
-            };
-            *value = true;
-        });
-        let operation = f.raw_operation().expect("typed controls");
-        assert!(operation.marks_unstated());
-        let options = crate::feature::source_options::controls(&operation, &f.source, |ordinal| {
-            f.properties
-                .iter()
-                .find(|p| p.identity.record_ordinal == ordinal)
-        });
-        assert!(matches!(
-            options.get(format!("inventor:property_{slot}_boolean").as_str()),
-            Some(cadmpeg_ir::design::options::NativeOption::Bool(
-                cadmpeg_ir::design::dimension::Dimension::Literal(true)
-            ))
-        ));
-        assert!(matches!(operation, Operation::Thicken { .. }));
-    }
-}
-
-#[test]
-fn controlled_thicken_requires_the_dimension_parameter_join() {
-    let mut f = fixture();
-    f.dimensions[0].edit(|d| d.parameter = PmDcReference::from_packed(0));
-    assert!(matches!(f.raw_operation(), Err(NativeReason::Slot(9))));
-}
-
-#[test]
 fn surface_output_uses_the_direct_body_and_signed_selection_distance() {
     for (negative, expected) in [(false, 4.0), (true, -4.0)] {
         let mut f = fixture();

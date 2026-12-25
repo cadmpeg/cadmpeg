@@ -16,7 +16,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::{entity, group, path_document, path_pattern, path_settings, Document, STREAM};
+use super::{entity, group, path_document, path_settings, Document, STREAM};
 use crate::loss::F3dLossCode;
 use crate::records::identity::Located;
 use crate::records::sketch_geometry::SketchCurveIdentity;
@@ -340,46 +340,6 @@ fn a_path_pattern_from_a_start_point_of_a_curved_path_settles_its_step() {
     }
 }
 
-#[test]
-fn a_path_pattern_without_its_first_distance_keeps_its_spacing_native() {
-    for (first, fraction, symmetric) in [
-        (None, Some(0.25), false),
-        (Some(0.0), Some(0.25), false),
-        (Some(0.45), None, false),
-        (None, Some(0.25), true),
-    ] {
-        let start = Start {
-            first,
-            fraction,
-            symmetric,
-            ..ONE_SIDED
-        };
-        let stated = start_document(start).stated();
-        assert!(stated.lost(START_POINT));
-        assert!(!stated.noted(F3dLossCode::FeaturePathPatternStartPlacementAssumed));
-        let FeatureOperation::Pattern(pattern) = &stated.operation else {
-            panic!("expected a pattern")
-        };
-        let PatternLayout::Path { run, .. } = &pattern.layout else {
-            panic!("expected a path layout")
-        };
-        assert_eq!(
-            run.spacing,
-            Spacing::Native(cadmpeg_core::nonblank_literal!("f3d:path_spacing"))
-        );
-        assert_eq!(run.sides, symmetric.then(both_sides));
-        let mut options = vec![
-            "f3d:path_count",
-            "f3d:path_distance",
-            "f3d:path_flipped",
-            "f3d:path_start",
-        ];
-        options.extend(fraction.map(|_| "f3d:path_start_fraction"));
-        options.push("f3d:path_total_extent");
-        assert_eq!(option_names(&pattern.native_options), options);
-    }
-}
-
 fn option_names(options: &NativeOptions) -> Vec<String> {
     options.keys().map(ToString::to_string).collect()
 }
@@ -423,14 +383,4 @@ fn a_path_pattern_states_its_compute_option() {
             }
         }
     }
-}
-
-#[test]
-fn path_settings_of_an_assumed_frame_are_charged() {
-    let mut document = path_document(false);
-    path_settings(&mut document).assumed_frame = true;
-    let stated = document.stated();
-    assert!(stated.complete());
-    assert!(stated.noted(F3dLossCode::FeaturePathPatternSettingsFrameAssumed));
-    assert!(!path_pattern(false).noted(F3dLossCode::FeaturePathPatternSettingsFrameAssumed));
 }

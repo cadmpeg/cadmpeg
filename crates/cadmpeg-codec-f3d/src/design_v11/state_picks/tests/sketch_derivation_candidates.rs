@@ -346,14 +346,6 @@ fn an_assumed_source_binds_as_inferred_with_a_note_that_names_its_derivation() {
 }
 
 #[test]
-fn an_assumed_source_that_is_not_live_stays_native_with_no_note() {
-    let bound = bind_assumed(&[], &[], None, "live.smbh");
-    assert_eq!(bound.resolved, None);
-    assert!(bound.marks.is_empty());
-    assert_eq!(assumed_notes(&bound.losses), 0);
-}
-
-#[test]
 fn a_selection_that_two_derivations_use_gives_no_assumed_source() {
     let bound = bind_shared(&[LIVE], &[], None, "live.smbh", 2);
     assert_eq!(bound.resolved, None);

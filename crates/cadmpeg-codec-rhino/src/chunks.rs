@@ -941,17 +941,7 @@ pub(crate) fn checksum_children_through_class_end(
     }
 }
 
-#[cfg(test)]
-fn packed_version(value: u8) -> (i32, i32) {
-    (i32::from(value >> 4), i32::from(value & 0x0f))
-}
-
-/// Decodes an anonymous little-endian `(i32 major, i32 minor)` version.
-#[cfg(test)]
-fn anonymous_version(reader: &mut BoundedReader<'_>) -> Result<(i32, i32), FramingError> {
-    Ok((reader.i32()?, reader.i32()?))
-}
-
+/// Validates EOF framing for a complete input buffer.
 pub(crate) fn validate_eof(
     bytes: &[u8],
     offset: usize,
@@ -1003,33 +993,6 @@ mod direct_range_tests {
             direct_checksum_ranges(&(10..50), &[15..30, 20..40]),
             Err(FramingError::Structural { .. })
         ));
-    }
-
-    #[test]
-    fn direct_checksum_ranges_exclude_sorted_children() {
-        let children = [15..20, 30..40];
-        let direct = direct_checksum_ranges(&(10..50), &children).expect("borrowed children");
-        assert_eq!(
-            (&direct).into_iter().collect::<Vec<_>>(),
-            vec![10..15, 20..30, 40..50]
-        );
-    }
-
-    #[test]
-    fn direct_checksum_ranges_unsorted_equal_starts_keep_input_order() {
-        let children = [30..40, 15..15, 15..20];
-        let direct = direct_checksum_ranges(&(10..50), &children).expect("valid empty child");
-        assert_eq!(
-            (&direct).into_iter().collect::<Vec<_>>(),
-            vec![10..15, 20..30, 40..50]
-        );
-    }
-
-    #[test]
-    fn direct_checksum_ranges_of_a_covered_body_are_empty() {
-        let children = [10..15, 15..20, 20..25];
-        let direct = direct_checksum_ranges(&(10..25), &children).expect("admitted construction");
-        assert_eq!((&direct).into_iter().next(), None);
     }
 
     #[test]

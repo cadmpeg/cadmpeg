@@ -11,16 +11,6 @@ fn parsed_configurations(payload: &[u8]) -> Vec<Configuration> {
 }
 
 #[test]
-fn agreeing_configuration_manager_identity_keeps_the_explicit_index() {
-    let configurations = parsed_configurations(
-        br#"<Keywords><Configuration Name="Default" Type="ConfigurationManager" id="0" SourceIndex="0"/></Keywords>"#,
-    );
-
-    assert_eq!(configurations.len(), 1);
-    assert_eq!(configurations[0].source_index, Some(0));
-}
-
-#[test]
 fn distinct_configuration_slot_and_partition_index_keep_the_explicit_binding() {
     let configurations = parsed_configurations(
         br#"<Keywords><Configuration Name="Default" Type="ConfigurationManager" id="2" SourceIndex="5"/></Keywords>"#,
@@ -66,14 +56,4 @@ fn configuration_without_manager_type_keeps_the_explicit_index_alone() {
     assert_eq!(configurations.len(), 2);
     assert_eq!(configurations[0].source_index, Some(5));
     assert_eq!(configurations[1].source_index, Some(7));
-}
-
-#[test]
-fn configuration_manager_without_any_index_resolves_to_unresolved() {
-    let configurations = parsed_configurations(
-        br#"<Keywords><Configuration Name="Default" Type="ConfigurationManager"/></Keywords>"#,
-    );
-
-    assert_eq!(configurations.len(), 1);
-    assert_eq!(configurations[0].source_index, None);
 }

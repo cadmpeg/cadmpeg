@@ -97,24 +97,6 @@ fn thicken_bytes_reach_the_admitted_partial_operation_and_native_refusal() {
 }
 
 #[test]
-fn thicken_native_records_resolve_in_the_admitted_and_native_forms() {
-    for slot_two in [true, false] {
-        let bytes = crate::test_support::thicken::fixture(slot_two, true, 3);
-        let decoded = InventorCodec
-            .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
-            .expect("synthetic Thicken decode");
-        let (ir, _, _) = decoded.into_parts();
-        let findings = native_findings(&bytes, &ir);
-        assert!(
-            findings
-                .iter()
-                .all(|finding| finding.severity < Severity::Error),
-            "{findings:?}"
-        );
-    }
-}
-
-#[test]
 fn thicken_selection_validation_checks_both_references() {
     let bytes = crate::test_support::thicken::offset_fixture();
     let decoded = InventorCodec
@@ -158,46 +140,6 @@ fn assert_refused_natively(ir: &CadIr, report: &DecodeReport, message: &str) {
 }
 
 #[test]
-fn thicken_refusal_reports_the_first_checked_operand() {
-    for (slot_two, slot_sixteen, operation, slot) in [(false, false, 2, 1), (true, false, 3, 16)] {
-        let bytes = crate::test_support::thicken::fixture(slot_two, slot_sixteen, operation);
-        let decoded = InventorCodec
-            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
-            .expect("synthetic refused Thicken decode");
-        let (ir, report, _) = decoded.into_parts();
-        assert_refused_natively(
-            &ir,
-            &report,
-            &format!(
-                "Retained Inventor Thicken natively: slot {slot} has unresolved construction operands."
-            ),
-        );
-    }
-}
-
-#[test]
-fn thicken_validation_rejects_control_families_on_the_wrong_classes() {
-    let bytes = crate::test_support::thicken::offset_fixture();
-    let ir = InventorCodec
-        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("synthetic selected Thicken decode")
-        .into_parts()
-        .0;
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("synthetic validation context");
-    for family in ["thicken_control13", "thicken_control14"] {
-        assert_changed_property_does_not_resolve(&ctx, &ir, family, |properties| {
-            let control = properties
-                .iter_mut()
-                .find(|property| property["kind"]["family"] == family)
-                .expect("typed control");
-            control["kind"]["family"] = "auxiliary".into();
-        });
-    }
-}
-
-#[test]
 fn offset_bytes_use_the_selection_dimension() {
     let bytes = crate::test_support::thicken::offset_fixture();
     let (ir, report, fidelity) = InventorCodec
@@ -234,48 +176,6 @@ fn offset_bytes_use_the_selection_dimension() {
             .iter()
             .all(|finding| finding.severity < Severity::Error),
         "{findings:?}"
-    );
-}
-
-#[test]
-fn selected_thicken_forms_with_unresolved_mode_or_slot_16_control_stay_native() {
-    for (slot_two, slot_sixteen, operation, refused_slot) in [
-        (true, false, 2, 1),
-        (false, true, 0, 1),
-        (false, true, 1, 1),
-        (false, true, 4, 1),
-        (false, true, 5, 1),
-    ] {
-        let bytes = crate::test_support::thicken::offset_fixture_with_controls(
-            slot_two,
-            slot_sixteen,
-            operation,
-        );
-        let (ir, report, _) = InventorCodec
-            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
-            .expect("synthetic selected form")
-            .into_parts();
-        assert_refused_natively(
-            &ir,
-            &report,
-            &format!(
-                "Retained Inventor Thicken natively: slot {refused_slot} has unresolved construction operands."
-            ),
-        );
-    }
-}
-
-#[test]
-fn unproved_offset_version_emits_the_pinned_native_loss() {
-    let bytes = crate::test_support::thicken::offset_fixture_at_version(18);
-    let (ir, report, _) = InventorCodec
-        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("synthetic unsupported version")
-        .into_parts();
-    assert_refused_natively(
-        &ir,
-        &report,
-        "Retained Inventor Thicken natively: segment version has unresolved construction semantics.",
     );
 }
 

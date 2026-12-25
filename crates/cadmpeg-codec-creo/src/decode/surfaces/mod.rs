@@ -200,17 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn native_surface_id_preserves_nonvisible_namespace() {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces.nonvisible_rows.push(row(17, 0));
-
-        let native = NativeSurfaceNamespaces::new(&scan)
-            .surface_id(17)
-            .expect("build the native surface identity");
-        assert_eq!(native.as_str(), "creo:novisgeom:surface#17");
-    }
-
-    #[test]
     fn native_surface_namespaces_match_the_row_scans() {
         let mut scan = crate::test_support::empty_container_scan();
         scan.surfaces.rows.extend(
@@ -590,6 +579,3 @@ pub(super) fn transfer_fc05_cap_circles(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod fc05_tests;

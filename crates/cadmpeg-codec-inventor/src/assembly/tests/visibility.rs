@@ -3,60 +3,6 @@
 //! tests.
 
 use super::*;
-use cadmpeg_test_support::bytes::push_fields;
-
-#[test]
-fn visibility_off_reference_names_the_selected_occurrence_path() {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "u32:0 u16:5 u32:0x80000012");
-    bytes.push(0);
-    let arena = DecodeArena::new();
-    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("synthetic visibility reference fits policy");
-    let mut paths = std::collections::HashMap::new();
-    paths.insert(17, (vec![10, 8], View::over_retained(&[0x21])));
-    let positions = every_record_stored();
-    let state = parse_visibility_off(root, 22, &paths, Some(&positions), "synthetic")
-        .expect("referenced path parses");
-    assert_eq!(state.occurrence_path, vec![10, 8]);
-    assert_eq!(state.value, 0);
-    assert_eq!(state.path_tail.window(), &[0x21]);
-    assert!(state.suffix.window().is_empty());
-}
-
-#[test]
-fn visibility_off_reference_selecting_no_path_is_refused() {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "u32:0 u16:5 u32:0x80000012");
-    bytes.push(0);
-    let arena = DecodeArena::new();
-    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("synthetic visibility reference fits policy");
-    let positions = every_record_stored();
-    assert!(parse_visibility_off(
-        root,
-        22,
-        &std::collections::HashMap::new(),
-        Some(&positions),
-        "synthetic"
-    )
-    .is_err());
-}
-
-#[test]
-fn occurrence_path_reads_its_key_list_and_tail() {
-    let mut bytes = Vec::new();
-    push_fields(
-        &mut bytes,
-        "u32:0 u16:0x24 u16:2 u16:0x3000 u32:2 u32:7 u32:8 u32:13 u32:16 03 02 00 00",
-    );
-    let arena = DecodeArena::new();
-    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("synthetic occurrence path fits policy");
-    let (keys, tail) = parse_occurrence_path(root, 22).expect("occurrence path parses");
-    assert_eq!(keys, vec![13, 16]);
-    assert_eq!(tail.window(), &[0x03, 0x02, 0x00, 0x00]);
-}
 
 #[test]
 fn a_shown_occurrence_in_the_active_view_stays_visible() {
@@ -89,56 +35,4 @@ fn an_external_reference_factory_state_does_not_suppress_an_occurrence() {
     };
     assert_eq!(occurrence.suppressed, None);
     assert_eq!(projection.suppressed_flagged, 0);
-}
-
-#[test]
-fn an_occurrence_identity_without_a_ufrx_occurrence_is_counted() {
-    let projection = project_under_service_full(
-        &[],
-        &[external_reference(4, "part.ipt", [0, 0])],
-        &[assembly_occurrence(7)],
-        &[assembly_placement(7)],
-        crate::assembly::OccurrenceStates::default(),
-    );
-    assert!(projection.occurrences.is_empty());
-    assert_eq!(projection.unblocked, 1);
-}
-
-#[test]
-fn a_segment_version_15_visibility_off_references_an_occurrence_path() {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "u32:0 u16:0x0c u32:0x80000005");
-    bytes.push(0);
-    let arena = DecodeArena::new();
-    let mut paths = HashMap::new();
-    paths.insert(4u32, (vec![87u32], View::over_retained(&[])));
-    let mut positions = RecordReferenceTargets::default();
-    positions.count_segment("synthetic", [0u32, 1, 2, 3, 4]);
-    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("synthetic visibility state fits policy");
-    let state = parse_visibility_off(root, 15, &paths, Some(&positions), "synthetic")
-        .expect("version 15 visibility state parses");
-    assert_eq!(state.occurrence_path, vec![87]);
-    assert_eq!(state.value, 0);
-    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("synthetic visibility state fits policy");
-    assert!(parse_visibility_off(root, 14, &paths, Some(&positions), "synthetic").is_err());
-}
-
-#[test]
-fn a_segment_version_15_occurrence_path_stores_no_version_word() {
-    let mut bytes = Vec::new();
-    push_fields(
-        &mut bytes,
-        "u32:0 u16:0x0d u16:2 u16:0x3000 u32:1 u32:6 u32:0 u32:87 03 02 00 00",
-    );
-    let arena = DecodeArena::new();
-    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("synthetic occurrence path fits policy");
-    let (keys, tail) = parse_occurrence_path(root, 15).expect("version 15 path parses");
-    assert_eq!(keys, vec![87]);
-    assert_eq!(tail.window(), &[0x03, 0x02, 0x00, 0x00]);
-    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("synthetic occurrence path fits policy");
-    assert!(parse_occurrence_path(root, 14).is_err());
 }

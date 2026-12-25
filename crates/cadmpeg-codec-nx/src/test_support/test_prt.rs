@@ -23,17 +23,8 @@ pub(crate) fn composed_feature_history_prt() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-pub(crate) fn composed_feature_history_prt_over_sort_scratch() -> Vec<u8> {
-    let (operations, block1, block2, block3, block4, block5, block6) =
-        composed_feature_history_inputs();
-    let store_records: Vec<&[u8]> = vec![&block1, &block2, &block3, &block4, &block5, &block6];
-    let payload = super::test_om::composed_feature_history_payload_over_sort_scratch(
-        &operations,
-        &store_records,
-    );
-    prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
-}
-
+/// A single body-extraction operation whose primary body field resolves to one
+/// feature-history-local offset-store block.
 pub(crate) fn extract_body_feature_history_prt() -> Vec<u8> {
     let input_slots: &'static [u8] = &[1, 0xff, 0xff, 0xff];
     let body_reference = vec![0x01, 0x02, 0x10, 0x01, 0xff];
@@ -84,12 +75,7 @@ pub(crate) fn ug_part_prt(payload: Vec<u8>) -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-#[track_caller]
-pub(crate) fn composed_history_container() -> crate::container::Container<'static> {
-    crate::container::scan_bytes(composed_feature_history_prt())
-        .expect("composed feature-history container")
-}
-
+/// The scanned container of [`ug_part_prt`].
 #[track_caller]
 pub(crate) fn ug_part_container(payload: Vec<u8>) -> crate::container::Container<'static> {
     crate::container::scan_bytes(ug_part_prt(payload)).expect("synthetic UG_PART container")
@@ -346,16 +332,7 @@ pub(crate) fn prt_with_two_terminal_bodies() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-pub(crate) fn prt_with_indexed_section_tail(tail: &[u8]) -> Vec<u8> {
-    let mut section = super::test_om::offset_only_indexed_om_section();
-    section.extend_from_slice(tail);
-    let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
-    let end_at = index_start + 3 * 4;
-    let section_len = u32::try_from(section.len()).expect("test section length");
-    section[end_at..end_at + 4].copy_from_slice(&section_len.to_le_bytes());
-    prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)])
-}
-
+/// A part with two partition bodies and an `RMFastLoad` table of `object_ids`.
 fn two_body_prt_with_rmfastload(object_ids: impl IntoIterator<Item = u32>) -> Vec<u8> {
     let mut part_payload = zlib_compress(&many_face_partition_stream(1_000));
     part_payload.extend(zlib_compress(&many_face_partition_stream(2_000)));

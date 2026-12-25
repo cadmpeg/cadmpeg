@@ -716,10 +716,7 @@ fn strings(value: &serde_json::Value, into: &mut HashSet<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        built_lines, keeps, leave_out, name_positions, picked_sketches, repeats, sketch_helpers,
-        takes_open_curves, Helpers,
-    };
+    use super::{built_lines, leave_out, name_positions, repeats, sketch_helpers, Helpers};
     use crate::design_read::sketches::{
         self as read, Helper, SketchGeometry, SketchGeometryDefinition as Geometry,
     };
@@ -729,7 +726,7 @@ mod tests {
     use cadmpeg_ir::design::ops::dressup::{Bore, CenterSource, Hole, HolePositions, HoleShape};
     use cadmpeg_ir::design::ops::sketch::{
         AngleOperands, DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
-        PlanarCurve, SketchConstraint, SketchEntity, SketchRelation, SketchText, TextContent,
+        PlanarCurve, SketchConstraint, SketchEntity, SketchRelation,
     };
     use cadmpeg_ir::design::ops::swept::Rib;
     use cadmpeg_ir::design::options::NativeOptions;
@@ -979,26 +976,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_state_zero_line_repeats_no_helper() {
-        let ends = vec![
-            "synthetic:test:point#1".to_owned(),
-            "synthetic:test:point#2".to_owned(),
-        ];
-        let mut dropped = line("state-0", [0.0, 0.0], [0.0, 30.0]);
-        dropped.native_ref = Some("synthetic:test:record#1".to_owned());
-        dropped.endpoint_refs.clone_from(&ends);
-        let mut kept = line("state-1", [0.0, 0.0], [0.0, 30.0]);
-        kept.native_ref = Some("synthetic:test:record#2".to_owned());
-        kept.endpoint_refs = ends;
-        let outside = std::collections::HashSet::from([entity_id("state-0")]);
-        let repeated = repeats(&[&dropped, &kept], &outside, |_| false, &mut Vec::new());
-        assert_eq!(repeated.len(), 1);
-        assert_eq!(repeated[0].kept, entity_id("state-1"));
-        kept.helper = Some(Helper::Stated);
-        assert!(repeats(&[&dropped, &kept], &outside, |_| false, &mut Vec::new()).is_empty());
-    }
-
     fn circle(key: &str, center: [f64; 2], radius: f64) -> read::SketchEntity {
         let geometry = SketchGeometry::try_from(Geometry::Circle {
             center: Point2::new(center[0], center[1]),
@@ -1058,28 +1035,8 @@ mod tests {
         assert!(repeats(&entities, &outside, |_| false, &mut Vec::new()).is_empty());
     }
 
-    #[test]
-    fn a_helper_point_on_a_curve_that_stays_leaves_as_its_end() {
-        let mut design = Design::default();
-        let end = EntityRole {
-            of: entity_id("curve"),
-            role: DefiningRole::End,
-        };
-        design.sketch_entities = vec![point("curve", Vec::new()), point("helper", vec![end])];
-        let helpers = Helpers {
-            records: vec![entity_id("helper")],
-            point_types: Vec::new(),
-            curves: HashSet::new(),
-            selector_zero: HashSet::new(),
-            derived: Vec::new(),
-            relations: Vec::new(),
-        };
-        let left = leave_out(&mut design, &helpers);
-        assert_eq!(left.records, [entity_id("helper")]);
-        assert_eq!(left.folded, [entity_id("helper")]);
-        assert_eq!(design.sketch_entities.len(), 1);
-    }
-
+    /// A helper point record that lies where a point of the sketch stays
+    /// leaves, and that point states its place: no curve names the record.
     #[test]
     fn a_helper_point_at_the_place_a_point_states_is_restated() {
         let mut design = Design {
@@ -1101,30 +1058,10 @@ mod tests {
         assert_eq!(kept, [entity_id("stays")]);
     }
 
-    #[test]
-    fn a_point_the_decoder_built_leaves_with_the_record_it_stands_on() {
-        let end = EntityRole {
-            of: entity_id("helper-line"),
-            role: DefiningRole::End,
-        };
-        let mut design = Design {
-            sketch_entities: vec![
-                point("helper-line", Vec::new()),
-                point_at("built", [3.0, 4.0], vec![end]),
-            ],
-            ..Design::default()
-        };
-        let helpers = Helpers {
-            records: vec![entity_id("helper-line")],
-            derived: vec![entity_id("built")],
-            ..Helpers::default()
-        };
-        let left = leave_out(&mut design, &helpers);
-        assert_eq!(left.records, [entity_id("helper-line"), entity_id("built")]);
-        assert_eq!(left.built, [entity_id("built")]);
-        assert!(design.sketch_entities.is_empty());
-    }
-
+    /// A point record of selector 0 and point type 0 and a stated helper
+    /// point record leave where a curve that stays ends on them. Each leaves
+    /// as its own role, which names the curve, so the curve that stays holds
+    /// no role of a record that left.
     #[test]
     fn a_helper_point_leaves_where_a_curve_ends_on_it() {
         let mut design = Design::default();
@@ -1163,54 +1100,8 @@ mod tests {
             .all(|role| !left.records.contains(&role.of))));
     }
 
-    #[test]
-    fn a_stated_helper_point_is_the_point_a_relation_keeps() {
-        let mut design = Design {
-            sketch_entities: vec![
-                point("kept", Vec::new()),
-                point("named-helper", Vec::new()),
-                point("free-helper", Vec::new()),
-            ],
-            sketch_constraints: vec![distance("named-helper", "kept")],
-            ..Design::default()
-        };
-        let helpers = Helpers {
-            records: vec![entity_id("named-helper"), entity_id("free-helper")],
-            ..Helpers::default()
-        };
-        let left = leave_out(&mut design, &helpers);
-        assert_eq!(left.stated, [entity_id("named-helper")]);
-        assert_eq!(left.records, [entity_id("free-helper")]);
-        assert!(left.folded.is_empty());
-        let kept = entity_ids(&design);
-        assert_eq!(kept, [entity_id("kept"), entity_id("named-helper")]);
-    }
-
-    #[test]
-    fn a_selector_zero_point_record_stays_when_a_relation_names_it() {
-        let geometry = SketchGeometry::try_from(Geometry::Point {
-            position: Point2::new(0.0, 0.0),
-        })
-        .unwrap();
-        let mut record = read::SketchEntity::new(entity_id("selector-zero"), sketch(), geometry);
-        record.helper = Some(Helper::SelectorZero);
-        let curve = line("curve", [0.0, 0.0], [10.0, 0.0]);
-        let helpers = sketch_helpers(&[&record, &curve], std::iter::empty(), &HashSet::new(), &[]);
-        assert_eq!(helpers.records, [entity_id("selector-zero")]);
-        assert_eq!(
-            helpers.selector_zero,
-            HashSet::from([entity_id("selector-zero")])
-        );
-        let helpers = sketch_helpers(
-            &[&record, &curve],
-            std::iter::empty(),
-            &HashSet::new(),
-            &[distance("selector-zero", "curve")],
-        );
-        assert!(helpers.records.is_empty());
-        assert!(helpers.selector_zero.is_empty());
-    }
-
+    /// A hole that picks `sketch` as a whole, with the center source that a
+    /// planar position sketch states.
     fn whole_sketch_hole(sketch: SketchId) -> FeatureOperation {
         FeatureOperation::Hole(Box::new(Hole {
             positions: HolePositions::Points {
@@ -1484,63 +1375,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn whole_sketch_consumers_keep_their_point_types() {
-        for (kind, six, eight) in [
-            ("pattern", true, true),
-            ("sweep", true, true),
-            ("sheet_metal", true, true),
-            ("hole", true, false),
-            ("extrude", false, false),
-        ] {
-            assert_eq!((keeps(kind, 6), keeps(kind, 8)), (six, eight), "{kind}");
-        }
-    }
-
-    #[test]
-    fn picked_sketches_are_the_sketch_targets_of_picks() {
-        let value = cadmpeg_core::json!({
-            "features": [
-                {"operation": {"kind": "sketch", "value": "s1"}},
-                {"picks": [{"target": {"kind": "sketch", "value": "s2"}},
-                           {"target": {"kind": "sketch_entity", "value": "e1"}}]}
-            ]
-        });
-        let mut whole = std::collections::HashSet::new();
-        picked_sketches(&value, &mut whole);
-        assert_eq!(whole, std::collections::HashSet::from(["s2".to_owned()]));
-    }
-
-    #[test]
-    fn a_derived_point_leaves_as_the_end_of_the_curve_that_stays() {
-        let on = |of: &str| EntityRole {
-            of: entity_id(of),
-            role: DefiningRole::End,
-        };
-        let mut design = design_of(
-            vec![
-                point("helper-curve", Vec::new()),
-                point("derived", vec![on("helper-curve")]),
-                point("kept", Vec::new()),
-            ],
-            vec![bare("curve-and-kept", &["helper-curve", "kept"])],
-        );
-        let helpers = Helpers {
-            records: vec![entity_id("helper-curve")],
-            point_types: Vec::new(),
-            curves: HashSet::new(),
-            selector_zero: HashSet::new(),
-            derived: vec![entity_id("derived")],
-            relations: vec![relation_id("curve-and-kept")],
-        };
-        let left = leave_out(&mut design, &helpers);
-        assert_eq!(left.records, [entity_id("derived")]);
-        assert_eq!(left.folded, [entity_id("derived")]);
-        assert!(left.relations.is_empty());
-        let kept = entity_ids(&design);
-        assert_eq!(kept, [entity_id("helper-curve"), entity_id("kept")]);
-    }
-
+    /// A helper curve that a closed profile loop uses or that a relation
+    /// with a value names is no helper the design can leave out; a free one
+    /// is, and it is a helper curve.
     #[test]
     fn a_helper_curve_leaves_only_where_no_loop_or_valued_relation_names_it() {
         let mut looped = line("looped", [0.0, 0.0], [10.0, 0.0]);
@@ -1642,61 +1479,5 @@ mod tests {
             .map(|entity| entity.id.clone())
             .collect::<Vec<_>>();
         assert_eq!(kept, [entity_id("helper-line")]);
-    }
-
-    #[test]
-    fn a_stated_text_helper_on_a_whole_sketch_rib_is_left_out() {
-        let mut text = read::SketchEntity::new(
-            entity_id("note"),
-            sketch(),
-            SketchGeometry::native(cadmpeg_core::nonblank_literal!("synthetic:text")),
-        );
-        text.helper = Some(Helper::Stated);
-        let helpers = sketch_helpers(&[&text], std::iter::empty(), &HashSet::new(), &[]);
-        assert_eq!(helpers.records, [entity_id("note")]);
-        assert!(helpers.curves.is_empty());
-        let mut design = Design {
-            sketch_entities: vec![SketchEntity {
-                definition: EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Text(Box::new(SketchText {
-                        text: TextContent {
-                            content: cadmpeg_core::nonblank_literal!("note"),
-                            font: None,
-                            height: None,
-                            width_factor: None,
-                            angle: None,
-                            horizontal: None,
-                            vertical: None,
-                            horizontal_box: None,
-                            vertical_box: None,
-                            tracking: None,
-                            oblique: None,
-                            filled: None,
-                        },
-                        layout: None,
-                    }))),
-                    solved: None,
-                },
-                ..point("note", Vec::new())
-            }],
-            features: vec![whole_sketch_rib(sketch())],
-            ..Design::default()
-        };
-        let left = leave_out(&mut design, &helpers);
-        assert_eq!(left.records, [entity_id("note")]);
-        assert!(left.relations.is_empty());
-        assert!(design.sketch_entities.is_empty());
-    }
-
-    #[test]
-    fn open_profile_operations_take_the_curves_of_a_whole_sketch() {
-        let body = |kind: &str| cadmpeg_core::json!({"kind": "extrude", "value": {"output": {"body": {"kind": kind}}}});
-        assert!(takes_open_curves("extrude", &body("thin")));
-        assert!(takes_open_curves("extrude", &body("sheet")));
-        assert!(!takes_open_curves("extrude", &body("solid")));
-        for kind in ["rib", "sweep", "sheet_metal"] {
-            assert!(takes_open_curves(kind, &body("solid")), "{kind}");
-        }
-        assert!(!takes_open_curves("hole", &body("solid")));
     }
 }

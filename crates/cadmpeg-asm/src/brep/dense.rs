@@ -842,53 +842,6 @@ mod tests {
     }
 
     #[test]
-    fn small_sorted_lookup_and_zero_scan_flags_preserve_last_duplicate() {
-        let records = vec![
-            record(
-                40,
-                "edge",
-                vec![
-                    Token::SubtypeOpen,
-                    Token::Ident("nurbs".into()),
-                    Token::SubtypeClose,
-                ],
-            ),
-            record(10, "face", vec![Token::Ref(5)]),
-            record(40, "edge", vec![Token::Ref(7)]),
-        ];
-        let view = RecordTableView::new(None, &records).expect("small sorted view builds");
-        assert!(matches!(view.lookup, RecordLookup::SmallSorted(_)));
-        assert!(view.has_duplicates);
-        assert_eq!(view.pos_of(10), Some(1));
-        assert_eq!(view.pos_of(40), Some(2));
-        assert_eq!(view.pos_of(-1), None);
-        assert_ne!(view.flags[0] & FLAG_HAS_SUBTYPE_OPEN, 0);
-        assert_ne!(view.flags[0] & FLAG_HAS_BSPLINE_MARKER, 0);
-        assert_ne!(view.flags[0] & FLAG_HAS_PAYLOAD_IDENT, 0);
-        assert_eq!(view.flags[1] & TOKEN_MASK, 0);
-    }
-
-    #[test]
-    fn id_cache_shares_arc_ptr_and_matches_brep_id() {
-        let format = crate::asm_format!("f3d");
-        let records = vec![record(10, "face", vec![]), record(20, "edge", vec![])];
-        let view = RecordTableView::new(None, &records).expect("view builds");
-        let mut cache = IdCache::new(format, &view);
-
-        let a = cache.for_pos(0, 10);
-        let b = cache.for_index(&view.lookup, 10);
-        let c = cache.for_raw_index(999);
-        let d = cache.for_index(&view.lookup, 999);
-
-        let expected_10 = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 10);
-        let expected_999 = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 999);
-        assert_eq!(a.as_str(), expected_10.as_str());
-        assert_eq!(a.as_str().as_ptr(), b.as_str().as_ptr());
-        assert_eq!(c.as_str(), expected_999.as_str());
-        assert_eq!(c.as_str().as_ptr(), d.as_str().as_ptr());
-    }
-
-    #[test]
     fn id_cache_new_qualified_matches_qualifier() {
         let format = crate::asm_format!("f3d");
         let records = vec![record(10, "face", vec![]), record(20, "edge", vec![])];

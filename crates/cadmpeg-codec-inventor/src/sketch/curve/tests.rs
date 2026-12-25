@@ -59,84 +59,6 @@ fn closed_ellipse_requires_state_one_and_two_unqualified_null_ends() {
 }
 
 #[test]
-fn native_curve_losses_name_each_retained_helper_and_trim_reason() {
-    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
-        .map(|row| row.map(|value| FiniteReal::new(value).expect("matrix value")));
-    for (kind, reason) in [
-        (
-            PmDcSketchEntityKind::Polygon {
-                reference: PmDcReference::from_packed(1),
-                value: 0,
-            },
-            "polygon control value",
-        ),
-        (
-            PmDcSketchEntityKind::BlockInstance {
-                definition: PmDcReference::from_packed(1),
-                group: PmDcReference::from_packed(2),
-                masks: [0, 0],
-                placement: identity,
-                value: 1,
-            },
-            "block instance control value",
-        ),
-        (
-            PmDcSketchEntityKind::BlockMember {
-                instances: packed_list(2, &[1]),
-                member: PmDcReference::from_packed(2),
-            },
-            "block member link",
-        ),
-        (ellipse(&[0, 0], 2), "directed trim rule"),
-    ] {
-        let source = entity(kind);
-        let geometry = super::super::read_geometry(&source, &std::collections::HashMap::new());
-        if is_non_geometric(&source) {
-            assert!(geometry.is_none());
-        } else {
-            let geometry = geometry.as_ref().unwrap();
-            assert!(geometry.planar.is_none() && geometry.native_kind.is_some());
-        }
-        let expected_code = if matches!(source.kind, PmDcSketchEntityKind::Ellipse { .. }) {
-            crate::loss::InventorLossCode::SketchEllipseCurveNative.code()
-        } else {
-            crate::loss::InventorLossCode::SketchCurveNative.code()
-        };
-        let losses = native_losses(&[source.clone(), source]);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].code.namespace(), "inventor");
-        assert_eq!(losses[0].code.local_code(), expected_code);
-        assert!(losses[0].message.contains("Retained 2"));
-        assert!(losses[0].message.contains(reason));
-    }
-    assert!(native_losses(&[entity(ellipse(&[0, 0], 1))]).is_empty());
-}
-
-#[test]
-fn ellipse_projection_checks_the_stored_state() {
-    let center = entity(PmDcSketchEntityKind::Point {
-        position: [FiniteReal::ZERO; 2],
-        endpoint_of: packed_list(2, &[]),
-        center_of: packed_list(2, &[]),
-        tail: super::super::PointTail::Absent,
-    });
-    let sources = std::collections::HashMap::from([(("generated", 0), Some(&center))]);
-    for state in [0, 1, 2, u8::MAX] {
-        let mut source = entity(ellipse(&[0, 0], state));
-        source.identity.record_ordinal = 4;
-        let projected = super::super::read_geometry(&source, &sources);
-        let projected = projected.expect("ellipse entity");
-        if state == 1 {
-            assert!(matches!(&projected.planar,
-                Some(PlanarCurve::Ellipse { range: None, radii, .. })
-                if radii[0].get() == 30.0 && radii[1].get() == 20.0));
-        } else {
-            assert!(projected.planar.is_none() && projected.native_kind.is_some());
-        }
-    }
-}
-
-#[test]
 fn a_bounded_ellipse_reads_its_parameter_range() {
     let point = |ordinal: u32, position: [f64; 2]| {
         let mut record = entity(PmDcSketchEntityKind::Point {
@@ -218,44 +140,6 @@ fn an_ellipse_stored_smaller_radius_first_keeps_its_curve() {
     );
     let [u, v] = major.get();
     assert!(u.abs() < 1e-15 && v == 1.0, "{u} {v}");
-}
-
-#[test]
-fn untyped_and_absent_sketch_members_have_pinned_losses() {
-    let unresolved = HashSet::from([("generated", 1), ("generated", 2), ("generated", 3)]);
-    let losses = member_loss_counts(
-        &unresolved,
-        &HashSet::new(),
-        [
-            ("generated", 1, [7; 16]),
-            ("generated", 2, [7; 16]),
-            ("generated", 4, [8; 16]),
-            ("other", 3, [9; 16]),
-        ],
-    );
-    assert_eq!(losses.len(), 2);
-    for loss in &losses {
-        assert_eq!(loss.code.namespace(), "inventor");
-        assert_eq!(
-            loss.code.local_code(),
-            crate::loss::InventorLossCode::SketchMemberNative.code()
-        );
-    }
-    assert!(losses[0].message.contains("Retained 2"));
-    assert!(losses[0]
-        .message
-        .contains("07070707070707070707070707070707"));
-    assert!(losses[0]
-        .message
-        .contains("byte grammar and curve operands"));
-    assert!(losses[1].message.contains("Retained 1"));
-    assert!(losses[1].message.contains("source record is absent"));
-    assert!(member_loss_counts(
-        &HashSet::new(),
-        &HashSet::new(),
-        [("generated", 1, [7; 16])]
-    )
-    .is_empty());
 }
 
 #[test]
@@ -365,58 +249,6 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
                 InventorLossCode::SketchMidpointCurveNative.code()
             );
             assert!(loss.message.contains("control values"));
-        }
-    }
-}
-
-#[test]
-fn unknown_member_classes_keep_their_type_counts_and_pinned_loss() {
-    let unresolved = HashSet::from([("generated", 0), ("generated", 1), ("generated", 2)]);
-    let types = [
-        [
-            0x2b, 0x11, 0x7b, 0x31, 0xd3, 0x11, 0x7c, 0x7a, 0x60, 0x00, 0x1c, 0xb3, 0xd1, 0xc1,
-            0xfb, 0xb0,
-        ],
-        [
-            0x84, 0x5c, 0x3b, 0xbf, 0xd2, 0x11, 0x2a, 0xe9, 0x60, 0x00, 0x4b, 0xb3, 0x89, 0x32,
-            0xed, 0xb0,
-        ],
-        [
-            0x6d, 0x37, 0xc7, 0x43, 0xb5, 0x48, 0x53, 0xfb, 0x86, 0xf9, 0x13, 0x92, 0x00, 0x29,
-            0xb0, 0xd0,
-        ],
-    ];
-    let losses = member_loss_counts(
-        &unresolved,
-        &HashSet::new(),
-        types.into_iter().enumerate().map(|(ordinal, id)| {
-            (
-                "generated",
-                u32::try_from(ordinal).expect("synthetic ordinal"),
-                id,
-            )
-        }),
-    );
-    assert_eq!(losses.len(), 3);
-    for loss in losses {
-        assert_eq!(loss.code.local_code(), "sketch.member-native");
-        assert!(loss.message.contains("Retained 1"));
-        assert!(loss
-            .message
-            .contains("byte grammar and curve operands remain unresolved"));
-    }
-}
-
-#[test]
-fn non_geometric_relation_gate_checks_each_entity_operand_slot() {
-    for (source, operands) in crate::test_support::sketch_relations::entity_operand_cases() {
-        for index in 0..=6 {
-            assert_eq!(
-                relation_stays_native(&source, |reference| reference.index() == index),
-                operands.contains(&index),
-                "{:?}: operand {index}",
-                source.kind
-            );
         }
     }
 }

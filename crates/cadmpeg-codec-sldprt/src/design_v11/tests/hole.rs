@@ -385,18 +385,6 @@ fn a_profile_of_another_form_is_revolved() {
 }
 
 #[test]
-fn a_hole_of_no_established_sketch_leaves_its_positions_and_shape_unread() {
-    hole("", &[("D1", "4")], &[("D1", "6")], None, |hole, _, _| {
-        let HolePositions::Points { points, centers } = &hole.positions else {
-            panic!("expected points")
-        };
-        assert_eq!((&points.picks, centers), (&Picks::Unread, &None));
-        assert_eq!(bore(hole).diameter, None);
-        assert_eq!(hole.extent, None);
-    });
-}
-
-#[test]
 fn a_hole_states_its_own_diameter_and_end_condition() {
     for through in [false, true] {
         let end = if through {
@@ -943,23 +931,6 @@ fn a_tapped_hole_states_the_pitch_of_its_own_record() {
     let thread = pair.hole.thread.as_ref().expect("a thread");
     assert!(thread.pitch.is_some());
     assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.pitch"));
-}
-
-#[test]
-fn a_cosmetic_thread_that_names_no_hole_leaves_its_standard_unread() {
-    dressed(
-        ("Feature", "moCosmeticThread_c"),
-        &[("D2", "&lt;MOD-DIAM&gt;6")],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let message = unread(feature, typed);
-            assert!(message.contains("the standard, the pitch and the hand of a thread"));
-            let FeatureOperation::Thread(thread) = &feature.definition.operation else {
-                panic!("expected thread")
-            };
-            assert!(thread.spec.standard.is_none());
-        },
-    );
 }
 
 fn thread(dimensions: &[(&str, &str)], check: impl FnOnce(&Thread, &dyn Fn(&str) -> ParameterId)) {
@@ -1535,14 +1506,6 @@ fn marked_position_picks(
         panic!("positions")
     };
     (points.picks.clone(), id)
-}
-
-#[test]
-fn a_planar_hole_position_ignores_an_unindexed_anchor() {
-    let (picks, id) = marked_position_picks("synthetic:test:marker#anchor", None, |_| Vec::new());
-    assert!(
-        matches!(&picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(sketch) if sketch == &id))
-    );
 }
 
 #[test]

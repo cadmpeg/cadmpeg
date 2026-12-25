@@ -94,11 +94,8 @@ impl Emitter {
         self.depth
     }
 
-    #[cfg(test)]
-    pub(super) fn properties(holding: bool, write: impl FnOnce(&mut Self)) -> Option<Finished> {
-        Self::properties_at_depth(0, holding, write)
-    }
-
+    /// Prepare numeric properties indented for `depth`. When appended at the
+    /// same depth on a non-holding emitter, the formatted buffer moves in O(1).
     pub(super) fn properties_at_depth(
         depth: usize,
         holding: bool,

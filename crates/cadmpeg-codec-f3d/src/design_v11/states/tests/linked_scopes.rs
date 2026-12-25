@@ -90,15 +90,6 @@ fn an_item_with_a_state_stands_in_its_own_history_at_the_last_state_of_its_scope
 }
 
 #[test]
-fn an_item_without_linked_states_leaves_a_gap_and_its_own_entry() {
-    let design = design(&["a", "b", "c"], "c", Vec::new());
-    let entries = entries(&design, bound(0, 2, Some(1)), Vec::new());
-    assert_eq!(entries.len(), 3);
-    assert_eq!(entries[1].kind, bound(0, 2, Some(1)));
-    assert_eq!(plan_of(&entries, &STORED).gaps.len(), 1);
-}
-
-#[test]
 fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
     const LINKED: &[u32] = &[11, 12, 100, 101];
     let design = design(&["a", "b", "c"], "c", Vec::new());

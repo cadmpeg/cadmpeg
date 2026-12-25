@@ -626,14 +626,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in IgesLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
 }

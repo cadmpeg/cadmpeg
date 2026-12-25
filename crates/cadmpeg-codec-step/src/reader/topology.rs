@@ -4899,27 +4899,6 @@ fn mapped_pcurve_point(
     surface_selection_point(ctx, index, surface_id, uv.u, uv.v)
 }
 
-#[cfg(test)]
-fn pcurve_declared_endpoint_fit(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    index: &ModelIndex<'_>,
-    surface_id: &SurfaceId,
-    geometry: &PcurveGeometry,
-    range: [f64; 2],
-    start: Point3,
-    end: Point3,
-) -> Result<Option<f64>, ResourceLimit> {
-    let [first, last] = range;
-    let Some(first) = mapped_pcurve_point(ctx, index, surface_id, geometry, first)? else {
-        return Ok(None);
-    };
-    let Some(last) = mapped_pcurve_point(ctx, index, surface_id, geometry, last)? else {
-        return Ok(None);
-    };
-    let misses = EndMisses::of_known_images([first, last], [start, end]);
-    Ok(Some(misses.along.min(misses.against)))
-}
-
 fn pcurve_declared_endpoint_fit_directed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     index: &ModelIndex<'_>,

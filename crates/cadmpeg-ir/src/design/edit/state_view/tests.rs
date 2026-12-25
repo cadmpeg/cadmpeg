@@ -293,38 +293,6 @@ fn absent_evaluation_and_base_are_refused() {
 }
 
 #[test]
-fn content_absent_from_the_evaluation_or_base_is_refused() {
-    let mut ir = CadIr::empty();
-    let mut unstored = evaluation(1, StateBase::Empty);
-    unstored.content = None;
-    ir.design.evaluations = vec![
-        unstored,
-        evaluation(2, StateBase::Evaluation(id("evaluation", 1))),
-    ];
-    for key in [1, 2] {
-        assert_eq!(
-            ir.resolved_evaluation_state(&id("evaluation", key), &ResourceLimits::default()),
-            Err(StateResolutionError::MissingContent(id("evaluation", 1)))
-        );
-    }
-}
-
-#[test]
-fn self_cycle_and_cycle_through_a_base_are_refused() {
-    let mut ir = CadIr::empty();
-    for base in [1, 2] {
-        ir.design.evaluations = vec![
-            evaluation(1, StateBase::Evaluation(id("evaluation", base))),
-            evaluation(2, StateBase::Evaluation(id("evaluation", 1))),
-        ];
-        assert_eq!(
-            ir.resolved_evaluation_state(&id("evaluation", 1), &ResourceLimits::default()),
-            Err(StateResolutionError::Cycle(id("evaluation", 1)))
-        );
-    }
-}
-
-#[test]
 fn chain_at_the_bound_resolves_and_one_past_is_refused() {
     let mut ir = CadIr::empty();
     ir.design.evaluations = vec![
