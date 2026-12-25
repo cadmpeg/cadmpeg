@@ -396,6 +396,28 @@ fn an_empty_model_reads_back_empty() {
     let ir = CadIr::empty();
     let (bytes, report) = write(&ir).unwrap();
     assert!(report.losses.is_empty(), "{:?}", report.losses);
+/// A FACE states the colour that it shows from its body, without the opacity.
+#[test]
+fn a_body_colour_colours_the_written_faces() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let red = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha);
+    ir.geometry.bodies[0].color = red(0.5);
+    let (bytes, report) = write(&ir).unwrap();
+    let decoded = read(&bytes);
+    assert!(decoded
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .all(|face| face.color == red(1.0)));
+    let face = ir.geometry.faces[0].id.as_str();
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "export/value.unwritable"
+            && loss.message.contains(face)));
+}
+
     let back = read(&bytes);
     let model = &back.ir().geometry;
     assert!(model.bodies.is_empty());

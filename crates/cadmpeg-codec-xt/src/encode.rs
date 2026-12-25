@@ -54,6 +54,7 @@ fn emitter_profile() -> EmitterProfile<'static> {
         refused_body_kinds: &[],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
+        inherited_face_colours: true,
         product_label: "XT",
         derived_seam_curve_prefix: None,
         line_edge_trims: true,
@@ -322,6 +323,11 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         )));
     }
     losses.extend(opaque_losses(&writable.opaque));
+    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+        "XT",
+        "states a face colour as red, green and blue and writes each of these faces opaque",
+        profile.faces_without_opacity(&writable.ir),
+    ));
     if let Some(first) = omitted_bodies.first() {
         losses.push(XtLossCode::WriterBodyOmitted.note(format!(
             "the transmit stream omits {} bod(ies) with no B-Rep region and no mesh, first \

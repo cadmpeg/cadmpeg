@@ -170,6 +170,8 @@ pub(super) struct MaterialsPayload {
     pub(super) cut: Vec<String>,
     /// One `WriterMaterialsOmitted` note per skip reason.
     pub(super) omitted: Vec<LossNote>,
+    /// The materials whose opacity the record does not hold.
+    pub(super) opaque: Option<LossNote>,
 }
 
 pub(super) fn materials_payload(ir: &CadIr) -> Result<MaterialsPayload, CodecError> {
@@ -185,10 +187,20 @@ pub(super) fn materials_payload(ir: &CadIr) -> Result<MaterialsPayload, CodecErr
         &materials.skipped,
         "the SLDPRT semantic exporter wrote no SWObjects material for them",
     );
+    let opaque = cadmpeg_ir::codec::write::value_unwritable(
+        "SLDPRT",
+        "states a material colour as red, green and blue and writes each of these materials opaque",
+        materials
+            .records
+            .iter()
+            .filter(|material| material.color.a() < 1.0)
+            .map(|material| material.source),
+    );
     Ok(MaterialsPayload {
         bytes,
         cut,
         omitted,
+        opaque,
     })
 }
 
