@@ -487,7 +487,7 @@ impl Walk<'_, '_> {
             self.annotations
                 .field_exactness(sketch_id.as_ref(), "plane", Exactness::Derived)?;
         }
-        let mut loci = constraints::Loci::default();
+        let mut loci = constraints::Loci::new(key);
         let mut typed = BTreeSet::new();
         // The roles each point has on the curves that are neutral entities.
         let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();

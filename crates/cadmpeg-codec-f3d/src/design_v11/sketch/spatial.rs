@@ -17,7 +17,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
@@ -29,7 +29,7 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
-use super::relations::{native_operands, qualified, stored_options};
+use super::relations::{qualified, stored_options};
 use super::{dimension, Scope, Sketches, SpatialRecords as Stored};
 use crate::design::sketches::{
     SpatialSketchConstraintDefinition as Kind, SpatialSketchGeometry as Geometry,
@@ -335,8 +335,9 @@ impl Places<'_> {
         let Kind::Native { operands, .. } = kind else {
             return Vec::new();
         };
-        native_operands(operands, at, |native| {
-            let entity = self.records.get(native).copied().flatten()?;
+        let operands = operands.iter().map(StoredOperand::from);
+        StoredOperand::operands(&cadmpeg_ir::codec_id!("f3d"), at, operands, |operand| {
+            let entity = self.records.get(operand.record?).copied().flatten()?;
             Some(Operand::Entity(entity.clone()))
         })
     }

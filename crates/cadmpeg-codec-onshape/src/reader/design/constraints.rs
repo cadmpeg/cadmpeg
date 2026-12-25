@@ -13,13 +13,17 @@ use std::collections::BTreeMap;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar,
-    PlanarCurve, RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
+    DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
+    RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::stated_relation::{
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{
@@ -50,7 +54,8 @@ pub(super) fn project(source: &SolvedSketch, entities: &[SketchEntity<Planar>]) 
             .iter()
             .map(|entity| (entity.id.as_str(), entity))
             .collect(),
-        minted: BTreeMap::new(),
+        points: BTreeMap::new(),
+        refused: None,
     };
     let mut out = Projected::default();
     for constraint in &source.relations {
@@ -60,22 +65,18 @@ pub(super) fn project(source: &SolvedSketch, entities: &[SketchEntity<Planar>]) 
                 .map_err(|reason| out.native.push((constraint.id.clone(), reason.to_owned())))
                 .ok(),
         };
-        let (relation, native_options) = match stated {
-            Some(relation) => (relation, BTreeMap::new()),
-            None => native(constraint, &mut points),
+        let (statement, native_options) = match stated {
+            Some(statement) => (statement, BTreeMap::new()),
+            None => {
+                let (relation, rest) = native(constraint, &mut points);
+                (Statement::Relations(relation, Vec::new()), rest)
+            }
         };
-        out.relations.push(SketchConstraint {
-            id: constraint.id.clone(),
-            sketch: source.id.clone(),
-            relation,
-            name: None,
-            active: None,
-            native_options,
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        });
+        let id = constraint.id.clone();
+        out.relations
+            .extend(statement.constraints(id, &source.id, native_options, None));
     }
-    out.points = points.minted.into_values().collect();
+    out.points = points.points.into_values().collect();
     out
 }
 
@@ -116,24 +117,31 @@ struct Points<'e> {
     /// The point ids Onshape stores at the start and end of each curve.
     ends: BTreeMap<&'e str, &'e [String]>,
     curves: BTreeMap<&'e str, &'e SketchEntity<Planar>>,
-    minted: BTreeMap<String, SketchEntity<Planar>>,
+    /// The minted point entities.
+    points: BTreeMap<String, SketchEntity<Planar>>,
+    /// Why a curve has no point entity that a relation names.
+    refused: Option<&'static str>,
 }
 
 impl Points<'_> {
     /// The operand at `locus`: a whole entity, or the point entity at the
     /// start, end, or centre of a curve.
     fn operand(&mut self, locus: &Locus) -> Result<Operand<Planar>, &'static str> {
-        self.entity(locus).map(Operand::Entity)
+        let entity = match place(locus) {
+            (entity, None) => self.curve(entity)?,
+            (curve, Some(point)) => self.minted(curve, point)?,
+        };
+        Ok(Operand::Entity(entity))
     }
 
-    fn entity(&mut self, locus: &Locus) -> Result<SketchEntityId, &'static str> {
-        let curve = locus.entity.as_str();
-        let (role, suffix) = match locus.kind {
-            LocusKind::Entity => return self.curve(&locus.entity),
-            LocusKind::Start => (DefiningRole::Start, "start"),
-            LocusKind::End => (DefiningRole::End, "end"),
-            LocusKind::Center => (DefiningRole::Center, "center"),
-        };
+    /// The point entity at `point` of `curve`.
+    fn minted(
+        &mut self,
+        curve: &SketchEntityId,
+        point: CurvePoint,
+    ) -> Result<SketchEntityId, &'static str> {
+        let (role, suffix) = (point.role(), point.name());
+        let curve = curve.as_str();
         let parent = *self
             .curves
             .get(curve)
@@ -142,7 +150,7 @@ impl Points<'_> {
         if self.curves.contains_key(key.as_str()) {
             return Err("a curve's end point id repeats a sketch entity id");
         }
-        if let Some(point) = self.minted.get(&key) {
+        if let Some(point) = self.points.get(&key) {
             return Ok(point.id.clone());
         }
         let position = position(parent, &role).ok_or("the curve has no such point")?;
@@ -162,7 +170,7 @@ impl Points<'_> {
                 })
             })
             .transpose()?;
-        self.minted.insert(
+        self.points.insert(
             key,
             SketchEntity {
                 id: id.clone(),
@@ -189,36 +197,38 @@ impl Points<'_> {
             .map(|entity| entity.id.clone())
             .ok_or("a constraint entity is not stated in the design")
     }
+}
 
-    fn is_line_operand(&self, operand: &Operand<Planar>) -> bool {
-        matches!(operand, Operand::Entity(id) if self.is_line(id))
+impl SketchPlaces<Planar> for Points<'_> {
+    fn entity(&self, entity: &SketchEntityId) -> Operand<Planar> {
+        Operand::Entity(entity.clone())
     }
 
-    fn is_point_operand(&self, operand: &Operand<Planar>) -> bool {
-        match operand {
-            Operand::Entity(id) => self
-                .curves
-                .get(id.as_str())
-                .copied()
-                .or_else(|| self.minted.get(id.as_str()))
-                .is_some_and(|entity| {
-                    matches!(
-                        entity.definition,
-                        EntityDefinition::Free(PlanarCurve::Point(_))
-                    )
-                }),
-            Operand::Frame(PrincipalEntity::Origin) => true,
-            _ => false,
+    fn point(&mut self, curve: &SketchEntityId, point: CurvePoint) -> Option<Operand<Planar>> {
+        match self.minted(curve, point) {
+            Ok(point) => Some(Operand::Entity(point)),
+            Err(reason) => {
+                self.refused = Some(reason);
+                None
+            }
         }
     }
 
-    fn is_line(&self, id: &SketchEntityId) -> bool {
-        self.curves.get(id.as_str()).is_some_and(|entity| {
-            matches!(
-                entity.definition,
-                EntityDefinition::Free(PlanarCurve::Line { .. })
-            )
-        })
+    fn position(&mut self, (entity, point): Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
+        let entity = self.curves.get(entity.as_str())?;
+        let at = match (&entity.definition, point) {
+            (EntityDefinition::Free(PlanarCurve::Point(at)), None) => *at,
+            (_, Some(point)) => position(entity, &point.role())?,
+            _ => return None,
+        };
+        Some([at.u, at.v])
+    }
+
+    fn class(&self, entity: &SketchEntityId) -> Option<EntityClass> {
+        match &self.curves.get(entity.as_str())?.definition {
+            EntityDefinition::Free(curve) => Some(curve.into()),
+            EntityDefinition::Defined { .. } => None,
+        }
     }
 }
 
@@ -230,157 +240,171 @@ fn position(curve: &SketchEntity<Planar>, role: &DefiningRole) -> Option<FiniteP
     }
 }
 
-/// The operands of a Horizontal or Vertical relation: one line, or two points.
-/// An operand that is not a point or line of that count stays native.
-fn aligned(
-    points: &mut Points<'_>,
-    of: &Locus,
-    with: Option<&Aligned>,
-) -> Result<(Operand<Planar>, Option<Operand<Planar>>), &'static str> {
-    let first = points.operand(of)?;
-    let Some(with) = with else {
-        return if points.is_line_operand(&first) {
-            Ok((first, None))
-        } else {
-            Err("a horizontal or vertical constraint on one entity needs a line")
-        };
+/// `locus` as a relation names it.
+fn place(locus: &Locus) -> Place<'_, SketchEntityId> {
+    let point = match locus.kind {
+        LocusKind::Entity => None,
+        LocusKind::Start => Some(CurvePoint::Start),
+        LocusKind::End => Some(CurvePoint::End),
+        LocusKind::Center => Some(CurvePoint::Center),
     };
-    let second = match with {
-        Aligned::Locus(locus) => points.operand(locus)?,
-        Aligned::Origin => Operand::Frame(PrincipalEntity::Origin),
-    };
-    if points.is_point_operand(&first) && points.is_point_operand(&second) {
-        Ok((first, Some(second)))
-    } else {
-        Err("a horizontal or vertical constraint on two entities needs two points")
-    }
+    (&locus.entity, point)
 }
 
-/// The relation `stated` in the design.
+const ONE_LINE: &str = "a horizontal or vertical constraint on one entity needs a line";
+const UNFIT: &str = "an operand is not of the class that the constraint takes";
+const TWO_POINTS: &str = "a horizontal or vertical constraint on two entities needs two points";
+
+/// The statement of `relation` in the design, or why it has none.
 fn relation(
-    stated: &Relation,
+    relation: &Relation,
     points: &mut Points<'_>,
-) -> Result<SketchRelation<Planar>, &'static str> {
-    let entity = |points: &Points<'_>, id: &SketchEntityId| points.curve(id).map(Operand::Entity);
-    Ok(match stated {
-        Relation::Fixed { of } => SketchRelation::Fixed {
-            of: entity(points, of)?,
-        },
-        Relation::Horizontal { of, with } => {
-            let (a, b) = aligned(points, of, with.as_ref())?;
-            SketchRelation::Horizontal { a, b }
+) -> Result<Statement<Planar>, &'static str> {
+    use StatedRelation as Stated;
+    let origin = Operand::Frame(PrincipalEntity::Origin);
+    let on_origin = |relation| Ok(Statement::Relations(relation, Vec::new()));
+    let level = |locus: &Locus, points: &mut Points<'_>| {
+        let of = points.operand(locus)?;
+        let (entity, point) = place(locus);
+        (point.is_some() || points.class(entity) == Some(EntityClass::Point))
+            .then_some(of)
+            .ok_or(TWO_POINTS)
+    };
+    let whole = |[first, second]: [&_; 2]| [(first, None), (second, None)];
+    let length = |value: &ParameterId| ScalarDimension::bound(value.clone(), Quantity::LENGTH);
+    let (stated, value, misfit) = match relation {
+        Relation::Horizontal {
+            of,
+            with: Some(Aligned::Origin),
+        } => {
+            return on_origin(SketchRelation::Horizontal {
+                a: level(of, points)?,
+                b: Some(origin),
+            })
         }
-        Relation::Vertical { of, with } => {
-            let (a, b) = aligned(points, of, with.as_ref())?;
-            SketchRelation::Vertical { a, b }
+        Relation::Vertical {
+            of,
+            with: Some(Aligned::Origin),
+        } => {
+            return on_origin(SketchRelation::Vertical {
+                a: level(of, points)?,
+                b: Some(origin),
+            })
         }
-        Relation::Parallel { first, second } => SketchRelation::Parallel {
-            a: entity(points, first)?,
-            b: entity(points, second)?,
-        },
-        Relation::Perpendicular { first, second } => SketchRelation::Perpendicular {
-            a: entity(points, first)?,
-            b: entity(points, second)?,
-        },
-        Relation::Tangent { first, second } => SketchRelation::Tangent {
-            a: entity(points, first)?,
-            b: entity(points, second)?,
-            contact: None,
-        },
-        Relation::Equal { first, second } => SketchRelation::Equal {
-            members: vec![entity(points, first)?, entity(points, second)?],
-        },
-        Relation::Concentric { first, second } => SketchRelation::Concentric {
-            a: entity(points, first)?,
-            b: entity(points, second)?,
-        },
-        Relation::Coincident { first, second } => SketchRelation::Coincident {
-            a: points.operand(first)?,
-            b: points.operand(second)?,
-        },
-        Relation::OnOrigin { point, origin } => {
-            if *origin != [0.0; 2] {
-                return Err("the point lies off the sketch origin");
-            }
-            SketchRelation::Coincident {
+        Relation::OnOrigin { origin, .. } if *origin != [0.0; 2] => {
+            return Err("the point lies off the sketch origin")
+        }
+        Relation::OnOrigin { point, .. } => {
+            return on_origin(SketchRelation::Coincident {
                 a: points.operand(point)?,
-                b: Operand::Frame(PrincipalEntity::Origin),
-            }
-        }
-        Relation::Midpoint { point, carrier } => SketchRelation::Midpoint {
-            point: points.entity(point)?,
-            of: entity(points, carrier)?,
-        },
-        Relation::Length { of, value } => {
-            let of = points.curve(of)?;
-            let value = Dimension::Parameter(value.clone());
-            if points.is_line(&of) {
-                let end = |kind| Locus {
-                    kind,
-                    entity: of.clone(),
-                };
-                SketchRelation::Distance {
-                    a: points.operand(&end(LocusKind::Start))?,
-                    b: points.operand(&end(LocusKind::End))?,
-                    along: Some(DistanceAxis::Aligned),
-                    doubled: None,
-                    value,
-                }
-            } else {
-                SketchRelation::Length {
-                    of: vec![of],
-                    value,
-                }
-            }
+                b: origin,
+            })
         }
         Relation::UnsupportedDistance => {
             return Err("the distance carrier or direction has no exact design relation")
         }
+        Relation::Native => return Err("the constraint has no design relation"),
+        Relation::Horizontal { of, with: None } => {
+            (Stated::Horizontal(place(of), None), None, ONE_LINE)
+        }
+        Relation::Horizontal {
+            of,
+            with: Some(Aligned::Locus(with)),
+        } => (
+            Stated::Horizontal(place(of), Some(place(with))),
+            None,
+            TWO_POINTS,
+        ),
+        Relation::Vertical { of, with: None } => {
+            (Stated::Vertical(place(of), None), None, ONE_LINE)
+        }
+        Relation::Vertical {
+            of,
+            with: Some(Aligned::Locus(with)),
+        } => (
+            Stated::Vertical(place(of), Some(place(with))),
+            None,
+            TWO_POINTS,
+        ),
+        Relation::Fixed { of } => (Stated::Fixed((of, None)), None, UNFIT),
+        Relation::Parallel { first, second } => {
+            (Stated::Parallel(whole([first, second])), None, UNFIT)
+        }
+        Relation::Perpendicular { first, second } => {
+            (Stated::Perpendicular(whole([first, second])), None, UNFIT)
+        }
+        Relation::Tangent { first, second } => {
+            (Stated::Tangent(whole([first, second])), None, UNFIT)
+        }
+        Relation::Equal { first, second } => (Stated::Equal(whole([first, second])), None, UNFIT),
+        Relation::Concentric { first, second } => {
+            (Stated::Concentric(whole([first, second])), None, UNFIT)
+        }
+        Relation::Coincident { first, second } => (
+            Stated::Coincident(vec![place(first), place(second)]),
+            None,
+            UNFIT,
+        ),
+        Relation::Midpoint { point, carrier } => (
+            Stated::Midpoint {
+                point: place(point),
+                of: carrier,
+            },
+            None,
+            UNFIT,
+        ),
+        Relation::Length { of, value } => (Stated::Length(of), length(value), UNFIT),
         Relation::Distance {
             axis,
             first,
             second,
             value,
-        } => SketchRelation::Distance {
-            a: points.operand(first)?,
-            b: points.operand(second)?,
-            along: Some(match axis {
-                None => DistanceAxis::Aligned,
-                Some(true) => DistanceAxis::Horizontal,
-                Some(false) => DistanceAxis::Vertical,
-            }),
-            doubled: None,
-            value: Dimension::Parameter(value.clone()),
-        },
+        } => (
+            Stated::Distance {
+                between: [place(first), place(second)],
+                along: match axis {
+                    None => DistanceAxis::Aligned,
+                    Some(true) => DistanceAxis::Horizontal,
+                    Some(false) => DistanceAxis::Vertical,
+                },
+                doubled: false,
+                signed: false,
+            },
+            length(value),
+            UNFIT,
+        ),
         Relation::Angle {
             first,
             second,
             value,
-        } => SketchRelation::Angle {
-            between: AngleOperands::Between([entity(points, first)?, entity(points, second)?]),
-            sector: None,
-            value: Dimension::Parameter(value.clone()),
-        },
+        } => (
+            Stated::Angle(whole([first, second])),
+            ScalarDimension::bound(value.clone(), Quantity::ANGLE),
+            UNFIT,
+        ),
         Relation::Radius { of, .. } | Relation::Diameter { of, .. }
-            if !points.curves.get(of.as_str()).is_some_and(|entity| {
-                matches!(
-                    entity.definition,
-                    EntityDefinition::Free(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
-                )
-            }) =>
+            if points.class(of) != Some(EntityClass::Circle) =>
         {
             return Err("a radial measure requires a circular curve")
         }
-        Relation::Radius { of, value } => SketchRelation::Radial {
-            of: points.curve(of)?,
-            measure: RadialMeasure::Radius,
-            value: Dimension::Parameter(value.clone()),
-        },
-        Relation::Diameter { of, value } => SketchRelation::Radial {
-            of: points.curve(of)?,
-            measure: RadialMeasure::Diameter,
-            value: Dimension::Parameter(value.clone()),
-        },
-        Relation::Native => return Err("the constraint has no design relation"),
-    })
+        Relation::Radius { of, value } | Relation::Diameter { of, value } => (
+            Stated::Radial {
+                of: vec![of],
+                measure: if matches!(relation, Relation::Radius { .. }) {
+                    RadialMeasure::Radius
+                } else {
+                    RadialMeasure::Diameter
+                },
+            },
+            length(value),
+            UNFIT,
+        ),
+    };
+    for (entity, _) in stated.places() {
+        points.curve(entity)?;
+    }
+    points.refused = None;
+    stated
+        .typed(points, value.as_ref(), false)
+        .ok_or(points.refused.unwrap_or(misfit))
 }

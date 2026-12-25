@@ -791,12 +791,28 @@ pub struct StoredOperand<'a> {
 }
 
 impl StoredOperand<'_> {
+    /// The operands of a native relation, in the order of its record: what
+    /// `entity` finds for an operand, else a pick at `at` that carries what the
+    /// record stores of it.
+    pub fn operands<S: SketchSpace>(
+        codec: &CodecId,
+        at: &Anchor,
+        operands: impl IntoIterator<Item = Self>,
+        entity: impl Fn(&Self) -> Option<Operand<S>>,
+    ) -> Vec<Operand<S>> {
+        operands
+            .into_iter()
+            .map(|operand| {
+                entity(&operand).unwrap_or_else(|| operand.unresolved(codec.clone(), at))
+            })
+            .collect()
+    }
+
     /// The operand where no entity of its sketch states it: a pick that
     /// carries the record, else the object index, else the kind. The pick
     /// names no `within`: the sketch of the relation holds it, and no sketch
     /// depends on itself (§5.3).
-    #[must_use]
-    pub fn unresolved<S: SketchSpace>(&self, codec: CodecId, at: &Anchor) -> Operand<S> {
+    fn unresolved<S: SketchSpace>(&self, codec: CodecId, at: &Anchor) -> Operand<S> {
         let value = match (self.record.and_then(NonBlankString::new), self.index) {
             (Some(record), _) => NativeNameValue::Text(record),
             (None, Some(index)) => NativeNameValue::Integers(vec![i64::from(index)]),
