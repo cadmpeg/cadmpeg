@@ -48,10 +48,10 @@ use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design::parameters::{
     design_no_unit, item_owners, Display, Host, Owner, Parameter, Value,
 };
-use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::parameters::{
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameter as NativeParameter, DesignParameterOwner as NativeOwner,
 };
 

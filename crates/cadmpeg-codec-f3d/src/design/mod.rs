@@ -44,7 +44,7 @@ mod text;
 pub(crate) mod treatment_sets;
 pub(crate) mod trimmed_regions;
 
-use crate::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DesignFeatureFamily {
@@ -93,9 +93,9 @@ pub(crate) enum DesignFeatureFamily {
 }
 
 pub(crate) fn design_feature_family(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> Option<DesignFeatureFamily> {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
     match kind {
         Kind::Sketch => Some(DesignFeatureFamily::Sketch),
         Kind::Assemble | Kind::AsBuilt => Some(DesignFeatureFamily::Assemble),
@@ -182,9 +182,9 @@ pub(crate) fn design_feature_family(
 }
 
 pub(crate) const fn is_solid_primitive(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> bool {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
     matches!(
         kind,
         Kind::BoxPrimitive | Kind::CylinderPrimitive | Kind::SpherePrimitive | Kind::TorusPrimitive
@@ -197,8 +197,8 @@ pub(crate) const fn is_solid_primitive(
 /// scope stores it before or after its parameter owners, and ordinal zero names
 /// another record.
 pub(crate) fn is_pattern_face_seed_group(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
-    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
 ) -> bool {
     let placed = match design_feature_family(kind) {
         Some(DesignFeatureFamily::RectangularPattern | DesignFeatureFamily::CircularPattern) => {
@@ -208,11 +208,11 @@ pub(crate) fn is_pattern_face_seed_group(
         _ => false,
     };
     placed
-        && group.role() == crate::records::topology::extrude_selection::DesignOperandRole::ROLE_0X10
+        && group.role() == cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::ROLE_0X10
 }
 
 fn is_localized_edge_treatment(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
 ) -> bool {
     matches!(
         design_feature_family(&scope.kind()),

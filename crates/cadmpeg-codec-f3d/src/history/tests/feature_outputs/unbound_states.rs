@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bodies_topology, native_base_feature, state};
-use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
 use crate::test_support::producers::{bind_feature_outputs, FeatureRow, Made};
+use cadmpeg_f3d_native::history_records::AsmHistory;
 use std::collections::HashMap;
 
 type Bound = (Vec<cadmpeg_ir::ids::BodyId>, Vec<String>);
 
 fn unstored_previous() -> (
     FeatureRow,
-    crate::records::feature::scope::DesignParameterScope,
+    cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     AsmHistory,
     cadmpeg_ir::topology::Body,
 ) {
@@ -46,7 +46,7 @@ fn linked_tail(previous: i64) -> AsmHistory {
 
 fn bind(
     feature: &FeatureRow,
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     histories: &mut [AsmHistory],
     body: &cadmpeg_ir::topology::Body,
     scope_histories: &HashMap<String, String>,
@@ -75,16 +75,19 @@ fn unlinked(feature: &cadmpeg_ir::design::ids::FeatureId, scope: &str, reason: &
 }
 
 fn producers<'a>(
-    scopes: &'a [crate::records::feature::scope::DesignParameterScope],
+    scopes: &'a [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     item: u64,
-    body_bindings: &'a [crate::records::bodies::DesignBodyBinding],
+    body_bindings: &'a [cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
 ) -> Vec<crate::design::stored_results::Producer<'a>> {
-    use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
+    use cadmpeg_f3d_native::records::identity::Located;
     use std::num::NonZeroU64;
 
     let timeline = DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream("f3d:Design/BulkStream.dat", 0),
+        cadmpeg_f3d_native::ids::native_design_feature_timeline_id_in_stream(
+            "f3d:Design/BulkStream.dat",
+            0,
+        ),
         DesignTimelineFrame::test_items(
             0,
             vec![Located {
@@ -105,7 +108,7 @@ fn producers<'a>(
         scopes,
         timelines,
         &ordinals,
-        &crate::records::bodies::by_entity::BodyRows::new(body_bindings),
+        &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(body_bindings),
     )
 }
 
@@ -217,7 +220,7 @@ fn a_held_state_binds_through_the_previous_state_its_histories_link() {
                 0,
                 0,
                 None,
-                crate::history_records::AsmHistoricalTopology::default(),
+                cadmpeg_f3d_native::history_records::AsmHistoricalTopology::default(),
             ),
         ],
     );
@@ -255,9 +258,9 @@ fn a_held_state_binds_through_the_previous_state_its_histories_link() {
 
 #[test]
 fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
-    use crate::records::feature::derived_base::DesignDerivedBaseOwner;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseOwner;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::Located;
 
     let derived = |record_index, current, previous| {
         let mut scope = DesignParameterScope::try_empty(
@@ -305,7 +308,7 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
                 0,
                 0,
                 None,
-                crate::history_records::AsmHistoricalTopology::default(),
+                cadmpeg_f3d_native::history_records::AsmHistoricalTopology::default(),
             ),
         ],
     );
@@ -356,14 +359,14 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
 
 #[test]
 fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
-    use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-    use crate::records::feature::body_ops::{
+    use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+    use cadmpeg_f3d_native::records::feature::body_ops::{
         CopyPasteRecordLocation, DesignCopiedBody, DesignCopyPasteBodiesOperation,
     };
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
-    use crate::records::identity::{Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
 
     let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",

@@ -2,10 +2,10 @@
 
 use super::exact_hole_construction as exact_hole_construction_with_ctx;
 use crate::design::decode::meta::StreamTypes;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 
 const EPS_HOLE_TEST_VALUE: f64 = 1.0e-12;
 
@@ -14,7 +14,7 @@ fn exact_hole_construction(
     records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Option<crate::records::feature::hole::DesignHoleConstruction> {
+) -> Option<cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction> {
     crate::test_support::with_decode_context(|ctx| {
         exact_hole_construction_with_ctx(
             ctx,
@@ -22,7 +22,7 @@ fn exact_hole_construction(
             records,
             scope,
             stream_types,
-            &crate::records::feature::scope::DesignFeatureKind::Hole,
+            &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole,
         )
     })
     .unwrap()
@@ -81,7 +81,7 @@ fn hole_point_stream_tail(
 
     let mut scope = DesignParameterScope::try_empty(
         "generated:hole#0",
-        crate::records::feature::scope::DesignFeatureKind::Hole,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole,
         12,
     )
     .unwrap();
@@ -90,7 +90,7 @@ fn hole_point_stream_tail(
             draft.reference_members = {
                 let mut values: Vec<u32> = draft.reference_members.values().copied().collect();
                 values.push(55);
-                crate::records::identity::ReferenceRun::unlocated(values)
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(values)
             };
             draft.layout_fixture_frame();
         })
@@ -135,7 +135,8 @@ fn with_point_records(
         .try_edit(|draft| {
             let mut values: Vec<u32> = draft.reference_members.values().copied().collect();
             values.extend(frames.iter().map(|frame| frame.0));
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(values);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(values);
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -174,7 +175,7 @@ fn extent_payload(controls: &[u8], saved: bool) -> Vec<u8> {
 }
 #[test]
 fn hole_type_metadata_roundtrips_and_rejects_an_unknown_type() {
-    use crate::records::feature::hole::DesignHoleExtent;
+    use cadmpeg_f3d_native::records::feature::hole::DesignHoleExtent;
     let legacy: DesignHoleExtent =
         json::from_value(cadmpeg_core::json!({"extent_control":0})).unwrap();
     assert_eq!(legacy.hole_type, None);
@@ -216,7 +217,7 @@ const SOURCE_LOCATOR: u32 = 141;
 fn located_hole(
     version: u32,
     references: [Option<u32>; 2],
-) -> crate::records::feature::hole::DesignHoleConstruction {
+) -> cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction {
     use crate::test_support::direction_frame::{push_locator, Locator};
     let mut pair = Vec::new();
     for reference in references {
@@ -278,8 +279,8 @@ fn located_hole(
 
 #[test]
 fn a_hole_and_its_point_record_name_the_frames_of_their_numbers() {
-    use crate::records::feature::direction_frame::DesignDirectionFrame;
     use crate::test_support::direction_frame::{assumed_direction, located_direction};
+    use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
     let both = [Some(OWNER_LOCATOR), Some(SOURCE_LOCATOR)];
     for (version, references, frame, point_frame) in [
         (4, both, located_direction(), located_direction()),
@@ -326,6 +327,6 @@ fn an_older_carrier_without_a_reference_pair_names_no_locators() {
     let hole = exact_hole_construction(&bytes, &records, &scope, &types).unwrap();
     assert_eq!(
         hole.frame,
-        crate::records::feature::direction_frame::DesignDirectionFrame::Unstated
+        cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame::Unstated
     );
 }

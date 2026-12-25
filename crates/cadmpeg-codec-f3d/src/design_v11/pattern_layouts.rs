@@ -30,19 +30,19 @@ use super::body::{input, Source, MM_PER_CM};
 use super::pattern::{insert_compute_option, seed_kind, state_compute_option};
 use super::read;
 use crate::design::feature_project::pattern_seeds::seed_kind_conflicts;
-use crate::history_records::same_axis_line_within;
 use crate::loss::F3dLossCode;
-use crate::records::feature::mirror::DesignMirrorConstruction;
-use crate::records::feature::patterns::{
+use cadmpeg_f3d_native::history_records::same_axis_line_within;
+use cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction;
+use cadmpeg_f3d_native::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignComponentPatternRun,
     DesignPathPatternSettings, DesignPlane, AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE,
     AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";

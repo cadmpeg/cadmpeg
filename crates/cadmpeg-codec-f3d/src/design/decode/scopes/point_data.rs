@@ -2,16 +2,16 @@
 //! Exact point-data levels and work-point constructions.
 
 use super::parameter_scope::payload_prologue;
-use crate::bytes::finite_reals_at;
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::take_reference;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::DesignWorkPointConstruction;
-use crate::records::feature::work_geometry::DesignWorkPointInput;
-use crate::records::feature::work_geometry::DesignWorkPointRule;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::finite_reals_at;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointConstruction;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInput;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointRule;
 use std::ops::Range;
 
 pub(in crate::design) const POINT_DATA_TYPE_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";

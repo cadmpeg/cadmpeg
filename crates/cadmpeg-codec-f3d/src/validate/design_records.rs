@@ -6,10 +6,10 @@ use super::{
     design_stream, design_stream_contains_entry, native_edge_recipe_faces, push_constant_finding,
     Ctx,
 };
-use crate::records::references::DesignClassTag;
-use crate::{ids, records};
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -236,7 +236,7 @@ pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Find
                     .iter()
                     .map(|sketch| sketch.id.as_str()),
             )
-            .any(|id| crate::ids::same_native_occurrence(id, &failure.id));
+            .any(|id| cadmpeg_f3d_native::ids::same_native_occurrence(id, &failure.id));
         if beside_design {
             push_constant_finding(
                 findings,
@@ -277,7 +277,7 @@ pub(super) fn validate_feature_timelines(
         };
 
         let type_ordinal = type_ordinals.entry(meta_stream).or_default();
-        let class_tag = crate::records::references::row_tag(*type_ordinal);
+        let class_tag = cadmpeg_f3d_native::records::references::row_tag(*type_ordinal);
         *type_ordinal = type_ordinal.checked_add(1).ok_or_else(|| {
             CodecError::Malformed("F3D feature timeline type ordinal overflows".into())
         })?;
@@ -406,7 +406,7 @@ pub(super) fn validate_feature_timelines(
         &native.design_feature_timelines,
     )
     .leaders;
-    let item_of = |scope: &crate::records::feature::scope::DesignParameterScope| {
+    let item_of = |scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope| {
         leaders
             .get(&(design_stream(&scope.id), scope.record_index))
             .copied()
@@ -501,7 +501,7 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
                     == Some(mesh_scope.base_record().byte_offset())
                 && scope.is_some_and(|scope| {
                     scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::BaseMeshFeature
+                        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseMeshFeature
                         && scope.byte_offset() == mesh_scope.record().byte_offset()
                         && scope.paired_byte_offset() == mesh_scope.base_record().byte_offset()
                 });

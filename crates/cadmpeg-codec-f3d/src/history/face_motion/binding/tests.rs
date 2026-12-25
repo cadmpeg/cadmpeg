@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{moved_face_selection, selection_among, FaceChanges};
 use crate::history::face_motion::FaceMotion;
-use crate::history_records::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
 };
-use crate::records::topology::face::DesignFaceOperand;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::DirectionAboveEpsilon;
@@ -364,7 +364,7 @@ fn a_rotated_side_face_is_the_selection() {
 }
 #[test]
 fn offset_selection_reads_held_topologies_without_materialized_history() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmHistoricalEntityDelta, AsmHistoricalRowsDelta,
         AsmHistoricalTopologyDelta, AsmHistoricalTransition, AsmHistory,
     };

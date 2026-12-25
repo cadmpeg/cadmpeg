@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::assembly::DesignAssemblyAlignment;
-use crate::records::feature::motion_link::DesignLinkedMotions;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::feature::scope_joint::{Operand, OperandContainer};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment;
+use cadmpeg_f3d_native::records::feature::motion_link::DesignLinkedMotions;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer};
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 

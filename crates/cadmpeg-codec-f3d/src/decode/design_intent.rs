@@ -28,11 +28,11 @@ use super::{extend_unique_assets, push_loss_vec, F3dLossCode};
 use crate::container::{self, ContainerScan};
 use crate::design::decode::dimension_frames as frames;
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
-use crate::history_records::AsmHistory;
 use crate::loss::named_records::NamedRecords;
-use crate::native::F3dNative;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::{
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::{
     bodies::DesignBodyBounds,
     canvas::DesignCanvasImage,
     configuration::DesignConfiguration as NativeDesignConfiguration,
@@ -57,13 +57,13 @@ use crate::records::{
     sketch_placement::DesignSketchPlacement,
     sketch_relations::SketchRelation,
     topology::{
-        body_recipe::DesignBodyRecipeOperand, construction::DesignConstructionOperandGroup,
-        construction::DesignConstructionOperandIdentity, edge_identity::DesignEdgeIdentityOperand,
-        edge_identity::DesignEdgeOperand, entity_selection::DesignEntitySelectionOperand,
-        entity_selection::DesignLoftLegacyBodyCarrier,
-        extrude_selection::DesignExtrudeSelectionGroup,
-        extrude_selection::DesignExtrudeSelectionMember, face::DesignFaceOperand,
-        face::DesignFaceSourceGroup, fillet::DesignFilletRadiusGroup,
+        body_recipe::DesignBodyRecipeOperand,
+        construction::{DesignConstructionOperandGroup, DesignConstructionOperandIdentity},
+        edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand},
+        entity_selection::{DesignEntitySelectionOperand, DesignLoftLegacyBodyCarrier},
+        extrude_selection::{DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember},
+        face::{DesignFaceOperand, DesignFaceSourceGroup},
+        fillet::DesignFilletRadiusGroup,
         historical_context::AsmFaceBoundary,
     },
 };
@@ -133,15 +133,16 @@ pub(super) struct DesignNative {
     design_extrude_selection_members: Vec<DesignExtrudeSelectionMember>,
     design_entity_selection_operands: Vec<DesignEntitySelectionOperand>,
     design_profile_curve_selections:
-        Vec<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
+        Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
     design_body_recipe_operands: Vec<DesignBodyRecipeOperand>,
-    design_body_reference_tails: Vec<crate::records::body_reference_tail::DesignBodyReferenceTail>,
+    design_body_reference_tails:
+        Vec<cadmpeg_f3d_native::records::body_reference_tail::DesignBodyReferenceTail>,
     design_edge_operands: Vec<DesignEdgeOperand>,
     design_edge_treatment_vertex_operands: Vec<DesignEdgeTreatmentVertexOperand>,
     design_face_operands: Vec<DesignFaceOperand>,
     design_sketch_placements: Vec<DesignSketchPlacement>,
     design_placement_constructions:
-        Vec<crate::records::placement_construction::DesignPlacementConstruction>,
+        Vec<cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction>,
     pub(super) design_dimension_recipe_records: Vec<DesignDimensionRecipeRecord>,
     pub(super) design_dimension_locus_pairs: DesignDimensionLocusPairs,
     pub(super) design_dimension_annotation_frames: Vec<DesignDimensionAnnotationFrame>,
@@ -155,7 +156,7 @@ pub(super) struct DesignNative {
     design_record_headers: Vec<DesignRecordHeader>,
     design_surface_trim_operations: Vec<DesignSurfaceTrimOperation>,
     design_sheet_metal_settings:
-        Vec<crate::records::sheet_metal_settings::DesignSheetMetalSettings>,
+        Vec<cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings>,
     sketch_text_extrude_candidates:
         Vec<crate::design::sketch_text_extrude::SketchTextExtrudeCandidate>,
 }
@@ -366,7 +367,7 @@ pub(super) fn decode_scope_images(
     timelines: &[DesignFeatureTimeline],
     geometry_assets: &[Asset],
 ) -> Result<ProjectedImages, CodecError> {
-    use crate::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
     let scopes = &prereqs.design_parameter_scopes;
     let mut assets = Vec::new();
     let mut losses = Vec::new();
@@ -525,7 +526,7 @@ fn decode_histories(
     scan: &ContainerScan<'_>,
     mut budget: HistoryBudget,
     workers: usize,
-    bindings: &[crate::records::bodies::DesignBodyBinding],
+    bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
 ) -> Result<Histories, CodecError> {
     struct OuterGuard<'a>(&'a AtomicUsize);
     impl Drop for OuterGuard<'_> {
@@ -809,7 +810,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     };
     let mut assets = Vec::new();
     let mut losses = Vec::new();
-    let (history_res, pre_sketch_res) = crate::scoped::scope(|scope| {
+    let (history_res, pre_sketch_res) = cadmpeg_f3d_native::scoped::scope(|scope| {
         let pre = move || -> Result<_, CodecError> {
             let persistent_references =
                 crate::design::decode::sketch::decode_persistent_references(scan)?;
@@ -946,7 +947,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         let histories_ref = &design.asm_histories;
         let scopes_mut = &mut design.design_parameter_scopes;
         let persistent_ids = &prereqs.design_persistent_identities;
-        crate::scoped::scope(|scope| {
+        cadmpeg_f3d_native::scoped::scope(|scope| {
             let h_warm = (!warm_targets.is_empty()).then(|| {
                 scope.spawn(|| {
                     Schedule::at_once(workers).map(warm_targets.len(), |i| {
@@ -1125,29 +1126,30 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         crate::design::features::scope_ids(&design.design_parameter_scopes, timelines);
     let workers = cadmpeg_core::parallelism();
     let headers = &prereqs.design_entity_headers;
-    let (dim_res, trims_res, configs_res, tails_res, forms_res) = crate::scoped::scope(|scope| {
-        let scopes = &design.design_parameter_scopes;
-        let dim_inputs = &dimension_inputs;
-        let h_dim = (workers > 1).then(|| {
+    let (dim_res, trims_res, configs_res, tails_res, forms_res) = cadmpeg_f3d_native::scoped::scope(
+        |scope| {
+            let scopes = &design.design_parameter_scopes;
+            let dim_inputs = &dimension_inputs;
+            let h_dim = (workers > 1).then(|| {
                 scope.spawn(move || -> Result<_, CodecError> {
-                    let ((pairs, annotations), (presentations, groups)) = crate::scoped::join(
+                    let ((pairs, annotations), (presentations, groups)) = cadmpeg_f3d_native::scoped::join(
                         workers >= 2,
                         || {
-                            crate::scoped::join(
+                            cadmpeg_f3d_native::scoped::join(
                                 workers >= 4,
                                 || frames::decode_dimension_locus_pairs(dim_inputs),
                                 || frames::decode_dimension_annotation_frames(dim_inputs, headers),
                             )
                         },
                         || {
-                            crate::scoped::join(
+                            cadmpeg_f3d_native::scoped::join(
                                 workers >= 3,
                                 || frames::decode_dimension_presentation_frames(dim_inputs, headers),
                                 || frames::decode_dimension_locus_groups(dim_inputs, headers),
                             )
                         },
                     );
-                    let pairs: crate::records::dimension_locus_arenas::DesignDimensionLocusPairs =
+                    let pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs =
                         pairs?.try_into().map_err(|error: String| {
                             CodecError::malformed(format_args!("{error}"))
                         })?;
@@ -1167,7 +1169,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                     annotations.sort_by(|a, b| a.id.cmp(&b.id));
                     let presentations = presentations?;
                     let groups = groups?;
-                    let null_pairs: crate::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
+                    let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
                         crate::design::decode::dimension_frames::decode_dimension_null_locus_pairs(
                             dim_inputs,
                             &pairs,
@@ -1178,93 +1180,101 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                     Ok((pairs, annotations, presentations, groups, null_pairs, dim_losses))
                 })
             });
-        let h_trim = (workers > 1).then(|| {
-            scope.spawn(move || {
-                crate::design::decode::surface_trim::decode_surface_trim_operations(scan, scopes)
-            })
-        });
-        let configs_res = (|| -> Result<_, CodecError> {
-            let mut config_given_up = Vec::new();
-            let cfg = crate::design::configurations::decode_configurations(
-                ctx,
-                scan,
-                &mut config_given_up,
-            )?;
-            Ok((cfg, config_given_up))
-        })();
-        let tails_res = crate::design::decode::body_reference_tails::decode(ctx, scan);
-        let forms_res = (|| -> Result<_, CodecError> {
-            let mut forms = crate::design::feature_project::form_cages::FormProjection::new(scan);
-            let mut form_cages = crate::history_records::fast_map::FastMap::default();
-            let mut form_evidence = crate::history_records::fast_map::FastMap::default();
-            let mut form_losses = Vec::new();
-            for scope in scopes {
-                if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Form
-                    || !timeline_scopes.contains(&scope.id)
-                {
-                    continue;
-                }
-                let stream = crate::ids::native_stream(&scope.id)
-                    .and_then(|stream| {
-                        scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-                            .map(|entry| entry.name.as_str())
-                    })
-                    .unwrap_or(crate::ids::DEFAULT_STREAM);
-                let record =
-                    crate::design::decode::record::DesignRecord::entity(stream, scope.record_index);
-                let record = usize::try_from(scope.byte_offset())
-                    .ok()
-                    .map_or(record, |offset| record.at(offset));
-                let Some(form) = crate::design::decode::record::recover(
-                    forms.read(ctx, scope, scopes, geometry.subds, &mut form_losses),
-                    &mut form_losses,
-                    cadmpeg_ir::unknown::part::Cause::Unreadable,
-                    record,
-                    format_args!("Form scope record {} in {stream}", scope.record_index),
-                )?
-                else {
-                    continue;
-                };
-                if let Some((construction, evidence)) = form {
-                    if let Some(cages) =
-                        crate::design::feature_project::form_cages::every_cage(&construction)
+            let h_trim = (workers > 1).then(|| {
+                scope.spawn(move || {
+                    crate::design::decode::surface_trim::decode_surface_trim_operations(
+                        scan, scopes,
+                    )
+                })
+            });
+            let configs_res = (|| -> Result<_, CodecError> {
+                let mut config_given_up = Vec::new();
+                let cfg = crate::design::configurations::decode_configurations(
+                    ctx,
+                    scan,
+                    &mut config_given_up,
+                )?;
+                Ok((cfg, config_given_up))
+            })();
+            let tails_res = crate::design::decode::body_reference_tails::decode(ctx, scan);
+            let forms_res = (|| -> Result<_, CodecError> {
+                let mut forms =
+                    crate::design::feature_project::form_cages::FormProjection::new(scan);
+                let mut form_cages =
+                    cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+                let mut form_evidence =
+                    cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+                let mut form_losses = Vec::new();
+                for scope in scopes {
+                    if scope.kind()
+                        != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Form
+                        || !timeline_scopes.contains(&scope.id)
                     {
-                        form_cages.insert(scope.id.clone(), cages);
+                        continue;
                     }
-                    form_evidence.insert(scope.id.clone(), evidence);
+                    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+                        .and_then(|stream| {
+                            scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+                                .map(|entry| entry.name.as_str())
+                        })
+                        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
+                    let record = crate::design::decode::record::DesignRecord::entity(
+                        stream,
+                        scope.record_index,
+                    );
+                    let record = usize::try_from(scope.byte_offset())
+                        .ok()
+                        .map_or(record, |offset| record.at(offset));
+                    let Some(form) = crate::design::decode::record::recover(
+                        forms.read(ctx, scope, scopes, geometry.subds, &mut form_losses),
+                        &mut form_losses,
+                        cadmpeg_ir::unknown::part::Cause::Unreadable,
+                        record,
+                        format_args!("Form scope record {} in {stream}", scope.record_index),
+                    )?
+                    else {
+                        continue;
+                    };
+                    if let Some((construction, evidence)) = form {
+                        if let Some(cages) =
+                            crate::design::feature_project::form_cages::every_cage(&construction)
+                        {
+                            form_cages.insert(scope.id.clone(), cages);
+                        }
+                        form_evidence.insert(scope.id.clone(), evidence);
+                    }
                 }
-            }
-            Ok((form_cages, form_evidence, form_losses))
-        })();
-        let dim_res = match h_dim {
-            Some(h) => h
-                .join()
-                .unwrap_or_else(|_| Err(CodecError::malformed("dimension frames decode failed"))),
-            None => (|| -> Result<_, CodecError> {
-                let pairs = frames::decode_dimension_locus_pairs(dim_inputs)?;
-                let (mut annotations, past_a_position) =
-                    frames::decode_dimension_annotation_frames(dim_inputs, headers)?;
-                let presentations =
-                    frames::decode_dimension_presentation_frames(dim_inputs, headers)?;
-                let groups = frames::decode_dimension_locus_groups(dim_inputs, headers)?;
-                let pairs: crate::records::dimension_locus_arenas::DesignDimensionLocusPairs =
+                Ok((form_cages, form_evidence, form_losses))
+            })();
+            let dim_res = match h_dim {
+                Some(h) => h.join().unwrap_or_else(|_| {
+                    Err(CodecError::malformed("dimension frames decode failed"))
+                }),
+                None => (|| -> Result<_, CodecError> {
+                    let pairs = frames::decode_dimension_locus_pairs(dim_inputs)?;
+                    let (mut annotations, past_a_position) =
+                        frames::decode_dimension_annotation_frames(dim_inputs, headers)?;
+                    let presentations =
+                        frames::decode_dimension_presentation_frames(dim_inputs, headers)?;
+                    let groups = frames::decode_dimension_locus_groups(dim_inputs, headers)?;
+                    let pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs =
                     pairs
                         .try_into()
                         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-                let mut dim_losses = Vec::new();
-                for (stream, count) in past_a_position {
-                    dim_losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
+                    let mut dim_losses = Vec::new();
+                    for (stream, count) in past_a_position {
+                        dim_losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
                             "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
                         )));
-                }
-                let typed_frames = frames::typed::decode_typed_dimension_frames(
-                    dim_inputs,
-                    headers,
-                    &mut dim_losses,
-                )?;
-                annotations.extend(typed_frames);
-                annotations.sort_by(|a, b| a.id.cmp(&b.id));
-                let null_pairs: crate::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
+                    }
+                    let typed_frames = frames::typed::decode_typed_dimension_frames(
+                        dim_inputs,
+                        headers,
+                        &mut dim_losses,
+                    )?;
+                    annotations.extend(typed_frames);
+                    annotations.sort_by(|a, b| a.id.cmp(&b.id));
+                    let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
                         crate::design::decode::dimension_frames::decode_dimension_null_locus_pairs(
                             dim_inputs,
                             &pairs,
@@ -1272,26 +1282,27 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                         )?
                         .try_into()
                         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-                Ok((
-                    pairs,
-                    annotations,
-                    presentations,
-                    groups,
-                    null_pairs,
-                    dim_losses,
-                ))
-            })(),
-        };
-        let trims_res = match h_trim {
-            Some(h) => h
-                .join()
-                .unwrap_or_else(|_| Err(CodecError::malformed("surface trim decode failed"))),
-            None => {
-                crate::design::decode::surface_trim::decode_surface_trim_operations(scan, scopes)
-            }
-        };
-        (dim_res, trims_res, configs_res, tails_res, forms_res)
-    });
+                    Ok((
+                        pairs,
+                        annotations,
+                        presentations,
+                        groups,
+                        null_pairs,
+                        dim_losses,
+                    ))
+                })(),
+            };
+            let trims_res = match h_trim {
+                Some(h) => h
+                    .join()
+                    .unwrap_or_else(|_| Err(CodecError::malformed("surface trim decode failed"))),
+                None => crate::design::decode::surface_trim::decode_surface_trim_operations(
+                    scan, scopes,
+                ),
+            };
+            (dim_res, trims_res, configs_res, tails_res, forms_res)
+        },
+    );
     let (pairs, annotations, presentations, groups, null_pairs, dim_losses) = dim_res?;
     let surface_trim_operations = trims_res?;
     let (configurations, config_given_up) = configs_res?;
@@ -1430,11 +1441,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scope.form_cages = form_cages.remove(&scope.id).unwrap_or_default();
     }
     for scope in &mut design.design_parameter_scopes {
-        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Decal
+        if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal
             && timeline_scopes.contains(&scope.id)
             && !design.design_decal_images.iter().any(|image| {
                 scope.record_index == image.scope_record_index()
-                    && crate::ids::native_stream(&scope.id) == crate::ids::native_stream(&image.id)
+                    && cadmpeg_f3d_native::ids::native_stream(&scope.id)
+                        == cadmpeg_f3d_native::ids::native_stream(&image.id)
             })
         {
             scope.decal_prefix = crate::design::decode::decal::scope_prefix(scan, scope)?;
@@ -1498,7 +1510,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let recipe_records = &design.design_dimension_recipe_records;
     let asm_histories_mut = &mut design.asm_histories;
 
-    let (tail_res, sketch_result) = crate::scoped::join(
+    let (tail_res, sketch_result) = cadmpeg_f3d_native::scoped::join(
         cadmpeg_core::parallelism() > 1,
         || -> Result<_, CodecError> {
             let mut pre_group_losses = Vec::new();
@@ -1527,7 +1539,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 scopes_ref,
                 timelines,
                 &ordinals,
-                &crate::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
+                &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
             );
             let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
                 &producers,
@@ -1546,7 +1558,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 })
                 .filter_map(|((producer, placement), interval)| {
                     let scope = producer.scope;
-                    let stream = crate::ids::native_stream(&scope.id)?;
+                    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
                     let ordinal = *ordinals.positions.get(&(stream, scope.record_index))?;
                     let bodies = producer
                         .results
@@ -1733,7 +1745,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         let extrude_mut = &mut extrusions;
         let contra_mut = &mut contradicted;
         if cadmpeg_core::parallelism() > 1 {
-            crate::scoped::scope(|scope| {
+            cadmpeg_f3d_native::scoped::scope(|scope| {
                 let h_revolve = scope.spawn(move || {
                     crate::history::revolve_profile::orient_face_profiles(
                         revol_mut,
@@ -2047,15 +2059,16 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let mut sources = mesh_records
         .sources
         .into_iter()
-        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
+        .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
     let mut tessellations = mesh_records
         .tessellations
         .into_iter()
-        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
+        .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>(
+    );
     let mut operations = mesh_records
         .operations
         .into_iter()
-        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
+        .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
     for scope in &mut design.design_parameter_scopes {
         scope.mesh_operation = operations.remove(&scope.id);
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
@@ -2152,10 +2165,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
 }
 
 pub(super) fn scope_related_indices(
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
 ) -> Vec<(String, u32)> {
     collect_related_indices(scopes.iter().flat_map(|scope| {
-        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
         let thread_trailer = scope
             .thread_construction()
             .and_then(|construction| construction.form.hole_reference())
@@ -2182,7 +2195,7 @@ pub(super) fn scope_related_indices(
                     .occurrence_transfer
                     .as_ref()
                     .into_iter()
-                    .flat_map(crate::records::feature::occurrence_transfer::DesignOccurrenceTransfer::record_indices),
+                    .flat_map(cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransfer::record_indices),
             )
             .chain(scope.occurrence_transfer_intent.iter().flat_map(|intent| {
                 [
@@ -2204,10 +2217,11 @@ pub(super) fn scope_related_indices(
 /// companion records. The legacy owner forms store scope `0` as a sentinel
 /// that names no record.
 pub(super) fn owner_related_indices(
-    owners: &[crate::records::parameters::DesignParameterOwner],
+    owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Vec<(String, u32)> {
     collect_related_indices(owners.iter().flat_map(|owner| {
-        let stream = crate::ids::native_stream(owner.id()).unwrap_or(crate::ids::DEFAULT_STREAM);
+        let stream = cadmpeg_f3d_native::ids::native_stream(owner.id())
+            .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
         [
             Some(owner.scope_record_index()).filter(|scope| *scope != 0),
             Some(owner.parameter_record_index()),
@@ -2281,13 +2295,14 @@ fn extend_related_design_records(
     timelines: &[DesignFeatureTimeline],
     geometry: &DesignGeometry<'_>,
     (sketch_points, sketch_curve_identities): (
-        &[crate::records::sketch_geometry::SketchPoint],
-        &[crate::records::sketch_geometry::SketchCurveIdentity],
+        &[cadmpeg_f3d_native::records::sketch_geometry::SketchPoint],
+        &[cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity],
     ),
     design: &mut DesignNative,
 ) -> Result<RelatedDesignOutcome, CodecError> {
     let indices = collect_related_indices(design.sketch_relations.iter().flat_map(|relation| {
-        let scope = crate::ids::native_stream(&relation.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+        let scope = cadmpeg_f3d_native::ids::native_stream(&relation.id)
+            .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
         relation
             .all_member_indices()
             .map(move |record_index| (scope, record_index))
@@ -2301,38 +2316,40 @@ fn extend_related_design_records(
         let types = &prereqs.design_types;
         let scopes = &design.design_parameter_scopes;
         let entity_headers = &prereqs.design_entity_headers;
-        let (companions, face_sources, canvas, decal) = crate::scoped::scope(|scope| {
-            let h_comp = scope.spawn(move || {
-                crate::design::decode::parameters::decode_parameter_companions(
-                    scan, owners, headers,
+        let (companions, face_sources, canvas, decal) =
+            cadmpeg_f3d_native::scoped::scope(|scope| {
+                let h_comp = scope.spawn(move || {
+                    crate::design::decode::parameters::decode_parameter_companions(
+                        scan, owners, headers,
+                    )
+                });
+                let h_canvas = scope.spawn(move || {
+                    crate::design::decode::canvas::decode_canvas_images(scan, scopes)
+                });
+                let h_decal = scope.spawn(move || {
+                    crate::design::decode::decal::decode_decal_images(scan, scopes, types)
+                });
+                let face_sources =
+                    crate::design::decode::operands::face_sources::decode_face_source_groups(
+                        ctx,
+                        scan,
+                        types,
+                        scopes,
+                        entity_headers,
+                    );
+                (
+                    h_comp
+                        .join()
+                        .unwrap_or_else(|_| Err(CodecError::malformed("companion decode failed"))),
+                    face_sources,
+                    h_canvas.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed("canvas image decode failed"))
+                    }),
+                    h_decal.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed("decal image decode failed"))
+                    }),
                 )
             });
-            let h_canvas = scope
-                .spawn(move || crate::design::decode::canvas::decode_canvas_images(scan, scopes));
-            let h_decal = scope.spawn(move || {
-                crate::design::decode::decal::decode_decal_images(scan, scopes, types)
-            });
-            let face_sources =
-                crate::design::decode::operands::face_sources::decode_face_source_groups(
-                    ctx,
-                    scan,
-                    types,
-                    scopes,
-                    entity_headers,
-                );
-            (
-                h_comp
-                    .join()
-                    .unwrap_or_else(|_| Err(CodecError::malformed("companion decode failed"))),
-                face_sources,
-                h_canvas
-                    .join()
-                    .unwrap_or_else(|_| Err(CodecError::malformed("canvas image decode failed"))),
-                h_decal
-                    .join()
-                    .unwrap_or_else(|_| Err(CodecError::malformed("decal image decode failed"))),
-            )
-        });
         design.design_parameter_companions = companions?;
         design.design_face_source_groups = face_sources?;
         design.design_canvas_images = canvas?;
@@ -2369,17 +2386,22 @@ fn extend_related_design_records(
     let mut existing = design
         .design_record_headers
         .iter()
-        .filter_map(|record| Some((crate::ids::native_stream(&record.id)?, record.record_index)))
+        .filter_map(|record| {
+            Some((
+                cadmpeg_f3d_native::ids::native_stream(&record.id)?,
+                record.record_index,
+            ))
+        })
         .collect::<std::collections::HashSet<_>>();
     let mut scope_headers = Vec::new();
     for scope in &design.design_parameter_scopes {
-        let Some(stream) = crate::ids::native_stream(&scope.id) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
             continue;
         };
         if !existing.contains(&(stream, scope.record_index)) {
             existing.insert((stream, scope.record_index));
             let id = format!("{stream}:design-record-header#{}", scope.byte_offset());
-            scope_headers.push(crate::records::decal::DesignRecordHeader {
+            scope_headers.push(cadmpeg_f3d_native::records::decal::DesignRecordHeader {
                 id,
                 record_index: scope.record_index,
                 class_tag: scope.class_tag.clone(),
@@ -2393,7 +2415,7 @@ fn extend_related_design_records(
                     "{stream}:design-record-header#{}",
                     operation.relation_byte_offset()
                 );
-                scope_headers.push(crate::records::decal::DesignRecordHeader {
+                scope_headers.push(cadmpeg_f3d_native::records::decal::DesignRecordHeader {
                     id,
                     record_index: operation.relation_record_index,
                     class_tag: operation.relation_class_tag.clone(),
@@ -2407,11 +2429,9 @@ fn extend_related_design_records(
     let indices = scope_related_indices(&design.design_parameter_scopes);
     append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
     let mut profile_losses = Vec::new();
-    for scope in design
-        .design_parameter_scopes
-        .iter_mut()
-        .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::MoveFace)
-    {
+    for scope in design.design_parameter_scopes.iter_mut().filter(|scope| {
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
+    }) {
         let Some(operation) = scope.move_operation() else {
             continue;
         };
@@ -2419,26 +2439,30 @@ fn extend_related_design_records(
         let start = usize::try_from(operation.form_offset)
             .ok()
             .and_then(|offset| offset.checked_sub(operation.relative_form_offset()?));
-        let entry_name = crate::ids::native_stream(&scope.id)
+        let entry_name = cadmpeg_f3d_native::ids::native_stream(&scope.id)
             .and_then(|stream| {
                 scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
                     .map(|entry| entry.name.as_str())
             })
-            .unwrap_or(crate::ids::DEFAULT_STREAM);
+            .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
         let record =
             crate::design::decode::record::DesignRecord::entity(entry_name, transform_record_index);
         let record = start.map_or(record, |offset| record.at(offset));
         let resolved = (|| -> Result<DesignRecordHeader, CodecError> {
             let invalid = || CodecError::malformed("MoveFace selected transform header is invalid");
             let start = start.ok_or_else(invalid)?;
-            let stream = crate::ids::native_stream(&scope.id).ok_or_else(invalid)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).ok_or_else(invalid)?;
             let entry = scan
                 .design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
                 .ok_or_else(invalid)?;
             let bytes = scan.entry_bytes(&entry.name)?;
-            let (tag, after_tag) =
-                crate::bytes::lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)
-                    .ok_or_else(invalid)?;
+            let (tag, after_tag) = cadmpeg_f3d_native::bytes::lp_ascii_filtered_view(
+                bytes,
+                start,
+                3..=3,
+                u8::is_ascii_digit,
+            )
+            .ok_or_else(invalid)?;
             if cadmpeg_core::decode::View::u32_le_at(bytes, after_tag)
                 != Some(transform_record_index)
             {
@@ -2458,17 +2482,18 @@ fn extend_related_design_records(
             record,
             format_args!("MoveFace transform record {transform_record_index} in {entry_name}"),
         )? {
-            let selected_stream = crate::ids::native_stream(&selected.id);
+            let selected_stream = cadmpeg_f3d_native::ids::native_stream(&selected.id);
             if let Some(header) = design.design_record_headers.iter_mut().find(|header| {
-                crate::ids::native_stream(&header.id) == selected_stream
+                cadmpeg_f3d_native::ids::native_stream(&header.id) == selected_stream
                     && header.record_index == selected.record_index
             }) {
                 *header = selected;
             } else {
                 design.design_record_headers.push(selected);
             }
-        } else if let crate::records::feature::scope::DesignScopePayloadMut::MoveFace(slot) =
-            scope.payload_mut()
+        } else if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::MoveFace(
+            slot,
+        ) = scope.payload_mut()
         {
             *slot = None;
         }
@@ -2558,8 +2583,8 @@ fn extend_related_design_records(
             .design_extrude_selection_groups
             .iter()
             .flat_map(|group| {
-                let stream =
-                    crate::ids::native_stream(&group.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+                let stream = cadmpeg_f3d_native::ids::native_stream(&group.id)
+                    .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
                 group
                     .members()
                     .iter()
@@ -2570,8 +2595,8 @@ fn extend_related_design_records(
                     .design_construction_operand_groups
                     .iter()
                     .flat_map(|group| {
-                        let stream = crate::ids::native_stream(&group.id)
-                            .unwrap_or(crate::ids::DEFAULT_STREAM);
+                        let stream = cadmpeg_f3d_native::ids::native_stream(&group.id)
+                            .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
                         group
                             .members()
                             .iter()
@@ -2636,7 +2661,10 @@ fn extend_related_design_records(
         .iter()
         .filter_map(|scope| {
             Some((
-                (crate::ids::native_stream(&scope.id)?, scope.record_index),
+                (
+                    cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
+                    scope.record_index,
+                ),
                 scope,
             ))
         })
@@ -2646,7 +2674,7 @@ fn extend_related_design_records(
         .iter()
         .filter_map(|identity| {
             Some((
-                crate::ids::native_stream(&identity.id)?,
+                cadmpeg_f3d_native::ids::native_stream(&identity.id)?,
                 identity.group_record_index,
             ))
         })
@@ -2664,7 +2692,7 @@ fn extend_related_design_records(
         .iter()
         .filter_map(|operand| {
             Some((
-                crate::ids::native_stream(&operand.id)?,
+                cadmpeg_f3d_native::ids::native_stream(&operand.id)?,
                 operand.group_record_index,
             ))
         })
@@ -2673,7 +2701,7 @@ fn extend_related_design_records(
         &design.design_construction_operand_groups,
     );
     design.design_construction_operand_groups.retain(|group| {
-        let Some(stream) = crate::ids::native_stream(&group.id) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&group.id) else {
             return true;
         };
         let scope = scopes.get(&(stream, group.scope_record_index)).copied();
@@ -2719,8 +2747,8 @@ fn extend_related_design_records(
             .design_construction_operand_identities
             .iter()
             .flat_map(|identity| {
-                let stream =
-                    crate::ids::native_stream(&identity.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+                let stream = cadmpeg_f3d_native::ids::native_stream(&identity.id)
+                    .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
                 identity
                     .wrappers()
                     .iter()
@@ -2733,7 +2761,7 @@ fn extend_related_design_records(
                     .design_construction_operand_groups
                     .iter()
                     .filter_map(|group| {
-                        let stream = crate::ids::native_stream(&group.id)?;
+                        let stream = cadmpeg_f3d_native::ids::native_stream(&group.id)?;
                         Some(
                             group
                                 .members()
@@ -2753,7 +2781,7 @@ fn extend_related_design_records(
         let headers = &design.design_record_headers;
         let recipes = &prereqs.construction_recipes;
         let (extrude_members, entity_operands, profile_selections, body_operands) =
-            crate::scoped::scope(|scope| {
+            cadmpeg_f3d_native::scoped::scope(|scope| {
                 let h_extrude = scope.spawn(move || {
                     crate::design::decode::operands::extrude_selections::decode_extrude_selection_members(
                         scan,
@@ -2881,8 +2909,8 @@ fn extend_related_design_records(
         let body_operands = &mut design.design_body_recipe_operands;
         let extrude_members = &mut design.design_extrude_selection_members;
         let mut edge_losses = Vec::new();
-        let (extrude_res, body_recipe_res, edge_res, owner_sources_res) = crate::scoped::scope(
-            |scope| {
+        let (extrude_res, body_recipe_res, edge_res, owner_sources_res) =
+            cadmpeg_f3d_native::scoped::scope(|scope| {
                 let h_body = scope.spawn(move || {
                     crate::history::combine_tools::bind_body_operands(
                         body_operands,
@@ -2947,8 +2975,7 @@ fn extend_related_design_records(
                         ))
                     }),
                 )
-            },
-        );
+            });
         profile_losses.extend(edge_losses);
         extrude_res?;
         (body_recipe_res, edge_res, owner_sources_res)
@@ -3026,15 +3053,16 @@ fn extend_related_design_records(
         &design.asm_histories,
         &scope_histories,
     );
-    let (vertex_setup_res, face_setup_res, placement_setup_res) = crate::scoped::scope(|scope| {
-        let scopes = &design.design_parameter_scopes;
-        let groups = &design.design_construction_operand_groups;
-        let headers = &design.design_record_headers;
-        let recipes = &prereqs.construction_recipes;
-        let design_types = &prereqs.design_types;
-        let entity_headers = &prereqs.design_entity_headers;
-        let subentity_tags = geometry.persistent_subentity_tags;
-        let h_vertex = scope.spawn(move || -> Result<_, CodecError> {
+    let (vertex_setup_res, face_setup_res, placement_setup_res) = cadmpeg_f3d_native::scoped::scope(
+        |scope| {
+            let scopes = &design.design_parameter_scopes;
+            let groups = &design.design_construction_operand_groups;
+            let headers = &design.design_record_headers;
+            let recipes = &prereqs.construction_recipes;
+            let design_types = &prereqs.design_types;
+            let entity_headers = &prereqs.design_entity_headers;
+            let subentity_tags = geometry.persistent_subentity_tags;
+            let h_vertex = scope.spawn(move || -> Result<_, CodecError> {
             let mut vertex_operands =
                 crate::design::decode::operands::edge_operands::decode_edge_treatment_vertex_operands(
                     scan, scopes, groups, headers, recipes,
@@ -3045,53 +3073,54 @@ fn extend_related_design_records(
             );
             Ok(vertex_operands)
         });
-        let h_placements = scope.spawn(move || -> Result<_, CodecError> {
-            let mut placement_losses = Vec::new();
-            let mut placement_given_up = Vec::new();
-            let placements = crate::design::decode::sketch::decode_sketch_placements(
-                scan,
-                scopes,
-                entity_headers,
-                &mut placement_losses,
-                &mut placement_given_up,
-            )?;
-            Ok((placements, placement_losses, placement_given_up))
-        });
-        let face_setup_res = (|| -> Result<_, CodecError> {
-            let (mut face_operands, face_operand_losses) =
-                crate::design::decode::operands::face_operands::decode_face_operands(
-                    ctx,
+            let h_placements = scope.spawn(move || -> Result<_, CodecError> {
+                let mut placement_losses = Vec::new();
+                let mut placement_given_up = Vec::new();
+                let placements = crate::design::decode::sketch::decode_sketch_placements(
                     scan,
                     scopes,
-                    groups,
-                    headers,
-                    recipes,
-                    design_types,
+                    entity_headers,
+                    &mut placement_losses,
+                    &mut placement_given_up,
                 )?;
-            crate::design::decode::operands::operand_candidates::bind_face_operand_candidates(
-                &mut face_operands,
-                recipes,
-                subentity_tags,
-            );
-            crate::design::decode::operands::operand_candidates::bind_past_datum_faces(
-                &mut face_operands,
-                scopes,
-                &scope_histories,
-                recipes,
-                (subentity_tags, geometry.replaced_subentity_tags),
-            );
-            Ok((face_operands, face_operand_losses))
-        })();
-        let vertex_setup_res = h_vertex.join().unwrap_or_else(|_| {
-            Err(CodecError::malformed(
-                "edge treatment vertex operand decode failed",
-            ))
-        });
-        let placement_setup_res = h_placements
-            .join()
-            .unwrap_or_else(|_| Err(CodecError::malformed("sketch placement decode failed")));
-        (vertex_setup_res, face_setup_res, placement_setup_res)
-    });
+                Ok((placements, placement_losses, placement_given_up))
+            });
+            let face_setup_res = (|| -> Result<_, CodecError> {
+                let (mut face_operands, face_operand_losses) =
+                    crate::design::decode::operands::face_operands::decode_face_operands(
+                        ctx,
+                        scan,
+                        scopes,
+                        groups,
+                        headers,
+                        recipes,
+                        design_types,
+                    )?;
+                crate::design::decode::operands::operand_candidates::bind_face_operand_candidates(
+                    &mut face_operands,
+                    recipes,
+                    subentity_tags,
+                );
+                crate::design::decode::operands::operand_candidates::bind_past_datum_faces(
+                    &mut face_operands,
+                    scopes,
+                    &scope_histories,
+                    recipes,
+                    (subentity_tags, geometry.replaced_subentity_tags),
+                );
+                Ok((face_operands, face_operand_losses))
+            })();
+            let vertex_setup_res = h_vertex.join().unwrap_or_else(|_| {
+                Err(CodecError::malformed(
+                    "edge treatment vertex operand decode failed",
+                ))
+            });
+            let placement_setup_res = h_placements
+                .join()
+                .unwrap_or_else(|_| Err(CodecError::malformed("sketch placement decode failed")));
+            (vertex_setup_res, face_setup_res, placement_setup_res)
+        },
+    );
     let mut vertex_operands = vertex_setup_res?;
     let (mut face_operands, face_operand_losses) = face_setup_res?;
     let (sketch_placements, placement_losses, placement_given_up) = placement_setup_res?;
@@ -3218,14 +3247,14 @@ fn extend_related_design_records(
     profile_losses.extend(placement_losses);
     post_swept.sketch_derivations?;
     let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;
-    let mut stream_lengths = crate::history_records::fast_map::FastMap::default();
+    let mut stream_lengths = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     for entry in scan
         .entries
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let bytes = scan.entry_bytes(&entry.name)?;
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         stream_lengths.insert(stream, bytes.len());
     }
     let companion_inputs = crate::design::decode::parameters::ParameterCompanionInputs {
