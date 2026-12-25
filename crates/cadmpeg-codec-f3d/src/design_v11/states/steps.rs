@@ -4,10 +4,10 @@
 //! records of its two states only; what the evaluations use of a state
 //! after its step outlives its records.
 
-use crate::history_records::fast_map::FastMap;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::topology_arenas;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;
@@ -46,12 +46,22 @@ pub(crate) struct StepCompactor<'a> {
     current_records: &'a Topology,
     versions: &'a Versions<'a>,
     names: &'a HashSet<&'a str>,
-    compactable: HashSet<(&'a Want, &'a Want)>,
+    compactable: FastSet<(&'a Want, &'a Want)>,
+    keep_records: FastSet<&'a Want>,
+    delta_bases: FastSet<&'a Want>,
 }
 
 impl WalkStepCompactor for StepCompactor<'_> {
     fn can_compact(&self, prev: &Want, curr: &Want) -> bool {
         self.compactable.contains(&(prev, curr))
+    }
+
+    fn must_keep_records(&self, want: &Want) -> bool {
+        self.keep_records.contains(want)
+    }
+
+    fn can_delta_base(&self, prev: &Want) -> bool {
+        self.delta_bases.contains(prev)
     }
 
     fn compact_step(
@@ -428,6 +438,23 @@ impl Sink for Stepper<'_, '_> {
         }
     }
 
+    fn supports_delta_patch(&self) -> bool {
+        true
+    }
+
+    fn peek_previous(&self, prev_want: &Want) -> Option<&StateRecords> {
+        match &self.previous {
+            (Some(prev), Held::State(records)) if prev == prev_want => Some(records),
+            _ => None,
+        }
+    }
+
+    fn peek_buffered(&self, prev_want: &Want) -> Option<&StateRecords> {
+        self.pending
+            .get(prev_want)
+            .and_then(|res| res.as_ref().ok())
+    }
+
     fn supports_compaction(&self) -> bool {
         !self.stopped() && !self.targets.is_empty()
     }
@@ -435,6 +462,14 @@ impl Sink for Stepper<'_, '_> {
     fn step_compactor<'a>(
         &'a self,
         walk_wants: &[&'a Want],
+    ) -> Option<Box<dyn WalkStepCompactor + 'a>> {
+        self.step_compactor_after(walk_wants, None)
+    }
+
+    fn step_compactor_after<'a>(
+        &'a self,
+        walk_wants: &[&'a Want],
+        prev_wave_want: Option<&'a Want>,
     ) -> Option<Box<dyn WalkStepCompactor + 'a>> {
         if self.stopped() || self.targets.is_empty() {
             return None;
@@ -455,28 +490,48 @@ impl Sink for Stepper<'_, '_> {
                     .flatten()
                     .any(|target| target == want)
         };
-        let mut compactable = HashSet::new();
-        let mut reached = Some(0_usize);
+        let mut compactable = FastSet::default();
+        let mut keep_records = FastSet::default();
+        // The walk position at which the steps reach the target before `t`;
+        // `None` means `prev_wave_want` before the first item of this wave.
+        let mut reached: Option<usize> = None;
         for t in (self.changes.len() + 1)..self.targets.len() {
             let Some(curr) = &self.targets[t] else {
                 continue;
             };
             let position = walk_pos.get(curr).copied();
-            if let (Some(prev), Some(at), Some(reached)) = (&self.targets[t - 1], position, reached)
-            {
-                if Some(prev) != head_want
+            if let (Some(prev), Some(at)) = (&self.targets[t - 1], position) {
+                let prev_matches = match reached {
+                    Some(r) => walk_pos.get(prev) == Some(&r) && at == r + 1,
+                    None => prev_wave_want == Some(prev) && at == 0,
+                };
+                if prev_matches
+                    && Some(prev) != head_want
                     && Some(curr) != head_want
-                    && self.uses.get(prev) == Some(&1)
-                    && walk_pos.get(prev) == Some(&reached)
-                    && at == reached + 1
+                    && self.uses.get(prev).copied().unwrap_or(0) >= 1
                 {
                     compactable.insert((prev, curr));
+                    if self.uses.get(prev).copied().unwrap_or(0) >= 2 {
+                        keep_records.insert(prev);
+                    }
                 }
             }
-            reached = match position {
-                Some(at) => reached.map(|reached| reached.max(at)),
-                None => reached.filter(|_| taken(curr)),
-            };
+            if let Some(at) = position {
+                reached = Some(reached.map_or(at, |r| r.max(at)));
+            } else if !taken(curr) {
+                // `curr` belongs to a later wave; earlier targets cannot
+                // leapfrog it during commit, so stop scanning here.
+                break;
+            }
+        }
+        let mut delta_bases = FastSet::default();
+        for (want, &count) in &self.uses {
+            if count >= 2 {
+                keep_records.insert(want);
+            }
+            if count >= 1 && (Some(want) != head_want || self.head_records.is_none()) {
+                delta_bases.insert(want);
+            }
         }
         Some(Box::new(StepCompactor {
             head_sparse: &self.head_sparse,
@@ -484,6 +539,8 @@ impl Sink for Stepper<'_, '_> {
             versions: &self.versions,
             names: self.names,
             compactable,
+            keep_records,
+            delta_bases,
         }))
     }
 
@@ -547,8 +604,14 @@ impl Sink for Stepper<'_, '_> {
                 Some(records) => Held::State(records),
                 None => Held::Released(step.sequence),
             };
-            self.previous = (Some(want.clone()), held);
             let head_state = head.map(|head| head.state);
+            let (left, left_records) =
+                std::mem::replace(&mut self.previous, (Some(want.clone()), held));
+            if let (Some(prev_want), Held::State(records)) = (left, left_records) {
+                if self.uses.get(&prev_want).is_some_and(|uses| *uses > 0) {
+                    self.keep(prev_want, Ok(*records));
+                }
+            }
             let previous = self.previous.0.as_ref().map(|want| want.state);
             let uses = &self.uses;
             self.revisions.retain(|state, _| {
@@ -1217,22 +1280,30 @@ pub(super) fn step_with_revisions(
             };
             let before_records = at(&before.$field, from.as_deref());
             let after_records = at(&after.$field, into.as_deref());
-            let earlier = before_records.iter()
-                .map(|record| (record.record_identity(), *record))
-                .collect::<HashMap<_, _>>();
-            let mut kept = HashSet::new();
-            for record in after_records {
-                let id = record.record_identity();
-                kept.insert(id);
-                if earlier.get(id) == Some(&record) && !RevisionDiff::contains(revisions.changed(), id) {
-                    continue;
+            if before_records.is_empty() {
+                for record in after_records {
+                    let value = version(record, &versions.$field, &head.$field, &current.$field, revisions);
+                    delta.records.$field.push(value.clone());
                 }
-                let value = version(record, &versions.$field, &head.$field, &current.$field, revisions);
-                delta.records.$field.push(value.clone());
-            }
-            for record in before_records {
-                if !kept.contains(record.record_identity()) {
-                    delta.removed.push(RecordRef::$arm(record.id.clone()));
+            } else {
+                let earlier = before_records
+                    .iter()
+                    .map(|record| (record.record_identity(), *record))
+                    .collect::<FastMap<_, _>>();
+                let mut kept = FastSet::default();
+                for record in after_records {
+                    let id = record.record_identity();
+                    kept.insert(id);
+                    if earlier.get(id) == Some(&record) && !RevisionDiff::contains(revisions.changed(), id) {
+                        continue;
+                    }
+                    let value = version(record, &versions.$field, &head.$field, &current.$field, revisions);
+                    delta.records.$field.push(value.clone());
+                }
+                for record in before_records {
+                    if !kept.contains(record.record_identity()) {
+                        delta.removed.push(RecordRef::$arm(record.id.clone()));
+                    }
                 }
             }
         })*};
@@ -1322,7 +1393,7 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
         return Ok(Vec::new());
     }
     let stated = {
-        let mut owners = HashMap::<&str, bool>::new();
+        let mut owners = FastMap::<&str, bool>::default();
         for record in held {
             if let Some(construction) = construction(record) {
                 owners
@@ -1339,7 +1410,7 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
     {
         return Ok(Vec::new());
     }
-    let mut owners = HashMap::<&str, Option<&'t R>>::new();
+    let mut owners = FastMap::<&str, Option<&'t R>>::default();
     for record in after {
         if let Some(construction) = construction(record) {
             owners
@@ -1351,7 +1422,7 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
     let ids = held
         .iter()
         .map(ArenaRecord::record_identity)
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let mut out = Vec::new();
     for procedural in procedurals {
         let id = procedural.record_identity();
