@@ -18,11 +18,12 @@ fn scope(
     state: i64,
     owner: Option<u32>,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record_index}"),
         kind,
         record_index,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 100;

@@ -732,11 +732,12 @@ mod tests {
         state_id: i64,
         previous_state_id: i64,
     ) -> DesignParameterScope {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
             DesignFeatureKind::MoveFace,
             record_index,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(state_id);
@@ -777,11 +778,12 @@ mod tests {
 
         let move_scope = move_face_scope(1, 11, 10);
 
-        let mut combine_scope = DesignParameterScope::empty(
+        let mut combine_scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#2",
             DesignFeatureKind::Combine,
             2,
-        );
+        )
+        .unwrap();
         combine_scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(21);
@@ -814,11 +816,12 @@ mod tests {
             consumed_body_nodes: Vec::new(),
         });
 
-        let mut extrude_scope = DesignParameterScope::empty(
+        let mut extrude_scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#3",
             DesignFeatureKind::Extrude,
             3,
-        );
+        )
+        .unwrap();
         extrude_scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(31);

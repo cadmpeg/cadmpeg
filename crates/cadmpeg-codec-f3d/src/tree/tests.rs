@@ -194,11 +194,12 @@ fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
     use crate::records::feature::assembly_features::DesignPlacedOccurrences;
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut ir = shared_bracket();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::ComponentInsert,
         10,
-    );
+    )
+    .unwrap();
     scope.placed_occurrences = Some(DesignPlacedOccurrences::joined(occurrence_id(
         "f3d:model:occurrence#b:bolt",
     )));
@@ -246,11 +247,12 @@ fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
     use crate::records::feature::assembly_features::DesignPlacedOccurrences;
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut ir = shared_bracket();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::ComponentInsert,
         10,
-    );
+    )
+    .unwrap();
     let original = vec![
         occurrence_id("f3d:model:occurrence#a:bolt"),
         occurrence_id("f3d:model:occurrence#b:bolt"),
@@ -291,11 +293,12 @@ fn bolt_joint(selected: &str, path: &[&str]) -> Vec<ScopeJoint> {
     {
         *occurrence_path = path.iter().map(|&key| key.to_owned()).collect();
     }
-    vec![ScopeJoint::fixed(
+    vec![ScopeJoint::try_fixed(
         "f3d:model:joint#bolt",
         "f3d:scope#bolt",
         [Operand::root("root".to_owned(), Vec::new()), bolt],
-    )]
+    )
+    .unwrap()]
 }
 
 fn bolt_container(joints: &[ScopeJoint]) -> &OperandContainer {
@@ -369,11 +372,12 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         .set_arena(&ctx, "design_component_occurrences", &[carrier])
         .unwrap();
     let mut scoped = ir.clone();
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         SCOPE,
         crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
         2,
-    );
+    )
+    .unwrap();
     if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
         scope.payload_mut()
     {

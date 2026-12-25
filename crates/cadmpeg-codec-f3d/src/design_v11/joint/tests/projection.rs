@@ -182,7 +182,8 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         }
     };
     let scope_id = scope(109);
-    let mut native = DesignParameterScope::empty(&scope_id, DesignFeatureKind::Assemble, 109);
+    let mut native =
+        DesignParameterScope::try_empty(&scope_id, DesignFeatureKind::Assemble, 109).unwrap();
     native
         .try_edit(|draft| {
             crate::design::test_support::lengthen_scope_frame(draft, 268);

@@ -279,11 +279,12 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         plane_selection: None,
         locations: Vec::new(),
     };
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:scope#42",
         crate::records::feature::scope::DesignFeatureKind::Hole,
         42,
-    );
+    )
+    .unwrap();
     if let crate::records::feature::scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
         slot.point = Some(construction);
     }

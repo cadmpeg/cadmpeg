@@ -42,7 +42,9 @@ pub(super) fn complete_group_bytes(member: bool, auxiliary: bool, trailing: bool
 #[test]
 fn complete_construction_group_retains_each_reference_and_offset() {
     let bytes = complete_group_bytes(true, true, true);
-    let scope = DesignParameterScope::empty("f3d:test:scope#12", DesignFeatureKind::Extrude, 12);
+    let scope =
+        DesignParameterScope::try_empty("f3d:test:scope#12", DesignFeatureKind::Extrude, 12)
+            .unwrap();
     let header = RecordFrame {
         record_index: 100,
         class_tag: DesignClassTag::try_from("332".to_owned()).expect("class tag"),

@@ -137,11 +137,12 @@ fn part_member_with_states() -> EditableDecodeResult {
     let decoded = part.decoded.as_mut().unwrap().as_mut().unwrap();
     let scopes = [1, 2].map(|state| {
         let record = 100 + u32::try_from(state).expect("state index fits u32");
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#{record}"),
             DesignFeatureKind::BaseFeature,
             record,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(state);
@@ -223,11 +224,12 @@ fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
     }
     let decoded = part.decoded.as_mut().unwrap().as_mut().unwrap();
     let scopes = [(101, 2), (102, 1)].map(|(record, previous)| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#{record}"),
             DesignFeatureKind::BaseFeature,
             record,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(2);

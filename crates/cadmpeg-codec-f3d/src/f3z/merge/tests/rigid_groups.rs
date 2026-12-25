@@ -78,7 +78,7 @@ fn archive(
         .enumerate()
         .map(|(at, second)| {
             let id = format!("f3d:k1@model:joint#group-{at}");
-            let mut joint = ScopeJoint::fixed(&id, SCOPE, [first.clone(), second]);
+            let mut joint = ScopeJoint::try_fixed(&id, SCOPE, [first.clone(), second]).unwrap();
             if origin {
                 joint.connectors[0].frame = along_x(5.0);
             }

@@ -26,13 +26,14 @@ pub(in crate::design_v11) fn joint() -> DesignParameterScope {
         transform_offset: 0,
     });
     let form = DesignAssemblyAlignmentForm::Frames { frames };
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{JOINT}"),
         DesignScopePayload::Assemble(Some(
             DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), Some(form)).unwrap(),
         )),
         JOINT,
     )
+    .unwrap()
 }
 
 fn owned(

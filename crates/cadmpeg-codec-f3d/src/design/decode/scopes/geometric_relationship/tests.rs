@@ -318,11 +318,12 @@ fn build(variant: Variant) -> Built {
     (stream.bytes, stream.types, members)
 }
 fn scope_over(members: &[u32]) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#100",
         DesignFeatureKind::GeometricRelationship,
         SCOPE,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 0;

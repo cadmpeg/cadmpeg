@@ -30,7 +30,9 @@ fn operand() -> DesignFaceOperand {
 }
 
 fn bind(group: &DesignConstructionOperandGroup, operand: &DesignFaceOperand) -> FaceSelection {
-    let scope = DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
+    let scope =
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10)
+            .unwrap();
     let mut selection = FaceSelection::Native(group.id.clone());
     bind_face_selection(
         &mut selection,
@@ -243,11 +245,12 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         ));
 
         let scope_idx = 10 + index * 20;
-        let mut r_scope = DesignParameterScope::empty(
+        let mut r_scope = DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{scope_idx}"),
             DesignFeatureKind::Extrude,
             scope_idx,
-        );
+        )
+        .unwrap();
         r_scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(curr_id);

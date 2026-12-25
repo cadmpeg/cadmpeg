@@ -1875,11 +1875,12 @@ mod tests {
         };
         let mut scopes = Vec::new();
         for index in [1, 2] {
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{index}"),
                 DesignFeatureKind::JointOrigin,
                 index,
-            );
+            )
+            .unwrap();
             scope.with_joint_origin_transform(
                 crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             );
@@ -1901,11 +1902,12 @@ mod tests {
                     },
                 },
             );
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#3",
             DesignFeatureKind::Assemble,
             3,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.payload = DesignScopePayload::Assemble(Some(
@@ -2022,11 +2024,12 @@ mod tests {
                 }
                 DesignAssemblyOperandQualifier::OccurrencePath { path }
             });
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:Design/BulkStream.dat:design-parameter-scope#3",
                 DesignFeatureKind::Assemble,
                 3,
-            );
+            )
+            .unwrap();
             scope
                 .try_edit(|draft| {
                     draft.payload = DesignScopePayload::Assemble(Some(
@@ -2811,11 +2814,12 @@ mod tests {
         };
         let mut scopes = Vec::new();
         for index in [1, 2] {
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{index}"),
                 DesignFeatureKind::JointOrigin,
                 index,
-            );
+            )
+            .unwrap();
             scope.with_joint_origin_transform(
                 crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             );
@@ -2840,11 +2844,12 @@ mod tests {
                 },
             );
         let assemble = |angle| {
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:Design/BulkStream.dat:design-parameter-scope#10",
                 DesignFeatureKind::Assemble,
                 10,
-            );
+            )
+            .unwrap();
             scope
                 .try_edit(|draft| {
                     draft.payload = DesignScopePayload::Assemble(Some(
@@ -2902,7 +2907,7 @@ mod tests {
             )
         };
         let kind = |projection: &super::AssemblyJointProjection| {
-            projection.joints[0].motion().kind.clone()
+            projection.joints[0].motion().unwrap().kind.clone()
         };
         let revolute = |axis| JointMotion::Revolute { axis };
         let slider = |axis| JointMotion::Slider { axis };
@@ -3030,7 +3035,7 @@ mod tests {
         let angled =
             super::project_assembly_joints(&angled, &[], &inserts, &[motion(&[8], [0, 0])]);
         assert_eq!(kind(&angled), slider(FrameAxis::Z));
-        let angle = angled.joints[0].motion().angle.get();
+        let angle = angled.joints[0].motion().unwrap().angle.get();
         assert!((angle - 0.25).abs() < f64::EPSILON);
         assert!(at(angled, DecodeDepth::Geometry).is_empty());
 

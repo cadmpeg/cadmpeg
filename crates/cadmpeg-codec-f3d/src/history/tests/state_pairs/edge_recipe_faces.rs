@@ -46,11 +46,12 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
     };
     let histories = [history("first"), history("second")];
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#100"),
         crate::records::feature::scope::DesignFeatureKind::Chamfer,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(9);

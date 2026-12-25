@@ -120,7 +120,8 @@ pub(super) fn bind_recipe_updating(
 ) -> (DesignEdgeOperand, Vec<String>) {
     let stream = "f3d:Design/BulkStream.dat";
     let mut scope =
-        DesignParameterScope::empty(&format!("{stream}:design-parameter-scope#10"), kind, 10);
+        DesignParameterScope::try_empty(&format!("{stream}:design-parameter-scope#10"), kind, 10)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);

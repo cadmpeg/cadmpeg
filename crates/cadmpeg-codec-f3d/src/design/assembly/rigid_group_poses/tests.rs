@@ -52,7 +52,7 @@ fn rotate_z_90_at(x: f64, y: f64, z: f64) -> Transform {
 }
 
 fn non_rigid_scope(id: &str) -> DesignParameterScope {
-    DesignParameterScope::empty(id, DesignFeatureKind::Assemble, 100)
+    DesignParameterScope::try_empty(id, DesignFeatureKind::Assemble, 100).unwrap()
 }
 
 fn joint_pair(id: &str, scope: &str, first: Connector, second: Connector) -> ScopeJoint {

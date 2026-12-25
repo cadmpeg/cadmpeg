@@ -13,11 +13,12 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 fn scope(stream: &str, kind: DesignFeatureKind, record: u32) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#{record}"),
         kind,
         record,
     )
+    .unwrap()
 }
 
 #[test]
@@ -180,11 +181,12 @@ fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
         value: std::num::NonZeroU32::new(10).unwrap(),
         offset: 0,
     });
-    let thread = DesignParameterScope::empty(
+    let thread = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#12"),
         DesignScopePayload::Thread(Some(construction)),
         12,
-    );
+    )
+    .unwrap();
     let scopes = [
         scope(STREAM, DesignFeatureKind::Hole, 10),
         thread,

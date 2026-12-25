@@ -517,11 +517,12 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                     }),
                     ..DesignExtrudeScope::default()
                 };
-                let mut s = DesignParameterScope::empty(
+                let mut s = DesignParameterScope::try_empty(
                     &format!("{STREAM}:design-parameter-scope#{record}"),
                     DesignScopePayload::Extrude(Some(payload)),
                     record,
-                );
+                )
+                .unwrap();
                 s.try_edit(|draft| {
                     draft.previous_history_state_id = prev;
                     draft.history_state_id = Some(curr);

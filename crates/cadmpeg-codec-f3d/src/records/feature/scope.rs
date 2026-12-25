@@ -5462,15 +5462,26 @@ impl DesignParameterScope {
         }));
     }
 
-    pub(crate) fn empty<P>(id: &str, payload: P, record_index: u32) -> Self
+    pub(crate) fn try_empty<P>(
+        id: &str,
+        payload: P,
+        record_index: u32,
+    ) -> Result<Self, DesignParameterScopePayloadError>
     where
         P: TryInto<DesignScopePayload>,
         P::Error: std::fmt::Debug,
     {
+        let class_tag =
+            DesignClassTag::try_from("256".to_owned()).map_err(DesignParameterScopePayloadError)?;
+        let paired_class_tag =
+            DesignClassTag::try_from("257".to_owned()).map_err(DesignParameterScopePayloadError)?;
+        let payload = payload
+            .try_into()
+            .map_err(|error| DesignParameterScopePayloadError(format!("{error:?}")))?;
         Self::try_new(DesignParameterScopeDraft {
             id: id.to_string(),
             byte_offset: 0,
-            class_tag: DesignClassTag::try_from("256".to_owned()).unwrap(),
+            class_tag,
             record_index,
             frame_length: 128,
             kind_offset: 32,
@@ -5485,13 +5496,12 @@ impl DesignParameterScope {
                 value: record_index,
                 offset: 14,
             }]),
-            payload: payload.try_into().unwrap(),
+            payload,
             unclosed_construction_operand_groups: Vec::new(),
             deleted_members: None,
-            paired_class_tag: DesignClassTag::try_from("257".to_owned()).unwrap(),
+            paired_class_tag,
             paired_byte_offset: 128,
         })
-        .unwrap()
     }
 }
 

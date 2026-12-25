@@ -694,11 +694,12 @@ mod tests {
             "f3d:second@Design/BulkStream.dat",
         ];
         let scopes = streams.map(|stream| {
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &format!("{stream}:design-parameter-scope#20"),
                 DesignFeatureKind::BaseFeature,
                 20,
             )
+            .unwrap()
         });
         let stored = scopes
             .iter()
@@ -720,7 +721,8 @@ mod tests {
                         value: 10,
                         offset: 0,
                     }],
-                ),
+                )
+                .unwrap(),
                 crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
                 std::num::NonZeroU64::new(1).unwrap(),
                 0,

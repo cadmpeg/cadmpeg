@@ -10,7 +10,9 @@ fn clear_state_bytes_of_a_joint_scope_state_no_suppression() {
     use super::{DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags};
 
     let stated = |kind, suppression| {
-        let mut scope = DesignParameterScope::empty("f3d:test:design-parameter-scope#11", kind, 11);
+        let mut scope =
+            DesignParameterScope::try_empty("f3d:test:design-parameter-scope#11", kind, 11)
+                .unwrap();
         scope.tail_flags = Some(DesignScopeTailFlags {
             suppression,
             unevaluated: false,
@@ -132,11 +134,12 @@ fn named_scope_reference_fields_use_omission_for_absence() {
 
 #[test]
 fn parameter_scope_native_writer_refuses_retained_limit_before_outer_clone() {
-    let scope = super::DesignParameterScope::empty(
+    let scope = super::DesignParameterScope::try_empty(
         "f3d:design:scope#1",
         super::DesignScopePayload::WorkPoint(None),
         1,
-    );
+    )
+    .unwrap();
     let expected = json::to_value(super::DesignParameterScopeSerde::from(scope.clone()))
         .expect("owned scope wire");
     cadmpeg_test_support::native_serialization::assert_native_limit(&scope, expected);
@@ -177,11 +180,12 @@ fn parameter_scope_nested_vertex_recipe_streams_without_cloning() {
     .expect("work point input");
     let rule = DesignWorkPointRule::try_from(DesignWorkPointRuleForm::Vertex { input })
         .expect("vertex work point rule");
-    let mut scope = super::DesignParameterScope::empty(
+    let mut scope = super::DesignParameterScope::try_empty(
         "f3d:design:scope#1",
         super::DesignScopePayload::WorkPoint(None),
         1,
-    );
+    )
+    .unwrap();
     if let super::DesignScopePayloadMut::WorkPoint(slot) = scope.payload_mut() {
         *slot = Some(DesignWorkPointConstruction {
             point_record_index: 21,
@@ -307,7 +311,7 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
         Box::new([recipe.clone(), recipe.clone(), recipe.clone()]),
     )
     .unwrap();
-    let plane_scope = super::DesignParameterScope::empty(
+    let plane_scope = super::DesignParameterScope::try_empty(
         "f3d:design:scope#plane",
         super::DesignScopePayload::WorkPlane(Some(super::DesignWorkPlaneTransform {
             work_plane_transform: [
@@ -325,7 +329,8 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
             work_plane_entity: None,
         })),
         1,
-    );
+    )
+    .unwrap();
     let input = DesignWorkPointInput::try_new(
         2,
         12,
@@ -335,11 +340,12 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
     )
     .unwrap();
     let rule = DesignWorkPointRule::try_from(DesignWorkPointRuleForm::Vertex { input }).unwrap();
-    let mut scope = super::DesignParameterScope::empty(
+    let mut scope = super::DesignParameterScope::try_empty(
         "f3d:design:scope#1",
         super::DesignScopePayload::WorkPoint(None),
         1,
-    );
+    )
+    .unwrap();
     if let super::DesignScopePayloadMut::WorkPoint(slot) = scope.payload_mut() {
         *slot = Some(DesignWorkPointConstruction {
             point_record_index: 21,
@@ -460,11 +466,12 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
 }
 
 fn emboss_scope() -> super::DesignParameterScope {
-    let mut scope = super::DesignParameterScope::empty(
+    let mut scope = super::DesignParameterScope::try_empty(
         "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
         super::DesignFeatureKind::Emboss,
         40,
-    );
+    )
+    .unwrap();
     read_emboss_construction(&mut scope, [7, 9]);
     scope
 }
@@ -490,11 +497,9 @@ fn a_component_pattern_wire_holds_one_copy_of_each_seed_at_distinct_keys() {
         })
     };
     let wire = |payload: super::DesignScopePayload, instances: serde_json::Value| {
-        let mut wire = json::to_value(super::DesignParameterScope::empty(
-            "f3d:scope#1",
-            payload,
-            1,
-        ))
+        let mut wire = json::to_value(
+            super::DesignParameterScope::try_empty("f3d:scope#1", payload, 1).unwrap(),
+        )
         .unwrap();
         assert!(wire.get("component_pattern").is_none());
         wire["component_pattern"] =

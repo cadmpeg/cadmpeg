@@ -13,11 +13,12 @@ const PATCH_GUID: &str = "BF77AE1A-E8F6-43AB-A325-A2C984AF1C6B";
 
 #[test]
 fn source_normal_prefixes_require_the_semantic_version_and_bounded_boolean() {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#353",
         DesignFeatureKind::SurfacePatch,
         353,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 17;
@@ -88,11 +89,12 @@ fn source_normal_prefixes_require_the_semantic_version_and_bounded_boolean() {
             surface_patch_normal(&bytes[..52], &scope, Some((PATCH_GUID, 7))),
             Some(DesignSurfacePatchNormalState::Unsupported)
         );
-        let other = DesignParameterScope::empty(
+        let other = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#353",
             DesignFeatureKind::Sketch,
             353,
-        );
+        )
+        .unwrap();
         assert_eq!(
             surface_patch_normal(&bytes, &other, Some((PATCH_GUID, 7))),
             None
@@ -102,11 +104,12 @@ fn source_normal_prefixes_require_the_semantic_version_and_bounded_boolean() {
 
 #[test]
 fn native_normal_state_composes_with_boundaries_and_validates_its_owner_and_offset() {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#353",
         DesignFeatureKind::SurfacePatch,
         353,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::SurfacePatch(patch) = scope.payload_mut() {
         patch.normal = Some(DesignSurfacePatchNormalState::Explicit {
             reversed: Located {

@@ -76,11 +76,12 @@ fn a_body_run_reads_plain_and_typed_references_together() {
 
 #[test]
 fn mirror_derived_base_owner_requires_registered_reciprocal_references() {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#6",
         DesignFeatureKind::native("Derived Base Feature"),
         6,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(3);
