@@ -41,6 +41,7 @@ mod circular_spacing;
 mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
+mod operand_places;
 mod path_patterns;
 mod pattern_seed_scopes;
 mod pipe;

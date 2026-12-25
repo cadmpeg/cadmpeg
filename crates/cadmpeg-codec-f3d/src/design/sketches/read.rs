@@ -100,29 +100,39 @@ pub(crate) fn read(
     sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Sketches, CodecError> {
-    let (planar, entities) = crate::design::sketch_project::project_planar_sketches(
-        &SketchProjectInputs::new(
-            sources.placements,
-            sources.points,
-            sources.curves,
-            sources.relations,
-            sources.texts,
-        )
-        .with_foot_origin(sources.foot_origin),
-        sources.linear_tolerance,
-    )?;
-    let spatial = crate::design::sketch_project::project_spatial_sketch_design(
-        ctx,
-        (sources.placements, sources.foot_origin),
-        sources.points,
-        sources.curves,
-        sources.surfaces,
-        sources.relations,
-        SpatialProfileSearch {
-            linear_tolerance: sources.linear_tolerance,
-            work: SPATIAL_PROFILE_SEARCH_WORK,
+    let parallel = cadmpeg_core::parallelism() > 1;
+    let (planar_res, spatial_res) = crate::scoped::join(
+        parallel,
+        || {
+            crate::design::sketch_project::project_planar_sketches(
+                &SketchProjectInputs::new(
+                    sources.placements,
+                    sources.points,
+                    sources.curves,
+                    sources.relations,
+                    sources.texts,
+                )
+                .with_foot_origin(sources.foot_origin),
+                sources.linear_tolerance,
+            )
         },
-    )?;
+        || {
+            crate::design::sketch_project::project_spatial_sketch_design(
+                ctx,
+                (sources.placements, sources.foot_origin),
+                sources.points,
+                sources.curves,
+                sources.surfaces,
+                sources.relations,
+                SpatialProfileSearch {
+                    linear_tolerance: sources.linear_tolerance,
+                    work: SPATIAL_PROFILE_SEARCH_WORK,
+                },
+            )
+        },
+    );
+    let (planar, entities) = planar_res?;
+    let spatial = spatial_res?;
     losses.extend(spatial.losses);
     let mut assumed = BTreeMap::<&str, usize>::new();
     for sketch in planar.iter().filter(|sketch| sketch.origin.is_none()) {
@@ -271,23 +281,6 @@ fn constraints(
     sources: &Sources<'_>,
     out: &mut Sketches,
 ) -> Result<TypedFrameConflicts, CodecError> {
-    let mut constraints = crate::design::constraints::project_sketch_constraints(
-        ctx,
-        sources.placements,
-        sources.parameters,
-        (sources.points, sources.curves, sources.texts),
-        sources.relations,
-        &out.entities,
-        sources.linear_tolerance,
-    )?;
-    let mut spatial = crate::design::sketch_project::project_spatial_sketch_constraints(
-        sources.placements,
-        sources.relations,
-        sources.points,
-        sources.curves,
-        sources.surfaces,
-        &out.spatial_entities,
-    );
     let inputs = DimensionConstraintInputs {
         placements: sources.placements,
         parameters: sources.parameters,
@@ -302,21 +295,86 @@ fn constraints(
         curves: sources.curves,
         entities: &out.entities,
     };
-    let (dimensions, conflicts) = crate::design::dimensions::project_dimension_constraints(
-        &inputs,
-        sources.presentation_frames,
-        &out.spatial,
-        sources.linear_tolerance,
-    );
+    let parallel = cadmpeg_core::parallelism() > 1;
+    let (constraints_res, mut spatial, (dimensions, conflicts), spatial_dimensions) = if parallel {
+        crate::scoped::scope(|scope| {
+            let spatial_handle = scope.spawn(|| {
+                crate::design::sketch_project::project_spatial_sketch_constraints(
+                    sources.placements,
+                    sources.relations,
+                    sources.points,
+                    sources.curves,
+                    sources.surfaces,
+                    &out.spatial_entities,
+                )
+            });
+            let spatial_dim_handle = scope.spawn(|| {
+                crate::design::dimensions::project_spatial_dimension_constraints(
+                    &inputs,
+                    &out.spatial,
+                    &out.spatial_entities,
+                    sources.linear_tolerance,
+                )
+            });
+            let constraints_res = crate::design::constraints::project_sketch_constraints(
+                ctx,
+                sources.placements,
+                sources.parameters,
+                (sources.points, sources.curves, sources.texts),
+                sources.relations,
+                &out.entities,
+                sources.linear_tolerance,
+            );
+            let dims = crate::design::dimensions::project_dimension_constraints(
+                &inputs,
+                sources.presentation_frames,
+                &out.spatial,
+                sources.linear_tolerance,
+            );
+            let spatial = spatial_handle
+                .join()
+                .unwrap_or_else(|err| std::panic::resume_unwind(err));
+            let spatial_dims = spatial_dim_handle
+                .join()
+                .unwrap_or_else(|err| std::panic::resume_unwind(err));
+            (constraints_res, spatial, dims, spatial_dims)
+        })
+    } else {
+        (
+            crate::design::constraints::project_sketch_constraints(
+                ctx,
+                sources.placements,
+                sources.parameters,
+                (sources.points, sources.curves, sources.texts),
+                sources.relations,
+                &out.entities,
+                sources.linear_tolerance,
+            ),
+            crate::design::sketch_project::project_spatial_sketch_constraints(
+                sources.placements,
+                sources.relations,
+                sources.points,
+                sources.curves,
+                sources.surfaces,
+                &out.spatial_entities,
+            ),
+            crate::design::dimensions::project_dimension_constraints(
+                &inputs,
+                sources.presentation_frames,
+                &out.spatial,
+                sources.linear_tolerance,
+            ),
+            crate::design::dimensions::project_spatial_dimension_constraints(
+                &inputs,
+                &out.spatial,
+                &out.spatial_entities,
+                sources.linear_tolerance,
+            ),
+        )
+    };
+    let mut constraints = constraints_res?;
     constraints.extend(dimensions);
-    spatial.extend(
-        crate::design::dimensions::project_spatial_dimension_constraints(
-            &inputs,
-            &out.spatial,
-            &out.spatial_entities,
-            sources.linear_tolerance,
-        ),
-    );
+    spatial.extend(spatial_dimensions);
     crate::design::dimensions::bind_offset_dimension_parameters(
         &mut constraints,
         sources.parameters,
@@ -330,3 +388,52 @@ fn constraints(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod parallel_parity_tests {
+    use super::*;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    #[test]
+    fn sketches_read_parallel_matches_serial_and_loss_order() {
+        let sources = Sources {
+            features: &[],
+            placements: &[],
+            foot_origin: &BTreeSet::new(),
+            points: &[],
+            curves: &[],
+            texts: &[],
+            surfaces: &[],
+            relations: &[],
+            parameters: &[],
+            owners: &[],
+            companions: &[],
+            pairs: &[],
+            null_pairs: &[],
+            groups: &[],
+            annotation_frames: &[],
+            presentation_frames: &[],
+            recipe_records: &[],
+            linear_tolerance: 1e-3,
+        };
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::desktop();
+        let (ctx_s, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut losses_s = Vec::new();
+        let out_s = cadmpeg_core::parallelism::serially(|| read(&ctx_s, &sources, &mut losses_s))
+            .expect("serial read");
+        let (ctx_p, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut losses_p = Vec::new();
+        let out_p = read(&ctx_p, &sources, &mut losses_p).expect("parallel read");
+        assert_eq!(out_p.planar.len(), out_s.planar.len());
+        assert_eq!(out_p.entities.len(), out_s.entities.len());
+        assert_eq!(out_p.constraints.len(), out_s.constraints.len());
+        assert_eq!(out_p.spatial.len(), out_s.spatial.len());
+        assert_eq!(out_p.spatial_entities.len(), out_s.spatial_entities.len());
+        assert_eq!(
+            out_p.spatial_constraints.len(),
+            out_s.spatial_constraints.len()
+        );
+        assert_eq!(losses_p, losses_s);
+    }
+}
