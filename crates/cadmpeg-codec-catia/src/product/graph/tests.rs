@@ -135,6 +135,8 @@ fn a_listed_identity_without_a_record_is_unread() {
     assert!(structure.unread_instances);
 }
 
+/// Only the instances that place a definition inside itself are unread. The
+/// instance that places the definition from outside stays.
 #[test]
 fn a_definition_placed_inside_itself_is_unread() {
     let structure = structure(vec![
@@ -149,7 +151,7 @@ fn a_definition_placed_inside_itself_is_unread() {
         instance(10, "Pin.2", "Frame", embedded(2, 7)),
         representation(11, Some(&IDENTITY)),
     ]);
-    assert_eq!(tree(&structure), [(2, vec![3])]);
+    assert_eq!(tree(&structure), [(2, vec![3, 5]), (7, vec![])]);
     assert!(structure.unread_instances);
 }
 
