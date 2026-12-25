@@ -755,10 +755,25 @@ pub(crate) struct WalkedLine {
     pub(crate) held: AxisTail,
 }
 
+/// What the size of a [`WalkedRadius`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RadiusForm {
+    /// The radius of an edge (`edgeRadiusObject_c`).
+    Edge,
+    /// The first of the two distances of an edge (`edgeParamsObject_c`).
+    Distance,
+    /// The radius at a vertex (`moVertDim_c`).
+    Vertex,
+}
+
+/// The size that an object of a fillet gives to one edge or at one vertex.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedRadius {
     pub(crate) at: usize,
+    pub(crate) form: RadiusForm,
+    /// The name of its dimension.
     pub(crate) name: String,
+    /// The edge or the vertex, where its component names one.
     pub(crate) edge: Option<WalkedEntity>,
 }
 
@@ -2317,7 +2332,8 @@ impl<'b> Reader<'b> {
         fillet
     }
 
-    pub(crate) fn note_edge_radius(&mut self, edge_at: usize, edge: &Ptr) {
+    /// Keep the size object of `form` being read: the name of its length parameter, and what its
+    pub(crate) fn note_edge_radius(&mut self, form: RadiusForm, edge_at: usize, edge: &Ptr) {
         let Some(&(_, at)) = self.open.last() else {
             return;
         };
@@ -2334,7 +2350,12 @@ impl<'b> Reader<'b> {
         let edge = self
             .pointed_at(edge_at, edge)
             .and_then(|at| self.entities.get(&at).cloned().flatten());
-        self.edge_radii.push(WalkedRadius { at, name, edge });
+        self.edge_radii.push(WalkedRadius {
+            at,
+            form,
+            name,
+            edge,
+        });
     }
 
     /// Keep the number of the contour that the component profile being read takes.
