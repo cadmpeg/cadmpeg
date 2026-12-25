@@ -186,7 +186,7 @@ fn last_segment(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
-pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<String> {
+fn did_you_mean(requested: &str, addressable: &[String]) -> Option<String> {
     let needle = last_segment(requested).to_ascii_lowercase();
     if needle.is_empty() {
         return None;
@@ -195,7 +195,6 @@ pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<St
         .iter()
         .map(String::as_str)
         .filter(|candidate| last_segment(candidate).to_ascii_lowercase() == needle)
-        .take(crate::selection::SHOWN)
         .collect();
     let matches = if !exact.is_empty() || needle.len() < 3 {
         exact
@@ -207,14 +206,12 @@ pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<St
                 let cand = last_segment(candidate).to_ascii_lowercase();
                 cand.contains(&needle) || (cand.len() >= 3 && needle.contains(&cand))
             })
-            .take(crate::selection::SHOWN)
             .collect()
     };
-    if matches.is_empty() {
-        None
-    } else {
-        Some(format!("did you mean: {}?", matches.join(", ")))
-    }
+    (!matches.is_empty()).then(|| {
+        let shown = crate::selection::listed(&matches, |name| (*name).to_owned());
+        format!("did you mean: {shown}?")
+    })
 }
 
 /// One `PATH=VALUE` equality predicate.
@@ -585,13 +582,20 @@ pub(super) fn unknown_arena_message(requested: &str, addressable: &[String]) -> 
     } else {
         addressable.join(", ")
     };
+    format!(
+        "{} addressable arenas in this document: {list}; run \
+         `cadmpeg query counts FILE` for entries per arena",
+        unknown_arena(requested, addressable)
+    )
+}
+
+/// The start of the message for an arena that no document or schema has, with
+/// the names near it.
+pub(super) fn unknown_arena(requested: &str, addressable: &[String]) -> String {
     let hint = did_you_mean(requested, addressable)
         .map(|suggestion| format!(" {suggestion};"))
         .unwrap_or_default();
-    format!(
-        "unknown arena {requested};{hint} addressable arenas in this document: {list}; run \
-         `cadmpeg query counts FILE` for entries per arena"
-    )
+    format!("unknown arena {requested};{hint}")
 }
 
 fn empty_fields_message(values: &[serde_json::Value], empty_paths: &[String]) -> String {

@@ -1,0 +1,341 @@
+{
+  "entries": [
+    {
+      "name": "Document.xml",
+      "payload_len": 150923,
+      "payload_sha256": "de9b201674ba0e26a795c8da595147f4dd776df1f3095a13502f50bad3c16728"
+    },
+    {
+      "name": "StringHasher.Table.txt",
+      "payload_len": 6346,
+      "payload_sha256": "4d798719d4182f0898765a57e7430695dea47b6c470fd0b969c832161bf99b76"
+    },
+    {
+      "name": "Back.Shape.brp",
+      "payload_len": 26636,
+      "payload_sha256": "cae1e7fbace17c6ba9dce97d01375a2b9eb40c9ec0ca5c2912925ebaca822966"
+    },
+    {
+      "name": "Back.Shape.Map.txt",
+      "payload_len": 1490,
+      "payload_sha256": "de9f55b49c3e9998bd1d647835d500c8021946c70f13a7526ccd009c370338ff"
+    },
+    {
+      "name": "BackOutline.InternalShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "BackOutline.Shape.brp",
+      "payload_len": 1655,
+      "payload_sha256": "c094be8f7b80434da32d8bdf6ad3c7b5e7b882d0a31332dd953b1c3f2067ad19"
+    },
+    {
+      "name": "BackOutline.Shape.Map.txt",
+      "payload_len": 267,
+      "payload_sha256": "3122a2e70dafbd5617afe7851c9a3864672cd03df3cc15e737748f470219b4a7"
+    },
+    {
+      "name": "BackPlate.AddSubShape.brp",
+      "payload_len": 4958,
+      "payload_sha256": "c569214d6660befbebc144a76597aa7ccae61e111ace2a92722044d340cd3fcb"
+    },
+    {
+      "name": "BackPlate.AddSubShape.Map.txt",
+      "payload_len": 646,
+      "payload_sha256": "58d24fda355a365771d3f6ac6f29cfdf4fa78f99013b25d34b5073feef23f1e7"
+    },
+    {
+      "name": "BackPlate.Shape.brp",
+      "payload_len": 5181,
+      "payload_sha256": "d05351035437ff2b32757993e216ee6c83571f266a71e80038f3c0abab36012b"
+    },
+    {
+      "name": "BackPlate.Shape.Map.txt",
+      "payload_len": 646,
+      "payload_sha256": "3f02bca06046966ec702318505bdb1f39aa98ab8212d6503102b3a21d2dc5d2d"
+    },
+    {
+      "name": "BackPlate.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "LengthList",
+      "payload_len": 12,
+      "payload_sha256": "67d64fb482c6f547c6bf74545815dd2dedc3d5a3bb105a4b639443230401b404"
+    },
+    {
+      "name": "BackLeg.Shape.brp",
+      "payload_len": 19429,
+      "payload_sha256": "64dd151b9917621f35bfd647afb2103caa61faf794c6cad41851f98a8c2438d6"
+    },
+    {
+      "name": "BackLeg.Shape.Map.txt",
+      "payload_len": 1041,
+      "payload_sha256": "9b04b855df174d63fbdc62833c4d8244d49fb1207e1f21d2e6235b677ec919eb"
+    },
+    {
+      "name": "BackLeg.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "bendAList",
+      "payload_len": 12,
+      "payload_sha256": "ffcd1862a4250b279d6e78d9b11501bf1f4f0ffaa2d61dbadb106d8adb842d03"
+    },
+    {
+      "name": "LengthList1",
+      "payload_len": 12,
+      "payload_sha256": "4eccfef69015b4f2258f3d3c1e8100ba0f313102acb3a6096451aeb33b886a40"
+    },
+    {
+      "name": "BackEnd.Shape.brp",
+      "payload_len": 32784,
+      "payload_sha256": "06b57927cd80dae4cbafddb7fa09ca98eaa5f730863ca24cff6fb8f25883e397"
+    },
+    {
+      "name": "BackEnd.Shape.Map.txt",
+      "payload_len": 1451,
+      "payload_sha256": "cebc3c1715dbc281894d9593fb62efec99fbe87c6e1fbade1d4d8a2efb1a0440"
+    },
+    {
+      "name": "BackEnd.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "bendAList1",
+      "payload_len": 12,
+      "payload_sha256": "ffcd1862a4250b279d6e78d9b11501bf1f4f0ffaa2d61dbadb106d8adb842d03"
+    },
+    {
+      "name": "BackFlat.Shape.brp",
+      "payload_len": 16349,
+      "payload_sha256": "0c4bc947ca2ae6dca7f3145896075fbf9811cee0b3277941d80f5dc5bc1cf1f0"
+    },
+    {
+      "name": "BackFlat.Shape.Map.txt",
+      "payload_len": 937,
+      "payload_sha256": "6814a000b95073dd7dd292a0faa4f53bf1c1a9480f1c2f660d882d7a44142c36"
+    },
+    {
+      "name": "BackFlat.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "On.Shape.brp",
+      "payload_len": 26634,
+      "payload_sha256": "2af41c231c25c61ed00ce22dedd3e3b06749af530089f44772803016377d6dc1"
+    },
+    {
+      "name": "On.Shape.Map.txt",
+      "payload_len": 1579,
+      "payload_sha256": "54764b16c0d5f9a7fb5c63c8d4af2e5653a555060587a6481e8776185e6cb4a8"
+    },
+    {
+      "name": "OnOutline.InternalShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "OnOutline.Shape.brp",
+      "payload_len": 1655,
+      "payload_sha256": "7c3bfb5a715def525159495683b34bdea83b8bb8839a826884a9ae0b9cd99d76"
+    },
+    {
+      "name": "OnOutline.Shape.Map.txt",
+      "payload_len": 269,
+      "payload_sha256": "faa9030c9bb1a715f037663dedf171e35c2bd3eadee7f8750b1a74d660cfa980"
+    },
+    {
+      "name": "OnPlate.AddSubShape.brp",
+      "payload_len": 4958,
+      "payload_sha256": "38aa5dde566b6aa9bc70264792ac752982fcebb5102511b87524aa2245395ee1"
+    },
+    {
+      "name": "OnPlate.AddSubShape.Map.txt",
+      "payload_len": 662,
+      "payload_sha256": "2b739ab4cbb67271fb23608c028c7a24db6f5668bcc2bd16f9b61c9a24e6bc8b"
+    },
+    {
+      "name": "OnPlate.Shape.brp",
+      "payload_len": 5181,
+      "payload_sha256": "6ba64afe463509dc5c612f02cdffceb0e20c6083f10941364185b8c9f172e63b"
+    },
+    {
+      "name": "OnPlate.Shape.Map.txt",
+      "payload_len": 662,
+      "payload_sha256": "449804717a0b3b6c8d4b7e7b60e89c72e79ee52f55dee1e4b850a65f82a994b2"
+    },
+    {
+      "name": "OnPlate.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "LengthList2",
+      "payload_len": 12,
+      "payload_sha256": "67d64fb482c6f547c6bf74545815dd2dedc3d5a3bb105a4b639443230401b404"
+    },
+    {
+      "name": "OnLeg.Shape.brp",
+      "payload_len": 19429,
+      "payload_sha256": "c6eb6837e492222b8dd5d2861ad332318c29bd1bbcb3adfaf98d88241aa376c8"
+    },
+    {
+      "name": "OnLeg.Shape.Map.txt",
+      "payload_len": 1100,
+      "payload_sha256": "02401abc18e6ee234678d98d877533db750f14201f00b68e153ea4b7742b19ee"
+    },
+    {
+      "name": "OnLeg.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "bendAList2",
+      "payload_len": 12,
+      "payload_sha256": "ffcd1862a4250b279d6e78d9b11501bf1f4f0ffaa2d61dbadb106d8adb842d03"
+    },
+    {
+      "name": "LengthList3",
+      "payload_len": 12,
+      "payload_sha256": "4eccfef69015b4f2258f3d3c1e8100ba0f313102acb3a6096451aeb33b886a40"
+    },
+    {
+      "name": "OnEnd.Shape.brp",
+      "payload_len": 32792,
+      "payload_sha256": "c68e746b94f59066074c52de8a04453f5472faf8b6c4cb14f4935d4d8c71c648"
+    },
+    {
+      "name": "OnEnd.Shape.Map.txt",
+      "payload_len": 1540,
+      "payload_sha256": "386211a2f61ff8e99a4641faa8c21d3e9b8d473e7e87af9b7202e2b8887d3fce"
+    },
+    {
+      "name": "OnEnd.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "bendAList3",
+      "payload_len": 12,
+      "payload_sha256": "ffcd1862a4250b279d6e78d9b11501bf1f4f0ffaa2d61dbadb106d8adb842d03"
+    },
+    {
+      "name": "OnFlat.Shape.brp",
+      "payload_len": 16343,
+      "payload_sha256": "714f099794f054183fb5dccc01afe13303cda7c4e6c6989f6ae675df9798d142"
+    },
+    {
+      "name": "OnFlat.Shape.Map.txt",
+      "payload_len": 974,
+      "payload_sha256": "dc5d2e6835ecb6f4a7e464400d56d7411fcc0754465c2f3dae4b929fc4e9a792"
+    },
+    {
+      "name": "OnFlat.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "report": {
+    "census": {
+      "basis": "ir_arenas",
+      "counts": {
+        "appearance_bindings": 0,
+        "appearances": 0,
+        "articulations": 0,
+        "assets": 0,
+        "attributes": 0,
+        "bodies": 2,
+        "coedges": 176,
+        "colliders": 0,
+        "curves": 134,
+        "declared_measures": 0,
+        "design.arrangements": 0,
+        "design.configurations": 0,
+        "design.containers": 4,
+        "design.evaluations": 6,
+        "design.features": 10,
+        "design.parameters": 54,
+        "design.programs": 0,
+        "design.publications": 0,
+        "design.scopes": 1,
+        "design.sheet_metal_rules": 0,
+        "design.sketch_constraints": 0,
+        "design.sketch_entities": 8,
+        "design.sketches": 2,
+        "design.spatial_sketch_constraints": 0,
+        "design.spatial_sketch_entities": 0,
+        "design.spatial_sketches": 0,
+        "design.spreadsheets": 0,
+        "drawings": 0,
+        "edges": 88,
+        "faces": 44,
+        "loops": 44,
+        "mass_properties": 0,
+        "native.fcstd.applications": 28,
+        "native.fcstd.attachments": 28,
+        "native.fcstd.byte_coverage": 1,
+        "native.fcstd.document": 1,
+        "native.fcstd.element_maps": 14,
+        "native.fcstd.entries": 48,
+        "native.fcstd.extensions": 22,
+        "native.fcstd.logical_ledger": 1186,
+        "native.fcstd.objects": 28,
+        "native.fcstd.physical_ledger": 337,
+        "native.fcstd.properties": 574,
+        "native.fcstd.string_tables": 1,
+        "occurrences": 2,
+        "pcurves": 32,
+        "physical_materials": 0,
+        "physics_scenes": 0,
+        "pmi": 0,
+        "point_clouds": 0,
+        "points": 48,
+        "presentation_layers": 0,
+        "procedural_curves": 0,
+        "procedural_surfaces": 0,
+        "process.features": 0,
+        "process.groups": 0,
+        "process.machines": 0,
+        "process.operations": 0,
+        "process.parameters": 0,
+        "process.presets": 0,
+        "process.programs": 0,
+        "process.setups": 0,
+        "process.states": 0,
+        "process.toolpaths": 0,
+        "process.tools": 0,
+        "product_definitions": 3,
+        "regions": 2,
+        "rigid_bodies": 0,
+        "shells": 2,
+        "solver_settings": 0,
+        "subds": 0,
+        "surfaces": 64,
+        "surfaces_unknown_geometry": 0,
+        "tessellations": 0,
+        "vertices": 48
+      }
+    },
+    "identity": {
+      "kind": "native",
+      "target": "fcstd:schema-4"
+    },
+    "losses": [],
+    "notes": [
+      "semantic FCStd archive written for fcstd:schema-4 (SchemaVersion=4 FileVersion=1)",
+      "unsupported retained entries and unedited XML records were preserved"
+    ],
+    "write_path": {
+      "fidelity": {
+        "kind": "not_consumed"
+      },
+      "kind": "patched"
+    }
+  }
+}
