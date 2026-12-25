@@ -244,15 +244,23 @@ impl Read<'_> {
         lists.next().is_none().then_some((lane, list))
     }
 
+    /// The sweep `record` that the archive walk read.
+    pub(in crate::design_v11) fn walked_sweep(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedSweep> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
+        self.lane(|lane| walked(lane).is_some()).and_then(walked)
+    }
+
     /// The history records of the section and of the path of the sweep
     /// `record`, where the archive walk read their feature numbers.
     pub(in crate::design_v11) fn sweep_sources(
         &self,
         record: &records::Feature,
     ) -> [Option<&'_ records::Feature>; 2] {
-        let exact = self.objects.witnessed.exact_profiles;
-        let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
-        let Some(sweep) = self.lane(|lane| walked(lane).is_some()).and_then(walked) else {
+        let Some(sweep) = self.walked_sweep(record) else {
             return [None, None];
         };
         [sweep.section, sweep.path].map(|source| self.record_beside(record, source?))
@@ -361,6 +369,29 @@ impl Read<'_> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.bodies(&lane.id, &span)
+    }
+
+    /// The numbers of the child features that the object of `record` names, in
+    /// stored order.
+    pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let Some(number) = record.source_value() else {
+            return Vec::new();
+        };
+        let lanes = self.lanes.iter();
+        let mut children = lanes.map(|lane| exact.children(&lane.id, number));
+        let children = children.find(|children| !children.is_empty());
+        children.unwrap_or_default().to_vec()
+    }
+
+    /// The edges that the object of the planar surface `record` names.
+    pub(in crate::design_v11) fn surface_edges(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.edges_in(&lane.id, &span)
     }
 
     /// The `FACE_ID_2001` list of the one face of this part that the object
