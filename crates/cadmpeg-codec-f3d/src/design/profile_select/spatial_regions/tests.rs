@@ -17,6 +17,10 @@ use super::{
 };
 use crate::ids::neutral_spatial_sketch_curve_id;
 use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::records::sketch_relations::SketchRelationOperand;
+use crate::records::topology::extrude_selection::{
+    DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember,
+};
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -268,11 +272,61 @@ fn bound(
     bound_at(regions, normal, 0.0, TravelSides::One(end))
 }
 
+/// `geometry`, a line or a circle, moved by `height` along z.
+fn lifted(geometry: &SpatialSketchGeometry, height: f64) -> SpatialSketchGeometry {
+    let up = |point: Point3| Point3::new(point.x, point.y, point.z + height);
+    match geometry {
+        SpatialSketchGeometry::Line { start, end } => {
+            SpatialSketchGeometry::line(up(start.get()), up(end.get())).unwrap()
+        }
+        SpatialSketchGeometry::Circle { center, radius, .. } => SpatialSketchGeometry::circle(
+            up(center.get()),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Length::new(radius.get()).unwrap(),
+        )
+        .unwrap(),
+        _ => panic!("a line or a circle"),
+    }
+}
+
+/// [`bound`] with the curves at `height` over the Sketch plane and an Extrude
 fn bound_at(
     regions: &[Vec<Vec<(u32, u32)>>],
     normal: Vector3,
     height: f64,
     sides: TravelSides,
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let (mut sketch, mut entities, identities) = fixture();
+    for profile in &mut sketch.profiles {
+        profile.normal = cadmpeg_ir::units::UnitVector3::normalized(normal).unwrap();
+        profile.origin =
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap();
+    }
+    for entity in &mut entities {
+        entity.geometry = lifted(&entity.geometry, height);
+    }
+    bound_in((sketch, entities, identities), regions, sides, (&[], &[]))
+}
+
+/// The profile that an Extrude with the region selection `regions` and the
+/// selection groups `selected` binds in a Sketch, as in [`bound`].
+fn bound_in(
+    (sketch, entities, identities): (
+        SpatialSketch,
+        Vec<SpatialSketchEntity>,
+        Vec<SketchCurveIdentity>,
+    ),
+    regions: &[Vec<Vec<(u32, u32)>>],
+    sides: TravelSides,
+    selected: (
+        &[DesignExtrudeSelectionGroup],
+        &[DesignExtrudeSelectionMember],
+    ),
 ) -> (
     crate::design::profiles::ProfileRef,
     bool,
@@ -287,12 +341,6 @@ fn bound_at(
         DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
     };
 
-    let (mut sketch, entities, identities) = fixture();
-    for profile in &mut sketch.profiles {
-        profile.normal = cadmpeg_ir::units::UnitVector3::normalized(normal).unwrap();
-        profile.origin =
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap();
-    }
     let operand = operand(regions);
     let mut placement = crate::test_support::region_selection::sketch_placement();
     placement.entity_id = operand.entity_id.clone();
@@ -317,8 +365,8 @@ fn bound_at(
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
             &ExtrudeBindInputs {
-                groups: &[],
-                members: &[],
+                groups: selected.0,
+                members: selected.1,
                 sketches: &[],
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
@@ -379,15 +427,97 @@ fn an_extrude_binds_the_profile_of_the_spatial_sketch_that_its_operand_names() {
 
     let (profile, inferred, losses) = bound(&[square(), vec![vec![(5, 0)]]], UP);
     assert_eq!(profile, profiles(vec![0, 1]));
+    assert!(inferred, "no transition certifies the profiles");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureSpatialProfileTransitionAssumed.kind()
+    );
+    assert!(loss.message.contains("selects several profiles"));
+}
+
+#[test]
+fn a_profile_inside_another_selected_profile_leaves_the_pick_native() {
+    use crate::design::profiles::ProfileRef;
+    let (mut sketch, entities, identities) = fixture();
+    let mut inner = sketch.profiles[0].clone();
+    inner.boundary = [(7, 70), (8, 80), (9, 90), (10, 100)]
+        .map(|(primary, secondary)| SpatialSketchEntityUse {
+            entity: neutral_spatial_sketch_curve_id(&sketch.id, primary, secondary),
+            reversed: false,
+        })
+        .to_vec();
+    sketch.profiles.push(inner);
+    let (profile, inferred, losses) = bound_in(
+        (sketch, entities, identities),
+        &[
+            vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]],
+            vec![vec![(7, 70), (8, 80), (9, 90), (10, 100)]],
+        ],
+        TravelSides::One(crate::test_support::extrusion::distance(1.0)),
+        (&[], &[]),
+    );
+    assert!(matches!(profile, ProfileRef::SpatialSketchSelection { .. }));
     assert!(!inferred, "the pick stays native");
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
     };
     assert_eq!(
         loss.code,
-        F3dLossCode::FeatureProfileRegionUnresolved.kind()
+        crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.kind()
     );
-    assert!(loss.message.contains("selects the profiles [0, 1]"));
+    assert!(loss.message.contains("selects the profiles [0, 3]"));
+}
+
+#[test]
+fn the_stored_rings_select_the_profiles_before_a_selection_group() {
+    use crate::design::profile_select::tests::resolution_rules::{extrude_group, make_member};
+    use crate::design::profiles::ProfileRef;
+    let square = || vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]];
+    let circle = || vec![vec![(5, 0)]];
+    let curve = |primary_id| SketchRelationOperand::Curve {
+        record_index: 5,
+        primary_id,
+        secondary_id: 0,
+    };
+    for (name, geometry, regions, expected) in [
+        (
+            "identities of no curve",
+            None,
+            vec![square(), circle()],
+            vec![0, 1],
+        ),
+        (
+            "identities of a curve that no ring names",
+            Some(curve(5)),
+            vec![square()],
+            vec![0],
+        ),
+        (
+            "rings of no profile",
+            Some(curve(5)),
+            vec![vec![vec![(1, 0), (2, 0)]]],
+            vec![1],
+        ),
+    ] {
+        let (sketch, entities, identities) = fixture();
+        let id = sketch.id.clone();
+        let members = [(0, 201), (1, 202)]
+            .map(|(ordinal, record)| make_member(9, ordinal, record, geometry.clone()));
+        let (profile, _, _) = bound_in(
+            (sketch, entities, identities),
+            &regions,
+            TravelSides::One(crate::test_support::extrusion::distance(1.0)),
+            (&[extrude_group(vec![201, 202])], &members),
+        );
+        assert_eq!(
+            profile,
+            ProfileRef::spatial_sketch_profiles(id, expected).unwrap(),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -411,6 +541,14 @@ fn a_profile_off_the_sketch_plane_reports_the_assumed_start() {
             losses.iter().filter(|loss| loss.code == code).count(),
             usize::from(assumed),
             "{height} {sides:?}"
+        );
+        let mut several = square;
+        several.push(vec![vec![(5, 0)]]);
+        let (_, _, losses) = bound_at(&several, UP, height, sides.clone());
+        assert_eq!(
+            losses.iter().filter(|loss| loss.code == code).count(),
+            usize::from(assumed),
+            "several profiles, {height} {sides:?}"
         );
     }
 }

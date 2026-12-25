@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Planar curve members of a sketch: the record grammar and its retained values.
 
+use std::collections::HashMap;
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
+use super::spline::verify_endpoint_points;
 use super::stored_curve::{stored_curve, width, StoredCurve};
-use super::{PmDcSketchEntityKind, PmDcSketchEntityPayload};
+use super::{PmDcSketchEntity, PmDcSketchEntityKind, PmDcSketchEntityPayload};
 use crate::pmdc::{content_header, reference_list, PmDcReferenceList};
 use crate::reader::Cursor;
 
@@ -111,6 +115,29 @@ pub(crate) fn parse(
 }
 
 impl MemberCurveRecord {
+    fn clamped_polynomial_curve(
+        &self,
+        entity: &PmDcSketchEntity,
+        entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+    ) -> Option<PcurveNurbs> {
+        if self.state != 0 {
+            return None;
+        }
+        let MemberCurveBody::Curve(curve) = &self.body else {
+            return None;
+        };
+        if curve.form != 1 || curve.values != [1, 1] || curve.terminal_value != FiniteReal::ZERO {
+            return None;
+        }
+        let [first, last] = self.points.references() else {
+            return None;
+        };
+        let nurbs = curve.domain_curve().ok()?;
+        let poles = [*curve.poles.first()?, *curve.poles.last()?];
+        verify_endpoint_points(entity, [*first, *last], poles, nurbs.periodic(), entities).ok()?;
+        Some(nurbs)
+    }
+
     pub(super) fn native_loss_code(&self) -> crate::loss::InventorLossCode {
         match &self.body {
             MemberCurveBody::Curve(curve)
@@ -137,6 +164,31 @@ impl MemberCurveRecord {
             }
         }
     }
+}
+
+pub(crate) fn resolved_curve(
+    entity: &PmDcSketchEntity,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Option<PcurveNurbs> {
+    if entity.identity.type_id != crate::record_identity::RecordTypeId::from_bytes(TYPE) {
+        return None;
+    }
+    let PmDcSketchEntityKind::MemberCurve { data } = &entity.kind else {
+        return None;
+    };
+    data.clamped_polynomial_curve(entity, entities)
+}
+
+pub(super) fn native_reason(
+    entity: &PmDcSketchEntity,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Option<&'static str> {
+    let PmDcSketchEntityKind::MemberCurve { data } = &entity.kind else {
+        return None;
+    };
+    resolved_curve(entity, entities)
+        .is_none()
+        .then(|| data.native_reason())
 }
 
 #[cfg(test)]

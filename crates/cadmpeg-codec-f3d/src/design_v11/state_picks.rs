@@ -417,7 +417,7 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
             body_tails,
             ..
         } = request.inputs;
-        let prefix = history_prefix(request.scope_definition.as_str());
+        let prefix = crate::ids::history_prefix(request.scope_definition.as_str());
         let identities = body_identity::collect(records, body_tails, head_consumed);
         Self {
             document,
@@ -1184,13 +1184,6 @@ fn unbound_tail_nodes(
             named && pick.resolved.is_none()
         })
         .count()
-}
-
-fn history_prefix(definition: &str) -> String {
-    match crate::ids::member_definition_key(definition) {
-        Some(key) => format!("{key}@"),
-        None => crate::ids::document_prefix(definition).to_owned(),
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

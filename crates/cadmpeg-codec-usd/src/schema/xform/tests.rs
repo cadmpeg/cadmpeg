@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{local_transform, Affine, XformError};
+use super::{local_transform, XformError};
 use crate::schema::tests::with_prim;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::transform::Transform;
 
 const EPS_MATRIX: f64 = 1e-12;
 
-fn apply(matrix: &Affine, [x, y, z]: [f64; 3]) -> [f64; 3] {
-    matrix.map(|row| row[0] * x + row[1] * y + row[2] * z + row[3])
+fn apply(matrix: Transform, [x, y, z]: [f64; 3]) -> [f64; 3] {
+    let point = matrix.apply_point(Point3::new(x, y, z)).unwrap().get();
+    [point.x, point.y, point.z]
 }
 
 #[track_caller]
 fn assert_maps(attributes: &str, from: [f64; 3], to: [f64; 3]) {
     with_prim(attributes, |prim, issues| {
-        let point = apply(&local_transform(prim, issues).unwrap().matrix, from);
+        let point = apply(local_transform(prim, issues).unwrap().matrix, from);
         for (actual, expected) in point.iter().zip(to) {
             assert!((actual - expected).abs() <= EPS_MATRIX, "{point:?} {to:?}");
         }
@@ -25,8 +28,8 @@ fn the_first_op_is_outermost() {
         "double3 xformOp:translate = (10, 0, 0)\nfloat3 xformOp:rotateXYZ = (90, 90, 0)\nuniform token[] xformOpOrder = [\"xformOp:translate\", \"xformOp:rotateXYZ\"]",
         |prim, issues| {
             let local = local_transform(prim, issues).unwrap();
-            let x = apply(&local.matrix, [1.0, 0.0, 0.0]);
-            let y = apply(&local.matrix, [0.0, 1.0, 0.0]);
+            let x = apply(local.matrix, [1.0, 0.0, 0.0]);
+            let y = apply(local.matrix, [0.0, 1.0, 0.0]);
             for (actual, expected) in x.iter().zip([10.0, 0.0, -1.0]).chain(y.iter().zip([11.0, 0.0, 0.0])) {
                 assert!((actual - expected).abs() <= EPS_MATRIX);
             }
@@ -57,7 +60,7 @@ fn a_matrix_op_is_transposed_and_divided_by_w() {
     with_prim(
         "matrix4d xformOp:transform = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (3, 0, 0, 2))\nuniform token[] xformOpOrder = [\"xformOp:transform\"]",
         |prim, issues| {
-            let point = apply(&local_transform(prim, issues).unwrap().matrix, [1.0, 0.0, 0.0]);
+            let point = apply(local_transform(prim, issues).unwrap().matrix, [1.0, 0.0, 0.0]);
             assert_eq!(point, [2.0, 0.0, 0.0]);
         },
     );
@@ -88,7 +91,7 @@ fn a_valueless_op_is_the_identity_and_a_reset_is_first() {
         |prim, issues| {
             let local = local_transform(prim, issues).unwrap();
             assert!(local.resets_stack);
-            assert_eq!(apply(&local.matrix, [1.0, 1.0, 1.0]), [2.0, 3.0, 4.0]);
+            assert_eq!(apply(local.matrix, [1.0, 1.0, 1.0]), [2.0, 3.0, 4.0]);
         },
     );
     with_prim(
@@ -98,6 +101,19 @@ fn a_valueless_op_is_the_identity_and_a_reset_is_first() {
                 local_transform(prim, issues),
                 Err(XformError::Malformed(_))
             ));
+        },
+    );
+}
+
+#[test]
+fn an_op_stack_that_overflows_is_not_read() {
+    with_prim(
+        "double3 xformOp:scale = (1e200, 1, 1)\ndouble3 xformOp:scale:more = (1e200, 1, 1)\nuniform token[] xformOpOrder = [\"xformOp:scale\", \"xformOp:scale:more\"]",
+        |prim, issues| {
+            assert_eq!(
+                local_transform(prim, issues),
+                Err(XformError::Unread("the op stack is not finite".to_owned()))
+            );
         },
     );
 }

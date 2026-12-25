@@ -29,7 +29,6 @@ use crate::units::Tolerances;
 
 use super::frames::values_frame;
 use super::index::DesignIndex;
-use super::names::derived_kinds;
 use super::records::MemberKey;
 use super::sketch_shape::EntityShape;
 use super::{Held, Holder};
@@ -628,11 +627,7 @@ fn picks_whole_frame(index: &DesignIndex<'_>, pick: &Picked) -> bool {
 fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
-            kinds.len() == 1
-                && kinds
-                    .first()
-                    .is_some_and(|kind| matches!(kind, NameKind::Edge | NameKind::Curve))
+            matches!(name.kind(), Some(NameKind::Edge | NameKind::Curve))
         }
         PickTarget::SketchEntity(entity) => index
             .sketch_entities

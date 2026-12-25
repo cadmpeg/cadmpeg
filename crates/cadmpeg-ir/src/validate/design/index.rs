@@ -21,7 +21,6 @@ use crate::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget, 
 use crate::ids::ProductDefinitionId;
 use cadmpeg_core::graph::keyed_cycles;
 
-use super::names::mentioned_features;
 use super::records::{entering_at, DesignRecords, MemberKey, PositionKey};
 use super::{Held, Holder};
 
@@ -129,11 +128,7 @@ impl<'a> DesignIndex<'a> {
                         }
                     }
                     if let PickTarget::Entity(name) = &pick.target {
-                        found.extend(
-                            mentioned_features(name)
-                                .into_iter()
-                                .map(crate::design::ids::FeatureId::as_str),
-                        );
+                        found.extend(name.features().map(crate::design::ids::FeatureId::as_str));
                     }
                 }
             }

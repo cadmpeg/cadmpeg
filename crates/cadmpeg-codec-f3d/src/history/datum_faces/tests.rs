@@ -5,9 +5,9 @@ use crate::history_records::{
     AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
 };
 use crate::records::dimensions::DesignRecipeReference;
-use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::{Located, RecordedValue};
+use crate::records::identity::RecordedValue;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
@@ -33,18 +33,7 @@ fn scope(kind: DesignFeatureKind, record: u32, state: Option<i64>) -> DesignPara
 }
 
 fn timeline(records: [u64; 2]) -> DesignFeatureTimeline {
-    DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream(STREAM, 0),
-        DesignTimelineFrame::test_items(
-            0,
-            records.map(|value| Located { value, offset: 0 }).to_vec(),
-        ),
-        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(1).unwrap(),
-        0,
-        std::num::NonZeroU64::new(1).unwrap(),
-    )
-    .unwrap()
+    crate::design::test_support::timeline_with(STREAM, 0, 1, 0, 1, &records)
 }
 
 fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubentityTag {

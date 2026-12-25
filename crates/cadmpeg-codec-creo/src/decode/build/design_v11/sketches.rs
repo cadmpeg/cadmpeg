@@ -53,7 +53,7 @@ use crate::decode::sketch_ids::{
     sketch_feature_id,
 };
 use crate::decode::uniqueness::exactly_one;
-use crate::loss::{CreoLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::CreoLossCode;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");
@@ -254,10 +254,7 @@ impl Dropped {
                 "Section relations name a parameter that states no quantity; they state the value that the relation stores, or no value",
             ),
         ] {
-            losses.extend(
-                ids.chunks(NAMED_INSTANCES_PER_NOTE)
-                    .map(|ids| code.note(format!("{text}: {}", ids.join(", ")))),
-            );
+            losses.extend(code.notes_naming(text, &ids));
         }
     }
 }

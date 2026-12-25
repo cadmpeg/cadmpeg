@@ -66,6 +66,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterProductMarkerOmitted,
     WriterPositionHistoryBaked,
     WriterMirrorPlaneBaked,
+    /// A sketch keeps its stored plane, because the frame of the datum plane that it names is not the frame of the sketch, the writer did not write that datum plane, or the plane or face that it names only turns or moves it.
+    WriterSketchPlaneBaked,
     WriterPlaneComponentOmitted,
     WriterSuppressedOccurrenceOmitted,
     WriterSuppressedComponentOmitted,
@@ -126,6 +128,7 @@ impl SolidcraftLossCode {
         Self::WriterProductMarkerOmitted,
         Self::WriterPositionHistoryBaked,
         Self::WriterMirrorPlaneBaked,
+        Self::WriterSketchPlaneBaked,
         Self::WriterPlaneComponentOmitted,
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
@@ -186,6 +189,7 @@ impl SolidcraftLossCode {
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
             Self::WriterMirrorPlaneBaked => "writer.mirror-plane-baked",
+            Self::WriterSketchPlaneBaked => "writer.sketch-plane-baked",
             Self::WriterPlaneComponentOmitted => "writer.plane-component-omitted",
             Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
             Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
@@ -247,6 +251,7 @@ impl SolidcraftLossCode {
             | Self::WriterSketchJointAssumed
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
+            | Self::WriterSketchPlaneBaked
             | Self::WriterPlaneComponentOmitted
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
@@ -279,6 +284,7 @@ impl SolidcraftLossCode {
             | Self::WriterProductMarkerOmitted
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
+            | Self::WriterSketchPlaneBaked
             | Self::WriterPlaneComponentOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
@@ -393,6 +399,7 @@ mod tests {
                 "writer.product-marker-omitted",
                 "writer.position-history-baked",
                 "writer.mirror-plane-baked",
+                "writer.sketch-plane-baked",
                 "writer.plane-component-omitted",
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",

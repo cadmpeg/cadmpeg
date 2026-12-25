@@ -7,16 +7,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::edit::{DependencyEdgeKind, DependencyNode, DesignDependencies};
 use cadmpeg_ir::design::feature::OperationFamily;
-use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::design::names::{
     CodecName, GenerationRole, Generator, InstanceIndex, NameEntry, NameKind, NameTable,
     NativeName, NativeNameValue, TopoName,
 };
-use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+use cadmpeg_ir::design::refs::{EntityRef, Position};
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::FaceId;
@@ -26,8 +26,7 @@ use cadmpeg_ir::CadIr;
 use super::classes;
 use super::placements::FACES;
 use super::producers::face_tags;
-use super::selections::kind as kind_of;
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::naming_report::{NamingReport, NamingReports, ReportMember, ReportResult};
 use crate::native::feature_tree::BODY_CLASSES;
 use crate::native::inline_location::{self, LocationNode};
@@ -37,6 +36,8 @@ use crate::sketch::record::SketchRecord;
 
 const SOLID: &str = "Solid";
 const SURFACE_SOLID: &str = "SurfaceSolid";
+const TOPO_STORAGE: &str = "CATSHM_FeatForTopoStorage";
+const SHEET_WALL: &str = "CATSmd_Wall";
 const WIRES: &str = "Skt2DWire";
 const BLENDS: [&str; 4] = ["EdgeFillet", "TritangentFillet", "FaceFillet", "Chamfer"];
 const PATTERNS: [&str; 2] = ["RectPattern", "CircPattern"];
@@ -167,6 +168,10 @@ pub(super) struct Names<'r, 'a> {
     stated: Stated,
     elements: HashMap<(u32, i32), Element>,
     recorded: HashMap<u32, Element>,
+    /// The unique element of each projected, intersected, or offset sketch set.
+    projected_sets: HashMap<u32, Element>,
+    /// The unique feature whose `_FtrList` holds each `CATSHM_FeatForTopoStorage`.
+    shm_owners: HashMap<u32, Option<u32>>,
     report: Option<Report<'r>>,
     solids: HashMap<u32, Option<FeatureId>>,
     unread: usize,
@@ -264,6 +269,7 @@ impl<'r, 'a> Names<'r, 'a> {
         let mut recorded = elements(sketches, entities, stored_elements);
         let elements_by_number = numbered(named, graph, sketches, &recorded);
         recorded.extend(elements(sketches, entities, projected_elements));
+        let (shm_owners, projected_sets) = indexed_children(named, graph, &recorded);
         let mut names = Self {
             ctx,
             named,
@@ -271,6 +277,8 @@ impl<'r, 'a> Names<'r, 'a> {
             stated,
             elements: elements_by_number,
             recorded,
+            projected_sets,
+            shm_owners,
             report: None,
             solids: HashMap::new(),
             unread: reports.unread,
@@ -289,13 +297,22 @@ impl<'r, 'a> Names<'r, 'a> {
             assumed: BTreeSet::new(),
         };
         names.solids = names.stored_solids();
-        let mut solids = reports.read.iter().filter_map(|it| names.report_of(it));
-        let first = solids.next();
-        let others = solids.count();
-        if others == 0 {
-            names.report = first;
+        let mut all = reports
+            .read
+            .iter()
+            .map(|it| names.report_of(it))
+            .collect::<Vec<_>>();
+        let solid_count = all.iter().filter(|it| !it.solids.is_empty()).count();
+        if solid_count == 1 {
+            names.report = all.into_iter().find(|it| !it.solids.is_empty());
+        } else if solid_count == 0 && all.len() == 1 {
+            names.report = all.pop();
         } else {
-            names.unread += others + 1;
+            names.unread += if solid_count > 1 {
+                solid_count
+            } else {
+                all.len()
+            };
         }
         let Some(report) = &names.report else {
             return names;
@@ -335,7 +352,8 @@ impl<'r, 'a> Names<'r, 'a> {
             .collect();
     }
 
-    fn report_of(&self, report: &'r NamingReport) -> Option<Report<'r>> {
+    /// `report` indexed by its solids, if any.
+    fn report_of(&self, report: &'r NamingReport) -> Report<'r> {
         let mut solids = HashMap::new();
         let mut last = HashMap::new();
         for result in &report.results {
@@ -347,7 +365,7 @@ impl<'r, 'a> Names<'r, 'a> {
                 last.extend(record.object.owner_entity_id().map(|owner| (owner, result)));
             }
         }
-        (!solids.is_empty()).then_some(Report {
+        Report {
             stored: report,
             entities: report
                 .results
@@ -356,7 +374,7 @@ impl<'r, 'a> Names<'r, 'a> {
                 .collect(),
             solids,
             last,
-        })
+        }
     }
 
     fn stored_solids(&self) -> HashMap<u32, Option<FeatureId>> {
@@ -620,7 +638,7 @@ impl<'r, 'a> Names<'r, 'a> {
             assumed: label.partial || label.assumed,
             selected: Selected::Entity {
                 maker: if keep_maker {
-                    maker(&label.name).cloned()
+                    label.name.feature().cloned()
                 } else {
                     None
                 },
@@ -807,7 +825,7 @@ impl<'r, 'a> Names<'r, 'a> {
             Some(Cell::Entity(entity)) => Some(Side {
                 assumed: entity.partial || entity.assumed,
                 selected: Selected::Entity {
-                    maker: maker(&entity.name).cloned(),
+                    maker: entity.name.feature().cloned(),
                     name: entity.name.clone(),
                 },
             }),
@@ -837,10 +855,21 @@ impl<'r, 'a> Names<'r, 'a> {
     ) -> Option<Rc<Cell>> {
         let (nodes, entities) = self.nodes(location)?;
         let mut kinds = vec![None; nodes.len()];
+        let mut keys = nodes
+            .iter()
+            .map(|node| node.key.as_ref())
+            .collect::<Vec<_>>();
         kinds[0] = Some(kind);
         for (index, node) in nodes.iter().enumerate() {
             let kind = kinds[index]?;
             let kind = self.source_kind(entities[index], kind, node.children.len());
+            if node.kind == Kind::Thickness {
+                if let [child] = node.children.as_slice() {
+                    if nodes[*child].kind == Kind::Entity && nodes[*child].key.is_empty() {
+                        keys[*child] = node.key.as_ref();
+                    }
+                }
+            }
             for child in &node.children {
                 if kinds[*child].is_none() {
                     let own = entities[*child].and_then(|entity| self.own_kind(entity));
@@ -856,12 +885,35 @@ impl<'r, 'a> Names<'r, 'a> {
                 .iter()
                 .map(|child| cells.get(*child)?.as_ref())
                 .collect::<Option<Vec<_>>>()?;
-            let cell = match entities[index] {
-                Some(entity) => self.cell(entity, &node.key, &sources, kinds[index]?, room),
-                None => {
+            let child_entities = node
+                .children
+                .iter()
+                .map(|child| entities[*child])
+                .collect::<Vec<_>>();
+            let cell = match (node.kind, entities[index]) {
+                (Kind::Entity, Some(entity)) => self.cell(
+                    entity,
+                    keys[index],
+                    &sources,
+                    &child_entities,
+                    kinds[index]?,
+                    room,
+                ),
+                (Kind::Merged, None) => {
                     let raw = sources.iter().copied().map(Rc::as_ref).collect::<Vec<_>>();
                     merged(None, &raw, room).map(Rc::new)
                 }
+                (Kind::Thickness, None) => match (node.children.as_slice(), sources.as_slice()) {
+                    ([child], [source]) if nodes[*child].kind == Kind::Entity => {
+                        if nodes[*child].key.is_empty() {
+                            Some(Rc::clone(source))
+                        } else {
+                            Some(assume_shared(source))
+                        }
+                    }
+                    _ => None,
+                },
+                _ => None,
             };
             cells[index] = Some(cell.unwrap_or_else(|| Rc::new(Cell::Unnamed)));
         }
@@ -888,7 +940,7 @@ impl<'r, 'a> Names<'r, 'a> {
             .iter()
             .map(|node| match node.kind {
                 Kind::Entity => listed.next().copied().map(Some),
-                Kind::Merged => Some(None),
+                Kind::Merged | Kind::Thickness => Some(None),
             })
             .collect::<Option<Vec<_>>>()?;
         listed.next().is_none().then_some((nodes, entities))
@@ -975,7 +1027,8 @@ impl<'r, 'a> Names<'r, 'a> {
     }
 
     fn reported(&self, member: &ReportMember, room: &mut usize) -> Option<Rc<Cell>> {
-        let entity = *self.report.as_ref()?.entities.get(&member.result)?;
+        let report = self.report.as_ref()?;
+        let entity = *report.entities.get(&member.result)?;
         let key = member.key.text()?;
         let unnamed = Rc::new(Cell::Unnamed);
         let sources = member
@@ -988,15 +1041,29 @@ impl<'r, 'a> Names<'r, 'a> {
                     .unwrap_or(&unnamed)
             })
             .collect::<Vec<_>>();
+        let child_entities = member
+            .sources
+            .iter()
+            .map(|source| {
+                let source = report.stored.members.get(source)?;
+                report.entities.get(&source.result).copied()
+            })
+            .collect::<Vec<_>>();
         let kind = self.own_kind(entity).unwrap_or(NameKind::Face);
-        self.cell(entity, &key, &sources, kind, room)
+        self.cell(entity, &key, &sources, &child_entities, kind, room)
             .filter(|cell| !matches!(cell.as_ref(), Cell::Unnamed))
     }
 
+    /// The record that makes the cells of `entity`. A solid or a sheet-metal
+    /// topology store stands for its owner.
     fn maker(&self, entity: u32) -> Option<&'r NamedRecord<'a>> {
         let record = self.named.record(self.graph, entity)?;
         if matches!(record.class(), SOLID | SURFACE_SOLID) {
             let owner = record.object.owner_entity_id()?;
+            return self.named.record(self.graph, owner);
+        }
+        if record.class() == TOPO_STORAGE {
+            let owner = self.shm_owners.get(&entity).copied().flatten()?;
             return self.named.record(self.graph, owner);
         }
         Some(record)
@@ -1007,6 +1074,7 @@ impl<'r, 'a> Names<'r, 'a> {
         entity: u32,
         key: &str,
         sources: &[&Rc<Cell>],
+        child_entities: &[Option<u32>],
         kind: NameKind,
         room: &mut usize,
     ) -> Option<Rc<Cell>> {
@@ -1026,11 +1094,7 @@ impl<'r, 'a> Names<'r, 'a> {
         }
         let entity = record.entity.entity_id;
         if classes::is_sketch(class) || class == WIRES {
-            let element = key
-                .parse()
-                .ok()
-                .and_then(|number| self.elements.get(&(entity, number)));
-            return Some(Rc::new(Cell::Element(element.cloned())));
+            return Some(Rc::new(self.sketch_element(entity, key, child_entities)));
         }
         if class == classes::AXIS_SYSTEM {
             let plane = match key {
@@ -1057,6 +1121,27 @@ impl<'r, 'a> Names<'r, 'a> {
             self.edge_or_vertex(&made, &sources, room)
         }
         .map(Rc::new)
+    }
+
+    /// The element of `sketch` with `key`, or the unique element of the
+    /// projected, intersected, or offset set that an empty-key node wraps.
+    fn sketch_element(&self, sketch: u32, key: &str, children: &[Option<u32>]) -> Cell {
+        if key.is_empty() {
+            if let [Some(child)] = children {
+                if let Some(element) = self
+                    .projected_sets
+                    .get(child)
+                    .filter(|element| element.sketch == sketch)
+                {
+                    return Cell::Element(Some(element.clone()));
+                }
+            }
+        }
+        let element = key
+            .parse()
+            .ok()
+            .and_then(|number| self.elements.get(&(sketch, number)));
+        Cell::Element(element.cloned())
     }
 
     fn stored_face(
@@ -1154,10 +1239,14 @@ impl<'r, 'a> Names<'r, 'a> {
                 let role = role(class, key, true)?;
                 of_element(NameKind::Face, feature, Some(role), element.as_ref(), room)
             }
-            ([_], []) if matches!(class, "Shell" | "ThickSurface") => {
+            ([_], [])
+                if matches!(class, "Shell" | "ThickSurface")
+                    || classes::SHEET_METAL.contains(&class) =>
+            {
+                let role = role(class, key, true).unwrap_or(other);
                 let offset = |mut names: Vec<TopoName>| {
                     let of = Generator::Entity(Box::new(names.swap_remove(0)));
-                    generated(Some(other.clone()), Some(of))
+                    generated(Some(role.clone()), Some(of))
                 };
                 made_from(&faces, room, offset, offset)
             }
@@ -1335,8 +1424,7 @@ impl<'r, 'a> Names<'r, 'a> {
         let Some((set, position)) = self.stated.features.get(&user).and_then(place) else {
             return true;
         };
-        mentioned(name)
-            .into_iter()
+        name.features()
             .filter_map(place)
             .all(|(in_set, at)| in_set != set || at < position)
     }
@@ -1470,11 +1558,68 @@ impl<'r, 'a> Names<'r, 'a> {
                 losses.push(code.note(format!(
                     "{} {statement}: {}",
                     records.len(),
-                    identity_statement(&records),
+                    NamedCount::of(&records),
                 )));
             }
         }
     }
+}
+
+/// The unique owning feature of each `CATSHM_FeatForTopoStorage`, and the
+/// unique decoded element of each projected, intersected, or offset sketch set.
+fn indexed_children(
+    named: &NamedRecords<'_>,
+    graph: &str,
+    recorded: &HashMap<u32, Element>,
+) -> (HashMap<u32, Option<u32>>, HashMap<u32, Element>) {
+    let mut shm_links = Vec::new();
+    let mut projected_sets = HashMap::new();
+    for graph_record in named.graphs().iter().filter(|it| it.id == graph) {
+        for record in named.records(graph_record) {
+            let class = record.class();
+            if matches!(class, "ShortBrpLocation" | "BrpLocation" | TOPO_STORAGE) {
+                continue;
+            }
+            let members = record.fields().entities("_FtrList");
+            if is_projection_set(class) {
+                let mut found = members.iter().filter_map(|id| recorded.get(id));
+                if let (Some(only), None) = (found.next(), found.next()) {
+                    projected_sets.insert(record.entity.entity_id, only.clone());
+                }
+                continue;
+            }
+            for &member in members {
+                if named
+                    .record(graph, member)
+                    .is_some_and(|target| target.class() == TOPO_STORAGE)
+                {
+                    shm_links.push((member, record.entity.entity_id));
+                }
+            }
+        }
+    }
+    (
+        cadmpeg_core::decode::unique_index(shm_links),
+        projected_sets,
+    )
+}
+
+fn is_projection_set(class: &str) -> bool {
+    matches!(
+        class,
+        "R21ProjectedGeometrySet"
+            | "R7ProjectedGeometrySet"
+            | "R6ProjectedGeometrySet"
+            | "Projected3DGeometrySet"
+            | "ProjectedGeomSet"
+            | "R21IntersectedGeometrySet"
+            | "R7IntersectedGeometrySet"
+            | "R6IntersectedGeometrySet"
+            | "Intersected3DGeometrySet"
+            | "IntersectedGeomSet"
+            | "OffsetGeometrySet"
+            | "Offset"
+    )
 }
 
 fn readers(named: &NamedRecords<'_>, graph: &str, bodies: &[Vec<u32>]) -> HashMap<u32, u32> {
@@ -1691,12 +1836,32 @@ fn stored(kind: NameKind, feature: &FeatureId, index: u32) -> TopoName {
     }
 }
 
+fn assume_shared(cell: &Rc<Cell>) -> Rc<Cell> {
+    match cell.as_ref() {
+        Cell::Entity(entity) if !entity.assumed => Rc::new(Cell::Entity(Entity {
+            name: entity.name.clone(),
+            origin: entity.origin.clone(),
+            kind: entity.kind,
+            partial: entity.partial,
+            assumed: true,
+            nodes: entity.nodes,
+            depth: entity.depth,
+        })),
+        _ => Rc::clone(cell),
+    }
+}
+
 fn role(class: &str, key: &str, derived: bool) -> Option<GenerationRole> {
     let extrudes = matches!(class, "Pad" | "Pocket");
+    let wall = class == SHEET_WALL;
+    let sheet = classes::SHEET_METAL.contains(&class);
     match (key, derived) {
         ("0", true) if extrudes => Some(GenerationRole::Side),
         ("1", false) if extrudes => Some(GenerationRole::Start),
         ("2", false) if extrudes => Some(GenerationRole::End),
+        ("0", _) if sheet => Some(GenerationRole::Side),
+        ("1", _) if wall => Some(GenerationRole::Start),
+        ("2", _) if wall => Some(GenerationRole::End),
         _ => numbered_role(key),
     }
 }
@@ -1802,7 +1967,7 @@ fn made_from(
     *room = room.checked_sub(nodes)?;
     let name = name(sources.iter().map(|it| it.name.clone()).collect());
     Some(Cell::Entity(Entity {
-        kind: kind_of(&name),
+        kind: name.kind(),
         name,
         partial: sources.iter().any(|it| it.partial),
         assumed: sources.iter().any(|it| it.assumed),
@@ -1812,63 +1977,12 @@ fn made_from(
     }))
 }
 
-fn maker(name: &TopoName) -> Option<&FeatureId> {
-    match name {
-        TopoName::Generated { feature, .. }
-        | TopoName::Instance { feature, .. }
-        | TopoName::Blend { feature, .. }
-        | TopoName::Modified { feature, .. } => Some(feature),
-        TopoName::Split { feature, .. } | TopoName::Merged { feature, .. } => feature.as_ref(),
-        TopoName::Bounded { .. } | TopoName::Meeting { .. } | TopoName::Root { .. } => None,
-    }
-}
-
-fn mentioned(name: &TopoName) -> Vec<&FeatureId> {
-    let mut features = Vec::new();
-    let mut open = vec![name];
-    while let Some(name) = open.pop() {
-        match name {
-            TopoName::Generated {
-                feature, generator, ..
-            } => {
-                features.push(feature);
-                if let Some(Generator::Entity(of)) = generator {
-                    open.push(of);
-                }
-            }
-            TopoName::Instance { feature, of, .. } | TopoName::Modified { feature, from: of } => {
-                features.push(feature);
-                open.push(of);
-            }
-            TopoName::Blend {
-                feature, between, ..
-            } => {
-                features.push(feature);
-                open.extend(between);
-            }
-            TopoName::Split { feature, from, .. } => {
-                features.extend(feature);
-                open.push(from);
-            }
-            TopoName::Merged { feature, from } => {
-                features.extend(feature);
-                open.extend(from);
-            }
-            TopoName::Bounded { faces, ends, .. } => {
-                open.extend(faces);
-                open.extend(ends);
-            }
-            TopoName::Meeting { faces, .. } => open.extend(faces),
-            TopoName::Root { .. } => {}
-        }
-    }
-    features
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Entity,
     Merged,
+    /// A thickness face wrapper of a sheet-metal node, with key `0`, `1`, or `2`.
+    Thickness,
 }
 
 #[derive(Debug, PartialEq)]
@@ -1889,6 +2003,7 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
             let (kind, after) = match after.split_at_checked(1)? {
                 ("E", after) => (Kind::Entity, after),
                 ("S", after) => (Kind::Merged, after),
+                ("T", after) => (Kind::Thickness, after),
                 _ => return None,
             };
             let index = nodes.len();
@@ -1899,9 +2014,14 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
             }
             let end = after.find(['(', ')', '#'])?;
             let (key, after) = after.split_at(end);
-            let key = match key {
-                "" => "",
-                key => key.strip_prefix(',').filter(|_| kind == Kind::Entity)?,
+            let key = match (kind, key) {
+                (Kind::Entity | Kind::Merged, "") => "",
+                (Kind::Entity, key) => key.strip_prefix(',')?,
+                (Kind::Thickness, key) => {
+                    let key = key.strip_prefix(',')?;
+                    matches!(key, "0" | "1" | "2").then_some(key)?
+                }
+                (Kind::Merged, _) => return None,
             };
             (nodes.len() < MAX_NAME_NODES).then_some(())?;
             nodes.push(Node {
@@ -1915,6 +2035,9 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
             rest = after;
         } else if let Some(after) = rest.strip_prefix(')') {
             let index = open.pop()?;
+            if nodes[index].kind == Kind::Thickness && nodes[index].children.is_empty() {
+                return None;
+            }
             closed += 1;
             nodes[index].closed = closed;
             rest = after;
@@ -1996,30 +2119,15 @@ pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
         return Ok(None);
     }
     let dependencies = ir.design_dependencies().map_err(CodecError::malformed)?;
-    let containers = Containers::new(ir);
     let mut states = HashMap::new();
     for state in scope.current.iter().filter(|it| !it.bodies.is_empty()) {
-        let features = Rc::new(held_in(&containers, &dependencies, [&state.at]));
+        let features = Rc::new(held(&dependencies, [&state.at]));
         for body in &state.bodies {
             states.insert(body.clone(), Rc::clone(&features));
         }
     }
     let geometry = &ir.geometry;
-    let bodies = geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect::<HashMap<_, _>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *bodies.get(&shell.region)?)))
-        .collect::<HashMap<_, _>>();
-    let faces = geometry
-        .faces
-        .iter()
-        .filter_map(|face| Some((&face.id, states.get(*shells.get(&face.shell)?)?)))
-        .collect::<HashMap<_, _>>();
+    let faces = geometry.body_owners().of_faces(&geometry.faces);
     let mut entries = ir.design.names.entries().clone();
     let mut dropped = Vec::new();
     for (entity, entry) in &mut entries {
@@ -2031,7 +2139,8 @@ pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
         };
         let held = faces
             .get(face)
-            .is_some_and(|features| mentioned(name).into_iter().all(|it| features.contains(it)));
+            .and_then(|body| states.get(*body))
+            .is_some_and(|features| name.features().all(|it| features.contains(it)));
         if !held {
             entry.name = None;
             dropped.push(face.as_str().to_owned());
@@ -2044,55 +2153,19 @@ pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
     Ok(Some(CatiaLossCode::DesignNamesUnstated.note(format!(
         "{} face(s) that no current state holds, or whose name mentions a feature that the state does not depend on, are stated by their native name: {}",
         dropped.len(),
-        identity_statement(&dropped),
+        NamedCount::of(&dropped),
     ))))
 }
 
-struct Containers<'i> {
-    by_id: BTreeMap<&'i ContainerId, &'i Container>,
-    ordered: HashMap<&'i FeatureId, Vec<(&'i [Member], usize)>>,
-}
-
-impl<'i> Containers<'i> {
-    fn new(ir: &'i CadIr) -> Self {
-        let mut by_id = BTreeMap::new();
-        let mut ordered = HashMap::<&'i FeatureId, Vec<(&'i [Member], usize)>>::new();
-        for container in &ir.design.containers {
-            by_id.entry(container.id()).or_insert(container);
-            let Container::Ordered { members, .. } = container else {
-                continue;
-            };
-            for (index, member) in members.iter().enumerate() {
-                if let Member::Feature(feature) = member {
-                    ordered
-                        .entry(feature)
-                        .or_default()
-                        .push((members.as_slice(), index));
-                }
-            }
-        }
-        Self { by_id, ordered }
-    }
-}
-
 pub(super) fn held<'p>(
-    ir: &CadIr,
     dependencies: &DesignDependencies,
     positions: impl IntoIterator<Item = &'p Position>,
 ) -> BTreeSet<FeatureId> {
-    let containers = Containers::new(ir);
-    held_in(&containers, dependencies, positions)
-}
-
-fn held_in<'p>(
-    containers: &Containers<'_>,
-    dependencies: &DesignDependencies,
-    positions: impl IntoIterator<Item = &'p Position>,
-) -> BTreeSet<FeatureId> {
-    let mut features = BTreeSet::new();
-    for at in positions {
-        members(containers, at, &mut features);
-    }
+    let mut features = positions
+        .into_iter()
+        .filter_map(|at| dependencies.features_at(at))
+        .flatten()
+        .collect::<BTreeSet<_>>();
     let mut open = features.iter().cloned().collect::<Vec<_>>();
     while let Some(feature) = open.pop() {
         for edge in dependencies.direct_edges(&DependencyNode::Feature(feature)) {
@@ -2106,60 +2179,6 @@ fn held_in<'p>(
         }
     }
     features
-}
-
-fn members(containers: &Containers<'_>, at: &Position, features: &mut BTreeSet<FeatureId>) {
-    let Position::After(at) = at else {
-        return;
-    };
-    let mut open = Vec::new();
-    match at {
-        Member::Container(container) => open.push(container),
-        Member::Feature(feature) => {
-            features.insert(feature.clone());
-            if let Some(holders) = containers.ordered.get(feature) {
-                for &(members, end) in holders {
-                    for member in &members[..end] {
-                        match member {
-                            Member::Feature(feature) => {
-                                features.insert(feature.clone());
-                            }
-                            Member::Container(container) => open.push(container),
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut entered = BTreeSet::new();
-    while let Some(id) = open.pop() {
-        if !entered.insert(id) {
-            continue;
-        }
-        let held: Vec<&Member> = match containers.by_id.get(id) {
-            Some(Container::Ordered {
-                members, rollback, ..
-            }) => {
-                let end = match rollback {
-                    Some(Rollback::Before(before)) => {
-                        members.iter().position(|member| member == before)
-                    }
-                    Some(Rollback::End) | None => None,
-                };
-                members.iter().take(end.unwrap_or(members.len())).collect()
-            }
-            Some(Container::Unordered { members, .. }) => members.iter().collect(),
-            _ => Vec::new(),
-        };
-        for member in held {
-            match member {
-                Member::Feature(feature) => {
-                    features.insert(feature.clone());
-                }
-                Member::Container(container) => open.push(container),
-            }
-        }
-    }
 }
 
 #[cfg(test)]

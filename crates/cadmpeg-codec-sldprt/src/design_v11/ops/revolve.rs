@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -23,7 +24,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::swept::Context;
-use super::super::typed::{counted_note, listed, named, profile_differs, profile_unchecked};
+use super::super::typed::{counted_note, named, profile_differs, profile_unchecked};
 use super::picks::coincident;
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
@@ -100,7 +101,7 @@ impl Losses {
                 "{} partial revolves turn about the axis direction their record stores, the \
                  other way where the record's reverse byte is 1 (EV-25): {}",
                 self.sense.len(),
-                listed(
+                NamedCount::of(
                     self.sense
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))
@@ -112,7 +113,7 @@ impl Losses {
                 "{} revolves state no axis, as the axis their record stores lies outside the \
                  plane the decoder binds their profile sketch to (sldprt-open-items.md DI-85): {}",
                 self.off_plane.len(),
-                listed(
+                NamedCount::of(
                     self.off_plane
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))
@@ -124,7 +125,7 @@ impl Losses {
                 "{} revolves hold references to different sketch lines; the first is read as \
                  their axis (sldprt-open-items.md DI-86): {}",
                 self.first_lines.len(),
-                listed(
+                NamedCount::of(
                     self.first_lines
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))
@@ -136,7 +137,7 @@ impl Losses {
                 "{} revolves state a second angle and no end condition; the decoder takes them \
                  to turn both ways, by the second angle against the first: {}",
                 self.both_ways.len(),
-                listed(
+                NamedCount::of(
                     self.both_ways
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))

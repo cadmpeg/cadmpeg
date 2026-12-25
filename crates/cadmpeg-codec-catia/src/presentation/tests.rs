@@ -155,6 +155,7 @@ fn designed(stream: &[u8]) -> CadIr {
                 table: None,
                 constraints: &[],
                 operations: &[],
+                stale: &crate::design_v11::StaleRecords::default(),
             },
             &mut Vec::new(),
         )

@@ -258,3 +258,23 @@ fn an_ellipse_from_source_radii_reads_the_order_before_scaling() {
         EllipseCurve::from_source_radii(center, frame, [1.0, 1.0e-320], scale(1.0e-10)).is_none()
     );
 }
+
+#[test]
+fn principal_axes_state_the_same_conic_as_the_conjugate_ones() {
+    use crate::math::Vector3;
+    for (first, second) in [
+        (Vector3::new(2.0, 1.0, 0.5), Vector3::new(0.5, -3.0, 1.0)),
+        (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 4.0, 0.0)),
+        (Vector3::new(1.0, 2.0, 0.0), Vector3::new(2.0, 4.0, 0.0)),
+    ] {
+        let axes = super::PrincipalAxes::of_conjugate(first, second);
+        assert!(axes.major.norm() >= axes.minor.norm());
+        assert!(axes.major.dot(axes.minor).abs() < 1.0e-12);
+        for t in [0.0_f64, 0.7, 3.0] {
+            let stated = first.scale(t.cos()) + second.scale(t.sin());
+            let turned = t - axes.phase;
+            let found = axes.major.scale(turned.cos()) + axes.minor.scale(turned.sin());
+            assert!((found - stated).norm() < 1.0e-12);
+        }
+    }
+}
