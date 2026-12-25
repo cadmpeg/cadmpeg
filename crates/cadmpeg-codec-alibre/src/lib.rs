@@ -32,6 +32,7 @@ mod faces;
 #[doc(hidden)]
 pub mod fuzz;
 mod history;
+mod light_config;
 mod loft_shape;
 mod loss;
 mod merge;
@@ -40,6 +41,7 @@ mod operands;
 mod parameter_stream;
 mod parameters;
 mod part21;
+mod properties;
 mod radius_law;
 mod references;
 mod selections;
