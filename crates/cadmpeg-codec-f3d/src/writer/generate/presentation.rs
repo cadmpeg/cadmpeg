@@ -553,7 +553,7 @@ fn register_generated_type(
 pub(super) fn dynamic_class_tag(
     type_ordinal: usize,
 ) -> Result<crate::records::references::DesignClassTag, CodecError> {
-    crate::metastream::row_tag(type_ordinal).ok_or_else(|| {
+    crate::records::references::row_tag(type_ordinal).ok_or_else(|| {
         CodecError::NotImplemented(
             "source-less F3D Design type registry exceeds three-digit class tags".into(),
         )

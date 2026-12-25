@@ -65,7 +65,7 @@ fn metadata<'a>(
             budget.retain(160)?;
             kinds.entry(*id).or_default().push(guid);
             if is_timeline {
-                match crate::metastream::row_tag(ordinal) {
+                match crate::records::references::row_tag(ordinal) {
                     Some(class) if readable => {
                         timelines.insert(*id, class.into());
                     }

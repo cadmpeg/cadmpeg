@@ -1635,7 +1635,7 @@ pub(super) fn stream_types_by_class_tag<'a>(
 ) -> HashMap<u32, &'a SegmentType> {
     let mut by_class_tag = HashMap::new();
     for (ordinal, design_type) in bulk_stream_types(types, bulk_entry_name).enumerate() {
-        let Some(class_tag) = crate::metastream::row_tag(ordinal) else {
+        let Some(class_tag) = crate::records::references::row_tag(ordinal) else {
             break;
         };
         by_class_tag.insert(class_tag.code(), design_type);
@@ -1837,9 +1837,12 @@ impl TimelineStream<'_> {
                 "Design feature-timeline type has incompatible registration metadata".into(),
             ));
         }
-        let expected_class_tag = crate::metastream::row_tag(type_ordinal).ok_or_else(|| {
-            CodecError::Malformed("Design feature-timeline class tag is not three digits".into())
-        })?;
+        let expected_class_tag =
+            crate::records::references::row_tag(type_ordinal).ok_or_else(|| {
+                CodecError::Malformed(
+                    "Design feature-timeline class tag is not three digits".into(),
+                )
+            })?;
         let mut matches = self
             .meta
             .records

@@ -604,7 +604,7 @@ fn snapshot_body_map_records(
                 "F3D Design snapshot body-map carrier has incompatible registration metadata",
             ));
         }
-        let class_tag = crate::metastream::row_tag(type_ordinal).ok_or_else(|| {
+        let class_tag = crate::records::references::row_tag(type_ordinal).ok_or_else(|| {
             CodecError::malformed("F3D Design snapshot body-map class tag is not three digits")
         })?;
         for &entity in design_type.entities.values() {
@@ -837,7 +837,7 @@ fn body_map_carriers(
                 "F3D Design body-map carrier type has incompatible registration metadata".into(),
             ));
         }
-        let class_tag = crate::metastream::row_tag(type_ordinal).ok_or_else(|| {
+        let class_tag = crate::records::references::row_tag(type_ordinal).ok_or_else(|| {
             CodecError::malformed("F3D Design body-map carrier class tag is not three digits")
         })?;
 

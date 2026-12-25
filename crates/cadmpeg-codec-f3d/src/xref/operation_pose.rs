@@ -408,7 +408,7 @@ pub(crate) fn read(
                 table.native += 1;
                 continue;
             };
-            let class = class_tag(body).and_then(crate::metastream::tagged_row);
+            let class = class_tag(body).and_then(crate::records::references::tagged_row);
             let identity = carrier_index(body);
             if class != Some(*ordinal) || identity != Some(record.entity_id) {
                 table.native += 1;

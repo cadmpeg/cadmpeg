@@ -6,8 +6,9 @@ use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
 use crate::loss::F3dLossCode;
-use crate::metastream::{primary_record_frames, tagged_row, PrimaryRecordFrame};
+use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::identity::Located;
+use crate::records::references::tagged_row;
 use crate::records::sheet_metal_settings::{
     slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
     DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,

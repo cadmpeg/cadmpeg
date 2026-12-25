@@ -326,7 +326,7 @@ pub(crate) fn face_source_record_is_registered(
                 && other.byte_offset < row.byte_offset
         })
         .count();
-    crate::metastream::tagged_row(class_tag) == Some(ordinal)
+    crate::records::references::tagged_row(class_tag) == Some(ordinal)
 }
 
 /// The sketch-profile operand of the source-pair member `record` at scope

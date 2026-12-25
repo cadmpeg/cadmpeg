@@ -288,7 +288,7 @@ pub(super) fn validate_feature_timelines(
         };
 
         let type_ordinal = type_ordinals.entry(meta_stream).or_default();
-        let class_tag = crate::metastream::row_tag(*type_ordinal);
+        let class_tag = crate::records::references::row_tag(*type_ordinal);
         *type_ordinal = type_ordinal.checked_add(1).ok_or_else(|| {
             CodecError::Malformed("F3D feature timeline type ordinal overflows".into())
         })?;
