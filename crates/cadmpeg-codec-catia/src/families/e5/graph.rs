@@ -1614,6 +1614,7 @@ pub(in crate::families) fn chart_curve(circle: bool, payload: &[u8]) -> Option<C
             shape: ChartShape::Circle {
                 center: raw(center),
                 radius: radius.get(),
+                clockwise: false,
             },
             range: raw(range),
         }),
