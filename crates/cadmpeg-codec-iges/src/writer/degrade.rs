@@ -78,6 +78,8 @@ pub(super) fn synthesize_dropping(
     let mut document = Cow::Borrowed(ir);
     let mut dropped = Vec::new();
     let mut split_bodies = BTreeMap::new();
+    // Each turn changes only the geometry of `document`.
+    let mut outside = None;
     loop {
         if let Some((unjoined, mut notes, mut sources)) =
             super::unjoined::unjoined_open_shells(&document, version)
@@ -109,6 +111,7 @@ pub(super) fn synthesize_dropping(
             &document,
             &culprits.faces.iter().map(String::as_str).collect(),
             &culprits.bodies.iter().map(String::as_str).collect(),
+            &mut outside,
         )?;
         if smaller.geometry.faces.len() == document.geometry.faces.len()
             && smaller.geometry.bodies.len() == document.geometry.bodies.len()
