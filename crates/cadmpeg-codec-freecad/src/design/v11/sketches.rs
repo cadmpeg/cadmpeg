@@ -56,7 +56,14 @@ use crate::design::{
 use crate::loss::FreecadLossCode;
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 
+/// The `ExternalGeometryExtension` flags that the definition of an external
+/// geometry states.
+const EXTERNAL_GEOMETRY_READ_FLAGS: u64 = EXTERNAL_GEOMETRY_DEFINING_FLAG
+    | EXTERNAL_GEOMETRY_FROZEN_FLAG
+    | EXTERNAL_GEOMETRY_MISSING_FLAG;
+
 mod missing_fact;
+mod operand_shapes;
 mod perpendicular;
 
 /// The sketches of a document, read from their geometry, constraint, and
@@ -124,6 +131,10 @@ pub(crate) struct StoredConstraint {
     pub(crate) native_ref: Option<String>,
     /// An internal alignment of a helper to its parent.
     pub(crate) alignment: Option<StoredAlignment>,
+    /// The stored `InternalAlignmentType`.
+    pub(crate) alignment_type: Option<i64>,
+    /// The stored `InternalAlignmentIndex`.
+    pub(crate) alignment_index: Option<i64>,
 }
 
 /// An internal alignment, as the role it gives its helper or as the
@@ -506,6 +517,21 @@ fn sketch(
                 NativeOption::Text(Dimension::Literal(property)),
             );
         }
+        // The definition states each flag that the decoder reads.
+        if let Some(flags) = scope
+            .stored
+            .externals
+            .get(&entity.id)
+            .and_then(|external| external.flags)
+            .filter(|flags| flags & !EXTERNAL_GEOMETRY_READ_FLAGS != 0)
+            .and_then(|flags| i64::try_from(flags).ok())
+        {
+            option(
+                &mut source_settings,
+                "external_geometry_flags",
+                NativeOption::Integer(Dimension::Literal(flags)),
+            );
+        }
         out.entities.push(SketchEntity {
             id: entity.id.clone(),
             sketch: record.id.clone(),
@@ -529,6 +555,9 @@ fn sketch(
             alignment_relation(alignment, &mut native_options)
         } else {
             let stated = relation(&view, constraint, &unlinked);
+            if constraint.code == Some(15) {
+                unread_alignment(constraint, &mut native_options);
+            }
             if stated.native {
                 let cause = missing_fact::missing_fact(&view, constraint);
                 losses.push(FreecadLossCode::DesignSketchRelationNative.note(format!(
@@ -759,6 +788,23 @@ fn alignment_relation(alignment: &StoredAlignment, native_options: &mut NativeOp
     }
 }
 
+/// States the type and the index of an internal alignment that gives its
+/// helper no role.
+fn unread_alignment(stored: &StoredConstraint, native_options: &mut NativeOptions) {
+    for (key, value) in [
+        ("alignment_type", stored.alignment_type),
+        ("alignment_index", stored.alignment_index),
+    ] {
+        if let Some(value) = value {
+            option(
+                native_options,
+                key,
+                NativeOption::Integer(Dimension::Literal(value)),
+            );
+        }
+    }
+}
+
 /// The end points of the line whose length or coordinate extent `stored`
 /// measures: `FreeCAD` measures between them (`Sketch.cpp`).
 fn ends_measured(
@@ -860,15 +906,22 @@ impl View<'_> {
         }
     }
 
+    /// Whether `operand` is the center position of a parabola: its vertex,
+    /// a point of the curve that does not bound it.
+    fn is_vertex(&self, operand: &StoredOperand) -> bool {
+        matches!(
+            &operand.target,
+            OperandTarget::Locus(SketchLocus::Center(id))
+                if matches!(self.curve(id), Some(PlanarCurve::Parabola { .. }))
+        )
+    }
+
     /// Whether `stored` names the center position of a parabola.
     fn names_vertex(&self, stored: &StoredConstraint) -> bool {
-        stored.operands.iter().any(|operand| {
-            matches!(
-                &operand.target,
-                OperandTarget::Locus(SketchLocus::Center(id))
-                    if matches!(self.curve(id), Some(PlanarCurve::Parabola { .. }))
-            )
-        })
+        stored
+            .operands
+            .iter()
+            .any(|operand| self.is_vertex(operand))
     }
 }
 
@@ -947,6 +1000,7 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
             value.map(|(_, parameter)| parameter),
             at_point,
         )
+        .filter(|(relation, _)| operand_shapes::fit(view, relation))
     });
     if let Some((relation, angle_at_point)) = typed {
         return Stated {
@@ -1066,6 +1120,23 @@ fn typed(
             contact: None,
         },
         (5, [first, second, ..]) => {
+            // A curve touches another at an end, at the vertex of a parabola,
+            // or along itself, not at its center.
+            if operands
+                .iter()
+                .take(2)
+                .any(|operand| operand.position == 3 && !view.is_vertex(operand))
+            {
+                return None;
+            }
+            // Two points of contact bound their curves, and a vertex does not.
+            if operands.len() == 2
+                && *first != 0
+                && *second != 0
+                && operands.iter().any(|operand| view.is_vertex(operand))
+            {
+                return None;
+            }
             if operands
                 .iter()
                 .filter_map(|operand| view.point(operand))
