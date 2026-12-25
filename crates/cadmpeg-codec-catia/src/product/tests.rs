@@ -333,6 +333,56 @@ fn a_stored_filename_with_the_part_number_stem_is_the_path() {
     assert_eq!(path(Some("Bolt.CATPart")), None);
 }
 
+/// The component of a part never takes the path of a product.
+#[test]
+fn of_two_filenames_with_one_stem_the_stated_kind_selects_the_path() {
+    let component = |representation| {
+        let records = vec![
+            definition(2, "Frame", &[3]),
+            instance(3, "Bolt.1", "Bolt", external(9, 2)),
+            representation,
+        ];
+        let ir = transfer(records, None, &["Bolt.CATProduct", "Bolt.CATPart"]);
+        let component = &ir.model.product_definitions[1];
+        let Storage::External(document) = &component.storage else {
+            panic!("external component");
+        };
+        (
+            document.path.as_ref().map(|path| path.as_str().to_owned()),
+            component.kind,
+        )
+    };
+    assert_eq!(
+        component(part_representation(4, 7)),
+        (
+            Some("Bolt.CATPart".to_owned()),
+            Some(ProductDefinitionKind::Part)
+        )
+    );
+    assert_eq!(
+        component(representation(4, Some(&IDENTITY))),
+        (
+            Some("Bolt.CATProduct".to_owned()),
+            Some(ProductDefinitionKind::Assembly)
+        )
+    );
+    let ir = transfer(
+        vec![
+            definition(2, "Frame", &[3]),
+            instance(3, "Bolt.1", "Bolt", vec![0x12, 0x85, 0x83]),
+            representation(4, Some(&IDENTITY)),
+        ],
+        None,
+        &["Bolt.CATProduct", "Bolt.CATPart"],
+    );
+    let component = &ir.model.product_definitions[1];
+    assert_eq!(component.kind, None);
+    assert_eq!(
+        component.storage,
+        Storage::External(ExternalDocument::default())
+    );
+}
+
 /// Only the representation of a part names shapes.
 #[test]
 fn the_representation_gives_the_kind_of_an_external_component() {

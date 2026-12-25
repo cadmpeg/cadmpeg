@@ -676,19 +676,24 @@ fn emit_documents<'s>(
         );
         let latest = latest.get(component);
         let part_number = latest.and_then(|instance| instance.recorded_part_number.clone());
+        let stated_kind = match component {
+            Component::Document(_) => latest.and_then(|instance| instance.document_kind),
+            _ => None,
+        };
         let mut document = ExternalDocument {
             path: part_number
                 .as_deref()
                 .filter(|name| stems.get(&stem(name)) == Some(&1))
-                .and_then(|name| linked_path(name, own_name, references)),
+                .and_then(|name| linked_path(name, stated_kind, own_name, references)),
             ..ExternalDocument::default()
         };
-        let mut kind = document
-            .path
-            .as_ref()
-            .and_then(|path| definition_kind(path.as_str()));
+        let kind = stated_kind.or_else(|| {
+            document
+                .path
+                .as_ref()
+                .and_then(|path| definition_kind(path.as_str()))
+        });
         if let Component::Document(link) = component {
-            kind = latest.and_then(|instance| instance.document_kind).or(kind);
             document.document_id = NonBlankString::new(document_id(link));
             document.object = NonBlankString::new(link.entity_id.to_string());
         }
@@ -715,9 +720,12 @@ fn document_id(link: &DocumentLink) -> String {
 
 /// The stored filename whose stem equals the stem of `part_number`.
 ///
-/// The file's own save-time name is never the path of a component.
+/// Of different filenames with that stem, the one that gives the kind that the
+/// component states is the path. The file's own save-time name is never the
+/// path of a component.
 fn linked_path(
     part_number: &str,
+    stated_kind: Option<ProductDefinitionKind>,
     own_name: Option<&str>,
     references: &[ExternalReference],
 ) -> Option<NonBlankString> {
@@ -725,18 +733,31 @@ fn linked_path(
     if own_name.map(stem).as_ref() == Some(&wanted) {
         return None;
     }
-    references
+    let mut targets = references
         .iter()
         .map(|reference| reference.target.as_str())
-        .find(|target| stem(target) == wanted)
-        .or_else(|| {
+        .filter(|target| stem(target) == wanted);
+    let path = match targets.next() {
+        Some(first) => {
+            let name = file_name(first);
+            if targets.clone().all(|target| file_name(target) == name) {
+                first
+            } else {
+                stated_kind?;
+                std::iter::once(first)
+                    .chain(targets)
+                    .find(|target| definition_kind(target) == stated_kind)?
+            }
+        }
+        None => {
             let lower = part_number.to_ascii_lowercase();
             DOCUMENT_EXTENSIONS
                 .iter()
                 .any(|extension| lower.ends_with(extension))
-                .then_some(part_number)
-        })
-        .and_then(NonBlankString::new)
+                .then_some(part_number)?
+        }
+    };
+    NonBlankString::new(path)
 }
 
 fn definition_kind(filename: &str) -> Option<ProductDefinitionKind> {
@@ -750,9 +771,16 @@ fn definition_kind(filename: &str) -> Option<ProductDefinitionKind> {
     }
 }
 
+/// The last component of a path, in lower case.
+fn file_name(path: &str) -> String {
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_lowercase()
+}
+
 fn stem(name: &str) -> String {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let lower = base.to_lowercase();
+    let lower = file_name(name);
     DOCUMENT_EXTENSIONS
         .iter()
         .find_map(|extension| lower.strip_suffix(extension))
