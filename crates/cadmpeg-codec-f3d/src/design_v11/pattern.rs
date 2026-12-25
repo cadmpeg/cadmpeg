@@ -252,7 +252,13 @@ pub(super) fn rectangular(
         second: Some(second?),
     });
     let mut native_options = NativeOptions::new();
-    if let Some(DesignRectangularPatternInstances::Components { .. }) = stored.instances() {
+    let run = source.scope.component_pattern.as_ref();
+    if run.is_some()
+        || matches!(
+            stored.instances(),
+            Some(DesignRectangularPatternInstances::Components { .. })
+        )
+    {
         if let Some(distribution) = stored.distribution() {
             native_options.insert(
                 cadmpeg_ir::codec_name!("f3d:compute_option"),
@@ -263,11 +269,21 @@ pub(super) fn rectangular(
         } else {
             source.unstated("the sides of the runs");
         }
-        let index = |position| match active {
-            [true, false] => instance(stored, [position, 0]),
-            [false, true] => instance(stored, [0, position]),
-            [_, _] => None,
+        let index = |position| match (run, active) {
+            (Some(run), _) => keyed_instance(stored, run.key(position)?),
+            (None, [true, false]) => instance(stored, [position, 0]),
+            (None, [false, true]) => instance(stored, [0, position]),
+            (None, _) => None,
         };
+        let held = |key: &u32| {
+            run.is_some_and(|run| run.instances.iter().any(|instance| instance.key == *key))
+        };
+        if stored
+            .distribution()
+            .is_some_and(|distribution| distribution.suppressed.value.iter().any(held))
+        {
+            source.unstated("a suppressed instance");
+        }
         return Some(super::place::pattern(layout, index, native_options, source));
     }
     let mut seeds = seeds(source);
@@ -296,7 +312,7 @@ pub(super) fn rectangular(
                 source,
             );
             for key in &distribution.suppressed.value {
-                match suppressed_instance(stored, *key) {
+                match keyed_instance(stored, *key) {
                     Some(index) => instances.push(InstanceOverride {
                         index,
                         change: InstanceChange::Skipped,
@@ -346,9 +362,9 @@ pub(super) fn state_compute_option(
     );
 }
 
-/// The instance that a stored key suppresses: an odd position of a symmetric
+/// The instance that a stored key names: an odd position of a symmetric
 /// direction lies along it, and an even one lies against it.
-fn suppressed_instance(
+fn keyed_instance(
     stored: &DesignRectangularPatternConstruction,
     key: u32,
 ) -> Option<InstanceIndex> {

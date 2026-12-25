@@ -13608,6 +13608,52 @@ Unstated regions:
 - `21..25` (4 B): Four zero bytes follow the extension flag.
 - `34..36` (2 B): Two zero segment flags follow the prologue record index.
 
+## `component_pattern_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 26 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Eleven zero bytes follow the indexed header |
+| 22 | 4 | `step_count` | `u32` | little | spec | the u32 step count is at offset 22 |
+
+Unstated regions:
+
+- `11..22` (11 B): Eleven zero bytes follow the indexed header.
+
+## `component_pattern_prefix_flagged`
+
+Spec §3.1 · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | nine zero bytes follow the header |
+| 20 | 1 | `extension_flag` | `u8` | little | spec | `u8 1` is at offset 20 and five zero bytes follow it · value `1` |
+| 26 | 4 | `step_count` | `u32` | little | spec | the u32 step count is at offset 26 |
+
+Unstated regions:
+
+- `11..20` (9 B): Nine zero bytes follow the indexed header.
+- `21..26` (5 B): Five zero bytes follow the extension flag.
+
+## `component_pattern_copy_entry`
+
+Spec §3.1 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `key` | `u64` | little | spec | stores the u64 instance key at offset 0 |
+| 8 | 4 | `pair_count` | `u32` | little | spec | a u32 pair count at offset 8 |
+
 ## `derived_instance_source_entry_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 12 B

@@ -766,6 +766,48 @@ fn occurrence_transfer_intent_wire_accepts_absence_and_partial_value_but_refuses
 }
 
 #[test]
+fn a_component_pattern_wire_holds_one_copy_of_each_seed_at_distinct_keys() {
+    let seed = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0";
+    let copy = |step: u32| {
+        cadmpeg_core::json!({
+            "step_record_index": step,
+            "occurrence_guid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1"
+        })
+    };
+    let wire = |payload: super::DesignScopePayload, instances: serde_json::Value| {
+        let mut wire = json::to_value(super::DesignParameterScope::empty(
+            "f3d:scope#1",
+            payload,
+            1,
+        ))
+        .unwrap();
+        assert!(wire.get("component_pattern").is_none());
+        wire["component_pattern"] =
+            cadmpeg_core::json!({ "seeds": [seed], "instances": instances });
+        wire
+    };
+    let circular = || super::DesignScopePayload::CPattern(None);
+    let whole = cadmpeg_core::json!([{ "key": 2, "copies": [copy(5)] }]);
+    let stored = wire(circular(), whole.clone());
+    let loaded: super::DesignParameterScope = json::from_value(stored.clone()).unwrap();
+    assert_eq!(json::to_value(loaded).unwrap(), stored);
+    for refused in [
+        wire(super::DesignScopePayload::CopyPaste(None), whole),
+        wire(
+            circular(),
+            cadmpeg_core::json!([{ "key": 1, "copies": [copy(5)] }]),
+        ),
+        wire(
+            circular(),
+            cadmpeg_core::json!([{ "key": 2, "copies": [copy(5), copy(6)] }]),
+        ),
+    ] {
+        let error = json::from_value::<super::DesignParameterScope>(refused).unwrap_err();
+        assert!(error.to_string().contains("component_pattern"));
+    }
+}
+
+#[test]
 fn native_profile_wire_round_trips_and_rejects_null() {
     use super::DesignParameterScope;
     let (archive, mut scope, headers, entities) =

@@ -12141,6 +12141,34 @@ pub(crate) mod derived_instance_prefix_flagged {
     pub(crate) const REFERENCE_MARKER: usize = 25;
 }
 
+/// Byte offsets for the `component_pattern_prefix` record.
+///
+/// Spec §3.1. Record length 26 B.
+pub(crate) mod component_pattern_prefix {
+    /// Offset of `step_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const STEP_COUNT: usize = 22;
+}
+
+/// Byte offsets for the `component_pattern_prefix_flagged` record.
+///
+/// Spec §3.1. Record length 30 B.
+pub(crate) mod component_pattern_prefix_flagged {
+    /// Offset of `extension_flag` (`u8`). Spec §3.1.
+    pub(crate) const EXTENSION_FLAG: usize = 20;
+    /// Offset of `step_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const STEP_COUNT: usize = 26;
+}
+
+/// Byte offsets for the `component_pattern_copy_entry` record.
+///
+/// Spec §3.1. Record length 12 B.
+pub(crate) mod component_pattern_copy_entry {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `pair_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const PAIR_COUNT: usize = 8;
+}
+
 /// Byte offsets for the `derived_instance_source_entry_prefix` record.
 ///
 /// Spec §3.1. Record length 12 B.

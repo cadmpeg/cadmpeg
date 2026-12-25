@@ -4066,16 +4066,6 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** DR-327 tracks the separator of the earlier two-wrapper form.
 
-### DR-339. Circular component-pattern seed paths
-
-**Question.** How does a circular pattern's role `0x0000010000000000` path group identify its seed occurrence and ordered generated occurrences?
-
-**Known.** A circular component-pattern scope can have an empty member run in this role and two auxiliary paths. Such a scope has one later ordinal-2 occurrence carrier and an earlier ordinal-1 carrier with the same component GUID. The generated carrier stores the positive quarter-turn transform described in DR-338. The decoder's component-pattern occurrence binder consumes rectangular-pattern instance frames. Circular-pattern seed selection requires a nonempty face or body group.
-
-**Need.** Join the auxiliary path identities to occurrence carriers through stored references. Confirm the join with multiple earlier occurrences of the same component and with reordered generated occurrences. Bind the selected occurrences to saved instance geometry.
-
-**Conflict.** None.
-
 ### DR-341. Chamfer reference side of chains, concave edges, split and curved faces, and face selections
 
 **Question.** On which support face does the first distance of a two-distance chamfer, or the distance of a distance-angle chamfer, lie for a set that treats several edges, for a concave edge, for an edge of a face that an earlier operation split or in whose plane another face lies, also a flat spline face, for an edge of a curved face or of a plane face with a curved boundary, for an edge of a sheet body, for the edges that a selected face adds, for a set whose parameters have the source kinds `leftDistance`, `rightDistance`, `Angle`, or `rotateAngle`, and in a scope without a set list?

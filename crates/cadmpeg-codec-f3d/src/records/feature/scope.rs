@@ -85,6 +85,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_component_pattern,
+    super::patterns::DesignComponentPatternRun,
+    "component_pattern"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_placed_occurrences,
     super::assembly_features::DesignPlacedOccurrences,
     "placed_occurrences"
@@ -1299,6 +1305,9 @@ pub(crate) struct DesignParameterScope {
     /// The occurrences that an insert, a paste or a derived instance places.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    /// The seeds and the copies of a component pattern.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) component_pattern: Option<super::patterns::DesignComponentPatternRun>,
     /// What an extrusion or a revolution selects as its profile and its axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) swept_selection: Option<super::swept_selection::DesignSweptSelection>,
@@ -1464,6 +1473,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_placed_occurrences"
     )]
     placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_component_pattern"
+    )]
+    component_pattern: Option<super::patterns::DesignComponentPatternRun>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -3365,6 +3380,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let occurrence_transfer = wire.occurrence_transfer.take();
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
         let placed_occurrences = wire.placed_occurrences.take();
+        let component_pattern = wire.component_pattern.take();
         let swept_selection = wire.swept_selection.take();
         let mesh_sources = std::mem::take(&mut wire.mesh_sources);
         let mesh_tessellation = wire.mesh_tessellation.take();
@@ -3458,6 +3474,20 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 "occurrence_transfer_intent disagrees with scope".into(),
             ));
         }
+        if component_pattern.as_ref().is_some_and(|run| {
+            !run.is_consistent()
+                || !matches!(
+                    admitted.kind(),
+                    DesignFeatureKind::RPattern
+                        | DesignFeatureKind::RectangularPattern
+                        | DesignFeatureKind::CPattern
+                        | DesignFeatureKind::CircularPattern
+                )
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "component_pattern disagrees with scope".into(),
+            ));
+        }
         if let Some(name) = wire.display_name.as_deref() {
             let units = name.encode_utf16().count();
             if wire.kind != DesignFeatureKind::WorkPlane
@@ -3546,6 +3576,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.occurrence_transfer = occurrence_transfer;
         admitted.occurrence_transfer_intent = occurrence_transfer_intent;
         admitted.placed_occurrences = placed_occurrences;
+        admitted.component_pattern = component_pattern;
         admitted.swept_selection = swept_selection;
         if mesh_tessellation.as_ref().is_some_and(|tessellation| {
             admitted.kind_name() != "MeshTessellate"
@@ -3671,6 +3702,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             occurrence_transfer: scope.occurrence_transfer,
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
             placed_occurrences: scope.placed_occurrences,
+            component_pattern: scope.component_pattern,
             swept_selection: scope.swept_selection,
             mesh_sources: scope.mesh_sources,
             mesh_tessellation: scope.mesh_tessellation,
@@ -4366,6 +4398,7 @@ impl DesignParameterScope {
             occurrence_transfer: None,
             occurrence_transfer_intent: None,
             placed_occurrences: None,
+            component_pattern: None,
             swept_selection: None,
             mesh_sources: Vec::new(),
             mesh_tessellation: None,
