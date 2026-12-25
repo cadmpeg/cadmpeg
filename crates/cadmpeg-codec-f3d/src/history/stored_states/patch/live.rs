@@ -41,22 +41,12 @@ pub(super) struct Admitted {
 }
 
 struct Layout {
-    /// Length of the leading clean identity prefix (`0..prefix` reuse `0..prefix`).
     prefix: usize,
-    /// Of each kept row in `prefix..`, its position among the decoded rows;
-    /// [`NONE`] where it takes the record of the last state at the position
-    /// it reuses.
     tail_at: Vec<usize>,
-    /// The positions of the records of the last state that no kept row
-    /// takes, in order.
     there: Vec<usize>,
-    /// Whether all reused tail entries follow strictly ascending `last` order.
     monotonic_reused: bool,
-    /// Whether `tail_at` non-`NONE` entries appear in sequential `0..here.len()` order.
     ordered_here: bool,
-    /// Number of decoded rows in `here`.
     here_len: usize,
-    /// The number of records of the last state.
     last: usize,
 }
 
@@ -300,7 +290,6 @@ impl Positions {
         self.initialized = true;
     }
 
-    /// The kept position of the row whose interned graph node is `node`.
     #[inline]
     fn find_node(&self, arena: &Arena, kept: &Kept, node: u32) -> Option<usize> {
         let raw = *self.slots.get(index_from_u32(node))?;
@@ -312,7 +301,6 @@ impl Positions {
         (arena.keys.get(row).copied() == Some(node)).then_some(position)
     }
 
-    /// The kept position of the row whose key is `id`.
     #[cfg(test)]
     fn find(&self, graph: &Graph, arena: &Arena, kept: &Kept, id: &str) -> Option<usize> {
         let node = graph.find(id)?;
@@ -667,7 +655,6 @@ pub(super) struct Built {
 
 pub(super) struct Undo {
     layouts: Layouts,
-    /// The records of the last state without its records and unknowns.
     shell: StateRecords,
     pub(super) removed: Removed,
 }
@@ -689,9 +676,6 @@ impl Undo {
     }
 }
 
-/// Of each kept procedural record of one arena, the kept position of its
-/// owner, where the owner node is cached in `proc_arena.keys[row]`. None where
-/// an owner is not kept or owns two procedural records.
 fn owners(
     lookup: &Positions,
     arena: &Arena,

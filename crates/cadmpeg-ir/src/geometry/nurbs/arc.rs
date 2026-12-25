@@ -17,11 +17,7 @@ use cadmpeg_core::convert::truncate_f64_to_u32;
 use super::{NurbsCurve, NurbsError, NurbsPoles3, WeightedPole3};
 
 const CIRCULAR_SPAN: f64 = std::f64::consts::FRAC_PI_2;
-/// The widest hyperbolic span. It bounds the weight of a middle pole by
-/// `cosh(1/2)`.
 const HYPERBOLIC_SPAN: f64 = 1.0;
-/// The relative excess of a width over a whole number of spans that is
-/// rounding of the stated range and adds no span.
 const SPAN_COUNT_ROUNDING: f64 = 1.0e-9;
 const TURN_ROUNDING: f64 = 1.0e-12;
 
@@ -44,9 +40,7 @@ pub fn parabola_poles<const N: usize>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArcKind {
-    /// `(cos t, sin t)`.
     Circular,
-    /// `(cosh t, sinh t)`.
     Hyperbolic,
 }
 
@@ -78,14 +72,10 @@ impl ArcPole {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RationalArc {
     kind: ArcKind,
-    /// The stated parameter at both ends.
     stated: [f64; 2],
-    /// The spline parameter at both ends.
     domain: [f64; 2],
     spans: u32,
-    /// The weight of the middle pole of every span.
     middle_weight: NonZeroReal,
-    /// Whether the arc is one turn and closes on its first pole.
     closed: bool,
 }
 

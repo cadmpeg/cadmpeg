@@ -138,25 +138,17 @@ pub(crate) struct AttributeSpec {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum AttributeField {
-    /// A declaration with no assignment.
     Declared,
-    /// An assignment of the default value.
     Default(AttributeValue),
-    /// A `.timeSamples` map, in source order.
     TimeSamples(Vec<TimeSample>),
-    /// A `.connect` target list.
     Connect(PathList),
-    /// A `.spline` value, kept as source text.
     Spline(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum AttributeValue {
-    /// `None`: no default value.
     None,
-    /// `AnimationBlock`.
     AnimationBlock,
-    /// An `edit [ … ]` array edit, kept as source text.
     ArrayEdit(String),
     Value(Value),
 }
@@ -188,13 +180,9 @@ pub(crate) struct RelationshipSpec {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RelationshipField {
-    /// A declaration with no assignment.
     Declared,
-    /// The target list.
     Targets(PathList),
-    /// `.default = <path>`.
     DefaultTarget(String),
-    /// The `rel name [<path>]` form.
     BracketTarget(String),
 }
 
@@ -218,7 +206,6 @@ pub(crate) enum MetaValue {
     SubLayers(Vec<SubLayer>),
     Relocates(Vec<(String, String)>),
     StringMap(Vec<(String, String)>),
-    /// `permission`, `symmetryFunction`, and `displayUnit` identifiers.
     Identifier(Option<String>),
 }
 
@@ -274,14 +261,12 @@ pub(crate) struct Number {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     Number(Number),
-    /// A bare identifier.
     Identifier(String),
     String(String),
     Asset(String),
     Path(String),
     Tuple(Vec<Value>),
     List(Vec<Value>),
-    /// A list of numbers, or of tuples of numbers, held flat.
     Packed(Packed),
 }
 

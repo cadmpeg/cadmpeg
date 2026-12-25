@@ -28,21 +28,10 @@ const BORDER_PARTS: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum End {
-    /// Straight to the other section, in directions that differ along the
-    /// section: no end condition shapes the faces.
     Free,
-    /// Straight to the other section in one direction, which an end condition
-    /// along that direction gives too.
     OneDirection,
-    /// Normal to the plane of the section along the whole section. The least
-    /// and the greatest length of the derivative are millimetres, for a loft
-    /// parameter from 0 to 1.
     Normal { least: f64, greatest: f64 },
-    /// In one direction that is not normal to the plane of the section. An end
-    /// condition along that direction gives it, and so do two equal sections
-    /// with no condition at this end.
     Slanted,
-    /// In directions that differ along the section.
     Other,
 }
 
@@ -134,11 +123,7 @@ impl<'a> Section<'a> {
 
 struct Side {
     rows: Vec<Vec<Point3>>,
-    /// The position of each pole of a row between the sections, for a surface
-    /// that is linear between them.
     stations: Vec<f64>,
-    /// The derivative across the two borders for a unit difference of the
-    /// first two poles, with the loft parameter from 0 to 1.
     rates: [f64; 2],
     tolerance: f64,
 }
@@ -348,11 +333,7 @@ fn side(
 struct Clamped {
     start: f64,
     end: f64,
-    /// The mean of the knots of each pole, from 0 to 1 over the domain: the
-    /// value of the coordinate itself as a spline of the degree.
     stations: Vec<f64>,
-    /// The derivative at the start and at the end for a unit difference of the
-    /// two poles there, over a domain of length 1.
     rates: [f64; 2],
 }
 

@@ -31,8 +31,6 @@ pub(super) mod band;
 
 const AXIS_ALIGNMENT: f64 = 1.0e-9;
 
-/// The factor by which the angular interval of a patch is widened past the
-/// patch pcurve control points that leave it.
 const HULL_WIDENING: f64 = 2.0;
 // resource-cap: MAX_HULL_WIDENINGS = N
 const MAX_HULL_WIDENINGS: usize = 4;
@@ -76,9 +74,6 @@ fn projected_support(form: &RevolvedForm) -> Result<Support, String> {
     }
 }
 
-/// The parameter line over `range` of a circle about the axis or of a
-/// generator. `None` for another curve, and where the curve does not reach the
-/// nappe of positive radius within `range`.
 fn parameter_line(
     form: &RevolvedForm,
     curve: &SolvedCurveGeometry,
@@ -103,7 +98,6 @@ fn parameter_line(
         .then_some(line)
 }
 
-/// The computed parameter line of one coedge.
 struct Line {
     coedge: CoedgeId,
     sense: Sense,
@@ -222,26 +216,6 @@ fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcur
     )))
 }
 
-/// Gives in `ir` a degree-1 pcurve to each coedge of each cylinder or cone
-/// face with a coedge that carries none, where each coedge runs on a line along a
-/// generator or a circle about the axis at one height, or, on a cylinder or
-/// a cone of circular section, on a NURBS curve. Each pcurve is the
-/// parameter line of its edge over the edge's own range; within a loop each
-/// is moved by whole turns of `u` to start where the previous one ends, and
-/// each later loop of the face is moved by whole turns toward the first. A NURBS edge gets no pcurve in
-/// `ir`: the result holds its exact pcurve in the parameters of the face's
-/// NURBS patch, and the parameter box of that patch. A face with another
-/// edge, an edge without a range, a loop whose traces do not meet or do not
-/// close where they start, a line that misses its edge at a sample beyond
-/// the edge tolerance, or a NURBS edge without an exact patch pcurve gets
-/// none. The result names the reason for each face that a NURBS edge leaves
-/// without a patch pcurve: with the edge, or with the surface where the
-/// patch box does not hold the pcurves. A band face, whose two loops
-/// cannot close in the parameters, gets the seam of [`band::seam`] where its
-/// one joined loop closes, and the result names each seam added. A cone
-/// face whose loop meets at the apex at two angles gets the singular trim
-/// of [`apex::trim`] where its loop then closes, and the result names each
-/// apex trim added.
 pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected, ResourceLimit> {
     let mut computed = Vec::new();
     let mut projected = Projected::default();
@@ -503,11 +477,6 @@ fn chained(ir: &CadIr, form: &RevolvedForm, traced: Vec<Trace>) -> Option<Vec<Tr
     (closing.shift[0] == 0.0 && meets(closing)).then_some(chain)
 }
 
-/// The trace of `coedge`'s edge: the parameter line where the edge is a
-/// line along a generator or a circle about the axis at one height, checked
-/// against the edge, or the projection of a NURBS edge onto a
-/// cylinder or a cone of circular section, which names its reason where it
-/// is refused.
 fn coedge_trace(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,

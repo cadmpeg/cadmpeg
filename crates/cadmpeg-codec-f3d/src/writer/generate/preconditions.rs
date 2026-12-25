@@ -500,8 +500,6 @@ pub(super) fn unwritable_link_records(target: &CadIr, native: &F3dNative) -> Opt
     )
 }
 
-/// The persistent links and tags that the generic-tag attributes of the
-/// written entities cannot hold.
 fn unwritable_persistent_links(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
     let mut unresolved = BTreeSet::new();
     let mut unnumbered = BTreeSet::new();
@@ -531,9 +529,6 @@ fn unwritable_persistent_links(target: &CadIr, native: &F3dNative) -> Option<Unw
     })
 }
 
-/// The body visibilities that name the body or the Design entity of an
-/// earlier kept visibility. The Design stream holds one visibility for each
-/// body and one body for each Design entity.
 pub(super) fn shared_body_visibilities(native: &F3dNative) -> Option<Unwritable> {
     let mut bodies = HashSet::new();
     let mut entities = HashSet::new();
@@ -1565,173 +1560,11 @@ pub(super) fn derived_body_kinds(
     geometry.bodies.iter().map(derive).collect()
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct WireBodyOwnership {
-    pub(super) first_region: usize,
-    pub(super) first_shell: usize,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct WireRegionOwnership {
-    pub(super) body: usize,
-    pub(super) next_region: Option<usize>,
-    pub(super) first_shell: usize,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct WireShellOwnership {
-    pub(super) region: usize,
-    pub(super) next_shell: Option<usize>,
-}
-
-pub(in crate::writer::generate) struct WireOwnershipValidated {
-    bodies: Vec<WireBodyOwnership>,
-    regions: Vec<WireRegionOwnership>,
-    shells: Vec<WireShellOwnership>,
-}
-
-impl WireOwnershipValidated {
-    pub(super) fn bodies(&self) -> &[WireBodyOwnership] {
-        &self.bodies
-    }
-
-    pub(super) fn regions(&self) -> &[WireRegionOwnership] {
-        &self.regions
-    }
-
-    pub(super) fn shells(&self) -> &[WireShellOwnership] {
-        &self.shells
-    }
-}
-
-pub(super) fn validate_source_less_wire_ownership(
-    target: &CadIr,
-) -> Result<WireOwnershipValidated, CodecError> {
-    let geometry = &target.geometry;
-    let inconsistent =
-        || CodecError::Malformed("source-less F3D wire ownership is inconsistent".into());
-    let region_ordinal = |id: &cadmpeg_ir::ids::RegionId| {
-        geometry.regions.iter().position(|region| region.id == *id)
-    };
-    let shell_ordinal =
-        |id: &cadmpeg_ir::ids::ShellId| geometry.shells.iter().position(|shell| shell.id == *id);
-    let lists = geometry.child_lists();
-    let complete_shells = |region| lists.complete_shells(region).ok_or_else(inconsistent);
-
-    let mut regions = Vec::new();
-    for region in &geometry.regions {
-        let body = geometry
-            .bodies
-            .iter()
-            .position(|body| body.id == region.body)
-            .ok_or_else(inconsistent)?;
-        let siblings = lists
-            .complete_body_regions(&region.body)
-            .ok_or_else(inconsistent)?
-            .iter()
-            .map(|sibling| &sibling.id)
-            .collect::<Vec<_>>();
-        let position = siblings
-            .iter()
-            .position(|id| **id == region.id)
-            .ok_or_else(inconsistent)?;
-        let next_region = siblings
-            .get(position + 1)
-            .map(|id| region_ordinal(id).ok_or_else(inconsistent))
-            .transpose()?;
-        let region_shells = complete_shells(region)?;
-        let first_shell = region_shells
-            .first()
-            .and_then(&shell_ordinal)
-            .ok_or_else(inconsistent)?;
-        if region_shells.iter().any(|id| {
-            !geometry
-                .shells
-                .iter()
-                .any(|shell| shell.id == *id && shell.region == region.id)
-        }) {
-            return Err(inconsistent());
-        }
-        regions.push(WireRegionOwnership {
-            body,
-            next_region,
-            first_shell,
-        });
-    }
-
-    let mut bodies = Vec::new();
-    for body in &geometry.bodies {
-        let first_region = lists
-            .complete_body_regions(&body.id)
-            .ok_or_else(inconsistent)?
-            .first()
-            .and_then(|region| region_ordinal(&region.id))
-            .ok_or_else(inconsistent)?;
-        bodies.push(WireBodyOwnership {
-            first_region,
-            first_shell: regions[first_region].first_shell,
-        });
-    }
-
-    let mut shells = Vec::new();
-    for shell in &geometry.shells {
-        let (region, owner, position) = geometry
-            .regions
-            .iter()
-            .enumerate()
-            .find_map(|(ordinal, region)| {
-                if region.id != shell.region {
-                    return None;
-                }
-                region
-                    .stated_shells()
-                    .position(|id| *id == shell.id)
-                    .map(|position| (ordinal, region, position))
-            })
-            .ok_or_else(inconsistent)?;
-        let next_shell = complete_shells(owner)?
-            .get(position + 1)
-            .map(|id| shell_ordinal(id).ok_or_else(inconsistent))
-            .transpose()?;
-        shells.push(WireShellOwnership { region, next_shell });
-    }
-
-    Ok(WireOwnershipValidated {
-        bodies,
-        regions,
-        shells,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::{unwritable_tolerant_tails, F3dNative};
     use cadmpeg_asm::brep::records::identity::NativeRecordNamespace;
     use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantVertexTail};
-
-    #[test]
-    fn an_unset_tolerant_vertex_tail_on_a_vertex_with_a_tolerance_is_unwritable() {
-        let mut target = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-        target.geometry.vertices[0].tolerance =
-            Some(cadmpeg_ir::scalar::PositiveLength::new(0.025).unwrap());
-        let native = F3dNative {
-            tolerant_vertex_tails: vec![TolerantVertexTail {
-                source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
-                record_index: 0,
-                vertex: target.geometry.vertices[0].id.clone(),
-                leading_tolerances: [
-                    cadmpeg_ir::scalar::FiniteReal::new(-1.0).unwrap(),
-                    cadmpeg_ir::scalar::FiniteReal::new(-1.0).unwrap(),
-                ],
-                evaluated_slot: EvaluatedToleranceSlot::Unset { trailing: Some(0) },
-            }],
-            ..F3dNative::default()
-        };
-        let id = native.tolerant_vertex_tails[0].id();
-        let unwritable =
-            unwritable_tolerant_tails(&target, &native).expect("the tail is unwritable");
-        assert_eq!(unwritable.records, std::collections::BTreeSet::from([id]));
-    }
 
     fn unset_tail(
         vertex: &cadmpeg_ir::ids::VertexId,

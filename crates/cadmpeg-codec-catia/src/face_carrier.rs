@@ -70,11 +70,7 @@ enum Shape<'a> {
     Analytic(&'a SolvedSurfaceGeometry),
     Nurbs(Sampled<'a>),
     Swept(SweptCarrier<'a>),
-    /// The points at one signed distance along the normal of a support.
-    Offset {
-        support: Sampled<'a>,
-        distance: f64,
-    },
+    Offset { support: Sampled<'a>, distance: f64 },
     Unknown,
 }
 
@@ -87,7 +83,6 @@ struct Sampled<'a> {
 struct Sample {
     u_stations: Vec<f64>,
     v_stations: Vec<f64>,
-    /// A row of points along v for each station of u.
     rows: Vec<Vec<Option<Point3>>>,
 }
 

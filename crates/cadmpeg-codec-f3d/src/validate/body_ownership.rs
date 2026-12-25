@@ -7,7 +7,6 @@ use crate::records::entity_header::SegmentTypeData;
 
 pub(super) struct OwnerTypes<'a> {
     registered: BTreeMap<(&'a str, u64), Option<&'a SegmentTypeData>>,
-    /// The records between a Body container and its component definition.
     joined: BTreeMap<(&'a str, u64), Option<&'a SegmentTypeData>>,
 }
 

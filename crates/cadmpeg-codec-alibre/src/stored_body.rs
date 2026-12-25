@@ -17,9 +17,7 @@ use crate::history::{Frame, History, Operation, Vec2};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Unproven {
-    /// What the faces, the sections or the path do not show.
     Reason(&'static str),
-    /// The decode session refused an evaluation.
     Limit(ResourceLimit),
 }
 

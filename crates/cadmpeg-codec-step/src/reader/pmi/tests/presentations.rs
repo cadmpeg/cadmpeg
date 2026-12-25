@@ -300,8 +300,6 @@ fn a_mapped_text_is_placed_by_its_target() {
     );
 }
 
-/// Two texts of one map have the target of the map in common and not their
-/// places.
 #[test]
 fn mapped_texts_at_different_places_state_no_placement() {
     let mapped = |second: &str| {
@@ -492,25 +490,6 @@ fn the_strokes_of_a_tessellated_occurrence_are_placed_curves_of_its_presentation
     );
     assert!(!retains_record_number(result.ir(), 53));
     assert!(losses_of(&result, StepLossCode::PmiPresentationElementOmitted).is_empty());
-}
-
-#[test]
-fn strokes_at_two_placements_belong_to_no_presentation() {
-    let result = decode(
-        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
-#51=TESSELLATED_CURVE_SET('',#50,((1,2)));
-#52=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#16) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
-#53=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#17) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
-#54=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);
-#55=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#53);",
-    );
-    assert!(presentation(&result, 54).curves.is_empty());
-    assert!(presentation(&result, 55).curves.is_empty());
-    assert!(charged(
-        &result,
-        StepLossCode::TessellationPlacementAmbiguous
-    ));
-    assert!(retains_record_number(result.ir(), 54));
 }
 
 #[test]

@@ -23,7 +23,6 @@ pub(crate) const SAG: f32 = 3.0;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Support {
     Line,
-    /// Center height of a radius-10 circle.
     Circle(f32),
     Spline,
 }

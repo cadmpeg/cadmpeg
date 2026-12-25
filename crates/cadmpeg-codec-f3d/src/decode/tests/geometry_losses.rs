@@ -3,7 +3,6 @@
 
 use crate::loss::F3dLossCode;
 
-/// The losses of `brep` beyond the losses of an empty BREP.
 fn charged(brep: &crate::brep::Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let empty = super::super::geometry_losses(&crate::brep::Brep::default());
     super::super::geometry_losses(brep)
@@ -12,8 +11,6 @@ fn charged(brep: &crate::brep::Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> 
         .collect()
 }
 
-/// Whether a BREP with the statistics that `set` states charges `code` alone,
-/// with a message that holds each of `parts`.
 #[track_caller]
 fn assert_charges(
     set: impl FnOnce(&mut cadmpeg_asm::brep::stats::Stats),

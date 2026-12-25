@@ -26,10 +26,7 @@ const SELECTION_PASSES: usize = 4;
 /// How a site joins its prim (§8.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
-    /// The prim's own specification in its namespace, or a namespace
-    /// child of one.
     Local,
-    /// A site an arc adds.
     Arc,
 }
 
@@ -46,8 +43,6 @@ pub(crate) struct Site<'l> {
     pub(crate) layer: usize,
     pub(crate) stack: usize,
     pub(crate) keeps_outside: bool,
-    /// The node of the site in the composition of its prim: the sites of one
-    /// node are the specifications of one path in the layers of one stack.
     node: usize,
 }
 
@@ -101,8 +96,6 @@ pub(crate) struct Stage<'l> {
     pub(crate) roots: Vec<usize>,
     pub(crate) tally: Tally,
     by_path: BTreeMap<String, usize>,
-    /// The composition opened every layer and resolved every arc and
-    /// variant, so the prims are every prim of the stage.
     whole: bool,
 }
 
@@ -141,11 +134,8 @@ impl<'l> Stage<'l> {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Resolved<'l> {
-    /// The default value.
     Default(&'l crate::text::syntax::Value, &'l AttributeSpec),
-    /// No default value; the first time sample's value.
     FirstSample(&'l crate::text::syntax::Value, &'l AttributeSpec),
-    /// The attribute is authored and has no value.
     Blocked,
 }
 
@@ -202,7 +192,6 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// The applied API schemas.
     pub(crate) fn api_schemas(&self) -> BTreeSet<&'l str> {
         let statements = |site: &Site<'l>| {
             metadata_statements(site, "apiSchemas", |value| match value {
@@ -360,9 +349,6 @@ impl<'l> Prim<'l> {
         })
     }
 
-    /// The paths that the list operations of a property compose to.
-    /// `statement` gives the operation and the paths that a property
-    /// specification states.
     fn composed_paths(
         &self,
         map: impl Fn(&Site<'l>, &str) -> Option<String>,
@@ -382,7 +368,6 @@ impl<'l> Prim<'l> {
         composed_list(&self.sites, statements, String::as_str)
     }
 
-    /// The layer of the strongest spec of attribute `name`.
     pub(crate) fn attribute_layer(&self, name: &str) -> Option<usize> {
         self.attribute_specs(name)
             .next()
@@ -395,7 +380,6 @@ impl<'l> Prim<'l> {
             .map(|(_, spec)| spec.type_name.as_str())
     }
 
-    /// The names of the properties of this prim.
     pub(crate) fn property_names(&self) -> BTreeSet<&'l str> {
         self.sites
             .iter()
@@ -404,8 +388,6 @@ impl<'l> Prim<'l> {
     }
 }
 
-/// The target paths that a relationship specification states, or `None` for
-/// a bare declaration.
 fn relationship_paths(relationship: &RelationshipSpec) -> Option<Vec<&str>> {
     match &relationship.field {
         RelationshipField::Declared => None,
@@ -462,8 +444,6 @@ fn strip_path_prefix<'p>(path: &'p str, prefix: &str) -> Option<&'p str> {
     (rest.is_empty() || rest.starts_with('/') || rest.starts_with('.')).then_some(rest)
 }
 
-/// One list-op statement: its operation, or `None` for an explicit list, and
-/// its items.
 type Statement<T> = (Option<ListOp>, Vec<T>);
 
 /// The list that the statements of `sites`, strong to weak, compose to
@@ -521,8 +501,6 @@ fn apply_statements<T, K: Ord + ?Sized>(
     }
 }
 
-/// The statements of metadata field `key` of `site`. `items` gives the items
-/// of a value.
 fn metadata_statements<'l, T>(
     site: &Site<'l>,
     key: &str,
@@ -536,7 +514,6 @@ fn metadata_statements<'l, T>(
         .collect()
 }
 
-/// The layer paths of the classes that arc `key` of `node` targets.
 fn class_paths(node: &[Site<'_>], key: &str) -> Vec<String> {
     let statements = |site: &Site<'_>| {
         metadata_statements(site, key, |value| match value {
@@ -575,9 +552,7 @@ fn selections(metadata: &[MetaItem]) -> Vec<(String, String)> {
 struct Composer<'c, 'a, 'l, 'p> {
     ctx: &'c DecodeContext<'a>,
     layers: &'l Layers<'p>,
-    /// Every prim specification of each layer's namespace by path.
     specs: Vec<BTreeMap<String, &'l PrimSpec>>,
-    /// The layer stack of each stack root.
     stacks: BTreeMap<usize, Vec<usize>>,
     prims: Vec<Prim<'l>>,
     tally: Tally,
@@ -585,42 +560,29 @@ struct Composer<'c, 'a, 'l, 'p> {
 
 #[derive(Default)]
 struct Expansion<'l> {
-    /// The sites, in strength order.
     sites: Vec<Site<'l>>,
-    /// The number of nodes that hold the sites.
     nodes: usize,
-    /// The references and payloads to layers that did not open.
     external: Vec<External>,
-    /// The variants that no selection chooses.
     unselected: usize,
-    /// The arc targets already expanded, by layer stack, path, and whether the
-    /// target keeps targets outside its root.
     visited: BTreeSet<(usize, String, bool)>,
 }
 
-/// The layer that a reference or payload names.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum ArcLayer {
-    /// The layer stack of the reference itself.
     Own,
     Opened(usize),
-    /// A layer that did not open, by its path from the input.
     Unopened(String),
 }
 
-/// What two statements of one reference or payload share.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ReferenceKey {
     layer: ArcLayer,
     prim_path: Option<String>,
-    /// The bits of the time offset and scale.
     retiming: [u64; 2],
 }
 
-/// The kind of a composition arc to a prim of a layer stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArcKind {
-    /// An inherit or a specialize: a target with no prim adds no opinions.
     Class,
     /// A reference or a payload: the target is a prim (§8.2).
     Reference,
@@ -806,9 +768,6 @@ fn reorder<'k, T, K: Ord + ?Sized + 'k>(
     placed.into_iter().map(|(_, item)| item).collect()
 }
 
-/// The nodes of the selected variants of `node`, one for each variant set, in
-/// the order of the strongest statement of each set. Adds the number of the
-/// other variants to `unselected`.
 fn selected_variants<'l>(
     node: &[Site<'l>],
     chosen: &BTreeMap<String, String>,
@@ -851,8 +810,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             .clone()
     }
 
-    /// The references or payloads that field `key` of `node` states, each with
-    /// its asset path.
     fn references(&self, node: &[Site<'l>], key: &str) -> Vec<(ReferenceKey, Option<&'l str>)> {
         let statements = |site: &Site<'l>| {
             metadata_statements(site, key, |value| match value {
@@ -1037,8 +994,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             .collect()
     }
 
-    /// Expands seed sites through their arcs, recomputing variant
-    /// selections until they settle.
     fn expand_all(&mut self, path: &str, seeds: &[Site<'l>]) -> Result<Expansion<'l>, CodecError> {
         let mut chosen: BTreeMap<String, String> = BTreeMap::new();
         let mut expansion = Expansion::default();

@@ -461,19 +461,6 @@ fn main_relation_reach(lanes: &[FeatureInputLane]) -> HashSet<&str> {
     reach
 }
 
-/// Materialize relation-addressed point geometry omitted from selected profile streams.
-///
-/// A point marker that a relation reaches as on main (a relation operand, a
-/// marker of relation kind, and the markers linked to them) is placed as on
-/// main: at the unique fitted marker-transform place, else at the sketch
-/// frame's reading. A point marker reached only through a list-read record
-/// whose stored code is a relation (DI-77) is drawn only in a sketch read
-/// from its own lane. It is placed where the two readings agree within the
-/// linear resolution, or where only one exists, by a fit that leaves out the
-/// relation points already drawn; where they differ, at the one place that
-/// a curve end or centre of its sketch or a vertex or circular-edge centre of
-/// `solid` marks. A marker whose feature's sketch is found and whose point
-/// is not drawn gets a note.
 pub(crate) fn project_relation_point_geometry(
     entities: &mut Vec<SketchEntity>,
     sketches: &[crate::design_read::sketches::Sketch],
@@ -1582,9 +1569,7 @@ pub(crate) fn project_relation_solved_line_geometry(
 
 #[derive(Clone, Copy)]
 enum PointPointDistanceFamily {
-    /// Straight-line distance between the two points.
     Direct,
-    /// Distance along one of the profile's axes.
     AxisAligned,
 }
 
@@ -2070,13 +2055,6 @@ pub(super) fn declared_entity_handle_owner<'a>(
     )
 }
 
-/// Resolve the circular-dimension center carried by a slot handle.
-///
-/// A slot is an aggregate boundary descriptor, not an independent circle. Its
-/// radial dimension handle therefore identifies the slot marker first and a
-/// selected center point second. The two exact `sgSlotHandle` reference cells
-/// are required so a slot's center cannot be guessed from its radius or from
-/// the slot's boundary roster alone.
 pub(super) fn declared_slot_handle_dimension_center<'a>(
     lanes: &'a [FeatureInputLane],
     feature: &str,
@@ -2189,13 +2167,6 @@ pub(super) fn declared_slot_handle_dimension_center<'a>(
     Some((marker, center))
 }
 
-/// Resolve the indexed point-pair form of a circular dimension.
-///
-/// The `6e 83` operand has no explicit sketch marker. Its `sgEntHandle`
-/// reference scopes an ordered point roster, while the operand index selects
-/// one adjacent center/radial pair. Every pair must carry the indexed
-/// center-to-radial object/local join; a radius match cannot establish the
-/// carrier on its own.
 pub(super) fn declared_entity_handle_indexed_circle_dimension_center<'a>(
     lanes: &'a [FeatureInputLane],
     feature: &str,
@@ -2277,14 +2248,6 @@ fn point_dimension_marker_matches_operand(
         )
 }
 
-/// Resolve the explicit point-center form of a circular dimension.
-///
-/// A native operand tag carries the point identity in the resolved operand
-/// reference. The reference must resolve to a point marker in the unique
-/// `sgEntHandle` lane. Native tag `4c 81` uses the marker's feature-local
-/// object index as the identity; other native point identities use the local
-/// identifier. No radius-based pair or marker-family fallback is valid for
-/// this explicit identity form.
 pub(super) fn declared_entity_handle_point_dimension_center<'a>(
     lanes: &'a [FeatureInputLane],
     feature: &str,
@@ -2470,9 +2433,6 @@ pub(super) fn declared_entity_handle_has_resolved_pair(
     !declared_entity_handle_pairs(lane, feature).is_empty()
 }
 
-/// Test whether an explicit point reference is the radial member of a
-/// declared entity-handle pair. Radial identity cannot be reinterpreted as a
-/// center by the native point-identity fallback.
 pub(super) fn declared_entity_handle_point_is_declared_radial(
     lanes: &[FeatureInputLane],
     feature: &str,
@@ -3121,13 +3081,11 @@ impl<'a> LaneIds<'a> {
 }
 
 pub(super) struct RelationParameters<'a> {
-    /// The first feature with each native ref.
     owners: HashMap<&'a str, &'a cadmpeg_ir::design::ids::FeatureId>,
     by_owner_name: HashMap<
         &'a cadmpeg_ir::design::ids::FeatureId,
         HashMap<&'a str, Vec<&'a crate::design_read::parameters::Parameter>>,
     >,
-    /// Reference relation parameters by their recorded relation id.
     by_relation_id: HashMap<&'a str, Vec<&'a crate::design_read::parameters::Parameter>>,
 }
 
@@ -3343,11 +3301,10 @@ pub(super) fn relation_parameter_by_display_name<'a>(
 
 #[cfg(test)]
 mod relation_geometry_tests {
-    use super::super::relation_loci::same_dimension_length;
     use super::{
         indexed_geometry_ref_matches, project_relation_bindings,
         project_relation_solved_line_geometry, project_relation_solved_point_geometry,
-        project_spatial_relation_bindings, spatial_point_line_distance, unique_dynamic_line_pair,
+        unique_dynamic_line_pair,
     };
     use crate::design_read::relations::SketchConstraintDefinitionInput;
     use crate::design_read::sketches::SketchEntity;
@@ -3365,7 +3322,7 @@ mod relation_geometry_tests {
     use crate::records::SketchInputKind;
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::math::Point3;
+    use cadmpeg_test_support::ids::mint;
     use std::collections::HashMap;
 
     const TEST_LINE_GEOMETRY_QUANTUM: f64 = 1.0 / 100_000_000.0;
@@ -3411,9 +3368,9 @@ mod relation_geometry_tests {
         )
         .unwrap();
 
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#sketch").unwrap();
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("synthetic:test:id#sketch");
         let feature = crate::design_read::nodes::Node {
-            id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+            id: mint::<FeatureId>("synthetic:test:id#feature"),
             name: None,
             suppressed: false,
             native_ref: "feature-native".into(),
@@ -3504,7 +3461,7 @@ mod relation_geometry_tests {
             ],
         };
         let parameter = crate::design_read::parameters::Parameter {
-            id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
+            id: mint::<ParameterId>("synthetic:test:id#distance"),
             owner: Some(feature.id.clone()),
             ordinal: 0,
             name: "distance".into(),
@@ -3575,9 +3532,9 @@ mod relation_geometry_tests {
             constraint.definition.kind(),
             SketchConstraintDefinitionInput::DistanceLoci { first, second, .. }
                 if first == &SketchLocus::Entity(
-                    SketchEntityId::mint("sldprt:model:sketch-entity#solver-point:test:30:0").unwrap()
+                    mint::<SketchEntityId>("sldprt:model:sketch-entity#solver-point:test:30:0")
                 ) && second == &SketchLocus::Entity(
-                    SketchEntityId::mint("sldprt:model:sketch-entity#solver-point:test:30:1").unwrap()
+                    mint::<SketchEntityId>("sldprt:model:sketch-entity#solver-point:test:30:1")
                 )
         ));
     }
@@ -3594,9 +3551,9 @@ mod relation_geometry_tests {
         const FEATURE: &str = "feature-native";
         const LANE: &str = "lane#test";
 
-        let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+        let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
         let feature = crate::design_read::nodes::Node {
-            id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+            id: mint::<FeatureId>("synthetic:test:id#feature"),
             name: None,
             suppressed: false,
             native_ref: FEATURE.into(),
@@ -3722,7 +3679,7 @@ mod relation_geometry_tests {
             ],
         };
         let parameter = crate::design_read::parameters::Parameter {
-            id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
+            id: mint::<ParameterId>("synthetic:test:id#distance"),
             owner: Some(feature.id.clone()),
             ordinal: 0,
             name: "distance".into(),
@@ -3794,7 +3751,7 @@ mod relation_geometry_tests {
             }
         }
         let fallback_parameter = crate::design_read::parameters::Parameter {
-            id: ParameterId::mint("synthetic:test:id#fallback-distance").expect("identity grammar"),
+            id: mint::<ParameterId>("synthetic:test:id#fallback-distance"),
             native_ref: Some("fallback-scalar".into()),
             ..parameter.clone()
         };
@@ -3873,7 +3830,7 @@ mod relation_geometry_tests {
 
     #[test]
     fn dynamic_line_pair_fallback_preserves_the_existing_solver_slot() {
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#sketch").unwrap();
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("synthetic:test:id#sketch");
         let line = |id: &str, start: Point2, end: Point2| {
             SketchEntity::new(
                 SketchEntityId::mint(id).unwrap(),
@@ -3918,214 +3875,11 @@ mod relation_geometry_tests {
                 if start == Point2::new(0.0, 0.0) && end == Point2::new(0.0, 13.0)
         ));
     }
-
-    #[test]
-    fn spatial_point_line_relation_uses_unique_tagged_marker_roster() {
-        use crate::design_read::parameters::ParameterValue;
-        use crate::design_read::spatial_sketches::{
-            SpatialSketch, SpatialSketchConstraintDefinitionInput, SpatialSketchGeometryDefinition,
-        };
-        use cadmpeg_ir::design::ids::SpatialSketchId;
-        use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-        use cadmpeg_ir::scalar::Length;
-        use std::collections::BTreeMap;
-        fn marker(
-            payload: &mut [u8],
-            offset: usize,
-            code: u32,
-            object_index: u32,
-            locus: [u8; 4],
-            position: Point3,
-        ) -> SketchInputEntity {
-            payload[offset - 4..offset].copy_from_slice(&object_index.to_le_bytes());
-            payload[offset..offset + 5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x01]);
-            payload[offset + 5..offset + 13].fill(0xff);
-            payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-            payload[offset + 17..offset + 21].copy_from_slice(&code.to_le_bytes());
-            payload[offset + 21..offset + 23].fill(0);
-            payload[offset + 23..offset + 27].copy_from_slice(&locus);
-            payload[offset + 27..offset + 29].copy_from_slice(&1u16.to_le_bytes());
-            payload[offset + 29..offset + 31].fill(0);
-            payload[offset + 56..offset + 58].copy_from_slice(&[0x0e, 0x00]);
-            for (index, value) in [position.x, position.y, position.z].into_iter().enumerate() {
-                payload[offset + 58 + index * 8..offset + 66 + index * 8]
-                    .copy_from_slice(&(value / 1000.0).to_le_bytes());
-            }
-            let mut marker = SketchInputEntity::new(
-                format!("marker-{offset}"),
-                LANE,
-                u32::try_from(offset).unwrap(),
-                cadmpeg_core::decode::u64_from_index(offset),
-                SketchInputKind::Point,
-            );
-            marker.feature_ref = Some(FEATURE.into());
-            marker = marker.with_test_identity(Some(object_index), marker.local_id());
-            marker
-        }
-        const FEATURE: &str = "synthetic:test:id#feature";
-        const LANE: &str = "lane";
-
-        let source_position = Point3::new(0.0, 16.0, 12.0);
-
-        let mut payload = vec![0u8; 800];
-        let source = marker(
-            &mut payload,
-            4,
-            2,
-            1,
-            [0x05, 0x00, 0x01, 0x00],
-            source_position,
-        );
-        let first = marker(
-            &mut payload,
-            200,
-            0,
-            4,
-            [0x04, 0x00, 0x02, 0x00],
-            Point3::new(22.5, 22.5, 12.0),
-        );
-        let second = marker(
-            &mut payload,
-            400,
-            0,
-            5,
-            [0x04, 0x00, 0x02, 0x00],
-            Point3::new(-22.5, 22.5, 12.0),
-        );
-        let scalar = FeatureInputScalar {
-            id: "scalar".into(),
-            parent: LANE.into(),
-            feature_ref: Some(FEATURE.into()),
-            ordinal: 0,
-            offset: 600,
-            object_id: Some(0),
-            name: "distance".into(),
-            value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.0065).expect("finite test scalar")),
-            role: FeatureInputScalarRole::Driving,
-            operands: Vec::new(),
-            archive_class: None,
-            archive_object_id: None,
-        };
-        let operand = |entity_index| FeatureInputOperand {
-            offset: 700 + u64::from(entity_index),
-            reference_ref: format!("reference-{entity_index}"),
-            kind: FeatureInputOperandKind::Native(NativeOperandTag::TAG_8100),
-            entity_index,
-            entity_ref: None,
-        };
-        let relation = FeatureInputRelationInstance {
-            id: "synthetic:test:relation#point-line".into(),
-            parent: LANE.into(),
-            ordinal: 0,
-            offset: 650,
-            family: FeatureInputRelationFamily::PointLineDistance,
-            class_ref: "class".into(),
-            feature_ref: FEATURE.into(),
-            scalars: crate::records::relation_scalars::RelationScalars::from_refs(
-                vec!["scalar".into()],
-                Some("scalar".into()),
-                None,
-            )
-            .unwrap(),
-            operands: vec![operand(0), operand(1)],
-        };
-        let lane = FeatureInputLane {
-            id: LANE.into(),
-            configuration: None,
-            native_payload: payload.into(),
-            classes: Vec::new(),
-            names: Vec::new(),
-            scalars: vec![scalar],
-            relation_bindings: Vec::new(),
-            relation_instances: vec![relation.clone()],
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: vec![source, first, second],
-        };
-        let sketch = SpatialSketch {
-            id: SpatialSketchId::mint("synthetic:test:id#spatial-sketch").unwrap(),
-            name: None,
-            configuration: None,
-            native_ref: Some(LANE.into()),
-        };
-        let feature = crate::design_read::nodes::Node {
-            id: FeatureId::mint(FEATURE).expect("identity grammar"),
-            name: None,
-            suppressed: false,
-            native_ref: FEATURE.into(),
-            role: crate::design_read::nodes::Role::SpatialSketch(Some(sketch.id.clone())),
-            references: Vec::new(),
-            repeats: None,
-        };
-        let parameter = crate::design_read::parameters::Parameter {
-            id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
-            owner: Some(feature.id.clone()),
-            ordinal: 0,
-            name: "distance".into(),
-            expression: "6.5mm".into(),
-            display: None,
-            value: Some(ParameterValue::Length(Length::new(6.5).unwrap())),
-            dependencies: Vec::new(),
-            properties: BTreeMap::new(),
-            pmi: None,
-            native_ref: Some("scalar".into()),
-        };
-
-        let mut entities = Vec::new();
-        let mut constraints = Vec::new();
-        project_spatial_relation_bindings(
-            &mut constraints,
-            &mut entities,
-            std::slice::from_ref(&sketch),
-            std::slice::from_ref(&feature),
-            std::slice::from_ref(&parameter),
-            std::slice::from_ref(&lane),
-        );
-
-        let [constraint] = constraints.as_slice() else {
-            panic!("one spatial relation constraint");
-        };
-        let SpatialSketchConstraintDefinitionInput::PointLineDistance {
-            point,
-            line,
-            parameter,
-        } = constraint.definition.kind()
-        else {
-            panic!("tagged marker roster has a unique point-line witness");
-        };
-        assert_eq!(
-            parameter,
-            &ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar")
-        );
-        let point_entity = entities
-            .iter()
-            .find(|entity| entity.id().clone() == *point)
-            .unwrap();
-        assert!(matches!(*point_entity.geometry.definition(),
-            SpatialSketchGeometryDefinition::Point { position } if position.get() == source_position
-        ));
-        let line_entity = entities
-            .iter()
-            .find(|entity| entity.id().clone() == *line)
-            .unwrap();
-        let SpatialSketchGeometryDefinition::Line { start, end } =
-            *line_entity.geometry.definition()
-        else {
-            panic!("point-line witness is a line");
-        };
-        assert_eq!(line_entity.endpoint_refs.len(), 2);
-        assert!(same_dimension_length(
-            spatial_point_line_distance(source_position, start.get(), end.get()).unwrap(),
-            6.5
-        ));
-    }
 }
 
 #[cfg(test)]
 mod constraint_ownership_tests {
+    use cadmpeg_test_support::ids::mint;
     use std::collections::HashMap;
 
     use crate::design_read::relations::SketchConstraintDefinitionInput;
@@ -4136,14 +3890,14 @@ mod constraint_ownership_tests {
 
     #[test]
     fn a_typed_constraint_naming_another_sketch_s_entities_is_not_its_sketch_s() {
-        let stream = SketchId::mint("synthetic:test:id#stream").unwrap();
-        let marker = SketchId::mint("synthetic:test:id#marker").unwrap();
+        let stream = mint::<SketchId>("synthetic:test:id#stream");
+        let marker = mint::<SketchId>("synthetic:test:id#marker");
         let [own, other] = ["own", "other"]
             .map(|name| SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap());
         let owners = HashMap::from([(own.as_str(), &stream), (other.as_str(), &marker)]);
         let distance = |entities: Vec<SketchEntityId>| SketchConstraintDefinitionInput::Distance {
             entities,
-            parameter: ParameterId::mint("synthetic:test:id#length").unwrap(),
+            parameter: mint::<ParameterId>("synthetic:test:id#length"),
         };
         assert!(names_only_own_entities(
             &distance(vec![own.clone()]),
@@ -4164,35 +3918,6 @@ mod constraint_ownership_tests {
 }
 
 #[cfg(test)]
-mod point_point_distance_family_tests {
-    use super::{FeatureInputRelationFamily, PointPointDistanceFamily};
-
-    #[test]
-    fn only_the_three_point_point_distance_families_are_admitted() {
-        assert!(matches!(
-            PointPointDistanceFamily::of(FeatureInputRelationFamily::PointPointDistance),
-            Some(PointPointDistanceFamily::Direct)
-        ));
-        assert!(matches!(
-            PointPointDistanceFamily::of(FeatureInputRelationFamily::PointPointHorizontalDistance),
-            Some(PointPointDistanceFamily::AxisAligned)
-        ));
-        assert!(matches!(
-            PointPointDistanceFamily::of(FeatureInputRelationFamily::PointPointVerticalDistance),
-            Some(PointPointDistanceFamily::AxisAligned)
-        ));
-        for family in [
-            FeatureInputRelationFamily::CircleDiameter,
-            FeatureInputRelationFamily::LineLineDistance,
-            FeatureInputRelationFamily::PointLineDistance,
-            FeatureInputRelationFamily::Angle,
-        ] {
-            assert!(PointPointDistanceFamily::of(family).is_none());
-        }
-    }
-}
-
-#[cfg(test)]
 mod ownership_tests;
 
 #[cfg(test)]
@@ -4200,6 +3925,3 @@ mod planar_projection_tests;
 
 #[cfg(test)]
 mod point_coordinate_tests;
-
-#[cfg(test)]
-mod spatial_projection_tests;

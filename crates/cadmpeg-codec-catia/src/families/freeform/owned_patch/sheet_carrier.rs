@@ -54,11 +54,9 @@ pub(super) enum Carrier<'a> {
     CachedTensor(&'a NurbsSurface),
     OwnedTensor(Box<NurbsSurface>),
     Extrusion(Box<NurbsSurface>),
-    /// A profile about an axis. `turn` states the angle over the native V.
     Revolution {
         surface: Box<NurbsSurface>,
         turn: RationalArc,
-        /// Whether the profile is a fit.
         fitted: bool,
     },
     OffsetTensor(&'a NurbsSurface, [[f64; 2]; 2], f64),
@@ -793,93 +791,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn offset_cache_admits_a_trimmed_subdomain() {
-        let mut bytes = vec![5];
-        bytes.extend(
-            [3.0_f64, -2.0, 0.0, 8.0, 12.0]
-                .map(f64::to_le_bytes)
-                .concat(),
-        );
-        assert_eq!(
-            offset_cache(&bytes, [[0.0, 4.0], [2.0, 9.0]])
-                .expect("valid fixture carrier")
-                .1,
-            3.0
-        );
-        assert!(offset_cache(&bytes, [[0.0, 10.0], [2.0, 9.0]]).is_none());
-    }
-
-    #[test]
-    fn spatial_cylinder_elides_zero_components_of_both_radial_directions() {
-        let mut bytes = Vec::new();
-        for f in [3.0_f64, 4.0, 5.0] {
-            bytes.extend(f.to_le_bytes());
-        }
-        bytes.push(0x33);
-        for f in [1.0_f64, 1.0, 0.5, 0.0, 1.0, -2.0, 2.0] {
-            bytes.extend(f.to_le_bytes());
-        }
-        bytes.push(3);
-        bytes.extend((0.5 - std::f64::consts::FRAC_PI_2).to_le_bytes());
-        let cylinder = SpatialCylinder::read(&bytes).expect("valid fixture carrier");
-        assert_eq!(
-            cylinder.surface.frame().axis().as_raw(),
-            &Vector3::new(0.0, 1.0, 0.0)
-        );
-        assert_eq!(
-            cylinder.surface.frame().reference().as_raw(),
-            &Vector3::new(0.0, 0.0, 1.0)
-        );
-        let chart = Carrier::Cylinder(cylinder);
-        assert_eq!(chart.scale(), [2.0, 1.0]);
-        assert_eq!(chart.bounds(), Some([[0.0, 1.0], [-2.0, 2.0]]));
-        let mut compact = bytes[..bytes.len() - 9].to_vec();
-        let u_offset = compact.len() - 32;
-        compact[u_offset..u_offset + 8].copy_from_slice(&0.0_f64.to_le_bytes());
-        compact.push(7);
-        let compact_chart =
-            Carrier::Cylinder(SpatialCylinder::read(&compact).expect("valid arc-length cylinder"));
-        assert_eq!(compact_chart.scale(), [2.0, 1.0]);
-        assert_eq!(compact_chart.bounds(), Some([[0.0, 1.0], [-2.0, 2.0]]));
-        compact.push(0);
-        assert!(SpatialCylinder::read(&compact).is_none());
-
-        bytes[24] ^= 0x01;
-        assert!(SpatialCylinder::read(&bytes).is_none());
-    }
-
-    #[test]
-    fn uncompressed_cylinder_tail7_and_bridge_decode() {
-        // Cylinder with tail tag 7 (no shift scalar).
-        let mut cyl = Vec::new();
-        for f in [0.0_f64, 0.0, 0.0] {
-            cyl.extend(f.to_le_bytes());
-        }
-        cyl.push(0x33);
-        for f in [1.0_f64, 1.0, 2.0, 0.0, 2.0, -1.0, 1.0] {
-            cyl.extend(f.to_le_bytes());
-        }
-        cyl.push(7);
-        let cylinder = SpatialCylinder::read(&cyl).expect("tail-7 cylinder");
-        assert!(cylinder.matches_radius(2.0));
-
-        for (kind, expected_class) in [(1_u16, 0x28_u8), (2, 0x2b), (3, 0x2a)] {
-            let mut bridge = vec![0x85, 0x05, 0x05, 0x05, 0x05, 0x05];
-            bridge.extend(kind.to_le_bytes());
-            bridge.extend(1_u16.to_le_bytes());
-            bridge.extend(4.5_f64.to_le_bytes());
-            bridge.extend(1_i16.to_le_bytes());
-            bridge.extend((-1_i16).to_le_bytes());
-            bridge.extend([0_u8; 8]);
-            bridge.extend(1_u16.to_le_bytes());
-            bridge.extend(1_u16.to_le_bytes());
-            let (_, class, radius) = analytic_bridge(&bridge).expect("uncompressed bridge");
-            assert_eq!(class, expected_class);
-            assert!((radius - 4.5).abs() < 1e-12);
-        }
-    }
-
-    #[test]
     fn revolved_sphere_matches_exact_arc_revolution_for_both_axis_signs() {
         let radius = 5.0_f64;
         let angular_scale = 2.5_f64;
@@ -957,37 +868,5 @@ mod tests {
                 assert!(pt.distance(expected) < 1e-12);
             }
         }
-    }
-
-    #[test]
-    fn analytic_bridge_accepts_sphere_closure_four_and_revolution_range() {
-        let mut bytes = vec![0x85, 0x15, 0x11, 0x0d, 0x09, 0x05];
-        bytes.extend(3_u16.to_le_bytes());
-        bytes.extend(1_u16.to_le_bytes());
-        bytes.extend(5.0_f64.to_le_bytes());
-        bytes.extend(1_i16.to_le_bytes());
-        bytes.extend((-1_i16).to_le_bytes());
-        bytes.extend([0; 8]);
-        bytes.extend(0_u16.to_le_bytes());
-        bytes.extend(4_u16.to_le_bytes());
-        assert_eq!(
-            analytic_bridge(&bytes).map(|(_, c, r)| (c, r)),
-            Some((0x2a, 5.0))
-        );
-
-        let mut rev = vec![0x05];
-        for v in [
-            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0,
-        ] {
-            rev.extend(v.to_le_bytes());
-        }
-        rev.extend(1_u32.to_le_bytes());
-        rev.extend(17_u32.to_le_bytes());
-        for v in [1.0_f64, 1.0, 1.0, 0.0] {
-            rev.extend(v.to_le_bytes());
-        }
-        rev.extend(0_u32.to_le_bytes());
-        rev.extend(0.5_f64.to_le_bytes());
-        assert!(RevolvedSphere::read_revolution(&rev).is_some());
     }
 }

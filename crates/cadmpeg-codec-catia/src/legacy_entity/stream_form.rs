@@ -251,9 +251,6 @@ impl<'a> StreamForm<'a> {
             .any(|marker| self.opening_at(data, marker, identity))
     }
 
-    /// A record head, a head `00 01 …` without a class,
-    /// `08 <name> <name> <selector> <selector>`, or
-    /// `03 (01 | <name>) <name>`.
     fn opening_at(&self, data: &[u8], marker: usize, identity: usize) -> bool {
         let Some(&kind) = data.get(marker) else {
             return false;

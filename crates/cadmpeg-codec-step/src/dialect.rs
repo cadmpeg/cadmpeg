@@ -113,7 +113,6 @@ impl AlternateEncoding {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Part21Dialect {
-    /// A writable schema row.
     Schema(StepSchema),
     /// The edition-unspecified AP242 row: the schema name with no object
     /// identifier.

@@ -58,9 +58,7 @@ impl HistoryState {
 }
 
 struct Placed<'a> {
-    /// The feature the body is the result or the input of.
     feature: &'a FeatureId,
-    /// Index of the position's member in the timeline; `None` for the start.
     index: Option<usize>,
     position: Position,
     ordinal: u32,
@@ -379,11 +377,9 @@ fn name_body(ir: &mut CadIr, body: &HeldBody, write: bool) -> bool {
 
 struct Timeline {
     scope: ProductDefinitionId,
-    /// The position of the current state.
     at: Position,
     id: ContainerId,
     members: Vec<Member>,
-    /// The records of the current state.
     records: Topology,
 }
 

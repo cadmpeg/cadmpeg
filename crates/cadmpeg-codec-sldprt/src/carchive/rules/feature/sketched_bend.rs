@@ -5,9 +5,6 @@ use super::{isclass, next_named_object};
 
 const FURTHER_CHILDREN: &[&str] = &["moFoldUpDownFeatXformData_c", "moOneBend_c"];
 
-/// Reads a sketched bend's children after its counted ones into `kids`. Returns whether the next
-/// named object follows them, which ends the bend's block: the bend child's own block holds the
-/// fields up to it.
 pub(super) fn further_children(reader: &mut Reader<'_>, kids: &mut Vec<Ptr>) -> Res<bool> {
     while isclass(reader, reader.p, FURTHER_CHILDREN)? {
         kids.push(reader.ptr(None)?);
@@ -17,6 +14,3 @@ pub(super) fn further_children(reader: &mut Reader<'_>, kids: &mut Vec<Ptr>) -> 
     }
     Ok(false)
 }
-
-#[cfg(test)]
-mod tests;

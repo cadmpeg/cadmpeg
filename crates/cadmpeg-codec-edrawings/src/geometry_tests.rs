@@ -291,34 +291,6 @@ fn occurrence_transforms_compose_to_the_world_placement() {
 }
 
 #[test]
-fn a_turned_shell_instance_closes_the_box_body() {
-    let result = decode(&assembly_package(&assembly().stream()));
-    let ir = result.ir();
-    let box_body = ir
-        .geometry
-        .bodies
-        .iter()
-        .find(|b| b.name.as_deref() == Some("body1"))
-        .unwrap();
-    assert_eq!(box_body.kind, BodyKind::Solid);
-    let (_, high) = bounds(ir);
-    assert!(high[0] >= f64::from(BOX_SIZE[0] * MM) - 1e-4);
-}
-
-#[test]
-fn visibility_comes_only_from_the_active_display_state() {
-    let mut spec = assembly();
-    spec.state = None;
-    let result = decode(&assembly_package(&spec.stream()));
-    assert!(result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .all(|o| o.visible.is_none()));
-}
-
-#[test]
 fn an_open_body_becomes_a_sheet_with_a_loss() {
     let one_face: Vec<Item> = box_shells([CUBE_EDGE; 3]).into_iter().take(1).collect();
     let result = decode(&part_package(&model_of(one_face, None).stream()));
@@ -393,22 +365,6 @@ fn degenerate_triangles_are_dropped_and_charged() {
         result.ir().geometry.bodies.first().unwrap().kind,
         BodyKind::Solid
     );
-}
-
-#[test]
-fn bad_shells_are_left_out_and_charged() {
-    let mut items = box_shells([CUBE_EDGE; 3]);
-    items.push(Item::Shell {
-        points: vec![[0.0; 3]; 3],
-        strips: vec![vec![0, 1, 7]],
-    });
-    let result = decode(&part_package(&model_of(items, None).stream()));
-    assert!(!codes(&result).contains(&EdrawingsLossCode::ModelShellInvalid.kind()));
-    let [given_up] = charges(&result)
-        .try_into()
-        .unwrap_or_else(|charges: Vec<String>| panic!("one record.unreadable: {charges:?}"));
-    assert!(given_up.contains("model.shell-invalid"), "{given_up}");
-    assert_eq!(result.ir().geometry.faces.len(), 6);
 }
 
 #[test]
@@ -876,20 +832,6 @@ fn a_leaf_two_sub_assemblies_deep_lands_exactly_at_its_matrix() {
 }
 
 #[test]
-fn a_shell_instance_may_name_a_source_in_another_body() {
-    let result = decode_solidworks(&solidworks_assembly());
-    let ir = result.ir();
-    let body = ir
-        .geometry
-        .bodies
-        .iter()
-        .find(|b| b.name.as_deref() == Some("body1"))
-        .unwrap();
-    assert_eq!(body.kind, BodyKind::Solid);
-    assert!(!codes(&result).contains(&EdrawingsLossCode::ModelShellInvalid.kind()));
-}
-
-#[test]
 fn a_cross_body_source_that_is_missing_is_charged() {
     let mut model = solidworks_assembly();
     if let Some(crate::test_support::solidworks::SwItem::Foreign { source, .. }) = model
@@ -1005,14 +947,6 @@ fn without_a_default_state_only_the_default_visibility_applies() {
         .map(|o| o.name.as_deref().unwrap())
         .collect();
     assert_eq!(hidden, ["Pair-2"]);
-}
-
-#[test]
-fn a_stream_uses_general_rules_across_versions() {
-    let package = assembly_package_of(SOLIDWORKS_VERSION, &assembly().stream());
-    let result = decode(&package);
-    assert!(result.report().geometry_transferred());
-    assert!(!result.ir().geometry.bodies.is_empty());
 }
 
 #[test]

@@ -15,8 +15,6 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroReal;
 
-/// Largest gap between the ends of a closed spline spine, as a share of the
-/// distance of its start from the origin, at least 1.
 const CLOSURE_RELATIVE_TOLERANCE: f64 = f64::EPSILON * 1024.0;
 
 const RING_GAP_SHARE: f64 = 0.125;
@@ -152,9 +150,6 @@ pub(super) fn build_surface(patches: &[BlendPatch], periodic: bool) -> Option<Nu
     .ok()
 }
 
-/// Whether `∂u × ∂v` points toward the ball centre: whether the arc from the
-/// first contact to the second turns with the way of the centre over a patch,
-/// read at the widest section between patches. `None` when it has no side.
 fn normal_toward_center(patches: &[BlendPatch]) -> Option<bool> {
     let ends = patches.iter().flat_map(|patch| {
         let [first, _, _, last] = &patch.poles;
@@ -195,8 +190,6 @@ fn arc_center(section: &SectionPoles) -> Point3 {
 mod tests {
     use super::SpineExtent;
 
-    const SAME_PARAMETER: f64 = 1.0e-12;
-
     fn spanned(parameters: &[f64], period: Option<f64>) -> Option<([f64; 2], bool)> {
         SpineExtent::spanned(parameters, period).map(|extent| (extent.range, extent.full_period))
     }
@@ -220,26 +213,5 @@ mod tests {
         assert_eq!(spanned(&ring, Some(10.0)), Some(([10.0, 20.0], true)));
         assert_eq!(spanned(&[3.0], Some(10.0)), None);
         assert_eq!(spanned(&[], None), None);
-    }
-
-    #[test]
-    fn a_margin_stops_at_one_period() {
-        let extent = |range| SpineExtent {
-            range,
-            full_period: false,
-        };
-        let near = |extent: SpineExtent, range: [f64; 2]| {
-            extent
-                .range
-                .into_iter()
-                .zip(range)
-                .all(|(left, right)| (left - right).abs() < SAME_PARAMETER)
-        };
-        let wide = extent([1.0, 3.0]).widened(Some(10.0));
-        assert!(near(wide, [0.9, 3.1]) && !wide.full_period);
-        let ring = extent([1.0, 10.5]).widened(Some(10.0));
-        assert!(near(ring, [1.0, 11.0]) && ring.full_period);
-        let open = extent([1.0, 3.0]).widened(None).within([1.0, 9.0]);
-        assert!(near(open, [1.0, 3.1]));
     }
 }

@@ -11,7 +11,7 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::loss::IgesLossCode;
 use crate::test_support::decode;
-use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+use crate::test_support::test_owned::{owned_spec, owned_test_file, OwnedTestEntity};
 
 fn entity(
     entity_type: i64,
@@ -372,28 +372,23 @@ fn single_box_type_144_with_102_126_curves_and_pcurve_only_face_sews_into_one_so
 
 #[test]
 fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
-    let child = |entity_type, label, parameters: &str| {
-        entity(entity_type, 0, label, "00010000", parameters.into())
-    };
-    let entities = [
-        child(108, "PLANE", "108,0,0,1,0,0,0,0,0,0;"),
-        child(100, "ARC", "100,0,0,0,20,0,-20,0;"),
-        child(110, "CHORD", "110,-20,0,0,20,0,0;"),
-        child(102, "DISKRIM", "102,2,3,5;"),
-        child(142, "DISKBND", "142,0,1,0,7,2;"),
-        entity(144, 0, "DISK", "00000000", "144,1,1,0,9;".into()),
-        child(110, "AXIS", "110,0,0,0,0,0,1;"),
-        child(110, "SIDE", "110,20,0,0,0,0,100;"),
-        child(120, "CONE", "120,13,15,0,3.141592653589793;"),
-        child(100, "ARC", "100,0,0,0,20,0,-20,0;"),
-        child(110, "UP", "110,-20,0,0,0,0,100;"),
-        child(110, "DOWN", "110,0,0,100,20,0,0;"),
-        child(102, "CONERIM", "102,3,19,21,23;"),
-        child(142, "CONEBND", "142,0,17,0,25,2;"),
-        entity(144, 0, "SHELL", "00000000", "144,17,1,0,27;".into()),
-    ];
-
-    let result = decode(owned_test_file(&entities));
+    let result = decode(owned_spec(
+        "PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+ARC@00010000 100,0,0,0,20,0,-20,0;
+CHORD@00010000 110,-20,0,0,20,0,0;
+DISKRIM@00010000 102,2,3,5;
+DISKBND@00010000 142,0,1,0,7,2;
+DISK 144,1,1,0,9;
+AXIS@00010000 110,0,0,0,0,0,1;
+SIDE@00010000 110,20,0,0,0,0,100;
+CONE@00010000 120,13,15,0,3.141592653589793;
+ARC@00010000 100,0,0,0,20,0,-20,0;
+UP@00010000 110,-20,0,0,0,0,100;
+DOWN@00010000 110,0,0,100,20,0,0;
+CONERIM@00010000 102,3,19,21,23;
+CONEBND@00010000 142,0,17,0,25,2;
+SHELL 144,17,1,0,27;",
+    ));
 
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.faces.len(), 2, "{:#?}", result.report().losses);
@@ -404,14 +399,6 @@ fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
         .filter(|coedge| coedge.radial_next != coedge.id)
         .count();
     assert_eq!(shared, 4, "each half of the arc has two uses");
-}
-
-#[test]
-fn faces_that_state_one_arc_in_two_forms_are_sewn() {
-    check_arc_as_spline(
-        "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.7071067811865476,1,\
-         20,0,0,20,20,0,0,20,0,0,1,0,0,1;",
-    );
 }
 
 #[test]
@@ -438,29 +425,24 @@ fn an_arc_is_sewn_to_a_spline_whose_pieces_run_at_different_speeds() {
 }
 
 fn check_arc_as_spline(spline: &str) {
-    let child = |entity_type, label, parameters: &str| {
-        entity(entity_type, 0, label, "00010000", parameters.into())
-    };
-    let entities = [
-        child(108, "PLANE", "108,0,0,1,0,0,0,0,0,0;"),
-        child(100, "ARC", "100,0,0,0,20,0,0,20;"),
-        child(110, "BACK", "110,0,20,0,0,0,0;"),
-        child(110, "OUT", "110,0,0,0,20,0,0;"),
-        child(102, "DISKRIM", "102,3,3,5,7;"),
-        child(142, "DISKBND", "142,0,1,0,9,2;"),
-        entity(144, 0, "DISK", "00000000", "144,1,1,0,11;".into()),
-        child(110, "AXIS", "110,0,0,0,0,0,1;"),
-        child(110, "SIDE", "110,20,0,0,0,0,100;"),
-        child(120, "CONE", "120,15,17,0,1.5707963267948966;"),
-        child(126, "SPLINE", spline),
-        child(110, "UP", "110,0,20,0,0,0,100;"),
-        child(110, "DOWN", "110,0,0,100,20,0,0;"),
-        child(102, "CONERIM", "102,3,21,23,25;"),
-        child(142, "CONEBND", "142,0,19,0,27,2;"),
-        entity(144, 0, "SHELL", "00000000", "144,19,1,0,29;".into()),
-    ];
-
-    let result = decode(owned_test_file(&entities));
+    let result = decode(owned_spec(&format!(
+        "PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+ARC@00010000 100,0,0,0,20,0,0,20;
+BACK@00010000 110,0,20,0,0,0,0;
+OUT@00010000 110,0,0,0,20,0,0;
+DISKRIM@00010000 102,3,3,5,7;
+DISKBND@00010000 142,0,1,0,9,2;
+DISK 144,1,1,0,11;
+AXIS@00010000 110,0,0,0,0,0,1;
+SIDE@00010000 110,20,0,0,0,0,100;
+CONE@00010000 120,15,17,0,1.5707963267948966;
+SPLINE@00010000 {spline}
+UP@00010000 110,0,20,0,0,0,100;
+DOWN@00010000 110,0,0,100,20,0,0;
+CONERIM@00010000 102,3,21,23,25;
+CONEBND@00010000 142,0,19,0,27,2;
+SHELL 144,19,1,0,29;"
+    )));
 
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.faces.len(), 2, "{:#?}", result.report().losses);

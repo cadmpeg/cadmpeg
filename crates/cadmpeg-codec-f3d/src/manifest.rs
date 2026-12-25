@@ -37,12 +37,6 @@ const GENERATED_PHYSICAL_CHANGE_GUID: &str = "00000000-0000-4000-8000-0000000000
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TopLevelManifest {
-    /// Leading length-prefixed ASCII version field, as the cursor read it.
-    ///
-    /// [`parse_top_level`] reads every manifest with the `3-2-0-0` layout and
-    /// keeps whatever version the field declared, so this is the reading rather
-    /// than a constant. It is the evidence the dialect match records, kept
-    /// beside the parse instead of re-derived at the report boundary.
     version: Option<String>,
     asset_folder_bases: Vec<String>,
     pub(crate) reference_extension: std::ops::Range<usize>,

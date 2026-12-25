@@ -67,9 +67,7 @@ const DECLARED_UGII_VERSION: &str = "ugii_version";
 /// One reportable row of `crates/cadmpeg-registry/docs/dialects.toml` under the `nx` namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum NxDialect {
-    /// The `SPLMSSTR` member table.
     Splmsstr,
-    /// The legacy Compound File envelope around a `UG_PART/UG_PART` stream.
     LegacyCfb,
 }
 
@@ -136,10 +134,6 @@ impl NxDialect {
         }
     }
 
-    /// The `ContainerSummary::container_kind` label for this row.
-    ///
-    /// One source for the label and the id, so a summary cannot name a
-    /// container the classification disagrees with.
     const fn container_kind(self) -> cadmpeg_ir::ContainerKind {
         match self {
             Self::Splmsstr => cadmpeg_ir::ContainerKind::Splmsstr,

@@ -6,6 +6,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::dressup::{CenterSource, Hole, HolePositions};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::ids::mint;
 
 use super::{objects, part_with_history, timeline_feature, typed_timeline_with_ids};
 use crate::brep::attrib::NativeIdentity;
@@ -17,35 +18,25 @@ const UNSURE: &str = "which points of the position sketch are holes";
 
 #[derive(Clone, Copy)]
 enum Selected {
-    /// A plane parallel to the sketch, below it.
     Plane,
-    /// A cylinder across the sketch normal.
     Cylinder,
 }
 
 #[derive(Default)]
 struct Case<'a> {
-    /// The model points (x, y) that a concave cylinder of the solid drills.
     drilled: &'a [[f64; 2]],
-    /// Whether those cylinders carry the identity of the hole.
     own: bool,
     later: Option<&'a str>,
-    /// How many leading features the solid builds; all where `None`.
     built: Option<usize>,
-    /// The configuration of the sketch.
     configuration: Option<&'a str>,
     selected: Option<Selected>,
-    /// The helper kind of the point record at sketch (0, 0).
     helper: Option<crate::design_read::sketches::Helper>,
-    /// Whether a line runs from the point at sketch (0, 0) to a fourth point.
     line: bool,
 }
 
 struct Seen {
     hole: Hole,
-    /// Whether the hole is noted for points with no face of its own.
     witnessed: bool,
-    /// Whether the hole is noted for point records of type 8.
     point_type: bool,
     unread: String,
 }
@@ -135,7 +126,7 @@ fn seen(case: &Case<'_>) -> Seen {
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
-            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+            shell: mint::<ShellId>("sldprt:test:shell#0"),
             surface,
             sense,
             loops: FaceLoops::unspecified(Vec::new()),
@@ -192,7 +183,7 @@ fn seen(case: &Case<'_>) -> Seen {
         .unwrap(),
         ..Default::default()
     };
-    let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
+    let id = mint::<SketchId>("synthetic:test:sketch#position");
     read.nodes
         .iter_mut()
         .find(|node| node.native_ref == record("Position").id)
@@ -216,7 +207,7 @@ fn seen(case: &Case<'_>) -> Seen {
     let native_point = |key: usize| format!("sldprt:native:marker#{key}");
     if case.line {
         let mut line = SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:sketch-entity#line"),
             id.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Line {
                 start: Point2::new(0.0, 0.0),

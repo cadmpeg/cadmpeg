@@ -32,7 +32,7 @@ pub(super) fn linear_measurement_matches(
     (measured - expected).abs() <= length_tolerance(measured.max(expected), linear_tolerance)
 }
 
-pub(super) fn separation(first: Shape, second: Shape) -> Option<f64> {
+pub(in crate::design) fn separation(first: Shape, second: Shape) -> Option<f64> {
     let has_direction = |shape| match shape {
         Shape::Line(line) => line.length.is_none_or(|length| length > EPS_LINE_LENGTH),
         _ => true,
@@ -58,7 +58,6 @@ pub(super) fn separated_by(
         .is_some_and(|measured| linear_measurement_matches(measured, expected, linear_tolerance))
 }
 
-/// Whether the angle of two lines or its supplement is `expected` radians.
 pub(super) fn angle_matches(
     first: Straight,
     second: Straight,
@@ -183,9 +182,6 @@ pub(super) fn places<T: Copy>(
     places.into_iter().map(|place| place[0]).collect()
 }
 
-/// Group `lines` into carriers of mutually collinear members, and return the
-/// only two carriers, not both of one line, whose spans meet at a distance
-/// that `fits` accepts. `None` also when a line joins more than one carrier.
 pub(super) fn only_line_carrier_pair<T: Copy>(
     lines: &[(T, Straight)],
     linear_tolerance: f64,

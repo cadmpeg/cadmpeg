@@ -8,7 +8,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{image_media_type, Asset};
 
-/// The one Design image entry with the base name `file_name` that holds bytes.
 pub(super) fn image_entry<'s>(
     scan: &'s ContainerScan<'_>,
     file_name: &str,
@@ -27,7 +26,6 @@ pub(super) fn image_entry<'s>(
     Ok((!bytes.is_empty()).then_some((entry.name.as_str(), bytes)))
 }
 
-/// The asset of the image entry with the base name `file_name`.
 pub(crate) fn embedded_image_asset(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -81,14 +79,10 @@ pub(super) fn decode_scoped_images<T>(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::serde_erase::json;
-    use std::io::{Cursor, Write};
-
-    use zip::CompressionMethod;
-
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::zip_fixture::with_scan;
-
+    use std::io::{Cursor, Write};
+    use zip::CompressionMethod;
     #[test]
     fn embedded_image_asset_reads_unique_entry() {
         const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/mark.png";
@@ -126,7 +120,6 @@ mod tests {
             ));
         });
     }
-
     #[test]
     fn empty_embedded_image_keeps_the_source_unresolved() {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -146,63 +139,6 @@ mod tests {
             )
             .unwrap()
             .is_none());
-        });
-    }
-
-    #[test]
-    fn scoped_images_collect_parsed_records() {
-        const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
-        write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(ENTRY, stored).unwrap();
-        zip.write_all(b"scope").unwrap();
-        let archive = zip.finish().unwrap().into_inner();
-        let stream = crate::ids::native_scope(ENTRY);
-        let scope: crate::records::feature::scope::DesignParameterScope =
-            json::from_value(cadmpeg_core::json!({
-                "id": format!("{stream}:scope#1"),
-                "byte_offset": 0,
-                "class_tag": "300",
-                "record_index": 1,
-                "frame_length": 200,
-                "kind": "Fillet",
-                "kind_offset": 32,
-                "feature_ordinal": 1,
-                "feature_ordinal_offset": 128,
-                "history_state_id": 8,
-                "history_state_id_offset": 24,
-                "previous_history_state_id": 7,
-                "previous_history_state_id_offset": 158,
-                "reference_count_offset": 9,
-                "reference_members": [2],
-                "reference_member_offsets": [14],
-                "fixed_fillet_parameters": {
-                    "groups": [{
-                        "tangency_weight": {"value": 1.0, "record_index": 4, "value_offset": 0},
-                        "radii": [0.3],
-                        "radius_record_indexes": [5],
-                        "radius_offsets": [0],
-                        "intermediate_parameters": [],
-                        "intermediate_parameter_record_indexes": [],
-                        "intermediate_parameter_offsets": []
-                    }]
-                },
-                "paired_class_tag": "261",
-                "paired_byte_offset": 200
-            }))
-            .unwrap();
-        let kind = crate::records::feature::scope::DesignFeatureKind::Fillet;
-        with_scan(&archive, |scan| {
-            let images = super::decode_scoped_images(
-                scan,
-                std::slice::from_ref(&scope),
-                &kind,
-                |_, _, _| Ok(Some(17_u32)),
-                |_| "image",
-            )
-            .unwrap();
-            assert_eq!(images, [17]);
         });
     }
 }

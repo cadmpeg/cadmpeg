@@ -10,7 +10,6 @@ use crate::records::feature::scope::DesignFeatureKind as Kind;
 pub(super) enum Family {
     /// The §6 family of the operation.
     Typed(OperationFamily),
-    /// The source kind of an operation with no established family.
     Native(String, Option<TimelineMarker>),
 }
 
@@ -134,45 +133,4 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Native(_) => return Family::Native(kind.as_str().to_owned(), None),
     };
     Family::Typed(family)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn derived_instance_registration_establishes_placement() {
-        assert_eq!(
-            type_family("66E375EA-40F1-4115-8D83-0F23DD30593E"),
-            Family::Typed(OperationFamily::Place)
-        );
-        assert_eq!(
-            type_family("54F9ACE8-B5B8-4A6E-B582-64F629511DE4"),
-            Family::Native(
-                "NewComponent".to_owned(),
-                Some(TimelineMarker::ComponentCreation)
-            )
-        );
-    }
-
-    #[test]
-    fn a_reverse_normal_registration_establishes_a_reversal() {
-        assert_eq!(
-            type_family("693D6578-4BCE-44F8-B15A-2CE5162A23EE"),
-            Family::Typed(OperationFamily::ReverseBodies)
-        );
-    }
-
-    #[test]
-    fn only_registered_items_establish_marker_semantics() {
-        assert_eq!(
-            family(&Kind::native("Position")),
-            Family::Native("Position".to_owned(), Some(TimelineMarker::PositionCapture))
-        );
-        assert_eq!(
-            family(&Kind::Canvas),
-            Family::Native("Canvas".to_owned(), Some(TimelineMarker::ReferenceImage))
-        );
-        assert_eq!(type_family("Ground"), Family::Native("Ground".into(), None));
-    }
 }

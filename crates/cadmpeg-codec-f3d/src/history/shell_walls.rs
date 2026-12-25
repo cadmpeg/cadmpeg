@@ -296,9 +296,6 @@ fn all_members_have_unique_resolved_face(
     })
 }
 
-/// Bind each `Shell` removed-face group whose recipes do not resolve to the
-/// removed faces proven by wall comparison across its input-to-output transition,
-/// returning the computed selections for reuse when reporting wall-vs-recipe losses.
 #[cfg(test)]
 pub(crate) fn bind_shell_wall_selections(
     scopes: &[DesignParameterScope],
@@ -331,8 +328,6 @@ pub(crate) fn bind_shell_wall_selections(
     finish_shell_wall_selections(&plan, batches.into_iter().flatten(), groups, operands)
 }
 
-/// A loss for each Shell scope whose face recipes and whose walls select
-/// different removed faces, reusing selections from `bind_shell_wall_selections`.
 pub(crate) fn losses_from_selections(
     selections: &[ShellWallSelection],
     groups: &[DesignConstructionOperandGroup],

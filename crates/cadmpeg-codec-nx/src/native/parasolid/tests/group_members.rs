@@ -4,6 +4,7 @@ use crate::native::parasolid::{group_member, ParasolidGroupMember};
 use crate::test_support::test_prt::many_face_partition_stream;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::xt::topology::Graph;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 use super::{membership_record, stream};
@@ -48,16 +49,11 @@ fn group_primary_scopes_include_plain_and_partition_sources() {
         for mut source in streams {
             let mut bytes = std::mem::take(&mut source.inflated);
             bytes.truncate(bytes.len() - 4);
-            bytes.extend_from_slice(&91u16.to_be_bytes());
-            bytes.extend_from_slice(&30u16.to_be_bytes());
-            bytes.extend_from_slice(&2u32.to_be_bytes());
+            push_fields(&mut bytes, "u16be:91 u16be:30 u32be:2");
             for pointer in [10u16, 100, 1, 1, 1, 1] {
                 bytes.extend_from_slice(&pointer.to_be_bytes());
             }
-            bytes.extend_from_slice(&16u16.to_be_bytes());
-            bytes.extend_from_slice(&100u16.to_be_bytes());
-            bytes.extend_from_slice(&50u32.to_be_bytes());
-            bytes.extend_from_slice(&1u16.to_be_bytes());
+            push_fields(&mut bytes, "u16be:16 u16be:100 u32be:50 u16be:1");
             bytes.extend_from_slice(&0f64.to_be_bytes());
             for _ in 0..7 {
                 bytes.extend_from_slice(&1u16.to_be_bytes());

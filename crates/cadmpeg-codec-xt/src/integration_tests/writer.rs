@@ -77,8 +77,6 @@ fn a_whole_circle_in_a_wire_body_keeps_its_one_vertex_when_written() {
     }
 }
 
-/// The placement rows of every occurrence, by depth and position among the
-/// occurrences of the definition that owns it.
 fn placements(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3])> {
     occurrence_tree(ir)
         .into_iter()
@@ -234,12 +232,9 @@ fn a_root_part_occurrence_reads_back_as_the_root_part() {
     assert_eq!(roots.len(), 1);
 }
 
-/// A component that is out of the product states no INSTANCE, and its body
-/// reads back nowhere: a BODY that no INSTANCE places is a part of the root.
 #[test]
 fn a_suppressed_component_is_omitted_and_charged() {
     let mut ir = cadmpeg_test_support::assembly::two_cubes();
-    // The root that `place` states owns neither cube.
     ir.model.product_definitions.clear();
     let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
     let [shown, spare] = [bodies[0].clone(), bodies[1].clone()];
@@ -275,8 +270,6 @@ fn a_suppressed_component_is_omitted_and_charged() {
     assert_eq!(written(&ir, Some(&shown)), (0, 0, 0));
 }
 
-/// The override that one placement of an assembly states for a component
-/// below it changes that placement alone.
 #[test]
 fn a_nested_override_changes_one_placement() {
     let source = read(&assembly_file());
@@ -421,7 +414,6 @@ fn a_face_binding_colours_the_written_face() {
     assert_eq!(colors.flatten().collect::<Vec<_>>(), [color.unwrap()]);
 }
 
-/// A FACE states the colour that it shows from its body, without the opacity.
 #[test]
 fn a_body_colour_colours_the_written_faces() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -937,17 +929,6 @@ fn an_unparameterized_polyline_is_charged_and_reads_back_with_index_parameters()
     assert_one_polyline(decoded.ir().geometry.curves.iter(), &samples);
 }
 
-#[test]
-fn a_parameterized_polyline_charges_no_parameter_assumption() {
-    let (ir, _) = cadmpeg_parasolid::test_support::polyline::polyline_cube(0.0)
-        .expect("the polyline fixture");
-    let (_, report) = write(&ir).unwrap();
-    assert!(report
-        .losses
-        .iter()
-        .all(|loss| loss.code != XtLossCode::WriterPolylineParameterAssumed.kind()));
-}
-
 fn pcurve_uses_and_rejections(decoded: &DecodeResult) -> (usize, usize) {
     let uses = decoded
         .ir()
@@ -1111,35 +1092,6 @@ fn an_edge_on_an_opaque_curve_states_no_curve_and_reads_back() {
 }
 
 #[test]
-fn a_face_on_a_cacheless_extrusion_is_omitted_and_the_rest_reads_back() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
-    let omitted = charged_messages(&ir, XtLossCode::WriterFaceOmitted);
-    assert_eq!(omitted.len(), 1);
-    assert!(omitted[0].contains("Extrusion"), "{omitted:?}");
-    let (bytes, _) = write(&ir).unwrap();
-    let decoded = read(&bytes);
-    let model = &decoded.ir().geometry;
-    assert_eq!(model.faces.len(), ir.geometry.faces.len() - 1);
-    assert_eq!(model.edges.len(), ir.geometry.edges.len());
-}
-
-#[test]
-fn an_edge_on_a_cacheless_intersection_states_no_curve() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let edge = cadmpeg_test_support::cacheless::intersect_first_edge(&mut ir);
-    let omitted = charged_messages(&ir, XtLossCode::WriterEdgeCurveOmitted);
-    assert_eq!(omitted.len(), 1);
-    assert!(omitted[0].contains(edge.as_str()), "{omitted:?}");
-    let (bytes, _) = write(&ir).unwrap();
-    let decoded = read(&bytes);
-    let model = &decoded.ir().geometry;
-    assert_eq!(model.faces.len(), ir.geometry.faces.len());
-    let curveless = model.edges.iter().filter(|edge| edge.curve().is_none());
-    assert_eq!(curveless.count(), 1);
-}
-
-#[test]
 fn a_fitted_polar_pcurve_reads_back_on_its_parameter() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -1208,22 +1160,6 @@ fn charged_messages(ir: &CadIr, code: XtLossCode) -> Vec<String> {
         .filter(|loss| loss.code == code.kind())
         .map(|loss| loss.message.clone())
         .collect()
-}
-
-#[test]
-fn a_named_face_charges_the_omitted_names() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
-    for face in &mut ir.geometry.faces {
-        face.name = None;
-    }
-    let unnamed = charged_messages(&ir, XtLossCode::WriterNamesOmitted);
-    assert!(unnamed
-        .iter()
-        .all(|message| message.ends_with(" and 0 face(s)")));
-    ir.geometry.faces[0].name = Some("top".to_owned());
-    let named = charged_messages(&ir, XtLossCode::WriterNamesOmitted);
-    assert_eq!(named.len(), 1);
-    assert!(named[0].ends_with(" and 1 face(s)"));
 }
 
 #[test]

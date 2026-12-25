@@ -7,8 +7,6 @@ use serde_json::Value;
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, sole_operation, wire};
 
-/// `direction` has one input, which picks the origin `axis`, and the solved
-/// unit vector `vector`.
 fn assert_axis(direction: &Value, axis: &str, vector: [f64; 3]) {
     let [input] = rows(&direction["inputs"]) else {
         panic!("one input: {direction}")
@@ -59,8 +57,6 @@ fn a_split_face_names_the_origin_axis_of_its_projection() {
         .any(|loss| loss.code == F3dLossCode::FeatureSplitFaceGroupsUnresolved.kind()));
 }
 
-/// The component of the split is turned by 180 degrees about X, and the vector
-/// and the axis have the frame of that component.
 #[test]
 fn a_silhouette_split_in_a_turned_component_points_along_its_own_axis() {
     let result = super::corpus_decode(include_bytes!(
@@ -73,8 +69,6 @@ fn a_silhouette_split_in_a_turned_component_points_along_its_own_axis() {
     assert_axis(direction, "z_axis", [0.0, 0.0, 1.0]);
 }
 
-/// The picked edge lies along Z of a component with a quarter turn about Y. The
-/// component of the feature has a quarter turn about X.
 #[test]
 fn a_ruled_surface_along_an_edge_of_another_component_runs_as_that_edge() {
     let result = super::corpus_decode(include_bytes!(
@@ -91,8 +85,6 @@ fn a_ruled_surface_along_an_edge_of_another_component_runs_as_that_edge() {
         .any(|loss| loss.code == F3dLossCode::FeatureDirectionFrameAssumed.kind()));
 }
 
-/// The locator of the component of the feature names no operation table. The
-/// split runs along X of that component, as the vector is stored.
 #[test]
 fn a_split_face_without_the_pose_of_its_component_keeps_the_stored_vector() {
     let result = super::corpus_decode(include_bytes!(

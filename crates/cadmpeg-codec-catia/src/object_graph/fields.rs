@@ -10,26 +10,17 @@ use crate::wire::tokens::entity_identity;
 // resource-cap: MAX_MEMBER_READS_PER_PAYLOAD_BYTE = 4
 const MAX_MEMBER_READS_PER_PAYLOAD_BYTE: usize = 4;
 
-/// One entity token: `[05] [E5 <length> <bytes>] <identity>`,
-/// `07 <identity> E5 <length> <bytes>`, or
-/// `09 [E5 <length> <bytes>] <identity> <field>`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct EntityToken<'b> {
     pub(crate) offset: usize,
     pub(crate) identity: u32,
-    /// Bytes of the `E5` descriptor.
     pub(crate) descriptor: Option<&'b [u8]>,
-    /// The field of the entity that a `09` token selects.
     field: Option<CatiaFieldToken>,
-    /// Whether the token starts with its identity.
     bare: bool,
     end: usize,
 }
 
 impl EntityToken<'_> {
-    /// The identity of the entity of the graph that the token selects. Zero is
-    /// no entity: the number beside a descriptor belongs to another document.
-    /// `None` where a `09` token selects a field of its entity.
     pub(crate) fn entity(&self) -> Option<u32> {
         if self.descriptor.is_some() || self.identity == 0 {
             return Some(0);
@@ -48,9 +39,7 @@ pub(crate) struct Member<'b> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MemberList<'b> {
     reader: Reader<'b>,
-    /// Offset of the selector between the count and the members.
     opener: usize,
-    /// Offset of the first member.
     first: usize,
     pub(crate) len: usize,
 }
@@ -72,11 +61,8 @@ impl<'b> MemberList<'b> {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Value<'b> {
-    /// One entity token.
     Entity(EntityToken<'b>),
-    /// `<count> 81 (<entity> <persistent-id>){count}`.
     List(MemberList<'b>),
-    /// `FD <entity> <field>`.
     FieldOf {
         entity: EntityToken<'b>,
         field: CatiaFieldToken,

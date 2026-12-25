@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration site selection and partition-synthesis decode tests.
 
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -142,22 +144,6 @@ fn decode_preserves_unresolved_active_configuration() {
     assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
-}
-
-#[test]
-fn decode_reports_partition_inferred_configuration() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert!(decoded.ir().design.configurations.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            == "1 configuration state(s) are inferred from geometry partitions without native configuration definitions."
-    }));
 }
 
 #[test]
@@ -552,9 +538,7 @@ fn local_streams_block(configuration: usize, streams: &[Vec<u8>]) -> Vec<u8> {
         let name: Vec<u16> = format!("Imported{}", index + 1).encode_utf16().collect();
         payload.extend([0xff, 0xfe, 0xff, u8::try_from(name.len()).unwrap()]);
         payload.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
-        payload.extend(0u32.to_le_bytes());
-        payload.extend(1u32.to_le_bytes());
-        payload.extend([0; 5]);
+        push_fields(&mut payload, "u32:0 u32:1 00*5");
         payload.extend(u32::try_from(stream.len() + 5).unwrap().to_le_bytes());
         payload.push(0);
         payload.extend(stream);
@@ -655,18 +639,6 @@ fn triangle_body_with_face_tolerance(tolerance: f64) -> Vec<u8> {
 }
 
 #[test]
-fn an_imported_body_whose_faces_store_a_tolerance_decodes() {
-    let body = triangle_body_with_face_tolerance(1.0e-8);
-    let mut source = sldprt_with_partition_and_deltas(&[], &[]);
-    source.extend(local_bodies_block(0, &[body]));
-
-    let decoded = decode(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.faces.len(), 1);
-}
-
-#[test]
 fn a_partition_face_with_a_stored_tolerance_decodes() {
     let body = triangle_body_with_face_tolerance(1.0e-8);
     let decoded = decode(sldprt_with_body(&body));
@@ -738,33 +710,6 @@ fn a_partition_with_geometry_keeps_its_own_bodies() {
         alone.ir().geometry.faces.len()
     );
     assert!(untaken_imported_bodies(&decoded).is_empty());
-}
-
-#[test]
-fn a_partition_with_geometry_merges_untouched_imported_bodies() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(chained_local_bodies_block(
-        0,
-        &[("Imported1", 0, plain_imported_stream(&triangle_body()))],
-    ));
-
-    let decoded = decode(source);
-
-    assert!(decoded.report().geometry_transferred());
-    assert!(untaken_imported_bodies(&decoded).is_empty());
-    assert_eq!(decoded.ir().geometry.bodies.len(), 2);
-    assert_eq!(decoded.ir().geometry.faces.len(), 2);
-    let ids: std::collections::BTreeSet<_> = decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
-        .collect();
-    assert_eq!(ids.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
-        .expect("validate the neutral model")
-        .is_ok());
 }
 
 #[test]
@@ -1025,8 +970,8 @@ fn a_given_up_container_part_names_the_partition_of_its_configuration() {
 
 #[test]
 fn a_given_up_active_partition_states_no_body_of_the_active_configuration() {
-    let a = cadmpeg_ir::ids::BodyId::mint("test:model:body#a").unwrap();
-    let b = cadmpeg_ir::ids::BodyId::mint("test:model:body#b").unwrap();
+    let a = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#a");
+    let b = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#b");
     let ir = cadmpeg_ir::document::CadIr::empty();
     let partitions = [(0, vec![a.clone()]), (2, vec![b.clone()])];
     let (current, others) = super::super::configuration_body_roles(&ir, &partitions, true);

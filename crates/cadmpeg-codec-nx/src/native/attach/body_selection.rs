@@ -64,13 +64,6 @@ fn resolved_bodies(
     Some(resolved)
 }
 
-/// Resolve a complete object-index selection only when every alias root owns one
-/// decoded body image. Retain the complete feature-input-local identities when
-/// current topology cannot represent a consumed historical body. An offset-store
-/// selection uses the exact data-block identities from its feature-history
-/// section. A complete operation-local offset-store map takes precedence over
-/// a segment alias with the same integer; mixed namespace coverage remains
-/// native.
 pub(super) fn feature_body_selection(
     object_indices: &[u32],
     body_alias_roots: &BTreeMap<u32, u32>,

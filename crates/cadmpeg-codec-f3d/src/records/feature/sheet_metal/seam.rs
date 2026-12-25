@@ -97,7 +97,6 @@ cadmpeg_core::named_optional_field!(deserialize_gap_owner, Located<u32>, "gap_ow
 cadmpeg_core::named_optional_field!(deserialize_relief, DesignCornerRelief, "relief");
 cadmpeg_core::named_optional_field!(deserialize_size_owner, Located<u32>, "size_owner");
 
-/// Whether the reference table of `scope` names each of `records`.
 fn names_each(scope: &DesignParameterScope, records: impl IntoIterator<Item = u32>) -> bool {
     records.into_iter().all(|record| {
         scope

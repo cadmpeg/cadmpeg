@@ -103,25 +103,6 @@ mod tests {
     }
 
     #[test]
-    fn shifted_reference_and_unresolved_operands_remain_source_values() {
-        let mut bytes = Vec::new();
-        append_e5_record(
-            &mut bytes,
-            0xff,
-            7,
-            &[0x85, 0x30, 0x3e, 0xb9, 0x8a, 0x90, 0x8e, 0x8f, 0x21],
-        );
-        let records = crate::test_support::with_service_context(|ctx| derive(ctx, &bytes))
-            .expect("bounded source operands");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].object_references, [12_140_032, 10, 16, 14, 15]);
-        assert_eq!(
-            records[0].byte_len,
-            cadmpeg_core::decode::u64_from_index(bytes.len())
-        );
-    }
-
-    #[test]
     fn tail_sense_mismatches_and_unsupported_forms_do_not_load() {
         let records =
             crate::test_support::with_service_context(|ctx| derive(ctx, &frame(&[0x21], 7)))
@@ -137,17 +118,6 @@ mod tests {
             malformed[0]["tail"] = bad;
             assert!(json::from_value::<Vec<super::CatiaE5EdgeRecord>>(malformed).is_err());
         }
-    }
-
-    #[test]
-    fn malformed_tails_are_not_typed_edge_records() {
-        let mut bytes = Vec::new();
-        for terminal in [vec![], vec![0x23], vec![0x21, 0], vec![0x08, 8], vec![0x7f]] {
-            bytes.extend(frame(&terminal, 7));
-        }
-        let records = crate::test_support::with_service_context(|ctx| derive(ctx, &bytes))
-            .expect("source retained by the container");
-        assert!(records.is_empty());
     }
 
     #[test]

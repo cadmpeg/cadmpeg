@@ -18,8 +18,6 @@ use crate::math::{Point3, Vector3};
 pub struct BlendEdge {
     start: Point3,
     end: Point3,
-    /// The circle of an arc. Two arcs of one circle join two points, and the
-    /// rails of a blend tell which of them the edge is.
     circle: Option<Circle>,
 }
 
@@ -145,24 +143,18 @@ impl BlendEdge {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Section {
-    /// A point of the straight edge, or the centre of the arc.
     origin: Point3,
     /// The unit direction of a straight edge, or the axis that an arc turns
     /// about counterclockwise.
     along: Vector3,
-    /// Two unit directions across `along`. For an arc, the first runs from the
-    /// centre to the start.
     axes: [Vector3; 2],
-    /// The length of the edge.
     length: f64,
     turn: Option<Turn>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Turn {
-    /// The radius of the arc.
     radius: f64,
-    /// The angle from the start of the arc to its middle.
     middle: f64,
 }
 

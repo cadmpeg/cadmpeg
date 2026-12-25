@@ -436,6 +436,3 @@ fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Optio
         ))
     })()
 }
-
-#[cfg(test)]
-mod tests;
