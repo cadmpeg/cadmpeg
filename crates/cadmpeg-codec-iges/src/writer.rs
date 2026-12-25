@@ -3165,7 +3165,8 @@ struct IgnoredCarrierGeometry {
     curves: std::collections::BTreeSet<String>,
     vertices: std::collections::BTreeSet<String>,
     points: std::collections::BTreeSet<String>,
-    /// Curves that free curves restate, each trimmed to an edge of a wire body.
+    /// Curves of wire edges, and curves that those list, of which free copies
+    /// state the parts in use.
     restated: std::collections::BTreeSet<CurveId>,
 }
 

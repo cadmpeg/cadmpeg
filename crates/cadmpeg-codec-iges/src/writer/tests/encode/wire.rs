@@ -409,6 +409,54 @@ fn a_trimmed_constituent_stays_whole_for_a_free_composite() {
     }
 }
 
+/// IGES 4.0 has no composite of one curve, so the free composite is not
+/// written. The constituent that it shares with the body is whole all the same.
+#[test]
+fn a_trimmed_constituent_stays_whole_where_its_free_composite_is_not_written() {
+    let (mut decoded, [start, middle, end]) = composite_with_a_trimmed_constituent();
+    {
+        let mut ir = decoded.ir_mut();
+        let geometry = &mut ir.geometry;
+        let composite = geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id.as_str() == "iges:model:curve#D5");
+        let mut free = composite.expect("the composite").clone();
+        free.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#free").expect("an id");
+        free.source_object = None;
+        free.parameter_range = None;
+        if let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
+            &mut free.geometry
+        {
+            let shared = segments
+                .iter()
+                .find(|segment| segment.curve.as_str() == "iges:model:curve#D3")
+                .expect("the shared constituent")
+                .clone();
+            *segments = vec![shared].try_into().expect("one segment");
+        }
+        geometry.curves.push(free);
+        for curve in &mut geometry.curves {
+            curve.source_object = None;
+        }
+    }
+    let generated =
+        crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V4_0).expect("synthesis");
+    assert!(generated.losses.iter().any(|loss| {
+        loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
+            && loss.message.contains("test:model:curve#free")
+    }));
+    let segments = loose_segments(decode(generated.bytes).ir());
+    for stop in [middle, end] {
+        assert!(
+            segments
+                .iter()
+                .any(|[from, to]| near(*from, start) && near(*to, stop)),
+            "{segments:?}"
+        );
+    }
+}
+
 #[test]
 fn a_constructed_curve_of_a_wire_body_is_written_in_its_solved_form_with_a_loss() {
     use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
@@ -695,7 +743,11 @@ fn a_wire_body_beside_a_solid_is_written_as_trimmed_curves_in_its_place() {
         expected.sort_by(|left, right| left.partial_cmp(right).expect("finite positions"));
         for version in [IgesVersion::V5_0, IgesVersion::V5_3] {
             let plan = plan_at(version, &ir, None).unwrap();
-            assert_charged(&plan, "iges/writer.wire-body-unjoined", "3 edge(s)");
+            assert_charged(
+                &plan,
+                "iges/writer.wire-body-unjoined",
+                "each edge of wire body",
+            );
             assert_charged(
                 &plan,
                 "iges/writer.free-geometry-omitted",

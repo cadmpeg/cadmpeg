@@ -48,8 +48,8 @@ struct FreeRecords<'ir> {
 /// A document whose wire bodies are free records.
 pub(super) struct Restated<'ir> {
     pub(super) document: Cow<'ir, CadIr>,
-    /// The curves of wire edges that no other edge uses and another record still
-    /// names, such as a construction. Copies of them, trimmed to the edges, state the edges.
+    /// The curves of wire edges, and the curves that those list, that only a
+    /// record such as a construction still names. Copies of them state the edges.
     pub(super) kept: BTreeSet<CurveId>,
     pub(super) losses: Vec<LossNote>,
 }
@@ -89,11 +89,9 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
         let Some(members) = members(&index, body) else {
             continue;
         };
-        let mut edges = 0_usize;
         for member in members {
             match member {
                 ShellMember::WireEdge { id } => {
-                    edges += 1;
                     let Some(edge) = index.edges.get(id.as_str()).copied() else {
                         continue;
                     };
@@ -131,9 +129,8 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
             }
         }
         losses.push(IgesLossCode::WriterWireBodyUnjoined.note(format!(
-            "IGES defines no body without faces: the {edges} edge(s) of wire body {} are \
-             independent curves, and the file does not state which curves meet or belong \
-             together",
+            "IGES defines no body without faces: each edge of wire body {} that is written is an \
+             independent curve, and the file does not state which curves meet or belong together",
             body.id
         )));
         losses.extend(presentation_losses(body));
@@ -407,7 +404,9 @@ where
 }
 
 /// Adds `free` to `document`, and returns the ids of the restated curves that
-/// the document still holds for a record other than an edge. A curve or point
+/// the document still holds for a record other than an edge or a free curve.
+/// A curve that a free composite lists is stated by that composite, and on its
+/// own where the composite is not written. A curve or point
 /// keeps its id where the document no longer holds one with it, and takes a new
 /// one otherwise, so a record that stays keeps the curve it names. A free curve
 /// states its solved form, because its construction leaves with its body.
@@ -428,14 +427,30 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .into_iter()
         .map(|child| (&child.id, child))
         .collect::<BTreeMap<_, _>>();
-    let kept = free
+    let mut kept = free
         .curves
         .iter()
         .map(|curve| &curve.id)
         .chain(constituents.keys().copied())
         .filter(|id| curves.contains(*id) && !on_edges.contains(id))
         .cloned()
-        .collect();
+        .collect::<BTreeSet<_>>();
+    let by_id = geometry
+        .curves
+        .iter()
+        .map(|curve| (&curve.id, curve))
+        .collect::<BTreeMap<_, _>>();
+    let mut pending = geometry
+        .curves
+        .iter()
+        .filter(|curve| !kept.contains(&curve.id))
+        .flat_map(listed)
+        .collect::<Vec<_>>();
+    while let Some(id) = pending.pop() {
+        if kept.remove(&id) {
+            pending.extend(by_id.get(&id).copied().map(listed).unwrap_or_default());
+        }
+    }
     let mut renamed = BTreeMap::new();
     for id in constituents.keys().copied() {
         renamed.insert(id.clone(), free_id(&mut curves, id)?);
