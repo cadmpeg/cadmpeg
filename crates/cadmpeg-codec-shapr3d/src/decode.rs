@@ -14,7 +14,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use crate::container::{self, insert_attribute, WORKSPACE_MEMBER};
 use crate::dialect;
 use crate::loss::Shapr3dLossCode;
-use crate::sqlite::{self, BodyStorageKind, WorkspaceSummary};
+use crate::sqlite::{BodyStorageKind, SqliteDb, WorkspaceSummary};
 
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;
@@ -68,7 +68,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             record_workspace_metadata(&summary, &mut attributes, &mut declared);
             if summary.scan_capped {
                 losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
-                    "SQLite catalog or Settings scan reached its local work cap; metadata may be incomplete",
+                    "SQLite catalog or table scan reached its work bound; metadata may be incomplete",
                 ));
             }
             if summary.body_storage != BodyStorageKind::None {
@@ -139,9 +139,9 @@ fn open_and_read_workspace(
             return Ok(None);
         }
     };
-    match sqlite::read_workspace(workspace) {
+    match SqliteDb::open(workspace, ctx).and_then(|db| db.summarize()) {
         Ok(summary) => Ok(Some(summary)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
         Err(error) => {
             losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
                 "`workspace` SQLite catalog could not be read: {error}"
