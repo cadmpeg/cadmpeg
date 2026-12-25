@@ -437,8 +437,8 @@ fn section(stated: &Stated) -> (&SectionShape, Option<SectionPlacement>) {
 
 #[test]
 fn a_coil_support_whose_frame_origin_is_out_of_range_names_the_frame() {
-    use crate::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
-    use crate::records::topology::entity_selection::SelectionSerializationForm;
+    use cadmpeg_f3d_native::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
+    use cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm;
 
     // The origin is finite in centimetres and infinite in millimetres.
     let out_of_range = [
@@ -470,7 +470,7 @@ fn a_coil_support_whose_frame_origin_is_out_of_range_names_the_frame() {
         transform_record_index: 104,
         transform_record_byte_offset: 0,
         transform_class_tag: "301".to_owned().try_into().unwrap(),
-        explicit_transform: Some(crate::records::identity::Located {
+        explicit_transform: Some(cadmpeg_f3d_native::records::identity::Located {
             value: out_of_range.try_into().unwrap(),
             offset: 77,
         }),

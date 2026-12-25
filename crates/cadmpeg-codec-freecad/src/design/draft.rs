@@ -14,10 +14,22 @@ fn is_unread(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     matches!(
         object.type_name.as_str(),
         "Part::FeaturePython" | "Part::Part2DObjectPython"
-    ) && property(properties, "Proxy").is_some_and(|proxy| class(proxy).is_some())
-        && property(properties, "PathResource").is_none()
+    ) && property(properties, "Proxy").is_some_and(|proxy| {
+        class(proxy).is_some()
+            || (object.type_name == "Part::FeaturePython" && is_arch_class(proxy))
+    }) && property(properties, "PathResource").is_none()
         && property(properties, "Shape").is_some_and(|shape| !shape.side_entries().is_empty())
         && !crate::product::copies::is_draft_array(object, properties)
+}
+
+fn is_arch_class(proxy: &PropertyRecord) -> bool {
+    proxy.type_name == "App::PropertyPythonObject"
+        && proxy.values().iter().any(|value| {
+            value
+                .attributes
+                .get("module")
+                .is_some_and(|module| module.starts_with("Arch"))
+        })
 }
 
 pub(super) fn class(proxy: &PropertyRecord) -> Option<(&str, Option<&str>)> {
@@ -37,7 +49,9 @@ pub(crate) fn features<'a>(
 ) -> HashSet<&'a str> {
     let named = properties
         .iter()
-        .filter(|property| property.name == "Proxy" && class(property).is_some())
+        .filter(|property| {
+            property.name == "Proxy" && (class(property).is_some() || is_arch_class(property))
+        })
         .map(|property| property.owner.as_str())
         .collect::<HashSet<_>>();
     if named.is_empty() {

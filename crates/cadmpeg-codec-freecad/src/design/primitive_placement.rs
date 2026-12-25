@@ -29,7 +29,7 @@ pub(crate) fn resolve(
             || mode.values()[0].tag != "Integer"
             || !matches!(
                 mode.values()[0].attributes.get("value").map(String::as_str),
-                Some("0" | "1" | "5")
+                Some("0" | "1" | "2" | "3" | "4" | "5")
             )
         {
             return Ok(None);
