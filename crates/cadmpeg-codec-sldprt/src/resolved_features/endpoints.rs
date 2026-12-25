@@ -26,7 +26,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind,
 };
-use crate::sole::unanimous_by;
+use crate::sole::{sole, unanimous_by};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -853,21 +853,9 @@ fn extended_compact_endpoint_markers<'a>(
         return Vec::new();
     }
     let endpoint_by_object = |id| {
-        let mut candidates = markers.iter().copied().filter(|marker| {
-            marker.feature_ref == curve.feature_ref
-                && marker.coordinates_m.is_some()
-                && matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
-                && if id == 0 {
-                    marker.object_index().is_none()
-                } else {
-                    marker.object_index() == Some(id)
-                }
-        });
-        let candidate = candidates.next()?;
-        candidates.next().is_none().then_some(candidate)
+        sole_point_marker(markers, curve, |marker| {
+            marker.object_index() == (id != 0).then_some(id)
+        })
     };
     match (endpoint_by_object(first), endpoint_by_object(second)) {
         (Some(first), Some(second)) if first.id() != second.id() => vec![first, second],
@@ -875,19 +863,7 @@ fn extended_compact_endpoint_markers<'a>(
             if compact_indexed_curve_record_end(payload, offset)
                 == Some(CompactIndexedCurveRecordEnd::Terminal116)
             {
-                let mut owned = markers
-                    .iter()
-                    .copied()
-                    .filter(|marker| {
-                        marker.feature_ref == curve.feature_ref
-                            && marker.coordinates_m.is_some()
-                            && matches!(
-                                marker.kind(),
-                                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                            )
-                    })
-                    .collect::<Vec<_>>();
-                sort_endpoint_markers(&mut owned);
+                let owned = point_roster(markers, curve);
                 let endpoint = |id: u32| {
                     let index = usize::try_from(id.checked_sub(1)?).ok()?;
                     owned.get(index).copied()
@@ -957,17 +933,9 @@ fn legacy_compact_direct_endpoint_markers<'a>(
     let endpoints = [indices.0, indices.1]
         .into_iter()
         .filter_map(|index| {
-            let mut candidates = markers.iter().copied().filter(|marker| {
-                marker.feature_ref == curve.feature_ref
-                    && marker.object_index() == Some(index)
-                    && marker.coordinates_m.is_some()
-                    && matches!(
-                        marker.kind(),
-                        SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                    )
-            });
-            let candidate = candidates.next()?;
-            candidates.next().is_none().then_some(candidate)
+            sole_point_marker(markers, curve, |marker| {
+                marker.object_index() == Some(index)
+            })
         })
         .collect::<Vec<_>>();
     if endpoints.len() == 2 {
@@ -1076,17 +1044,9 @@ fn wide_direct_line_endpoint_markers<'a>(
         return None;
     }
     let resolve = |id| {
-        let mut candidates = markers.iter().copied().filter(|marker| {
-            marker.feature_ref == curve.feature_ref
-                && marker.object_index() == (id != 0).then_some(id)
-                && marker.coordinates_m.is_some()
-                && matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
-        });
-        let candidate = candidates.next()?;
-        candidates.next().is_none().then_some(candidate)
+        sole_point_marker(markers, curve, |marker| {
+            marker.object_index() == (id != 0).then_some(id)
+        })
     };
     let endpoints = endpoint_ids.map(resolve);
     let [Some(first), Some(second)] = endpoints else {
@@ -2007,17 +1967,7 @@ pub(super) fn implicit_coordinate_roster_curve_endpoints(
         Some(offset)
     })();
     let offset = offset?;
-    let mut coordinates = collect_endpoint_markers(markers.iter().copied(), curve, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
-                SketchInputKind::Point
-                    | SketchInputKind::ConstrainedPoint
-                    | SketchInputKind::LineOrCircle
-                    | SketchInputKind::Arc
-            )
-    });
-    sort_endpoint_markers(&mut coordinates);
+    let coordinates = locus_roster(markers, curve);
     let endpoint_offset = coordinate_roster_endpoint_offset(payload, offset)?;
     let endpoint_index = |relative| Some(u32::from(View::u16_le_at(payload, offset + relative)?));
     let indices = [
@@ -2421,14 +2371,7 @@ pub(super) fn coordinate_circle_radius(
         Some(circle.coordinates_m?.get())
     })();
     let [center_u, center_v] = center?;
-    let mut coordinates = collect_endpoint_markers(markers.iter().copied(), circle, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
-                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-            )
-    });
-    sort_endpoint_markers(&mut coordinates);
+    let coordinates = point_roster(markers, circle);
     let insertion = coordinates.partition_point(|marker| marker.offset() < circle.offset());
     let grids = (|| {
         Some([
@@ -2609,18 +2552,8 @@ pub(super) fn coordinate_roster_full_circle(
         Some(radial_index)
     })();
     let radial_index = eligibility?;
-    let mut points = collect_endpoint_markers(markers.iter().copied(), circle, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
-                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-            )
-    });
-    sort_endpoint_markers(&mut points);
-    let center = points.first()?.coordinates_m?.get();
-    let radial = points.get(radial_index)?.coordinates_m?.get();
-    let radius = (radial[0] - center[0]).hypot(radial[1] - center[1]);
-    (radius.is_finite() && radius > 0.0).then_some((center, radius))
+    let points = point_roster(markers, circle);
+    circle_between(points.first()?, points.get(radial_index)?)
 }
 
 pub(super) fn extended_geometry_full_circle(
@@ -2678,21 +2611,11 @@ pub(super) fn extended_geometry_full_circle(
         Some((center_index, radial_index))
     })();
     let (center_index, radial_index) = eligibility?;
-    let mut coordinates = collect_endpoint_markers(markers.iter().copied(), circle, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
-                SketchInputKind::Point
-                    | SketchInputKind::ConstrainedPoint
-                    | SketchInputKind::LineOrCircle
-                    | SketchInputKind::Arc
-            )
-    });
-    sort_endpoint_markers(&mut coordinates);
-    let center = coordinates.get(center_index)?.coordinates_m?.get();
-    let radial = coordinates.get(radial_index)?.coordinates_m?.get();
-    let radius = (radial[0] - center[0]).hypot(radial[1] - center[1]);
-    (radius.is_finite() && radius > 0.0).then_some((center, radius))
+    let coordinates = locus_roster(markers, circle);
+    circle_between(
+        coordinates.get(center_index)?,
+        coordinates.get(radial_index)?,
+    )
 }
 
 fn current_long_full_circle_radial_index(payload: &[u8], offset: usize) -> Option<usize> {
@@ -2826,60 +2749,22 @@ pub(super) fn equal_index_coordinate_roster_full_circle(
     let (center_index, terminal) = eligibility?;
     if terminal {
         let radial_index = usize::from(center_index);
-        let mut coordinates = collect_endpoint_markers(markers.iter().copied(), circle, |marker| {
-            marker.coordinates_m.is_some()
-                && matches!(
-                    marker.kind(),
-                    SketchInputKind::Point
-                        | SketchInputKind::ConstrainedPoint
-                        | SketchInputKind::LineOrCircle
-                        | SketchInputKind::Arc
-                )
-        });
-        sort_endpoint_markers(&mut coordinates);
-        let candidate = (|| {
-            if let (Some(center), Some(radial)) = (
-                radial_index
-                    .checked_sub(1)
-                    .and_then(|index| coordinates.get(index))
-                    .and_then(|marker| {
-                        marker
-                            .coordinates_m
-                            .map(cadmpeg_ir::units::FiniteVector::get)
-                    }),
-                coordinates.get(radial_index).and_then(|marker| {
-                    marker
-                        .coordinates_m
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                }),
-            ) {
-                let radius = (radial[0] - center[0]).hypot(radial[1] - center[1]);
-                if radius.is_finite() && radius > 0.0 {
-                    return Some((center, radius));
-                }
-            }
-            None
-        })();
+        let coordinates = locus_roster(markers, circle);
+        let candidate = radial_index
+            .checked_sub(1)
+            .and_then(|index| coordinates.get(index))
+            .zip(coordinates.get(radial_index))
+            .and_then(|(center, radial)| circle_between(center, radial));
         if candidate.is_some() {
             return candidate;
         }
     }
-    let mut points = collect_endpoint_markers(markers.iter().copied(), circle, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
-                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-            )
-    });
-    sort_endpoint_markers(&mut points);
+    let points = point_roster(markers, circle);
     let center_index = usize::from(center_index.checked_sub(1)?);
-    let center = points.get(center_index)?.coordinates_m?.get();
-    let radial = points
-        .get(center_index.checked_add(1)?)?
-        .coordinates_m?
-        .get();
-    let radius = (radial[0] - center[0]).hypot(radial[1] - center[1]);
-    (radius.is_finite() && radius > 0.0).then_some((center, radius))
+    circle_between(
+        points.get(center_index)?,
+        points.get(center_index.checked_add(1)?)?,
+    )
 }
 
 pub(super) fn current_profile_circle_dimension(
@@ -2957,21 +2842,11 @@ pub(super) fn current_profile_circle_dimension(
         Some(radial_index)
     })();
     let radial_index = eligibility?;
-    let mut points = collect_endpoint_markers(markers.iter().copied(), circle, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
-                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-            )
-    });
-    sort_endpoint_markers(&mut points);
-    let center = points.first()?.coordinates_m?.get();
-    let radial = points
-        .get(usize::from(radial_index).checked_sub(1)?)?
-        .coordinates_m?
-        .get();
-    let radius = (radial[0] - center[0]).hypot(radial[1] - center[1]);
-    (radius.is_finite() && radius > 0.0).then_some((center, radius))
+    let points = point_roster(markers, circle);
+    circle_between(
+        points.first()?,
+        points.get(usize::from(radial_index).checked_sub(1)?)?,
+    )
 }
 
 pub(super) fn compact_profile_full_circle(
@@ -3044,14 +2919,7 @@ pub(super) fn compact_profile_full_circle(
         Some(radial_index)
     })();
     let radial_index = eligibility?;
-    let mut points = collect_endpoint_markers(markers.iter().copied(), circle, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
-                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-            )
-    });
-    sort_endpoint_markers(&mut points);
+    let points = point_roster(markers, circle);
     let center = points.first().and_then(|marker| {
         marker
             .coordinates_m
@@ -3141,10 +3009,7 @@ pub(super) fn compact_legacy_terminal_diameter_circle(
     })();
     let radial_index = radial_index?;
     let roster = compact_legacy_embedded_coordinate_roster(payload, circle, markers)?;
-    let center = roster.first()?.coordinates_m?.get();
-    let radial = roster.get(radial_index)?.coordinates_m?.get();
-    let radius = (radial[0] - center[0]).hypot(radial[1] - center[1]);
-    (radius.is_finite() && radius > 0.0).then_some((center, radius))
+    circle_between(roster.first()?, roster.get(radial_index)?)
 }
 
 pub(super) fn compact_legacy_profile_full_circle(
@@ -3198,14 +3063,7 @@ pub(super) fn compact_legacy_profile_full_circle(
         Some((offset, radial_index))
     })();
     let (offset, radial_index) = eligibility?;
-    let mut points = collect_endpoint_markers(markers.iter().copied(), circle, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
-                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-            )
-    });
-    sort_endpoint_markers(&mut points);
+    let points = point_roster(markers, circle);
     let center = points.first()?.coordinates_m?.get();
     let feature_start = usize::try_from(points.first()?.offset()).ok()?;
     let radial_offset = (feature_start..=offset)
@@ -3267,17 +3125,7 @@ pub(super) fn legacy_profile_radial_circle(
         Some(radial_index)
     })();
     let radial_index = eligibility?;
-    let mut coordinates = collect_endpoint_markers(markers.iter().copied(), circle, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
-                SketchInputKind::Point
-                    | SketchInputKind::ConstrainedPoint
-                    | SketchInputKind::LineOrCircle
-                    | SketchInputKind::Arc
-            )
-    });
-    sort_endpoint_markers(&mut coordinates);
+    let coordinates = locus_roster(markers, circle);
     let center = coordinates.first()?.coordinates_m?.get();
     let radials = [
         coordinates.get(usize::from(radial_index)).copied(),
@@ -3389,10 +3237,10 @@ pub(super) fn wide_coordinate_roster_full_circle(
         .flatten();
     let candidates = [roster_pair, direct_pair].map(|pair| {
         let (center_index, radial_index) = pair?;
-        let center = coordinates.get(center_index)?.coordinates_m?.get();
-        let radial = coordinates.get(radial_index)?.coordinates_m?.get();
-        let radius = (radial[0] - center[0]).hypot(radial[1] - center[1]);
-        (radius.is_finite() && radius > 0.0).then_some((center, radius))
+        circle_between(
+            coordinates.get(center_index)?,
+            coordinates.get(radial_index)?,
+        )
     });
     match candidates {
         [None, None] => None,
@@ -3461,6 +3309,66 @@ pub(super) fn collect_endpoint_markers<'a>(
 
 pub(super) fn sort_endpoint_markers(markers: &mut [&SketchInputEntity]) {
     markers.sort_unstable_by_key(|left| left.offset());
+}
+
+/// Whether `marker` is a point marker with coordinates.
+fn is_placed_point(marker: &SketchInputEntity) -> bool {
+    marker.coordinates_m.is_some()
+        && matches!(
+            marker.kind(),
+            SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+        )
+}
+
+/// The one point marker with coordinates in the feature of `curve` that
+/// `admits` allows.
+pub(super) fn sole_point_marker<'a>(
+    markers: &[&'a SketchInputEntity],
+    curve: &SketchInputEntity,
+    admits: impl Fn(&SketchInputEntity) -> bool,
+) -> Option<&'a SketchInputEntity> {
+    sole(markers.iter().copied().filter(|marker| {
+        marker.feature_ref == curve.feature_ref && is_placed_point(marker) && admits(marker)
+    }))
+}
+
+/// The point markers with coordinates in the feature of `owner`, in stored
+/// order.
+pub(super) fn point_roster<'a>(
+    markers: &[&'a SketchInputEntity],
+    owner: &SketchInputEntity,
+) -> Vec<&'a SketchInputEntity> {
+    let mut points = collect_endpoint_markers(markers.iter().copied(), owner, is_placed_point);
+    sort_endpoint_markers(&mut points);
+    points
+}
+
+/// The point and curve markers with coordinates in the feature of `owner`, in
+/// stored order.
+fn locus_roster<'a>(
+    markers: &[&'a SketchInputEntity],
+    owner: &SketchInputEntity,
+) -> Vec<&'a SketchInputEntity> {
+    let mut loci = collect_endpoint_markers(markers.iter().copied(), owner, |marker| {
+        marker.coordinates_m.is_some()
+            && matches!(
+                marker.kind(),
+                SketchInputKind::Point
+                    | SketchInputKind::ConstrainedPoint
+                    | SketchInputKind::LineOrCircle
+                    | SketchInputKind::Arc
+            )
+    });
+    sort_endpoint_markers(&mut loci);
+    loci
+}
+
+/// The center and the radius of the circle about the marker `center` through
+/// the marker `rim`.
+fn circle_between(center: &SketchInputEntity, rim: &SketchInputEntity) -> Option<([f64; 2], f64)> {
+    let [center, rim] = [center.coordinates_m?.get(), rim.coordinates_m?.get()];
+    let radius = (rim[0] - center[0]).hypot(rim[1] - center[1]);
+    (radius.is_finite() && radius > 0.0).then_some((center, radius))
 }
 
 fn ellipse_axis_bounds(mut values: [f64; 4]) -> Option<[f64; 2]> {
@@ -4791,33 +4699,48 @@ pub(super) fn minor_arc_angles(start_angle: f64, end_angle: f64) -> (f64, f64, b
     }
 }
 
+/// The smaller arc about `center` between `start` and `end`, and whether it
+/// runs from `end` to `start`. `None` where the radius is not above
+/// `least_radius`, or where the radii of the ends are not the same.
+pub(super) fn minor_arc(
+    start: Point2,
+    end: Point2,
+    center: Point2,
+    least_radius: f64,
+    same_radius: impl Fn(f64, f64) -> bool,
+) -> Option<(SketchGeometry, bool)> {
+    let radius = (start.u - center.u).hypot(start.v - center.v);
+    let end_radius = (end.u - center.u).hypot(end.v - center.v);
+    if !radius.is_finite() || radius <= least_radius || !same_radius(radius, end_radius) {
+        return None;
+    }
+    let start_angle = (start.v - center.v).atan2(start.u - center.u);
+    let end_angle = (end.v - center.v).atan2(end.u - center.u);
+    let (start_angle, end_angle, reversed) = minor_arc_angles(start_angle, end_angle);
+    let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
+    if sweep <= SKETCH_ANGLE_TOLERANCE {
+        return None;
+    }
+    let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
+        center,
+        radius: Length::new(radius)?,
+        start_angle: Angle::new(start_angle)?,
+        end_angle: Angle::new(end_angle)?,
+    })
+    .ok()?;
+    Some((geometry, reversed))
+}
+
 pub(super) fn minor_arc_geometry(
     start: Point2,
     end: Point2,
     center: Point2,
     tolerance: f64,
 ) -> Option<SketchGeometry> {
-    let radius = (start.u - center.u).hypot(start.v - center.v);
-    let end_radius = (end.u - center.u).hypot(end.v - center.v);
-    if radius <= tolerance
-        || (radius - end_radius).abs() > tolerance * radius.abs().max(end_radius.abs()).max(1.0)
-    {
-        return None;
-    }
-    let start_angle = (start.v - center.v).atan2(start.u - center.u);
-    let end_angle = (end.v - center.v).atan2(end.u - center.u);
-    let (start_angle, end_angle, _) = minor_arc_angles(start_angle, end_angle);
-    let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
-    if sweep <= SKETCH_ANGLE_TOLERANCE {
-        return None;
-    }
-    SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center,
-        radius: Length::new(radius)?,
-        start_angle: Angle::new(start_angle)?,
-        end_angle: Angle::new(end_angle)?,
-    })
-    .ok()
+    let same_radius = |radius: f64, end_radius: f64| {
+        (radius - end_radius).abs() <= tolerance * radius.max(end_radius).max(1.0)
+    };
+    minor_arc(start, end, center, tolerance, same_radius).map(|(geometry, _)| geometry)
 }
 
 fn legacy_coordinate_roster_selected_axis_endpoint_indices(
