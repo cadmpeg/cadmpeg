@@ -540,8 +540,8 @@ impl From<usize> for LocationRef {
 }
 
 impl LocationRef {
-    /// Returns the location wire index.
-    fn index(self) -> usize {
+    /// The one-based table index, or zero for the identity.
+    pub(crate) fn index(self) -> usize {
         match self {
             Self::Identity => 0,
             Self::Table(index) => index.index(),
@@ -824,9 +824,9 @@ impl NestedCurve2d {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LocationFactor {
     /// One-based index of an earlier location.
-    location: usize,
+    pub(crate) location: usize,
     /// Signed composition power.
-    power: i64,
+    pub(crate) power: i64,
 }
 
 /// One text B-rep location record.
