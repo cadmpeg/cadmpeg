@@ -836,6 +836,7 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         options: None,
         curve: crate::carchive::reader::WalkedSweepCurve::Unread,
         chain: None,
+        partial: false,
     };
     exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
     let sides = read.sketch_entities.iter().filter(|entity| {
