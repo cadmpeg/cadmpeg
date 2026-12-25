@@ -60,12 +60,12 @@ impl ReportKey {
         if value.is_empty() {
             return Some(Self::Integer(count));
         }
-        let count = usize::try_from(count).ok()?;
-        if value.remaining() == count {
+        let len = usize::try_from(count).ok()?;
+        if value.remaining() == len {
             let text = std::str::from_utf8(value.unread()).ok()?;
             return Some(Self::Text(text.to_owned()));
         }
-        (Some(value.remaining()) == count.checked_mul(4)).then_some(Self::Numbers)
+        (Some(value.remaining()) == len.checked_mul(4)).then_some(Self::Numbers)
     }
 
     pub(crate) fn text(&self) -> Option<Cow<'_, str>> {
@@ -160,7 +160,7 @@ fn result(view: &mut View<'_>, version: u16) -> Option<ReportResult> {
     if version >= 10 {
         body.skip(1)?;
     }
-    let count = if version < 12 {
+    let count = if version < 11 {
         u32::from(body.u16_le()?)
     } else {
         body.u32_le()?

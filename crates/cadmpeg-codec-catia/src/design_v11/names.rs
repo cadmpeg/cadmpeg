@@ -37,6 +37,8 @@ use crate::sketch::record::SketchRecord;
 
 const SOLID: &str = "Solid";
 const SURFACE_SOLID: &str = "SurfaceSolid";
+const TOPO_STORAGE: &str = "CATSHM_FeatForTopoStorage";
+const SHEET_WALL: &str = "CATSmd_Wall";
 const WIRES: &str = "Skt2DWire";
 const BLENDS: [&str; 4] = ["EdgeFillet", "TritangentFillet", "FaceFillet", "Chamfer"];
 const PATTERNS: [&str; 2] = ["RectPattern", "CircPattern"];
@@ -191,6 +193,10 @@ pub(super) struct Names<'r, 'a> {
     elements: HashMap<(u32, i32), Element>,
     /// The elements of all sketches by their entity record.
     recorded: HashMap<u32, Element>,
+    /// The unique element of each projected, intersected, or offset sketch set.
+    projected_sets: HashMap<u32, Element>,
+    /// The unique feature whose `_FtrList` holds each `CATSHM_FeatForTopoStorage`.
+    shm_owners: HashMap<u32, Option<u32>>,
     report: Option<Report<'r>>,
     /// The stored solid of each body. `None` where the body has several.
     solids: HashMap<u32, Option<FeatureId>>,
@@ -312,6 +318,7 @@ impl<'r, 'a> Names<'r, 'a> {
         let mut recorded = elements(sketches, entities, stored_elements);
         let elements_by_number = numbered(named, graph, sketches, &recorded);
         recorded.extend(elements(sketches, entities, projected_elements));
+        let (shm_owners, projected_sets) = indexed_children(named, graph, &recorded);
         let mut names = Self {
             ctx,
             named,
@@ -319,6 +326,8 @@ impl<'r, 'a> Names<'r, 'a> {
             stated,
             elements: elements_by_number,
             recorded,
+            projected_sets,
+            shm_owners,
             report: None,
             solids: HashMap::new(),
             unread: reports.unread,
@@ -337,13 +346,22 @@ impl<'r, 'a> Names<'r, 'a> {
             assumed: BTreeSet::new(),
         };
         names.solids = names.stored_solids();
-        let mut solids = reports.read.iter().filter_map(|it| names.report_of(it));
-        let first = solids.next();
-        let others = solids.count();
-        if others == 0 {
-            names.report = first;
+        let mut all = reports
+            .read
+            .iter()
+            .map(|it| names.report_of(it))
+            .collect::<Vec<_>>();
+        let solid_count = all.iter().filter(|it| !it.solids.is_empty()).count();
+        if solid_count == 1 {
+            names.report = all.into_iter().find(|it| !it.solids.is_empty());
+        } else if solid_count == 0 && all.len() == 1 {
+            names.report = all.pop();
         } else {
-            names.unread += others + 1;
+            names.unread += if solid_count > 1 {
+                solid_count
+            } else {
+                all.len()
+            };
         }
         let Some(report) = &names.report else {
             return names;
@@ -383,7 +401,8 @@ impl<'r, 'a> Names<'r, 'a> {
             .collect();
     }
 
-    fn report_of(&self, report: &'r NamingReport) -> Option<Report<'r>> {
+    /// `report` indexed by its solids, if any.
+    fn report_of(&self, report: &'r NamingReport) -> Report<'r> {
         let mut solids = HashMap::new();
         let mut last = HashMap::new();
         for result in &report.results {
@@ -395,7 +414,7 @@ impl<'r, 'a> Names<'r, 'a> {
                 last.extend(record.object.owner_entity_id().map(|owner| (owner, result)));
             }
         }
-        (!solids.is_empty()).then_some(Report {
+        Report {
             stored: report,
             entities: report
                 .results
@@ -404,7 +423,7 @@ impl<'r, 'a> Names<'r, 'a> {
                 .collect(),
             solids,
             last,
-        })
+        }
     }
 
     fn stored_solids(&self) -> HashMap<u32, Option<FeatureId>> {
@@ -888,10 +907,21 @@ impl<'r, 'a> Names<'r, 'a> {
     ) -> Option<Rc<Cell>> {
         let (nodes, entities) = self.nodes(location)?;
         let mut kinds = vec![None; nodes.len()];
+        let mut keys = nodes
+            .iter()
+            .map(|node| node.key.as_ref())
+            .collect::<Vec<_>>();
         kinds[0] = Some(kind);
         for (index, node) in nodes.iter().enumerate() {
             let kind = kinds[index]?;
             let kind = self.source_kind(entities[index], kind, node.children.len());
+            if node.kind == Kind::Thickness {
+                if let [child] = node.children.as_slice() {
+                    if nodes[*child].kind == Kind::Entity && nodes[*child].key.is_empty() {
+                        keys[*child] = node.key.as_ref();
+                    }
+                }
+            }
             for child in &node.children {
                 if kinds[*child].is_none() {
                     let own = entities[*child].and_then(|entity| self.own_kind(entity));
@@ -907,12 +937,35 @@ impl<'r, 'a> Names<'r, 'a> {
                 .iter()
                 .map(|child| cells.get(*child)?.as_ref())
                 .collect::<Option<Vec<_>>>()?;
-            let cell = match entities[index] {
-                Some(entity) => self.cell(entity, &node.key, &sources, kinds[index]?, room),
-                None => {
+            let child_entities = node
+                .children
+                .iter()
+                .map(|child| entities[*child])
+                .collect::<Vec<_>>();
+            let cell = match (node.kind, entities[index]) {
+                (Kind::Entity, Some(entity)) => self.cell(
+                    entity,
+                    keys[index],
+                    &sources,
+                    &child_entities,
+                    kinds[index]?,
+                    room,
+                ),
+                (Kind::Merged, None) => {
                     let raw = sources.iter().copied().map(Rc::as_ref).collect::<Vec<_>>();
                     merged(None, &raw, room).map(Rc::new)
                 }
+                (Kind::Thickness, None) => match (node.children.as_slice(), sources.as_slice()) {
+                    ([child], [source]) if nodes[*child].kind == Kind::Entity => {
+                        if nodes[*child].key.is_empty() {
+                            Some(Rc::clone(source))
+                        } else {
+                            Some(assume_shared(source))
+                        }
+                    }
+                    _ => None,
+                },
+                _ => None,
             };
             cells[index] = Some(cell.unwrap_or_else(|| Rc::new(Cell::Unnamed)));
         }
@@ -939,7 +992,7 @@ impl<'r, 'a> Names<'r, 'a> {
             .iter()
             .map(|node| match node.kind {
                 Kind::Entity => listed.next().copied().map(Some),
-                Kind::Merged => Some(None),
+                Kind::Merged | Kind::Thickness => Some(None),
             })
             .collect::<Option<Vec<_>>>()?;
         listed.next().is_none().then_some((nodes, entities))
@@ -1026,7 +1079,8 @@ impl<'r, 'a> Names<'r, 'a> {
     }
 
     fn reported(&self, member: &ReportMember, room: &mut usize) -> Option<Rc<Cell>> {
-        let entity = *self.report.as_ref()?.entities.get(&member.result)?;
+        let report = self.report.as_ref()?;
+        let entity = *report.entities.get(&member.result)?;
         let key = member.key.text()?;
         let unnamed = Rc::new(Cell::Unnamed);
         let sources = member
@@ -1039,15 +1093,29 @@ impl<'r, 'a> Names<'r, 'a> {
                     .unwrap_or(&unnamed)
             })
             .collect::<Vec<_>>();
+        let child_entities = member
+            .sources
+            .iter()
+            .map(|source| {
+                let source = report.stored.members.get(source)?;
+                report.entities.get(&source.result).copied()
+            })
+            .collect::<Vec<_>>();
         let kind = self.own_kind(entity).unwrap_or(NameKind::Face);
-        self.cell(entity, &key, &sources, kind, room)
+        self.cell(entity, &key, &sources, &child_entities, kind, room)
             .filter(|cell| !matches!(cell.as_ref(), Cell::Unnamed))
     }
 
+    /// The record that makes the cells of `entity`. A solid or a sheet-metal
+    /// topology store stands for its owner.
     fn maker(&self, entity: u32) -> Option<&'r NamedRecord<'a>> {
         let record = self.named.record(self.graph, entity)?;
         if matches!(record.class(), SOLID | SURFACE_SOLID) {
             let owner = record.object.owner_entity_id()?;
+            return self.named.record(self.graph, owner);
+        }
+        if record.class() == TOPO_STORAGE {
+            let owner = self.shm_owners.get(&entity).copied().flatten()?;
             return self.named.record(self.graph, owner);
         }
         Some(record)
@@ -1058,6 +1126,7 @@ impl<'r, 'a> Names<'r, 'a> {
         entity: u32,
         key: &str,
         sources: &[&Rc<Cell>],
+        child_entities: &[Option<u32>],
         kind: NameKind,
         room: &mut usize,
     ) -> Option<Rc<Cell>> {
@@ -1077,11 +1146,7 @@ impl<'r, 'a> Names<'r, 'a> {
         }
         let entity = record.entity.entity_id;
         if classes::is_sketch(class) || class == WIRES {
-            let element = key
-                .parse()
-                .ok()
-                .and_then(|number| self.elements.get(&(entity, number)));
-            return Some(Rc::new(Cell::Element(element.cloned())));
+            return Some(Rc::new(self.sketch_element(entity, key, child_entities)));
         }
         if class == classes::AXIS_SYSTEM {
             let plane = match key {
@@ -1108,6 +1173,27 @@ impl<'r, 'a> Names<'r, 'a> {
             self.edge_or_vertex(&made, &sources, room)
         }
         .map(Rc::new)
+    }
+
+    /// The element of `sketch` with `key`, or the unique element of the
+    /// projected, intersected, or offset set that an empty-key node wraps.
+    fn sketch_element(&self, sketch: u32, key: &str, children: &[Option<u32>]) -> Cell {
+        if key.is_empty() {
+            if let [Some(child)] = children {
+                if let Some(element) = self
+                    .projected_sets
+                    .get(child)
+                    .filter(|element| element.sketch == sketch)
+                {
+                    return Cell::Element(Some(element.clone()));
+                }
+            }
+        }
+        let element = key
+            .parse()
+            .ok()
+            .and_then(|number| self.elements.get(&(sketch, number)));
+        Cell::Element(element.cloned())
     }
 
     fn stored_face(
@@ -1205,10 +1291,14 @@ impl<'r, 'a> Names<'r, 'a> {
                 let role = role(class, key, true)?;
                 of_element(NameKind::Face, feature, Some(role), element.as_ref(), room)
             }
-            ([_], []) if matches!(class, "Shell" | "ThickSurface") => {
+            ([_], [])
+                if matches!(class, "Shell" | "ThickSurface")
+                    || classes::SHEET_METAL.contains(&class) =>
+            {
+                let role = role(class, key, true).unwrap_or(other);
                 let offset = |mut names: Vec<TopoName>| {
                     let of = Generator::Entity(Box::new(names.swap_remove(0)));
-                    generated(Some(other.clone()), Some(of))
+                    generated(Some(role.clone()), Some(of))
                 };
                 made_from(&faces, room, offset, offset)
             }
@@ -1528,6 +1618,63 @@ impl<'r, 'a> Names<'r, 'a> {
     }
 }
 
+/// The unique owning feature of each `CATSHM_FeatForTopoStorage`, and the
+/// unique decoded element of each projected, intersected, or offset sketch set.
+fn indexed_children(
+    named: &NamedRecords<'_>,
+    graph: &str,
+    recorded: &HashMap<u32, Element>,
+) -> (HashMap<u32, Option<u32>>, HashMap<u32, Element>) {
+    let mut shm_links = Vec::new();
+    let mut projected_sets = HashMap::new();
+    for graph_record in named.graphs().iter().filter(|it| it.id == graph) {
+        for record in named.records(graph_record) {
+            let class = record.class();
+            if matches!(class, "ShortBrpLocation" | "BrpLocation" | TOPO_STORAGE) {
+                continue;
+            }
+            let members = record.fields().entities("_FtrList");
+            if is_projection_set(class) {
+                let mut found = members.iter().filter_map(|id| recorded.get(id));
+                if let (Some(only), None) = (found.next(), found.next()) {
+                    projected_sets.insert(record.entity.entity_id, only.clone());
+                }
+                continue;
+            }
+            for &member in members {
+                if named
+                    .record(graph, member)
+                    .is_some_and(|target| target.class() == TOPO_STORAGE)
+                {
+                    shm_links.push((member, record.entity.entity_id));
+                }
+            }
+        }
+    }
+    (
+        cadmpeg_core::decode::unique_index(shm_links),
+        projected_sets,
+    )
+}
+
+fn is_projection_set(class: &str) -> bool {
+    matches!(
+        class,
+        "R21ProjectedGeometrySet"
+            | "R7ProjectedGeometrySet"
+            | "R6ProjectedGeometrySet"
+            | "Projected3DGeometrySet"
+            | "ProjectedGeomSet"
+            | "R21IntersectedGeometrySet"
+            | "R7IntersectedGeometrySet"
+            | "R6IntersectedGeometrySet"
+            | "Intersected3DGeometrySet"
+            | "IntersectedGeomSet"
+            | "OffsetGeometrySet"
+            | "Offset"
+    )
+}
+
 fn readers(named: &NamedRecords<'_>, graph: &str, bodies: &[Vec<u32>]) -> HashMap<u32, u32> {
     let mut readers = HashMap::new();
     for member in bodies.iter().flatten() {
@@ -1742,12 +1889,32 @@ fn stored(kind: NameKind, feature: &FeatureId, index: u32) -> TopoName {
     }
 }
 
+fn assume_shared(cell: &Rc<Cell>) -> Rc<Cell> {
+    match cell.as_ref() {
+        Cell::Entity(entity) if !entity.assumed => Rc::new(Cell::Entity(Entity {
+            name: entity.name.clone(),
+            origin: entity.origin.clone(),
+            kind: entity.kind,
+            partial: entity.partial,
+            assumed: true,
+            nodes: entity.nodes,
+            depth: entity.depth,
+        })),
+        _ => Rc::clone(cell),
+    }
+}
+
 fn role(class: &str, key: &str, derived: bool) -> Option<GenerationRole> {
     let extrudes = matches!(class, "Pad" | "Pocket");
+    let wall = class == SHEET_WALL;
+    let sheet = classes::SHEET_METAL.contains(&class);
     match (key, derived) {
         ("0", true) if extrudes => Some(GenerationRole::Side),
         ("1", false) if extrudes => Some(GenerationRole::Start),
         ("2", false) if extrudes => Some(GenerationRole::End),
+        ("0", _) if sheet => Some(GenerationRole::Side),
+        ("1", _) if wall => Some(GenerationRole::Start),
+        ("2", _) if wall => Some(GenerationRole::End),
         _ => numbered_role(key),
     }
 }
@@ -1924,6 +2091,8 @@ enum Kind {
     Entity,
     /// A face that the node's children merge into.
     Merged,
+    /// A thickness face wrapper of a sheet-metal node, with key `0`, `1`, or `2`.
+    Thickness,
 }
 
 #[derive(Debug, PartialEq)]
@@ -1946,6 +2115,7 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
             let (kind, after) = match after.split_at_checked(1)? {
                 ("E", after) => (Kind::Entity, after),
                 ("S", after) => (Kind::Merged, after),
+                ("T", after) => (Kind::Thickness, after),
                 _ => return None,
             };
             let index = nodes.len();
@@ -1956,9 +2126,14 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
             }
             let end = after.find(['(', ')', '#'])?;
             let (key, after) = after.split_at(end);
-            let key = match key {
-                "" => "",
-                key => key.strip_prefix(',').filter(|_| kind == Kind::Entity)?,
+            let key = match (kind, key) {
+                (Kind::Entity | Kind::Merged, "") => "",
+                (Kind::Entity, key) => key.strip_prefix(',')?,
+                (Kind::Thickness, key) => {
+                    let key = key.strip_prefix(',')?;
+                    matches!(key, "0" | "1" | "2").then_some(key)?
+                }
+                (Kind::Merged, _) => return None,
             };
             (nodes.len() < MAX_NAME_NODES).then_some(())?;
             nodes.push(Node {
@@ -1972,6 +2147,9 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
             rest = after;
         } else if let Some(after) = rest.strip_prefix(')') {
             let index = open.pop()?;
+            if nodes[index].kind == Kind::Thickness && nodes[index].children.is_empty() {
+                return None;
+            }
             closed += 1;
             nodes[index].closed = closed;
             rest = after;

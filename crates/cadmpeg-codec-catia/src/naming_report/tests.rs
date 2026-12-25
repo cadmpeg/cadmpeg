@@ -180,3 +180,17 @@ fn a_repeated_member_identity_refuses_the_report() {
     let report = synthetic::report(12, &[result], &[member(), member()]);
     assert_eq!(read_segment(&report), unread());
 }
+
+/// Version 10 stores a two-byte member count; version 11 stores four bytes.
+#[test]
+fn version_11_counts_result_members_with_four_bytes() {
+    let v10 = bytes(10);
+    assert_eq!(read_segment(&v10).read.len(), 1);
+    let v11 = bytes(11);
+    assert_eq!(read_segment(&v11).read.len(), 1);
+    let mut v11_short = v11.clone();
+    let count_at = 11 + row::LEN + result_body::LEN + 1;
+    v11_short.drain(count_at + 2..count_at + 4);
+    v11_short[11 + row::BODY_LENGTH] -= 2;
+    assert_eq!(read_segment(&v11_short), unread());
+}

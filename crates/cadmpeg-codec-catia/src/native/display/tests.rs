@@ -217,6 +217,7 @@ fn an_unchanged_color_follows_the_class_the_mark_and_the_attribute_set() {
         ("Circle", 2, "VPLine", GRAY),
         ("2DPoint", 0, "VPPoint", GRAY),
         ("2DPoint", 2, "VPPoint", GRAY),
+        ("2DPoint", 0x4a, "VPPoint", YELLOW),
         ("2DCstPoint", 0, "VPPoint", WHITE),
         ("R7Imported3DGeometry", 0, "VPLine", YELLOW),
         ("R7Imported3DGeometry", 2, "VPPoint", YELLOW),
@@ -231,6 +232,41 @@ fn an_unchanged_color_follows_the_class_the_mark_and_the_attribute_set() {
             "{class} {marks} {set}"
         );
     }
+    for (class, marks, set, rgb, expected) in [
+        ("2DPoint", 0, "VPPoint", [0; 3], true),
+        ("2DLine", 0, "VPLine", [0; 3], true),
+        ("2DCircle", 0, "VPLine", [0; 3], true),
+        ("2DPolyline", 0, "VPLine", [0; 3], true),
+        ("2DLine", 2, "VPLine", [0; 3], false),
+        ("2DLine", 1, "VPLine", [0; 3], false),
+        ("2DPoint", 0x4a, "VPPoint", [0; 3], false),
+        ("2DPoint", 0x4a, "VPPoint", [0xff, 0xff, 0], true),
+        ("GSMLine", 0, "VPLine", [0; 3], false),
+    ] {
+        assert_eq!(
+            Subject { class, marks }.unchanged_color(set, rgb),
+            expected,
+            "{class} {marks} {set} {rgb:?}"
+        );
+    }
+    let line = |marks| Subject {
+        class: "2DLine",
+        marks,
+    };
+    assert!(line(0).plain(&[0x19, 0, 0, 0, 1, 1]));
+    assert!(line(0).plain(&[0x19, 0, 0, 0, 1, 2]));
+    assert!(!line(0).plain(&[0x19, 0xff, 0xff, 0xff, 1, 1]));
+    assert!(!line(2).plain(&[0x19, 0, 0, 0, 1, 1]));
+    assert!(Subject {
+        class: "2DPoint",
+        marks: 0x4a
+    }
+    .plain(&[0x3d, 0xff, 0xff, 0, 8, 3, 1, 0]));
+    assert!(Subject {
+        class: "2DPoint",
+        marks: 0x4a
+    }
+    .plain(&[0x05, 0xff, 0xff, 0, 8]));
 }
 
 const ELEMENT_CATALOG: [&str; 7] = [
