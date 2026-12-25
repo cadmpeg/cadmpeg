@@ -14,7 +14,8 @@ use cadmpeg_ir::math::planar::segment::point_chord_distance;
 
 use crate::container::ContainerScan;
 use crate::design::decode::operands::sketch_profiles::{
-    composable_sketch_profiles, parse_sketch_profile,
+    composable_sketch_profiles, parse_sketch_profile, profile_flags_assumption_loss,
+    profile_member_kind_assumption_loss,
 };
 use crate::design::geometry::counted_incidence::leaves_out_pieces;
 use crate::design::geometry::ring_assumptions::RingAssumptions;
@@ -7497,8 +7498,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 .and_then(|(_, profile)| profile),
         };
         if let Some(profile) = resolved {
-            losses.extend(profile.flags_assumption_loss());
-            losses.extend(profile.member_kind_assumption_loss());
+            losses.extend(profile_flags_assumption_loss(&profile));
+            losses.extend(profile_member_kind_assumption_loss(&profile));
             group.sketch_profile = Some(profile);
         }
     }
@@ -7946,7 +7947,7 @@ pub(crate) fn bind_face_source_profiles(
     bound.losses.extend(
         items
             .iter()
-            .filter_map(|(_, _, operand)| operand.member_kind_assumption_loss()),
+            .filter_map(|(_, _, operand)| profile_member_kind_assumption_loss(operand)),
     );
     Ok(bound)
 }

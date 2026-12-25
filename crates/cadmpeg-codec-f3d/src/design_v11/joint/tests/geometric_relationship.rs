@@ -90,11 +90,12 @@ fn relationship_scope(
     ordinal: u32,
     payload: Option<DesignGeometricRelationship>,
 ) -> DesignParameterScope {
-    let mut s = DesignParameterScope::empty(
+    let mut s = DesignParameterScope::try_empty(
         &scope(ordinal),
         DesignFeatureKind::GeometricRelationship,
         ordinal,
-    );
+    )
+    .unwrap();
     let mut draft_payload = payload;
     s.try_edit(|draft| {
         draft.byte_offset = 0;
@@ -453,7 +454,8 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
         }),
     );
     let mut origin =
-        DesignParameterScope::empty(&scope(ORIGIN), DesignFeatureKind::JointOrigin, ORIGIN);
+        DesignParameterScope::try_empty(&scope(ORIGIN), DesignFeatureKind::JointOrigin, ORIGIN)
+            .unwrap();
     crate::design::test_support::name_scope_references(&mut origin, [111]);
     let (parameters, owners): (Vec<_>, Vec<_>) = [
         zero(110, "OffsetX", "0.00 mm", ORIGIN, 0),

@@ -77,11 +77,12 @@ fn recipe_record(
 #[test]
 fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record() {
     const PROGRAM: [i32; 8] = [-1, -1, 2, 0, -1, 1, -1, 7];
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#60"),
         DesignFeatureKind::Fillet,
         SCOPE,
-    );
+    )
+    .unwrap();
     let build = |payload: &[u8]| {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"311", MEMBER);
@@ -217,11 +218,12 @@ fn one_unread_region_selection_leaves_the_profile_of_the_extrude_unread() {
             profile_member(&mut bytes, member, MARKER, *selected);
         }
         marker_record(&mut bytes, &[0; 18]);
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#1"),
             DesignFeatureKind::Extrude,
             1,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.reference_members = ReferenceRun::unlocated(
@@ -278,7 +280,8 @@ fn a_curve_member_with_a_separate_status_record_takes_no_later_recipe() {
         (bytes, recipe)
     };
     let scope = |kind: DesignFeatureKind| {
-        DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#60"), kind, SCOPE)
+        DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#60"), kind, SCOPE)
+            .unwrap()
     };
     for next_index in [MEMBER + 3, 650] {
         let (bytes, recipe) = build(ConstructionRecipeKind::Face, next_index);

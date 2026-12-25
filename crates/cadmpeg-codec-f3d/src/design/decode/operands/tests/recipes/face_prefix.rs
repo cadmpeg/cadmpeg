@@ -23,11 +23,12 @@ fn face_recipe_prefix_type_entry_does_not_terminate_the_operand() {
     }
     let next_at = bytes.len();
     indexed_header(&mut bytes, *b"325", 820);
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#60"),
         DesignFeatureKind::OffsetFaces,
         60,
-    );
+    )
+    .unwrap();
     let header = DesignRecordHeader {
         id: format!("{stream}:design-record-header#0"),
         byte_offset: 0,
@@ -94,7 +95,8 @@ fn topology_operand_ids_repeat_the_scope_of_an_escaped_stream() {
         record_index: 700,
     };
     let scope = |kind| {
-        DesignParameterScope::empty(&format!("{stream}:design-parameter-scope#60"), kind, 60)
+        DesignParameterScope::try_empty(&format!("{stream}:design-parameter-scope#60"), kind, 60)
+            .unwrap()
     };
 
     let (bytes, recipe) = indexed(

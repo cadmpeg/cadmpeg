@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::assert_native_arena_preserves;
+use crate::native::test_support::assert_native_arena_preserves;
 
 mod graphics;
 mod placement_matrix;
