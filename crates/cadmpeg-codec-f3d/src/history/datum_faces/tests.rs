@@ -60,10 +60,6 @@ fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubenti
     }
 }
 
-fn history(slot: i64, token: &str) -> AsmHistory {
-    tagged_history("f3d:history", vec![tag(slot, token, i64::from(REFERENCE))])
-}
-
 fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> AsmHistory {
     let topology = AsmHistoricalTopology {
         faces: vec![10, 11].into(),
