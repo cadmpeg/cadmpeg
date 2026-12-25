@@ -74,8 +74,6 @@ use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
-const ASSUMED_PULL: &str =
-    "a selected line is read as the pull direction in the way a pattern reads it as its axis";
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
 
 fn along_line(
@@ -270,7 +268,6 @@ pub(super) fn project(
         },
         context,
         named_only: Cell::new(false),
-        assumed_pull: Cell::new(false),
         unread_line: Cell::new(false),
     };
     let stated = match &feature.operation {
@@ -330,12 +327,6 @@ pub(super) fn project(
     if stating.unread_line.get() {
         stating.note(&["axis line selection"], losses);
     }
-    if stating.assumed_pull.get() {
-        losses.push(
-            FreecadLossCode::FeatureAxisLineAssumed
-                .note(format!("{}: {ASSUMED_PULL}", stating.feature)),
-        );
-    }
     Some(stated)
 }
 
@@ -354,7 +345,6 @@ pub(super) fn unfold(
         anchor: Anchor::Input,
         context,
         named_only: Cell::new(false),
-        assumed_pull: Cell::new(false),
         unread_line: Cell::new(false),
     };
     Some(bend_wall::unfold(
@@ -371,7 +361,6 @@ struct Stating<'a> {
     anchor: Anchor,
     context: &'a Context<'a>,
     named_only: Cell<bool>,
-    assumed_pull: Cell<bool>,
     unread_line: Cell<bool>,
 }
 
@@ -429,6 +418,7 @@ impl Stating<'_> {
                 object: Some(self.object),
                 label: format!("feature {}", self.feature),
                 sketch: false,
+                frame_datum: false,
                 frame,
             },
             &mut NativeOptions::new(),
