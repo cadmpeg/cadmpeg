@@ -162,7 +162,7 @@ fn same_walk(left: &[Edge<'_>], right: &[Edge<'_>], tolerance: f64) -> bool {
 
 /// The largest number of entry choices that are tried for one ring.
 // resource-cap: MAX_CHANGED_RING_CHOICES = 4
-const MAX_CHANGED_RING_CHOICES: usize = 256;
+pub(in crate::design::geometry) const MAX_CHANGED_RING_CHOICES: usize = 256;
 
 /// The entries that a ring can have today, where some of its curves have
 /// another number of pieces than their entries count.
