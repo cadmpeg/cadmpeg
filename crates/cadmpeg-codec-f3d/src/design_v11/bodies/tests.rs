@@ -437,7 +437,7 @@ fn a_face_move_states_the_faces_of_the_group_that_it_names() {
     assert_eq!(moved.transformation.resolved.unwrap().affine_rows(), MOVED);
 }
 
-fn scaled(factors: DesignScaleFactors) -> Stated {
+fn scale_document(factors: DesignScaleFactors) -> Document {
     let scope = holding(DesignFeatureKind::Scale, |payload| {
         if let DesignScopePayloadMut::Scale(stored) = payload {
             *stored = Some(DesignScaleOperation {
@@ -453,9 +453,43 @@ fn scaled(factors: DesignScaleFactors) -> Stated {
             });
         }
     });
-    Document::new([scope])
-        .groups([group(0, 100, &[101], BODIES), group(2, 110, &[111], BODIES)])
-        .stated()
+    Document::new([scope]).groups([group(0, 100, &[101], BODIES), group(2, 110, &[111], BODIES)])
+}
+
+#[test]
+fn a_scale_per_axis_takes_the_parameter_of_each_axis() {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+
+    let two = cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap();
+    let mut document = scale_document(DesignScaleFactors::PerAxis {
+        factors: [two; 3],
+        offsets: [0; 3],
+    });
+    for role in ["ScaleZ", "ScaleX"] {
+        document = document.parameter(
+            role,
+            ValueKind::Quantity(Quantity::REAL),
+            ParameterValue::Number(crate::test_support::real(2.0)),
+        );
+    }
+    let [z, x] = [0, 1].map(|index| document.parameters[index].id.clone());
+    let stated = document.stated();
+    let [TransformStep::Scale {
+        factors: Some(ScaleFactors::PerAxis { factors, .. }),
+        ..
+    }] = transformed(&stated).transformation.steps.as_slice()
+    else {
+        panic!("expected a scale per axis")
+    };
+    assert_eq!(
+        *factors,
+        [
+            Some(Dimension::Parameter(x)),
+            NonZeroReal::new(2.0).map(Dimension::Literal),
+            Some(Dimension::Parameter(z)),
+        ]
+    );
 }
 
 #[test]
@@ -481,7 +515,7 @@ fn a_scale_states_its_bodies_its_center_and_its_factors() {
             },
         ),
     ] {
-        let stated = scaled(stored);
+        let stated = scale_document(stored).stated();
         assert!(stated.complete());
         let transform = transformed(&stated);
         assert_eq!(names(&transform.bodies), [101, 111]);

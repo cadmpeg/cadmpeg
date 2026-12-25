@@ -581,12 +581,15 @@ fn type_scalars_from_archive(
     exact.insert_entities(&lane.id, std::mem::take(&mut walk.entities));
     exact.insert_fillet_lists(&lane.id, std::mem::take(&mut walk.fillet_lists));
     exact.insert_thin_walls(&lane.id, std::mem::take(&mut walk.thin_walls));
+    exact.insert_turn_ends(&lane.id, std::mem::take(&mut walk.turn_ends));
+    exact.insert_surface_turns(&lane.id, std::mem::take(&mut walk.surface_turns));
     exact.insert_reference_lists(&lane.id, std::mem::take(&mut walk.reference_lists));
     exact.insert_chamfers(&lane.id, std::mem::take(&mut walk.chamfers));
     exact.insert_mesh_sources(&lane.id, std::mem::take(&mut walk.mesh_sources));
     exact.insert_displayed(&lane.id, std::mem::take(&mut walk.displayed));
     exact.insert_children(&lane.id, std::mem::take(&mut walk.feature_children));
     exact.insert_extensions(&lane.id, std::mem::take(&mut walk.extensions));
+    exact.insert_curve_contacts(&lane.id, std::mem::take(&mut walk.curve_contacts));
     exact.insert_mirrors(&lane.id, std::mem::take(&mut walk.mirrors));
     exact.insert_combine_words(&lane.id, std::mem::take(&mut walk.combine_words));
     exact.insert_lines(&lane.id, std::mem::take(&mut walk.lines));

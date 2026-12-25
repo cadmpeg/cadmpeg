@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | Transform-op stack | Occurrence placement (translations in millimetres) |
 | Instance prims sharing a prototype | Shared product definitions |
 | Reference or payload to another layer | Occurrence of an external prototype |
-| `Mesh` | General body and fan-triangulated tessellation |
+| `Mesh` | General body and tessellation, with each face cut into triangles |
 | Face `GeomSubset` | Tessellation triangle group |
 | `BasisCurves`, `NurbsCurves` | Wire body (NURBS curves, edges, vertices) |
 | `NurbsPatch` | Sheet body (NURBS faces with trim loops or domain bounds) |
