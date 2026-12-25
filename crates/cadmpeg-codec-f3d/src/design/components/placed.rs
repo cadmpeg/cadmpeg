@@ -318,9 +318,6 @@ fn pasted(
     Some(DesignPlacedOccurrences::joined(occurrence.id.clone()))
 }
 
-/// The seeds of a component pattern, and then the copies of each instance in
-/// the order of the run. The seeds stand alone where a copy joins no
-/// projected occurrence.
 fn repeated(
     scope: &DesignParameterScope,
     run: &DesignComponentPatternRun,
@@ -354,7 +351,6 @@ fn repeated(
     Some(placed)
 }
 
-/// The seed and then the generated instances of a component pattern.
 fn patterned(
     scope: &DesignParameterScope,
     stored: &DesignRectangularPatternConstruction,

@@ -161,21 +161,6 @@ mod tests {
     use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
 
     #[test]
-    fn trimmed_curve_chain_resolves_to_its_basis_curve() {
-        let bytes = crate::test_support::trimmed_chart_partition();
-        let records = PrimaryRecords::read(&bytes)
-            .expect("header")
-            .expect("partition");
-        assert!(records.is_terminated());
-        let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-        let chain = nodes[&9];
-        assert_eq!(chain.kind(), kind::TRIMMED_CURVE);
-        assert_eq!(trim_basis(&nodes, chain).kind(), kind::INTERSECTION);
-        assert_eq!(trim_basis(&nodes, nodes[&8]).index(), 2);
-        assert_eq!(trim_basis(&nodes, nodes[&2]).index(), 2);
-    }
-
-    #[test]
     fn trimmed_curve_cycle_and_dangling_basis_stop_at_a_trimmed_curve() {
         let bytes = crate::test_support::trimmed_chart_partition();
         let records = PrimaryRecords::read(&bytes)

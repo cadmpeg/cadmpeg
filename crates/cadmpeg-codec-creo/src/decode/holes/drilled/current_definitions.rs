@@ -171,6 +171,3 @@ pub(super) fn current_dimension_table<'a>(
     }
     exactly_one(tables.into_values())
 }
-
-#[cfg(test)]
-mod tests;

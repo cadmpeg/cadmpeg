@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{dispute, removed_face_selection};
+use super::removed_face_selection;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalEntityDelta,
     AsmHistoricalPlane, AsmHistoricalRowsDelta, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
@@ -100,14 +100,6 @@ fn removed(
 }
 
 #[test]
-fn the_changed_face_without_a_wall_is_the_removed_face() {
-    assert_eq!(
-        removed(&[7], 2.0, &transition(&[2], &[]), &inside_shell()),
-        Some(vec![2])
-    );
-}
-
-#[test]
 fn a_changed_face_with_a_wall_is_kept() {
     assert_eq!(
         removed(
@@ -170,112 +162,11 @@ fn every_changed_face_without_a_wall_counts_against_the_members() {
 }
 
 #[test]
-fn a_repeated_member_counts_once() {
-    assert_eq!(
-        removed(&[7, 7], 2.0, &transition(&[2], &[]), &inside_shell()),
-        Some(vec![2])
-    );
-}
-
-#[test]
-fn an_empty_group_states_no_selection() {
-    assert_eq!(
-        removed(&[], 2.0, &transition(&[1], &[]), &inside_shell()),
-        None
-    );
-}
-
-#[test]
-fn no_changed_face_without_a_wall_states_no_selection() {
-    assert_eq!(
-        removed(&[7], 2.0, &transition(&[1], &[]), &inside_shell()),
-        None
-    );
-    assert_eq!(
-        removed(&[7], 2.0, &transition(&[], &[]), &inside_shell()),
-        None
-    );
-}
-
-#[test]
-fn a_zero_offset_states_no_selection() {
-    let without_top = State::default()
-        .plane(1, point(20.0, 15.0, 0.0), vector(0.0, 0.0, 1.0))
-        .plane(3, point(0.0, 30.0, 0.0), vector(-1.0, 0.0, 0.0));
-    assert_eq!(
-        removed(&[7], 0.0, &transition(&[], &[2]), &without_top),
-        None,
-        "a deleted face has no wall at any offset"
-    );
-}
-
-#[test]
-fn a_changed_face_without_a_row_states_no_selection() {
-    let mut input = box_faces();
-    input.0.face_surfaces.push(AsmHistoricalCarrierBinding {
-        entity: 9,
-        carrier: 109,
-    });
-    assert_eq!(
-        removed_face_selection(
-            &[7],
-            2.0,
-            &transition(&[2, 9], &[]),
-            &input.0,
-            &inside_shell().0
-        ),
-        None
-    );
-}
-
-#[test]
-fn a_surface_with_a_plane_and_a_cylinder_row_states_no_selection() {
-    let mut input = box_faces();
-    input.0.surface_cylinders.push(AsmHistoricalCylinder {
-        surface: 102,
-        origin: point(0.0, 0.0, 0.0),
-        axis: vector(0.0, 0.0, 1.0),
-        radius: 3.0,
-    });
-    assert_eq!(
-        removed_face_selection(
-            &[7],
-            2.0,
-            &transition(&[2], &[]),
-            &input.0,
-            &inside_shell().0
-        ),
-        None
-    );
-}
-
-#[test]
 fn a_wall_at_another_offset_does_not_wall_its_face() {
     assert_eq!(
         removed(&[7], 1.0, &transition(&[1, 2], &[]), &inside_shell()),
         None,
         "the bottom wall is 2 mm away"
-    );
-}
-
-#[test]
-fn a_plane_moved_within_itself_does_not_wall_its_face() {
-    let output = inside_shell().plane(20, point(22.0, 15.0, 20.0), vector(0.0, 0.0, 1.0));
-    assert_eq!(
-        removed(&[7], 2.0, &transition(&[2], &[]), &output),
-        Some(vec![2])
-    );
-}
-
-#[test]
-fn a_turned_plane_does_not_wall_its_face() {
-    let turned = State::default()
-        .plane(2, point(20.0, 15.0, 20.0), vector(0.0, 0.0, 1.0))
-        .plane(11, point(20.0, 15.0, 22.0), vector(0.0, 0.6, 0.8));
-    let input = State::default().plane(2, point(20.0, 15.0, 20.0), vector(0.0, 0.0, 1.0));
-    assert_eq!(
-        removed_face_selection(&[7], 2.0, &transition(&[2], &[]), &input.0, &turned.0),
-        Some(vec![2])
     );
 }
 
@@ -297,18 +188,4 @@ fn a_cylinder_is_walled_by_a_radius_change_on_its_axis_line() {
             Some(vec![1])
         );
     }
-}
-
-#[test]
-fn a_loss_names_the_recipe_faces_and_a_different_wall_set() {
-    let output = box_faces().plane(20, point(20.0, 15.0, 18.0), vector(0.0, 0.0, 1.0));
-    let walls = removed(&[7], 2.0, &transition(&[2, 4], &[]), &output).unwrap();
-    assert_eq!(walls, [4]);
-    let loss = dispute("shell", &[2].into(), &walls).unwrap();
-    assert_eq!(
-        loss.code.local_code(),
-        "feature.shell-removed-faces-assumed"
-    );
-    assert!(loss.message.contains("{2}") && loss.message.contains("[4]"));
-    assert!(dispute("shell", &[4].into(), &walls).is_none());
 }

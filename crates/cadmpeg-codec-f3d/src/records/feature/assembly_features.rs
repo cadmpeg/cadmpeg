@@ -24,11 +24,8 @@ const TYPED_INSERT_SCOPE_TAIL: u64 = 196;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InsertPrologueHead {
-    /// Ten zero bytes.
     TenZero,
-    /// Nine zero bytes and `01 00 00 00 00`.
     Marked,
-    /// Nine zero bytes, `01 00 00 00 00` and four zero bytes.
     MarkedShifted,
 }
 
@@ -48,7 +45,6 @@ impl InsertPrologueForm {
         }
     }
 
-    /// The byte length from the primary header through the null GUID.
     pub(crate) fn length(self) -> u64 {
         use crate::layout::component_insert_identity_scope_272_prefix as fourteen_byte_head_identity;
         use crate::layout::component_insert_identity_scope_276_prefix as shifted_identity;
@@ -790,17 +786,11 @@ pub(crate) enum DesignComponentOccurrenceFrame {
     /// The 229-byte identity frame or the 357-byte matrix frame.
     Fixed,
     EmptyAttributes,
-    /// A fixed frame with typed definition and owner references. A
-    /// non-empty `role` lengthens the frame by its code units.
     FixedTyped {
         separated: bool,
         role: Option<String>,
     },
-    /// The attributed frame, with a counted attribute run and an occurrence
-    /// key that can be a decimal key.
     Attributed(Box<DesignAttributedOccurrenceFrame>),
-    /// A frame with a source placement before the GUIDs and a local placement
-    /// after the repeated component reference.
     LeadingFlag(DesignLeadingFlagOccurrenceFrame),
 }
 
@@ -934,11 +924,10 @@ pub(crate) struct DesignComponentOccurrenceDraft {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DesignComponentOccurrencePlacement {
-    /// Identity placement of the first occurrence; the frame stores no matrix.
     Base,
-    /// A later occurrence with a stored identity marker.
-    Identity { ordinal: NonZeroU32 },
-    /// Explicit matrix and one-based occurrence ordinal.
+    Identity {
+        ordinal: NonZeroU32,
+    },
     Explicit {
         ordinal: NonZeroU32,
         transform: SketchPlacementMatrix,
@@ -1011,8 +1000,6 @@ impl DesignComponentOccurrence {
         Ok(self)
     }
 
-    /// How many bytes earlier than a GUID key a shorter occurrence key of a
-    /// fixed frame ends.
     fn short_key_bytes(&self) -> u64 {
         let units = self.occurrence_guid.as_str().encode_utf16().count();
         GUID_KEY_UNITS.checked_sub(units).map_or(0, |shorter| {
@@ -1292,7 +1279,6 @@ impl DesignComponentOccurrence {
         self.byte_offset
     }
 
-    /// Component GUID byte offset.
     pub(crate) fn component_guid_offset(&self) -> u64 {
         match &self.frame {
             DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 48,
@@ -1316,7 +1302,6 @@ impl DesignComponentOccurrence {
         }
     }
 
-    /// Occurrence GUID byte offset.
     fn occurrence_guid_offset(&self) -> u64 {
         match &self.frame {
             DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 124,

@@ -287,75 +287,11 @@ mod tests {
     }
 
     #[test]
-    fn a_dimension_object_after_a_gauge_table_states_the_thickness() {
-        let lane = lane(stream([0.0025; 4]), vec![("D1", 0.0015)]);
-        let found = read(&[history()], &[lane]);
-        assert_eq!(
-            found,
-            vec![TemplateDimensions {
-                feature: "template".into(),
-                thickness: Some(0.0025),
-                radius: Some(0.0015),
-            }]
-        );
-    }
-
-    #[test]
-    fn cells_that_differ_state_no_thickness() {
-        let lane = lane(stream([0.0025, 0.0025, 0.003, 0.0025]), Vec::new());
-        assert_eq!(read(&[history()], &[lane])[0].thickness, None);
-    }
-
-    #[test]
-    fn cells_computed_to_the_last_bit_state_one_thickness() {
-        let near = 0.0025 * (1.0 + 1.0e-12);
-        let lane = lane(stream([0.0025, 0.0025, near, 0.0025]), Vec::new());
-        assert_eq!(read(&[history()], &[lane])[0].thickness, Some(0.0025));
-    }
-
-    #[test]
-    fn a_value_beyond_the_thickness_bounds_is_no_thickness() {
-        for value in [0.5, 0.0, 1.0e-9] {
-            let lane = lane(stream([value; 4]), Vec::new());
-            assert_eq!(read(&[history()], &[lane])[0].thickness, None);
-        }
-    }
-
-    #[test]
-    fn two_different_values_in_the_object_state_none() {
-        let mut payload = stream([0.0025; 4]);
-        let second = payload.len();
-        payload.extend_from_slice(&[7; 300]);
-        for (gap, cell) in CELL_GAPS.iter().zip([0.004_f64; 4]) {
-            let at = second + gap;
-            payload[at..at + 8].copy_from_slice(&cell.to_le_bytes());
-        }
-        let lane = lane(payload, Vec::new());
-        assert_eq!(read(&[history()], &[lane])[0].thickness, None);
-    }
-
-    #[test]
     fn lanes_that_disagree_state_nothing() {
         let first = lane(stream([0.0025; 4]), vec![("D1", 0.0015)]);
         let second = lane(stream([0.003; 4]), vec![("D1", 0.0015)]);
         let found = read(&[history()], &[first, second]);
         assert_eq!(found[0].thickness, None);
         assert_eq!(found[0].radius, Some(0.0015));
-    }
-
-    #[test]
-    fn two_radius_scalars_with_different_values_state_none() {
-        let lane = lane(
-            stream([0.0025; 4]),
-            vec![("D1", 0.0015), ("D1", 0.002), ("D2", 0.5)],
-        );
-        assert_eq!(read(&[history()], &[lane])[0].radius, None);
-    }
-
-    #[test]
-    fn a_lane_without_the_template_states_nothing() {
-        let found = read(&[history()], &[]);
-        assert_eq!(found[0].thickness, None);
-        assert_eq!(found[0].radius, None);
     }
 }

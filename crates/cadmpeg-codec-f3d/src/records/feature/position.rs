@@ -135,7 +135,6 @@ pub(crate) struct DesignCapturedPrefix {
 }
 
 impl DesignCapturedPrefix {
-    /// The bytes from the indexed header to the first row.
     fn encoded_len(&self, version: DesignPositionVersion) -> Option<usize> {
         let word = prefix::JOINT_COUNT - prefix::ZERO_WORD;
         let words =
@@ -235,7 +234,6 @@ impl DesignCapturedPositions {
         fixed.then_some(v4::ROW)
     }
 
-    /// The end of the rows when each row reference spans `reference` bytes.
     fn rows_end(&self, start: u64, reference: usize) -> Option<u64> {
         let fixed = row::LEN - 11 + reference;
         self.rows.iter().try_fold(start, |at, position| {

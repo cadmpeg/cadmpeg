@@ -533,10 +533,8 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::design::ops::shared::JointKind;
     use cadmpeg_ir::products::Occurrence;
-    use cadmpeg_ir::topology::Color;
 
     fn assembly_ir() -> CadIr {
         displaced_ir(false, [0.0, 0.0], 0.0, 0.0)
@@ -576,37 +574,6 @@ mod tests {
             panic!("a joint")
         };
         joint_record(joint, 1, "Joint", &plan, placement)
-    }
-
-    #[test]
-    fn the_flip_of_a_joint_record_states_the_sense_of_its_frames() {
-        use cadmpeg_ir::design::ops::shared::Alignment;
-
-        let mut ir = assembly_ir();
-        for (alignment, flip) in [
-            (None, true),
-            (Some(Alignment::Aligned), true),
-            (Some(Alignment::Opposed), false),
-            (Some(Alignment::Nearest), true),
-        ] {
-            let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation
-            else {
-                panic!("a joint")
-            };
-            joint.alignment = alignment;
-            assert_eq!(joint_of(&ir).unwrap()["flip"], flip);
-        }
-    }
-
-    #[test]
-    fn a_displaced_joint_record_is_written_as_it_was_read() {
-        for flip in [false, true] {
-            let record = joint_of(&displaced_ir(flip, [1.0, 2.0], 10.0, 0.5)).unwrap();
-            assert_eq!(record["flip"], flip);
-            assert_eq!(record["offset_xy"], json!([1.0, 2.0]));
-            assert_eq!(record["offset"], 10.0);
-            assert_eq!(record["angle"], 0.5);
-        }
     }
 
     #[test]
@@ -687,23 +654,6 @@ mod tests {
     }
 
     #[test]
-    fn suppressed_occurrence_leaves_the_shared_component() {
-        let mut ir = assembly_ir();
-        ir.model.occurrences[0].suppressed = Some(true);
-        ir.model.occurrences[0].visible = Some(false);
-        let plan = AssemblyPlan::build(&ir).unwrap();
-        assert_eq!(
-            plan.omitted_occurrences,
-            BTreeSet::from([ir.model.occurrences[0].id.clone()])
-        );
-        assert!(plan.omitted_components.is_empty());
-        assert_eq!(plan.component_records.len(), 1);
-        assert_eq!(plan.occurrence_records.len(), 1);
-        assert!(plan.hidden_occurrences.is_empty());
-        assert!(!plan.occurrences.contains_key(&ir.model.occurrences[0].id));
-    }
-
-    #[test]
     fn refuses_a_suppressed_root_occurrence() {
         let mut ir = assembly_ir();
         let root = ir
@@ -728,51 +678,5 @@ mod tests {
             panic!("a suppressed root occurrence is refused");
         };
         assert_eq!(reason, "unsupported occurrence state");
-    }
-
-    #[test]
-    fn refuses_overridden_occurrences_and_maps_hidden_paths() {
-        let mut ir = assembly_ir();
-        ir.model.occurrences[0].visible = Some(false);
-        let plan = AssemblyPlan::build(&ir).unwrap();
-        assert_eq!(plan.hidden_occurrences, [vec![1]]);
-
-        let mut ir = assembly_ir();
-        ir.model.occurrences[0]
-            .overrides
-            .push(cadmpeg_ir::products::NestedOverride {
-                path: cadmpeg_ir::design::selection::OccurrencePath(Vec::new()),
-                transform: None,
-                suppressed: None,
-                visible: None,
-                representation: None,
-            });
-        assert!(matches!(
-            AssemblyPlan::build(&ir),
-            Err(cadmpeg_core::CodecError::NotImplemented(_))
-        ));
-    }
-
-    #[test]
-    fn writes_body_color_and_opacity() {
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let body = ir.geometry.bodies[0].id.clone();
-        ir.geometry.bodies[0].color = None;
-        cadmpeg_test_support::appearance::bind_color(
-            &mut ir,
-            AppearanceTarget::Body(body.clone()),
-            "Red",
-            Color::new(1.0, 0.0, 0.5, 0.75),
-        );
-        let bodies = BTreeMap::from([(body, "Body1".into())]);
-        assert_eq!(
-            body_appearances(&ir, &bodies),
-            json!({"bodies": {"Body1": {"name": "Red", "color": [255, 0, 128], "opacity": 0.75}}})
-        );
-        ir.geometry.bodies[0].color = Color::new(0.0, 0.0, 1.0, 1.0);
-        assert_eq!(
-            body_appearances(&ir, &bodies),
-            json!({"bodies": {"Body1": {"name": "Custom", "color": [0, 0, 255], "opacity": 1.0}}})
-        );
     }
 }

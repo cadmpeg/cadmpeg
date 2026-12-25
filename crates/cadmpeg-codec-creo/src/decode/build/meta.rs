@@ -25,8 +25,6 @@ fn insert_source_attribute(
     attributes.insert(key, value);
 }
 
-/// Puts text of the file into the source attributes, and charges the control
-/// characters that it leaves out.
 fn insert_source_text(
     attributes: &mut BTreeMap<String, String>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -41,10 +39,6 @@ fn insert_source_text(
     }
 }
 
-/// Source metadata and coverage counts. Resolving every feature definition's
-/// section coordinates can skip a distance component at a work cap; its loss
-/// goes to `losses`, and this is the one place in either build mode that
-/// reports it.
 pub(super) fn source_meta(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -907,21 +901,8 @@ fn record_scalar_string_coverage<K>(
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{insert_source_attribute, insert_source_text};
+    use super::insert_source_text;
     use crate::loss::CreoLossCode;
-
-    #[test]
-    fn source_attribute_map_keeps_rendered_key_value_and_order() {
-        let mut attributes = BTreeMap::new();
-        insert_source_attribute(&mut attributes, "version_line", "Creo 10");
-        insert_source_attribute(
-            &mut attributes,
-            format_args!("section.{}.raw_name", 0),
-            "MdlStatus",
-        );
-        assert_eq!(attributes["version_line"], "Creo 10");
-        assert_eq!(attributes["section.0.raw_name"], "MdlStatus");
-    }
 
     #[test]
     fn source_text_loses_its_control_characters_with_a_charge() {

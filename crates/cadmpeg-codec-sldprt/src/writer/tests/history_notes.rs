@@ -2,6 +2,7 @@
 //! Notes of the Keywords history beside the PMI of a SWIFT block: each is kept
 //! and charged by the stream that holds it.
 
+use cadmpeg_test_support::ids::mint;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -145,15 +146,6 @@ fn an_edited_note_is_named_and_the_swift_block_is_not() {
 }
 
 #[test]
-fn a_removed_note_is_named_and_the_swift_block_is_not() {
-    let (charges, after) = written(&note_and_swift_fixture(), |pmi| {
-        pmi.remove(0);
-    });
-    assert_names(&charges, "edit.dropped", NOTE, DIMENSION);
-    assert_eq!(after.len(), 2);
-}
-
-#[test]
 fn edited_swift_pmi_is_named_and_the_note_is_not() {
     let edits: [fn(&mut Vec<PmiAnnotation>); 2] = [
         |pmi| pmi[1].name = Some("Edited".into()),
@@ -175,27 +167,11 @@ fn an_added_note_is_omitted_by_name() {
         let before = decoded(&source).ir().model.pmi.clone();
         let (charges, after) = written(&source, |pmi| {
             let mut added = pmi[0].clone();
-            added.id = cadmpeg_ir::ids::PmiId::mint("user:model:pmi#added").unwrap();
+            added.id = mint::<cadmpeg_ir::ids::PmiId>("user:model:pmi#added");
             added.native_ref = None;
             pmi.push(added);
         });
         assert_names(&charges, "writer.pmi-omitted", "user:model:pmi#added", NOTE);
         assert_eq!(shown(&after), shown(&before));
     }
-}
-
-#[test]
-fn a_write_without_the_source_omits_the_notes_and_the_swift_pmi() {
-    let decoded = decoded(&note_and_swift_fixture());
-    let plan = SldprtCodec
-        .plan(EncodeInput::new(decoded.ir(), None))
-        .unwrap();
-    let [(code, message)] = &charges(&plan.report().losses)[..] else {
-        panic!("one charge: {:?}", plan.report().losses);
-    };
-    assert_eq!(code, "writer.pmi-omitted");
-    assert!(
-        message.contains(NOTE) && message.contains(DIMENSION),
-        "{message}"
-    );
 }

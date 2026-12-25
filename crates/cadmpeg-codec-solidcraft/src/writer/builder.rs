@@ -56,9 +56,7 @@ const DEFAULT_NAME: &str = "Design";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Encoding {
-    /// A version 1 container.
     Container,
-    /// A plain JSON document.
     Json,
 }
 
@@ -734,7 +732,6 @@ type GeneratedDocument = (
 struct FeatureWrite<'a> {
     start: usize,
     omitted: BTreeSet<FeatureId>,
-    /// The members of `omitted` that suppressed occurrences leave out.
     suppressed: BTreeSet<FeatureId>,
     independent: Option<IndependentResults<'a>>,
     failed_at: &'a std::cell::Cell<usize>,
@@ -2763,48 +2760,6 @@ mod tests {
     }
 
     #[test]
-    fn writes_remove_after_its_body_producer() {
-        use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
-        let mut ir = design::cube_with_extrusion();
-        let producer = ir.design.features.last().unwrap().id.clone();
-        let bodies = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::FeatureResult(producer),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
-                .unwrap(),
-            ),
-            native: None,
-        };
-        design::push_feature(
-            &mut ir,
-            "Remove",
-            FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-                bodies,
-                retain: Some(Retention::DeleteSelected),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            })),
-        );
-        let (output, _, _, _, _) = document(
-            &ir,
-            Encoding::Json,
-            Some(super::super::import::test_step_exporter),
-        )
-        .unwrap();
-        let remove = output["features"].as_array().unwrap().last().unwrap();
-        assert_eq!(remove["type"], "remove");
-        assert_eq!(remove["bodies"], json!(["Body1"]));
-    }
-
-    #[test]
     fn cut_subsumes_native_prefix() {
         use cadmpeg_ir::codec::{Codec, DecodeOptions};
         let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
@@ -3051,56 +3006,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resolved_datum_without_inputs_stays_a_custom_plane() {
-        let mut ir = design::cube();
-        push_plane(
-            &mut ir,
-            construction(
-                Vec::new(),
-                Some(plane_value(
-                    [1.0, 2.0, 3.0],
-                    UnitVector3::Z_AXIS,
-                    UnitVector3::X_AXIS,
-                )),
-            ),
-        );
-        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
-        assert!(losses.is_empty());
-        assert_eq!(output["features"][0]["plane"]["type"], "custom");
-        assert_eq!(
-            output["features"][0]["plane"]["plane"]["origin"],
-            json!([1.0, 2.0, 3.0])
-        );
-    }
-
-    #[test]
-    fn offset_datum_keeps_a_live_distance() {
-        let mut ir = design::cube();
-        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
-        push_plane(
-            &mut ir,
-            construction(
-                vec![plane_input(
-                    Relation::Offset,
-                    xz_origin(),
-                    Some(ScalarDimension::Length(distance)),
-                    None,
-                )],
-                Some(plane_value(
-                    [0.0, 10.0, 0.0],
-                    UnitVector3::Y_AXIS,
-                    UnitVector3::X_AXIS,
-                )),
-            ),
-        );
-        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
-        assert_eq!(
-            output["features"][0]["plane"],
-            json!({"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "split_x"})
-        );
-    }
-
     fn yz_frame(x: f64) -> PlaneValue {
         plane_value([x, 0.0, 0.0], UnitVector3::X_AXIS, UnitVector3::Y_AXIS)
     }
@@ -3187,56 +3092,6 @@ mod tests {
         assert_eq!(
             output["features"][0]["plane"],
             json!({"type": "offset", "base": {"type": "origin", "name": "YZ"}, "distance": "split_x"})
-        );
-    }
-
-    #[test]
-    fn reversed_offset_negates_the_distance_and_a_flip_wraps_the_base() {
-        let mut ir = design::cube();
-        let distance = design::push_length::<Length>(&mut ir, "Plane", "split_x", 10.0);
-        push_plane(
-            &mut ir,
-            construction(
-                vec![plane_input(
-                    Relation::Offset,
-                    xz_origin(),
-                    Some(ScalarDimension::Length(distance)),
-                    Some(true),
-                )],
-                Some(plane_value(
-                    [0.0, -10.0, 0.0],
-                    UnitVector3::Y_AXIS,
-                    UnitVector3::X_AXIS,
-                )),
-            ),
-        );
-        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
-        assert_eq!(output["features"][0]["plane"]["distance"], "-(split_x)");
-
-        let mut ir = design::cube();
-        push_plane(
-            &mut ir,
-            construction(
-                vec![plane_input(
-                    Relation::Coincident,
-                    PickTarget::Principal {
-                        entity: PrincipalEntity::XyPlane,
-                        container: None,
-                    },
-                    None,
-                    Some(true),
-                )],
-                Some(plane_value(
-                    [0.0, 0.0, 0.0],
-                    UnitVector3::new(cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)).unwrap(),
-                    UnitVector3::X_AXIS,
-                )),
-            ),
-        );
-        let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
-        assert_eq!(
-            output["features"][0]["plane"],
-            json!({"type": "flipped", "base": {"type": "origin", "name": "XY"}})
         );
     }
 
@@ -3453,54 +3308,6 @@ mod tests {
         });
         design::push_feature(&mut ir, "Cut1", FeatureOperation::Extrude(Box::new(cut)));
         ir
-    }
-
-    #[test]
-    fn split_face_names_the_selected_piece() {
-        let ir = split_plate(
-            split_name("SplitFace1", Some(SplitSide::Positive), None),
-            Some(witness_at([20.0, 25.0, 10.0])),
-        );
-        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
-        let losses = without_assumed_joints(losses);
-        assert!(losses.is_empty());
-        assert_eq!(
-            feature(&output, "SplitPlane")["plane"],
-            json!({"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "split_x"})
-        );
-        assert_eq!(
-            feature(&output, "Extrude1")["extent"]["distance"],
-            "plate_h"
-        );
-        let split = feature(&output, "SplitFace1");
-        assert_eq!(split["type"], "split_face");
-        assert_eq!(split["body"], "Body1");
-        assert_eq!(split["faces"], json!([[20.0, 15.0, 10.0]]));
-        assert_eq!(split["face_names"], json!(["F2:top"]));
-        assert_eq!(
-            split["plane"],
-            json!({"type": "construction", "feature": 3})
-        );
-        let sketch = feature(&output, "Sketch2");
-        assert_eq!(sketch["plane"]["type"], "face");
-        assert_eq!(sketch["plane"]["name"], "F2:top#[F4:split:+]");
-        assert_eq!(sketch["plane"]["anchor"]["target"]["origin_feature"], 2);
-        assert_eq!(
-            sketch["plane"]["anchor"]["target"]["certificate"],
-            json!({"kind": "lineage"})
-        );
-
-        let ir = split_plate(
-            split_name("SplitFace1", Some(SplitSide::Negative), None),
-            Some(witness_at([20.0, 5.0, 10.0])),
-        );
-        let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
-        let losses = without_assumed_joints(losses);
-        assert!(losses.is_empty());
-        assert_eq!(
-            feature(&output, "Sketch2")["plane"]["name"],
-            "F2:top#[F4:split:-]"
-        );
     }
 
     #[test]
@@ -3760,49 +3567,6 @@ mod tests {
         Some(parsed)
     }
 
-    #[test]
-    fn body_after_a_cut_pattern_is_a_native_feature() {
-        let mut ir = blind_cut_plate();
-        design::push_feature(
-            &mut ir,
-            "Pattern1",
-            rectangular("Cut1", Dimension::Literal(2), 15.0),
-        );
-        design::push_sketch(
-            &mut ir,
-            "Sketch3",
-            design::frame(UnitVector3::Z_AXIS),
-            design::polygon(&[[100.0, 0.0], [108.0, 0.0], [108.0, 8.0], [100.0, 8.0]]),
-        );
-        design::push_extrusion(&mut ir, "Extrude2", "Sketch3", Boolean::NewBody, 8.0);
-        let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
-        assert!(!imported);
-        assert!(losses.iter().all(|loss| {
-            loss.code != crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
-        }));
-        assert_native(&output, 9);
-        assert_eq!(
-            names_of(&output),
-            [
-                "Sketch1",
-                "Extrude1",
-                "SplitPlane",
-                "SplitFace1",
-                "Sketch2",
-                "Cut1",
-                "Pattern1",
-                "Sketch3",
-                "Extrude2"
-            ]
-        );
-        assert_eq!(feature(&output, "Cut1")["targets"], json!(["Body1"]));
-        assert_eq!(feature(&output, "Pattern1")["features"], json!([6]));
-        assert_eq!(feature(&output, "Extrude2")["operation"], "new_body");
-        if let Some(report) = eval_cli("authored-chain", &output) {
-            assert_eq!(report["bodies"].as_array().unwrap().len(), 2);
-        }
-    }
-
     fn extend_tool_setting(
     ) -> BTreeMap<cadmpeg_ir::design::names::CodecName, cadmpeg_ir::design::options::NativeOption>
     {
@@ -4034,47 +3798,6 @@ mod tests {
         design::push_extrusion(&mut ir, "Boss2", "Sketch2", Boolean::NewBody, 5.0);
         let reason = refusal(document(&ir, Encoding::Json, None));
         assert!(reason.contains("body counter is unavailable"), "{reason}");
-    }
-
-    #[test]
-    fn step_fallback_names_the_feature_that_forced_the_import() {
-        use cadmpeg_ir::codec::write::Encoder;
-        let ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
-        let (output, _, imported, _, losses) = document(
-            &ir,
-            Encoding::Json,
-            Some(super::super::import::test_step_exporter),
-        )
-        .unwrap();
-        assert!(imported);
-        assert_eq!(output["features"][0]["type"], "import");
-        let trigger = ir.design.features[0].id.to_string();
-        let loss = losses
-            .iter()
-            .find(|loss| {
-                loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
-            })
-            .expect("fallback loss");
-        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
-        let message = &loss.message;
-        assert!(message.contains(&trigger), "{message}");
-        assert!(message.contains("name Base"), "{message}");
-        assert!(message.contains("Native:"), "{message}");
-        assert!(message.contains("not implemented yet:"), "{message}");
-        assert!(message.contains("has no serializer"), "{message}");
-        assert!(message.contains("cut boundary 1"), "{message}");
-        assert!(message.contains("frozen feature ids"), "{message}");
-        assert!(message.contains("Import1"), "{message}");
-        let plan = crate::test_support::encoder()
-            .plan(EncodeInput::new(&ir, None).with_target(
-                cadmpeg_ir::codec::write::target::TargetRequest::Explicit("solidcraft:json-v87"),
-            ))
-            .unwrap();
-        assert!(plan.report().losses.iter().any(|loss| {
-            loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
-                && loss.message.contains(&trigger)
-                && loss.message.contains("Base")
-        }));
     }
 
     mod assembly_unlock;

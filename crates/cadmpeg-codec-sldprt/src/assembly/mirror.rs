@@ -42,7 +42,6 @@ const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
 /// length, and the name follow it.
 const DECLARATION: [u8; 2] = [0xff, 0xff];
 const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-/// Largest admitted error of a stored unit vector or orthonormal frame.
 const EPS_PLANE_FRAME: f64 = 1e-9;
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
 const EPS_RESULT_ROTATION: f64 = 1e-9;
@@ -73,9 +72,7 @@ struct Record {
 }
 
 enum Untyped {
-    /// Its seed or its result does not join to a placed component.
     Unjoined(&'static str),
-    /// Both join, and another operand does not read.
     Unread(&'static str),
 }
 
@@ -154,7 +151,6 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
         return None;
     }
     let flag = *bytes.get(at.checked_add(stored_plane::FLAG)?)?;
-    // With the flag clear, the translation takes the place of the rotation.
     let frame = at + stored_plane::ROTATION;
     let (columns, translation, scale) = match flag {
         0 => (

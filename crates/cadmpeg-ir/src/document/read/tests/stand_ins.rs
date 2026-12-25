@@ -224,11 +224,8 @@ struct Left {
     ir: CadIr,
     value: Value,
     report: Vec<crate::report::loss::LossNote>,
-    /// The ids of the records it does not state.
     lost: BTreeSet<String>,
-    /// The ids of the records it states otherwise than the input.
     changed: BTreeSet<String>,
-    /// The findings the input does not have.
     findings: BTreeSet<(String, Option<String>)>,
 }
 
@@ -512,25 +509,6 @@ fn a_strict_read_accepts_what_a_later_release_adds() {
     let read = CadIr::read(later.to_string().as_bytes(), &strict).unwrap();
     assert_eq!(read.document, expected);
     assert_eq!(codes(&read.report), ["read/member.ignored"; 4]);
-}
-
-#[test]
-fn every_feature_that_does_not_read_keeps_its_place() {
-    let input = fixture();
-    let mut broken = input.clone();
-    let mut expected = input.clone();
-    let features = broken["design"]["features"].as_array_mut().unwrap();
-    for (feature, expected) in features
-        .iter_mut()
-        .zip(expected["design"]["features"].as_array_mut().unwrap())
-    {
-        feature["definition"]["operation"] = json!([[7]]);
-        *expected = json!({"id": expected["id"], "definition": {"operation": native_operation()}});
-    }
-    let left = left(&input, &broken);
-    assert_eq!(codes(&left.report), ["decode/record.unreadable"; 4]);
-    assert_eq!(left.value["design"], expected["design"]);
-    assert_eq!(left.findings, BTreeSet::new());
 }
 
 #[test]

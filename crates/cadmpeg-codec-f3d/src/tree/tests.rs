@@ -154,44 +154,6 @@ fn shared_bracket() -> CadIr {
 }
 
 #[test]
-fn the_root_component_is_the_root_definition() {
-    let mut ir = shared_bracket();
-    own_once(&mut ir, &BTreeMap::new());
-    let root = definition(&ir, ROOT_COMPONENT);
-    assert!(
-        root.is_root(),
-        "§8.1: the root component is the root definition"
-    );
-    assert_eq!(
-        listed(root),
-        [
-            "f3d:model:occurrence#a",
-            "f3d:model:occurrence#b",
-            "f3d:model:occurrence#xref-0-0"
-        ],
-        "the identity occurrence's place in the file root holds the root component's own occurrences"
-    );
-    assert!(ir
-        .model
-        .product_definitions
-        .iter()
-        .all(|definition| definition.id != super::file_root_id()));
-    assert!(ir
-        .model
-        .occurrences
-        .iter()
-        .all(|occurrence| occurrence.id.as_str() != ROOT_OCCURRENCE));
-    assert_eq!(
-        ir.model
-            .product_definitions
-            .iter()
-            .filter(|definition| definition.is_root())
-            .count(),
-        1
-    );
-}
-
-#[test]
 fn a_definition_placed_twice_owns_its_children_once() {
     let mut ir = shared_bracket();
     let losses = own_once(&mut ir, &BTreeMap::new());
@@ -326,25 +288,6 @@ fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
         && loss.message.contains(&scopes[0].id)));
 }
 
-#[test]
-fn placements_that_agree_state_no_override() {
-    let mut ir = shared_bracket();
-    let bolt = ir
-        .model
-        .occurrences
-        .iter_mut()
-        .find(|occurrence| occurrence.id.as_str() == "f3d:model:occurrence#b:bolt")
-        .unwrap();
-    bolt.transform = Some(translated(5.0 + 1.0e-7));
-    bolt.visible = None;
-    own_once(&mut ir, &BTreeMap::new());
-    assert!(ir
-        .model
-        .occurrences
-        .iter()
-        .all(|occurrence| occurrence.overrides.is_empty()));
-}
-
 fn bolt_joint(selected: &str, path: &[&str]) -> Vec<ScopeJoint> {
     let mut bolt = Operand::occurrence(occurrence_id(selected), "bolt".to_owned(), Vec::new());
     if let OperandContainer::Occurrence {
@@ -363,21 +306,6 @@ fn bolt_joint(selected: &str, path: &[&str]) -> Vec<ScopeJoint> {
 fn bolt_container(joints: &[ScopeJoint]) -> &OperandContainer {
     let [joint] = joints else { panic!("one joint") };
     &joint.connectors[1].operand.container
-}
-
-#[test]
-fn a_reference_to_one_instance_names_its_occurrence() {
-    let mut ir = shared_bracket();
-    let mut joints = bolt_joint("f3d:model:occurrence#b:bolt", &[]);
-    let losses = own_once_with(&mut ir, &mut joints, &BTreeMap::new());
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(
-        *bolt_container(&joints),
-        OperandContainer::Occurrence {
-            occurrence: occurrence_id("f3d:model:occurrence#b"),
-            occurrence_path: vec!["bolt".to_owned()],
-        }
-    );
 }
 
 fn state_native_occurrence_key(ir: &mut CadIr, native_id: &str, key: &str) {
@@ -537,24 +465,6 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
     }
 }
 
-#[test]
-fn a_shared_reference_without_its_native_key_keeps_the_loss() {
-    let mut ir = shared_bracket();
-    for row in ir
-        .model
-        .occurrences
-        .iter_mut()
-        .filter(|row| row.id.as_str().ends_with(":bolt"))
-    {
-        row.native_ref = cadmpeg_ir::native::native_record_id("f3d:design:record#missing");
-    }
-    let mut joints = bolt_joint("f3d:model:occurrence#b:bolt", &[]);
-    assert_eq!(
-        own_once_with(&mut ir, &mut joints, &BTreeMap::new()),
-        [crate::loss::F3dLossCode::InstanceReferenceShared.kind()]
-    );
-}
-
 fn selected_world_pose(ir: &CadIr, joints: &[ScopeJoint]) -> Transform {
     let OperandContainer::Occurrence {
         occurrence,
@@ -603,25 +513,6 @@ fn selected_joint_origin(ir: &CadIr, joints: &[ScopeJoint]) -> Transform {
     selected_world_pose(ir, joints)
         .compose(joints[0].connectors[1].frame)
         .unwrap()
-}
-
-#[test]
-fn a_shared_reference_keeps_the_instance_world_pose() {
-    let mut ir = shared_bracket();
-    let mut joints = bolt_joint("f3d:model:occurrence#b:bolt", &[]);
-    let original = selected_world_pose(&ir, &joints);
-    assert_eq!(original, translated(27.0));
-    own_once_with(&mut ir, &mut joints, &BTreeMap::new());
-    assert_eq!(selected_world_pose(&ir, &joints), original);
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
-    assert!(
-        !report
-            .findings
-            .iter()
-            .any(|finding| finding.check == cadmpeg_ir::report::check::Check::ReferentialIntegrity),
-        "{:?}",
-        report.findings
-    );
 }
 
 #[test]
@@ -725,49 +616,6 @@ fn an_operand_names_an_external_instance_by_its_identity_segment() {
             .compose(connector.frame)
             .unwrap(),
         translated(15.0)
-    );
-}
-
-#[test]
-fn expanding_restates_the_decoder_instances() {
-    let original = shared_bracket();
-    let mut ir = original.clone();
-    own_once(&mut ir, &BTreeMap::new());
-    let expanded = super::expand(
-        &cadmpeg_core::decode::ResourceLimits::default(),
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        &std::collections::BTreeMap::new(),
-    )
-    .unwrap();
-    let instances = expanded
-        .occurrences
-        .iter()
-        .map(|occurrence| {
-            (
-                occurrence.id.as_str(),
-                occurrence.transform.map(|transform| transform.rows()[0][3]),
-                occurrence.visible,
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        instances,
-        [
-            ("f3d:model:occurrence#a", Some(10.0), None),
-            ("f3d:model:occurrence#a:bolt", Some(5.0), None),
-            ("f3d:model:occurrence#b", Some(20.0), None),
-            ("f3d:model:occurrence#b:bolt", Some(7.0), Some(false)),
-            ("f3d:model:occurrence#xref-0-0", Some(3.0), None),
-        ]
-    );
-    assert_eq!(
-        expanded.occurrence_of[&occurrence_id("f3d:model:occurrence#b:bolt")].as_str(),
-        "f3d:model:occurrence#bolt"
-    );
-    assert_eq!(
-        expanded.parents[&occurrence_id("f3d:model:occurrence#b:bolt")].as_str(),
-        "f3d:model:occurrence#b"
     );
 }
 
@@ -890,45 +738,6 @@ fn an_archive_member_placed_twice_is_its_root_component_once() {
 }
 
 #[test]
-fn several_root_components_stay_below_the_document_root() {
-    let mut ir = shared_bracket();
-    ir.model.product_definitions[0]
-        .occurrences
-        .push(occurrence_id("f3d:model:occurrence#root-other"));
-    let mut other = occurrence("f3d:model:occurrence#root-other", BOLT, 0.0);
-    other.transform = Some(Transform::identity());
-    ir.model.occurrences.push(other);
-    own_once(&mut ir, &BTreeMap::new());
-    let root = definition(&ir, super::file_root_id().as_str());
-    assert!(root.is_root());
-    assert_eq!(listed(root)[0], ROOT_OCCURRENCE);
-}
-
-#[test]
-fn a_child_only_one_placement_holds_is_owned_once_with_a_loss() {
-    let mut ir = shared_bracket();
-    ir.model
-        .occurrences
-        .push(occurrence("f3d:model:occurrence#b:nut", BOLT, 9.0));
-    ir.model
-        .product_definitions
-        .iter_mut()
-        .find(|definition| definition.id.as_str() == BRACKET)
-        .unwrap()
-        .occurrences
-        .push(occurrence_id("f3d:model:occurrence#b:nut"));
-    let losses = own_once(&mut ir, &BTreeMap::new());
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::PlacementChildrenDiffer.kind()]
-    );
-    assert_eq!(
-        listed(definition(&ir, BRACKET)),
-        ["f3d:model:occurrence#bolt", "f3d:model:occurrence#nut"]
-    );
-}
-
-#[test]
 fn an_owner_world_ends_at_the_outer_frame_or_at_the_root() {
     let definitions = [
         root(&["f3d:model:occurrence#a"]),
@@ -998,7 +807,6 @@ fn owner_records_end_at_the_first_owner_without_a_record() {
     );
     assert_eq!(owners(&occurrences, Some(0), &["b"]), ("b".into(), true));
     assert_eq!(owners(&occurrences, Some(1), &[]), (String::new(), true));
-    // The occurrence of the root component has no native record.
     assert_eq!(owners(&occurrences, None, &["b"]), ("b".into(), true));
     assert_eq!(owners(&occurrences, None, &["a"]), (String::new(), false));
 

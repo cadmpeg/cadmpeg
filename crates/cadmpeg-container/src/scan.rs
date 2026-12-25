@@ -77,9 +77,7 @@ impl ZipBytes for ScanBytes<'_, '_> {
 }
 
 struct Directory {
-    /// Offset of the first central header.
     start: u64,
-    /// Offset that the stated positions count from.
     archive_offset: u64,
     members: Vec<Member>,
 }

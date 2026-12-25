@@ -42,10 +42,7 @@ pub(crate) fn literal<R>(number: f64, unit: Unit) -> Option<Node<R>> {
 
 pub(crate) struct Operand<R> {
     reference: R,
-    /// The kind of the parameter, where the source states one.
     parameter: Option<ValueKind>,
-    /// The unit of the number that `FreeCAD` reads, where the parameter holds a
-    /// quantity and `FreeCAD` reads a plain number.
     number: Option<Unit>,
 }
 

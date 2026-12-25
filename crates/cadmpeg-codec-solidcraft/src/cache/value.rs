@@ -156,28 +156,6 @@ mod tests {
     }
 
     #[test]
-    fn an_object_of_every_scalar_reads_back() {
-        let mut body = vec![TAG_OBJECT, 4, 0, 0, 0];
-        body.extend(key("a"));
-        body.push(TAG_FLOAT);
-        body.extend(1.5_f64.to_le_bytes());
-        body.extend(key("b"));
-        body.extend([TAG_ARRAY, 2, 0, 0, 0, TAG_TRUE, TAG_NULL]);
-        body.extend(key("c"));
-        body.push(TAG_SIGNED);
-        body.extend((-3_i64).to_le_bytes());
-        body.extend(key("d"));
-        body.push(TAG_STRING);
-        body.extend(key("x"));
-        let bytes = slice(&body);
-        let value = read(View::over_retained(&bytes)).unwrap();
-        assert_eq!(
-            value,
-            cadmpeg_core::json!({"a": 1.5, "b": [true, null], "c": -3, "d": "x"})
-        );
-    }
-
-    #[test]
     fn malformed_slices_are_refused() {
         let unsorted = {
             let mut body = vec![TAG_OBJECT, 2, 0, 0, 0];

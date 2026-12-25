@@ -150,7 +150,6 @@ fn read_gui_counted<'a, T>(
     Some(values)
 }
 
-/// The refusal of the `kind` side entry `entry_name` for a fault of its list.
 fn real_fault<'a>(
     kind: &'a str,
     entry_name: &'a str,
@@ -158,8 +157,6 @@ fn real_fault<'a>(
     move |fault| CodecError::malformed(format_args!("{kind} entry {entry_name} {fault}"))
 }
 
-/// Refuses a fillet-edge side entry whose counted records do not fill it, or
-/// hold a radius that is not finite.
 fn validate_fillet_edges(mut view: View<'_>, entry_name: &str) -> Result<(), CodecError> {
     let count = view.req_u32_le()?;
     let finite = read_gui_counted(&mut view, count, fillet_edge_item::LEN, |view| {

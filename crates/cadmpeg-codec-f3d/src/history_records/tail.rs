@@ -17,7 +17,6 @@ pub(crate) struct TailRecord {
 }
 
 enum Content {
-    /// The revision of a representative with exactly equal content.
     Class(i64),
     /// A record containing a NaN can compare unequal even to itself.
     Unordered,

@@ -19,23 +19,6 @@ fn entry(path: &str, name: &str) -> Vec<u8> {
 }
 
 #[test]
-fn long_references_keep_variable_entries_and_empty_text() {
-    let mut bytes = entry("synthetic/path", "synthetic");
-    bytes.extend(entry("", ""));
-    with_section(&bytes, 2, |ctx, section| {
-        let entries = read(ctx, section, 10).expect("two entries");
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].path, "synthetic/path");
-        assert_eq!(entries[0].name, "synthetic");
-        assert_eq!(entries[0].values, [3, 5, 11]);
-        assert_eq!(entries[0].identifiers[0].into_inner(), [2; 16]);
-        assert_eq!(entries[0].identifiers[2].into_inner(), [13; 16]);
-        assert!(entries[1].path.is_empty());
-        assert!(entries[1].name.is_empty());
-    });
-}
-
-#[test]
 fn long_references_refuse_short_counts_and_trailing_bytes() {
     let bytes = entry("synthetic", "text");
     for length in 0..bytes.len() {

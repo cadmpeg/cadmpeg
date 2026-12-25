@@ -25,14 +25,10 @@ pub(crate) fn utf16_units(units: &[u8]) -> impl Iterator<Item = u16> + '_ {
     (0..units.len() / 2).filter_map(|index| View::u16_le_at(units, index * 2))
 }
 
-/// Marker opening a framed string.
 pub(crate) const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const WIDE_COUNT: u8 = 0xff;
 const FAR_COUNT: u16 = 0xffff;
 
-/// The bytes of the code units of the framed string whose marker is at `at`.
-/// The string ends where the range ends. `None` where no marker is at `at` or
-/// the counted units run past `bytes`.
 pub(crate) fn text_range(bytes: &[u8], at: usize) -> Option<Range<usize>> {
     if !bytes.get(at..)?.starts_with(&MARKER) {
         return None;
@@ -44,8 +40,6 @@ pub(crate) fn text_range(bytes: &[u8], at: usize) -> Option<Range<usize>> {
     Some(start..start.checked_add(units.checked_mul(2)?)?)
 }
 
-/// The text of the framed string whose marker is at `at`, and the offset after
-/// it. `None` where [`text_range`] finds no string or a surrogate is unpaired.
 pub(crate) fn text_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     let range = text_range(bytes, at)?;
     let end = range.end;
@@ -55,8 +49,6 @@ pub(crate) fn text_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     Some((text, end))
 }
 
-/// The framed string whose marker is at `at`, and the offset after it. Bytes
-/// that hold no such string give `None`; only a refused limit is an error.
 pub(crate) fn string_at(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -73,12 +65,6 @@ pub(crate) fn string_at(
     }
 }
 
-/// Read one framed string at the view position.
-///
-/// Returns `None` when the marker is absent, leaving the view at the entry
-/// position. A present marker with a truncated frame or invalid code units is
-/// a failed read: the view rolls back to the marker offset and the error
-/// carries the read location.
 pub(crate) fn read_framed_string(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,
@@ -104,7 +90,6 @@ pub(crate) fn read_framed_string(
     read.map(Some)
 }
 
-/// Read the count frame that follows a marker.
 fn unit_count(view: &mut View<'_>) -> Result<u64, ParseError> {
     let first = view.req_u8()?;
     if first != WIDE_COUNT {
@@ -117,7 +102,6 @@ fn unit_count(view: &mut View<'_>) -> Result<u64, ParseError> {
     Ok(u64::from(view.req_u32_le()?))
 }
 
-/// Read the count frame and code units after an accepted marker.
 fn read_after_marker(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,

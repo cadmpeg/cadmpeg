@@ -542,30 +542,6 @@ fn unique_marker_transform(
     zero_translation.next().is_none().then_some(first)
 }
 
-#[cfg(test)]
-fn unique_compatible_marker_transform(
-    compatible_locus_points: &HashMap<(i64, i64), HashSet<(i64, i64)>>,
-) -> Option<MarkerTransform> {
-    let candidates = compatible_marker_transform_candidates(
-        &compatible_locus_points
-            .iter()
-            .map(|(point, loci)| {
-                (
-                    GridPoint::from(*point),
-                    loci.iter()
-                        .copied()
-                        .map(GridPoint::from)
-                        .collect::<HashSet<_>>(),
-                )
-            })
-            .collect::<HashMap<_, _>>(),
-    );
-    let [transform] = candidates.as_slice() else {
-        return None;
-    };
-    Some(*transform)
-}
-
 pub(super) fn compatible_marker_transform_candidates<V, S, VS>(
     compatible_locus_points: &HashMap<GridPoint, V, S>,
 ) -> Vec<MarkerTransform>

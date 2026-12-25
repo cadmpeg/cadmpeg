@@ -90,10 +90,7 @@ pub(super) fn widen(
 
 #[derive(Clone, Copy)]
 enum Measured {
-    /// The vertices whose comparisons its delta changes, over a base the
-    /// pass measured.
     Region,
-    /// Every record, which widens as `Region` does.
     #[cfg(test)]
     Whole,
 }
@@ -267,32 +264,21 @@ fn unresolved(ir: &CadIr, measured: impl Fn(&str) -> bool) -> Vec<String> {
 }
 
 struct DeltaWidening {
-    /// The id of the evaluation or process state.
     holder: String,
     vertices: Vec<WidenedVertex>,
 }
 
 struct WidenedVertex {
-    /// The vertex as the resolved state holds it, with its widened tolerance.
     vertex: Vertex,
-    /// The annotation key of the resolved state's record of the vertex.
     source: String,
-    /// The widened tolerance less the tolerance in force before.
     increase: f64,
 }
 
 struct StateWidening<'w> {
-    /// The tolerances widened in the current geometry.
     current: &'w BTreeMap<String, f64>,
     measured: Measured,
-    /// For each vertex, each evaluation or process state that widens it,
-    /// with the tolerance it states there.
     by_state: HashMap<String, HashMap<String, PositiveLength>>,
-    /// The evaluations and process states whose resolved state the pass
-    /// measured until a measure widened nothing.
     measured_states: HashSet<String>,
-    /// The evaluations and process states whose resolved state still widened
-    /// at the bound of [`settle`].
     unsettled: BTreeSet<String>,
     widened: Vec<DeltaWidening>,
 }
@@ -677,9 +663,7 @@ impl<'w> StateWidening<'w> {
 type StateMeasure = (Topology, Settled);
 
 struct Settled {
-    /// Each widened vertex with its tolerance.
     widened: BTreeMap<String, f64>,
-    /// Whether the last measure widened no vertex further.
     settled: bool,
 }
 

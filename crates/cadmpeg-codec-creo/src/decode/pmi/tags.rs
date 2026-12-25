@@ -213,9 +213,7 @@ pub(in crate::decode) fn transfer(
 #[derive(Debug, Clone, PartialEq)]
 enum DatumTarget {
     Unresolved,
-    /// The unique bounded face of the leader's surface.
     Surface(PmiTarget),
-    /// The targets of the dimension in the leader's `dim_array` slot.
     Dimension(Vec<PmiTarget>),
 }
 

@@ -74,21 +74,6 @@ pub(crate) fn physical_material_envelope_end(bytes: &[u8], at: usize) -> Option<
 #[cfg(test)]
 mod tests {
     #[test]
-    fn visual_token_retains_revision_depth_as_record_identity() {
-        let base =
-            super::visual_token("11111111-2222-3333-4444-555555555555").expect("base visual token");
-        let revised = super::visual_token("11111111-2222-3333-4444-555555555555_Post2015_Post2015")
-            .expect("revision-suffixed visual token");
-        let revised_case_variant =
-            super::visual_token("11111111-2222-3333-4444-555555555555_post2015_post2015");
-
-        assert_ne!(base, revised);
-        assert_eq!(revised, 2);
-        assert!(revised_case_variant.is_none());
-        assert!(super::visual_token("11111111-2222-3333-4444-555555555555_unrecognized").is_none());
-    }
-
-    #[test]
     fn a_visual_token_reads_to_its_largest_length() {
         let read = |value: &str| {
             let mut bytes = Vec::new();

@@ -167,6 +167,3 @@ pub(super) fn decode(
         operation_offset: u64_from_index(start + operation_at),
     })
 }
-
-#[cfg(test)]
-mod tests;

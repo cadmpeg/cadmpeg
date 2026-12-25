@@ -10,6 +10,7 @@ use clap::{Args, ValueEnum};
 use crate::application::refusal::ApplicationError;
 use crate::selection::{select, Candidate, Selector};
 
+/// A canonical surface kind on the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum KindArg {
     /// A plane.
@@ -87,14 +88,22 @@ fn parse_radius(text: &str) -> Result<RadiusArg, String> {
     })
 }
 
+/// Evaluation, configuration, and stale-state selection.
 #[derive(Debug, Args)]
 pub(crate) struct HistoryArgs {
+    /// Measure the stored evaluation ID: an exact id or a unique id suffix.
     #[arg(long, value_name = "ID", conflicts_with = "config")]
     pub(crate) evaluation: Option<String>,
+    /// Measure this configuration: an exact id, a unique name, or a unique
+    /// id suffix.
     #[arg(long, value_name = "ID")]
     pub(crate) config: Option<String>,
+    /// Scope of `--config`: an exact product-definition id, a unique name,
+    /// or a unique id suffix.
     #[arg(long, value_name = "ID", requires = "config")]
     pub(crate) scope: Option<String>,
+    /// Exit 1 when the measured state is not current. Without `--evaluation`
+    /// or `--config`, exit 1 when any current state is not current.
     #[arg(long)]
     pub(crate) reject_stale: bool,
 }
@@ -105,6 +114,7 @@ impl HistoryArgs {
     }
 }
 
+/// What `measure` measures.
 #[derive(Debug, Args)]
 pub(crate) struct SelectionArgs {
     /// Measure only these bodies: an exact ID or a unique ID suffix. Repeatable.

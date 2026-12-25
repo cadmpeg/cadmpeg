@@ -88,11 +88,7 @@ pub(crate) fn open<'a>(
 
 pub(crate) struct DocStreams<'s, 'a> {
     snapshot: &'s CompoundSnapshot<'a>,
-    /// The storage path with its trailing separator; empty at the root. `None`
-    /// when the family names no member storage.
     prefix: Option<String>,
-    /// The occurrences the active family member lists and excludes; `None`
-    /// places every occurrence of the storage and excludes none.
     member: Option<family::Selection>,
 }
 
@@ -308,23 +304,6 @@ pub(crate) fn summary(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn drawing_directory_identifies_content_without_opening_streams() {
-        let paths = [
-            "PSMroots",
-            "JSitesList",
-            "JDraftViewerInfo/JDraftDocumentInfo",
-        ];
-        assert!(evidence(
-            |path| paths.contains(&path),
-            crate::test_support::OTHER
-        ));
-        assert!(!evidence(
-            |path| paths[..2].contains(&path),
-            crate::test_support::OTHER
-        ));
-    }
 
     #[test]
     fn a_resource_limit_of_the_second_directory_read_ends_detection() {

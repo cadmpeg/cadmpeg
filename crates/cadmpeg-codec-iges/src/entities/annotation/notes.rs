@@ -67,8 +67,6 @@ fn latin1_text(text: &[u8]) -> Option<String> {
 }
 
 struct Owners {
-    /// For each note, the drawings, dimensions, flag notes, labels, and
-    /// symbols of an admitted form that name it, in Directory order.
     of: BTreeMap<u32, Vec<u32>>,
     /// The entities that a Type 404 drawing lists among its annotations.
     listed: BTreeSet<u32>,
@@ -309,8 +307,6 @@ struct Note<'a> {
     /// The entities, Type 310 fonts among them, that the passes before the
     /// annotation pass decoded.
     fonts: &'a BTreeSet<u32>,
-    /// The placement of the note's definition space, or `None` where its
-    /// strings state no placement.
     transform: Option<Transform>,
     global: &'a ProjectedGlobal,
 }

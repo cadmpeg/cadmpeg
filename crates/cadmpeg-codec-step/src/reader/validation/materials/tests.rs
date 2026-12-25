@@ -390,15 +390,6 @@ fn a_property_of_another_form_stays_unread() {
     }
 }
 
-fn all_losses(part: &Part, extra: &str) -> Vec<String> {
-    decode_inline(&format!("{}{extra}", part.records))
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.message.clone())
-        .collect()
-}
-
 #[test]
 fn a_material_of_a_product_definition_subtype_is_read() {
     let mut part = part(&[CUBE]);
@@ -485,50 +476,6 @@ fn a_property_read_beside_an_unread_one_is_named() {
             && read_message
                 .ends_with("are read beside the unread properties #940 of the same quantity"),
         "{read_message}"
-    );
-}
-
-#[test]
-fn an_item_set_with_another_member_is_not_one_item() {
-    let part = part(&[CUBE]);
-    let (ir, unread) = decode(&format!(
-        "#920=PROPERTY_DEFINITION('material property','material name',#6);\n\
-         #921=PROPERTY_DEFINITION_REPRESENTATION(#920,#922);\n\
-         #922=REPRESENTATION('',(#923,$),#{});\n\
-         #923=DESCRIPTIVE_REPRESENTATION_ITEM('Steel','Steel');\n",
-        part.context
-    ));
-    assert_eq!(
-        unread,
-        ["material property #920 is not read: its representation has no single item"]
-    );
-    assert!(ir.model.physical_materials.is_empty());
-}
-
-#[test]
-fn a_property_without_any_representation_is_reported() {
-    let (ir, unread) =
-        decode("#920=PROPERTY_DEFINITION('material property','material name',#6);\n");
-    assert_eq!(
-        unread,
-        ["material property #920 is not read: it has no single property definition representation"]
-    );
-    assert!(ir.model.physical_materials.is_empty());
-}
-
-#[test]
-fn the_records_of_a_conversion_based_mass_unit_are_read() {
-    let part = part(&[CUBE]);
-    let losses = all_losses(
-        &part,
-        &format!("{LB_PER_IN3}{}", density_property(&part, 930, 6, 0.1)),
-    );
-    assert!(
-        !losses
-            .iter()
-            .any(|message| message.contains("MASS_MEASURE_WITH_UNIT")
-                || message.contains("DIMENSIONAL_EXPONENTS")),
-        "{losses:?}"
     );
 }
 

@@ -126,9 +126,6 @@ pub(crate) fn rows(
     Ok(all)
 }
 
-/// The loss of the rows whose cell toggles a timeline item that has linked
-/// features (`linked`): the cell toggles these features too, and the row states
-/// it only for the item.
 pub(crate) fn linked_features_unstated(
     rows: &[Configuration],
     linked: &BTreeMap<FeatureId, BTreeSet<FeatureId>>,
@@ -153,11 +150,6 @@ pub(crate) fn linked_features_unstated(
     })
 }
 
-/// Each row takes its place in the one table that holds rows. A document in
-/// `hosted`, or one `scopes` does not key, has no scope of its own.
-/// `features` holds the ids of the scopes' features and `parameters`
-/// their parameters. `definitions` holds the definitions of the scopes. Each
-/// class of row or cell the design omits charges one loss to `losses`.
 pub(crate) fn project(
     rows: &[Configuration],
     scopes: &BTreeMap<String, ProductDefinitionId>,
@@ -413,21 +405,14 @@ pub(crate) struct StatedCells {
 
 #[derive(Clone, Copy)]
 pub(crate) enum ActiveRows {
-    /// The row of each scope's active configuration.
     Design,
-    /// The row the stored tables name active.
     Stored,
 }
 
 #[derive(Default)]
 struct Charges {
-    /// One `<path>: <why>` per field that no row states.
     unstated: Vec<String>,
-    /// One `<path>: <cache>` per parameter cell whose expression has no
-    /// value here, with the value the cell caches in its place.
     uncached: Vec<String>,
-    /// One `<path>` per parameter cell that caches its expression's value in
-    /// place of a value the configuration states.
     stale: Vec<String>,
 }
 
@@ -455,20 +440,13 @@ impl Restated {
 
 struct Scoped<'a> {
     scope: &'a ProductDefinitionId,
-    /// The ids of the design's features.
     features: &'a BTreeSet<&'a str>,
     parameters: &'a [DesignParameter],
-    /// The expression and the value of each parameter in a configuration
-    /// that overrides neither.
     own: &'a BTreeMap<ParameterId, OwnParameter>,
-    /// The features whose states the rows set.
     history: &'a BTreeMap<FeatureId, OwnFeature>,
     active: &'a BTreeSet<&'a ConfigurationId>,
-    /// The scopes whose active configuration differs from the stored
-    /// tables' active row.
     moved: &'a BTreeSet<&'a ProductDefinitionId>,
     records: &'a BTreeMap<&'a ConfigurationId, &'a DesignConfiguration>,
-    /// The rows the stored configuration tables project, by id.
     stored: &'a BTreeMap<&'a ConfigurationId, &'a Configuration>,
     definitions: &'a [ProductDefinition],
     /// The occurrences that the features place.

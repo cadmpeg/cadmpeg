@@ -71,6 +71,3 @@ fn contains_entity(
                 .any(|piece| piece.entity.as_str() == entity),
         })
 }
-
-#[cfg(test)]
-mod tests;

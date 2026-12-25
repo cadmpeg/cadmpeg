@@ -291,7 +291,6 @@ enum CutItemLead {
     Counted,
     /// The last word of the lead alone: u32 `1`.
     LastWord,
-    /// The bytes are no cut-list item's lead and property list.
     Absent,
 }
 
@@ -357,9 +356,6 @@ fn cut_item_property_count(r: &Reader<'_>, short: bool) -> Res<Option<(usize, u3
     Ok(Some((words, properties)))
 }
 
-/// Reads `properties` properties of a cut-list item from the offset `words` of its count, and
-/// reports whether the item's component follows them. The probe compares the framing of two lead
-/// forms, so it keeps no property text and retains no bytes.
 fn cut_item_property_values(r: &mut Reader<'_>, words: usize, properties: u32) -> Res<bool> {
     r.p = words + U32_LEN;
     for _ in 0..properties {
@@ -869,9 +865,6 @@ const BREAK_CORNER_CLASSES: &[&str] = &[
     "suObArray",
 ];
 
-/// A sheet-metal corner feature of class `class`, called `label` in refusals: the feature, the tail of
-/// [`corner_feature_tail`], the display objects and the objects that the next named object within `window` bytes of the
-/// display objects frames.
 fn corner_feature(reader: &mut Reader<'_>, class: &str, label: &str, window: usize) -> Res<V> {
     let head = feature(reader, class)?;
     corner_feature_tail(reader, label)?;
@@ -1083,7 +1076,6 @@ fn named_object_within(
     Ok(None)
 }
 
-/// The lengths of a zero run in front of a block's fixed bytes that the listed lengths do not cover.
 const LONG_HEAD_ZEROS: std::ops::RangeInclusive<usize> = 17..=32;
 
 /// The length of the zero run at the reader's position when it is one of [`LONG_HEAD_ZEROS`], the
@@ -2558,8 +2550,6 @@ pub(crate) fn nonefolder(r: &mut Reader<'_>, c: &str) -> Res<V> {
 
 const DETAIL_FOLDER_ITEMS: u16 = 256;
 
-/// `moSurfaceBodyFolder_c`, `moFeatSurfaceBodyFolder_c`,
-/// `moFeatSolidBodyFolder_c`.
 pub(crate) fn zero12(r: &mut Reader<'_>, _c: Option<&str>) -> Res<V> {
     let n = feature(r, "moSurfaceBodyFolder_c")?;
     folder_zero_block(r)?;
@@ -2798,7 +2788,6 @@ pub(crate) fn unitcomponent(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(flags))
 }
 
-/// `moCompFeature_c`, `moCompSheetmetalFeat_c`.
 pub(crate) fn compfeature(r: &mut Reader<'_>) -> Res<V> {
     let c = r.ptr(Some(UCS))?;
     if c.is_null() {
@@ -2821,8 +2810,6 @@ pub(crate) fn compface(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.ptr(None)?))
 }
 
-/// `moCompEdge_c`, `moCompLoop_c`, `moCompVertex_c`, `moCompSilhEdge_c`,
-/// `moCompSilhVertex_c`.
 pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     let me = r.last_class();
     let component = r.obj(Some(UCS))?;
@@ -2893,9 +2880,6 @@ pub(crate) fn histitem(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.ptr(None)?))
 }
 
-/// A mate (`moMate*`): the feature block, a flag head, the mated entities
-/// (each its index, reference object and reference geometry), the selected
-/// entities and a tail. The rule records a summary in [`Reader::mates`].
 pub(crate) fn mate(r: &mut Reader<'_>) -> Res<V> {
     let c = r.last_class().map_or_else(String::new, |c| c.to_string());
     let outer = std::mem::replace(&mut r.st.mate, true);
@@ -3086,8 +3070,6 @@ const MATE_TAIL_PAD: usize = 3;
 const MATE_GAP: usize = 400;
 const MATE_SELECTIONS: u32 = 16;
 
-/// One mated entity: its component instance and placement (from its
-/// `moFacetedData_c`) and the geometry its reference feature states.
 fn mate_operand(reference: &Ptr, geometry: &Ptr, data: &Ptr) -> V {
     let faceted = find_faceted(&V::from(reference.clone()))
         .cloned()
@@ -3157,7 +3139,6 @@ pub(crate) fn livesectionfolder(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
-/// `moOriginProfileFeature_c`, `moProfileFeature_c`, `mo3DProfileFeature_c`, `moSketchBlockDef_c`.
 pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
     let cls = r
         .last_class()
@@ -3249,8 +3230,6 @@ fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
 /// The bytes of a feature dimension placement's repeated value block: u32 `1`, u32 `1` and an f64.
 const PLACEMENT_VALUE_BLOCK: usize = 16;
 
-/// `moLengthParameter_c`, `moAngleParameter_c`, `moScalerParameter_c`
-/// (`integer` false) and, through `intparameter`, `moIntegerParameter_c`.
 pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     let entry = r.trace.last().cloned();
     let pc = entry
@@ -4019,8 +3998,6 @@ fn turn_block_after_zeros(reader: &Reader<'_>, at: usize) -> Res<Option<usize>> 
     Ok(None)
 }
 
-/// The extrusion family (`moExtrusion_c`, `moRevolution_c`, `moSweepCut_c`,
-/// `moSMBaseFlange_c`, ...).
 pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     let cls = reader
         .last_class()
@@ -4609,12 +4586,10 @@ pub(crate) fn sewkeeper(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moCompAtomBody_c`: its `moUnitComponent_c` object.
 pub(crate) fn compatom(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.obj(Some(UCS))?))
 }
 
-/// `moCompSolidBody_c`, `moCompSurfaceBody_c`.
 pub(crate) fn compsolid(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
     Ok(V::from(r.ptr(None)?))
@@ -4871,8 +4846,6 @@ fn face_blend_items_at(r: &Reader<'_>, at: usize, lead: usize) -> Option<usize> 
     }
 }
 
-/// Whether a counted item list (a little-endian u16 count and an object)
-/// stands at `at`.
 fn pmark_items_at(r: &Reader<'_>, at: usize) -> bool {
     r.pu16(at).is_ok_and(|n| (1..=PMARK_ITEMS).contains(&n)) && objat(r, at + 2)
 }
@@ -5046,7 +5019,6 @@ fn inplace_pmark(r: &mut Reader<'_>) -> Res<V> {
     pmark_zero(r, 0)
 }
 
-/// The characters of a GUID `CString`.
 const GUID_CHARS: u8 = 36;
 
 /// Whether the bytes just before the reader's position are a GUID `CString`.
@@ -6094,7 +6066,6 @@ pub(crate) fn faceradius(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("dim", V::from(d)), ("n", V::from(n))]))
 }
 
-/// `isblob`: a compressed body's two lengths at `q` (`B == A - 5`).
 pub(crate) fn isblob(r: &Reader<'_>, q: usize) -> Res<bool> {
     Ok(r.byte(q)? == 0
         && r.byte(q + 5)? == 0
@@ -6293,8 +6264,6 @@ pub(crate) fn patternparam(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moCirPatternData_c`, `moLPatternData_c`: a reference to the pattern, a
-/// `suObArray` of seeds, a `suObArray` of instances and an instance record.
 pub(crate) fn patterndata(reader: &mut Reader<'_>) -> Res<V> {
     reader.ptr(None)?;
     let seeds = reader.ptr(Some(&["suObArray"]))?;
@@ -6506,7 +6475,6 @@ pub(crate) fn compositebody(reader: &mut Reader<'_>) -> Res<()> {
 const COMPOSITE_CURVE_HOPS: u16 = 64;
 const COMPOSITE_CURVE_WORD_MAX: u32 = 16;
 const COMPOSITE_CURVE_EMPTY_ZEROS: usize = 12;
-/// How far a composite curve's compressed body can follow its feature block.
 const COMPOSITE_CURVE_GAP: usize = 400;
 
 const CUT_LIST_ITEMS: usize = 64;
@@ -6618,8 +6586,6 @@ fn cut_list_tail_of_count(r: &Reader<'_>) -> bool {
             .is_ok_and(|word| word <= CUT_LIST_IDS)
 }
 
-/// `moCutListSortOptions_c`: a u32, a u16, an object pointer to a folder and
-/// a u16.
 pub(crate) fn cutlistsort(reader: &mut Reader<'_>) -> Res<V> {
     let first = reader.u32()?;
     let second = reader.u16()?;
@@ -6658,7 +6624,6 @@ fn upto(r: &mut Reader<'_>, lim: usize) -> Res<()> {
     Ok(())
 }
 
-/// `moTemplateSheetMetal_c`, `moSheetMetal_c`.
 pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moTemplateSheetMetal_c")?;
     upto(r, 400)?;
@@ -6744,8 +6709,6 @@ const REVOLVE_SURFACE_DATA: usize = 12;
 
 const THREAD_STRINGS_REACH: usize = 1024;
 
-/// `moCThreadData_c`: a thread's values and its standard, type, size and
-/// description strings, up to the next object.
 pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     // Its values can hold a class tag's bytes: the next object stands after the first string.
     let from = r
@@ -6921,7 +6884,6 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
-/// How far a `moHoleWizardInfo_c`'s values can run before the next object.
 const HOLE_WIZARD_INFO_REACH: usize = 4096;
 
 /// `moHoleWizardInfo_c`: the hole's values (f64 values, its standard, type and size names), which
@@ -6986,8 +6948,6 @@ fn toolbox_data_at(r: &Reader<'_>, q: usize) -> bool {
 
 const MOTION_FEATURE_REACH: usize = 8192;
 
-/// `moAEMRotationalMotor` (a motion study motor): a feature, then objects and values up to the
-/// fixed bytes of its parent block's tail string.
 pub(crate) fn motion_feature(r: &mut Reader<'_>) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
     let mut n = feature(r, &class)?;
@@ -7147,9 +7107,6 @@ const WELD_MEMBERS: &[&str] = &[
     "moFavoriteHandle_c",
 ];
 
-/// A block that ends at the next named object (or, when `closes`, after an
-/// object of the last `members` class) and holds objects of the `members`
-/// classes only, among values: reads each member up to the frame.
 fn framed_members(
     r: &mut Reader<'_>,
     parts: &mut Vec<Ptr>,
@@ -7217,8 +7174,6 @@ pub(crate) fn weldsymbol(r: &mut Reader<'_>) -> Res<V> {
 
 const DETAIL_ITEM_ZEROS: usize = 16;
 
-/// `moHemEdgeChainData_c`, `moHemEdgeChainElement_c`: one object (a hem's
-/// edge chain; a chain element's edge component).
 pub(crate) fn single_object(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.ptr(None)?))
 }
@@ -7450,7 +7405,6 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     }
     let rest = r.len() - r.p;
     if rest < 4 && r.zeros(r.p, rest) {
-        // The stream ends inside the plane flag.
         r.p = r.len();
         return Ok(V::map([
             ("n", n),
@@ -7561,7 +7515,6 @@ pub(crate) fn extendkeeper(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Bytes(bytes))
 }
 
-/// The f64 values of a planar face geometry: a point and its normal.
 const PLANAR_FACE_VALUES: usize = 6;
 
 /// `moPlanarFaceGeom_c`: two points, each followed by its normal, as twelve
@@ -7570,7 +7523,6 @@ pub(crate) fn planarfacegeom(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(f64s(r, PLANAR_FACE_VALUES)?))
 }
 
-/// `moFaceBlendItemPair_c`: two `moFaceBlendItem_c` objects.
 pub(crate) fn faceblendpair(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(ptrs(r, 2)?))
 }
@@ -7626,7 +7578,6 @@ pub(crate) fn wordarray(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(words))
 }
 
-/// A mirrored body's selector.
 fn mirror_body_ids(r: &mut Reader<'_>) -> Res<V> {
     let (ids, words) = body_selector(r)?;
     Ok(list(vec![list(ids), list(words.into())]))
@@ -7833,14 +7784,6 @@ pub(crate) fn refsurface(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `moOneBend_c`: the feature, 122 bytes, its displays, a `moCompFeature_c`, 33 bytes, its `moCompEdge_c` and its
-/// displays, then a block whose fields are open (EV-23). A block that opens `00 00 80 00 08 00 00 00` is 608 bytes
-/// and ends at the next object; any other block is framed by the next named object: a class tag, the name object's
-/// class tag and a Unicode `CString`. When no named object lies within 400 bytes, a later form is read: the block's
-/// trailer, the flange's feature-object block, the flange's display objects (the next one lies within
-/// [`BEND_DISPLAY_GAP`] bytes of the end of a display object), and the next named object, which can open with a class
-/// declaration. The returned value then states `framed`, so that the flange does not look for its own
-/// next object.
 pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
     let count = feature(reader, "moOneBend_c")?;
     reader.skip(122);
@@ -7886,9 +7829,6 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// A feature's tail block after its display objects: it ends at
-/// the next named object, or with the stream. An object before that frame belongs to the feature,
-/// as do the objects between it and the frame.
 fn framed_tail(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>, missing: &str) -> Res<()> {
     framed_tail_from(reader, dims, missing, &[], FRAME_REACH)
 }
@@ -8259,9 +8199,6 @@ fn framed_id_map_end(r: &Reader<'_>) -> Option<usize> {
     })
 }
 
-/// The start of a compressed body that holds the next object found within `reach`: that object is
-/// bytes of the body. Where no object stands within `reach`, the start of the first compressed
-/// body there.
 fn blob_around_next(r: &Reader<'_>, reach: usize) -> Res<Option<usize>> {
     let next = next_object_within(r, r.p, reach)?;
     let end = next.unwrap_or(r.p + reach).min(r.len());
@@ -8411,8 +8348,6 @@ fn hop_count_at(r: &Reader<'_>, at: usize) -> bool {
         && id_rep_body_at(r, at + 4)
 }
 
-/// Whether an identity hop's body (a u16 owner, or `ff 7f` and a u32 owner, and a `moFR_c` object)
-/// stands at `at`.
 fn id_rep_body_at(r: &Reader<'_>, at: usize) -> bool {
     let owner = if r.eq(at, &LONG_REF_MARK) {
         2 + LONG_REF_EXTRA
@@ -8545,8 +8480,6 @@ pub(crate) fn bodyref(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.ptr(Some(&["moCompBody_c"]))?))
 }
 
-/// How far a component body's compressed body, or an in-context body's external object, can
-/// stand after its component.
 const COMP_BODY_REACH: usize = 600;
 const COMP_BODY_CONTEXT_REACH: usize = 65_536;
 
@@ -8766,8 +8699,6 @@ pub(crate) fn edgecentrepoint(r: &mut Reader<'_>) -> Res<V> {
 const EDGE_CENTRE_HANDLE_REACH: usize = 128;
 const EDGE_CENTRE_VALUES_REACH: usize = 512;
 
-/// The most bytes from an along-curve point's curve reference to its
-/// compressed body.
 const ALONG_CURVE_BLOB_REACH: usize = 512;
 /// The zero bytes after an along-curve point's eight `ff` bytes.
 const ALONG_CURVE_ZEROS: usize = 12;
@@ -8913,7 +8844,6 @@ pub(crate) fn refpointdata(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(f64s(r, 3)?))
 }
 
-/// `moOnePtRefPointData_c`: the point's reference (a `moPointRef_w`).
 pub(crate) fn onepointref(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(r.ptr(Some(&["moPointRef_w"]))?))
 }
@@ -8979,8 +8909,6 @@ pub(crate) fn lineaxis(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(v))
 }
 
-/// Whether `reference` is a `moTempAxisRef_w` that read the axis values and no
-/// name, up to the next object.
 fn holds_axis(reference: &Ptr) -> bool {
     reference.obj_class() == Some("moTempAxisRef_w")
         && matches!(

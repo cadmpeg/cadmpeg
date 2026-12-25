@@ -101,9 +101,7 @@ pub(crate) fn constraint_kinds_iter(state: u64) -> impl Iterator<Item = SketchCo
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SketchRelationReference {
-    /// Indexed Design record whose identity has not been resolved.
     Index(u32),
-    /// Resolved identity, which contains its indexed Design record reference.
     Resolved(SketchRelationOperand),
 }
 

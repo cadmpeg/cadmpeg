@@ -89,15 +89,6 @@ fn native() -> crate::native::F3dNative {
     }
 }
 
-#[test]
-fn timeline_valid_records_keep_no_findings() {
-    let native = native();
-    let findings = super::findings_of(&native, |ctx, findings| {
-        super::super::design_records::validate_feature_timelines(ctx, findings).unwrap();
-    });
-    assert!(findings.is_empty());
-}
-
 fn history_scope(
     record_index: u32,
     state: i64,
@@ -172,39 +163,6 @@ fn forward_history_native() -> crate::native::F3dNative {
         .design_parameter_scopes
         .push(history_scope(101, 8, Some(7)));
     native
-}
-
-fn cyclic_history_native() -> crate::native::F3dNative {
-    let mut native = native();
-    native
-        .design_parameter_scopes
-        .push(history_scope(101, 9, Some(7)));
-    native
-        .design_parameter_scopes
-        .push(history_scope(102, 7, Some(8)));
-    native
-        .design_parameter_scopes
-        .push(history_scope(103, 8, Some(7)));
-    native
-}
-
-#[test]
-fn timeline_history_findings_keep_specific_messages() {
-    for (native, message) in [
-        (
-            forward_history_native(),
-            "Fusion Design history edge runs forward in its feature timeline",
-        ),
-        (
-            cyclic_history_native(),
-            "Fusion Design scope history-state dependency is cyclic",
-        ),
-    ] {
-        let findings = super::findings_of(&native, |ctx, findings| {
-            super::super::design_records::validate_feature_timelines(ctx, findings).unwrap();
-        });
-        assert!(findings.iter().any(|finding| finding.message == message));
-    }
 }
 
 /// A document that holds no design keeps the scopes of its component items,

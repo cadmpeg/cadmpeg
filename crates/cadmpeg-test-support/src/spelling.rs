@@ -181,11 +181,7 @@ impl Graft {
 struct Grafts<'a> {
     ir: &'a Value,
     empty: &'a Value,
-    /// The graft of the last array element asked for. The nodes of one element
-    /// follow each other in a sweep.
     element: Option<(&'a [Step], Option<Rc<Graft>>)>,
-    /// The graft of each top-level member. `None` states a graft that does not
-    /// read back, here and in `element`.
     members: HashMap<&'a Step, Option<Rc<Graft>>>,
     whole: Rc<Graft>,
 }

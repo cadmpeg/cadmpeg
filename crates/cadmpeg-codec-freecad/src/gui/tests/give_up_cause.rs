@@ -3,8 +3,6 @@
 
 use super::*;
 
-/// A GUI document of schema 1 for one view provider of `Model` whose one
-/// property is `property`.
 fn gui_with_property(property: &str) -> String {
     format!(
         r#"<Document SchemaVersion="1"><ViewProviderData Count="1">
@@ -70,8 +68,6 @@ fn a_gui_document_that_is_not_utf8_gives_up_as_unreadable() {
     );
 }
 
-/// A GUI document of an unverified schema that the schema-1 reading does
-/// not read gives up as one `record.undecoded`.
 #[test]
 fn an_unverified_gui_schema_that_does_not_read_gives_up_as_undecoded() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;

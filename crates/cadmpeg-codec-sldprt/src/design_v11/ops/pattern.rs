@@ -46,9 +46,6 @@ fn writes_copy(class: &str, code: u32) -> bool {
     }
 }
 
-/// The feature whose face a copy of the pattern `source` of `class` repeats,
-/// when `list` starts with a copy hop of that pattern and the hop it wraps is
-/// present.
 fn wrapped_seed(list: &[u32], source: u32, class: &str) -> Option<u32> {
     let copy = hops::split_wrapped(list)
         .filter(|copy| copy.producer == source && writes_copy(class, copy.code))?;
@@ -71,7 +68,6 @@ fn length(value: f64) -> Option<Length> {
 
 const CIRCULAR_STEP: &str = "D2";
 const CIRCULAR_ARMS: [[&str; 2]; 2] = [["D1", CIRCULAR_STEP], ["D4", "D5"]];
-/// The dimensions of the whole angles of these directions.
 const CIRCULAR_TURNS: [&str; 2] = ["D3", "D6"];
 
 fn count(value: f64) -> Option<u32> {
@@ -261,8 +257,6 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
-    /// The direction `index` along the normal of the face or the reference
-    /// plane that its reference names, or along the reference axis.
     fn direction_face(&mut self, index: usize) -> Option<Construction<kinds::Direction>> {
         let (_, list) = self.context.read.seeds(self.record)?;
         let face = list.directions.get(index)?.as_ref()?;
@@ -546,8 +540,6 @@ impl Reader<'_> {
         ))
     }
 
-    /// The whole angles of the two directions of a circular pattern, each where its dimension holds
-    /// the count of its direction times the angle between neighbours. The layout states the latter.
     fn arm_turns(&mut self) -> Vec<(CodecName, NativeOption)> {
         let names = [
             cadmpeg_ir::codec_name!("sldprt:total_angle"),
@@ -569,11 +561,6 @@ impl Reader<'_> {
         turns.collect()
     }
 
-    /// Whether the stored copies of the pattern contradict `axis`
-    /// ([`copies::contradicted`]). The copies of a part with a feature that
-    /// moves bodies or faces do not test it.
-    /// The axis about which the stored copies of a pattern that states no
-    /// axis stand (`copies::unstated_axis`).
     fn copies_state(&self) -> Option<AxisValue> {
         let source = self.record.source_value()?;
         copies::unstated_axis(

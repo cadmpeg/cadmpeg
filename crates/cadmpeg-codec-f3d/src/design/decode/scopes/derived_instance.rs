@@ -38,7 +38,6 @@ impl From<CodecError> for ReadError {
 
 type ReadResult<T> = Result<T, ReadError>;
 
-/// What was read, or none where the bytes have another form.
 fn of_form<T>(read: ReadResult<T>) -> Result<Option<T>, CodecError> {
     match read {
         Ok(value) => Ok(Some(value)),

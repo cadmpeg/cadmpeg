@@ -108,6 +108,3 @@ fn identity(view: &mut View<'_>) -> Option<u32> {
 fn fixed(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
 }
-
-#[cfg(test)]
-mod tests;

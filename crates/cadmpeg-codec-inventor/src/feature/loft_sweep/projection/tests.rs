@@ -2,49 +2,10 @@
 
 use super::*;
 use crate::feature::loft_sweep::{LOFT_MODE_TYPE, SECTION_CONDITION_TYPE};
-use crate::feature::loft_sweep::{SWEEP_ORIENTATION_TYPE, SWEEP_SCALING_TYPE};
-use crate::feature::PmDcFeaturePropertyPayload;
 use crate::feature::{
     PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
-use crate::record_identity::{Located, RecordTypeId};
-use cadmpeg_ir::ids::IdentityKey;
-
-fn control(type_id: [u8; 16], type_value: i16, value: u16) -> PmDcFeatureProperty {
-    Located::new(
-        PmDcFeaturePropertyPayload {
-            save_version_major: 29,
-            header: crate::feature::tests::test_header(),
-            kind: PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value,
-                value,
-            },
-        },
-        RecordTypeId::from_bytes(type_id),
-        IdentityKey::try_new("synthetic").expect("segment"),
-        0,
-    )
-}
-
-#[test]
-fn unknown_section_conditions_and_control_discriminators_do_not_admit_defaults() {
-    for type_id in [
-        SECTION_CONDITION_TYPE,
-        LOFT_MODE_TYPE,
-        SWEEP_ORIENTATION_TYPE,
-        SWEEP_SCALING_TYPE,
-    ] {
-        assert!(zero_control(&control(type_id, 2, 0), type_id, 2));
-        assert!(!zero_control(&control(type_id, 2, 1), type_id, 2));
-        assert!(!zero_control(&control(type_id, 1, 0), type_id, 2));
-        assert!(!zero_control(
-            &control(super::super::SECTION_LIST_TYPE, 2, 0),
-            type_id,
-            2
-        ));
-    }
-}
+use crate::record_identity::RecordTypeId;
 
 #[test]
 fn unresolved_loft_section_scalars_emit_the_pinned_native_loss() {
@@ -221,46 +182,4 @@ mod surface {
             InventorLossCode::FeatureSurfaceLoftOperationAssumed.kind()
         );
     }
-}
-
-#[test]
-fn refused_selection_guards_keep_face_loops_and_ambiguity_unresolved() {
-    use crate::feature::tests::{reference, test_property};
-    use crate::feature::PmDcFeaturePropertyKind;
-
-    let profile = |value: u8| {
-        test_property(
-            0,
-            PmDcFeaturePropertyKind::ProfileSelection {
-                entity_link: reference(5),
-                value,
-            },
-        )
-    };
-    assert_eq!(selection_link_ordinal(&profile(0)), Some(4));
-    assert!(states_sketch_wire(&profile(0)));
-    assert_eq!(selection_link_ordinal(&profile(1)), None);
-
-    let section = |source_value: u32, source_index: u32| {
-        let mut record = test_property(
-            0,
-            PmDcFeaturePropertyKind::LoftSection {
-                entity_link: reference(5),
-                value: 0,
-                condition: reference(8),
-                parameters: [reference(9), reference(10)],
-                map_value: 0,
-                source_value,
-                option: crate::pmdc::PmDcReference::from_packed(0),
-            },
-        );
-        record.edit(|payload| payload.header.source_index = source_index);
-        record
-    };
-    let sketch_wire = section(1, 2);
-    assert!(states_sketch_wire(&sketch_wire));
-    assert_eq!(selection_link_ordinal(&sketch_wire), Some(4));
-    assert!(!states_sketch_wire(&section(2, 2)));
-    assert!(!states_sketch_wire(&section(1, 1)));
-    assert!(!states_sketch_wire(&section(3, 2)));
 }

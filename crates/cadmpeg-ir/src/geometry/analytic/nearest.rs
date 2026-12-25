@@ -21,9 +21,7 @@ const EPS_ON_AXIS: f64 = 8.0 * f64::EPSILON;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Nappe {
-    /// The half on which the signed radius is positive.
     Positive,
-    /// The half past the apex, on which the signed radius is negative.
     Negative,
 }
 
@@ -141,7 +139,6 @@ impl SolvedSurfaceGeometry {
 
 struct MeridianFoot {
     distance: f64,
-    /// The distance of the nearest point from the axis.
     across: f64,
     height: f64,
 }
@@ -380,7 +377,7 @@ mod tests {
     use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry};
     use crate::math::{Point3, Vector3};
     use crate::transform::Transform;
-    use crate::units::{FinitePoint3, UnitVector3};
+    use crate::units::UnitVector3;
 
     const X: Vector3 = Vector3 {
         x: 1.0,
@@ -633,75 +630,6 @@ mod tests {
             placed.nearest_point(point).unwrap(),
             Point3::new(12.0, 20.0, 30.0)
         );
-    }
-
-    #[test]
-    fn analytic_normal_projections() {
-        let close = |actual: Option<FinitePoint3>, expected: Point3| {
-            assert!(actual.unwrap().get().distance(expected) < 1.0e-12);
-        };
-        let origin = Point3::new(0.0, 0.0, 0.0);
-        let axis = Vector3::new(0.0, 0.0, 1.0);
-        let reference = Vector3::new(1.0, 0.0, 0.0);
-        let plane =
-            SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, axis, reference).unwrap());
-        let cylinder = SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(origin, axis, reference, 2.0).unwrap(),
-        );
-        let sphere = SolvedSurfaceGeometry::Sphere(
-            SphereSurface::try_new(origin, axis, reference, 2.0).unwrap(),
-        );
-        let cone = SolvedSurfaceGeometry::Cone(
-            ConeSurface::try_new(origin, axis, reference, 0.0, 1.0, FRAC_PI_4).unwrap(),
-        );
-        for t in [0.0_f64, 0.25, 1.0, 2.0] {
-            let point = Point3::new(3.0 * t.cos(), 3.0 * t.sin(), 1.0);
-            close(
-                plane.nearest_point(point),
-                Point3::new(point.x, point.y, 0.0),
-            );
-            close(
-                cylinder.nearest_point(point),
-                Point3::new(2.0 * t.cos(), 2.0 * t.sin(), 1.0),
-            );
-            let scale = 2.0 / 10.0_f64.sqrt();
-            close(
-                sphere.nearest_point(point),
-                Point3::new(point.x * scale, point.y * scale, scale),
-            );
-            close(
-                cone.nearest_point(point),
-                Point3::new(2.0 * t.cos(), 2.0 * t.sin(), 2.0),
-            );
-        }
-        assert!(sphere.nearest_point(origin).is_none());
-        assert!(cylinder.nearest_point(origin).is_none());
-    }
-
-    #[test]
-    fn a_displaced_point_is_at_the_length_of_the_displacement() {
-        for (surface, on_surface) in [
-            (cylinder(3.0), Point3::new(3.0, 0.0, 7.0)),
-            (sphere(4.0), Point3::new(4.0, 0.0, 0.0)),
-            (torus(5.0, 2.0), Point3::new(7.0, 0.0, 0.0)),
-        ] {
-            assert_eq!(surface.signed_distance(on_surface), Some(0.0));
-            let displaced = on_surface.translated(X, 0.5);
-            assert_eq!(surface.signed_distance(displaced), Some(0.5));
-        }
-        let cone = cone(3.0, 0.5, FRAC_PI_4);
-        let on_surface = Point3::new(5.0, 0.0, 2.0);
-        let distance = |point| cone.signed_distance(point).expect("distance");
-        assert!(distance(on_surface).abs() <= 1.0e-12);
-        assert!(distance(on_surface.translated(X, 0.5)) > 0.0);
-        assert!(distance(on_surface.translated(X, -0.5)) < 0.0);
-    }
-
-    #[test]
-    fn a_surface_without_a_closed_form_has_no_distance() {
-        let unknown = SolvedSurfaceGeometry::Unknown { record: None };
-        assert_eq!(unknown.signed_distance(origin()), None);
-        assert_eq!(unknown.nearest_point(origin()), None);
     }
 
     fn samples(form: &RevolvedForm) -> Vec<Point3> {

@@ -300,9 +300,6 @@ impl InstanceTree {
             .take(self.parents.len())
     }
 
-    /// The records of the owners of `position` below its owner `outer`, or below
-    /// the root of the document. The list ends at the first owner to which
-    /// `record` gives none.
     pub(crate) fn owner_records<T>(
         &self,
         occurrences: &[Occurrence],
@@ -321,15 +318,12 @@ impl InstanceTree {
             };
             match record(owner) {
                 Some(record) => records.push(record),
-                // The root occurrence has no record.
                 None => break owner.native_ref.is_none() && owners.next().is_none(),
             }
         };
         OwnerRecords { records, complete }
     }
 
-    /// The pose of the frame that `position` is placed in, relative to the frame
-    /// of its owner `outer`, or to the root of the document.
     pub(crate) fn owner_world(
         &self,
         occurrences: &[Occurrence],
@@ -355,16 +349,12 @@ impl InstanceTree {
     }
 }
 
-/// The records of the occurrences that hold an instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnerRecords<T> {
-    /// The records, innermost first.
     pub(crate) records: Vec<T>,
-    /// Whether every owner below the root occurrence has a record.
     pub(crate) complete: bool,
 }
 
-/// Why an occurrence has no pose in the frame of its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OwnerPoseError {
     Cycle,
@@ -451,16 +441,10 @@ pub(crate) fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
 }
 
 struct Node {
-    /// The expanded occurrence the node is.
     occurrence: usize,
     parent: Option<usize>,
-    /// The definition whose child the occurrence is.
     owner: usize,
-    /// The node of the occurrence it is an instance of once the definition
-    /// owns its children once; itself for that occurrence's first instance.
     canonical: usize,
-    /// A root component's identity occurrence, folded into the definition
-    /// that places it.
     transparent: bool,
 }
 
@@ -471,28 +455,10 @@ pub(crate) struct Owned {
 
 #[derive(Default)]
 struct OwnLosses {
-    /// Children that only some placements of their definition hold.
     partial: usize,
-    /// References to one instance of an occurrence that its definition's
-    /// placements share.
     shared_references: usize,
 }
 
-/// States the expanded instance tree as CADIR's products do (§8.1):
-///
-/// - The root component of the file, and of each archive member, is the
-///   definition its file holds at its top: the definition that places it
-///   only through its identity occurrence is folded into it, so it takes
-///   that definition's storage, label, bodies, and other occurrences.
-/// - A definition owns its child occurrences once. The first placement of a
-///   definition, in instance order, gives each child its base values; a
-///   placement whose instance differs states the difference as a nested
-///   override on the top-level occurrence of its path. A nested occurrence
-///   keeps the identity of its own carrier.
-///
-/// `instance_scopes` maps each occurrence that places an archive member
-/// instance to that instance's identity scope. Every reference to an
-/// expanded occurrence names its occurrence afterwards.
 pub(crate) fn own_once(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

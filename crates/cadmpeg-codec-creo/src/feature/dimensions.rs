@@ -33,21 +33,14 @@ const PROTOTYPE_SYMBOL_CLOSE: u8 = 0xf2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ElementForm {
-    /// Each element stores the `dtl_named_item` and `dtl_item` compounds and
-    /// `name` before `type`.
     NamedItem,
-    /// Each element starts at `type`.
     Bare,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum RoundDimensionRadius {
-    /// The complete dimension table has no radius row for this feature.
     NotPresent,
-    /// All feature-owned radius rows carry the same positive value.
     Constant(PositiveReal),
-    /// A matching radius row is malformed, non-positive, or disagrees with
-    /// another matching row.
     Ambiguous,
 }
 

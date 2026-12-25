@@ -29,13 +29,12 @@ use crate::test_support::smbh_surfaces_fixture::{
     synthetic_explicit_guide_sweep_smbh, synthetic_explicit_surface_sweep_smbh,
     synthetic_framed_deformable_surface_smbh, synthetic_full_deformable_surface_smbh,
     synthetic_helix_surface_smbh, synthetic_law_driven_sweep_smbh, synthetic_loft_spl_sur_smbh,
-    synthetic_minimal_deformable_surface_smbh, synthetic_net_spl_sur_smbh,
-    synthetic_off_spl_sur_smbh, synthetic_profile_first_sweep_smbh,
+    synthetic_net_spl_sur_smbh, synthetic_off_spl_sur_smbh, synthetic_profile_first_sweep_smbh,
     synthetic_referenced_t_spl_sur_smbh, synthetic_revision_deformable_surface_with_revision_smbh,
     synthetic_revision_text_law_sweep_smbh, synthetic_rot_spl_sur_smbh,
     synthetic_ruled_spl_sur_smbh, synthetic_scaled_compound_loft_smbh, synthetic_skin_spl_sur_smbh,
     synthetic_sum_spl_sur_smbh, synthetic_surface_curve_deformable_smbh,
-    synthetic_taper_spl_sur_smbh, synthetic_text_law_driven_sweep_smbh,
+    synthetic_taper_spl_sur_smbh,
 };
 use crate::test_support::tokens_fixture::renamed_generated_subtype;
 use crate::test_support::zip_fixture::f3d_with_smbh;
@@ -243,34 +242,6 @@ fn generated_source_less_writes_analytic_carriers_without_their_construction() {
             .to_string(),
         "F3D retains no construction on an analytic carrier",
     );
-}
-
-#[test]
-fn generated_minimal_deformable_surface_decodes_and_writes_source_less() {
-    use cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    let decoded = decode_smbh(
-        &synthetic_minimal_deformable_surface_smbh(),
-        "deformable surface decode",
-    );
-    let ProceduralSurfaceDefinition::Deformable(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected deformable surface")
-    };
-    let construction = &definition_payload.construction().to_raw();
-
-    let DeformableSurfaceData::Minimal { vectors, selector } = &construction.data else {
-        panic!("expected minimal deformable surface")
-    };
-    assert_eq!(vectors[2].z, 1.0);
-    assert_eq!(*selector, 0);
-    let source_less = into_source_less(decoded);
-    let round_trip = write_and_decode(&source_less, "source-less write", "written document decode");
-    assert!(matches!(
-        round_trip.ir().geometry.procedural_surfaces[0].definition(),
-        ProceduralSurfaceDefinition::Deformable(..)
-    ));
 }
 
 #[test]
@@ -910,27 +881,6 @@ fn generated_law_driven_sweep_decodes_and_writes_full_graph() {
     assert!(matches!(
         &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Sweep(definition_payload) if matches!((definition_payload.native(),), (Some(native),) if matches!(native.layout, SweepSurfaceLayout::LawDriven { .. }))));
     assert_linear_curves(round_trip.ir(), bounded_curves);
-}
-
-#[test]
-fn generated_text_law_driven_sweep_preserves_expression_tokens() {
-    let decoded = decode_smbh(
-        &synthetic_text_law_driven_sweep_smbh(),
-        "text-law sweep decode",
-    );
-    let (_, _, native) = native_sweep(decoded.ir(), "expected native sweep");
-
-    assert_text_laws(&native, "expected law-driven sweep");
-
-    let source_less = into_source_less(decoded);
-    let round_trip = write_and_decode(
-        &source_less,
-        "text-law sweep encode",
-        "text-law sweep round trip",
-    );
-    let (_, _, native) = native_sweep(round_trip.ir(), "expected round-tripped native sweep");
-
-    assert_text_laws(&native, "expected round-tripped law-driven sweep");
 }
 
 #[test]

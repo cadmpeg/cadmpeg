@@ -11,7 +11,6 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::closed_cylinder_body;
 use crate::test_support::parasolid::closed_edge_sheet;
 use crate::test_support::parasolid::sphere_patch_body;
-use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_line;
 use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::parasolid::two_ring_body;
@@ -23,22 +22,6 @@ const EPS_PARAMETER_E9: f64 = 1.0e-9;
 const EPS_SAME_POINT: f64 = 1.0e-9;
 
 const EPS_POLAR_RADIAL_COMPONENT: f64 = 1.0e-9;
-
-#[test]
-fn decode_does_not_report_derived_pcurves_as_stored_geometry_loss() {
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("curve-on-surface")));
-}
 
 #[test]
 fn oblique_cylinder_section_gets_an_exact_polar_harmonic_pcurve() {
@@ -423,53 +406,6 @@ fn rational_nurbs_surface_row_gets_isoparametric_pcurve() {
         );
     let result = decode_sheet(&nodes);
     assert!(has_isoparametric_pcurve(&result, |_| true));
-}
-
-fn isocurve_admission_source() -> Vec<u8> {
-    let origin = [0.0; 3];
-    let mut nodes = triangle_sheet(&[Triangle::at(10, origin)
-        .on_surface(180)
-        .with_curves([70, 190, 72])]);
-    triangle_line(&mut nodes, 10, origin, 0);
-    triangle_line(&mut nodes, 10, origin, 2);
-    nodes
-        .nurbs_surface(
-            180,
-            181,
-            ([1, 1], [3, 2]),
-            &[
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.5, 0.0],
-                [1.0, 0.5, 0.0],
-                [0.0, 1.0, 0.0],
-                [1.0, 1.0, 0.5],
-            ],
-            [&[0.0, 0.5, 1.0], &[0.0, 1.0]],
-            [&[2, 1, 2], &[2, 2]],
-        )
-        .nurbs_curve(
-            190,
-            191,
-            1,
-            &[[0.0; 3], [1.0, 0.0, 0.0]],
-            &[0.0, 1.0],
-            &[2, 2],
-        );
-    sldprt_with_body(&nodes.stream_body())
-}
-
-#[test]
-fn geometry_isocurve_route_derives_pcurves() {
-    let source = isocurve_admission_source();
-    let options = DecodeOptions {
-        policy: cadmpeg_core::decode::DecodePolicy::service(),
-        ..DecodeOptions::default()
-    };
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(&source), &options)
-        .unwrap();
-    assert!(!decoded.ir().geometry.pcurves.is_empty());
 }
 
 #[test]

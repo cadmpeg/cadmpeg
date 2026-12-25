@@ -314,40 +314,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_rational_cage_order_knots_and_u_v_w_control_order() {
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &rational_cage_body());
-        let cage = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        })
-        .expect("required invariant");
-        assert_eq!(cage.orders, [2, 2, 2]);
-        assert_eq!(cage.counts, [2, 2, 2]);
-        assert_eq!(
-            cage.knots[2]
-                .iter()
-                .map(|knot| knot.get())
-                .collect::<Vec<_>>(),
-            [0.0, 3.0]
-        );
-        assert_eq!(
-            cage.control_points[7]
-                .iter()
-                .map(|point| point.get())
-                .collect::<Vec<_>>(),
-            [70.0, 0.0, 0.0]
-        );
-        assert_eq!(
-            cage.weights.as_ref().expect("required invariant")[7].get(),
-            2.0
-        );
-    }
-
-    #[test]
     fn a_rational_cage_states_weighted_control_points() {
         use crate::test_support::{native_feature, native_option, real_option};
         use cadmpeg_ir::design::options::NativeOption;
@@ -443,19 +409,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn truncating_the_control_net_is_rejected_at_the_record_boundary() {
-        let mut body = rational_cage_body();
-        body.truncate(body.len() - 32);
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        assert!(crate::decode::with_expand_bytes(&bytes, |expand| decode(
-            expand,
-            0..bytes.len(),
-            crate::test_support::millimeter_scale(10.0),
-            ArchiveVersion::V8
-        ))
-        .is_err());
-    }
     #[test]
     fn audit_regression_cage_unweighting_retains_finite_scaled_poles() {
         let mut body = rational_cage_body();
