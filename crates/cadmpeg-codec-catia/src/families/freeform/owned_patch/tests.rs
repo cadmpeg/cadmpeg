@@ -6,7 +6,6 @@ fn resolved_visible_body_roster_keeps_pool_surfaces_as_scoped_supports() {
     use super::*;
     use cadmpeg_ir::geometry::Surface;
     use cadmpeg_ir::ids::SurfaceId;
-    use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::SourceGeometryRole;
 
     let bytes = [0xb2, 0x13, 0x5b, 0, 5, 0xb2, 0x13, 0x5b, 0, 5];

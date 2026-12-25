@@ -4969,7 +4969,11 @@ mod route_tests {
             procedure: None,
             assumed_form: false,
         };
-        let left = xy_plane(100);
+        let left = plane(
+            100,
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
         let right = plane(
             101,
             Vector3::new(0.0, 1.0, 0.0),

@@ -6,7 +6,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::tessellation::{
     Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
 };

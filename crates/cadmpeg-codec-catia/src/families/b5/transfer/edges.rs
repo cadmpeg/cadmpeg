@@ -502,7 +502,7 @@ mod endpoint_admission_tests {
     use super::b5_support_endpoints;
     use crate::families::b5::transfer::SurfacePlan;
     use crate::test_support::test_geometry::{line_pcurve, xy_plane};
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::math::{Point2, Point3};
     use std::collections::BTreeMap;
 
     #[test]
