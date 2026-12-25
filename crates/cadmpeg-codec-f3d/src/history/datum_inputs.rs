@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The entities that the inputs of datum features name in their input states.
 
+#[cfg(test)]
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
+use super::brep_source::historical_brep_source;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
-use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
+use super::topology_rows::{plane_of_surface, surface_of_face};
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
@@ -20,6 +22,7 @@ use crate::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope_layout::sole;
 use crate::records::recipes::ConstructionRecipeKind;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::parallel;
@@ -39,66 +42,86 @@ const EPS_DATUM_INPUT_AXIS: f64 = 1.0e-9;
 const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
 
 /// The entity that a recipe selects, by history.
-struct Found {
+pub(super) struct Found {
     pick: usize,
     history: usize,
     entity: DesignDatumEntity,
 }
 
-/// State what each of `picks` selects on its scope. A pick selects an entity
-/// where the input state of one history alone holds one that agrees. The
-/// inputs of a coordinate frame are stated whether or not they select one.
-pub(crate) fn bind(
-    scopes: &mut [DesignParameterScope],
-    picks: Vec<DatumInputPick>,
+pub(super) struct DatumInputJob<'a> {
+    pick: usize,
+    recipe: &'a DatumRecipe,
+}
+
+pub(super) fn prepare_datum_inputs<'a>(
+    scopes: &[DesignParameterScope],
+    picks: &'a [DatumInputPick],
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) -> Result<(), CodecError> {
-    let states = input_states(scopes, &picks, timelines, histories, scope_histories);
+) -> Vec<(usize, usize, DatumInputJob<'a>)> {
+    let states = input_states(scopes, picks, timelines, histories, scope_histories);
     let mut jobs = Vec::new();
     for (position, pick) in picks.iter().enumerate() {
         let DatumInputName::Recipe(recipe) = &pick.name else {
             continue;
         };
         for (&history, &state) in states.get(&pick.scope).into_iter().flatten() {
-            jobs.push((history, state, (position, recipe)));
+            jobs.push((
+                history,
+                state,
+                DatumInputJob {
+                    pick: position,
+                    recipe,
+                },
+            ));
         }
     }
-    let batches = visit_histories_with_topology(
-        BindingHistories::Shared(histories),
-        jobs,
-        true,
-        |histories, history, state, topology, group, out: &mut Vec<Result<Found, CodecError>>| {
-            let Some((held, state)) = histories
-                .get(history)
-                .and_then(|held| Some((held, held.states().get(state)?)))
-            else {
-                return;
-            };
-            let surroundings = Surroundings::new(topology);
-            let mut recipe_topologies = RecipeTopologyCache::default();
-            for (pick, recipe) in group {
-                match surroundings.select(recipe, &mut recipe_topologies) {
-                    Ok(Some((kind, slot, ranked))) => out.push(Ok(Found {
-                        pick,
-                        history,
-                        entity: DesignDatumEntity {
-                            state_id: state.state_id,
-                            kind,
-                            slot,
-                            brep_source: historical_brep_source(&held.id).map(str::to_owned),
-                            ranked,
-                        },
-                    })),
-                    Ok(None) => {}
-                    Err(error) => out.push(Err(error)),
-                }
-            }
-        },
-    );
+    jobs
+}
+
+pub(super) fn visit_datum_input_group(
+    histories: &[AsmHistory],
+    history_index: usize,
+    state_index: usize,
+    topology: &AsmHistoricalTopology,
+    jobs: &[&DatumInputJob<'_>],
+    out: &mut Vec<Result<Found, CodecError>>,
+) {
+    let Some((held, state)) = histories
+        .get(history_index)
+        .and_then(|held| Some((held, held.states().get(state_index)?)))
+    else {
+        return;
+    };
+    let surroundings = Surroundings::new(topology);
+    let mut recipe_topologies = RecipeTopologyCache::default();
+    for job in jobs {
+        match surroundings.select(job.recipe, &mut recipe_topologies) {
+            Ok(Some((kind, slot, ranked))) => out.push(Ok(Found {
+                pick: job.pick,
+                history: history_index,
+                entity: DesignDatumEntity {
+                    state_id: state.state_id,
+                    kind,
+                    slot,
+                    brep_source: historical_brep_source(&held.id).map(str::to_owned),
+                    ranked,
+                },
+            })),
+            Ok(None) => {}
+            Err(error) => out.push(Err(error)),
+        }
+    }
+}
+
+pub(super) fn finish_datum_inputs(
+    picks: Vec<DatumInputPick>,
+    results: impl IntoIterator<Item = Result<Found, CodecError>>,
+    scopes: &mut [DesignParameterScope],
+) -> Result<(), CodecError> {
     let mut found = BTreeMap::<usize, BTreeMap<usize, DesignDatumEntity>>::new();
-    for result in batches.into_iter().flatten() {
+    for result in results {
         let Found {
             pick,
             history,
@@ -131,6 +154,30 @@ pub(crate) fn bind(
         }
     }
     Ok(())
+}
+
+/// State what each of `picks` selects on its scope. A pick selects an entity
+/// where the input state of one history alone holds one that agrees. The
+/// inputs of a coordinate frame are stated whether or not they select one.
+#[cfg(test)]
+pub(crate) fn bind(
+    scopes: &mut [DesignParameterScope],
+    picks: Vec<DatumInputPick>,
+    timelines: &[DesignFeatureTimeline],
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Result<(), CodecError> {
+    let jobs = prepare_datum_inputs(scopes, &picks, timelines, histories, scope_histories);
+    let batches = visit_histories_with_topology(
+        BindingHistories::Shared(histories),
+        jobs,
+        true,
+        |histories, history, state, topology, group, out: &mut Vec<Result<Found, CodecError>>| {
+            let refs: Vec<&DatumInputJob<'_>> = group.iter().collect();
+            visit_datum_input_group(histories, history, state, topology, &refs, out);
+        },
+    );
+    finish_datum_inputs(picks, batches.into_iter().flatten(), scopes)
 }
 
 /// By scope of `picks` and by history, the last state that a feature before
@@ -386,20 +433,10 @@ impl<'a> Surroundings<'a> {
     }
 
     fn face_agrees(&self, face: i64, locus: DatumLocus) -> bool {
-        let Some(surface) = self
-            .topology
-            .face_surfaces
-            .iter()
-            .find(|binding| binding.entity == face)
-            .map(|binding| binding.carrier)
-        else {
+        let Some(surface) = surface_of_face(self.topology, face) else {
             return false;
         };
-        let plane = self
-            .topology
-            .surface_planes
-            .iter()
-            .find(|plane| plane.surface == surface)
+        let plane = plane_of_surface(self.topology, surface)
             .and_then(|plane| Some((plane.origin, plane.normal.unit()?)));
         let holds = |point: Point3| {
             plane.is_some_and(|(origin, normal)| {
@@ -416,14 +453,13 @@ impl<'a> Surroundings<'a> {
         let normal_to = |point, direction| holds(point) && along(direction, 1.0);
         let on_line = |point, direction| {
             holds(point) && along(direction, 0.0)
-                || self
-                    .topology
-                    .surface_axes
-                    .iter()
-                    .find(|axis| axis.surface == surface)
-                    .is_some_and(|axis| {
-                        same_line((axis.origin, axis.direction), (point, direction))
-                    })
+                || sole(
+                    self.topology
+                        .surface_axes
+                        .iter()
+                        .filter(|axis| axis.surface == surface),
+                )
+                .is_some_and(|axis| same_line((axis.origin, axis.direction), (point, direction)))
         };
         match locus {
             DatumLocus::Point(point) => holds(point),

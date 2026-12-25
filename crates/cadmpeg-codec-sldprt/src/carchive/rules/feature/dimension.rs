@@ -2,9 +2,8 @@
 //! their prefix and placement, the reference dimension and the dimension tolerance.
 
 use super::{
-    before_named_string, f64s, isclass, isver, list, objat, u32s, unicode_cstring_end, ver_or,
-    F64_ONE, FFFEFF, LONG_REF_EXTRA, LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS,
-    TOLERANCE_ZEROS_BEFORE_10000,
+    before_named_string, f64s, isclass, isver, list, objat, u32s, ver_or, F64_ONE, FFFEFF,
+    LONG_REF_EXTRA, LONG_REF_MARK, PLACEMENT_GAPS, TOLERANCE_ZEROS, TOLERANCE_ZEROS_BEFORE_10000,
 };
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
@@ -169,7 +168,10 @@ const DISPLAY_VIEW_REACH: usize = 600;
 
 /// The display-dimension classes (`displaydim`).
 pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
+    let at = r.p;
+    let distance = r.last_class().as_deref() == Some(DISPLAY[0]);
     r.favflag = None;
+    r.handle_value = None;
     r.skip(DISPLAY_HEAD);
     let k = r.u32()?;
     if k > 4096 {
@@ -207,6 +209,8 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(132);
     let first = r.ptr(None)?;
+    let shown = r.handle_value.take().filter(|_| distance);
+    r.displayed.push((at, shown));
     if first.class() == Some("moRefDimHandle_c") {
         // A reference dimension's handle is followed by the sketch side's
         // handle before the favourite.
@@ -513,11 +517,27 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
     let long = tail + SK_DIM_HANDLE_LONG_TAIL;
     if !objat(r, r.p + tail) && r.eq(r.p + long, &FFFEFF) && objat(r, r.p + long + 4) {
         r.skip(long);
+        note_handle_value(r, r.p)?;
         strs.push(V::from(r.cstring()?));
         return Ok(list(strs));
     }
+    // The empty string of the end block takes four bytes.
+    note_handle_value(r, r.p + tail - FFFEFF.len() - 1)?;
     r.skip(tail);
     Ok(list(strs))
+}
+
+/// Notes the value that a sketch dimension handle holds in the end block whose string starts at `end`:
+/// the end marker, u32 `1`, u32 `1` and the value as an f64.
+fn note_handle_value(r: &mut Reader<'_>, end: usize) -> Res<()> {
+    const BLOCK: usize = 24;
+    let block = end
+        .checked_sub(BLOCK)
+        .filter(|&block| r.eq(end, &FFFEFF) && r.eq(block, &SK_DIM_HANDLE_END_MARK));
+    if let Some(block) = block {
+        r.handle_value = Some(r.pf64(block + BLOCK - 8)?);
+    }
+    Ok(())
 }
 
 /// The most bytes from the four strings of a placement block to the first string of its short form.
@@ -536,10 +556,11 @@ pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
         let Some(at) = r.find(&FFFEFF, r.p, r.p + PLACEMENT_SHORT_MAX) else {
             return Err(bad("feature dim placement: no short block"));
         };
-        let end = unicode_cstring_end(r, at)
-            .and_then(|first| unicode_cstring_end(r, first))
+        let end = r
+            .cstring_end(at)
+            .and_then(|first| r.cstring_end(first))
             .and_then(|second| second.checked_add(12))
-            .and_then(|tail| unicode_cstring_end(r, tail));
+            .and_then(|tail| r.cstring_end(tail));
         if end.is_none_or(|end| end > r.len()) {
             return Err(bad("feature dim placement: short block strings"));
         }
@@ -596,7 +617,9 @@ pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
         r.skip(6);
         let mut end = r.p;
         for _ in 0..4 {
-            end = unicode_cstring_end(r, end).ok_or_else(|| bad("component dimension strings"))?;
+            end = r
+                .cstring_end(end)
+                .ok_or_else(|| bad("component dimension strings"))?;
         }
         if !r.eq(end + 234, &FFFEFF) && !r.eq(end + 262, &FFFEFF) {
             return Err(bad("component dimension placement frame"));

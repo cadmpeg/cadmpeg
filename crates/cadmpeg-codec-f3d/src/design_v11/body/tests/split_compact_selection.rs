@@ -8,7 +8,7 @@ use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::test_support::origin_types::{component_row, origin_design_types};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::Point2;
@@ -55,6 +55,49 @@ fn sketch_scope(record: u32) -> DesignParameterScope {
     s
 }
 
+/// The line with the persistent identity `primary_id` of the sketch `owner`:
+/// its native record and its entity.
+pub(super) fn sketch_line(
+    owner: u32,
+    primary_id: u64,
+    suffix: &str,
+) -> (SketchCurveIdentity, SketchEntity<Planar>) {
+    let native_id = format!("{STREAM}:sketch-curve#{suffix}");
+    let identity = SketchCurveIdentity {
+        id: native_id.clone(),
+        record_index: 700,
+        owner_reference: Some(owner),
+        geometry_group: None,
+        class_tag: "348".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: primary_id.try_into().unwrap(),
+        secondary_id: 0,
+        geometry: None,
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: None,
+        fixed: None,
+    };
+    let entity = SketchEntity {
+        id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{suffix}")).unwrap(),
+        sketch: SketchId::mint("synthetic:test:sketch#tool").unwrap(),
+        definition: EntityDefinition::Free(PlanarCurve::Line {
+            start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+            end: FinitePoint2::new(Point2::new(5.0, 0.0)).unwrap(),
+        }),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: cadmpeg_ir::native::native_record_id(&native_id),
+    };
+    (identity, entity)
+}
+
 fn curve_doc(sketch_first: bool, duplicate_record: bool) -> Document {
     let sketch = sketch_scope(600);
     let split = split_scope(false);
@@ -80,47 +123,11 @@ fn curve_doc(sketch_first: bool, duplicate_record: bool) -> Document {
         rollback: None,
         placement: None,
     }];
-    let make_curve = |owner: u32, primary_id: u64, suffix: &str| {
-        let native_id = format!("{STREAM}:sketch-curve#{suffix}");
-        let identity = SketchCurveIdentity {
-            id: native_id.clone(),
-            record_index: 700,
-            owner_reference: Some(owner),
-            geometry_group: None,
-            class_tag: "348".to_owned().try_into().unwrap(),
-            byte_offset: 0,
-            geometry_offset: 0,
-            entity_genesis: None,
-            primary_id: primary_id.try_into().unwrap(),
-            secondary_id: 0,
-            geometry: None,
-            planar_z_noise: None,
-            tail_marker: None,
-            construction: None,
-            fixed: None,
-        };
-        let entity = SketchEntity {
-            id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{suffix}")).unwrap(),
-            sketch: SketchId::mint("synthetic:test:sketch#tool").unwrap(),
-            definition: EntityDefinition::Free(PlanarCurve::Line {
-                start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
-                end: FinitePoint2::new(Point2::new(5.0, 0.0)).unwrap(),
-            }),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: cadmpeg_ir::native::native_record_id(&native_id),
-        };
-        (identity, entity)
-    };
-    let (c1, e1) = make_curve(600, 10, "a");
+    let (c1, e1) = sketch_line(600, 10, "a");
     doc.records.sketch_curve_identities.push(c1);
     doc.sketches.entities.push(e1);
     if duplicate_record {
-        let (c2, e2) = make_curve(600, 11, "b");
+        let (c2, e2) = sketch_line(600, 11, "b");
         doc.records.sketch_curve_identities.push(c2);
         doc.sketches.entities.push(e2);
     }

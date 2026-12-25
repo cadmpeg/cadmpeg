@@ -386,8 +386,6 @@ struct DesignProjectionGaps {
     unrepaired_lost_edge_references: usize,
     unplaced_linked_scopes:
         Vec<crate::design::feature_project::reverse_normal::UnplacedLinkedScope>,
-    record_ordered_linked_scopes:
-        Vec<crate::design::feature_project::reverse_normal::RecordOrderedLinkedScope>,
 }
 
 fn design_projection_gaps(
@@ -628,19 +626,8 @@ fn design_projection_gaps(
             )
         })
         .unwrap_or_default();
-    let record_ordered_linked_scopes = authored_scopes
-        .as_ref()
-        .map(|ordinals| {
-            crate::design::feature_project::reverse_normal::record_ordered_linked_scopes(
-                &native.design_parameter_scopes,
-                &native.design_feature_timelines,
-                ordinals,
-            )
-        })
-        .unwrap_or_default();
     let mut gaps = DesignProjectionGaps {
         unplaced_linked_scopes,
-        record_ordered_linked_scopes,
         assumed_reference_image_flags: native
             .design_canvas_images
             .iter()
@@ -1038,6 +1025,59 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
     }
 }
 
+/// Whether `emboss` states its profile, its face, and the depth that raises or
+/// sinks the profile.
+fn states_operands(emboss: &cadmpeg_ir::design::ops::dressup::Emboss) -> bool {
+    use cadmpeg_ir::design::ops::dressup::EmbossEffect;
+    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks};
+
+    fn named<O: MemberOrder>(picks: &Picks<O>) -> bool {
+        let Picks::Named(members) = picks else {
+            return false;
+        };
+        let members = members.as_slice();
+        !members.is_empty()
+            && members.iter().all(|pick| {
+                pick.resolved.is_some() || !matches!(pick.target, PickTarget::Native { .. })
+            })
+    }
+    named(&emboss.profile.picks)
+        && emboss.face.as_ref().is_some_and(|face| named(&face.picks))
+        && matches!(
+            emboss.effect,
+            EmbossEffect::Emboss { depth: Some(_) } | EmbossEffect::Engrave { depth: Some(_) }
+        )
+}
+
+/// Counts the Emboss features that leave an operand unstated. The operands
+/// exist only after the design projection, so a decode calls this after it.
+pub(crate) fn report_unstated_embosses(
+    ir: &CadIr,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let count = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Emboss(emboss)
+                    if !states_operands(emboss)
+            )
+        })
+        .count();
+    if count != 0 {
+        push_loss_vec(
+            losses,
+            F3dLossCode::FeatureScopePayloadUninterpreted,
+            format_args!(
+                "{count} Emboss feature(s) do not state their profile, their face, or their depth."
+            ),
+        );
+    }
+}
+
 /// The stream and record of each paste object whose owned `Base Feature`
 /// scope states the source and the copy of every pasted body.
 fn stated_paste_objects(
@@ -1207,10 +1247,25 @@ fn report_design_projection_gaps(
         }
         Ok(())
     };
+    let is_emboss = |scope: &crate::records::feature::scope::DesignParameterScope| {
+        scope.kind() == crate::records::feature::scope::DesignFeatureKind::Emboss
+    };
+    // A timeline position makes the scope a feature, which
+    // `report_unstated_embosses` counts after the design projection.
+    let positioned = if native.design_parameter_scopes.iter().any(is_emboss) {
+        crate::design::features::scope_ids(
+            &native.design_parameter_scopes,
+            &native.design_feature_timelines,
+        )
+    } else {
+        std::collections::HashSet::new()
+    };
     let mut uninterpreted_scopes = 0;
     let stated_pastes = stated_paste_objects(&native.design_parameter_scopes);
     for scope in &native.design_parameter_scopes {
-        if !is_stated_paste(&stated_pastes, scope)
+        let counted_as_feature = is_emboss(scope) && positioned.contains(&scope.id);
+        if !counted_as_feature
+            && !is_stated_paste(&stated_pastes, scope)
             && scope.occurrence_transfer.is_none()
             && scope.occurrence_transfer_intent.is_none()
             && scope.captured_positions.is_none()
@@ -1244,16 +1299,6 @@ fn report_design_projection_gaps(
             format_args!(
                 "Reverse Normal scope {} with link {} takes no timeline position: {reason}.",
                 unplaced.scope_id, unplaced.link
-            ),
-        )?;
-    }
-    for ordered in &gaps.record_ordered_linked_scopes {
-        push(
-            F3dLossCode::FeatureReverseNormalLinkOrderAssumed,
-            1,
-            format_args!(
-                "Reverse Normal scope {} with link {} takes its timeline position by record order among the linked scopes of its timeline item.",
-                ordered.scope_id, ordered.link
             ),
         )?;
     }
@@ -1759,7 +1804,6 @@ struct F3dDecodeSession<'a> {
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
-    prefetched_material_assets: Option<materials::DecodedMaterialAssets>,
     prefetched_act: Option<Result<crate::act::DecodedAct, CodecError>>,
     native_compact: NativeCompact,
 }
@@ -1908,7 +1952,6 @@ impl<'a> F3dDecodeSession<'a> {
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
-                prefetched_material_assets: None,
                 prefetched_act,
                 native_compact,
             },
@@ -1985,7 +2028,6 @@ impl<'a> F3dDecodeSession<'a> {
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
-                prefetched_material_assets: None,
                 prefetched_act: None,
                 native_compact,
             },
@@ -2018,7 +2060,10 @@ impl<'a> F3dDecodeSession<'a> {
         pending: Option<PendingBeside>,
     ) -> Result<AuthoredDecoded, CodecError> {
         self.admit_model_entities("admit F3D geometry entities")?;
-        let mut prereqs = self.decode_product_prereqs(&path, pending)?;
+        let BesidePrereqs {
+            mut prereqs,
+            material_assets,
+        } = self.decode_product_prereqs(&path, pending)?;
         self.report
             .losses
             .extend(prereqs.design_parameter_scope_losses.iter().cloned());
@@ -2057,7 +2102,7 @@ impl<'a> F3dDecodeSession<'a> {
                 prereqs.design_unbound_component_naming_spaces,
             ),
         );
-        let path = self.decode_products(path, &mut prereqs)?;
+        let path = self.decode_products(path, &mut prereqs, material_assets)?;
         let design = self.decode_design_state(&path, &prereqs)?;
         self.finalize(path, prereqs, design)
     }
@@ -2283,7 +2328,7 @@ impl<'a> F3dDecodeSession<'a> {
         &mut self,
         path: &SessionPath,
         pending: Option<PendingBeside>,
-    ) -> Result<prereqs::ProductPrereqs, CodecError> {
+    ) -> Result<BesidePrereqs, CodecError> {
         let design_body_bindings = match path {
             SessionPath::Geometry(_) => std::mem::take(&mut self.native.design_body_bindings),
             SessionPath::Bodyless { .. } => {
@@ -2310,11 +2355,13 @@ impl<'a> F3dDecodeSession<'a> {
             },
             _ => decode_beside(self.ctx, self.scan, mode)?,
         };
-        self.prefetched_material_assets = Some(material_assets);
         prereqs.history_retained_allowance = allowance;
         prereqs.design_body_bindings = design_body_bindings;
         self.given_up.append(&mut prereqs.given_up);
-        Ok(prereqs)
+        Ok(BesidePrereqs {
+            prereqs,
+            material_assets,
+        })
     }
 
     /// Phase 2: decode design intent over the prerequisites and the geometry.
@@ -2398,6 +2445,7 @@ impl<'a> F3dDecodeSession<'a> {
         &mut self,
         path: SessionPath,
         prereqs: &mut prereqs::ProductPrereqs,
+        material_assets: materials::DecodedMaterialAssets,
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
         let act = match self.prefetched_act.take() {
@@ -2414,14 +2462,10 @@ impl<'a> F3dDecodeSession<'a> {
         let mut finalize_path = match path {
             SessionPath::Geometry(geometry_path) => {
                 let GeometrySessionPath { index } = *geometry_path;
-                let material_assets = match self.prefetched_material_assets.take() {
-                    Some(assets) => assets,
-                    None => materials::decode_assets(self.ctx, scan)?,
-                };
                 let materials = materials::bind_with_body_bindings(
                     self.ctx,
-                    scan,
                     material_assets,
+                    &self.native.act_entities,
                     &prereqs.design_material_assignments,
                     &prereqs.design_body_bindings,
                 )?;
@@ -2477,16 +2521,13 @@ impl<'a> F3dDecodeSession<'a> {
                 model_body_maps_empty,
                 model_body_maps_explicitly_empty,
             } => {
-                let decoded_materials = match self.prefetched_material_assets.take() {
-                    Some(assets) => materials::bind_with_body_bindings(
-                        self.ctx,
-                        scan,
-                        assets,
-                        &prereqs.design_material_assignments,
-                        &[],
-                    )?,
-                    None => materials::decode(self.ctx, scan)?,
-                };
+                let decoded_materials = materials::bind_with_body_bindings(
+                    self.ctx,
+                    material_assets,
+                    &self.native.act_entities,
+                    &prereqs.design_material_assignments,
+                    &[],
+                )?;
                 if decoded_materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
                 }
@@ -3360,6 +3401,9 @@ fn project_document(
         projected.line_endpoints,
     );
     refresh_parameter_unit_loss(ctx, token, &decoded.ir, &mut decoded.body.losses)?;
+    if ctx.wants(Product::ModelingHistory) {
+        report_unstated_embosses(&decoded.ir, &mut decoded.body.losses);
+    }
     decoded.source_fidelity.attach_native_unknown_records(
         &mut decoded.ir,
         "f3d",
@@ -7071,6 +7115,9 @@ pub(crate) fn resolve_face_appearance_bindings(
             bound_faces.insert(*face, &appearance.id);
             let target = AppearanceTarget::Face((*face).clone());
             let appearance_id = appearance.id.clone();
+            // The face id completes the key: one appearance attribute GUID
+            // reaches every face carrying it, so the assignment pair alone
+            // repeats across those faces.
             let id =
                 crate::ids::face_appearance_binding_id(face_guid, visual_guid.identity_key(), face)
                     .map_err(|error| {
@@ -7078,19 +7125,7 @@ pub(crate) fn resolve_face_appearance_bindings(
                             "F3D face appearance binding identity is invalid: {error}"
                         ))
                     })?;
-            new_bindings.push(AppearanceBinding {
-                // The face id completes the key: one appearance attribute GUID
-                // reaches every face carrying it, so the assignment pair alone
-                // repeats across those faces.
-                id,
-                target: target.into(),
-                appearance: appearance_id,
-                precedence: None,
-                source_entity_id: None,
-                visible: None,
-                channels: BTreeMap::new(),
-                native_ref: None,
-            });
+            new_bindings.push(AppearanceBinding::new(id, target, appearance_id));
         }
         if unselected != 0 {
             losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
