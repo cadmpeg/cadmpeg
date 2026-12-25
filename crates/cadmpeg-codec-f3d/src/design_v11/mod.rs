@@ -103,6 +103,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use self::records::Records;
+use crate::design::feature_project::linked_items;
 use crate::design::features;
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::DesignFeatureTimeline;
@@ -303,7 +304,15 @@ pub(crate) fn project_with_states(
     let history = ctx.depth() < DecodeDepth::Design || ctx.wants(Product::ModelingHistory);
     let timelines = &records.design_feature_timelines;
     let scope_records = records.design_parameter_scopes.as_slice();
-    let ordinals = features::ordinals(scope_records, timelines);
+    let mut ordinals = features::ordinals(scope_records, timelines);
+    for histories in walk
+        .map(|walk| walk.scope_histories)
+        .into_iter()
+        .chain(member_scope_histories)
+    {
+        linked_items::release_parts(&mut ordinals, scope_records, histories);
+    }
+    let linked_features = features::linked_features(scope_records, &ordinals);
     // The decode of each document raises the losses of this read.
     let mut stored = features::read(
         scope_records,
@@ -373,6 +382,10 @@ pub(crate) fn project_with_states(
         }
     };
     let configuration_rows = configurations::rows(records, stated, &stored, losses)?;
+    losses.extend(configurations::linked_features_unstated(
+        &configuration_rows,
+        &linked_features,
+    ));
     if no_history {
         if configuration_rows.is_empty() {
             project_parameter_only_scopes(ctx, ir, records, stated, losses)?;
