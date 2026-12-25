@@ -40,6 +40,13 @@ const CARRIER_ARENAS: [&str; 8] = [
     "procedural_curves",
 ];
 
+/// The arenas of the constructions, and the field of each that names the
+/// carrier the construction defines.
+const CONSTRUCTION_ARENAS: [(&str, &str); 2] = [
+    ("procedural_surfaces", "surface"),
+    ("procedural_curves", "curve"),
+];
+
 /// `ir` with its partial topology in the form a writer of another codec
 /// writes, and the `export:face.partial` and `export:solid.partial` losses
 /// that name what it leaves out, `form` saying what the writer writes for a
@@ -364,7 +371,9 @@ fn strings<'a>(value: &'a Json, into: &mut Vec<&'a str>) {
 
 /// Leaves out each record of a carrier arena that only `removed` referenced,
 /// and in turn each that only records left out referenced. A record that a
-/// record outside the geometry names, in `named_outside`, stays.
+/// record outside the geometry names, in `named_outside`, stays. A construction
+/// names the carrier it defines, but it does not hold it: both leave together,
+/// and stay together where another record names either.
 fn remove_unreferenced(
     geometry: &mut Topology,
     removed: &[Json],
@@ -384,6 +393,23 @@ fn remove_unreferenced(
             }
         }
     }
+    // The carrier of each construction, and the construction of each carrier.
+    let mut carrier_of: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut construction_of: BTreeMap<&str, &str> = BTreeMap::new();
+    for (arena, field) in CONSTRUCTION_ARENAS {
+        for record in arenas
+            .get(arena)
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let text = |field: &str| record.get(field).and_then(Json::as_str);
+            if let (Some(id), Some(carrier)) = (text("id"), text(field)) {
+                carrier_of.insert(id, carrier);
+                construction_of.insert(carrier, id);
+            }
+        }
+    }
     let references = |record: &'_ Json, own: Option<&str>| -> BTreeSet<String> {
         let mut found = Vec::new();
         strings(record, &mut found);
@@ -396,7 +422,14 @@ fn remove_unreferenced(
     let mut uses: BTreeMap<String, usize> = BTreeMap::new();
     let mut outgoing: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for (id, record) in &records {
-        let targets = references(record, Some(id));
+        let mut targets = references(record, Some(id));
+        // Neither of a pair counts as a use of the other.
+        for paired in [carrier_of.get(id), construction_of.get(id)]
+            .into_iter()
+            .flatten()
+        {
+            targets.remove(*paired);
+        }
         for target in &targets {
             *uses.entry(target.clone()).or_default() += 1;
         }
@@ -408,12 +441,22 @@ fn remove_unreferenced(
         .collect();
     let mut left_out: BTreeSet<String> = BTreeSet::new();
     while let Some(id) = pending.pop() {
+        let id = match carrier_of.get(id.as_str()) {
+            Some(carrier) if !left_out.contains(*carrier) => (*carrier).to_owned(),
+            _ => id,
+        };
+        let construction = construction_of.get(id.as_str()).copied();
+        let constructed = construction.is_some_and(|construction| {
+            named_outside.0.contains(construction)
+                || uses.get(construction).copied().unwrap_or(0) != 0
+        });
         let carrier = arena_of
             .get(id.as_str())
             .is_some_and(|arena| CARRIER_ARENAS.contains(arena));
         if !carrier
             || left_out.contains(&id)
             || named_outside.0.contains(&id)
+            || constructed
             || uses.get(&id).copied().unwrap_or(0) != 0
         {
             continue;
@@ -429,6 +472,7 @@ fn remove_unreferenced(
             }
             pending.push(target.clone());
         }
+        pending.extend(construction.map(str::to_owned));
     }
     let keep = |id: &str| !left_out.contains(id);
     geometry.edges.retain(|record| keep(record.id.as_str()));
