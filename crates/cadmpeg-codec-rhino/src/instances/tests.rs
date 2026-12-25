@@ -1052,7 +1052,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         &mut scan,
         1,
         nested_reference_id,
-        "nested-reference",
+        &Uuid::from_wire(nested_reference_id).to_string(),
         None,
         true,
     );
@@ -1060,7 +1060,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         &mut scan,
         2,
         world_reference_id,
-        "world-reference",
+        &Uuid::from_wire(world_reference_id).to_string(),
         Some([255, 0, 0, 0]),
         false,
     );
@@ -1102,7 +1102,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
 }
 
 #[test]
-pub(crate) fn nil_and_duplicate_reference_ids_use_distinct_record_path_segments() {
+pub(crate) fn references_with_nil_and_duplicate_ids_have_distinct_path_segments() {
     let archive = ArchiveVersion::V5;
     let member_id = [0x53; 16];
     let definition_id = [0x64; 16];
@@ -1170,11 +1170,13 @@ pub(crate) fn nil_and_duplicate_reference_ids_use_distinct_record_path_segments(
                 .clone()
         })
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(paths.len(), 4);
-    assert!(paths
-        .iter()
-        .flatten()
-        .all(|segment| segment.starts_with("record-")));
+    let keys = [
+        "nil-first",
+        "nil-second",
+        "duplicate-first",
+        "duplicate-second",
+    ];
+    assert_eq!(paths, keys.map(|key| vec![key.to_owned()]).into());
     assert_eq!(
         result
             .ir()
