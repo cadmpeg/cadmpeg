@@ -7,8 +7,9 @@ use std::fmt::Write as _;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
+use cadmpeg_ir::geometry::analytic::ParabolaCurve;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{product_quotient, Vector3};
 use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
 
@@ -177,6 +178,11 @@ impl Shapes<'_> {
             .map(cadmpeg_ir::units::FiniteVector::get)
             .or(default_range)
             .ok_or_else(|| unsupported("edge parameter interval is absent"))?;
+        let range = match geometry {
+            SolvedCurveGeometry::Parabola(parabola) => occt_parabola_range(parabola, range)
+                .ok_or_else(|| unsupported("parabola parameter outside the finite range"))?,
+            _ => range,
+        };
         self.curves.push(text);
         self.held.insert(curve.id.to_string());
         let mut children = Vec::new();
@@ -345,6 +351,14 @@ impl Shapes<'_> {
         }
         Ok(self.add(id, "Sh\n".to_owned(), faces))
     }
+}
+
+/// The OCCT parameters `u = 2ft` of the neutral `range` of `parabola`, whose
+/// focal distance is `f`.
+fn occt_parabola_range(parabola: &ParabolaCurve, range: [f64; 2]) -> Option<[f64; 2]> {
+    let focal_distance = parabola.focal_distance().get();
+    let [start, end] = range.map(|t| product_quotient([2.0, focal_distance, t], []));
+    Some([start?.get(), end?.get()])
 }
 
 fn knots(values: &[f64]) -> (String, usize) {
