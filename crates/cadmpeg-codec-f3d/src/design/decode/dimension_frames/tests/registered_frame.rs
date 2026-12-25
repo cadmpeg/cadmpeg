@@ -140,11 +140,12 @@ fn decode_measuring(
         parameter
     };
     let scope = |record_index: u32| {
-        DesignParameterScope::empty(
+        DesignParameterScope::try_empty(
             &format!("{}:scope#{record_index}", crate::ids::native_scope(STREAM)),
             DesignFeatureKind::Sketch,
             record_index,
         )
+        .unwrap()
     };
     let mut other = scope(OTHER_SCOPE);
     name_scope_references(&mut other, [MEMBER]);
