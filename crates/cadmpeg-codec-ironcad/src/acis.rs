@@ -28,8 +28,6 @@ impl AcisFailure {
 
 pub(crate) struct DecodedAcis {
     pub(crate) brep: AsmBrep,
-    /// What the integers of the extended entity prefix stored and the graph
-    /// does not state.
     pub(crate) extensions: Option<String>,
     pub(crate) unread: Option<usize>,
 }

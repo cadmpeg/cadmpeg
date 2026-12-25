@@ -21,15 +21,6 @@ use super::super::native::emit_arena;
 use super::super::native::emit_canonical_arena;
 use cadmpeg_ir::unknown::UnknownRecord;
 
-/// Retain PSB geometry, opaque metadata, thumbnails, and failed expansions,
-/// each with the arena classes its undecoded bytes can hold: a section whose
-/// compressed payload would not expand can hold model or design content, and
-/// every other retained section holds model content.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal
-/// naming the section, its declared end, and the buffer length. The declared
-/// extent is the record, so a shortened region would retain bytes the source
-/// never stated.
 pub(super) fn preserve_passthrough_sections(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,

@@ -125,14 +125,10 @@ struct Run {
 /// The pass and record that emitted each row of each arena of a graph.
 #[derive(Clone)]
 pub struct RowOrder {
-    /// The pass of the last mark.
     pass: Pass,
-    /// The order of the rows emitted since the last mark.
     key: u64,
-    /// The number of rows of each arena at the last mark.
     lens: [usize; ARENAS],
     runs: [Vec<Run>; ARENAS],
-    /// Whether an arena lost rows that an earlier mark counted.
     broken: bool,
 }
 
@@ -421,17 +417,11 @@ pub struct Decoded {
 }
 
 struct Unit {
-    /// The resource operations of its decode.
     trace: Rc<DecodeTrace>,
     stats: Stats,
-    /// Sorted record slot indices (`record.index`) of this unit's records.
     slots: Vec<usize>,
-    /// Bitmask of arenas (`0..ARENAS`) this unit emitted rows into.
     arenas_mask: u64,
-    /// Minimum run key per touched arena `(arena_idx, min_key)`.
     arena_min_keys: Box<[(u8, u64)]>,
-    /// Whether a record of the unit refers to a slot that its table does
-    /// not hold, which a later table may fill.
     open: bool,
 }
 
@@ -633,33 +623,20 @@ impl TraceSummary {
 /// The units of the last record table of one stream that a decode by unit
 /// read, and the rows of its graph.
 pub struct StreamUnits {
-    /// The record revisions of the table, in slot order.
     records: Vec<Held>,
-    /// The unit of each of `records`.
     labels: Vec<usize>,
-    /// Persistent slot-to-position map over `records`.
     slot_to_pos: PersistentSlotIndex,
     units: Vec<Option<Unit>>,
-    /// The labels of `units` that hold no unit.
     free: Vec<usize>,
-    /// Unit labels whose `open` flag is true.
     open_units: Vec<usize>,
-    /// Epoch-stamped broken-unit marks (`broken_marks[label] == epoch`).
     broken_marks: Vec<u32>,
     epoch: u32,
-    /// Additive trace totals across live units with purely additive traces.
     clean_trace_totals: TraceSummary,
-    /// Live units whose trace cannot be summarized additively.
     complex_units: BTreeSet<usize>,
-    /// Sum of `Stats` across live units.
     clean_stats: Stats,
-    /// The rows of the table's graph, while the caller keeps it.
     graph: Option<AsmBrep>,
-    /// The runs of the rows of each arena of the graph, in order.
     runs: [Vec<Run>; ARENAS],
-    /// Reusable scratch storage for record-table splicing.
     scratch_records: Vec<Held>,
-    /// Reusable scratch storage for unit-label splicing.
     scratch_labels: Vec<usize>,
 }
 
@@ -1027,9 +1004,6 @@ fn prune_and_merge_tail<T>(
     })
 }
 
-/// The rows of one arena of the last graph, `rows`, split into those that
-/// the units `clean` keep and those of the other units, each with the
-/// position of each row in the last graph and their runs.
 #[cfg(test)]
 fn prune<T>(rows: Vec<T>, runs: &[Run], clean: &[bool]) -> Result<[Merged<T>; 2], CodecError> {
     let mut counts = [0_usize; 2];

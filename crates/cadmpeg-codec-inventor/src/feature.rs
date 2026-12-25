@@ -2337,8 +2337,6 @@ impl FeatureFamily {
 #[derive(Default)]
 pub(crate) struct ProjectionIndex<'a> {
     result_model: Option<&'a CadIr>,
-    /// Models of history states, which a loft result check reads when the
-    /// final model no longer holds the faces of the loft.
     result_states: Option<&'a dyn history_views::ResultStates>,
     thread_definitions: &'a [thread::Definition],
     edge_names: HashMap<(String, u32), Option<operation::operands::GeneratedEdge>>,
@@ -2346,33 +2344,22 @@ pub(crate) struct ProjectionIndex<'a> {
     sketch_entities: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketchEntity>>,
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     parameters: HashMap<(&'a str, u32), Option<&'a crate::design::PmDcParameter>>,
-    /// The values of the parameters that one read states, by record id.
     parameter_values: HashMap<&'a str, ParameterValue>,
     sketches: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketch>>,
     sketch_ids: HashMap<&'a str, cadmpeg_ir::design::ids::SketchId>,
     sketches_by_id: HashMap<&'a str, &'a ReadSketch>,
-    /// Open sketches keyed by the native sketch record id.
     open_sketches: HashMap<&'a str, &'a ReadSketch>,
     neutral_entities: HashMap<&'a str, &'a ReadEntity>,
-    /// Sketches with a record that has no neutral entity.
     incomplete_sketches: HashSet<(&'a str, u32)>,
     directions: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcDirection>>,
     transforms: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcTransform>>,
     entity_style_links: HashSet<(&'a str, u32)>,
     work_planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
-    /// Surface-body wrappers that a new-body solid extrusion stores as its
-    /// result.
     solid_wrappers: HashMap<(&'a str, u32), u64>,
-    /// History position of each feature record.
     positions: HashMap<(&'a str, u32), u64>,
     profiles: profile::ProfileIndex<'a>,
-    /// Profile sketch ordinal of each sheet-metal plate, from the face label
-    /// whose participants are that sketch and that plate.
     plate_sketches: HashMap<(&'a str, u32), u32>,
-    /// Operation records, before the body map resolves their operands.
     operations: std::cell::RefCell<BTreeMap<String, operation::Operation>>,
-    /// The selections of refused lofts and sweeps that the profile joins
-    /// resolved, by the id of the selection record that states each.
     selection_reads: std::cell::RefCell<BTreeMap<String, loft_sweep::ResolvedSelection>>,
 }
 
@@ -3727,7 +3714,6 @@ const PROFILE_SELECTION_REGION: u32 = 0x8000_0000;
 struct BoundaryProfile<'a> {
     selections: Vec<String>,
     links: Vec<u32>,
-    /// Per selection: whether it is an inner loop of the region before it.
     inner: Vec<bool>,
     sketch: &'a crate::sketch::PmDcSketch,
     sketch_id: cadmpeg_ir::design::ids::SketchId,
@@ -4330,9 +4316,6 @@ fn is_bent_plate(source: &PmDcFeature) -> bool {
         .any(|slot| source.slot_is_set(*slot))
 }
 
-/// A sheet-metal plate without a bend: the profile of its face sketch,
-/// thickened by the slot-3 parameter from the sketch plane along the sketch
-/// normal, or against it when the slot-2 Boolean is true.
 fn project_plate(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -4454,8 +4437,6 @@ struct ExtrusionSideSlots {
     length: usize,
     taper: usize,
     point: Option<usize>,
-    /// The body-selection slot that holds a To Next terminator. The second
-    /// side has none that a stored file settles.
     terminator: Option<usize>,
 }
 
@@ -5555,8 +5536,6 @@ pub(crate) mod tests {
     use cadmpeg_ir::scalar::{Angle, Length};
     use std::collections::BTreeMap;
 
-    /// Builds a feature whose first result slot is an object collection of
-    /// `items`.
     fn object_collection_result(items: &[u32]) -> (PmDcFeature, [PmDcFeatureProperty; 2]) {
         let properties = [
             test_property(
@@ -5796,8 +5775,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// The payload of a feature label owned by the record at `owner_ordinal`
-    /// that lists the records `participants`.
     pub(super) fn label_payload(
         save_version_major: u8,
         owner_ordinal: u32,

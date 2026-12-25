@@ -15,7 +15,6 @@ use cadmpeg_test_support::bytes::push_fields;
 const FRAME: [u8; 16] = [
     0x08, 0xdb, 0x93, 0xdc, 0xc1, 0x49, 0xf2, 0x6f, 0xf2, 0x29, 0xec, 0xb1, 0x80, 0x4d, 0x97, 0x84,
 ];
-/// The segment major version of the admitted body grammar.
 const VERSION: u8 = 19;
 
 fn reference(index: u32) -> [u8; 4] {
@@ -54,7 +53,6 @@ fn a_frame_that_breaks_the_grammar_is_refused() {
     assert!(!admitted(FRAME, &frame(4.0, 2.0, 0), VERSION));
 }
 
-/// Record ordinal of the frame in the synthetic sketch.
 const FRAME_ORDINAL: u32 = 20;
 const GROUP_ORDINAL: u32 = 21;
 const FRAME_INDEX: u32 = FRAME_ORDINAL + 1;

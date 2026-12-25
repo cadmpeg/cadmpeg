@@ -45,13 +45,9 @@ use crate::units::UnitVector3;
 enum Locus {
     Point(Vector3),
     Direction(Vector3),
-    /// A point on the line and its unit direction.
     Line(Vector3, Vector3),
-    /// A point on the plane and its unit normal.
     Plane(Vector3, Vector3),
-    /// The center and the unit axis of a circle or of a surface of revolution.
     Round(Vector3, Vector3),
-    /// The origin and the unit x, y, and z axes.
     Frame(Vector3, [Vector3; 3]),
 }
 
@@ -66,10 +62,7 @@ type Residuals = Vec<(f64, Measure)>;
 struct Reader<'a, 'v> {
     index: &'v DesignRecords<'a>,
     chain: Vec<&'a DesignConfiguration>,
-    /// The configuration whose value is read; `None` is `resolved`.
     configuration: Option<&'a str>,
-    /// The map from the construction's frame into its definition's frame in
-    /// the configuration read, where it is known and rigid.
     frame: Option<Placement>,
     current: &'v OnceCell<StateTopology<'a>>,
 }
@@ -268,7 +261,6 @@ fn direction(locus: Locus) -> Option<Vector3> {
     }
 }
 
-/// The angle between two undirected directions, in [0, π/2].
 fn skew(first: Vector3, second: Vector3) -> f64 {
     first.cross(second).norm().min(1.0).portable_asin()
 }
@@ -459,7 +451,6 @@ impl Reader<'_, '_> {
                 let (first, second) = (direction(subject)?, direction(reference)?);
                 let planar = |locus: Locus| matches!(locus, Locus::Plane(..) | Locus::Frame(..));
                 let linear = |locus: Locus| matches!(locus, Locus::Line(..) | Locus::Direction(_));
-                // A plane perpendicular to a line has its normal along it.
                 if (planar(subject) && linear(reference)) || (linear(subject) && planar(reference))
                 {
                     return angle(skew(first, second));

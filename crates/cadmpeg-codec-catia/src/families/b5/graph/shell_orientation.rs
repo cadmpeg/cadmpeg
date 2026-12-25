@@ -70,8 +70,6 @@ fn roster(payload: &[u8]) -> Option<Vec<(u32, i16)>> {
         .collect()
 }
 
-/// Return the sense of each face with one signed roster member, relative to the
-/// normal `∂P/∂U × ∂P/∂V` of its native surface chart.
 pub(super) fn chart_senses(bytes: &[u8], frames: &[ObjectFrame]) -> BTreeMap<u32, Sense> {
     chart_senses_of_frames(bytes, frames.iter())
 }

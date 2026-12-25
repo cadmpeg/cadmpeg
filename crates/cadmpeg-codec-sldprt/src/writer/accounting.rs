@@ -209,45 +209,25 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Unwritten {
-    /// A position states no value.
     NoValue,
-    /// The attribute is attached to a part element; SLDPRT metadata records
-    /// belong to the document.
     EntityTarget,
-    /// No SLDPRT metadata record has the attribute's name.
     UnknownName,
-    /// A value has a type, count or range its record cannot hold.
     Unrepresentable,
     /// An integer is wider than its record's 32-bit field (§3.4,
     /// `export:value.unwritable`).
     TooWide,
-    /// The exporter cannot add, regenerate or edit this record in place.
     NoSerializer,
-    /// The attribute's retained source position does not hold its record.
     RetainedMismatch,
-    /// A saved property the exporter cannot serialize; its carrier is
-    /// written as stored, or no carrier row is written.
     SavedProperty,
-    /// A retained record the document no longer states; its bytes are kept.
     Removed,
-    /// The record's retained member is written as stored: the source holds
-    /// it in more than one member, unnamed, or with bytes its envelope
-    /// member does not hold.
     OwnerCarried,
-    /// The source fidelity holds no bytes of the record's member.
     OwnerUnavailable,
-    /// The record's member is generated from other records, which replace
-    /// the patched member.
     OwnerRegenerated,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Held {
-    /// The record as the source file stores it: the attribute's edit is
-    /// dropped (`export:edit.dropped`).
     Source,
-    /// No record: the attribute was added, or its record is generated
-    /// (`writer.attributes-omitted`).
     Nothing,
 }
 

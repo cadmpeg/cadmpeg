@@ -754,8 +754,6 @@ macro_rules! declare_home_arenas {
                 })*
             }
 
-            /// The id of the record at `index` of the arena whose wire key is
-            /// `arena`.
             pub(crate) fn id_at(&self, arena: &str, index: usize) -> Option<String> {
                 $(if arena == stringify!($field) {
                     return self
@@ -1014,20 +1012,16 @@ macro_rules! declare_topology {
         }
 
         impl Topology {
-            /// Borrow every arena in canonical identity order.
             pub(crate) fn sorted(&self) -> SortedTopology<'_> {
                 SortedTopology { $($field: sorted_model_value!(self, $field),)* }
             }
 
-            /// The id of each record of each arena.
             pub(crate) fn identities(&self) -> Vec<&str> {
                 let mut ids = Vec::new();
                 $(ids.extend(self.$field.iter().map(crate::schema::ArenaRecord::record_identity));)*
                 ids
             }
 
-            /// Visits the id and structural JSON value of each record whose id
-            /// `wanted` selects, dropping each value before visiting the next.
             pub(crate) fn visit_projected_records<'a>(
                 &'a self,
                 ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1059,7 +1053,6 @@ macro_rules! declare_topology {
                 self.append_arenas(&mut other);
             }
 
-            /// The records of this topology whose identity `ids` holds.
             pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
                 self.repro_select_arenas(ids)
             }
@@ -1982,7 +1975,6 @@ macro_rules! declare_model_wire {
         }
 
         impl Model {
-            /// Borrow every arena the wire carries in canonical identity order.
             pub(crate) fn sorted(&self) -> SortedModel<'_> {
                 SortedModel { $($field: sorted_model_value!(self, $field),)* }
             }
@@ -2325,7 +2317,6 @@ impl ProceduralCarrierError {
 
 /// Procedural construction identities mapped to their unique owning carrier.
 pub struct ProceduralOwners<'a, Id> {
-    /// `None` marks a construction that more than one carrier names.
     owners: HashMap<&'a str, Option<&'a Id>, FastBuildHasher>,
 }
 
@@ -2792,19 +2783,13 @@ impl Serialize for ProcessWrite<'_> {
 
 #[derive(Clone, Copy)]
 enum NativeText<'a, 'input> {
-    /// Each record through its own `Serialize`, for any serializer.
     Records,
-    /// Each record's stored text, for a pretty canonical JSON writer with
-    /// this depth admission.
     Stored(crate::hash::finite_json::admission::CanonicalAdmission<'a, 'input>),
 }
 
 enum NativeWrite<'a> {
-    /// Each record through its own `Serialize`, for any serializer.
     Records(&'a Native),
-    /// Borrowed records sorted in canonical identity order, for any serializer.
     SortedRecords(crate::native::SortedNative<'a>),
-    /// Each record's stored text, for a pretty canonical JSON writer.
     Pretty(crate::hash::PrettyNative<'a, 'a>),
 }
 
@@ -2855,9 +2840,6 @@ impl CadIr {
         self.serialize_wire(serializer, NativeText::Records)
     }
 
-    /// [`Self::serialize_erased`] for a pretty canonical JSON writer: each
-    /// native record writes its stored text without a parse, at the depth
-    /// `admission` admits.
     pub(crate) fn serialize_pretty_erased(
         &self,
         serializer: cadmpeg_core::serde_erase::SerAdapter<'_>,
@@ -3617,7 +3599,6 @@ impl SourceMeta {
         }
     }
 
-    /// The complete source identity: format plus classified layers, if any.
     #[must_use]
     pub(crate) const fn classification(&self) -> &FormatIdentity<DialectLayers> {
         &self.identity

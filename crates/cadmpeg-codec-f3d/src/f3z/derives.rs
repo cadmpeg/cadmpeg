@@ -39,15 +39,9 @@ struct Document {
 
 #[derive(Default)]
 pub(super) struct Followed {
-    /// The model root's member path.
     root: String,
-    /// The derive records of each member that holds one, with the target
-    /// member of each, by member path.
     documents: BTreeMap<String, Vec<(DesignExternalDerive, String)>>,
-    /// The identity of each followed source member.
     identities: BTreeMap<String, ExternalDocument>,
-    /// The definition and placement scope of each source member that the
-    /// merge read.
     merged: BTreeMap<String, (ProductDefinitionId, String)>,
 }
 

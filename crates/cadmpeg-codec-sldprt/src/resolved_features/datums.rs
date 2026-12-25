@@ -58,7 +58,6 @@ pub(crate) struct Plane {
 /// (`sldprt.md` §2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PlaneDataForm {
-    /// Every form that reads at the token gives the frame.
     #[default]
     Agreed,
     /// The 121-byte matrix form and the 97-byte fixed form read different
@@ -75,9 +74,7 @@ pub(crate) struct PlaneFace {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PlaneFaceIdentity {
-    /// A legacy face alias: its type identity and its owner identifier.
     Alias { identity: u32, owner: u32 },
-    /// The local ids of a surface-component path.
     Components(Vec<u32>),
 }
 
@@ -95,9 +92,7 @@ pub(crate) struct Offset {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum OffsetReference {
-    /// The reference plane of a history record.
     Plane(String),
-    /// A plane of no feature, by its frame.
     Support(PlaneFrame),
     Face(PlaneFace),
 }
@@ -309,8 +304,6 @@ pub(crate) fn place_chains<F: Copy>(
 }
 
 const OFFSET_FRAME_TOLERANCE: f64 = 1.0e-8;
-/// The sine of the angle whose cosine is `1 - 1e-8`: the normals of two
-/// parallel stored frames.
 pub(super) const PARALLEL_NORMAL_SINE: f64 = 1.414_213_558_837_556e-4;
 
 fn same_scalar(left: f64, right: f64) -> bool {
@@ -348,11 +341,8 @@ pub(crate) fn same_plane(
 /// places from its source plane and `D1` (`sldprt.md` §2).
 #[derive(Debug, PartialEq)]
 enum StoredOffsetSide {
-    /// A frame parallel to the source plane at `D1` from it: the signed `D1`.
     Stated(Length),
-    /// No stored frame, or the source plane's own frame: no side.
     Unstated,
-    /// A frame that is not the placed plane, and what differs.
     Contradicted(&'static str),
 }
 
@@ -394,9 +384,7 @@ struct Node<'a> {
     history: usize,
     ordinal: u64,
     principal: bool,
-    /// The frame of a principal plane, or of a plane of no offset.
     base: Option<PlaneFrame>,
-    /// The distance and the reference of an offset plane.
     offset: Option<(Length, Option<Reference>)>,
     plane: Option<&'a Plane>,
 }
@@ -819,11 +807,8 @@ impl<'a> Nodes<'a> {
 
 struct UnboundPlane {
     index: usize,
-    /// The magnitude of its stored distance.
     distance: f64,
     stored: (Point3, Vector3),
-    /// For each plane, its first matching candidate and the signed distance
-    /// from that candidate.
     found: HashMap<usize, (usize, f64)>,
 }
 

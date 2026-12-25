@@ -717,10 +717,6 @@ fn a_legacy_relation_whose_only_child_pointer_dangles_marks_its_parent_face_part
     );
 }
 
-/// Decodes `file`, a legacy single-parent relation at DE 9 one of whose
-/// children bounds no hole, and returns the roles of the relation face's
-/// loops and the message of the one charge that names the loop at
-/// `lost_slot`.
 fn legacy_face_with_a_lost_hole(
     file: Vec<u8>,
     lost_slot: usize,

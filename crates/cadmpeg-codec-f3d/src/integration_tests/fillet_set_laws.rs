@@ -30,7 +30,6 @@ fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
     (ir, stated, assumed)
 }
 
-/// The document, the sets of its one Fillet, and every loss.
 fn read(bytes: &[u8]) -> (Value, Vec<Value>, Vec<LossNote>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

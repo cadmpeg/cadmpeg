@@ -709,9 +709,6 @@ fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
     )))
 }
 
-/// One note naming each typed feature of kind `kind` whose
-/// `Sketch` pick's closed regions differ from the profile loops the decoder
-/// resolved from the stored records, with how they differ (§6 "Sources").
 pub(super) fn profile_differs(
     code: SldprtLossCode,
     kind: &str,
@@ -905,8 +902,6 @@ mod tests {
     use super::super::sketch::selection;
     use crate::loss::SldprtLossCode;
 
-    /// The profile note names an extrude that picks its whole sketch, and
-    /// not one whose caps replaced that pick with the regions they bound.
     #[test]
     fn the_profile_note_leaves_out_an_extrude_whose_caps_pick_its_regions() {
         let mut ir = cube();

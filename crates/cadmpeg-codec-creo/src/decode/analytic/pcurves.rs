@@ -116,7 +116,6 @@ impl<'a> ModelSurfaceIndex<'a> {
 }
 
 pub(in crate::decode) struct ModelSurfacePositions {
-    /// `None` marks an identity that two or more surfaces carry.
     positions: HashMap<(u32, usize), Option<usize>>,
 }
 
@@ -1318,7 +1317,6 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         {
             paths.push(path);
         }
-        // Only the binary layouts round a stored sample.
         let endpoint_tolerance = if matches!(
             scan.framing.layout,
             crate::container::Layout::LegacyAscii(_)
@@ -1812,7 +1810,6 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             }
             Ok(false)
         };
-        // The endpoints of a sampled path state no chord carrier.
         let sampled_curve_ids: BTreeSet<u32> = scan
             .curves
             .two_chart_pcurves

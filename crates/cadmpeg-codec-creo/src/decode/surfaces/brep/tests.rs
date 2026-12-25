@@ -1400,9 +1400,6 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
     }
 }
 
-/// Transfer curve 7, whose chart paths `samples` lie on faces 10 and 11, with
-/// both paths charged as unresolved before the transfer. The curve must get a
-/// solved spline carrier that withdraws both losses.
 fn assert_sampled_curve_transfer_withdraws_losses(
     surfaces: [(crate::surface::SurfaceKind, SolvedSurfaceGeometry); 2],
     samples: Vec<[[f64; 2]; 2]>,

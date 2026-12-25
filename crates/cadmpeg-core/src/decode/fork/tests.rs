@@ -19,11 +19,8 @@ enum Op {
     Entities(u64),
     Retain(u64),
     Expanded(u64),
-    /// Enter this many nesting levels, then leave them.
     Nest(u64),
-    /// Read the retained allowance and keep `bytes` when it affords them.
     Enrich(u64),
-    /// Read the exact retained bytes available.
     Available,
     Optional(u64, u64),
     Input(u64),
@@ -227,9 +224,6 @@ fn random_items_and_limits_match_the_items_run_in_order() {
     }
 }
 
-/// Item `n` keeps `n + 1` entities: a fork that cannot draw them from the
-/// pool does not commit, so the forks together never hold more than the
-/// session had left.
 #[test]
 fn forks_draw_their_charges_from_one_pool() {
     let arena = DecodeArena::new();
@@ -510,7 +504,6 @@ fn concurrent_transactions_never_hold_more_than_the_session_had_left() {
     assert_eq!(ctx.resource_refusal(), None);
 }
 
-/// Items run through transactions that keep or roll back their charges.
 #[test]
 fn random_transactions_match_the_items_run_in_order() {
     let mut random = Random(0x7a11);

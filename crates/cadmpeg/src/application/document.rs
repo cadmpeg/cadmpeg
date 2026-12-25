@@ -48,12 +48,8 @@ impl From<LoadReports<'_>> for OwnedLoadReports {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DocumentEdit {
-    /// `edit --set` of these parameters.
     Parameters(Vec<String>),
-    /// `edit --config` of this configuration.
     Configuration(String),
-    /// The content of a CADIR input differs from the digest its decode
-    /// sidecar records.
     Recorded,
 }
 
@@ -76,36 +72,25 @@ pub(crate) struct LoadedDocument {
     pub(crate) read_report: Option<DecodeReport>,
     pub(crate) rendering: Option<Rendering>,
     pub(crate) bounds_clean: bool,
-    /// The change a command made to `ir` after the load.
     edit: Option<DocumentEdit>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum LoadOrigin {
-    /// The document was loaded without native decode metadata.
     Neutral,
     /// The document was loaded from CADIR text without a matching sidecar,
     /// and the read retained the text of the parts it gave up (§3.3).
     Read {
-        /// The read's report, for the sidecar of a document written from it.
         report: DecodeReport,
-        /// The text of each given-up part.
         fidelity: Box<SourceFidelity>,
     },
-    /// Decode metadata restored from a neutral document sidecar.
     Restored {
-        /// What the decoder transferred and omitted.
         report: SidecarReport,
-        /// Decode-time annotations and retained native records.
         fidelity: Box<SourceFidelity>,
     },
-    /// The document was produced by a native decoder.
     Decoded {
-        /// How the native decoder was selected.
         selection: Selection,
-        /// What the decoder transferred and omitted.
         report: DecodeReport,
-        /// Decode-time annotations and retained native records.
         fidelity: Box<SourceFidelity>,
     },
 }

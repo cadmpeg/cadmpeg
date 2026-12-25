@@ -62,9 +62,7 @@ pub(super) fn listed<'i>(ids: impl IntoIterator<Item = &'i str>) -> String {
 }
 
 enum ValueFormat<'a> {
-    /// The text that the source states.
     Text(&'a str),
-    /// The format of the one presentation that depicts the dimension.
     Number { decimals: u8, trimmed: bool },
 }
 
@@ -74,22 +72,14 @@ struct Writer<'b, 'a> {
     contexts: PmiContexts<'a>,
     aspects: Aspects,
     charges: Charges<'a>,
-    /// The record of each written annotation.
     records: HashMap<&'a str, Ref>,
-    /// The shape that each written annotation is of.
     shapes: HashMap<&'a str, Ref>,
-    /// The native options that are written.
     options: HashSet<(&'a str, &'static str)>,
-    /// The value format of each dimension, and the text that is written.
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
-    /// The faces of each surface.
     surfaces: HashMap<&'a str, Vec<FaceId>>,
-    /// The annotations whose definition is assumed.
     assumed: HashSet<&'a str>,
-    /// The names of the datum systems of each shape.
     systems: HashSet<(Ref, String)>,
-    /// The presentations that are items of a sheet or a view.
     drawn: Vec<DrawingPlacement<'a>>,
 }
 

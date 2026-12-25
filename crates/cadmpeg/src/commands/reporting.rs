@@ -204,12 +204,8 @@ pub(super) fn print_fidelity_summary(summary: &FidelitySummary) {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Outputs<'a> {
-    /// The command writes no file.
     None,
-    /// The paths a dry-run would write, the decode sidecar included. Empty
-    /// when the dry-run names no file.
     Planned(&'a [String]),
-    /// The files the command wrote. Empty when it wrote to standard output.
     Written(&'a [WrittenOutput]),
 }
 
@@ -227,8 +223,6 @@ pub(crate) struct WrittenOutput {
 }
 
 impl WrittenOutput {
-    /// The files `artifact` names, in the plan's output order, then the
-    /// decode sidecar.
     pub(crate) fn of(artifact: &EmittedArtifact) -> Vec<Self> {
         let EmittedArtifact::File { written, sidecar } = artifact else {
             return Vec::new();
@@ -260,11 +254,8 @@ pub(crate) enum CommandReportBody<'a> {
         load: crate::application::document::LoadReports<'a>,
         check_report: Option<&'a ValidationReport>,
         export: Option<&'a ExportReport>,
-        /// The command ran with `--dry-run`.
         dry_run: bool,
-        /// The files the command wrote or plans to write.
         outputs: Outputs<'a>,
-        /// The `edit` command's applied changes and their impact.
         edit: Option<&'a serde_json::Value>,
     },
     Refused(
@@ -272,7 +263,6 @@ pub(crate) enum CommandReportBody<'a> {
         Option<crate::application::document::LoadReports<'a>>,
         bool,
     ),
-    /// An operational failure, with its message, on a dry-run or not.
     Failed(&'a str, bool),
 }
 
@@ -294,7 +284,6 @@ pub(super) struct Reports<'a> {
 }
 
 impl CommandReportBody<'_> {
-    /// Returns the reports with their command status.
     pub(super) fn payload(&self) -> Payload<'_, Reports<'_>> {
         match self {
             Self::Ok {
@@ -482,7 +471,6 @@ impl<T: ReportBody + ?Sized> ReportBody for &T {}
 pub(crate) enum Payload<'a, P: ReportBody> {
     Ok(P),
     Refused(P, &'a ConversionRefusal),
-    /// An operational failure and its message.
     Failed(P, &'a str),
 }
 

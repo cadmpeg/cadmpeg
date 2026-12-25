@@ -79,16 +79,10 @@ struct Isoline<'a> {
     knots: &'a [f64],
     degree: usize,
     domain: [f64; 2],
-    /// The poles contracted with the fixed parameter's basis values, along
-    /// the isoline.
     controls: Controls,
-    /// The poles contracted with the fixed parameter's basis derivatives.
     across: Controls,
-    /// Starting global pole index stored in `controls[0]` / `across[0]`.
     pole_offset: usize,
-    /// Total number of global poles along the isoline.
     pole_count: usize,
-    /// Whether the isoline runs along `u`.
     along_u: bool,
     kind: ControlKind,
     twice_across: Option<Vec<[f64; 4]>>,
@@ -96,9 +90,7 @@ struct Isoline<'a> {
     periodic: bool,
     placement: Placement,
     last_span: Cell<Option<usize>>,
-    /// The power form of the last span a sample of degree at most three read.
     span_power: RefCell<Option<SpanPower>>,
-    /// Optional chart-level precomputed span bases indexed by `span - degree`.
     span_bases: Option<&'a [Option<SpanBasis>]>,
 }
 
@@ -1442,20 +1434,12 @@ impl<'a> Isoline<'a> {
 struct SpanPower {
     span: usize,
     degree: usize,
-    /// Whether the span's knots and coefficients admit the power form.
     usable: bool,
     low: f64,
-    /// The reciprocal of the span's width.
     scale: f64,
-    /// The placed reference point.
     reference: [f64; 3],
-    /// The coefficients of the controls less the reference, lowest power
-    /// first, by lane.
     point: [[f64; 4]; 4],
-    /// The coefficients of the derivative of [`Self::point`] in `s`.
     along: [[f64; 4]; 3],
-    /// The coefficients of the partials across the isoline less the
-    /// reference.
     across: [[f64; 4]; 4],
 }
 
@@ -1466,8 +1450,6 @@ const SPAN_POWER_RANGE: [f64; 2] = [
     f64::from_bits((1023 + 500) << 52),
 ];
 
-/// The B-spline basis functions of a span, in power form in the span
-/// fraction, by function.
 pub(crate) type SpanBasis = [[f64; 4]; 4];
 
 pub(crate) fn span_basis_table(
@@ -1505,9 +1487,6 @@ thread_local! {
         const { RefCell::new([None; SPAN_BASIS_SLOTS]) };
 }
 
-/// Closed-form exact integer power-basis matrix for degree-1 spans and
-/// Bezier degree-2/3 spans, skipping the thread-local `SPAN_BASES` hash
-/// lookup while keeping the exact same knot range admission check.
 #[inline]
 fn bezier_span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis> {
     let in_range = |value: f64| {
@@ -1570,9 +1549,6 @@ fn bezier_span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBa
     }
 }
 
-/// The basis of `span` of `degree` in power form in the fraction
-/// `(s - knots[span]) / (knots[span + 1] - knots[span])`, or `None` where
-/// the knots are too extreme or too uneven for the power form.
 fn span_basis(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis> {
     if degree > 3 {
         return None;
@@ -2247,15 +2223,11 @@ pub(crate) struct AffineColumn<'a, 'b> {
 }
 
 struct AffineSpan {
-    /// The placed point at `low` and its increment over the span.
     point: Point3,
     rise: Vector3,
-    /// The placed partial across the isoline at `low` and its increment.
     across: Vector3,
     turn: Vector3,
-    /// The placed partial along the isoline, which does not vary.
     along: Vector3,
-    /// Whether the isoline runs along `u`.
     along_u: bool,
     normal_scale: f64,
     point_scale: f64,
@@ -2442,15 +2414,6 @@ impl AffineSpan {
     }
 }
 
-/// Mean length of the segment from `a` to `b`. Project onto its direction:
-/// the primitive of `sqrt(x² + h²)` is `(x r + h² asinh(x/h))/2`, with
-/// `r = sqrt(x² + h²)`. Set `s = |a| + |b|`, `d = |b-a|`, `z = d/s` and
-/// `k = (|b|-|a|)/d`. The asinh difference is `2 atanh(z)`, the difference
-/// of `x r` is `d s (1+k²)/2`, and `4 h² = s² (1-z²)(1-k²)`.
-/// This avoids subtracting nearly equal primitives. For small z the error
-/// in k is attenuated by `1 - (1-z²) atanh(z)/z = O(z²)`. Near a reversal
-/// the derivative of atanh grows without bound. Leave that case to the
-/// adaptive rule, which also handles a collapsed ruling or an apex.
 fn mean_length(start: Vector3, end: Vector3) -> Option<f64> {
     let (r0, r1) = (start.norm(), end.norm());
     let s = r0 + r1;
@@ -2522,8 +2485,6 @@ pub(crate) fn nurbs_surface_partials_fast(
     nurbs_surface_partials_fast_with_hint(eval, surface, u, v, domain, placement, &mut None)
 }
 
-/// [`nurbs_surface_partials_fast`] using a mutable `(u_span, v_span)` hint
-/// for sequential Newton steps.
 #[cfg(test)]
 pub(crate) fn nurbs_surface_partials_fast_with_hint(
     eval: &Eval<'_, '_>,
@@ -3776,13 +3737,9 @@ pub(crate) struct PcurveSpanPower {
     scale: f64,
     degree: usize,
     reference: [f64; 2],
-    /// `[u_off, v_off]` polynomial coefficients in `tau`, lowest power first.
     point: [[f64; 2]; 4],
-    /// First derivative of `point` with respect to parameter `t`.
     along: [[f64; 2]; 3],
-    /// Conservative L1 magnitude bounds for derivative cancellation checks.
     along_bound: [f64; 2],
-    /// Precomputed `8 * eps * |ref| + point_bound`.
     point_err_floor: [f64; 2],
     bound_flags: u8,
     last_span: bool,
@@ -4110,17 +4067,11 @@ pub(crate) struct CurveSpanPower {
     degree: usize,
     rational: bool,
     reference: [f64; 3],
-    /// `[x_off, y_off, z_off, w]` polynomial coefficients in `tau`, lowest power first.
     point: [[f64; 4]; 4],
-    /// Derivative of `point` with respect to parameter `t`.
     along: [[f64; 4]; 3],
-    /// Conservative L1 magnitude bounds for cancellation checks.
     point_bound: [f64; 4],
     along_bound: [f64; 4],
-    /// Precomputed `8 * eps * |ref[axis]| + point_bound[axis]`.
     point_err_floor: [f64; 3],
-    /// Bitmask of nonzero bounds: bits `0..3` = `point_bound[0..3]`,
-    /// bits `3..6` = `along_bound[0..3]`, bit `6` = `along_bound[3]`.
     bound_flags: u8,
     min_weight: f64,
     last_span: bool,
@@ -4823,13 +4774,9 @@ pub(crate) const CURVE_SPAN_CACHE_LIMIT: usize = 64;
 
 #[derive(Debug)]
 pub(crate) enum CurveSpanCache {
-    /// Curve degree outside `1..=3` or not an evaluated NURBS curve.
     None,
-    /// Single-span degree `1..=3` NURBS built lazily on first evaluation.
     Single(std::sync::OnceLock<Box<CurveSpanPower>>),
-    /// Multi-span curve with at most [`CURVE_SPAN_CACHE_LIMIT`] spans, each built lazily on first access.
     Table(Box<[std::sync::OnceLock<Box<CurveSpanPower>>]>),
-    /// Curve with more than [`CURVE_SPAN_CACHE_LIMIT`] spans; callers use a stack-local slot.
     Unindexed,
 }
 
@@ -5043,11 +4990,6 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
     nurbs_curve_point_and_tangent_fast(eval, curve, t, placement)
 }
 
-/// Evaluate model-space points and first derivatives across `K` ordered nodes
-/// inside one knot span with a single span lookup, `CurveSpanCache::with_span`
-/// borrow, and `WorkBudget` charge. Returns `Ok(None)` without charging if the
-/// nodes span multiple spans, lack a usable power form, or cannot afford the
-/// batch charge.
 #[cfg(test)]
 pub(crate) fn nurbs_curve_points_and_tangents_batch_cached<const K: usize>(
     eval: &Eval<'_, '_>,
@@ -5109,9 +5051,6 @@ pub(crate) fn nurbs_curve_points_and_tangents_batch_cached<const K: usize>(
     Ok(Some(out))
 }
 
-/// Evaluate curve speeds `|C'(t)|` across `K` ordered nodes inside one knot
-/// span with a single `cache` lookup, `SoA` Horner loop, and `WorkBudget`
-/// charge.
 pub(crate) fn nurbs_curve_speeds_batch_cached<const K: usize>(
     eval: &Eval<'_, '_>,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,

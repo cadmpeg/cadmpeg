@@ -458,8 +458,6 @@ fn representation_features_need_the_design_class() {
     );
 }
 
-/// The fixture with definitions `generated-<i>`, each generated from the one
-/// of the index `factory` gives it.
 fn generated(count: usize, factory: impl Fn(usize) -> Option<usize>) -> CadIr {
     let key = |index: usize| definition(&format!("generated-{index:06}"));
     let mut ir = assembly();

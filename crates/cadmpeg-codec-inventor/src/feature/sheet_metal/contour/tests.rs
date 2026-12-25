@@ -32,7 +32,6 @@ fn not_boolean() -> Kind {
     }
 }
 
-/// The operands of `fixture` with replaced length and direction readers.
 fn operands_with(
     fixture: &ContourFixture,
     length: impl Fn(PmDcReference) -> Option<Length>,

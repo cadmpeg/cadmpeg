@@ -37,7 +37,6 @@ fn head(block: bool) -> Vec<u8> {
     bytes
 }
 
-/// Seven references and one null reference.
 fn slots(bytes: &mut Vec<u8>, typed: bool) {
     for target in 30_u64..38 {
         if target == 34 {

@@ -141,7 +141,6 @@ fn stated_box(height: f64, offset_x: f64, offset_y: f64) -> Stated {
     })
 }
 
-/// A torus of 40 mm and 10 mm whose placement record is 255.
 fn torus(position: DesignTorusPosition) -> DesignTorusPrimitive {
     let positive = |value| cadmpeg_ir::scalar::PositiveReal::new(value).unwrap();
     DesignTorusPrimitive {
@@ -189,7 +188,6 @@ fn a_torus_lies_in_the_support_frame_that_its_scope_names() {
         }
     );
     assert!(primitive.source_settings.is_empty());
-    // The support turns y to -z and z to y, and starts at (1, 2, 3) mm.
     let placement = primitive.placement.as_ref().unwrap();
     assert_eq!(names(reference(&placement.inputs[0])), [255]);
     let frame = placement.resolved.as_ref().unwrap();
@@ -226,7 +224,6 @@ fn a_torus_states_the_centre_circle_of_its_position() {
             .any(|mark| mark.field == "value.shape.value.radii.0"));
     }
 
-    // The tube fills the measured circle: no centre circle remains.
     let mut stored = torus(DesignTorusPosition::Inside);
     stored.minor_diameter = stored.major_diameter;
     let stated = stated_torus(stored, vec![placement()]);
@@ -320,8 +317,6 @@ fn a_box_reads_its_placement_before_its_owners_whatever_the_target_group_positio
     }
 }
 
-/// A 2 by 3 by 4 box offset by `offset_x` along the x axis of a stored frame
-/// that lies in the support frame of `placement`, whose record is 255.
 fn supported_box(offset_x: f64, placement: Option<DesignPlacementConstruction>) -> Stated {
     let mut stored: DesignBoxPrimitive = json::from_value(cadmpeg_core::json!({
         "length":2.0,"length_record_index":61,"length_offset":0,

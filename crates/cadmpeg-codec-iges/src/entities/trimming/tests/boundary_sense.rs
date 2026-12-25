@@ -70,9 +70,6 @@ fn same_parameter_point(left: [f64; 2], right: [f64; 2]) -> bool {
         && (left[1] - right[1]).abs() <= EPS_PARAMETER_POINT
 }
 
-/// The face traces the counterclockwise unit square in parameter space: each
-/// coedge's uses form one chain from the end of the previous coedge, and the
-/// reversed third coedge runs from `(1, 1)` to `(0, 1)`.
 fn assert_unit_square_chain(ir: &CadIr) {
     let coedges = loop_coedges(ir);
     assert_eq!(coedges.len(), 4);

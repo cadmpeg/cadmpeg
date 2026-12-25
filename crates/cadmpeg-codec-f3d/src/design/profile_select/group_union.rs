@@ -12,15 +12,6 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 use std::collections::HashSet;
 
-/// Remove and return the region that a group's first stored region added
-/// when the regions its further stored regions added are the atomic regions
-/// of that first region.
-///
-/// `regions[group_start..first_end]` are the regions the first stored region
-/// added, and `regions[first_end..]` the regions the further stored regions
-/// added. The first region is removed only when it added exactly one region,
-/// the further regions added at least two, and the further regions have the
-/// outline of the first region.
 pub(super) fn remove_union_first_region(
     regions: &mut Vec<SketchProfileRegion>,
     group_start: usize,
@@ -33,18 +24,6 @@ pub(super) fn remove_union_first_region(
     (further.len() >= 2 && boundaries_agree(first, further)).then(|| regions.remove(group_start))
 }
 
-/// Whether the further regions of a group are the atomic regions of its first
-/// stored region when that region's loop resolves to no face of the Sketch.
-///
-/// `further` are the regions the further stored regions resolve to, each
-/// distinct region counted once, and `first` names the curve of each entry of
-/// the first region's single exterior loop with the entry's piece ordinal and
-/// piece count. The further regions are at least two, no region has holes,
-/// and the directed outer intervals of the further regions remain after
-/// opposite uses of the same interval cancel. At least one interval remains,
-/// and every remaining interval belongs to a curve that `first` names. The
-/// piece that each entry of `first` names lies on the remaining intervals, as
-/// a coincident curve does.
 pub(super) fn further_regions_compose_first(
     further: &[SketchProfileRegion],
     first: &[(SketchEntityId, [u32; 2])],
@@ -79,13 +58,6 @@ pub(super) fn further_regions_compose_first(
     )
 }
 
-/// Whether whole-loop `further` regions are the atomic regions of the
-/// whole-loop region `first`.
-///
-/// Each region counts its exterior loop once and each hole loop minus once.
-/// The further regions are at least one distinct region, and their counts
-/// summed per loop equal the counts of `first`. Equal sums give equal point
-/// sets for any nesting of the loops.
 pub(super) fn further_loop_regions_compose_first(
     further: &[SketchProfileRegion],
     first: &SketchProfileRegion,
@@ -135,7 +107,6 @@ pub(super) fn leaves_open_inside(
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    /// Steps per interval: enough for the sign of the area of a curved loop.
     const STEPS: u32 = 32;
     let Some(remaining) = outline_uses(regions) else {
         return Ok(false);
@@ -175,8 +146,6 @@ pub(super) fn leaves_open_inside(
     Ok(joined && twice_area < -tolerance * tolerance)
 }
 
-/// Whether each interval of the exterior boundary of `face` borders `regions`
-/// from the other side.
 pub(super) fn borders(regions: &[SketchProfileRegion], face: &SketchProfileRegion) -> bool {
     let SketchProfileRegion::Trimmed { outer_boundary, .. } = face else {
         return false;

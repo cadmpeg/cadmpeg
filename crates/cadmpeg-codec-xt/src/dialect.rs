@@ -22,12 +22,8 @@ pub(crate) const STREAM_CARRIER: &str = "xt:stream";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StreamForm {
-    /// The neutral-binary stream. `declared` is false when the preamble names
-    /// no form and the stream header selects it.
     Binary { declared: bool },
-    /// The text stream.
     Text,
-    /// Neither form.
     Unknown,
 }
 

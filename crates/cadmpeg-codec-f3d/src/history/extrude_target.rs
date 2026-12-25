@@ -27,7 +27,6 @@ use crate::records::topology::{
 
 pub(crate) struct Inputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    /// The two places of each group that selects in another occurrence.
     pub(crate) places: &'a HashMap<String, LimitPlaces>,
     pub(crate) operands: &'a mut [DesignFaceOperand],
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
@@ -39,7 +38,6 @@ pub(crate) struct Inputs<'a> {
 
 pub(crate) mod across_travel;
 
-/// The faces that the extrusions of some scopes end at, by scope.
 pub(crate) type Targets = HashMap<String, Target>;
 
 #[derive(Debug, PartialEq)]
@@ -48,9 +46,6 @@ pub(crate) struct Target {
     pub(crate) face: Option<(i64, i64)>,
 }
 
-/// State the face that the operand of each extrusion to one face selects,
-/// where its recipe and the stored caps show it, else no face. An extrusion
-/// whose profile has its normal in `normals` keeps no face along its travel.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     sketches: &[Sketch],
@@ -399,15 +394,12 @@ pub(super) fn share_plane(
     })
 }
 
-/// The frame of the sketch that `profile` lies in.
 pub(super) fn profile_frame(profile: &ProfileRef, sketches: &[Sketch]) -> Option<SketchFrame> {
     let id = profile.planar()?.sketch()?;
     let sketch = sketches.iter().find(|sketch| sketch.id == *id)?;
     Some(sketch.frame)
 }
 
-/// Whether `cap` lies across the unit direction `sweep` and away from the
-/// plane through `start`.
 fn crosses_travel(
     cap: &AsmHistoricalPlane,
     start: Point3,

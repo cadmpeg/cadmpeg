@@ -95,8 +95,6 @@ fn design_stream(id: &str) -> &str {
     ids::native_stream(id).unwrap_or(ids::DEFAULT_STREAM)
 }
 
-/// The type table of the segment whose `BulkStream` is `stream`, in stored
-/// order.
 fn type_table<'a>(
     native: &'a native::F3dNative,
     stream: &str,
@@ -111,8 +109,6 @@ fn type_table<'a>(
     rows
 }
 
-/// The row of the type table `rows` that `class_tag` selects, where it
-/// registers `entity`.
 fn registered_row<'a>(
     rows: &[&'a records::entity_header::SegmentType],
     class_tag: &records::references::DesignClassTag,
@@ -125,8 +121,6 @@ fn registered_row<'a>(
         .then_some(row)
 }
 
-/// Report whether a native `stream` scope contains the design `entry`, either
-/// directly or below the definition key of an archive member.
 fn design_stream_contains_entry(stream: &str, entry: &str) -> bool {
     ids::native_scope_matches(stream, entry)
 }
@@ -182,48 +176,32 @@ impl<'a> std::ops::Deref for Ctx<'a, '_> {
 }
 
 struct Indexes<'a> {
-    /// The ASM histories of each document.
     documents: documents::DocumentHistories<'a>,
     recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
-    /// The decoded document, for model-side body, face, and edge identity.
     ir: &'a CadIr,
-    /// The loaded native namespace.
     native: &'a native::F3dNative,
-    /// Design record headers keyed by `(stream, record_index)`.
     records_by_index: HashMap<(&'a str, u32), &'a records::decal::DesignRecordHeader>,
-    /// Construction recipes keyed by recipe id.
     recipes_by_id: FastMap<&'a str, &'a records::recipes::ConstructionRecipe>,
-    /// Parameters keyed by `(stream, record_index)`.
     parameters_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameter>,
-    /// Parameter owners keyed by `(stream, record_index)`.
     owners_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterOwner>,
-    /// Parameter companions keyed by `(stream, record_index)`.
     companions_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterCompanion>,
-    /// Parameter scopes keyed by `(stream, record_index)`.
     scopes_by_index: FastMap<(&'a str, u32), &'a records::feature::scope::DesignParameterScope>,
-    /// Entity headers keyed by `(stream, entity_suffix)`.
     entities_by_suffix: FastMap<(&'a str, u64), &'a records::entity_header::DesignEntityHeader>,
-    /// Sketch geometry record indices keyed by `(stream, record_index)`.
     sketch_geometry_indices: FastSet<(&'a str, u32)>,
-    /// Sketch placements keyed by `(stream, scope_record_index)`.
     placements_by_scope:
         FastMap<(&'a str, u32), &'a records::sketch_placement::DesignSketchPlacement>,
-    /// Extrude selection groups keyed by `(stream, record_index)`.
     groups_by_index: FastMap<
         (&'a str, u32),
         &'a records::topology::extrude_selection::DesignExtrudeSelectionGroup,
     >,
-    /// Construction operand groups keyed by `(stream, record_index)`.
     operand_groups_by_index: FastMap<
         (&'a str, u32),
         &'a records::topology::construction::DesignConstructionOperandGroup,
     >,
-    /// Extrude selection members keyed by `(stream, group_record_index, ordinal)`.
     members_by_slot: FastMap<
         (&'a str, u32, u32),
         &'a records::topology::extrude_selection::DesignExtrudeSelectionMember,
     >,
-    /// Sketch owner entity ids keyed by `(stream, suffix)`.
     sketch_owner_ids: FastMap<(&'a str, u32), &'a str>,
 }
 

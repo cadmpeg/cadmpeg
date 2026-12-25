@@ -205,9 +205,6 @@ fn changed_bodies_of(
     )
 }
 
-/// A feature whose histories link its state to different previous states
-/// still states that state, so a body whose history ends at it retains no
-/// change after it.
 #[test]
 fn a_feature_at_the_head_state_retains_no_change_when_its_previous_state_is_unlinked() {
     let mut scope = scope(64);
@@ -313,8 +310,6 @@ fn a_repeated_state_id_does_not_place_the_feature_at_the_history_head() {
         .contains("from an ambiguous occurrence of state 64 to 64"));
 }
 
-/// A history of one body whose states 59, 61 and 64 follow in that order;
-/// state 61 adds a face to the body when `middle_changes` is set.
 fn three_state_history(middle_changes: bool) -> AsmHistory {
     let history_id = "f3d:BREP.panel.smbh:asm-history#0".to_owned();
     let states = [

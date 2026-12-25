@@ -259,7 +259,6 @@ impl Serialize for DesignCoilPlacement {
 }
 
 impl DesignCoilPlacement {
-    /// Row-major local-to-model matrix with translation in source centimetres.
     #[must_use]
     pub(crate) fn transform(&self) -> &SketchPlacementMatrix {
         self.explicit_transform

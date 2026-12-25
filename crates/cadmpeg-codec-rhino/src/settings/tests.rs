@@ -213,7 +213,6 @@ fn discarded_page_units_keep_the_standard_scale() {
     assert_eq!(units.millimeters_per_unit(), Some(1.0));
 }
 
-/// Parses one settings table record into `value`.
 fn parse_setting(
     data: &[u8],
     record: &crate::container::Record,
@@ -229,8 +228,6 @@ fn parse_setting(
     )
 }
 
-/// Each refused tolerance names the first byte of the value it refuses, which
-/// is the field's own offset and not the one that follows it.
 #[test]
 fn nonfinite_unit_tolerances_are_refused_at_the_value_first_byte() {
     for (index, label) in [
@@ -263,8 +260,6 @@ fn nonfinite_unit_tolerances_are_refused_at_the_value_first_byte() {
     }
 }
 
-/// The mesh-parameters route reads each value through the shared reader, so its
-/// refusal names the value's first byte.
 #[test]
 fn nonfinite_mesh_tolerance_is_refused_at_the_value_first_byte() {
     let archive = ArchiveVersion::V8;
@@ -366,7 +361,6 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
     .is_err());
 }
 
-/// Marker of the diagnostic raised for an unstamped layer record.
 const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were not read";
 
 fn layer_metadata_with_extension(extension: &[u8]) -> settings::DocumentMetadata {

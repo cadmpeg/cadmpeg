@@ -16,9 +16,7 @@ use crate::face::{FaceMesh, Refusal};
 use crate::Options;
 
 pub(crate) enum Pending<R> {
-    /// Computed with no write session.
     Free(R),
-    /// Computed on a fork of the write session.
     Forked(Forked<R>),
 }
 

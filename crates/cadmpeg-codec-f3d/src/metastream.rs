@@ -56,7 +56,6 @@ impl MetaStream {
         Some((row, self.types.get(row)?))
     }
 
-    /// Each entity with the ordinal of each type-table row that registers it.
     pub(crate) fn registered_entities(&self) -> HashSet<(usize, u64)> {
         self.types
             .iter()
@@ -70,9 +69,6 @@ impl MetaStream {
             .collect()
     }
 
-    /// The class tag of the record `frame` and the ordinal of the type-table
-    /// row that it selects. The header repeats the indexed entity, and the row
-    /// registers it in `registered`.
     pub(crate) fn registered_tag<'b>(
         &self,
         registered: &HashSet<(usize, u64)>,

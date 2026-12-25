@@ -11,8 +11,6 @@ use crate::layout::current_extrude_operation_fields as fields;
 use crate::records::feature::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
 
-/// The profile normal that the scope with `prologue` stores in `bytes`, and its
-/// byte offset.
 pub(crate) fn pick_normal(bytes: &[u8], prologue: DesignExtrudePrologue) -> Option<(Vector3, u64)> {
     let normal_offset = normal_offset(prologue)?;
     let at = usize::try_from(normal_offset).ok()?;
@@ -34,9 +32,6 @@ fn normal_offset(prologue: DesignExtrudePrologue) -> Option<u64> {
         .checked_add(u64_from_index(fields::PROFILE_NORMAL))
 }
 
-/// Whether a scope with `prologue` can state `opposed`: no direction reversal,
-/// a unit normal at its place, and a side of the caps only for a one-sided
-/// distance.
 pub(crate) fn opposed_normal_admitted(
     opposed: DesignExtrudeOpposedNormal,
     prologue: DesignExtrudePrologue,

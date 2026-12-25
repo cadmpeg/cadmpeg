@@ -22,7 +22,6 @@ fn curve() -> NurbsCurve {
     .expect("finite line spline")
 }
 
-/// Degree 16: the smallest support that exceeds the inline window.
 fn heap_support_curve() -> NurbsCurve {
     const DEGREE: u32 = 16;
     let poles = usize::try_from(DEGREE).expect("degree") + 1;

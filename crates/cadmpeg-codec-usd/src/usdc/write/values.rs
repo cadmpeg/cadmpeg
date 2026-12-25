@@ -671,7 +671,6 @@ fn compress_reals(
 }
 
 enum Lane {
-    /// String or token indices.
     Indices(Vec<u32>),
     Integers(Vec<i128>),
     Reals(Vec<f64>),
@@ -691,7 +690,6 @@ pub(super) enum ListItem<'a> {
     Token(&'a str),
     String(&'a str),
     Path(&'a str),
-    /// A reference, or a payload when the flag is set.
     Reference(&'a Reference, bool),
 }
 

@@ -452,8 +452,6 @@ fn ensure_unique_property_names(properties: &[&PropertyRecord]) -> Result<(), Co
     Ok(())
 }
 
-/// The value element of the drawing property `name`. An enumeration can store
-/// its list of entries beside it.
 fn root_value<'a>(property: &'a PropertyRecord, name: &str) -> Result<&'a ValueRecord, CodecError> {
     let no_root_value =
         || CodecError::malformed(format_args!("drawing property {name} has no root value"));

@@ -90,25 +90,19 @@ enum ResultCurve {
 
 struct Projected {
     points: [Point2; 3],
-    /// The projection of the unit tangent at the middle.
     tangent: Option<[f64; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResultPick {
-    /// No admitted entity projects to the results.
     NoMatch,
     One(i64),
-    /// Several entities can project to the results, or the comparison does not
-    /// settle one.
     Open,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fit {
     No,
-    /// The compared points agree, and a direction differs or is unknown, or
-    /// an edge is not read.
     Unsettled,
     Yes,
 }
@@ -117,7 +111,6 @@ pub(super) struct SolvedResults {
     origin: Point3,
     axes: [Vector3; 2],
     curves: Vec<ResultCurve>,
-    /// The lines and the arcs by the cell of each end.
     ends: HashMap<[u64; 2], Vec<usize>>,
     circles: Vec<usize>,
 }

@@ -43,18 +43,10 @@ use cadmpeg_core::CodecError;
 
 mod slotted;
 
-/// Frame length of the ten-reference `CoilPrimitive` form with compact
-/// discriminator lanes.
 const TEN_REFERENCE_COMPACT_FRAME: usize = 466;
 
 const COMPACT_COIL_REFERENCE_COUNTS: [usize; 2] = [7, 8];
 
-/// Decode the fixed discriminator block of the closed Coil scope forms.
-///
-/// A scope whose envelope is valid but whose Coil dialect is not recognized
-/// still belongs in the native arena. Returning `None` here leaves its
-/// family-local fields unset without discarding the ordered references and
-/// byte span that preserve the unsupported form.
 pub(super) struct CoilDiscriminators {
     pub(super) operation: DesignExtrudeOperation,
     pub(super) operation_offset: u64,
@@ -841,7 +833,6 @@ fn exact_long_coil_matrix(bytes: &[u8], start: usize) -> bool {
         && values[15] == 1.0
 }
 
-/// The matrix that a Coil scope stores itself.
 pub(super) fn exact_scope_coil_transform(
     bytes: &[u8],
     start: usize,

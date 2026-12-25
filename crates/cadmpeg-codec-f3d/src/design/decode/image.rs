@@ -8,7 +8,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{image_media_type, Asset};
 
-/// The one Design image entry with the base name `file_name` that holds bytes.
 pub(super) fn image_entry<'s>(
     scan: &'s ContainerScan<'_>,
     file_name: &str,
@@ -27,7 +26,6 @@ pub(super) fn image_entry<'s>(
     Ok((!bytes.is_empty()).then_some((entry.name.as_str(), bytes)))
 }
 
-/// The asset of the image entry with the base name `file_name`.
 pub(crate) fn embedded_image_asset(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,

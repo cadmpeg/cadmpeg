@@ -28,24 +28,14 @@ const BLOB_FIELD_SUFFIX: &str = "_blob";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TagPrefix {
-    /// `solidcraft/`.
     Solidcraft,
-    /// `solvecraft/`.
     Solvecraft,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Tag {
-    /// No `format` member: format 1.
     Untagged,
-    /// A design format tag with a nonzero version.
-    Design {
-        /// The prefix spelling.
-        prefix: TagPrefix,
-        /// The format number.
-        version: u32,
-    },
-    /// A `format` value that is not a design format tag.
+    Design { prefix: TagPrefix, version: u32 },
     Other(String),
 }
 

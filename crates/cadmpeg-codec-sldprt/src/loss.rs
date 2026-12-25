@@ -22,195 +22,84 @@ cadmpeg_ir::loss_codes! {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SldprtLossCode {
-    /// Part root scalar prefix has no supported class-specific reading.
     MetadataPartRootUnsupported,
-    /// A CAM member holds records outside the readers that carry them.
     CamMemberUnsupported,
-    /// A member declares a class more than once, so its declaration
-    /// selects one record of it.
     CamClassAnchorAssumed,
-    /// A stock length exceeds the model range.
     CamStockValueUnsupported,
-    /// A declared setup's workpiece-offset record is absent or unreadable.
     CamStockRecordUnread,
-    /// Setup frame references and evaluated placement are unread.
     CamSetupFrameNative,
-    /// Post data has no NC program to carry it, and its selector words are
-    /// unread.
     CamPostNative,
-    /// Toolpath classes have unread record counts and extents.
     CamToolpathsNative,
-    /// Operation classes have unread order and tool references.
     CamOperationsNative,
-    /// Tool classes have unread membership, numbers, and cutter class.
     CamToolsNative,
-    /// Crib identity has no typed tool-library record.
     CamCribNative,
-    /// The side-face offset order uses the axis-pair reading.
     CamStockSideOrderAssumed,
-    /// Machine selection uses the first machine declaration or configuration label.
     CamMachineSelectionAssumed,
-    /// Configuration-manager class has no proven scalar roles or serializer.
     MetadataConfigurationManagerOpaque,
-    /// Default-property carrier stores its properties in a form the decoder
-    /// does not read.
     MetadataDefaultCarrierUnsupported,
-    /// Default properties have multiple physical namespace owners.
     MetadataDefaultOwnerAmbiguous,
-    /// Saved alias or value identifiers are not unique.
     MetadataDefaultAliasAmbiguous,
-    /// Saved property has no represented usable scalar value.
     MetadataDefaultValueUnsupported,
-    /// Saved configuration mass properties cannot be compared to active geometry.
     MetadataMassPropertiesNotCompared,
-    /// Configuration-property namespace has multiple physical owners.
     MetadataConfigurationPropertyOwnerAmbiguous,
-    /// Configuration-property carrier stores its properties in a form the
-    /// decoder does not read.
     MetadataConfigurationPropertyCarrierUnsupported,
-    /// A configuration-property name states several identifiers or an
-    /// identifier that several records have.
     MetadataConfigurationPropertyAliasAmbiguous,
-    /// Configuration-property record has no supported literal scalar fact.
     MetadataConfigurationPropertyValueUnsupported,
 
-    /// Active configuration identity does not resolve to exactly one record.
     ConfigActiveIdentityUnresolved,
-    /// Active configuration does not resolve to the active geometry partition.
     ConfigActivePartitionMismatch,
-    /// The active partition is not chosen: a section the choice needs was
-    /// given up.
     ConfigActivePartitionUnread,
-    /// Configuration state inferred from geometry without a native definition.
     ConfigInferredWithoutNative,
-    /// Configuration-scoped feature-input lane has unresolved configuration id.
     ConfigLaneIdentityUnresolved,
-    /// Configuration records share non-unique geometry partition identities.
     ConfigAmbiguousPartition,
-    /// Configuration records have empty, duplicate, or colliding names/ordinals.
     ConfigAmbiguousNaming,
-    /// Configuration record references missing or repeated bodies.
     ConfigIncoherentBodyRefs,
-    /// The configuration pass reached its work cap; later configurations
-    /// keep empty projected states.
     ConfigProjectionWorkCapped,
-    /// A configuration's stored state has no design evaluation.
     ConfigStateUnstated,
-    /// A configuration that is not active has no stored partition.
     ConfigStateNotStored,
-    /// The appearances or tessellations on the records of a state that is not
-    /// current are not stated.
     ConfigStatePresentationUnstated,
-    /// The imported-feature body streams of a configuration that is not
-    /// active are not taken into its state.
     ConfigStateImportedBodiesNotTransferred,
-    /// Parameter lacks an evaluated scalar or a regenerable finite value.
     ParameterUnevaluated,
-    /// Parameter records have empty, duplicate, or colliding names/ordinals.
     ParameterAmbiguousIdentity,
-    /// Semantic dimension record is unbound or retains a native subtype.
     PmiDimensionUnbound,
-    /// A `PMISemanticDataDB` section reached its parse work cap; later
-    /// candidate maps were not read.
     PmiSemanticParseCapped,
-    /// SWIFT annotation class has no format-neutral PMI representation.
     PmiSwiftAnnotationUnsupported,
-    /// A SWIFT feature walk met a feature only past its depth or work bound;
-    /// the targets or nominal values it feeds stay unresolved.
     PmiSwiftFeatureWalkCapped,
-    /// A SWIFT diameter has an omitted nominal and no resolved implicit value.
     PmiSwiftImplicitNominalUnresolved,
-    /// A SWIFT geometric tolerance has no magnitude of at least 0.
     PmiSwiftToleranceMagnitudeUnread,
-    /// A SWIFT geometric tolerance names a datum that does not transfer.
     PmiSwiftDatumSystemUnresolved,
-    /// A SWIFT dimension stores a lower deviation above its upper deviation; the two are exchanged.
     PmiSwiftReversedDeviationsAssumed,
-    /// A SWIFT position retains a source `ShapeAspect` when its target is unresolved.
     PmiSwiftPositionTargetUnresolved,
-    /// Counted spherical-diameter text selects a second sphere by equal radius.
     PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed,
-    /// A counted spherical-diameter display has no unique resolved sphere target set.
     PmiSwiftSphericalDiameterTargetUnresolved,
-    /// A SWIFT geometric-tolerance display has no established semantic annotation.
     PmiSwiftPresentationUnresolved,
-    /// Internal flatness rows use an inferred characteristic convention.
     PmiSwiftInternalFlatnessSymbolAssumed,
-    /// A SWIFT presentation archive declares displays that its framing discards.
     PmiSwiftPresentationUnframed,
-    /// A SWIFT display selects faces through a one- or two-string in-place document.
     PmiSwiftFaceDocumentLayoutAssumed,
     /// A SWIFT display selects faces through an in-place document whose tail length the file's `swVersion` does not establish.
     PmiSwiftFaceDocumentTailAssumed,
-    /// Feature history record has duplicate identity or unresolved references.
     HistoryIncompleteReferences,
-    /// Construction order uses Keywords where resolved objects are absent.
     HistoryConstructionOrderAssumed,
-    /// One `KeyWords` `id` names history elements of different tags; each element is identified by its tag and `id`.
     HistorySourceIdTagScoped,
-    /// The stored marks do not fix the rollback position of the feature tree.
     HistoryRollbackUnread,
-    /// A configuration stores states between features that its states
-    /// between features do not state.
     HistoryStatesUnread,
-    /// The class map of a configuration gives no `moPMarkRecord_c` index that
-    /// the class token whose records name the most main-line marks confirms.
     HistoryRollbackMarkClassInferred,
-    /// A Keywords root holds an `Application` element, which the native history
-    /// keeps and no neutral record holds.
     HistoryApplicationNotTransferred,
-    /// An `Application` element nests deeper than the levels the native history
-    /// keeps, so the elements below them are not kept.
     HistoryApplicationNestingCut,
-    /// A Keywords text holds comments, processing instructions, text with
-    /// edge whitespace or namespace prefixes, which the native history does
-    /// not keep.
     HistoryXmlNormalised,
-    /// A member holds the feature history that an earlier cadmpeg release
-    /// wrote into the part, which is not read.
     HistorySummaryIgnored,
-    /// A sketch line, circle, or arc handle keeps its marker role because no
-    /// geometry was admitted for it, although a curve record stands at its
-    /// slot. A handle whose slot holds no curve record states no curve and is a
-    /// helper instead.
     SketchHandleUnresolved,
-    /// A sketch has no decoded placement frame.
     SketchPlacementUnread,
-    /// A sketch line handle keeps its marker role because its two read
-    /// endpoints coincide.
     SketchLineDegenerate,
-    /// A sketch line keeps the line its marker reading gives although its
-    /// `sgSketch` curve record states an arc or another form that gives no
-    /// entity.
     SketchArcRecordConflict,
-    /// A sketch marker that the marker layouts skip and only its `sgSketch`
-    /// record admits gives no entity, because that record gives none in the
-    /// sketch.
     SketchMarkerRecordUnread,
-    /// A profile-stream sketch that no feature binds repeats the profile
-    /// loops of the marker sketch that a sketch feature binds.
     SketchSecondReading,
-    /// The marker sketch of a sketch feature stays unbound beside the
-    /// profile-stream sketch bound to the feature.
     SketchMarkerReadingUnbound,
-    /// The marker sketch of a sketch feature stays unbound beside the
-    /// profile-stream sketch bound to the feature and is not read, because
-    /// one of its entities has no planar geometry.
     SketchMarkerReadingDropped,
-    /// A sketch text the archive walk read is in no sketch the decoder
-    /// keeps.
     SketchTextDropped,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
-    /// A relation point marker gives no relation point where the decode
-    /// does not settle its place: no unique fitted marker transform and no
-    /// sketch frame place it; or, for a marker that only a list-read record
-    /// reaches, the fitted transform and the frame place it more than the
-    /// linear resolution apart and a curve end or centre of the sketch or a
-    /// vertex or circular-edge centre of the solid marks both places or
-    /// neither, or the sketch its feature binds is read from another
-    /// feature-input lane.
     SketchRelationPointPlaceUnsettled,
     /// A profile sketch lies on a plane the decoder assumes (open item
     /// DI-73): the plane that the preceding object's or the lane's plane
@@ -219,49 +108,29 @@ pub(crate) enum SldprtLossCode {
     /// feature-input reference names, the only frame of its legacy
     /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
-    /// A sketch that reuses another sketch's contours through a contour
-    /// chooser the decoder does not read takes every contour of that sketch.
     SketchReuseContoursAssumed,
-    /// A geometry-locus curve uses assumed zero-based sketch point-record indices.
     SketchPointRecordIndexBasisAssumed,
-    /// A sketch handle takes the arc of its `sgSketch` curve record although
-    /// the arc, placed in the sketch, ends off its endpoint point records.
     SketchArcRecordOffChord,
-    /// A compact sketch profile failed neutral profile admission.
     SketchProfileRejected,
     /// A closed compact line profile whose stored coordinates cross is kept as
     /// the record states it, in a sketch the document keeps (DI-112).
     SketchProfileCrossingKept,
     /// Sketch geometry uses the feature interval across a picture object (EV-165).
     SketchBitmapOwnershipAssumed,
-    /// A curve record of curve type `2` states a spline that gives no
-    /// sketch curve: its layout, knots, control points or weights do not
-    /// read as a NURBS curve, or the curve does not match its fit and
-    /// endpoint point records.
     SketchSplineRecordUnread,
-    /// A spline record of curve type `1` states its fit-point list as a class
-    /// reference that the lane's class map does not resolve: the decoder reads
-    /// the list as a spline list, which the reference does not confirm. The
-    /// note names the lane and the record offset.
     SketchSplineListClassAssumed,
     /// A curve record of an `sgSketch` object that no sketch marker stands on
     /// and that writes no object and is no helper gives no sketch curve: its
     /// selector has bit 0 set (open item EV-27), its form does not read, or a
     /// point record it indexes gives no point of the sketch.
     SketchCurveRecordUnread,
-    /// A sketch that an extrude or a revolve picks holds no entity: no curve
-    /// record of the sketch object gives a curve or a point of the sketch, so
-    /// the curves the pick takes are unread. The note names the sketch and the
-    /// picking feature.
     SketchRecordsUnread,
     /// A curve record of a sketch's profile heads a word that no reader reads
     /// (`18 00`, `19 00` or `1b 00`): no curve list holds the record, so it is
     /// no helper either, and the curve it states joins no sketch curve (open
     /// item EV-16). The note names the lane, the words and the record offsets.
     SketchRecordHeadUnread,
-    /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
-    /// Native sketch relation is claimed by multiple neutral objects.
     SketchRelationMultiplyProjected,
     /// A sketch dimension of a compound-file lane that no relation-class
     /// declaration claims has an unknown relation class and forms no
@@ -271,81 +140,43 @@ pub(crate) enum SldprtLossCode {
     /// gives it the family and the two sketch points of a kept relation
     /// forms no second relation instance (open item EV-05).
     SketchDimensionRepeated,
-    /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
-    /// Split operands after the surface-reference prefix remain native.
     FeatureSplitOperandsUnread,
-    /// Split prefix is read as a counted surface-reference list.
     FeatureSplitSurfacePrefixAssumed,
-    /// Configuration lanes read different Split prefixes; the fields they disagree on are dropped.
     FeatureSplitSurfacePrefixConflict,
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
     FeatureImportedOptionsUnread,
-    /// A reference surface whose type token is not the imported-surface token is read as an
-    /// imported surface.
     FeatureImportedSurfaceAssumed,
-    /// A mirrored part's source part, configuration, mirror plane and placement are unread.
     FeatureMirroredPartLinkUnread,
-    /// A saved body's source part, configuration and placement are unread.
     FeatureSavedBodyLinkUnread,
-    /// An inserted part's source part, configuration and placement are unread.
     FeatureInsertedPartLinkUnread,
-    /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
-    /// The attribute feature has no complete design operation.
     FeatureAttributeNativeRetained,
-    /// The sketch-picture feature has no complete design operation.
     FeatureSketchPictureNativeRetained,
-    /// The annotations feature has no complete design operation.
     FeatureAnnotationsNativeRetained,
-    /// The weldment feature has no complete design operation.
     FeatureWeldmentNativeRetained,
-    /// The coincident feature has no complete design operation.
     FeatureCoincidentNativeRetained,
-    /// The imported-surface feature has no complete design operation.
     FeatureImportedSurfaceNativeRetained,
     FeatureWrapScalarRetained,
     FeatureWrapInputsUnread,
-    /// Net blend references and controls retain their native roles.
     FeatureNetBlendInputsUnresolved,
-    /// A classless native feature has no resolved tree role.
     FeatureClasslessRoleUnresolved,
     FeatureSceneRoleAssumed,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
     SplitBodyDocumentsInferred,
-    /// A source property is kept over a different decoded split-body value.
     SplitBodySourceValueKept,
-    /// Thin revolve dimensions use the wall-length reading; wall controls remain native.
     FeatureThinRevolveRetained,
-    /// The length that a thin extrusion gives for the corners of its wall is a native option.
     FeatureThinCornerRadiusRetained,
-    /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
-    /// A solid-body transmit remains in its native feature-input or stock-body section.
     FeatureInputSolidBodyRetained,
     /// A support-face sheet transmit whose faces lie on no plane of a sketch of
     /// the part remains in its native feature-input section (open item DI-129).
     FeatureInputSupportFaceRetained,
-    /// The archive walk of a feature-input lane stopped before the stream's
-    /// end, so the lane scalars keep no archive parameter class.
     FeatureInputArchiveWalkStopped,
-    /// The class-index scan of a configuration's object stream did not reach
-    /// the map count its `ResolvedFeatures` stream states, so the archive walk
-    /// of the lane did not run.
     FeatureInputClassMapUnreconciled,
-    /// A configuration's `ResolvedFeatures` stream does not state the map
-    /// count at which its `Config-N` stream ends, and no count it opens at
-    /// is confirmed: the stream does not open as a compound-file stream, the
-    /// class-index scan of `Config-N` gives no end count, no class tag of the
-    /// stream pins a count (the class map reaches the probe counter, the
-    /// probe walk stops before such a tag, the tag gives more than 64
-    /// candidate counts, no candidate's walk reads past it, two candidates'
-    /// walks read equally far, or the resource limits of the candidate walks
-    /// refuse them), or the walk from the count stops where the count is not
-    /// confirmed. The lane keeps no archive walk.
     FeatureInputMapCountUnstated,
     /// The file states no `swVersion` that selects the object layouts of a
     /// configuration's `ResolvedFeatures` stream, so the archive walk of the
@@ -355,86 +186,37 @@ pub(crate) enum SldprtLossCode {
     /// A detail cabinet's tail holds a count of display identifiers and two
     /// reals of unread meaning (EV-105).
     FeatureDetailCabinetTailUnresolved,
-    /// A scale tail states a body list the interval reader leaves unread.
     FeatureScaleBodiesUnread,
-    /// The interval reader reads a scale body list from references that repeat
-    /// one class-tag pair.
     FeatureScaleBodiesAssumed,
-    /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
-    /// The interval reader identifies a class tag as `moScale_c` from the
-    /// uniform factor window of its interval, because no source names the
-    /// class of that tag.
     FeatureScaleTagAssumed,
-    /// A scale interval holds more than one accepted tail, so the interval
-    /// states no factors; the stream end states them where the object is the
-    /// last declared class and the last named object of its stream.
     FeatureScaleIntervalAmbiguous,
-    /// A `Config-N` section of a lane that names `moScale_c` does not read as
-    /// a class map and a name stream, so the scale tails it holds stay unread.
     FeatureScaleConfigUnread,
     FeatureArchiveLayoutAssumed,
-    /// A fillet or chamfer states edge picks that do not name the sketch
-    /// entities generating their faces: a pick that keeps its native
-    /// component path, a side face with no unique sketch generator, or a face
-    /// whose class has no established role.
     FeatureBlendEdgeGeneratorUnstated,
-    /// A surface class cell is assigned by elimination after inline identity joins.
     FeatureSurfaceClassCellAssumed,
-    /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
-    /// A sweep path comes from the one wire-contact body in the sweep object
-    /// whose reference, child and complete source record follow it, where the
-    /// object stores no class name for that contact.
     FeatureSweepPathContactAssumed,
-    /// Sweep controls remain in the native feature record.
     FeatureSweepOptionsRetained,
-    /// Unframed spatial sweep path lines with an identifier trailer use their
-    /// primary-point roster.
     FeatureSweepPathRosterAssumed,
-    /// A sweep path component source follows a u32 header word.
     FeatureSweepPathHeaderAssumed,
-    /// Selected path curves form one chain or one cycle whose stored
-    /// directions are not already one open chain, or the path is one full circle.
     FeatureSweepPathOrientationAssumed,
     /// A sweep path in a spatial sketch reads the endpoint indices of a curve
     /// record of a curve list as point-record positions, the basis that the
     /// curve lists of a planar sketch establish. No stored result tests that
     /// basis in a spatial sketch (open item EV-27).
     FeatureSweepPathPointBasisAssumed,
-    /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
     /// A sweep cross-section comes from the source ID of a section component
     /// source record whose reference word at source +24 holds a feature
     /// identifier, not zero and not `ff ff ff ff` (open item DI-127).
     FeatureSweepSectionSourceAssumed,
-    /// A sweep object declares a `moGeneralCurveRef_w` whose child prefix reads
-    /// as a component profile and stores a section candidate that states no
-    /// class at another offset: the cross-section comes from the declared
-    /// reference, and no stored record states which of the two is the section.
     FeatureSweepSectionDeclarationPreferred,
-    /// An addressed Draft takes its operand roles from the wrapper order
-    /// alone.
     FeatureDraftAddressedRolesAssumed,
-    /// A loft keeps sections unread: the loft record has no object identifier,
-    /// its section records are unreadable or its configurations disagree on
-    /// them, or a section names no unique preceding sketch of the design.
     FeatureLoftSectionsUnresolved,
-    /// A loft with three or more sections takes their stored order as the
-    /// section order.
     FeatureLoftSectionOrderAssumed,
-    /// A sweep or loft names a sketch through a component source record at
-    /// child prefix +41, a loft reads a section tail or a guide tail of eight
-    /// zero bytes or the component-reference tail, or a sweep reads its section,
-    /// or a loft a section or a guide, through the header-word source placement
-    /// at prefix +85. No stored surface confirms these forms.
     FeatureComponentSourceFormAssumed,
-    /// A chamfer of two distances whose dimension names give no order takes
-    /// their record order as the first and the second distance.
     FeatureChamferDistanceOrderAssumed,
-    /// A chamfer of several edges states the reference face of one edge, and
-    /// the other edges take theirs on the same side of the face they share;
-    /// or the reference face rests on the flag byte of the edge alone.
     FeatureChamferReferenceAssumed,
     /// A chamfer whose one edge vector outside its mark records repeats a
     /// reference of the records takes the edge references of the records as
@@ -445,40 +227,15 @@ pub(crate) enum SldprtLossCode {
     /// `swVersion` 6000 to 9000, keeps the edge vectors inside its mark
     /// records as operands.
     FeatureChamferStoppedOperandsKept,
-    /// A chamfer's surface-identity tail holds the identity reps and edge references that its two
-    /// counts list, so the decoder reads the tail in place of the chamfer's edge lead.
     FeatureChamferSurfaceIdentityAssumed,
-    /// A loft keeps no guide curves: the loft record has no object identifier,
-    /// its section or guide-curve records are unreadable, or its
-    /// configurations disagree on them.
     FeatureLoftGuidesUnresolved,
-    /// A loft guide names a sketch through a component-profile source record.
     FeatureLoftGuideProfileAssumed,
-    /// Extrusion keeps the travel its solid shows against the reversal its
-    /// record states, by its flag or by the travel its depth dimension stores.
     FeatureExtrudeReversalContradicted,
-    /// Extrusion travels against its profile normal on the reversal flag its
-    /// record states alone: no solid that the decoder tests holds or contradicts that
-    /// travel.
     FeatureExtrudeReversalAssumed,
-    /// An `moICE_c` extrusion that writes form code `11` in every lane and
-    /// states its Boolean operation by no type token or trailer is read as a
-    /// cut.
     FeatureExtrudeCutAssumed,
-    /// An offset reference plane keeps the side its `D1` sign gives: `D1` is a
-    /// magnitude, and neither a stored frame of the object nor the point and
-    /// normal of its plane-data object states the side.
     FeatureOffsetPlaneSideAssumed,
-    /// A reference plane's plane-data object, written as a class token, reads
-    /// as a 121-byte matrix frame and as a 97-byte fixed frame with different
-    /// axes; the plane takes the matrix frame.
     FeaturePlaneDataMatrixFormAssumed,
-    /// An offset reference plane stores a frame, or a point and normal, that
-    /// is not the plane the decoder places from its source plane and `D1`.
     FeatureOffsetPlaneFrameConflict,
-    /// An offset reference plane takes its distance from the `D1` display: the
-    /// decoder reads no value of its `D1` parameter object that the display
-    /// shows.
     FeatureOffsetPlaneDistanceDisplayed,
     /// A revolution keeps a stored axis that lies outside the plane the
     /// decoder binds its profile sketch to (DI-85).
@@ -487,131 +244,60 @@ pub(crate) enum SldprtLossCode {
     /// whose words before the scalar record are not read, or keeps no axis
     /// from such records (DI-86).
     FeatureRevolveAxisRecordPrefixUnread,
-    /// Native edge selection has a refused terminal feature owner.
     FeatureEdgeTerminalUnresolved,
-    /// A compact body-path boundary has competing local-ID and tagged-entry spellings.
     FeatureBodyPathAmbiguous,
-    /// Face or procedural construction references an untyped support surface.
     GeometryFaceSupportSurfaceUntyped,
-    /// The faces on a spindle torus do not select one sheet, so the surface
-    /// carries no sheet selection.
     SurfaceTorusSheetUnresolved,
-    /// The boundary of the faces on a spindle torus lies outside its tolerance
-    /// of both sheets; the nearer sheet is assumed.
     SurfaceTorusSheetAssumed,
-    /// A rolling-ball blend face has no solved cache; it keeps its construction.
     GeometryBlendCacheUnsolved,
-    /// Edge references an untyped support curve carried opaque.
     GeometryEdgeSupportCurveUntyped,
-    /// A bounded wrapper states a parameter outside the domain of its closed intersection chart; the chart parameter repeats with the domain period.
     GeometryChartSeamCrossingAssumed,
-    /// Tolerant edge has no curve because its fin geometry is not read.
     GeometryTolerantEdgeCurveUnread,
-    /// Referenced POINT records have conflicting complete frames.
     GeometryPointRecordAmbiguous,
-    /// Compact curve records of one attribute disagree on orientation, so an
-    /// edge on that curve has no range.
     GeometryCurveMarkerConflict,
-    /// A derived pcurve parameter has multiple geometric candidates.
     GeometryPcurveAmbiguous,
-    /// A NURBS surface solver exhausted its local work cap; the derived pcurve is skipped.
     GeometrySurfaceSolverWorkCapped,
-    /// A spline carrier's pole and weight lanes do not pair.
     GeometrySplineLanesUnpaired,
-    /// A framed Parasolid node family that holds model content and has no
-    /// neutral transfer: part structure (BC-09), a procedural carrier
-    /// (GC-52), or a helix form (GC-53).
     GeometryFamilyNotTransferred,
-    /// A carrier record states values that construct no neutral carrier, or
-    /// no emitted face, edge, or construction references it (GC-54).
     GeometryCarrierNotTransferred,
-    /// A carrier transfers under an assumption about an undocumented value.
     GeometryCarrierAssumed,
-    /// A surface curve has no serialized parameter-space carrier.
     GeometryPcurveNotTransferred,
-    /// A bounded geometry completion phase stopped at its work limit.
     GeometryCompletionBudgetExhausted,
-    /// The Parasolid schema declares a base whose field lists are unestablished.
     KernelSchemaBaseUnestablished,
-    /// Edges whose trim limits miss their vertices take the range the vertices give on their curve.
     TopologyEdgeIntervalReanchored,
-    /// Edges on an intersection chart keep trim limits at the chart points closest to vertices that lie off the chart.
     TopologyEdgeIntervalOffChart,
-    /// Edges whose trim limits bind to no range keep their curve without one.
     TopologyEdgeIntervalDropped,
     /// A neutral carrier uses an approximate intersection or fitted cache
     /// coarser than the linear resolution (`sldprt.md` §7).
     GeometryCarrierApproximated,
-    /// An intersection curve names a terminator record that its stream does
-    /// not hold; the chart endpoint stands for the exact end.
     GeometryIntersectionTerminatorAbsent,
-    /// A Parasolid attribute row or field does not resolve.
     MetadataAttributeUnresolved,
-    /// A source attribute leaves out the control characters that its text holds.
     HeaderControlsOmitted,
-    /// Current face records carry conflicting or incoherent color bindings.
     AppearanceFaceColorUnresolved,
-    /// Appearance assignments have no unambiguous `DisplayLists` target.
     AppearanceAssignmentUnresolved,
-    /// Native appearance ownership, state, or precedence has no unique scope.
     NativeAppearanceScopeUnresolved,
-    /// A face-scope appearance states its colour on the one face its identity
-    /// object names, and that face stores no colour to confirm the join.
     AppearanceFaceTargetAssumed,
-    /// `DisplayLists` tessellation does not resolve to its B-rep face owner: no
-    /// support carries every table position alone, and neither the stored face
-    /// key nor the bounded-face relation selects one face among the supports
-    /// that do (open item AL-12).
     TessellationFaceOwnershipUnresolved,
-    /// Surface-owner assignment ran out of its local work cap.
     TessellationOwnerWorkCapped,
-    /// Display-face tables carry conflicting reused class tags, so the
-    /// persistent join is withheld.
     TessellationReusedTagAmbiguous,
-    /// `DisplayLists` meshes transferred without B-rep geometry ownership.
     TessellationDisplayWithoutGeometry,
-    /// No body record links up with the faces; a body hierarchy was derived.
     TopologyBodyHierarchyDerived,
-    /// A face keeps the loops before a loop that is missing, names no face, or
-    /// another face owns.
     TopologyLoopChainCut,
-    /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
-    /// A body stream holds FACE records, and no face of it is emitted.
     TopologyFacesNotEmitted,
-    /// Invalid FACE sense uses the forward reading.
     TopologyFaceSenseInvalid,
-    /// The region has both proven and unresolved shell roles.
     TopologyShellRoleUnstated,
-    /// A shell edge has fewer or more than two coedge uses.
     TopologyShellEdgeUnpaired,
-    /// Referenced FIN records have conflicting complete frames.
     TopologyFinRecordAmbiguous,
-    /// A canonical edge whose FIN record is an unwalked boundary dummy lacks
-    /// reciprocal partner corroboration of both ring-order endpoints, or a
-    /// mutual twin FIN contradicts the ring-order endpoint.
     TopologyFinPartnerUnresolved,
-    /// A loop whose FIN backward links close the ring holds a FIN forward
-    /// link that names no reciprocal same-loop backward link. The ring
-    /// follows the backward links, and the presence of a forward link on
-    /// every FIN alone makes the loop forward linked.
     TopologyFinLinkUnpairedAssumed,
-    /// Referenced LOOP records have conflicting complete frames.
     TopologyLoopRecordAmbiguous,
-    /// Referenced VERTEX records lack a complete owner-verified frame or IR-supported tolerance.
     TopologyVertexRecordUnresolved,
-    /// Topology, wire, or coedge-local material has no neutral transfer.
     TopologyNotTransferred,
-    /// FIN pcurves whose support surface does not evaluate at the pcurve ends attach by the FIN reference alone.
     TopologyFinPcurveIncidenceAssumed,
-    /// A NURBS edge's vertex range is off its bound surface; no pcurve is derived.
     TopologyPcurveCarrierOffSurface,
-    /// Parasolid B-rep geometry was not transferred (no resolved stream).
     GeometryParasolidNotTransferred,
-    /// Mesh bodies whose facet geometry remains unresolved.
     GeometryMeshBodyNotTransferred,
-    /// Imported-feature body streams of the active configuration that do not
-    /// decode or that the decode does not take.
     GeometryImportedBodiesNotTransferred,
     /// A body's stored `res_linear` states no linear precision
     /// (`parasolid.md` §4).
@@ -619,255 +305,111 @@ pub(crate) enum SldprtLossCode {
     /// A body whose BODY node does not read states no `res_linear`, and the
     /// part tolerance does not count it (`parasolid.md` §4).
     BodyResolutionUnread,
-    /// B-rep topology graph was not built for this file.
     TopologyGraphNotTransferred,
-    /// Materials, tessellation, and metadata were not transferred.
     MaterialMetadataNotTransferred,
-    /// No Parasolid partition/deltas stream was located in the container.
     ContainerNoParasolidStream,
     /// The legacy Parasolid zlib probe stopped at its work limit in a section.
     ContainerParasolidProbeCapped,
-    /// The compound document admits a noncanonical CFB encoding that every
-    /// stream it names is read past.
     ContainerNoncanonical,
     /// The u32 count before the implode member of a configuration body
     /// stream differs from the length the member explodes to (spec §1).
     ContainerBodyCountMismatch,
-    /// Preserved source image required for a byte-exact write was unavailable.
     SourcePreservedImageUnavailable,
-    /// The source dialect identity is not verified.
-    ///
-    /// Charged when the primary-layer [`crate::dialect`] match is
-    /// `Admission::Residual` (no usable declared identity); when a row
-    /// selected from `_MO_VERSION_<n>` storage names is retained while a
-    /// given-up section can hold a different `swVersion` declaration; and once
-    /// for each storage-name version that disagrees with another storage name
-    /// or with `swVersion`. A residual `unknown` row is the absence of a
-    /// declared identity, so the pair (`sldprt:unknown`, `Admitted`) is
-    /// unreachable.
     SourceDialectUnverified,
-    /// An embedded Parasolid schema has no declared grammar and was recovered as residual.
     KernelDialectUnverified,
-    /// An embedded Parasolid stream declares a direct schema without
-    /// established field lists, and its nodes frame with an assumed list set.
     KernelSchemaFieldsAssumed,
-    /// Two embedded kernel carriers resolved to one dialect-layer identity.
     DialectLayerCollision,
-    /// The selected write target differs from the same-format source dialect.
-    /// Export omits records named by the counted loss message.
     WriterShellWireTopologyOmitted,
-    /// Export omits records named by the counted loss message.
     WriterCoedgePcurveUsesOmitted,
-    /// Export omits records named by the counted loss message.
     WriterSphereSeamCurvesOmitted,
-    /// Export omits records named by the counted loss message.
     WriterAppearanceBindingsOmitted,
-    /// Export omits records named by the counted loss message.
     WriterAttributesOmitted,
-    /// Export omits records named by the counted loss message.
     WriterUnboundAppearancesOmitted,
-    /// Export writes no `SWObjects` material for the appearances or bodies
-    /// named by the counted loss message.
     WriterMaterialsOmitted,
-    /// Export omits records named by the counted loss message.
     WriterTessellationMetadataOmitted,
-    /// A PMI mesh is not written.
     WriterPmiMeshOmitted,
-    /// Semantic regeneration omits native cache or directory-padding bytes.
     WriterNativeEnvelopeAuxiliaryOmitted,
-    /// Export writes the unit code in a generated `Units` member that no
-    /// `SolidWorks` file is known to hold.
     WriterUnitsMemberGenerated,
     /// Export writes as zero bytes the native skeleton's byte runs whose fields `sldprt.md`
     /// does not lay out.
     WriterNativeSkeletonUnlaidRuns,
-    /// Export writes a generated part without the native skeleton.
     WriterNativeSkeletonOmitted,
-    /// Export leaves out the named native streams of the generated part.
     WriterNativeStreamsOmitted,
-    /// Export writes a native extrusion with no face references and a zero bounding box.
     WriterNativeBodyIdentityOmitted,
-    /// Export generates partitions with no producer or persistent-id
-    /// attribute, so feature outputs and face and body names are not written.
     WriterProducerAttributesOmitted,
-    /// Export writes the named native sketches of one circle about the origin with a
-    /// coincidence of the circle's centre and the origin point that the document does not state.
     WriterNativeSketchOriginRelationAdded,
-    /// Export writes the named configurations with a name or partition index it assigned.
     WriterConfigurationIdentityAssigned,
-    /// Export omits the named bodies.
     WriterBodiesOmitted,
-    /// Export omits the named faces, whose surface has no record.
     WriterFacesOmitted,
-    /// Export writes the named edges without their curve, which has no record.
     WriterEdgeCurvesOmitted,
-    /// Export writes the named faces without their name.
     WriterFaceNamesOmitted,
-    /// Export writes the named bodies without their name.
     WriterBodyNamesOmitted,
-    /// Export writes the named appearances with their name and base colour only.
     WriterAppearanceFieldsOmitted,
-    /// Export omits the named subdivision surfaces.
     WriterSubdOmitted,
-    /// Export writes the named configuration active, where the document states none or several.
     WriterActiveConfigurationAssumed,
-    /// Export writes no history record for the named design records.
     WriterFeaturesOmitted,
-    /// Export does not write the named records of the design.
     WriterDesignRecordsOmitted,
-    /// Export writes the sketches without the named constraints.
     WriterSketchConstraintsOmitted,
-    /// Export bounds the named edges by their vertices, without their range.
     WriterEdgeRangesOmitted,
-    /// Export omits the named PMI annotations.
     WriterPmiOmitted,
-    /// Export writes the named approximation caches as exact carriers, without
-    /// the fit tolerance they state.
     WriterCacheTolerancesOmitted,
-    /// Export writes the named faces with a loop whose coedges do not meet end
-    /// to end, which the ring order cannot state.
     WriterFaceLoopsUnchained,
-    /// Export writes the named features without a construction field their
-    /// SLDPRT record has no field for.
     WriterFeatureFieldsOmitted,
-    /// Export writes the named Keywords records with U+FFFD in place of each
-    /// character XML 1.0 does not allow.
     WriterKeywordsCharactersReplaced,
-    /// Export writes the text items and dimension values of the named
-    /// Keywords records without their edge whitespace, and leaves out text
-    /// items that hold only whitespace, which the reader does not keep.
     WriterKeywordsTextTrimmed,
-    /// Export writes the named Keywords features under the `Feature` tag, or
-    /// leaves out the named Keywords elements with their subtrees, because XML
-    /// cannot hold the tag or the reader reads it as another record.
     WriterHistoryNameNotWritten,
-    /// A regenerated Keywords text cannot be built or is refused by the
-    /// reader, so the source member, or the retained source blocks of the
-    /// member, are written in its place, or no member is written.
     WriterHistoryRegenerationRefused,
-    /// An edit cleared a decoded extrusion reversal, and the writer cleared
-    /// the flag in a lane outside the active configuration.
     WriterExtrudeReversalConfigurationCleared,
-    /// A source record states a property whose key holds no non-whitespace
-    /// character, so the property cannot be keyed and is not transferred.
     SourcePropertyKeyBlank,
-    /// An assembly document carries no readable component tree, so no
-    /// occurrence, placement, or component reference is transferred.
     AssemblyStructureNotTransferred,
-    /// Assembly mate records are not transferred; a stopped mate list
-    /// transfers its leading records.
     AssemblyMatesNotTransferred,
-    /// A fact of a mate list is not read: a record, its class, a field, a
-    /// value or the occurrence of a component name.
     AssemblyMateUnread,
-    /// The dimension flip of a distance or angle mate is read on an assumed
-    /// meaning of its word.
     AssemblyMateFlipAssumed,
-    /// A joint picks a face by the surface string its mate stores, and no face
-    /// of a decoded body is resolved.
     AssemblyJointFacesUnresolved,
-    /// A joint feature of a mate has a connector that picks no resolved
-    /// entity of an occurrence: its mate object is not walked, its component
-    /// does not resolve, or its entity kind is not read.
     AssemblyMateConnectorUnresolved,
-    /// A joint feature of a mate applies an assumed reading of its mate: the
-    /// roles of a width mate's entities, or the symmetry plane of a
-    /// symmetric mate.
     AssemblyMateReadingAssumed,
-    /// A joint feature of a limit mate states no bounds: the record fields
-    /// that hold the bounds are not read.
     AssemblyMateLimitsUnread,
-    /// A joint feature of a mate states no value for a stored mate value
-    /// that is not read: a gear ratio, or the sense of alignment word `0`
-    /// between two planes or two axes.
     AssemblyMateValueUnread,
-    /// Assembly occurrences reference component documents that the decoder
-    /// does not open.
     AssemblyComponentsExternal,
-    /// Virtual components stored inside the assembly document whose bodies are
-    /// not transferred: the document is absent, its section gives no decoded
-    /// body, or its section shares a name with another.
     AssemblyVirtualComponentsNotTransferred,
-    /// A component instance has no valid identity, placement, or component
-    /// model; the instance is omitted.
     AssemblyPlacementUnresolved,
-    /// Assembly configurations other than the active one are not transferred.
     AssemblyConfigurationsNotTransferred,
-    /// The display data does not give each placement that the assembly solves
-    /// inside a flexible occurrence.
     AssemblyFlexiblePlacementsNotTransferred,
-    /// Component documents embedded in the assembly document are not decoded.
     AssemblyEmbeddedDocumentsNotTransferred,
-    /// A component mirror feature is stated without its operands.
     AssemblyMirrorNotTyped,
-    /// A linked assembly keeps its document identity only in native records.
     AssemblyDocumentLinkNative,
-    /// A linked assembly's document identity is not read.
     AssemblyDocumentLinkUnread,
-    /// Design features whose operation the decoder typed in its own records
-    /// state their family without operands.
     DesignFeatureUnresolved,
-    /// A native operation value cannot be stated in the design layer.
     DesignNativeValueOmitted,
-    /// The flat-pattern fixed face is not resolved.
     DesignFlatPatternFixedUnread,
-    /// The allowance form or its parameter is unresolved.
     DesignSheetAllowanceUnread,
-    /// Template body selection, bend side, relief and remaining settings are unread.
     DesignSheetTemplateFieldsUnread,
-    /// A sheet-metal base flange stays native.
     DesignSheetWallUnread,
     /// A sheet-metal base flange is typed from its side word alone: its first
     /// tail flag word is unread (EV-23).
     DesignSheetWallFirstFlagUnread,
-    /// A sheet-metal edge flange stays native.
     DesignSheetFlangeUnread,
-    /// A neutral flange retains unread relief settings in its native record.
     DesignSheetFlangeReliefUnread,
-    /// A sheet-metal template states both `Thickness` and `Dicke`; the
-    /// decoder binds `Thickness` and leaves `Dicke` unbound.
     DesignSheetThicknessNameConflict,
-    /// A Convert to Sheet Metal stays native, or holds operands the decoder
-    /// does not read.
     DesignSheetConvertUnread,
-    /// A sheet-metal feature states its source kind, as no stored file settles its operands.
     DesignSheetKindNative,
-    /// A break corner retains native operands because its corners, size or shape are unproven.
     DesignSheetBreakCornerUnproven,
-    /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
-    /// User datums state neither what they follow nor their geometry: the
-    /// decoder reads neither from their records.
     DesignDatumUnresolved,
     /// A feature folder holds no timeline member, or its members do not
     /// remain in one run in regeneration order. CADIR states a folder over a
     /// run of members only (open item DI-134).
     DesignFolderDropped,
-    /// A stored producer falls outside the shared CADIR timeline position.
     DesignStateNameNative,
-    /// Parameters whose literal and value are their dimension's displayed
-    /// number, which Keywords rounds to the display precision.
     DesignParameterDisplayRounded,
-    /// Parameters whose dimension text is a bare number and that hold no
-    /// value: no record types the dimension or binds it to a stored value,
-    /// or the part's length unit is not read.
     DesignParameterValueUnread,
     /// Model parameters whose owner is a feature-tree node outside the
     /// timeline (the annotations node, a detail folder), which no design
     /// feature restates, state no design parameter. The record's own fields
     /// state no parameter and carry no note (open item DI-133).
     DesignParameterOwnerOutsideTimeline,
-    /// Configurations of a part whose active configuration does not resolve
-    /// to one of them state no design configuration: a scope with
-    /// configurations names its active one.
     DesignConfigurationActiveUnread,
-    /// Bodies that the geometry of a part whose feature tree holds no
-    /// feature holds outside the active configuration's bodies are unproduced
-    /// bodies of its scope: a scope with no root container has no position
-    /// for the stored state of a configuration that is not active.
     DesignConfigurationStateUnplaced,
-    /// A body outside the current state has no resolved configuration
-    /// evaluation and is retained as an unproduced scope body.
     DesignConfigurationBodyUnplaced,
     /// The suppression of a feature in a configuration is not read: the
     /// configuration has no lane, the lane holds no feature object of the
@@ -877,138 +419,57 @@ pub(crate) enum SldprtLossCode {
     /// suppression there: the active configuration's lane flag, else the
     /// feature tree's (spec §5.11).
     DesignConfigurationSuppressionUnread,
-    /// A feature that the feature tree states suppressed has the flag `0` in a
-    /// configuration's lane. The feature keeps the feature tree's suppression.
     DesignSuppressionLaneDisagreement,
-    /// Features whose definition or sketch is not stated as the lane of a
-    /// configuration states it. A part
-    /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
     /// A body's last modifying feature (`LAST_BODY_MODIFYING_FEATURE_ID`),
     /// which no name of the body's faces states, is not stated: CADIR types
     /// no last modifying feature of a body (open item DI-135).
     DesignBodyModifierUnstated,
-    /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,
-    /// Features under a feature-tree node outside the timeline (the
-    /// annotations node, a lights folder) state no design feature.
     DesignFeatureOutsideTimeline,
     /// Reference-dimension parameters of the model that no sketch dimension
     /// of the design binds state no design parameter: a `Driven` parameter
     /// is bound by its dimension (§5.12).
     DesignParameterReferenceUnbound,
-    /// Parameters whose text is one reference to a parameter whose kind
-    /// differs or is not read, and whose unit-blind tree does not type or is
-    /// not confirmed by the document's values, hold the text and state no
-    /// dependency on the parameter it names.
     DesignParameterReferenceAsText,
-    /// Extrudes whose blind depth is bound to their record's only dimension,
-    /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
-    /// Extrudes whose Boolean operation is the subtraction that form code 1
-    /// or 5 of their `moICE_c` object states on most objects; objects that
-    /// add material can also store those codes.
     DesignExtrudeOperationAssumed,
-    /// Thin cuts that subtract by their class, where their object writes no
-    /// operation or that of a join.
     DesignThinCutOperationAssumed,
-    /// Extrudes that start on their profile plane where no start object of
-    /// their feature-input object has its written form.
     DesignExtrudeStartAssumed,
-    /// Dimensions whose kind is the parameter class a compound-file lane's
-    /// own declarations alone give their scalar's class token, which assumes
-    /// the token is the lane's own.
     DesignParameterClassAssumed,
-    /// Length and angle dimensions whose value is the real of the scalar
-    /// under their name that shows their display, where no record states a
-    /// parameter class of that scalar that the decoder reads and that real
-    /// shows the display in more than one class reading.
     DesignParameterClassUnread,
-    /// Declaration-order hop classes contradict the face-list join.
     DesignHopClassJoinContradicted,
-    /// Dimensions whose scalars' parameter classes the decoder's class
-    /// sources name differently, and whose length the equation manager's
-    /// stored value gives where their display shows it.
     DesignParameterClassesDisagree,
-    /// Equation-manager lines that the decoder does not read into the
-    /// expression of the parameter they assign.
     DesignEquationUnread,
-    /// Parameters whose equation-manager line is stated as `SolidWorks`
-    /// source text.
     DesignEquationSource,
-    /// Sketch curves stated construction because their curve record has
-    /// state `0`, read as a curve outside the profile.
     DesignSketchConstructionAssumed,
-    /// Typed extrudes whose `Sketch` pick's closed regions differ from the
-    /// profile loops read from the stored records.
     DesignExtrudeProfileDiffers,
-    /// Extrude draft angles whose taper sense is not established.
     DesignExtrudeDraftSenseUnread,
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread,
-    /// Features whose object names their bodies and stores feature-local body
-    /// identifiers or body paths beside them, read as naming the same bodies.
     DesignBodySelectionAssumed,
-    /// Holes whose object names the bodies that they cut and stores further
-    /// feature-local body identifiers after them. The identifiers stay native
-    /// text: what they name beside those bodies is unread.
     DesignHoleBodyIdentifiersNative,
-    /// Sweeps whose section is taken to follow the path without a twist, as no
-    /// field that states the law is known.
     DesignSweepLawAssumed,
-    /// Holes whose scope names its bodies by identifiers alone, read as chains
-    /// from the last feature that changed a body back to the one that made it.
     DesignHoleBodyChainAssumed,
-    /// Body deletions without a compact mode field that are taken to delete
-    /// their selected bodies, as no other field states whether they keep them.
     DesignBodyRetentionAssumed,
-    /// Extrudes of two directions whose second direction is blind and has no
-    /// dimension, read as ending on the start plane.
     DesignExtrudeSecondDepthAssumed,
-    /// Extrudes whose depth dimension stores a first-direction travel that
-    /// states the side opposite to their reversal flag.
     DesignExtrudeReversalTravelDiffers,
-    /// An extrusion names a direction and the profile normal does not give the
-    /// side: it is read along the vector of the reference, or against it
-    /// where its reversal word is `1`.
     DesignExtrudeDirectionSideAssumed,
-    /// Extrudes along a named direction that start at a plane whose offset is
-    /// stored along the profile normal: it is stated as the offset along the
-    /// direction.
     DesignExtrudeStartOffsetNormal,
-    /// Extrude end limits that no end condition, depth or compact end spec
-    /// states.
     DesignExtrudeTerminationUnread,
-    /// Operands that a feature's record states and the operation leaves
-    /// unstated.
     DesignOperandUnread,
-    /// Pattern operand without a neutral interpretation.
     DesignPatternSeedsUnread,
-    /// Pattern operand without a neutral interpretation.
     DesignPatternAxisUnread,
-    /// Pattern operand without a neutral interpretation.
     DesignPatternCountUnread,
-    /// Pattern operand without a neutral interpretation.
     DesignPatternAngleUnread,
-    /// Pattern operand without a neutral interpretation.
     DesignPatternSpacingNative,
 
-    /// An extrusion has no resolved profile sketch or region selection.
     DesignExtrudeProfileUnresolved,
-    /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
-    /// Operands of another document of the assembly, whose geometry the part backs up with the
-    /// reference.
     DesignInContextCopyUnread,
-    /// Dimensions of a `Config-N` stream whose sketch follows from the order of the object numbers.
     DesignParameterOwnerAssumed,
-    /// References to another document that read the configuration name of their chain as the
-    /// configuration of the assembly.
     DesignInContextConfigurationAssumed,
-    /// A body split is taken to keep every piece.
     DesignSplitPiecesAssumed,
-    /// A fillet that names no `D1` among its dimensions states its radius in
-    /// its one dimension that is not the conic ratio.
     DesignFilletRadiusFromRemaining,
     /// Hole starts that no stored result confirms as the start face: the datum
     /// plane that the placement sketch names, and a face reference of that
@@ -1017,120 +478,34 @@ pub(crate) enum SldprtLossCode {
     /// single surface selection of the sketch names, state no loss
     /// (`sldprt.md` §2).
     DesignHoleStartAssumed,
-    /// A hole start that a stored face list names on more than one face. Of
-    /// the faces that carry the list the face of least identity supplies the
-    /// start: the faces of the input state the current body still holds on the
-    /// placement sketch's plane, or else the faces of one body of the current
-    /// geometry that no feature after the hole made.
     DesignHoleStartLeastFace,
-    /// A hole start whose list the input state names on no face of the
-    /// placement sketch's plane. The faces of one body of the current geometry
-    /// that carry the list on that plane supply the start, and no feature
-    /// after the hole made one of them.
     DesignHoleStartCurrentFace,
-    /// A hole start whose stored face list one face of the current body holds
-    /// on the placement sketch's plane, read from the hole's input state: that
-    /// face supplies the start. The input state can carry the list on more
-    /// than one face, and the current body can keep one of them.
     DesignHoleStartStateFace,
-    /// A hole start read from the plane of the placement sketch, which states
-    /// no surface selection and no walked face: the one face of the stored body
-    /// that lies on that plane supplies the start.
     DesignHoleStartPlaneFace,
-    /// A hole start read from the points of a 3D position sketch, which states
-    /// no placement plane: the one planar face of the stored body that holds
-    /// every point of that sketch supplies the start.
     DesignHoleStartPointFace,
-    /// Hole positions at which the stored solid shows no face of the hole.
-    /// Where the faces of the hole pass through each point that no curve of
-    /// the position sketch uses, and through no other point, those points are
-    /// the positions. Otherwise every point of the sketch stays a position.
     DesignHolePositionsWitnessed,
-    /// Holes whose position sketch holds a point record of selector 0 and
-    /// point type 0 that the design leaves out, read as no position of the
-    /// hole.
     DesignHolePointTypeAssumed,
-    /// Pattern seeds named by the copy identities of their faces. The roster
-    /// can lack seeds and can name features that are not seeds.
     DesignPatternSeedsFromCopies,
-    /// Pattern seeds named by the hops that the copy faces wrap, where a copy
-    /// face names a producer that no single earlier history record carries:
-    /// the roster omits that entry.
     DesignPatternSeedsPartlyNamed,
-    /// Pattern seeds named by the producers that the copy faces wrap. A copy
-    /// face can name a feature that is not a seed: the copy faces of a seed
-    /// that is itself a pattern or a mirror also wrap the hops of the features
-    /// that the seed's copies repeat.
     DesignPatternSeedsFromCopyFaces,
-    /// Circular patterns whose stored copies contradict the axis that their
-    /// objects state: the axis keeps its reference and no value.
     DesignPatternAxisContradicted,
-    /// Circular patterns whose stored copies contradict the axis that their
-    /// objects state and place a parallel axis: the axis runs through the
-    /// centre about which the copies stand.
     DesignPatternAxisFromCopies,
-    /// Planar surfaces whose interval stores no edge selection: their two
-    /// defining component paths supply the boundary, which no stored result
-    /// tests.
     DesignPlanarBoundaryDefiningPaths,
-    /// Surface extensions whose method rests on whether they make faces of
-    /// their own.
     DesignExtensionMethodAssumed,
-    /// Scales whose center word the decoder reads as the centroid or the
-    /// model origin. Both readings are assumed.
     DesignScaleCenterAssumed,
-    /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
-    /// pick takes no region.
     DesignExtrudeSketchEmpty,
-    /// Typed extrudes whose `Sketch` pick's closed regions the decoder did
-    /// not compare with the stored profile loops.
     DesignExtrudeProfileUnchecked,
     /// Sketch circles built from a dimension record that the design leaves
     /// out or states construction. A circle that exactly one stored circle or
     /// arc of its sketch states, which every relation naming the circle names
     /// instead, charges nothing (open item DI-83).
     DesignSketchDimensionCircle,
-    /// Sketch relations on an end of a closed or unbounded curve, the center
-    /// of a curve that has none, or a point whose minted id another entity
-    /// holds: they state the curve.
     DesignSketchLocusUnplaced,
-    /// Points of sketch curves where two or more point entities lie that the
-    /// source names alike: no point entity holds the role there, and a
-    /// relation on the point names a point minted there.
     DesignSketchLocusAmbiguous,
-    /// Sketch relations that name one point entity for both operands of a
-    /// coincidence: the point states the coincidence, and the design holds
-    /// no relation record for it.
     DesignSketchRelationSinglePoint,
-    /// Sketch records that state a helper (a text record, a point record
-    /// whose selector has bit 0 set, a line, arc or circle record of selector
-    /// 1, 5, 8 or 13, a point record of type 2, 6, 8 or 19, or a point record
-    /// of selector 0 and point type 0), and the points the decoder derived on
-    /// such records, that the design leaves out with the value they state.
-    /// Such a record leaves where no profile loop uses it, no feature or name
-    /// names it, and every relation that names it has no value and names only
-    /// records that leave. A point record whose place a curve that stays
-    /// states as its start, end or center is no such loss, and neither is one
-    /// whose place a point entity of the sketch states: that curve or that
-    /// point states the place. Nor is a point the decoder built on such a
-    /// record, which the source states no record of. A point of type 6 or 8
-    /// stays where an operation that keeps the type picks its whole sketch,
-    /// and a helper curve where a rib, a sweep, a sheet metal flange or an
-    /// operation with a thin-wall or sheet result does.
     DesignSketchHelperLeftOut,
-    /// A helper point record that stays a point of its sketch, which holds no
-    /// separate sketch point for such a record: a relation with a value or
-    /// another part of the design names it, a relation without a value names
-    /// it together with an entity that stays, or a feature that picks its
-    /// sketch as a whole keeps its point type.
     DesignSketchHelperPointStated,
-    /// A helper curve that stays a curve of its sketch, which holds no
-    /// separate curve for such a record: a relation names it, or a feature
-    /// that takes open curves picks its sketch as a whole.
     DesignSketchHelperCurveStated,
-    /// A line that the decoder builds for a relation leaves the design for a
-    /// line record of the sketch that runs between the same points, and the
-    /// relations that name the built line name the line record.
     DesignSketchBuiltLineFolded,
     /// Sketch relations with no typed relation of their operands and value:
     /// the design states their native form, which keeps the type code or the
@@ -1139,34 +514,14 @@ pub(crate) enum SldprtLossCode {
     /// states what settles the type table, and open item EV-258 what makes an
     /// operand resolve to no entity of its sketch.
     DesignSketchRelationNative,
-    /// Sketch entities with no planar curve, stated by their native kind
-    /// with no solved curve.
     DesignSketchEntityNative,
-    /// A block instance has no complete sketch entity projection.
     DesignSketchBlockInstanceNative,
-    /// Sketch texts drop the glyph outlines they store; a writer
-    /// regenerates them from the font.
     DesignSketchTextOutlineDropped,
-    /// Sketch texts state no layout and no anchor: they run along a path
-    /// whose curve the decoder does not resolve, or their position does not
-    /// project.
     DesignSketchTextUnplaced,
-    /// Sketch texts store a position off the sketch plane: their anchor is
-    /// its first two coordinates.
     DesignSketchTextOffPlane,
-    /// Sketch texts state no font or no cap height: their character format
-    /// is the document's, one written earlier, or a point size.
     DesignSketchTextStyleUnread,
-    /// Sketch dimensions that bind no parameter of the design: they state
-    /// the value their parameter record stores, or no value.
     DesignSketchDimensionUnbound,
-    /// Typed revolves whose axis picks the line of their profile sketch that
-    /// lies on the stored axis; the decoder does not read which entity the
-    /// record's axis reference names.
     DesignRevolveAxisLineInferred,
-    /// Typed revolves whose axis picks the line of their profile sketch that
-    /// lies on the stored axis, where the line that the axis reference names
-    /// by its position among the sketch's line records does not lie on it.
     DesignRevolveAxisLineIndexDisagrees,
     /// Typed revolves whose axis is neither a reference record's nor the
     /// chord of the sketch's selected construction line: the decoder derived
@@ -1177,32 +532,16 @@ pub(crate) enum SldprtLossCode {
     /// Revolves whose objects refer to different sketch lines, of which the
     /// first is read as the axis (open item DI-86).
     DesignRevolveAxisFirstLineAssumed,
-    /// Typed revolves whose `Sketch` pick's closed regions differ from the
-    /// profile loops read from the stored records.
     DesignRevolveProfileDiffers,
-    /// Typed revolves whose `Sketch` pick's closed regions the decoder did
-    /// not compare with the stored profile loops.
     DesignRevolveProfileUnchecked,
-    /// Revolves whose solid depends on the turn sense, a partial turn on one
-    /// side or a two-sided turn, whose decoded axis turns about the axis
-    /// direction their record stores, reversed where their record's reverse
-    /// byte is `1`.
     DesignRevolveSenseAssumed,
-    /// Revolves with a second angle and no end condition that are taken to turn both ways.
     DesignRevolveSecondAngleAssumed,
-    /// Typed reference planes whose frame comes from their mid-plane
-    /// constraint: their origin and x axis are a frame the decoder
-    /// constructs on the plane.
     DesignDatumPlaneAxisConstructed,
     /// Typed reference planes with an angular `D1` whose x axis is the
     /// u-axis of their angular frame; offset planes on them can store
     /// another u-axis for it (open item DI-82).
     DesignDatumPlaneAxisAngled,
-    /// Offset reference planes whose support is the face that their object
-    /// names, where the solid holds no face of that list to confirm it.
     DesignDatumSupportAssumed,
-    /// Fillet or chamfer edges selected by generated identity that carry no
-    /// source curve or midpoint geometry.
     DesignBlendEdgeGeometryUnavailable,
 }
 }
@@ -2537,7 +1876,6 @@ mod tests {
 
     use super::SldprtLossCode;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = SldprtLossCode::ALL.iter().map(|c| c.code()).collect();

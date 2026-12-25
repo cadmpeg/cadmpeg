@@ -27,17 +27,12 @@ use super::{print_json, read_input, sniff_kind, ArtifactKind};
     mut_arg("force", |arg| arg.requires("output")))]
 pub(crate) struct FidelityArgs {
     pub(super) file: PathBuf,
-    /// Extract the retained bytes of this source stream instead of
-    /// printing the table.
     #[arg(long, value_name = "NAME")]
     stream: Option<String>,
     #[command(flatten)]
     output: OptionalFileDestination,
-    /// Stream the extracted bytes to stdout even though they are binary.
     #[arg(long, requires = "stream")]
     binary_stdout: bool,
-    /// Write the JSON command report to standard output.
-    /// The report holds the record metadata, not the bytes.
     #[arg(long, conflicts_with = "stream")]
     json: bool,
 }

@@ -32,9 +32,6 @@ enum BaseJoint {
     External,
 }
 
-/// Read the motion record of type version `version` in `start..end`. `types`
-/// gives the registered type of an entity. `None` when a member does not
-/// follow the grammar.
 pub(super) fn registered_motion<'t>(
     bytes: &[u8],
     start: usize,
@@ -258,9 +255,7 @@ pub(in crate::design::decode) fn skip_properties(record: &[u8], view: &mut View<
 }
 
 pub(in crate::design::decode) struct SkippedReference<'a> {
-    /// Its target, when that is a record of the same segment.
     pub(in crate::design::decode) local: Option<u64>,
-    /// The type of its target, when that is a record of another document.
     external_type: Option<&'a str>,
 }
 

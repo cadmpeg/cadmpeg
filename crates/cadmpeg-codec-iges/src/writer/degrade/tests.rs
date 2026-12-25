@@ -289,7 +289,6 @@ fn a_named_curve_no_face_or_body_uses_is_dropped_alone() {
     );
 }
 
-/// One turn of radius 6 and pitch 2 about the z axis.
 fn wire_frame() -> HelixFrame {
     HelixFrame {
         center: Point3::new(0.0, 0.0, 0.0),
@@ -302,7 +301,6 @@ fn wire_frame() -> HelixFrame {
 
 const TURN: [f64; 2] = [0.0, std::f64::consts::TAU];
 
-/// States the surface `owner` as a spring wire with no solved cache.
 fn state_uncached_helix_surface(ir: &mut CadIr, owner: &SurfaceId) {
     let construction =
         ProceduralSurfaceId::mint("test:model:procedural_surface#wire").expect("valid identity");
@@ -336,7 +334,6 @@ fn state_uncached_helix_surface(ir: &mut CadIr, owner: &SurfaceId) {
         .expect("the construction defines the surface");
 }
 
-/// Adds a helix curve with no solved cache and returns its id.
 fn add_uncached_helix_curve(ir: &mut CadIr) -> CurveId {
     let id = CurveId::mint("test:model:curve#reference").expect("valid identity");
     let construction =
@@ -361,8 +358,6 @@ fn add_uncached_helix_curve(ir: &mut CadIr) -> CurveId {
     id
 }
 
-/// States the surface `owner` as the extrusion of `directrix` along x, which
-/// the writer restates as a Type 122.
 fn state_extrusion(ir: &mut CadIr, owner: &SurfaceId, directrix: &CurveId) {
     let construction =
         ProceduralSurfaceId::mint("test:model:procedural_surface#swept").expect("valid identity");

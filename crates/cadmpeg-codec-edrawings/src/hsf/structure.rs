@@ -27,13 +27,10 @@ use super::walk::Record;
 const RETAIN_STRUCTURE: &str = "edrawings_structure";
 const MAP_ENTRY_OVERHEAD: usize = 48;
 
-/// Prefix trie storing `/`-separated path segments once so deep hierarchies
-/// never duplicate ancestor strings per node, library body, or include.
 #[derive(Debug)]
 pub(super) struct PathTable {
     segments: Vec<String>,
     seg_ids: HashMap<String, u32>,
-    /// `(parent_id, segment_id)` for each path node; index `0` is the root.
     nodes: Vec<(u32, u32)>,
     edges: HashMap<(u32, u32), u32>,
 }

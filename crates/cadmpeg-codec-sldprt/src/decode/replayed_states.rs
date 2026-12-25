@@ -30,9 +30,7 @@ pub(crate) struct DecodedState {
 }
 
 pub(crate) enum WrittenState {
-    /// Written transmit reframed cleanly.
     State(Result<Box<DecodedState>, String>),
-    /// Written transmit failed reframing.
     Reframe,
 }
 

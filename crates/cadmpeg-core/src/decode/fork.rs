@@ -532,9 +532,7 @@ pub struct ForkSchedule {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeavyOrder {
-    /// Once every item of the first tier has run.
     AfterNormal,
-    /// At once, beside the first tier.
     Concurrent,
 }
 

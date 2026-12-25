@@ -950,7 +950,6 @@ pub enum DrawingCurveGeometry {
 }
 
 const CURVE_RADIAL_RELATIVE_TOLERANCE: f64 = 1e-9;
-/// How far from a complete turn rounding can take a sweep, as a fraction of it.
 const TURN_RELATIVE_TOLERANCE: f64 = 1e-12;
 
 impl DrawingCurve {

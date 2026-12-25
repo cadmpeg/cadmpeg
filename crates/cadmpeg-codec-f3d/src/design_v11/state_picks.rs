@@ -85,7 +85,6 @@ pub(crate) struct Inputs<'a> {
     pub(crate) bound_move_faces: &'a BTreeSet<FeatureId>,
 }
 
-/// One scope whose picks [`resolve_scopes`] resolves.
 #[derive(Clone, Copy)]
 pub(crate) struct ScopePickRequest<'a> {
     pub(crate) scope_definition: &'a ProductDefinitionId,
@@ -107,9 +106,6 @@ pub(crate) fn resolve(
     Ok(cleared)
 }
 
-/// Resolve the picks of each scope of `requests` in `ir`, on the idle worker
-/// threads where the scopes share no feature. The result holds, in the order
-/// of `requests`, what each scope states beside the model.
 pub(crate) fn resolve_scopes(
     ir: &mut CadIr,
     records: &Records,
@@ -176,7 +172,6 @@ pub(crate) fn resolve_scopes(
     Ok(resolved)
 }
 
-/// Resolve the picks of `requests`, whose scopes share no feature.
 fn resolve_disjoint(
     design: &mut cadmpeg_ir::document::Design,
     document: &DocumentTables<'_>,
@@ -263,7 +258,6 @@ fn resolve_disjoint(
 
 pub(crate) struct ScopePicks {
     walked: Walked,
-    /// The marks and losses of the sources of derived sketch entities.
     derived: (Vec<Mark>, Vec<LossNote>),
 }
 
@@ -335,9 +329,7 @@ impl ScopePicks {
 struct Walked {
     marks: Vec<Mark>,
     losses: Vec<LossNote>,
-    /// Each feature whose picks changed, with what its operation then states.
     refreshed: Vec<(FeatureId, exactness::Selected)>,
-    /// The offset planes whose parent face the walk resolved.
     offset_parents: BTreeSet<FeatureId>,
     given_up: Vec<GivenUp>,
 }
@@ -354,9 +346,7 @@ impl Walked {
 
 struct GivenUp {
     feature: FeatureId,
-    /// The path of the selection in the operation of its feature.
     at: String,
-    /// Whether the selection still states the list of its resolved picks.
     keeps_list: bool,
 }
 
@@ -379,10 +369,8 @@ impl GivenUp {
 
 struct DocumentTables<'a> {
     geometry: &'a Topology,
-    /// The solved model, where a scope stores a state.
     base: Option<BaseGeometry<'a>>,
     records: &'a Records,
-    /// The Design stream and the record of each parameter scope.
     scopes_by_id: FastMap<&'a str, (&'a str, u32)>,
     groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
     derivations: DerivationSources<'a>,
@@ -405,7 +393,6 @@ struct ScopeWalk<'a, 'b> {
     identity_creators: body_identity::Creators,
     copy_sources: body_identity::CopySources<'a>,
     consumed_slots: consumed_slots::ConsumedSlots<'b>,
-    /// The evaluated number of each design parameter that states one.
     parameters: &'b HashMap<&'b ParameterId, f64>,
     prefix: String,
 }
@@ -712,7 +699,6 @@ fn is_identity_transform(transform: Option<cadmpeg_ir::transform::Transform>) ->
 
 const DERIVATION_PICKS: &str = "definition.value.form.value.source.picks.value";
 
-/// The sketch entities of a document, and what orders their sources.
 struct DerivedSketches<'a> {
     features: &'a [cadmpeg_ir::design::feature::Feature],
     containers: &'a [Container],
@@ -720,8 +706,6 @@ struct DerivedSketches<'a> {
     spatial: &'a mut [cadmpeg_ir::design::ops::sketch::SketchEntity<Spatial>],
 }
 
-/// Bind the sources of the derived sketch entities, and give the losses of the
-/// assumed ones.
 fn resolve_sketch_derivation_picks(
     design: DerivedSketches<'_>,
     occurrence_breps: &OccurrenceBreps<'_>,
@@ -1092,8 +1076,6 @@ fn resolve_sketch_derivation_picks(
 
 const ASSUMED_SOURCE_NOTES: usize = 16;
 
-/// The losses of the derivations whose record names no single entity. `rule`
-/// states the entity that each takes, and `evidence` what selects it.
 fn assumed_source_losses(
     derivations: &BTreeSet<&str>,
     rule: &str,
@@ -1206,7 +1188,6 @@ enum ExpectedKind {
     Body,
     Face,
     Edge,
-    /// The face of a face operand, else the body of a whole-body operand.
     FaceOrBody,
     Any,
 }
@@ -1232,19 +1213,14 @@ impl EntityKind {
 
 type OperandKey<'a> = (&'a str, u32, u32);
 
-/// The entities that the members of an operand group select together.
 struct GroupSelected<'a> {
     entity: DesignGroupEntity,
     slots: Vec<i64>,
-    /// The stored geometry of each slot in the state of the selection.
     witnesses: Vec<Option<&'a Witness>>,
     inferred: bool,
 }
 
 impl GroupSelected<'_> {
-    /// The slot of each of `picks`. A set orders its picks by their geometry,
-    /// so the geometry names the slot of a pick. The slots of picks without
-    /// geometry of the group stand in the order of the picks.
     fn slots_of(&self, picks: &[Picked]) -> Option<Vec<i64>> {
         if self.slots.len() != picks.len() {
             return None;
@@ -1286,12 +1262,10 @@ struct DerivationSlot<'a> {
     entity_kind: EntityKind,
     slot: i64,
     history_assumed: bool,
-    /// The derivation, where only the every-name rule selects the entity.
     every_name: Option<&'a str>,
 }
 
 impl DerivationSlot<'_> {
-    /// The exactness of a source that this slot gives.
     const fn exactness(&self) -> Exactness {
         if self.history_assumed || self.every_name.is_some() {
             Exactness::Inferred
@@ -1327,17 +1301,12 @@ type DatumSlot<'a> = (i64, Option<&'a str>);
 type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 
 struct DerivationSources<'a> {
-    /// Resolved recipe or body sources.
     resolved: HashMap<OperandKey<'a>, DerivationSlot<'a>>,
-    /// Sources that only the solved results select; `None` where two
-    /// derivations share the key.
     assumed: HashMap<OperandKey<'a>, Option<AssumedDerivationSlot<'a>>>,
     /// Multi-history candidate sources and any single-level occurrence
     /// placement records read from compact `2E3AC990` locators.
     candidates: HashMap<OperandKey<'a>, SiblingDerivationCandidates<'a>>,
-    /// Resolved direct sketch-entity sources.
     entities: HashMap<OperandKey<'a>, &'a str>,
-    /// The stream and the record of each sketch that one of the tables names.
     sketches: FastSet<(&'a str, u32)>,
 }
 
@@ -1419,39 +1388,23 @@ impl<'a> DerivationSources<'a> {
 }
 
 struct OperandSlots<'a> {
-    /// The entity that each datum input names in agreement with the stored
-    /// geometry of its datum.
     datum_inputs: HashMap<OperandKey<'a>, &'a DesignDatumEntity>,
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
-    /// Every body operand whose design link and agreeing face clauses name two
-    /// bodies.
     disputed_bodies: HashSet<OperandKey<'a>>,
-    /// The BREP stream and the body slot of each `Combine` tool of another
-    /// component.
     component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
-    /// The BREP stream and the face slot of each Extrude limit in another
-    /// component than the one that the Extrude works in.
     component_faces: HashMap<OperandKey<'a>, (&'a str, i64)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
-    /// Every face operand with face slots of which none carries every
-    /// reference of the first prefix operand of its recipe.
     partly_named_faces: HashSet<OperandKey<'a>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
-    /// The selection of each operand group, by its first member.
     group_selected: HashMap<OperandKey<'a>, GroupSelected<'a>>,
-    /// The first member of the one group of each scope whose members select
-    /// more together than each on its own.
     joint_groups: HashMap<(&'a str, u32), Option<u32>>,
     changed_reference_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     member_aliases: HashSet<OperandKey<'a>>,
     member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember>,
-    /// Every face operand, with the complete face boundaries that its recipe
-    /// binds where it selects no face.
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
-    /// Every vertex-recipe operand record.
     vertex_operands: HashSet<OperandKey<'a>>,
 }
 
@@ -2338,29 +2291,18 @@ impl EntityPool {
     }
 }
 
-/// Resolved live states and ordered-container topology for one scope.
 struct ScopeStates<'a> {
     pool: EntityPool,
     topo: TopoIndex<'a>,
-    /// Features belonging to containers reachable from this scope.
     owned_features: FastSet<FeatureId>,
-    /// Entering position of each feature in an ordered container of this scope.
     entering: FastMap<FeatureId, PosKey>,
-    /// Rollback position of each ordered container of this scope that states
-    /// a rollback, `None` where the rollback names no member.
     rollbacks: FastMap<ContainerId, Option<PosKey>>,
-    /// Ordering of features across the scope's containers.
     order: super::read::FeatureOrder,
-    /// Configurations of this scope (`vec![None]` if unconfigured).
     configurations: Vec<Option<ConfigurationId>>,
     active_configuration: Option<ConfigurationId>,
-    /// Each feature that is stateless in a configuration, by index.
     stateless: FastSet<(FeatureId, usize)>,
-    /// Stored current-state extents keyed by `CurrentState.at`.
     extents: FastMap<PosKey, LiveState>,
-    /// Union of all current-state extents + unproduced bodies (for `Anchor::Current`).
     current_union: Option<LiveState>,
-    /// Stored evaluations keyed by `(Position, configuration)`.
     evaluations: FastMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>>,
 }
 
@@ -2583,8 +2525,6 @@ impl<'a> ScopeStates<'a> {
             has_current = true;
         }
 
-        // Resolve only the evaluations of `scope_def` needed by `Evaluated::State` targets,
-        // moving single-use non-output intermediates instead of cloning their live state.
         let eval_workers = if scope_evals.len() >= 32 {
             workers.max(1)
         } else {
@@ -3165,8 +3105,6 @@ fn apply_delta(
     }
 }
 
-/// Whether `try_resolve_offset_plane_parent` verified and resolved an offset
-/// plane's planar-face parent.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OffsetParentState {
     Unchanged,
@@ -3179,20 +3117,12 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     identities: Option<&'a body_identity::Bodies>,
     identity_creators: &'a body_identity::Creators,
-    /// The bodies that the source suffixes of a body paste name.
     copy_sources: Option<&'a BTreeMap<u64, BodyId>>,
     consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
-    /// The slots that a pick leaves out because they are assumed to belong to
-    /// a consumed body.
     assumed_consumed: std::cell::RefCell<BTreeSet<i64>>,
     assumed_identity: std::cell::Cell<bool>,
-    /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
-    /// Whether a pick took one of the two bodies that the design link and the
-    /// face clauses of its operand name, with no browser node that names it.
     assumed_body: std::cell::Cell<bool>,
-    /// The bodies that the target of a `Combine` selects, while its tools
-    /// resolve.
     target_bodies: Vec<EntityRef>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
@@ -3210,14 +3140,10 @@ struct FeatureWalker<'a, 'b> {
     angular_tolerance: f64,
     parameters: &'a HashMap<&'a ParameterId, f64>,
     changed: bool,
-    /// The picks whose resolved entities a selection anchored at an unstored
-    /// state gives up.
     unstored: usize,
     marks: &'a mut Vec<Mark>,
     given_up: &'a mut Vec<GivenUp>,
-    /// Why each Extrude extent or Shell removed-face pick keeps its native identity.
     unresolved: Vec<(F3dLossCode, String)>,
-    /// Loft-specific section/point ambiguity and unresolved state losses.
     loft_losses: Vec<(F3dLossCode, String)>,
 }
 
@@ -3289,8 +3215,6 @@ impl FeatureWalker<'_, '_> {
                 for pick in resolved.iter().flat_map(Members::as_slice) {
                     record_pick(pick, &mut seen, &mut out);
                 }
-                // Without a seed, the picks that carry no operand record have no
-                // other pick that reports them.
                 let unbound = resolved
                     .iter()
                     .flat_map(Members::as_slice)
@@ -3640,8 +3564,6 @@ impl FeatureWalker<'_, '_> {
                 return (entity_brep_source(body.id()) == Some(source))
                     .then(|| (vec![body], Exactness::Derived));
             }
-            // Without a witness, the design does not hold the occurrence of the
-            // limit.
             let limit = u32::try_from(value)
                 .ok()
                 .filter(|_| !asm_slot_direct && pick.witness.is_some())
@@ -4191,8 +4113,6 @@ impl FeatureWalker<'_, '_> {
                 excluded,
                 resolved,
             } => {
-                // A rule without terms names no seed, so the scope gives the
-                // group that selects the entities.
                 let first_seed_record = match terms.first() {
                     Some(term) => term
                         .seeds

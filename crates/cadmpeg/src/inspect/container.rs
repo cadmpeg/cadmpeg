@@ -10,9 +10,7 @@ const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ContainerKind {
-    /// OLE compound file.
     Cfb,
-    /// ZIP archive. Every byte string without the CFB prefix is read as ZIP.
     Zip,
 }
 
@@ -41,14 +39,10 @@ fn allocation_label(allocation: Option<CompoundAllocation>) -> Option<&'static s
 }
 
 pub(in crate::inspect) enum Listing {
-    /// ZIP members.
     Zip {
         entries: Vec<EntryRecord>,
-        /// Why the members come from their local headers and not from the
-        /// central directory.
         recovered: Option<String>,
     },
-    /// CFB directory rows (storages and streams).
     Cfb(Vec<CompoundEntry>),
 }
 
@@ -145,9 +139,6 @@ fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String 
     )
 }
 
-/// The member names to suggest for the absent `name`: those near it and those
-/// whose final path component it is, or all. Every name is shell-quoted the way
-/// the listing prints it.
 fn suggestions<'a>(
     members: impl Iterator<Item = &'a str> + Clone,
     name: &str,

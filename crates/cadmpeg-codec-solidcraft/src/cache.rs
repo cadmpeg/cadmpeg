@@ -51,17 +51,11 @@ pub(crate) struct Outcome {
 }
 
 struct ModelBody<'a> {
-    /// The model body's persistent key.
     key: IdentityKey,
-    /// The model body's name.
     name: Option<String>,
-    /// Its slice of the payload.
     slice: View<'a>,
-    /// The feature that made it.
     feature: Option<u64>,
-    /// The component that owns it; 0 is the root.
     component: u64,
-    /// The persistent name of each face, in face order.
     face_names: Vec<String>,
 }
 

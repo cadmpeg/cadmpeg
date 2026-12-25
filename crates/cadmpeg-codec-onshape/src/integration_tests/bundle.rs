@@ -597,8 +597,6 @@ fn unsupported_variants_and_unresolved_quantities_get_named_losses() {
     }
 }
 
-/// A plate-fillet bundle whose feature 2 is an extrude with a nonempty scope,
-/// and whose rollback state holds a second body.
 fn two_body_scope(operation: &str, scope: &[&str]) -> Vec<u8> {
     changed(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("features.json") {

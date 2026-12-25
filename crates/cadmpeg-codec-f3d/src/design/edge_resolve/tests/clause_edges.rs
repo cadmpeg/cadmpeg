@@ -13,8 +13,6 @@ fn member(record_index: u32, clause_edges: &[i64]) -> DesignEdgeOperand {
     operand
 }
 
-/// The edges of a one-member treatment group whose recipe has no standard
-/// structure and binds `clause_edges`.
 fn select_without_structure(clause_edges: &[i64]) -> GroupEdges {
     let selection_group = group(2, 10);
     let mut operand = member(10, clause_edges);

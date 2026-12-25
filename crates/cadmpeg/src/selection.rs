@@ -66,11 +66,8 @@ pub(crate) struct Selector<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Match {
-    /// The index of the one record the token selects.
     One(usize),
-    /// The step that matched more than one record, and the records.
     Ambiguous(&'static str, Vec<usize>),
-    /// No record matches.
     Missing,
 }
 
@@ -181,23 +178,17 @@ fn ambiguity(
     )
 }
 
-/// The first [`SHOWN`] of `items` as `text` writes them, and the count of the
-/// rest.
 pub(crate) fn listed<T>(items: &[T], text: impl Fn(&T) -> String) -> String {
     NamedCount::showing(SHOWN)
         .with(items.iter().map(text))
         .to_string()
 }
 
-/// The test that a name contains `request` in any case. An empty request is in
-/// no name.
 pub(crate) fn near(request: &str) -> impl Fn(&str) -> bool {
     let lower = request.to_lowercase();
     move |name| !lower.is_empty() && name.to_lowercase().contains(&lower)
 }
 
-/// The items to suggest for a name that selects none: those that `is_near`
-/// accepts, under the first label, or all items under the second.
 pub(crate) fn suggestions<T: Copy>(
     items: impl Iterator<Item = T> + Clone,
     is_near: impl Fn(T) -> bool,

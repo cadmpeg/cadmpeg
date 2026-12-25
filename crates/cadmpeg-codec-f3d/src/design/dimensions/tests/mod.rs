@@ -137,7 +137,6 @@ mod numerical_ranges;
 mod container_companions;
 mod typed_frames;
 
-/// An entity of the generated test sketch.
 pub(super) fn sketch_entity(
     id: &str,
     geometry: crate::design::sketches::SketchGeometry,

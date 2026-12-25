@@ -45,7 +45,6 @@ pub(super) fn archive(bulk: &[u8], registered: Option<u64>) -> Vec<u8> {
 
 #[derive(Clone, Copy)]
 enum Frame {
-    /// The paired-locus frame: the null locus and two geometry operands.
     LocusPair,
 }
 

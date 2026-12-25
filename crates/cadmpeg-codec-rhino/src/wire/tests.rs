@@ -65,8 +65,6 @@ fn uuid_text_reads_with_and_without_braces_and_hyphens() {
     }
 }
 
-/// A non-finite coordinate and an overflowing product are both refused, and
-/// the refusal names which of the two it is.
 #[test]
 fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
     use super::Unscaled;

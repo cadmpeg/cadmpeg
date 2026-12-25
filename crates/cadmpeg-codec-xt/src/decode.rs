@@ -262,23 +262,14 @@ fn state_root(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError>
 }
 
 struct XtFileHost<'s> {
-    /// The stream bytes as the file stores them, in either form.
     source_stream: &'s [u8],
-    /// Whether an unknown record already retains [`Self::source_stream`].
     source_stream_retained: bool,
-    /// Entity count already charged against the decode budget.
     admitted_entities: u64,
-    /// Source metadata the driver attaches to the decoded document.
     source_meta: SourceMeta,
-    /// Loss notes the host passes produce.
     notes: Vec<LossNote>,
-    /// Owned attribute facts of the stream.
     attributes: Vec<StreamAttributes>,
-    /// GROUP records the transfer retains as source attributes.
     groups: Vec<StreamGroups>,
-    /// Source annotations of the attribute rows.
     attribute_annotations: AnnotationBuilder,
-    /// Part records of the stream.
     assemblies: Vec<StreamAssembly>,
 }
 

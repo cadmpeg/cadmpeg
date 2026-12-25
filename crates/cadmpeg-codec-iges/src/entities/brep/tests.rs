@@ -131,8 +131,6 @@ fn decode_applies_manifold_solid_placement_at_body_scope_once() {
     );
 }
 
-/// The edges of the first solid lie on the curves over the ranges that the
-/// second solid takes.
 #[test]
 fn two_solids_on_the_same_edge_curves_both_decode() {
     let result = decode(two_solids_of_one_shell_file());
@@ -216,9 +214,6 @@ fn topology_that_needs_a_quarantined_edge_list_is_dropped_with_its_part() {
         .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }
 
-/// An open shell whose loop repeats one edge `uses` times, each use naming
-/// the same composite pcurve: a degree-1, 64-span child joined to a
-/// single-span degree-127 child.
 fn shared_composite_pcurve_loop_file(uses: usize) -> Vec<u8> {
     use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
@@ -309,9 +304,6 @@ fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
     assert_eq!(use_pcurves(&shared), vec![expected[0].clone(); uses]);
 }
 
-/// The area of the face loop `loop_id` about `normal`, from the start vertex
-/// of each coedge in traversal order: positive when the loop runs
-/// counterclockwise about `normal`.
 fn polygon_loop_area_about(ir: &CadIr, loop_id: &LoopId, normal: Vector3) -> f64 {
     let loop_ = ir
         .geometry
@@ -368,9 +360,6 @@ fn polygon_loop_area_about(ir: &CadIr, loop_id: &LoopId, normal: Vector3) -> f64
     area
 }
 
-/// Every planar face of `ir` has an outer loop that runs counterclockwise
-/// about its oriented normal: the plane normal, reversed for the sense
-/// `reversed`.
 fn assert_outer_loops_counterclockwise_about_oriented_normal(ir: &CadIr) {
     assert!(!ir.geometry.faces.is_empty());
     for face in &ir.geometry.faces {
@@ -417,9 +406,6 @@ fn decode_runs_the_loops_of_reversed_void_faces_backward() {
     assert!(validation.is_ok());
 }
 
-/// A face used through a false `OF` traverses its loop backward, so the two
-/// parameter curves of its first edge use are listed from the coedge's start
-/// to its end, each on the reversed interval of its parameter curve.
 #[test]
 fn reversed_face_use_lists_parameter_curves_in_traversal_order() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;

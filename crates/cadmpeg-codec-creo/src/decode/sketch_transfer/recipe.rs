@@ -223,14 +223,8 @@ pub(in super::super) fn current_feature_operation(
     matches.next().is_none().then_some(operation)
 }
 
-/// The feature schema classes of a scan, indexed once.
-///
-/// The class of a feature comes from its one current operation, then from its
-/// rows when they agree, then from a legacy round. A feature whose operation
-/// and rows state different material classes has none.
 pub(in super::super) struct FeatureSchemaClasses<'a> {
     operations: UniqueById<'a, crate::feature::operations::FeatureOperation>,
-    /// `None` marks a feature whose rows state two different classes.
     row_classes: BTreeMap<u32, Option<SchemaClass>>,
     legacy_rounds: BTreeSet<u32>,
 }

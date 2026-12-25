@@ -70,18 +70,11 @@ pub(crate) const fn verdict_name(verdict: Verdict) -> &'static str {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum InconclusiveReason {
-    /// Neither document has parameters or timeline features.
     NoDesignHistory,
-    /// A parameter has no unique name in its scope and no partner with its id.
     AmbiguousParameterCorrespondence,
-    /// Both parameters lack a cached value, and their expressions or definitions differ.
     UncachedParameterMismatch,
-    /// A feature has no unique name and no partner with its id, or the
-    /// feature trees do not align.
     AmbiguousFeatureCorrespondence,
-    /// Scope counts differ, or more than one scope has no unique label.
     AmbiguousScopeCorrespondence,
-    /// The same features occur in a different timeline order.
     FeatureOrderChanged,
 }
 

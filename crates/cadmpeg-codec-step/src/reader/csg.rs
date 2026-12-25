@@ -58,54 +58,51 @@ enum Operator {
 
 #[derive(Debug, Clone)]
 enum Shape {
-    /// The box spanning the frame's positive octant.
-    Block { frame: Frame, size: [f64; 3] },
-    /// The trapezoid `(0,0) (x,0) (ltx,y) (0,y)` of the frame's xy plane,
-    /// extruded along z.
+    Block {
+        frame: Frame,
+        size: [f64; 3],
+    },
     Wedge {
         frame: Frame,
         size: [f64; 3],
         ltx: f64,
     },
-    /// The cylinder standing on the frame's xy plane about +z.
     Cylinder {
         frame: Frame,
         radius: f64,
         height: f64,
     },
-    /// The cone standing on the frame's xy plane about +z, with the base and
-    /// top radii; `source` is the stated placement at the top face.
     Cone {
         frame: Frame,
         radii: [f64; 2],
         height: f64,
         source: Frame,
     },
-    /// The ball about the frame origin.
-    Sphere { frame: Frame, radius: f64 },
-    /// The torus about the frame's z axis.
+    Sphere {
+        frame: Frame,
+        radius: f64,
+    },
     Torus {
         frame: Frame,
         major: f64,
         minor: f64,
     },
-    /// The ellipsoid with semi-axes along the frame axes.
-    Ellipsoid { frame: Frame, semi_axes: [f64; 3] },
-    /// A planar area swept along a direction.
+    Ellipsoid {
+        frame: Frame,
+        semi_axes: [f64; 3],
+    },
     Extruded {
         area: u64,
         profile: Result<Profile, String>,
         direction: Vector3,
         depth: f64,
     },
-    /// A planar area turned about an axis.
     Revolved {
         area: u64,
         profile: Result<Profile, String>,
         axis: Frame,
         angle: f64,
     },
-    /// A Boolean of two operands.
     Boolean {
         operator: Operator,
         operands: [u64; 2],
@@ -118,8 +115,6 @@ struct Item {
     entity: &'static str,
     name: Option<String>,
     shape: Shape,
-    /// The frame in which the item's own placement is stated, where a
-    /// plant item orientation places it.
     orientation: Option<Frame>,
 }
 
@@ -226,10 +221,7 @@ impl Shape {
 
 pub(super) struct CsgData {
     items: BTreeMap<u64, Item>,
-    /// The body derived from each item, by item id.
     bodies: BTreeMap<u64, BodyId>,
-    /// The feature item ids each representation holds, operands before the
-    /// Boolean that uses them.
     representations: BTreeMap<u64, Vec<u64>>,
     pub(super) derived: Vec<cadmpeg_ir::annotations::AnnotationKey>,
 }

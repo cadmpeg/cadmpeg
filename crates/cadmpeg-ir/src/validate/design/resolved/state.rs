@@ -109,11 +109,7 @@ enum Entry<'a> {
 }
 
 pub(super) struct Applied {
-    /// The ids whose record the delta replaces or removes, in id order, with
-    /// the slot of the base's record of each.
     base: Vec<(u32, Option<u32>)>,
-    /// The ids that the base's records of `base` reference and the records of
-    /// the base that reference them; empty in a walk without checks.
     seeds: Vec<u32>,
 }
 

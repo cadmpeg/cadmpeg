@@ -726,11 +726,8 @@ fn planar_line_range(
 const MAX_CERTIFIED_SPANS: usize = 4096;
 
 enum Composition {
-    /// A carrier that is exact or within the fit limit everywhere.
     Solved(SolvedCurveGeometry, [f64; 2]),
-    /// No spline within the fit limit fits the span or work caps.
     Refused,
-    /// No continuous bound exists for this composition.
     Unbounded,
 }
 
