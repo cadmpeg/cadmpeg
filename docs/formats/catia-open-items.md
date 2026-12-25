@@ -101,11 +101,11 @@ Each assignment requires exact source identities and independently calibrated va
 **Known.** `catia.md` §7.3.3 gives the operands of each compact feature class by field name. These operands stay unread:
 
 - The variants of a `GSMSweep`, a `GSMCircle`, a `GSMTranslate`, a `GSMRotate`, and a `GSMFillet` that §7.3.3 does not name.
-- The activity of a feature. The properties `Activity` and `NewActivity` do not agree with the stored result.
+- The activity of a feature. `NewActivity` does not agree with the stored result. On a solid feature where `Activity` selects a `Boolean` record with value false and `ResultOUT` is `FD <self> ResultIN`, the feature passes its input through and the decoder states `Feature.suppressed` as true with `design.suppression-assumed`. `ResultOUT` pass-through without a false `Activity` record also occurs on sheet-metal holes whose bore remains in the solid, and a false `Activity` record without pass-through does not remove the feature.
 
 The `ResultIN` field of a feature selects a member that the same body lists before it. An operation-named field class of a separator-form record does not establish a feature.
 
-**Need.** One saved part with one feature of each unnamed variant and one inactive feature. Compare the named fields and the properties of each record.
+**Need.** One saved part with one feature of each unnamed variant and one inactive feature of a class other than `Pad` from a different design and release. Compare the named fields and the properties of each record.
 
 ### DI-28. Camera, capture, and annotation relations
 

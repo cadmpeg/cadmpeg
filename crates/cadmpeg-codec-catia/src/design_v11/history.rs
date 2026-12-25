@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
@@ -28,9 +30,10 @@ use super::operands::is_stateless;
 use super::operations::{self, Stated};
 use super::selections::{self, Home, Homes, Place, Reach};
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
-use super::{classes, sketches, Records};
+use super::{classes, is_inactive_bypass, sketches, Records, StaleRecords};
 use crate::ids::neutral_history_id;
 use crate::loss::{identity_statement, CatiaLossCode};
+use crate::native::named_records::NamedRecords;
 use crate::operation::{Operation, Pick, Record as OperationRecord, ToolBody};
 use crate::sketch::record::{ConstraintRecord, SketchRecord};
 
@@ -56,6 +59,8 @@ pub(super) fn project(
     let homes = homes(tree, records, &nested)?;
     let mut stated = Statements {
         ctx,
+        named: records.named,
+        stale: records.stale,
         nested: &nested,
         homes: &homes,
         operation_records: &operation_records,
@@ -412,6 +417,8 @@ struct Charges {
     splines: Vec<String>,
     /// Sketches that still hold a `ConstraintDYS` record that did not transfer.
     constraints: Vec<String>,
+    /// Solid features stated as suppressed via `Activity` false and bypass.
+    suppressed: Vec<String>,
 }
 
 impl Charges {
@@ -452,6 +459,11 @@ impl Charges {
                 CatiaLossCode::DesignSketchConstraintsUnstated,
                 "sketch(es) still hold a ConstraintDYS record that did not transfer as a typed constraint",
             ),
+            (
+                self.suppressed,
+                CatiaLossCode::DesignSuppressionAssumed,
+                "solid feature(s) are stated as suppressed from Activity=false and a ResultOUT pass-through (DI-23)",
+            ),
         ] {
             if !records.is_empty() {
                 losses.push(code.note(format!(
@@ -464,8 +476,10 @@ impl Charges {
     }
 }
 
-struct Statements<'c, 'l> {
+struct Statements<'c, 'l, 'n> {
     ctx: &'c DecodeContext<'c>,
+    named: &'l NamedRecords<'n>,
+    stale: &'l StaleRecords,
     /// Operations the decoder admitted, by feature id.
     operation_records: &'l BTreeMap<&'l FeatureId, &'l OperationRecord>,
     /// Constraints the decoder admitted for those sketches.
@@ -489,7 +503,7 @@ struct Statements<'c, 'l> {
     charges: Charges,
 }
 
-impl Statements<'_, '_> {
+impl Statements<'_, '_, '_> {
     fn set(&mut self, graph_offset: u64, set: &Set<'_>) -> Result<ContainerId, CodecError> {
         let id = design_container_id(&set.container.id)?;
         let kind = match set.kind {
@@ -715,8 +729,13 @@ impl Statements<'_, '_> {
             place,
             homes: self.homes,
         };
+        let status = if self.stale.sketches.contains(&record.native_ref) {
+            EvaluationStatus::Stale
+        } else {
+            EvaluationStatus::Current
+        };
         self.sketches
-            .push(sketches::sketch(record, support, options, reach)?);
+            .push(sketches::sketch(record, support, options, status, reach)?);
         if record.unread_entities {
             self.charges.sketches.push(record.id.as_str().to_owned());
         }
@@ -831,16 +850,24 @@ impl Statements<'_, '_> {
     ) -> Result<Member, CodecError> {
         self.ctx.charge_entities(1, "project a CATIA feature")?;
         self.restated.insert(id.clone());
+        let suppressed = native_ref
+            .as_deref()
+            .and_then(|record| self.named.of_object(record))
+            .is_some_and(|record| is_inactive_bypass(self.named, record));
         let mut built = feature(
             id.clone(),
             stated,
             native_ref,
+            suppressed,
             self.facts.get(&id),
             Reach {
                 place,
                 homes: self.homes,
             },
         )?;
+        if suppressed {
+            self.charges.suppressed.push(id.as_str().to_owned());
+        }
         if let Some(members) = self.nested.template_members.get(&id) {
             match &mut built.definition.operation {
                 FeatureOperation::TemplateInstance(instance) => {
@@ -879,6 +906,7 @@ fn feature(
     id: FeatureId,
     mut stated: Stated,
     native_ref: Option<String>,
+    suppressed: bool,
     facts: Option<&FeatureFacts>,
     reach: Reach<'_>,
 ) -> Result<Feature, CodecError> {
@@ -896,7 +924,7 @@ fn feature(
         unstated: stated.unstated,
         id,
         name,
-        suppressed: None,
+        suppressed: suppressed.then_some(Dimension::Literal(true)),
         definition: FeatureDefinition {
             operation: stated.operation,
             assembly: None,

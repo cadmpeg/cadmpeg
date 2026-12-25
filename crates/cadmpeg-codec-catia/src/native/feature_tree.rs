@@ -193,6 +193,12 @@ pub(crate) struct CatiaFeatureContainer {
 /// Classes of the containers that a body or a geometrical set stores.
 pub(crate) const BODY_CLASSES: [&str; 4] = ["MechanicalTool", "HybridBody", "GSMTool", "Open_body"];
 
+/// Globally unique id of the feature-container record for `entity_id` in the
+/// graph at `graph_offset`.
+pub(crate) fn feature_container_id(graph_offset: u64, entity_id: u32) -> String {
+    format!("catia:outer:feature-container#{graph_offset:010}-{entity_id:010}")
+}
+
 impl CatiaFeatureContainer {
     /// Whether the record is a body or a geometrical set.
     pub(crate) fn is_body_or_set(&self) -> bool {
@@ -751,10 +757,7 @@ pub(crate) fn derive(
                 });
             }
             containers.push(CatiaFeatureContainer {
-                id: format!(
-                    "catia:outer:feature-container#{:010}-{entity_id:010}",
-                    graph.byte_offset
-                ),
+                id: feature_container_id(graph.byte_offset, entity_id),
                 object_graph: graph.id.clone(),
                 object_record: object.id.clone(),
                 entity_record: entity.id.clone(),
