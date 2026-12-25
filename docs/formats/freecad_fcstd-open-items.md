@@ -457,4 +457,4 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 
 **Conflict.** None.
 
-**Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`.
+**Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`. A filled object that a step takes as its profile is a sketch of its stored curves, which do not follow these values, and emits `fcstd/design.draft-outline-as-curves`.
