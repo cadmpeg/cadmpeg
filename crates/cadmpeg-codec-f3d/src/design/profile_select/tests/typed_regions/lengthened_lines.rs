@@ -88,6 +88,7 @@ fn a_line_lengthened_past_a_corner_keeps_its_part_of_the_ring() {
     }
 }
 
+/// The count of the divider has one more piece than the line, or one less with
 /// two free ends, so the divider is not a lengthened line. The other entries of
 /// the ring end at two points of the divider, and one piece of it joins them.
 #[test]
