@@ -308,7 +308,12 @@ fn surface(
         vertices.push(vertex);
     }
     let vertex_count = u32::try_from(vertices.len()).map_err(|_| "states too many positions")?;
-    let triangles = triangles(&indices, vertex_count)?;
+    let mut triangles = triangles(&indices, vertex_count)?;
+    if placement.turns_triangles() {
+        for [_, second, third] in &mut triangles {
+            std::mem::swap(second, third);
+        }
+    }
     let normals = vertex_normals(&psm, pools, &indices, vertices.len(), &placement);
     Ok(MeshSurface {
         xmt: mesh.index(),
@@ -471,6 +476,15 @@ impl Placement {
             self.scale * (m3 * point[0] + m4 * point[1] + m5 * point[2] + self.translation[1]),
             self.scale * (m6 * point[0] + m7 * point[1] + m8 * point[2] + self.translation[2]),
         ]
+    }
+
+    /// Whether the placed corners of a triangle wind against its placed
+    /// normal: `(s·R·a) × (s·R·b) = det(R) · s² · R·(a × b)`, and
+    /// [`Self::orient`] places the normal as `sign(s) · R · n`.
+    fn turns_triangles(&self) -> bool {
+        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.rotation;
+        let [x, y, z] = cadmpeg_ir::math::array::cross([m3, m4, m5], [m6, m7, m8]);
+        (m0 * x + m1 * y + m2 * z) * self.scale.signum() < 0.0
     }
 
     /// Applies the placement to one normal: `sign(scale) · R · n`. An
