@@ -749,18 +749,14 @@ pub(crate) mod tests {
 <Property name="Text" type="App::PropertyStringList"><StringList count="1"><String value="NOTE"/></StringList></Property>
 <Property name="X" type="App::PropertyDistance"><Float value="10"/></Property>
 </Properties></Object></ObjectData></Document>"#;
-        let error = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            )
-            .expect_err("incomplete annotation position");
-
-        assert!(matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(message))
-                if message.contains("position requires both X and Y")
-        ));
+        let message = crate::test_support::test_archive::malformed_document_message(
+            "rejects_incomplete_annotation_position_carriers",
+            document,
+        );
+        assert!(
+            message.contains("position requires both X and Y"),
+            "{message}"
+        );
     }
 
     #[test]

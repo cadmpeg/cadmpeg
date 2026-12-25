@@ -4,7 +4,7 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, model_surface_point_by_id};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -36,15 +36,7 @@ const TOP_RADIUS: f64 = 5.0;
 const HEIGHT: f64 = 10.0;
 
 fn circle(z: f64, radius: f64) -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, z),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::xy_circle_at(Point3::new(0.0, 0.0, z), radius)
 }
 
 fn ruled(top_v: f64) -> CadIr {
