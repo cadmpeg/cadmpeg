@@ -5,8 +5,10 @@
 //! [`Shapr3dCodec`] detects `Shapr3D` ZIP archives and raw `SQLite` 3 files,
 //! inspects their container layout, reads workspace tables and `Settings`
 //! entries, transfers Parasolid bodies through the shared `cadmpeg_parasolid`
-//! XT layer, decodes sketches, constraints, and legacy construction geometry,
-//! and reports pending losses for parametric history.
+//! XT layer, attaches item names, visibility, folders, materials, unbaked
+//! placements, and document units, decodes sketches, constraints, and legacy
+//! construction geometry, and decodes parametric history trees with core
+//! typed operations and native fallbacks.
 //!
 //! <!-- generated: capability shapr3d -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#shapr3d-shapr)).
@@ -17,7 +19,9 @@ mod container;
 mod decode;
 mod dialect;
 mod history;
+mod items;
 mod loss;
+mod material;
 mod msgpack;
 mod names;
 mod sketch;

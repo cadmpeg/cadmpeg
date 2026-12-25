@@ -26,6 +26,15 @@ pub(crate) enum Shapr3dLossCode {
     HistoryStepNative,
     HistoryTransformPartial,
     HistoryTreeIncomplete,
+    ItemNameUnresolved,
+    ItemPlacementAssumed,
+    ItemPlacementUnresolved,
+    MaterialDefinitionUnresolved,
+    MaterialUnreadable,
+    MaterialFaceUnresolved,
+    MaterialColorSpaceAssumed,
+    DocumentUnitsAssumed,
+    FolderStructureNoncanonical,
     SketchRowUnreadable,
     SketchCurveUnsupported,
     SketchCurveUnverified,
@@ -98,6 +107,39 @@ impl Shapr3dLossCode {
                 "sketch.curve-unsupported",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::ItemNameUnresolved => {
+                ("item.name-unresolved", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::ItemPlacementAssumed => (
+                "item.placement-assumed",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::ItemPlacementUnresolved => (
+                "item.placement-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::MaterialDefinitionUnresolved => (
+                "material.definition-unresolved",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::MaterialUnreadable => {
+                ("material.unreadable", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::MaterialFaceUnresolved => (
+                "material.face-unresolved",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::MaterialColorSpaceAssumed => (
+                "material.color-space-assumed",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::DocumentUnitsAssumed => (
+                "document.units-assumed",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::FolderStructureNoncanonical => {
+                ("folder.noncanonical", LossTaxonomy::MetadataNotTransferred)
+            }
             Self::SketchCurveUnverified => (
                 "sketch.curve-unverified",
                 LossTaxonomy::FeatureHistoryRetained,
@@ -204,6 +246,36 @@ mod tests {
             (
                 Shapr3dLossCode::HistoryTreeIncomplete,
                 "history.tree-incomplete",
+            ),
+            (Shapr3dLossCode::ItemNameUnresolved, "item.name-unresolved"),
+            (
+                Shapr3dLossCode::ItemPlacementAssumed,
+                "item.placement-assumed",
+            ),
+            (
+                Shapr3dLossCode::ItemPlacementUnresolved,
+                "item.placement-unresolved",
+            ),
+            (
+                Shapr3dLossCode::MaterialDefinitionUnresolved,
+                "material.definition-unresolved",
+            ),
+            (Shapr3dLossCode::MaterialUnreadable, "material.unreadable"),
+            (
+                Shapr3dLossCode::MaterialFaceUnresolved,
+                "material.face-unresolved",
+            ),
+            (
+                Shapr3dLossCode::MaterialColorSpaceAssumed,
+                "material.color-space-assumed",
+            ),
+            (
+                Shapr3dLossCode::DocumentUnitsAssumed,
+                "document.units-assumed",
+            ),
+            (
+                Shapr3dLossCode::FolderStructureNoncanonical,
+                "folder.noncanonical",
             ),
             (
                 Shapr3dLossCode::SketchRowUnreadable,
