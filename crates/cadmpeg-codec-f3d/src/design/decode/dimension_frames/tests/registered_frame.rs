@@ -9,6 +9,7 @@ use crate::records::parameters::{
     DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
 use crate::records::references::DesignClassTag;
+use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 
 const FRAME: u64 = 388;
 const SCOPE: u32 = 9;
@@ -54,12 +55,56 @@ fn companion(owner: u32, byte_offset: u64) -> DesignParameterCompanion {
     )
 }
 
+/// A circle of `radius` millimetres in the sketch entity `owner`.
+fn circle(record_index: u32, owner: u32, radius: f64) -> SketchCurveIdentity {
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    SketchCurveIdentity {
+        id: format!("{}:curve#{record_index}", crate::ids::native_scope(STREAM)),
+        record_index,
+        owner_reference: Some(owner),
+        geometry_group: None,
+        class_tag: DesignClassTag::try_from("375".to_owned()).unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::MIN,
+        secondary_id: 0,
+        geometry: Some(
+            SketchCurveGeometry::arc(
+                Point3::new(f64::from(record_index), 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+                0.0,
+                std::f64::consts::TAU,
+            )
+            .unwrap(),
+        ),
+        planar_z_noise: None,
+        tail_marker: Some(0),
+        construction: Some(false),
+        fixed: Some(false),
+    }
+}
+
 /// The byte offsets of the frames read from a stream whose dimension frame
 /// follows the parameter of an earlier owner of the same scope and a reference
 /// member of another scope, which ends the payload of that owner's companion.
 /// The type table registers the frame's record to `frame_type`. `scoped` states
 /// whether the scope record of the owners is stored.
 fn decode(frame_type: &str, scoped: bool) -> (Vec<u64>, u64) {
+    decode_measuring(frame_type, scoped, "Linear Dimension-2", &[])
+}
+
+/// The offsets that [`decode`] gives where the parameter of the frame has the
+/// source kind `kind` and measures 1 mm, and the sketch holds `circles`.
+fn decode_measuring(
+    frame_type: &str,
+    scoped: bool,
+    kind: &str,
+    circles: &[SketchCurveIdentity],
+) -> (Vec<u64>, u64) {
     let mut bytes = parameter_record(
         Some(OWNER + 10),
         "1 mm",
@@ -81,7 +126,11 @@ fn decode(frame_type: &str, scoped: bool) -> (Vec<u64>, u64) {
         let record = parameter_record(
             Some(owner),
             "1 mm",
-            "Linear Dimension-2",
+            if owner == OWNER {
+                kind
+            } else {
+                "Linear Dimension-2"
+            },
             Some("mm"),
             "p",
             0.1,
@@ -147,7 +196,7 @@ fn decode(frame_type: &str, scoped: bool) -> (Vec<u64>, u64) {
             scopes: &scopes,
             headers: &[member],
             points: &[],
-            curves: &[],
+            curves: circles,
         };
         super::super::decode_dimension_annotation_frames(&inputs, &[entity])
             .unwrap()
@@ -178,4 +227,29 @@ fn a_frame_of_another_registered_type_outside_the_intervals_stays_unread() {
 #[test]
 fn a_registered_dimension_frame_of_an_owner_without_a_scope_stays_unread() {
     assert!(decode(LINEAR_FRAME_TYPE, false).0.is_empty());
+}
+
+#[test]
+fn a_registered_radial_frame_leaves_a_size_that_circles_share_to_the_companion() {
+    let circles = |radii: &[(u32, f64)]| {
+        (900..)
+            .zip(radii)
+            .map(|(index, (owner, radius))| circle(index, *owner, *radius))
+            .collect::<Vec<_>>()
+    };
+    let read = |kind: &str, radii: &[(u32, f64)]| {
+        let (offsets, frame_offset) =
+            decode_measuring(LINEAR_FRAME_TYPE, true, kind, &circles(radii));
+        offsets == [frame_offset]
+    };
+    let own = SKETCH_ENTITY;
+    let shared = [(own, 1.0), (own, 1.0)];
+    assert!(!read("Radius Dimension-2", &shared));
+    assert!(!read("Diameter Dimension-2", &[(own, 0.5), (own, 0.5)]));
+    // One circle of the size, or a second one in another sketch.
+    assert!(read("Radius Dimension-2", &[(own, 1.0), (own, 2.0)]));
+    assert!(read("Radius Dimension-2", &[(own, 1.0), (own + 1, 1.0)]));
+    // Another measure of the frame's parameter.
+    assert!(read("Diameter Dimension-2", &shared));
+    assert!(read("Linear Dimension-2", &shared));
 }

@@ -1624,12 +1624,16 @@ pub(crate) fn decode_dimension_annotation_frames(
         })
         .collect();
     let mut owned_extents = HashMap::new();
+    let mut parameter_of_owner = HashMap::new();
     let mut ends = HashMap::new();
     let mut governed = HashMap::new();
     for owner in owners {
         let Some(stream) = native_stream(owner.id()) else {
             continue;
         };
+        if let Some(parameter) = parameters.get(&(stream, owner.parameter_record_index())) {
+            parameter_of_owner.insert((stream, owner.record_index()), *parameter);
+        }
         if let (Some(&scope), Some(parameter)) = (
             scope_offsets.get(&(stream, owner.scope_record_index())),
             parameters.get(&(stream, owner.parameter_record_index())),
@@ -1777,6 +1781,20 @@ pub(crate) fn decode_dimension_annotation_frames(
             }) else {
                 continue;
             };
+            let repeats = parameter_of_owner
+                .get(&(stream, frame.governing_owner_record_index))
+                .is_some_and(|parameter| {
+                    crate::design::dimensions::repeats_a_radial_size(
+                        parameter,
+                        frame.owner_reference,
+                        curves
+                            .iter()
+                            .filter(|curve| native_stream(&curve.id) == Some(stream)),
+                    )
+                });
+            if repeats {
+                continue;
+            }
             // The type table names the record of the frame, so a `Position`
             // between the frame and its owner does not leave it assumed.
             if decoded
