@@ -15,8 +15,8 @@ use crate::design::body::{
     BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
     GENERATED_BODY_MAP_ZERO_PREFIX_LEN,
 };
-use crate::records::entity_header::DESIGN_MODULE_BODY;
 use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY;
 
 pub(crate) struct ModelBlob<'a> {
     pub(crate) basename: &'a str,
@@ -195,7 +195,7 @@ fn empty_model_maps_archive(
             &[21],
         ),
         (
-            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
             "",
             0,
             DESIGN_MODULE_BODY,
@@ -238,7 +238,7 @@ fn empty_model_maps_archive(
             "00000000-0000-0000-0000-000000001100",
             base,
             1,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             &[1100],
         ));
         types.push((
@@ -279,15 +279,15 @@ pub(crate) fn resolved_body_binding(
     entity_suffix: u64,
     blob_name: &str,
     body: &str,
-) -> crate::records::bodies::DesignBodyBinding {
-    crate::records::bodies::DesignBodyBinding::try_from(
-        crate::records::bodies::DesignBodyBindingWire {
+) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
+    cadmpeg_f3d_native::records::bodies::DesignBodyBinding::try_from(
+        cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
             selector_ordinal: false,
             consumers: Vec::new(),
-            id: crate::ids::native_design_body_binding_id(stream, asm_key_offset),
+            id: cadmpeg_f3d_native::ids::native_design_body_binding_id(stream, asm_key_offset),
             stream: stream.into(),
             pair_count: 1,
             pair_ordinal: 0,

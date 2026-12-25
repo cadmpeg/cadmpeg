@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
+use cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn side_one_ordinals(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
+    structure: Option<
+        &cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure,
+    >,
 ) -> Option<Vec<usize>> {
     let [side, _] = structure?.two_sides()?;
     side.reference_ordinals()
@@ -12,7 +14,9 @@ fn side_one_ordinals(
 }
 
 fn common_edge(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
+    structure: Option<
+        &cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure,
+    >,
     candidate_boundary_edges: &[i64],
     transition_deleted_edges: &[i64],
     required_edges: Option<&[i64]>,
@@ -48,13 +52,14 @@ fn common_edge(
 }
 
 pub(crate) fn context_edge(
-    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+    operand: &cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
     boundaries: &std::collections::HashMap<
         &str,
-        &crate::records::topology::historical_context::AsmFaceBoundary,
+        &cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary,
     >,
 ) -> Option<super::edge_operand_history::SideOneEdge> {
-    let lanes = crate::records::dimensions::reference_lanes(&operand.recipe_references);
+    let lanes =
+        cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references);
     let disjoint_names = side_one_ordinals(operand.recipe_structure.as_ref())?
         .into_iter()
         .filter_map(|ordinal| lanes.get(ordinal))
@@ -106,13 +111,13 @@ pub(crate) fn context_edge(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::dimensions::DesignRecipeReference;
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
     use cadmpeg_ir::ids::FaceId;
 
     #[test]
     fn recipe_reference_disjoint_names_require_one_deleted_common_edge() {
-        let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand =
+        let mut operand: cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand =
             json::from_value(cadmpeg_core::json!({
                 "id":"f3d:Design/BulkStream.dat:edge-operand#7", "scope_record_index":42,
                 "scope_reference_ordinal":0, "record_index":7, "byte_offset":0, "class_tag":"297",
@@ -144,14 +149,17 @@ mod tests {
                     token_offset: selector_offset + 8,
                     design_reference: 301,
                     design_reference_offset: selector_offset + 17,
-                    candidate_faces: vec![FaceId::mint(crate::ids::brep_entity_id(face)).unwrap()],
+                    candidate_faces: vec![FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(
+                        face,
+                    ))
+                    .unwrap()],
                     candidate_edges: vec![],
                     alternate_selector_faces: vec![],
                     alternate_selector_edges: vec![],
                 },
             )
             .collect();
-        operand.recipe_reference_contexts = crate::records::dimensions::reference_lanes(&operand.recipe_references)
+        operand.recipe_reference_contexts = cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references)
             .into_iter().enumerate().map(|(ordinal, lane)| {
                 let faces = super::super::recipe_index::reference_lane_faces(lane).faces;
                 json::from_value(cadmpeg_core::json!({
@@ -160,7 +168,7 @@ mod tests {
                     "preceding_faces":faces, "shared_edge_slots":[], "changed_shared_edge_slots":[],
                 })).unwrap()
             }).collect();
-        let boundaries: Vec<crate::records::topology::historical_context::AsmFaceBoundary> =
+        let boundaries: Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary> =
             [(10, vec![31]), (20, vec![32]), (40, vec![31,32])].into_iter().map(|(face, edges)| {
                 json::from_value(cadmpeg_core::json!({
                     "id":format!("boundary-{face}"), "parent":"state-1", "face_slot":face,

@@ -6,14 +6,16 @@ use std::collections::HashSet;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
-use crate::ids::{native_stream, DEFAULT_STREAM};
 use crate::record_ids::neutral_feature_id;
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
-use crate::records::feature::derived_base::{projected_derived_base_group, timeline_items};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    projected_derived_base_group, timeline_items,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 use super::feature_project::scope_order::ScopeOrder;
 
@@ -58,7 +60,7 @@ pub(crate) fn read<'a>(
         .collect()
 }
 
-pub(crate) fn body_producers(native: &crate::native::F3dNative) -> HashSet<FeatureId> {
+pub(crate) fn body_producers(native: &cadmpeg_f3d_native::native::F3dNative) -> HashSet<FeatureId> {
     let scopes = &native.design_parameter_scopes;
     let timelines = &native.design_feature_timelines;
     read(

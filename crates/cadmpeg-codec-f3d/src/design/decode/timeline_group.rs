@@ -10,9 +10,9 @@ use crate::container::ContainerScan;
 use crate::layout::timeline_group_marked_prefix as marked;
 use crate::layout::timeline_group_prefix as plain;
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
-use crate::records::feature::timeline_group::DesignTimelineGroup;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
+use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
 pub(crate) const GROUP_TYPE: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
 const GROUP_BASE: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
@@ -60,7 +60,8 @@ fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
     )?;
     let mut members = Vec::with_capacity(count);
     for _ in 0..count {
-        let (target, _) = crate::bytes::take_reference(record, &mut cursor)?.into_local()?;
+        let (target, _) =
+            cadmpeg_f3d_native::bytes::take_reference(record, &mut cursor)?.into_local()?;
         members.push(u32::try_from(target).ok()?);
     }
     for _ in 0..flags {
@@ -69,7 +70,8 @@ fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
         }
         cursor += 1;
     }
-    let (label, end) = crate::bytes::lp_utf16_bounded(record, cursor, LABEL_CODE_UNITS)?;
+    let (label, end) =
+        cadmpeg_f3d_native::bytes::lp_utf16_bounded(record, cursor, LABEL_CODE_UNITS)?;
     (count > 0 && end == record.len()).then_some((ordinal, members, label))
 }
 

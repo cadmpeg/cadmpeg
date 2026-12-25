@@ -24,13 +24,13 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         .zip(1u64..)
         .map(|((a, b), primary)| {
             SketchEntity::new(
-                crate::ids::neutral_sketch_curve_id(&id, primary, 0),
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&id, primary, 0),
                 id.clone(),
                 SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
             )
         })
         .collect::<Vec<_>>();
-    let arc = crate::ids::neutral_sketch_curve_id(&id, 5, 0);
+    let arc = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&id, 5, 0);
     entities.push(SketchEntity::new(
         arc.clone(),
         id.clone(),
@@ -105,7 +105,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         assert!(outer_boundary.iter().any(|use_| use_.entity == arc));
         let mut ambiguous = entities.clone();
         ambiguous.push(SketchEntity::new(
-            crate::ids::neutral_sketch_curve_id(&sketch.id, 6, 0),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch.id, 6, 0),
             sketch.id.clone(),
             entities.last().unwrap().geometry.clone(),
         ));
@@ -120,7 +120,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
 
 fn line(id: &SketchId, primary: u64, a: (f64, f64), b: (f64, f64)) -> SketchEntity {
     SketchEntity::new(
-        crate::ids::neutral_sketch_curve_id(id, primary, 0),
+        cadmpeg_f3d_native::ids::neutral_sketch_curve_id(id, primary, 0),
         id.clone(),
         SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
     )
@@ -134,7 +134,7 @@ fn arc(
     angles: (f64, f64),
 ) -> SketchEntity {
     SketchEntity::new(
-        crate::ids::neutral_sketch_curve_id(id, primary, 0),
+        cadmpeg_f3d_native::ids::neutral_sketch_curve_id(id, primary, 0),
         id.clone(),
         SketchGeometry::arc(
             Point2::new(center.0, center.1),
@@ -267,7 +267,7 @@ fn a_region_refused_only_by_an_assumption_gate_is_not_bridged() {
         (-std::f64::consts::FRAC_PI_2, std::f64::consts::PI),
     ));
     entities.push(SketchEntity::new(
-        crate::ids::neutral_sketch_curve_id(&id, 6, 0),
+        cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&id, 6, 0),
         id.clone(),
         SketchGeometry::Curve(PlanarCurve::Ellipse {
             center: FinitePoint2::new(Point2::new(2.5, 1.)).unwrap(),
@@ -361,7 +361,7 @@ fn chamfered_rectangle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>
     ];
     entities[4].native_ref = Some("stream:curve-5".to_owned());
     entities.push(SketchEntity::new(
-        crate::ids::neutral_sketch_curve_id(&id, 6, 0),
+        cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&id, 6, 0),
         id.clone(),
         SketchGeometry::Curve(PlanarCurve::Ellipse {
             center: FinitePoint2::new(Point2::new(2.5, 1.)).unwrap(),

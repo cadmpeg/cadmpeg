@@ -10,15 +10,17 @@ use super::body_recipe_operands::{
 use super::brep_source::{historical_brep_source, is_history_of_blob};
 use super::linked_states::inferred_history_losses;
 use super::{finalized_documents, projection_was_finalized};
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::AsmHistory;
-use crate::ids::document_prefix;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_layout::sole;
-use crate::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
-use crate::records::topology::body_recipe::{DesignBodyRecipeOperand, DesignComponentBody};
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignComponentBody,
+};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeSet;
@@ -70,7 +72,7 @@ pub(crate) fn bind_combine_tools(
     for (position, operand) in operands.iter().enumerate() {
         positions
             .entry((
-                crate::ids::native_stream(&operand.id),
+                cadmpeg_f3d_native::ids::native_stream(&operand.id),
                 operand.scope_record_index,
                 operand.record_index(),
             ))
@@ -88,7 +90,7 @@ pub(crate) fn bind_combine_tools(
         let Some(combine) = scope.combine_operation() else {
             continue;
         };
-        let stream = crate::ids::native_stream(&scope.id);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id);
         let find = |record: u32| {
             let position = positions
                 .get(&(stream, scope.record_index, record))
@@ -177,12 +179,12 @@ pub(crate) fn tool_occurrence_losses(
         .filter(|operand| operand.component_body.is_some())
         .filter(|operand| {
             component(operand, naming_spaces).is_some_and(|component| {
-                let stream = crate::ids::native_stream(&operand.id);
+                let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
                 let placed = carriers
                     .iter()
                     .filter(|carrier| {
                         carrier.component_record_index == component.record_index
-                            && crate::ids::native_stream(&carrier.id) == stream
+                            && cadmpeg_f3d_native::ids::native_stream(&carrier.id) == stream
                     })
                     .map(|carrier| carrier.id.as_str())
                     .collect::<BTreeSet<_>>();
@@ -225,7 +227,7 @@ fn component<'a>(
     naming_spaces: &'a [DesignComponentNamingSpace],
 ) -> Option<OperandComponent<'a>> {
     component_of_context(
-        crate::ids::native_stream(&operand.id),
+        cadmpeg_f3d_native::ids::native_stream(&operand.id),
         operand.context_id.as_str(),
         naming_spaces,
     )
@@ -238,7 +240,7 @@ pub(super) fn component_of_context<'a>(
 ) -> Option<OperandComponent<'a>> {
     let mut matching = naming_spaces
         .iter()
-        .filter(|space| crate::ids::native_stream(&space.id) == stream)
+        .filter(|space| cadmpeg_f3d_native::ids::native_stream(&space.id) == stream)
         .filter_map(|space| Some((space.component_record_index, space.body_context.as_ref()?)))
         .filter(|(_, held)| held.uuid.as_str().eq_ignore_ascii_case(context));
     let (record_index, context) = matching.next()?;

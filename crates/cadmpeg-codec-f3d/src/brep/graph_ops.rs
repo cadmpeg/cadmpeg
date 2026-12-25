@@ -3,14 +3,14 @@
 
 use super::Brep;
 use crate::container::ContainerScan;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::ids::ID_FORMAT;
-use crate::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::ids::ID_FORMAT;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
@@ -735,7 +735,7 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut brep = graph();
         let original = brep.asm.points[0].position();
-        brep.qualify_ids(&ctx, crate::ids::ID_FORMAT, "source")
+        brep.qualify_ids(&ctx, cadmpeg_f3d_native::ids::ID_FORMAT, "source")
             .unwrap();
         assert_eq!(
             brep.asm.bodies[0].id.as_str(),
@@ -773,7 +773,7 @@ mod tests {
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
             let mut brep = graph();
             let error = if qualification {
-                brep.qualify_ids(&ctx, crate::ids::ID_FORMAT, "source")
+                brep.qualify_ids(&ctx, cadmpeg_f3d_native::ids::ID_FORMAT, "source")
             } else {
                 brep.retain_body_keys(&ctx, &HashSet::new(), false)
             }
@@ -842,7 +842,7 @@ mod tests {
 
     #[test]
     fn direct_namespace_matches_qualify_ids() {
-        let format = crate::ids::ID_FORMAT;
+        let format = cadmpeg_f3d_native::ids::ID_FORMAT;
         let namespace = "blob-42";
         let records = vec![cadmpeg_asm::sab::Record {
             index: 1,

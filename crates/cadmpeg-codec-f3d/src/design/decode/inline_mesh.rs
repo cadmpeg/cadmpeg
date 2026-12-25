@@ -7,10 +7,10 @@ use crate::container::ContainerScan;
 use crate::layout::{
     inline_mesh_record as record, inline_mesh_scope as scope, inline_mesh_topology as topology,
 };
-use crate::records::inline_mesh::DesignInlineMesh;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -83,7 +83,7 @@ pub(crate) fn decode_inline_meshes(
             };
             ctx.retain_bytes(u64_from_index(window.len()), "retain an F3D inline mesh")?;
             let byte_offset = u64_from_index(frame.start);
-            let stream = crate::ids::native_scope(&entry.name);
+            let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
             out.push((
                 DesignInlineMesh {
                     id: format!("{stream}:design-inline-mesh#{byte_offset}"),

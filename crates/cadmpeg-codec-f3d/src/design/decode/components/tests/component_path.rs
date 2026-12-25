@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component-path carriers of any length.
 
-use crate::records::component_path::{
+use crate::test_support::local_reference;
+use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
+use cadmpeg_f3d_native::records::component_path::{
     ComponentPathTransform, DesignComponentPath, DesignComponentPathElement,
     DesignComponentPathElementKind as Kind,
 };
-use crate::test_support::local_reference;
-use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 
 fn path_carrier(entity_id: u64, elements: &[(u64, u32)], transform: [[f64; 4]; 4]) -> Vec<u8> {
     path_carrier_with_tail(entity_id, elements, transform, true)
@@ -132,14 +132,14 @@ fn a_typed_element_whose_type_names_the_other_kind_stays_unclassified() {
     let agreeing = retype(&retype(&plain, 10, COMPONENT_TYPE), 11, OCCURRENCE_TYPE);
     let disagreeing = retype(&retype(&plain, 10, OCCURRENCE_TYPE), 11, COMPONENT_TYPE);
     let guid = || {
-        crate::records::mesh::DesignRelaxedGuidText::try_from(
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
             "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned(),
         )
         .unwrap()
     };
     let occurrences = [
-        crate::records::feature::assembly_features::DesignComponentOccurrence::try_new(
-            crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
+        cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence::try_new(
+            cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrenceDraft {
                 id: "f3d:Design/BulkStream.dat:design-component-occurrence#0".to_owned(),
                 class_tag: "256".to_owned().try_into().unwrap(),
                 record_index: 11,
@@ -148,7 +148,7 @@ fn a_typed_element_whose_type_names_the_other_kind_stays_unclassified() {
                 component_guid: guid(),
                 occurrence_guid: guid().into(),
                 placement:
-                    crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
+                    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
                 owner_entity: 4,
             },
         )

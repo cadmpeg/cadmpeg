@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
@@ -15,17 +15,17 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
-use crate::records::bodies::{BodyVisibility, BodyVisibilityWire};
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::records::bodies::{BodyVisibility, BodyVisibilityWire};
+use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodySelection, DesignCombineExternalBodyIdentity,
     DesignCombineExternalBodyIdentityWire, DesignCombineForm,
     DesignCombineLegacyExternalBodyIdentity, DesignCombineOperation, DesignCombineTools,
 };
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::xref::{XrefPlacementSource, XrefReference};
+use cadmpeg_f3d_native::records::xref::{XrefPlacementSource, XrefReference};
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
 const MEMBER_SCOPE: &str =
@@ -129,7 +129,8 @@ fn scope(tools: &[Option<Tool>]) -> DesignParameterScope {
                 first,
                 additional: selections.collect(),
             },
-            destination: crate::records::feature::combine::DesignCombineDestination::default(),
+            destination:
+                cadmpeg_f3d_native::records::feature::combine::DesignCombineDestination::default(),
             created_body_nodes: Vec::new(),
             consumed_body_nodes: Vec::new(),
         });
@@ -251,7 +252,7 @@ fn archive(
     let timelines = synthetic_feature_timelines(&scopes);
     crate::test_support::with_decode_context(|ctx| {
         let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-        crate::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(ctx, namespace, &scopes).unwrap();
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
@@ -515,7 +516,7 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     let member =
         DesignParameterScope::try_empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10).unwrap();
     crate::test_support::with_decode_context(|ctx| {
-        crate::native::set_parameter_scopes_arena(
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
             ctx,
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
             &[host, member],
@@ -564,7 +565,7 @@ fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
     let member =
         DesignParameterScope::try_empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10).unwrap();
     crate::test_support::with_decode_context(|ctx| {
-        crate::native::set_parameter_scopes_arena(
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
             ctx,
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
             &[host, member],

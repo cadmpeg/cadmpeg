@@ -10,8 +10,6 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_relations::SketchRelationDefinition;
 use crate::test_support::native_fixture::{decode_full, f3d_native, update_f3d_native};
 use crate::test_support::round_trip::rewrite_and_decode_full;
 use crate::test_support::smbh_geometry_fixture::{
@@ -20,6 +18,8 @@ use crate::test_support::smbh_geometry_fixture::{
 use crate::test_support::zip_fixture::{
     f3d_with_smbh, f3d_with_smbh_and_protein, with_design_asset_base,
 };
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition;
 
 #[test]
 fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
@@ -43,12 +43,12 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
         .as_ref()
         .is_some_and(|design| design.id.offset > 0));
     recipe.record_index =
-        recipe
-            .record_index
-            .map(|index| crate::records::identity::RecordedValue {
+        recipe.record_index.map(
+            |index| cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: 777,
                 ..index
-            });
+            },
+        );
     recipe.design.as_mut().expect("recipe id").id.value = "333".into();
     let member = native
         .design_body_members
@@ -91,13 +91,15 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
             .expect("type GUID"),
     );
     let base_offset = object.base_type_guid.offset().expect("located base GUID");
-    object.set_base_type_guid(crate::records::entity_header::BaseTypeGuid::Guid {
-        value: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeef"
-            .to_owned()
-            .try_into()
-            .expect("base GUID"),
-        offset: base_offset,
-    });
+    object.set_base_type_guid(
+        cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
+            value: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeef"
+                .to_owned()
+                .try_into()
+                .expect("base GUID"),
+            offset: base_offset,
+        },
+    );
     object.set_version(9);
     let act_guid = native
         .act_guids
@@ -115,7 +117,7 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
     let act_root = &mut native.act_component_links[0];
     act_root.references.instance_root = 71;
     act_root.references.components_root = 72;
-    act_root.registry_flag = crate::records::act::ActRegistryFlag::Off;
+    act_root.registry_flag = cadmpeg_f3d_native::records::act::ActRegistryFlag::Off;
     act_root
         .try_set_strings("1_3".into(), "(Renamed)".into())
         .unwrap();
@@ -241,7 +243,7 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
         object
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str),
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str),
         Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeef")
     );
     assert_eq!(object.version, 9);
@@ -255,7 +257,7 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
     assert_eq!(act_root.references.components_root, 72);
     assert_eq!(
         act_root.registry_flag,
-        crate::records::act::ActRegistryFlag::Off
+        cadmpeg_f3d_native::records::act::ActRegistryFlag::Off
     );
     assert_eq!(act_root.layout().entity_id(), "1_3");
     assert_eq!(act_root.layout().display_name(), "(Renamed)");
@@ -365,12 +367,12 @@ fn design_edits_are_written_to_a_stream_whose_name_its_record_ids_escape() {
         native.persistent_references[0].value = 9_001;
         let recipe = &mut native.construction_recipes[0];
         recipe.record_index =
-            recipe
-                .record_index
-                .map(|index| crate::records::identity::RecordedValue {
+            recipe.record_index.map(
+                |index| cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: 777,
                     ..index
-                });
+                },
+            );
         native.design_body_members[0].flags = 7;
         native
             .design_entity_headers

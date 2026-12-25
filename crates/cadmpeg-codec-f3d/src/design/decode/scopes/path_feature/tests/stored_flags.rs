@@ -4,8 +4,8 @@ use super::{
     exact_path_feature_construction, six_lane_sweep_bytes, six_lane_sweep_scope,
     DesignPathFeatureConstruction,
 };
-use crate::records::feature::path_features::DesignStoredFlag;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
 
 fn flag(value: u8, offset: usize) -> DesignStoredFlag {
     DesignStoredFlag {
@@ -48,7 +48,7 @@ fn sweep_with_body(
     operation: usize,
     body: &[u8],
 ) -> (
-    crate::records::feature::path_features::DesignSweepConstruction,
+    cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction,
     Option<cadmpeg_ir::report::loss::LossNote>,
 ) {
     const EXTRA: usize = 600;
@@ -79,8 +79,8 @@ fn sweep_with_body(
 
 #[test]
 fn a_short_sweep_with_typed_references_reads_its_controls() {
-    use crate::records::feature::extrude::DesignExtrudeOperation;
-    use crate::records::feature::path_features::DesignSweepProfileScaling;
+    use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+    use cadmpeg_f3d_native::records::feature::path_features::DesignSweepProfileScaling;
     for operation in [21, 25] {
         for lead in [0, 1] {
             for (rail, orientation, delta) in [(false, 2, 444), (false, 1, 444), (true, 4, 494)] {

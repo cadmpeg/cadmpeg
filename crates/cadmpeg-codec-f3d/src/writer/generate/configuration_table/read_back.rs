@@ -19,12 +19,14 @@ use super::{Destinations, Written};
 use crate::design::configurations::{root_document, CellValue, Configuration};
 use crate::design_v11::configurations::{agree, chain};
 use crate::design_v11::parameters::formula::Vocabulary;
-use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
 use crate::loss::F3dLossCode;
-use crate::native::F3dNative;
-use crate::records::configuration::table::{test_row_differences, TestRowTarget};
-use crate::records::configuration::{DesignConfiguration, DesignConfigurationActiveRow};
 use crate::writer::{read_written, read_written_document};
+use cadmpeg_f3d_native::ids::{neutral_configuration_id, neutral_parameter_id_parts};
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::configuration::table::{test_row_differences, TestRowTarget};
+use cadmpeg_f3d_native::records::configuration::{
+    DesignConfiguration, DesignConfigurationActiveRow,
+};
 
 struct ParameterPlacement {
     id: ParameterId,
@@ -111,7 +113,7 @@ impl<'a> Destination<'a> {
         destinations: Option<&Destinations<'_>>,
         bulk_stream: &str,
     ) -> Self {
-        let stream = crate::ids::native_scope(bulk_stream);
+        let stream = cadmpeg_f3d_native::ids::native_scope(bulk_stream);
         let parameters: BTreeMap<_, _> = destinations
             .into_iter()
             .flat_map(|destinations| &destinations.parameters)

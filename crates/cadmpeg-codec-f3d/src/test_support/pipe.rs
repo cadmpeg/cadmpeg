@@ -3,10 +3,10 @@
 
 use super::{indexed_header, lp_utf16, push_marked_reference};
 use crate::design::decode::meta;
-use crate::native::F3dNative;
 use crate::test_support::zip_fixture::manifest_archive;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
 
 pub(crate) const BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
@@ -60,7 +60,7 @@ pub(crate) enum References {
 
 impl References {
     fn push(self, bytes: &mut Vec<u8>, target: u32) {
-        use crate::records::feature::path_features::pipe;
+        use cadmpeg_f3d_native::records::feature::path_features::pipe;
         const PARAMETER: &str = "7A6A3D31-BE74-4E19-9115-20642944C2E4";
         const PRESENTATION: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
         let guid = match target {
@@ -185,7 +185,7 @@ fn header(bytes: &mut Vec<u8>, class: u32, id: u32) {
 
 impl Fixture {
     pub(crate) fn new(config: Config) -> Self {
-        use crate::records::feature::path_features::pipe;
+        use cadmpeg_f3d_native::records::feature::path_features::pipe;
         let references = config.layout.references;
         let tags = if config.layout.renumber {
             [261, 262, 263, 264, 256, 257, 258, 259, 260]
@@ -490,7 +490,7 @@ impl Fixture {
             let ids = self
                 .records
                 .iter()
-                .map(|(id, _)| (crate::ids::native_scope(BULK), u32::try_from(*id).unwrap()))
+                .map(|(id, _)| (cadmpeg_f3d_native::ids::native_scope(BULK), u32::try_from(*id).unwrap()))
                 .collect::<Vec<_>>();
             native.design_record_headers =
                 crate::design::decode::sketch::decode_related_record_headers(scan, &ids)?;

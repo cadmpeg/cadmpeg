@@ -175,7 +175,7 @@ fn assembly_root_without_brep_is_not_a_blocking_loss() {
         .notes
         .iter()
         .any(|note| note.contains("comp.f3d") && note.contains(XREF_ROLE)));
-    let native = crate::native::F3dNative::load_inner(
+    let native = cadmpeg_f3d_native::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         decoded.ir().native.namespace_any("f3d").unwrap(),
     )
