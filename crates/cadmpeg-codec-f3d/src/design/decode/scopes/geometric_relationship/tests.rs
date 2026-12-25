@@ -854,7 +854,7 @@ fn a_locator_ends_at_the_next_indexed_header() {
     };
     let kind = (LOCATOR_TYPE, 5);
     assert_eq!(
-        table_of_locator(|stream| stream.locator(LOCATOR_A, TABLE_A)),
+        table_of_locator(|stream| stream.locator(LOCATOR_A, TABLE_A, None, 0)),
         Some(TABLE_A)
     );
     assert_eq!(
