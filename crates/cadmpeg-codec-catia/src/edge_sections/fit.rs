@@ -6,6 +6,7 @@
 //! are within the target distance.
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::trace::{parameter_rate, TraceNode, TraceSpan};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -124,18 +125,13 @@ impl Sides<'_, '_, '_, '_> {
 fn section_step(point: Point3, first: &Foot, second: &Foot) -> (Vector3, bool) {
     let to_first = first.point.vector_from(point);
     let to_second = second.point.vector_from(point);
-    let sine = first.normal.cross(second.normal).norm();
-    if sine < CONTACT_SINE {
-        return ((to_first + to_second).scale(0.5), true);
-    }
-    let cosine = first.normal.dot(second.normal);
     let along = [to_first.dot(first.normal), to_second.dot(second.normal)];
-    let squared = sine * sine;
-    let step = first.normal.scale((along[0] - cosine * along[1]) / squared)
-        + second
-            .normal
-            .scale((along[1] - cosine * along[0]) / squared);
-    (step, false)
+    NormalPair::new([first.normal, second.normal])
+        .least_step(along, CONTACT_SINE * CONTACT_SINE)
+        .map_or_else(
+            || ((to_first + to_second).scale(0.5), true),
+            |step| (step, false),
+        )
 }
 
 #[derive(Clone)]

@@ -87,6 +87,14 @@ pub enum XtLoss {
         /// Serialized subtype byte.
         subtype: u8,
     },
+    /// A swept surface with a stated scale transfers as the sweep at unit
+    /// parameter speed.
+    CarrierSweptScaleAssumed {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Byte offset of the `SWEPT_SURF` record in the inflated stream.
+        offset: usize,
+    },
     /// A spun surface transfers as the full revolution about its profile.
     CarrierSpunFrameAssumed {
         /// Ordinal of the stream in the caller's stream list.
@@ -961,6 +969,7 @@ impl XtLoss {
             | Self::SchemaBaseUnestablished { stream, .. }
             | Self::SchemaFieldListsAssumed { stream, .. }
             | Self::CarrierBlendSubtypeAssumed { stream, .. }
+            | Self::CarrierSweptScaleAssumed { stream, .. }
             | Self::CarrierSpunFrameAssumed { stream, .. }
             | Self::CarrierMeshReceiveAssumed { stream, .. }
             | Self::CarrierMeshNotTransferred { stream, .. }
@@ -1052,6 +1061,11 @@ impl std::fmt::Display for XtLoss {
                 "BLEND_SURF at stream byte {offset} states undocumented subtype {}; the \
                  surface transfers as a circular rolling-ball blend",
                 subtype.escape_ascii()
+            ),
+            Self::CarrierSweptScaleAssumed { offset, .. } => write!(
+                f,
+                "SWEPT_SURF at stream byte {offset} states a scale; the surface transfers as \
+                 the sweep at unit parameter speed"
             ),
             Self::CarrierSpunFrameAssumed {
                 offset,

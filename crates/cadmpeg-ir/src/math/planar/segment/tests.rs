@@ -349,3 +349,111 @@ fn an_arc_turns_by_its_chord_and_the_cap_it_bounds() {
     ];
     assert_eq!(loop_winding(Point2::new(0.898, 0.053), crescent), 0);
 }
+
+#[test]
+fn two_segments_have_the_same_points_in_either_direction() {
+    use std::f64::consts::{PI, TAU};
+    let within = |a: Point2, b: Point2| (a.u - b.u).hypot(a.v - b.v) <= 1.0e-6;
+    let line = |start: (f64, f64), end: (f64, f64)| PlanarSegment::Line {
+        start: Point2::new(start.0, start.1),
+        end: Point2::new(end.0, end.1),
+    };
+    let arc = |start_angle: f64, end_angle: f64| PlanarSegment::Arc {
+        center: Point2::new(3.0, 4.0),
+        radius: positive_radius(2.0),
+        start_angle,
+        end_angle,
+    };
+    let rule = line((0.0, 0.0), (0.0, 5.0));
+    assert!(rule.same_points(&line((5.0e-7, 5.0), (0.0, 0.0)), within));
+    assert!(!rule.same_points(&line((2.0e-6, 5.0), (0.0, 0.0)), within));
+    let quarter = arc(0.5, 2.0);
+    assert!(quarter.same_points(&quarter.reversed(), within));
+    assert!(quarter.same_points(&arc(0.5 + TAU, 2.0 + TAU), within));
+    let (start, end) = quarter.ends();
+    assert!(!quarter.same_points(&PlanarSegment::Line { start, end }, within));
+    // The other half of the circle has the same ends.
+    assert!(!arc(0.0, PI).same_points(&arc(PI, TAU), within));
+    assert!(!arc(0.0, PI).same_points(&arc(0.0, -PI), within));
+    // Mirrored about the line v = 4, one half is the other.
+    let mirrored = |a: Point2, b: Point2| within(Point2::new(a.u, 8.0 - a.v), b);
+    assert!(arc(0.0, PI).same_points(&arc(PI, TAU), mirrored));
+}
+
+/// The slack of the cover tests.
+const EPS_COVER: f64 = 1.0e-7;
+
+fn arc_of(center: (f64, f64), radius: f64, start_angle: f64, end_angle: f64) -> PlanarSegment {
+    PlanarSegment::Arc {
+        center: Point2::new(center.0, center.1),
+        radius: positive_radius(radius),
+        start_angle,
+        end_angle,
+    }
+}
+
+fn line_of(start: (f64, f64), end: (f64, f64)) -> PlanarSegment {
+    PlanarSegment::Line {
+        start: Point2::new(start.0, start.1),
+        end: Point2::new(end.0, end.1),
+    }
+}
+
+#[test]
+fn arcs_on_its_circle_cover_an_arc() {
+    let arc = |start, end| arc_of((1.0, 2.0), 3.0, start, end);
+    let quarter = arc(FRAC_PI_2, PI);
+    // Two arcs that meet cover it, in either direction.
+    assert!(quarter.covered_by(&[arc(FRAC_PI_2, 2.0), arc(PI, 2.0)], EPS_COVER));
+    assert!(!quarter.covered_by(&[arc(FRAC_PI_2, 2.0), arc(2.5, PI)], EPS_COVER));
+    // An arc that passes the angle origin, and a whole circle from another seam.
+    assert!(arc(-1.0, 1.0).covered_by(&[arc(TAU - 2.0, TAU + 2.0)], EPS_COVER));
+    assert!(arc(0.0, TAU).covered_by(&[arc(1.0, 1.0 - TAU)], EPS_COVER));
+    for other in [
+        arc_of((1.0, 2.0), 4.0, FRAC_PI_2, PI),
+        arc_of((1.5, 2.0), 3.0, FRAC_PI_2, PI),
+        line_of((1.0, 5.0), (-2.0, 2.0)),
+    ] {
+        assert!(!quarter.covered_by(&[other], EPS_COVER));
+    }
+}
+
+#[test]
+fn collinear_lines_cover_a_line() {
+    let line = line_of((0.0, 0.0), (4.0, 0.0));
+    assert!(line.covered_by(
+        &[
+            line_of((3.0, 0.0), (1.0, 0.0)),
+            line_of((-1.0, 0.0), (1.5, 0.0)),
+            line_of((2.0, 0.0), (5.0, 0.0)),
+        ],
+        EPS_COVER
+    ));
+    assert!(!line.covered_by(
+        &[
+            line_of((0.0, 0.0), (1.0, 0.0)),
+            line_of((2.0, 0.0), (4.0, 0.0)),
+        ],
+        EPS_COVER
+    ));
+    assert!(!line.covered_by(&[line_of((0.0, 1.0), (4.0, 1.0))], EPS_COVER));
+}
+
+#[test]
+fn short_segments_cover_and_are_not_covered() {
+    // A chain of lines that are each shorter than the slack covers their sum.
+    let slack = 0.25;
+    let chain: Vec<_> = (0..10)
+        .map(|index| f64::from(index) * 0.2)
+        .map(|at| line_of((at, 0.0), (at + 0.2, 0.0)))
+        .collect();
+    assert!(line_of((0.0, 0.0), (2.0, 0.0)).covered_by(&chain, slack));
+    // A segment not longer than the slack is not covered, not even by itself.
+    let short = [
+        line_of((0.0, 0.0), (0.2, 0.0)),
+        arc_of((0.0, 0.0), 2.0, 0.0, 0.1),
+    ];
+    for segment in &short {
+        assert!(!segment.covered_by([segment], slack));
+    }
+}

@@ -15,6 +15,7 @@ use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::{SketchLocus, StoredOperand};
 use cadmpeg_ir::geometry::analytic::OrderedMajorRadius;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength};
@@ -110,6 +111,29 @@ impl SketchGeometry {
         match self {
             Self::Curve(curve) => Some(curve),
             Self::Text(_) => None,
+        }
+    }
+
+    /// The bounded line or circular arc, in its stored direction. `None` for
+    /// every other geometry, a full circle included.
+    pub(crate) fn segment(&self) -> Option<PlanarSegment> {
+        match self.curve()? {
+            PlanarCurve::Line { start, end } => Some(PlanarSegment::Line {
+                start: start.get(),
+                end: end.get(),
+            }),
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => Some(PlanarSegment::Arc {
+                center: center.get(),
+                radius: *radius,
+                start_angle: start.get(),
+                end_angle: end.get(),
+            }),
+            _ => None,
         }
     }
 
