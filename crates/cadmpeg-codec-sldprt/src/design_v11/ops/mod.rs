@@ -23,7 +23,7 @@ mod wall_witness;
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
@@ -34,7 +34,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::break_corner;
 use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
-use super::typed::listed;
 use crate::loss::SldprtLossCode;
 use crate::records;
 pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
@@ -234,11 +233,7 @@ impl Out {
                 SldprtLossCode::DesignFilletRadiusFromRemaining.note(format!(
                     "fillets that name no `D1` among their dimensions: the one dimension that is \
                      not the conic ratio states the radius: {}",
-                    listed(
-                        self.fillet_radii
-                            .iter()
-                            .map(|feature| feature.as_str().to_owned())
-                    )
+                    NamedCount::of(&self.fillet_radii)
                 )),
             );
         }
@@ -298,7 +293,7 @@ impl Out {
                  that makes no face of its own continues the surface of each edge, and one that \
                  does runs on tangent to it.",
                 self.extension_methods.len(),
-                listed(self.extension_methods.iter().map(|id| id.as_str().to_owned())),
+                NamedCount::of(&self.extension_methods),
             )));
         }
         for feature in &self.planar_boundaries {
@@ -316,7 +311,7 @@ impl Out {
                 "{} scales store center word 0, which is read as the centroid of the scaled \
                  bodies; the reading is assumed until stored parts settle it (EV-249): {}",
                 self.centroid_centers.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.origin_centers.is_empty() {
@@ -325,7 +320,7 @@ impl Out {
                 "{} scales store center word 1, which is read as the model origin; the reading \
                  is assumed until stored parts settle it (EV-249): {}",
                 self.origin_centers.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.split_pieces.is_empty() {
@@ -334,7 +329,7 @@ impl Out {
                 "no field that states whether a body split consumes a piece is known; {} body \
                  splits are taken to keep every piece: {}",
                 self.split_pieces.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.thin_corners.is_empty() {
@@ -345,7 +340,7 @@ impl Out {
                  `D7` is its radius; {} thin extrusions keep that length as the native option \
                  `sldprt:thin_fillet_radius` (CADIR open item 49): {}",
                 self.thin_corners.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )),
             );
         }
@@ -356,14 +351,14 @@ impl Out {
                 "{} sweeps read a path of a sketch whose curves do not all run one way, or close; the \
                  path runs the way of most of them, and a closed path starts at its first curve: {}",
                 self.sweep_paths.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )),
             );
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
                 "Sweep guide curves, path alignment and cap settings remain in native records: {}",
-                listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(&self.sweep_options)
             )));
         }
         if !self.body_deletions.is_empty() {
@@ -373,13 +368,13 @@ impl Out {
                  whether they delete or keep their selected bodies is known; they are taken to \
                  delete them: {}",
                 self.body_deletions.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.sweep_walls.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
                 "Sweep options that state a thin wall were not read and remain in native records: {}",
-                listed(self.sweep_walls.iter().map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(&self.sweep_walls)
             )));
         }
         if !self.sweep_laws.is_empty() {
@@ -389,7 +384,7 @@ impl Out {
                  the law of the section is known; the section is taken to follow the path without a twist, as in each \
                  sweep whose solid shows its law: {}",
                 self.sweep_laws.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.sweep_merges.is_empty() {
@@ -398,7 +393,7 @@ impl Out {
                 "{} sweeps of a generated circle join the bodies, though no record states that \
                  they merge: {}",
                 self.sweep_merges.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.draft_roles.is_empty() {
@@ -409,7 +404,7 @@ impl Out {
                  neutral-plane Draft from a step or parting-line Draft; the first wrapper is \
                  read as the neutral plane and the rest as the drafted faces: {}",
                 self.draft_roles.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )),
             );
         }
@@ -420,7 +415,7 @@ impl Out {
                     "{} chamfers of two distances whose dimension names give no order take the \
                  record order as the first and the second distance: {}",
                     self.chamfer_orders.len(),
-                    listed(features.map(|feature| feature.as_str().to_owned()))
+                    NamedCount::of(features)
                 )),
             );
         }
@@ -430,7 +425,7 @@ impl Out {
                 "{} chamfers take their reference face by the flag byte before their edge, \
                  which no stored point of their dimension confirms: {}",
                 self.chamfer_flags.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.chamfer_references.is_empty() {
@@ -440,7 +435,7 @@ impl Out {
                  edge is taken to have its reference face on the same side of the selected or \
                  shared face: {}",
                 self.chamfer_references.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         if !self.chamfer_record_edges.is_empty() {
@@ -452,7 +447,7 @@ impl Out {
                  are taken as the edges that the chamfer blends, and can name further \
                  edges that it does not blend: {}",
                     self.chamfer_record_edges.len(),
-                    listed(features.map(|feature| feature.as_str().to_owned()))
+                    NamedCount::of(features)
                 )),
             );
         }
@@ -462,7 +457,7 @@ impl Out {
                     "{} operands are entities of another document of the assembly that the part \
                      is edited in; {what}: {}",
                     features.len(),
-                    listed(features.iter().map(|feature| feature.as_str().to_owned()))
+                    NamedCount::of(features)
                 )));
             }
         };
@@ -482,7 +477,7 @@ impl Out {
                 "{} features pick an operand that the decoder does not resolve, by its native \
                  name alone: {}",
                 self.native.len(),
-                listed(features.map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         let profiles = self
@@ -494,7 +489,7 @@ impl Out {
         if !profiles.is_empty() {
             notes.push(SldprtLossCode::DesignExtrudeProfileUnresolved.note(format!(
                 "extrudes without a resolved profile sketch or region selection: {}",
-                listed(profiles.into_iter())
+                NamedCount::of(profiles)
             )));
         }
         let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
@@ -517,7 +512,7 @@ impl Out {
             };
             notes.push(code.note(format!(
                 "{operand}: {}",
-                listed(features.iter().map(|feature| feature.as_str().to_owned()))
+                NamedCount::of(features)
             )));
         }
         notes.extend(operand_note(&self.unread));
@@ -551,7 +546,7 @@ pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossN
         .iter()
         .map(|(operand, features)| {
             let features = features.iter().map(|feature| feature.as_str().to_owned());
-            format!("{operand}: {}", listed(features))
+            format!("{operand}: {}", NamedCount::of(features))
         })
         .collect::<Vec<_>>();
     (!operands.is_empty()).then(|| {

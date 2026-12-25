@@ -70,7 +70,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
@@ -94,7 +94,7 @@ use crate::history::parameters::{native_parameter_is_length, parse_native_parame
 use crate::history::project::{
     neutral_feature_id, neutral_parameter_id, projected_parameter_names,
 };
-use crate::loss::{NamedCount, SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::SldprtLossCode;
 use crate::records::{
     ArchiveParameterClass, Feature, FeatureContent, FeatureHistory, FeatureInputLane,
     FeatureInputScalarRole, HistoryFeatures,
@@ -115,6 +115,9 @@ const EPS_DISPLAY_READING: f64 = 1.0e-12;
 /// Relative tolerance within which a stored value is a number a display
 /// shows, beyond the display's own rounding.
 const EPS_STORED_DISPLAY: f64 = 1.0e-9;
+
+/// Parameters one loss names, where every parameter is named.
+const PARAMETERS_PER_NOTE: usize = 8;
 
 /// Millimetres in a metre: a length scalar stores metres.
 const MM_PER_M: f64 = 1000.0;
@@ -1055,7 +1058,7 @@ impl<'a> Entries<'a> {
             named.push(outside.id.as_str());
         }
         let mut notes = Vec::new();
-        for names in nodes.chunks(NAMED_INSTANCES_PER_NOTE) {
+        for names in nodes.chunks(PARAMETERS_PER_NOTE) {
             notes.push(
                 SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
                     "{} model parameters whose owner is a feature-tree node outside the timeline \
@@ -1065,7 +1068,7 @@ impl<'a> Entries<'a> {
                 )),
             );
         }
-        for names in under.chunks(NAMED_INSTANCES_PER_NOTE) {
+        for names in under.chunks(PARAMETERS_PER_NOTE) {
             notes.push(
                 SldprtLossCode::DesignParameterOwnerOutsideTimeline.note(format!(
                     "{} model parameters whose owner is a feature under a feature-tree node \
@@ -1307,14 +1310,14 @@ impl<'a> Entries<'a> {
             })
             .collect();
         let mut losses = Vec::new();
-        for names in unread_added.chunks(NAMED_INSTANCES_PER_NOTE) {
+        for names in unread_added.chunks(PARAMETERS_PER_NOTE) {
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
                 "{} parameters have no readable source value: {}",
                 names.len(),
                 names.join(", ")
             )));
         }
-        for names in untyped_values.chunks(NAMED_INSTANCES_PER_NOTE) {
+        for names in untyped_values.chunks(PARAMETERS_PER_NOTE) {
             losses.push(SldprtLossCode::DesignParameterValueUnread.note(format!(
                 "{} parameters retain a source number whose dimension kind is unread: {}",
                 names.len(),
@@ -1382,12 +1385,12 @@ impl<'a> Entries<'a> {
             .map(|(_, names)| names.len())
             .max()
             .unwrap_or(0);
-        for start in (0..max_unvalued).step_by(NAMED_INSTANCES_PER_NOTE) {
+        for start in (0..max_unvalued).step_by(PARAMETERS_PER_NOTE) {
             let groups = unvalued
                 .iter()
                 .filter_map(|(reason, names)| {
                     let chunk =
-                        names.get(start..names.len().min(start + NAMED_INSTANCES_PER_NOTE))?;
+                        names.get(start..names.len().min(start + PARAMETERS_PER_NOTE))?;
                     (!chunk.is_empty())
                         .then(|| format!("{} {} ({})", chunk.len(), reason.why(), chunk.join(", ")))
                 })

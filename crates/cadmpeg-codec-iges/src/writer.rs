@@ -5,6 +5,7 @@
 //! source image byte for byte. Otherwise the semantic writer emits the current
 //! supported neutral profile and refuses unsupported models or native records.
 
+use cadmpeg_core::text::NamedCount;
 use crate::card::write::CardWriter;
 use crate::directory::{integer_field, render_field};
 use crate::entities::affine_parameter_map;
@@ -1682,16 +1683,7 @@ fn unsolved_carriers(
     curves: BTreeSet<&str>,
     native: &[&Surface],
 ) -> Unwritten {
-    let carriers = surfaces.iter().chain(&curves).copied().collect::<Vec<_>>();
-    let mut text = carriers
-        .iter()
-        .take(NAMED_CARRIERS)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if let Some(more @ 1..) = carriers.len().checked_sub(NAMED_CARRIERS) {
-        text = format!("{text}, and {more} more");
-    }
+    let text = NamedCount::showing(NAMED_CARRIERS).with(surfaces.iter().chain(&curves));
     let error = CodecError::NotImplemented(format!(
         "no solved geometry that the IGES writer encodes is stated for {text}"
     ));

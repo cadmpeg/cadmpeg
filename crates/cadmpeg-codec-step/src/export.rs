@@ -1486,7 +1486,7 @@ impl<'a> Builder<'a> {
                 Loose(LooseCarriers<'a>),
                 Only(ownership::ConstructionOnly<'a>),
             }
-            let forks = context.fork_each(2, &[0_u8, 1_u8], |fork_ctx, &task| {
+            let parts = context.fork_prefix(2, &[0_u8, 1_u8], |fork_ctx, &task| {
                 if task == 0 {
                     loose_carriers(fork_ctx).ok().map(OwnershipPart::Loose)
                 } else {
@@ -1501,11 +1501,8 @@ impl<'a> Builder<'a> {
                     .map(OwnershipPart::Only)
                 }
             });
-            for forked in forks {
-                if !context.commit_fork(&forked) {
-                    break;
-                }
-                match forked.value {
+            for part in parts {
+                match part {
                     OwnershipPart::Loose(carriers) => loose = Some(carriers),
                     OwnershipPart::Only(o) => construction_only = Some(o),
                 }

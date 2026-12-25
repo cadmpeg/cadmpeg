@@ -372,19 +372,6 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
     if entries.is_empty() {
         return None;
     }
-    let shown = entries
-        .iter()
-        .take(crate::loss::NAMED_INSTANCES_PER_NOTE)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("; ");
-    let more = match entries
-        .len()
-        .checked_sub(crate::loss::NAMED_INSTANCES_PER_NOTE)
-    {
-        Some(rest) if rest > 0 => format!("; and {rest} more"),
-        _ => String::new(),
-    };
     let edge_word = if total_edges == 1 { "edge" } else { "edges" };
     let feature_word = if entries.len() == 1 {
         "feature"
@@ -392,8 +379,9 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
         "features"
     };
     Some(SldprtLossCode::DesignBlendEdgeGeometryUnavailable.note(format!(
-        "{total_edges} blend {edge_word} selected by generated identity have no available source geometry across {} {feature_word}: {shown}{more}.",
-        entries.len()
+        "{total_edges} blend {edge_word} selected by generated identity have no available source geometry across {} {feature_word}: {}.",
+        entries.len(),
+        NamedCount::of(&entries).separated("; ")
     )))
 }
 

@@ -15,7 +15,7 @@
 use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -604,7 +604,7 @@ pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> O
     if named.is_empty() {
         return None;
     }
-    let names = listed(named.iter().map(|id| id.as_str().to_owned()));
+    let names = NamedCount::of(named);
     Some(SldprtLossCode::DesignOperandUnread.note(format!(
         "operands of features that the decoder does not read: bend children of an edge flange \
          whose lanes name different children: {names}"

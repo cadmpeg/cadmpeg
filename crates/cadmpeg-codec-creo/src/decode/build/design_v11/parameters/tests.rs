@@ -459,7 +459,7 @@ fn the_parameters_that_hold_a_cycle_as_text_are_named_in_one_note() {
         note.message,
         format!(
             "9 parameters hold a parameter that closes a cycle of their relation as text and \
-             state no dependency on it (each with the names it holds as text): {named}, ..."
+             state no dependency on it (each with the names it holds as text): {named}, and 1 more"
         )
     );
 }

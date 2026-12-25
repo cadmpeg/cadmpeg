@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
@@ -12,7 +13,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::topology::Color;
 
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
 /// A material record's name: a `CString` whose u8 count counts UTF-16 code
 /// units.

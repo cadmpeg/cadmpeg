@@ -1,5 +1,6 @@
 //! Line reference directions and revolution axis inputs.
 
+use cadmpeg_core::text::NamedCount;
 use super::component_paths::is_profile_feature_object;
 use super::curves::compact_bounded_curve_tangent;
 use super::endpoints::{

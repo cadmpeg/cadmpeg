@@ -9,12 +9,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::design::units::UnitSymbol;
 
+use super::emit::MAX_LISTED;
 use super::shape::MILLIMETRES_PER_METRE;
 use super::tree::{
     for_each_option, latin1, parse_rgb_floats, parse_unit_float, slot_segment, user_index_name,
@@ -22,9 +24,6 @@ use super::tree::{
 };
 use super::walk::Record;
 
-/// Most duplicate library body names retained for loss messages.
-// resource-cap: MAX_DUPLICATE_BODY_LIST = N
-const MAX_DUPLICATE_BODY_LIST: usize = 5;
 /// Operation label for retained structural extraction storage.
 const RETAIN_STRUCTURE: &str = "edrawings_structure";
 /// Amortized overhead charged per interned path segment, edge, or key map entry.
@@ -321,10 +320,8 @@ pub(super) struct Structure {
     pub(super) ignored_matrices: usize,
     /// Segment names holding ignored non-identity modelling matrices.
     pub(super) ignored_matrix_segments: BTreeSet<String>,
-    /// Sample canonical library body paths defined more than once (capped).
-    pub(super) duplicate_bodies: Vec<String>,
-    /// Total count of duplicate library body definitions merged.
-    pub(super) duplicate_body_count: usize,
+    /// Canonical library body paths defined more than once.
+    pub(super) duplicate_bodies: NamedCount,
     /// Include records ignored because they sit outside node and `part`
     /// segments.
     pub(super) ignored_includes: usize,
@@ -362,8 +359,7 @@ impl Default for Structure {
             orphan_slots: Vec::new(),
             ignored_matrices: 0,
             ignored_matrix_segments: BTreeSet::new(),
-            duplicate_bodies: Vec::new(),
-            duplicate_body_count: 0,
+            duplicate_bodies: NamedCount::showing(MAX_LISTED),
             ignored_includes: 0,
             assumed_option_encodings: 0,
             duplicate_config_keys: 0,
@@ -962,12 +958,9 @@ impl Extractor<'_, '_, '_> {
             let path_id = self.intern_canonical_path(name)?;
             let index = match self.body_index.get(&path_id).copied() {
                 Some(index) => {
-                    self.structure.duplicate_body_count += 1;
-                    if self.structure.duplicate_bodies.len() < MAX_DUPLICATE_BODY_LIST {
-                        self.structure
-                            .duplicate_bodies
-                            .push(self.structure.paths.format_path(path_id, true));
-                    }
+                    self.structure
+                        .duplicate_bodies
+                        .push(self.structure.paths.format_path(path_id, true));
                     index
                 }
                 None => {

@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::decode::View;
 
 use crate::part21::{Instance, Value};
@@ -151,14 +152,10 @@ pub(crate) fn difference<'r>(
         .collect::<BTreeSet<_>>();
     let placed = references.collect::<BTreeSet<_>>();
     let names = |only: Vec<&&Reference>| {
-        only.iter()
-            .take(MAX_NAMES)
-            .map(|reference| {
-                let name = reference.path.rsplit('/').next().unwrap_or(&reference.path);
-                format!("{name} ({})", reference.document)
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
+        NamedCount::of(only.iter().map(|reference| {
+            let name = reference.path.rsplit('/').next().unwrap_or(&reference.path);
+            format!("{name} ({})", reference.document)
+        }))
     };
     let extra = listed.difference(&placed).collect::<Vec<_>>();
     let missing = placed.difference(&listed).collect::<Vec<_>>();
@@ -176,10 +173,6 @@ pub(crate) fn difference<'r>(
     }
     Some(parts.join("; "))
 }
-
-/// Most references that one difference lists.
-// resource-cap: MAX_NAMES = 4
-const MAX_NAMES: usize = 8;
 
 impl Reference {
     /// How the file that states `own` in its `VERSION` stream differs from the

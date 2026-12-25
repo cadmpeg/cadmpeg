@@ -11,7 +11,7 @@ use crate::layout::compact_principal_plane_component_second_rotation as principa
 use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
 use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::write_separated;
+use cadmpeg_core::text::{NamedCount, write_separated};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;

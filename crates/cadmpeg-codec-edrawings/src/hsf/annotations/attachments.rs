@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::roxmltree::Node;
@@ -21,6 +22,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::super::emit::MAX_LISTED;
 use super::super::tree::latin1;
 use crate::loss::EdrawingsLossCode;
 
@@ -34,9 +36,6 @@ const MARKUP_SUFFIX: &str = ".markup";
 const ADMIT_ATTACHMENT: &str = "edrawings_attachment";
 /// Operation name for retained embedded attachment bytes.
 const RETAIN_ATTACHMENT: &str = "edrawings_attachment_bytes";
-/// Most dropped attachment items named in one loss message.
-// resource-cap: MAX_LISTED = 2
-const MAX_LISTED: usize = 5;
 
 /// High half (0x80..=0xFF) of code page 437 in Unicode order, matching the
 /// legacy ZIP entry-name decoding performed by `cadmpeg-container`.
@@ -121,28 +120,6 @@ fn insert_unique<'b>(
             }
         })
         .or_insert(Some(entry));
-}
-
-fn format_dropped(dropped: &[String]) -> String {
-    let shown: Vec<&str> = dropped
-        .iter()
-        .take(MAX_LISTED)
-        .map(String::as_str)
-        .collect();
-    let more = dropped.len() - shown.len();
-    if more > 0 {
-        format!(
-            "{} attachment items were not transferred: {} and {more} more",
-            dropped.len(),
-            shown.join("; ")
-        )
-    } else {
-        format!(
-            "{} attachment items were not transferred: {}",
-            dropped.len(),
-            shown.join("; ")
-        )
-    }
 }
 
 /// Transfers `attachments.xml` / `Attachments.zip` / preview images and
@@ -358,7 +335,11 @@ pub(crate) fn apply_package_extras<'a>(
         }
     }
     if !dropped.is_empty() {
-        losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(format_dropped(&dropped)));
+        losses.push(EdrawingsLossCode::AttachmentNotTransferred.note(format!(
+            "{} attachment items were not transferred: {}",
+            dropped.len(),
+            NamedCount::showing(MAX_LISTED).with(&dropped).separated("; ")
+        )));
     }
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),

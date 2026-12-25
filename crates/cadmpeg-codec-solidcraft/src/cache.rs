@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
-use cadmpeg_ir::document::{CadIr, EntityRewrite, Topology};
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId};
@@ -203,7 +203,8 @@ pub(crate) fn decode(
                 if let Some(record) = geometry.bodies.first_mut() {
                     looks.body(record, &faces, &body.face_names);
                 }
-                ir.geometry.extend_rewritten(geometry, &mut Unchanged)?;
+                // The identities are scoped by the key of the model body.
+                ir.geometry.append(geometry);
                 annotations.append(body_builder.build())?;
                 tally.merge(body_tally);
                 outcome.bodies += 1;
@@ -496,21 +497,6 @@ fn select<'a>(
         bodies,
         states: states.len(),
     })
-}
-
-/// Moves the records of one body into the model as they are: their
-/// identities are already scoped by the model body's key.
-struct Unchanged;
-
-impl EntityRewrite for Unchanged {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, CodecError> {
-        Ok(entity)
-    }
 }
 
 #[cfg(test)]

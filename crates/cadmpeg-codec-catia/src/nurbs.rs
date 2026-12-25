@@ -4,6 +4,7 @@
 //! decode/transfer paths: knot expansion and pole counting, degree-5 jet to
 //! B-spline conversion, and circular interval canonicalization.
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::eval::edge_range::{self, snap_to_domain};
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
@@ -945,7 +946,7 @@ impl LaneRefusals {
                 "The B5 topology plan is withheld: {} b5 03 5f face record(s) have no admitted \
                  carrier sense or a flipped loop, by object id: {}. The graph stays native.",
                 face_object_ids.len(),
-                crate::loss::identity_statement(face_object_ids)
+                NamedCount::of(face_object_ids)
             )),
         );
     }
@@ -958,7 +959,7 @@ impl LaneRefusals {
                 "{} B5 pcurve(s) store an interval that is not a span of their curve, by object \
                  id: {}. The edge uses that name them state no pcurve.",
                 pcurve_object_ids.len(),
-                crate::loss::identity_statement(pcurve_object_ids)
+                NamedCount::of(pcurve_object_ids)
             )),
         );
     }

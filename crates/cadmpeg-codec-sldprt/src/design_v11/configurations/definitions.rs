@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride};
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -31,7 +32,7 @@ use super::alternatives::{self, Held};
 use super::Configurations;
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::DesignRead;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
 /// What the lane of a configuration states.
 pub(in crate::design_v11) struct Stated {

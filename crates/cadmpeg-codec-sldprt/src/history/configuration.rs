@@ -13,6 +13,7 @@ mod profile_body_tests;
 #[cfg(test)]
 mod solid_tests;
 
+use cadmpeg_core::text::NamedCount;
 use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReference, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};

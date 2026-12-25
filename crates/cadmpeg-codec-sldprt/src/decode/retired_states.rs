@@ -22,6 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
@@ -37,7 +38,7 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::design_read::configurations::Configuration;
 use crate::design_v11::states::{remove_records, topology_ids, unstated_records};
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
 /// Annotates each record of the delta of each evaluation based on `Empty`
 /// as the geometry record of the same id is annotated, under the record's

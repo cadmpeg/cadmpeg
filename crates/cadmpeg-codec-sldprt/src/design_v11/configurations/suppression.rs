@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
@@ -24,7 +25,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::Configurations;
 use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::suppression::{flags, Flag, WalkedFields};
 

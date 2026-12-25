@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product containers and link occurrences recovered from the application graph.
 
+use cadmpeg_core::text::NamedCount;
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
@@ -39,11 +40,6 @@ pub(crate) mod copies;
 /// Elements one restored link array may contain. A larger count is malformed.
 // resource-cap: MAX_LINK_ARRAY_ELEMENTS = 2
 const MAX_LINK_ARRAY_ELEMENTS: usize = 1_000_000;
-
-/// Records a give-up names, such as the occurrences it leaves with no
-/// transform; the rest are counted.
-// resource-cap: MAX_NAMED_RECORDS = 4
-const MAX_NAMED_RECORDS: usize = 8;
 
 /// The product records of a document, and the product objects among them
 /// whose placement, scale, or element placements are stored in a form the
@@ -317,7 +313,7 @@ pub(crate) fn transfer(
             let listed = if listed.is_empty() {
                 String::new()
             } else {
-                format!(" ({})", bounded_names(listed.iter().map(String::as_str)))
+                format!(" ({})", NamedCount::of(&listed))
             };
             let consequence = if kind == ProductKind::Group {
                 format!(
@@ -631,17 +627,6 @@ fn link_owner(property: &PropertyRecord) -> Result<i64, CodecError> {
         })
 }
 
-/// `names`, the first [`MAX_NAMED_RECORDS`] of them named and the rest
-/// counted.
-fn bounded_names<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {
-    let count = names.len();
-    let named = names.take(MAX_NAMED_RECORDS).collect::<Vec<_>>().join(", ");
-    match count.checked_sub(MAX_NAMED_RECORDS) {
-        Some(rest) if rest > 0 => format!("{named} and {rest} more"),
-        _ => named,
-    }
-}
-
 /// The value of `value`, a placement value of a link, with the give-up of an
 /// unreadable property kept in `deferred` and the link marked not
 /// `placeable`.
@@ -814,7 +799,7 @@ pub(crate) fn transfer_neutral(
 
 /// The consequence that occurrences `occurrences` state no transform.
 fn no_transform(occurrences: &[OccurrenceId]) -> String {
-    let named = bounded_names(occurrences.iter().map(OccurrenceId::as_str));
+    let named = NamedCount::of(occurrences);
     if occurrences.len() == 1 {
         format!("occurrence {named} states no transform")
     } else {

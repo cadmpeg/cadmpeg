@@ -10,6 +10,8 @@
 //! an ambiguity print one wording that names the flag, lists at most
 //! [`SHOWN`] candidates, and gives the next step.
 
+use cadmpeg_core::text::NamedCount;
+
 /// Candidates a message lists at most.
 pub(crate) const SHOWN: usize = 10;
 
@@ -200,15 +202,9 @@ fn ambiguity(
 }
 
 fn listed(candidates: &[&Candidate]) -> String {
-    let mut text: Vec<String> = candidates
-        .iter()
-        .take(SHOWN)
-        .map(|candidate| candidate.text())
-        .collect();
-    if candidates.len() > SHOWN {
-        text.push(format!("and {} more", candidates.len() - SHOWN));
-    }
-    text.join(", ")
+    NamedCount::showing(SHOWN)
+        .with(candidates.iter().map(|candidate| candidate.text()))
+        .to_string()
 }
 
 /// Failure to select one record by ID.

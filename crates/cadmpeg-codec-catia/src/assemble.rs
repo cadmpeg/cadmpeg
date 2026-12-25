@@ -5,6 +5,7 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::decode::unique_index;
 
 use cadmpeg_core::decode::ArenaClass;
@@ -29,7 +30,7 @@ use cadmpeg_ir::SourceObjectAssociation;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::container::ContainerScan;
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::resource;
 
 pub(crate) fn cgm_source(
@@ -464,7 +465,7 @@ fn carrier_clause<'a>(kind: &'a str, ids: &'a [&str]) -> impl std::fmt::Display 
                     formatter,
                     " {} carriers: {}.",
                     self.kind,
-                    identity_statement(self.ids)
+                    NamedCount::of(self.ids)
                 )?;
             }
             Ok(())

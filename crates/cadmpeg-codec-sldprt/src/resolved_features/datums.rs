@@ -3,6 +3,7 @@
 //! from their feature-input objects, and the plane each offset plane is
 //! offset from.
 
+use cadmpeg_core::text::NamedCount;
 use super::compact_reference_planes::principal_sketch_frame;
 use super::reference_geometry::{
     coordinate_systems, reference_axes, reference_planes, reference_points,

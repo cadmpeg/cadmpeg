@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
@@ -20,7 +21,7 @@ use crate::design_read::ConfigurationValues;
 use crate::design_v11::equations;
 use crate::design_v11::parameters::{literal_like, same_value, stored_literal, typed_cache};
 use crate::history::configuration::ConfigurationSamples;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
 type Tree<'a> = Cow<'a, Node<ParameterRef>>;
 

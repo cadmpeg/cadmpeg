@@ -1349,7 +1349,7 @@ fn blend_edge_geometry_losses_aggregates_missing_features_and_unstated_inputs() 
     );
     assert!(blend_edge_geometry_losses(&[feature("nat", native_fillet)], &[]).is_none());
 
-    // Aggregated loss across 10 features (exceeding NAMED_INSTANCES_PER_NOTE = 8).
+    // Aggregated loss across 10 features (more than one loss names).
     let mut features = Vec::new();
     let mut unavailable = Vec::new();
     for i in 0..10 {

@@ -12,6 +12,7 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
@@ -2528,51 +2529,6 @@ impl SldprtLossCode {
     }
 }
 
-/// Instances an aggregated loss note names before it only counts the rest.
-pub(crate) const NAMED_INSTANCES_PER_NOTE: usize = 8;
-
-/// A count of affected instances that keeps the first
-/// [`NAMED_INSTANCES_PER_NOTE`] names for one aggregated loss note.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct NamedCount {
-    count: usize,
-    named: Vec<String>,
-}
-
-impl NamedCount {
-    pub(crate) fn push(&mut self, name: &str) {
-        self.count += 1;
-        if self.named.len() < NAMED_INSTANCES_PER_NOTE {
-            self.named.push(name.to_owned());
-        }
-    }
-
-    pub(crate) fn append(&mut self, other: &mut Self) {
-        self.count += other.count;
-        let room = NAMED_INSTANCES_PER_NOTE - self.named.len().min(NAMED_INSTANCES_PER_NOTE);
-        self.named.extend(other.named.drain(..).take(room));
-        other.count = 0;
-    }
-
-    pub(crate) fn count(&self) -> usize {
-        self.count
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-}
-
-impl std::fmt::Display for NamedCount {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.named.join(", "))?;
-        if self.count > self.named.len() {
-            f.write_str(", ...")?;
-        }
-        Ok(())
-    }
-}
-
 /// One refused spline lane, named by the record that stated it.
 ///
 /// `record` names the instance: the attribute id, coedge id, edge id or face
@@ -2587,21 +2543,9 @@ pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
     SldprtLossCode::GeometrySplineLanesUnpaired.note(message)
 }
 
-/// Number of names that one loss message lists before it counts the rest.
-const NAMED_PER_NOTE: usize = 8;
-
-/// The first [`NAMED_PER_NOTE`] of `names`, then the count of the rest.
-pub(crate) fn named<S: AsRef<str>>(names: &[S]) -> String {
-    let mut text = names
-        .iter()
-        .take(NAMED_PER_NOTE)
-        .map(|name| format!("`{}`", name.as_ref()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    if names.len() > NAMED_PER_NOTE {
-        text = format!("{text}, and {} more", names.len() - NAMED_PER_NOTE);
-    }
-    text
+/// `names`, each between backticks, as one loss message lists them.
+pub(crate) fn named<S: AsRef<str>>(names: &[S]) -> NamedCount {
+    NamedCount::of(names.iter().map(|name| format!("`{}`", name.as_ref())))
 }
 
 #[cfg(test)]
@@ -2612,21 +2556,6 @@ mod tests {
     use crate::test_support::ir::strict_options;
 
     use super::SldprtLossCode;
-
-    #[test]
-    fn named_count_names_the_first_instances_and_counts_the_rest() {
-        let mut first = super::NamedCount::default();
-        for index in 0..super::NAMED_INSTANCES_PER_NOTE - 1 {
-            first.push(&format!("a{index}"));
-        }
-        let mut second = super::NamedCount::default();
-        second.push("b0");
-        second.push("b1");
-        first.append(&mut second);
-        assert_eq!(first.count(), super::NAMED_INSTANCES_PER_NOTE + 1);
-        assert!(second.is_empty());
-        assert_eq!(first.to_string(), "a0, a1, a2, a3, a4, a5, a6, b0, ...");
-    }
 
     #[test]
     fn spline_lane_loss_names_the_record() {
