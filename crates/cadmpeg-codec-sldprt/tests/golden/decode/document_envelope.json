@@ -187,21 +187,6 @@
               "value": 0
             }
           ]
-        },
-        {
-          "id": "sldprt:metadata:source_linear_unit_name#247:414",
-          "name": "source_linear_unit_name",
-          "target": {
-            "entity": {
-              "kind": "document"
-            }
-          },
-          "values": [
-            {
-              "kind": "string",
-              "value": "IN"
-            }
-          ]
         }
       ],
       "colliders": [],
@@ -521,11 +506,6 @@
           "offset": 10,
           "stream": "Units",
           "tag": "SW_UnitsLinear"
-        },
-        "sldprt:metadata:source_linear_unit_name#247:414": {
-          "offset": 414,
-          "stream": "SWObjects",
-          "tag": "moLengthUserUnits_c"
         }
       }
     },

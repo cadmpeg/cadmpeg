@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The material that a link's view provider sets over the linked object.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
@@ -121,30 +121,26 @@ pub(crate) fn project(
         let provider_key = provider_identity_key(&provider.name);
         let appearance = override_appearance_id(&provider_key)?;
         ir.model.appearances.push(Appearance {
-            id: appearance.clone(),
             name: Some(format!("{} link material", provider.name)),
             asset_guid: material.uuid(),
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some("FCStd ViewProviderLink ShapeMaterial".into()),
-            category: None,
-            base_color: Some(color),
-            textures: Vec::new(),
             properties: material.properties(),
+            ..Appearance::of_color(
+                appearance.clone(),
+                "FCStd ViewProviderLink ShapeMaterial",
+                color,
+            )
         });
         for (index, occurrence) in targets.into_iter().enumerate() {
             ir.model.appearance_bindings.push(AppearanceBinding {
-                id: binding_id(format_args!(
-                    "fcstd:appearance:binding#link-material:{provider_key}:{index}"
-                ))?,
-                target: AppearanceTarget::Occurrence(occurrence).into(),
-                appearance: appearance.clone(),
                 precedence: Some(AppearancePrecedence::Outer),
                 source_entity_id: Some(link.to_owned()),
-                visible: None,
-                channels: BTreeMap::new(),
-                native_ref: None,
+                ..AppearanceBinding::new(
+                    binding_id(format_args!(
+                        "fcstd:appearance:binding#link-material:{provider_key}:{index}"
+                    ))?,
+                    AppearanceTarget::Occurrence(occurrence),
+                    appearance.clone(),
+                )
             });
         }
     }

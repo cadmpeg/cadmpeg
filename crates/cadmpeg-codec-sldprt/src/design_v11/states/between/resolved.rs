@@ -20,7 +20,7 @@ use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::ops::surface::PatchBounds;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
+    MemberOrder, Members, PickTarget, Picked, Picks, Selection, SelectionRule, Witness,
 };
 use cadmpeg_ir::geometry::{Curve, InlineCurve};
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, PointId, VertexId};
@@ -417,9 +417,28 @@ impl Resolve<'_> {
         selection: &mut Selection<O>,
         blend: bool,
     ) -> Result<(), ResourceLimit> {
-        let Picks::Named(members) = &mut selection.picks else {
-            return Ok(());
-        };
+        match &mut selection.picks {
+            Picks::Named(members) => self.members(&format!("{at}.picks.value"), members, blend),
+            Picks::Rule { terms, .. } => {
+                for (index, term) in terms.iter_mut().enumerate() {
+                    if matches!(term.rule, SelectionRule::Explicit) {
+                        let path = format!("{at}.picks.value.terms.{index}.seeds");
+                        self.members(&path, &mut term.seeds, blend)?;
+                    }
+                }
+                Ok(())
+            }
+            Picks::Unread => Ok(()),
+        }
+    }
+
+    /// Resolve the picks of `members`, the list `at` of the operation.
+    fn members<O: MemberOrder>(
+        &mut self,
+        at: &str,
+        members: &mut Members<Picked, O>,
+        blend: bool,
+    ) -> Result<(), ResourceLimit> {
         let mut picks = members.as_slice().to_vec();
         let mut derived = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
@@ -431,7 +450,7 @@ impl Resolve<'_> {
                 continue;
             };
             if matches!(entity, EntityRef::Edge(_)) {
-                let path = format!("definition.operation.value.{at}.picks.value.{index}.resolved");
+                let path = format!("definition.operation.value.{at}.{index}.resolved");
                 derived.extend(FieldName::try_from(path));
                 if pick.witness.is_none() {
                     pick.witness = witness;

@@ -9,6 +9,40 @@ use cadmpeg_ir::codec::DecodeOptions;
 use std::io::{Cursor, Write};
 
 #[test]
+fn an_entity_that_only_the_act_table_names_gives_its_channels_to_the_binding() {
+    let f3d = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let native = f3d_native(result.ir());
+    let mut entity = json::to_value(&native.act_entities[0]).unwrap();
+    entity
+        .as_object_mut()
+        .unwrap()
+        .remove("channel_entity_id_offset")
+        .unwrap();
+    let entity: crate::records::act::ActEntity = json::from_value(entity).unwrap();
+    crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+        let assignments = assets.design_assignments();
+        let materials = crate::materials::bind_with_body_bindings(
+            &ctx,
+            assets,
+            &[entity],
+            &assignments,
+            &native.design_body_bindings,
+        )
+        .unwrap();
+        assert_eq!(
+            materials.bindings[0]
+                .channels
+                .get("Appearance")
+                .map(String::as_str),
+            Some("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb")
+        );
+    });
+}
+
+#[test]
 fn decode_transfers_generated_protein_appearance() {
     let f3d = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
     let result = crate::test_support::native_fixture::decode_full(&f3d);
@@ -746,8 +780,16 @@ fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
     let unresolved = |bindings: &[crate::records::bodies::DesignBodyBinding]| {
         crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let materials =
-                crate::materials::decode_with_body_bindings(&ctx, scan, bindings).unwrap();
+            let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+            let assignments = assets.design_assignments();
+            let materials = crate::materials::bind_with_body_bindings(
+                &ctx,
+                assets,
+                &[],
+                &assignments,
+                bindings,
+            )
+            .unwrap();
             assert!(materials.bindings.is_empty());
             assert!(materials.physical_materials.is_empty());
             let code = F3dLossCode::BodyPresentationOwnerUnresolved.kind();

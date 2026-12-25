@@ -447,7 +447,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     ) && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::SheetMetalContourFlange) => {
-                    group.role() == DesignOperandRole::PROFILE && group.extrude_role().is_none()
+                    contour_flange_group_role_admitted(scope, group) && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Emboss) =>
                 {
@@ -787,6 +787,23 @@ pub(super) fn validate_construction_operand_identities<'a>(
         }
     }
     operand_identity_groups
+}
+
+/// Whether a construction group of the `ContourFlange` scope `scope` has an
+/// admitted role: the profile role, or the role that the profile group of a
+/// version-7 frame has.
+fn contour_flange_group_role_admitted(
+    scope: &records::feature::scope::DesignParameterScope,
+    group: &records::topology::construction::DesignConstructionOperandGroup,
+) -> bool {
+    match group.role() {
+        DesignOperandRole::PROFILE => true,
+        DesignOperandRole::BODIES_A => scope
+            .contour_flange_operation()
+            .and_then(|operation| operation.current.as_ref())
+            .is_some_and(|current| current.profile_group.value == group.record_index),
+        _ => false,
+    }
 }
 
 /// Whether a Thicken scope owns an operand group of this role: a face run, or

@@ -17,7 +17,8 @@ use crate::layout::{
     drawing_sheet_terminal as sheet_terminal, drawing_view_operand_list as view_list,
     drawing_view_prefix as view_prefix,
 };
-use crate::pmdc::{reference_list_with_context, Cursor, PmDcReference, PmDcReferenceList};
+use crate::pmdc::{reference_list, PmDcReference, PmDcReferenceList};
+use crate::reader::Cursor;
 use crate::record_identity::RecordTypeId;
 use crate::records::RseRecordFrame;
 
@@ -299,9 +300,11 @@ fn parse(
         let prefix =
             crate::reader::array(&mut view, "drawing modeled-document reference prefix")?.into();
         let path = text(ctx, &mut view, "drawing modeled-document path")?;
-        let supported_suffix = path
-            .rsplit_once('.')
-            .is_some_and(|(_, suffix)| matches!(suffix, "ipt" | "iam"));
+        let supported_suffix = path.rsplit_once('.').is_some_and(|(_, suffix)| {
+            ["ipt", "iam"]
+                .iter()
+                .any(|known| suffix.eq_ignore_ascii_case(known))
+        });
         if !supported_suffix {
             return Err(CodecError::malformed(
                 "drawing modeled-document path has an unsupported suffix",
@@ -313,7 +316,7 @@ fn parse(
         let header = crate::reader::array(&mut view, "drawing sheet header")?.into();
         let identifier = crate::reader::array(&mut view, "drawing sheet identifier")?.into();
         let label = text(ctx, &mut view, "drawing sheet label")?;
-        let properties = list(ctx, &mut view, "drawing sheet properties")?;
+        let properties = list(&mut view, "drawing sheet properties")?;
         if cadmpeg_core::decode::u64_from_index(properties.references().len())
             != u64::from(sheet_list::COUNT_VALUE)
         {
@@ -322,13 +325,13 @@ fn parse(
             ));
         }
         let controls = crate::reader::array(&mut view, "drawing sheet controls")?.into();
-        let views = list(ctx, &mut view, "drawing sheet views")?;
+        let views = list(&mut view, "drawing sheet views")?;
         let tail = Tail::of(view);
         let tail_prefix = crate::reader::array(&mut view, "drawing sheet tail prefix")?.into();
         let auxiliary_lists = Box::new([
-            list(ctx, &mut view, "drawing sheet auxiliary list 0")?,
-            list(ctx, &mut view, "drawing sheet auxiliary list 1")?,
-            list(ctx, &mut view, "drawing sheet auxiliary views")?,
+            list(&mut view, "drawing sheet auxiliary list 0")?,
+            list(&mut view, "drawing sheet auxiliary list 1")?,
+            list(&mut view, "drawing sheet auxiliary views")?,
         ]);
         let terminal = crate::reader::array(&mut view, "drawing sheet terminal")?.into();
         if !view.is_empty() {
@@ -355,7 +358,7 @@ fn parse(
         let mut fixed = view;
         crate::reader::take(&mut fixed, fixed_len, "drawing view fixed fields")?;
         let prefix = crate::reader::array(&mut view, "drawing view prefix")?.into();
-        let operands = list(ctx, &mut view, "drawing view operands")?;
+        let operands = list(&mut view, "drawing view operands")?;
         if cadmpeg_core::decode::u64_from_index(operands.references().len())
             != u64::from(view_list::COUNT_VALUE)
         {
@@ -399,13 +402,9 @@ fn text(
     crate::reader::utf16_text(ctx, view, bounded.get(), field, "retain drawing text")
 }
 
-fn list(
-    ctx: &DecodeContext<'_>,
-    view: &mut View<'_>,
-    field: &str,
-) -> Result<PmDcReferenceList, CodecError> {
+fn list(view: &mut View<'_>, field: &str) -> Result<PmDcReferenceList, CodecError> {
     let mut cursor = Cursor::new(*view);
-    let list = reference_list_with_context(ctx, &mut cursor, sheet_list::MARKER_VALUE, field)?;
+    let list = reference_list(&mut cursor, sheet_list::MARKER_VALUE, field)?;
     *view = cursor.into_view();
     Ok(list)
 }

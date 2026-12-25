@@ -1325,7 +1325,7 @@ fn nesting_ray_budget_stops_box_tree_and_uses_bbox_fallback() {
 #[test]
 fn fast_hasher_spreads_power_of_two_spaced_cells() {
     use std::hash::{BuildHasher, Hasher};
-    let builder = super::geom::FastBuildHasher;
+    let builder = cadmpeg_ir::index::FastBuildHasher::default();
     let table_size = 65_536_usize;
     for case in [[1_i64, 0, 0], [0, 0, 1]] {
         let mut counts = vec![0_usize; table_size];

@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{group, names, referring, scope, scope_at, Document, Stated};
+use crate::design_v11::records::Records;
+use crate::design_v11::StateTailsIndex;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
 use crate::records::feature::thread::DesignThreadForm;
 use cadmpeg_core::serde_erase::json;
@@ -310,10 +312,20 @@ fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
             .unwrap();
         scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#1").unwrap()];
     }
-    let scopes = [hole.clone(), thread.clone()];
-    assert_eq!(result_scope(&hole, &scopes).unwrap().record_index, 40);
-    let scopes = [hole.clone(), thread.clone(), thread.clone()];
-    assert!(result_scope(&hole, &scopes).is_none());
+    let state = |scopes: &[DesignParameterScope], histories: [&'static str; 2]| {
+        let records = Records {
+            design_parameter_scopes: scopes.to_vec(),
+            ..Default::default()
+        };
+        let tails =
+            StateTailsIndex::new(&records).tails(|id| Some(histories[usize::from(id != hole.id)]));
+        tails[&(native_stream(&hole.id).unwrap(), 10)].state
+    };
+    let pair = [hole.clone(), thread.clone()];
+    assert_eq!(state(&pair, ["one", "one"]), Some(3));
+    assert_eq!(state(&pair, ["one", "other"]), Some(2));
+    let threads = [hole.clone(), thread.clone(), thread.clone()];
+    assert_eq!(state(&threads, ["one", "one"]), Some(2));
     thread.output_bodies.clear();
-    assert!(result_scope(&hole, &[hole.clone(), thread]).is_none());
+    assert_eq!(state(&[hole.clone(), thread], ["one", "one"]), Some(2));
 }
