@@ -20,15 +20,15 @@ use super::{carrier, definition, design, scope, Model, STREAM};
 use crate::design::parameters::{Owner, Parameter, Value};
 use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::geometric_relationship::{
+use crate::test_support::component_occurrence;
+use crate::tree::operand_keys::OperandKeys;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::{
     DesignGeometricConstraint, DesignGeometricForm, DesignGeometricOperand,
     DesignGeometricRelationship, DesignGeometricSide,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::test_support::component_occurrence;
-use crate::tree::operand_keys::OperandKeys;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 fn param_id(name: &str) -> ParameterId {
     ParameterId::mint(format!("f3d:design:parameter#{name}")).unwrap()
@@ -103,9 +103,10 @@ fn relationship_scope(
         draft.reference_count_offset = 9;
         draft.reference_members = ReferenceRun::unlocated(vec![1]);
         draft.paired_byte_offset = 600;
-        draft.payload = crate::records::feature::scope::DesignScopePayload::GeometricRelationship(
-            draft_payload.take(),
-        );
+        draft.payload =
+            cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::GeometricRelationship(
+                draft_payload.take(),
+            );
         draft.layout_fixture_references();
         draft.layout_fixture_tail();
     })

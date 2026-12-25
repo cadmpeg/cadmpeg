@@ -25,7 +25,7 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
-use crate::records::sketch_geometry::SketchText;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
 
 mod read;
 

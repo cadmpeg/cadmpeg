@@ -1,7 +1,7 @@
 use crate::design::decode::scopes::position::TYPE_GUID;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 pub(crate) const OCCURRENCE_KEY: &str = "11111111-2222-4333-8444-555555555555";
 
@@ -118,7 +118,7 @@ pub(crate) fn append_locator_path(
     types.insert(
         701,
         (
-            crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
+            cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
             1,
         ),
     );

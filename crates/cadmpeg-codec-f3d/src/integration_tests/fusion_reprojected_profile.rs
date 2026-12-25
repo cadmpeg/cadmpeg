@@ -71,11 +71,13 @@ fn a_reprojected_side_replaces_the_lost_side_of_one_sliver() {
     let curves = |sketch: &SketchId, ids: [u64; 3]| {
         ids.iter()
             .map(|id| {
-                json::to_value(crate::ids::neutral_sketch_curve_id(sketch, *id, 0))
-                    .expect("entity id")
-                    .as_str()
-                    .expect("entity id")
-                    .to_owned()
+                json::to_value(cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
+                    sketch, *id, 0,
+                ))
+                .expect("entity id")
+                .as_str()
+                .expect("entity id")
+                .to_owned()
             })
             .collect::<BTreeSet<_>>()
     };

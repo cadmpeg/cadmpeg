@@ -16,17 +16,17 @@ use crate::layout::{
     geometric_relationship_selection_prefix as selection,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::geometric_relationship::{
+use crate::xref::operation_pose::{occurrence_numbers, parse_history, PoseHistory};
+use crate::xref::IDENTITY_ROWS;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::{
     DesignGeometricConstraint, DesignGeometricForm, DesignGeometricOperand,
     DesignGeometricRelationship, DesignGeometricSide, ANGULAR_RELATION_TYPE, COMPONENT_TYPE,
     CONSTRAINT_COUNT_LIMIT, GROUP_TYPE, LINEAR_RELATION_TYPE, LOCATOR_TYPE, OWNER_TYPE, POINT_TYPE,
     SCOPE_TYPE, SELECTION_TYPE, TABLE_TYPE, TIMESTAMP_TYPE,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
-use crate::xref::operation_pose::{occurrence_numbers, parse_history, PoseHistory};
-use crate::xref::IDENTITY_ROWS;
 
 const CONSTRAINT_RECORDS: usize = 10;
 const LINEAR_CODES: [u8; 3] = [3, 5, 6];

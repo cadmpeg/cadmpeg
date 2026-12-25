@@ -2,17 +2,17 @@
 
 use super::{bind_chamfer_groups, group_edges, transition_bevels, Bevel};
 use crate::history::fillet_blends::GroupBinding;
-use crate::history_records::{
-    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalPlane, AsmHistoricalTopology,
-};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::face_edge_transition;
 use crate::test_support::history::history_scope;
 use crate::test_support::history::single_loop_faces;
 use crate::test_support::treatments::historical_slots;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPlane, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;

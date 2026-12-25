@@ -4,10 +4,10 @@ use super::*;
 use crate::design_v11::body::tests::{group, referring, scope, scope_at, Document, Stated};
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
-use crate::records::feature::thread::DesignThreadForm;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadForm;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
@@ -80,10 +80,11 @@ fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
 #[test]
 fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
     let mut stored = construction();
-    stored.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
-        value: std::num::NonZeroU32::new(10).unwrap(),
-        offset: 0,
-    });
+    stored.form =
+        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        });
     let thread = |record| scope_at(DesignScopePayload::Thread(Some(stored.clone())), record);
     let document = |threads: &[u32]| {
         Document::new(
@@ -150,10 +151,11 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
 #[test]
 fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
     let mut stored = construction();
-    stored.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
-        value: std::num::NonZeroU32::new(10).unwrap(),
-        offset: 0,
-    });
+    stored.form =
+        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        });
     let mut hole = scope(DesignFeatureKind::Hole);
     let mut thread = scope_at(DesignScopePayload::Thread(Some(stored)), 40);
     for (scope, previous, state) in [(&mut hole, 1, 2), (&mut thread, 2, 3)] {

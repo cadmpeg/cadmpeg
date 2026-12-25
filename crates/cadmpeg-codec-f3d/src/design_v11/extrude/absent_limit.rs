@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::Length;
 use crate::design_v11::body::Source;
 use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignScopePayload;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
 
 pub(crate) struct AbsentLimit {
     extrude: Extrude,

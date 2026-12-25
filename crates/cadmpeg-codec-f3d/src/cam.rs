@@ -4,13 +4,13 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
-use crate::records::cam::{
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::cam::{
     Manufacturing, ManufacturingOperation, ManufacturingParameter, ManufacturingSelection,
     ManufacturingSetup, ManufacturingSource, ManufacturingStock, ManufacturingStrategy,
     ManufacturingTool, ManufacturingWcs,
 };
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::Identity as NativeId;
 use cadmpeg_ir::report::loss::LossNote;
 use roxmltree::Node;

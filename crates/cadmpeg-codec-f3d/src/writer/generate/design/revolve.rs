@@ -527,7 +527,7 @@ const FIRST_SIDE_TOKEN: u64 = 3;
 /// `(digits(t), t, [E])` in entry order from `3`. A full turn has no cap.
 pub(super) fn stamp(
     plan: &RevolvePlan<'_>,
-    native: &mut crate::native::F3dNative,
+    native: &mut cadmpeg_f3d_native::native::F3dNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let result = plan.result.as_ref().ok_or_else(|| {
         cadmpeg_core::CodecError::Malformed("a rolled-back Revolve has no result".into())
