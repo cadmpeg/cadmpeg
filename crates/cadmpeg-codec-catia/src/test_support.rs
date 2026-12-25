@@ -114,6 +114,17 @@ pub(crate) fn assert_retained_limit_is_json_length<T: serde::Serialize>(
     let json_len = cadmpeg_core::serde_erase::json::to_vec(record)
         .expect("record JSON")
         .len();
+    assert_retained_limit_is(arena_name, record, json_len);
+}
+
+/// Asserts that storing `record` as the only entry of `arena_name` retains
+/// `json_len` bytes: that limit admits it and one byte less refuses it.
+#[track_caller]
+pub(crate) fn assert_retained_limit_is<T: serde::Serialize>(
+    arena_name: &str,
+    record: &T,
+    json_len: usize,
+) {
     let json_len = u64::try_from(json_len).expect("small JSON");
     let store = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         cadmpeg_ir::NativeNamespace::default().set_arena(
