@@ -199,8 +199,6 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
     Ok(transferred)
 }
 
-/// Transfer cylinder carriers proved by the analytic boundary curves of a
-/// topology face that has no surface row.
 pub(in crate::decode) fn transfer_topology_bound_cylinders(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -629,7 +627,6 @@ fn topology_bound_cylinder_reversed(
     (total_twice_area.abs() > EPS_AGREE * scale * scale).then_some(total_twice_area > 0.0)
 }
 
-/// Solved vertex points of each face, in vertex-identifier order.
 fn topology_bound_face_points(
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     vertex_faces: &BTreeMap<std::num::NonZeroU32, BTreeSet<u32>>,
@@ -648,8 +645,6 @@ fn topology_bound_face_points(
     points
 }
 
-/// Charges the surface carriers of the non-visible geometry namespace, whose
-/// visibility no record of the document states.
 pub(in crate::decode) fn report_non_visible_carriers(
     ir: &CadIr,
     transfer_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -1104,7 +1099,6 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
         let first = Point2::new(first[0], first[1]);
         let second = Point2::new(second[0], second[1]);
         let length = (second.u - first.u).hypot(second.v - first.v);
-        // A point or edge end that is not finite has no distance to measure.
         let on_edge = match [
             finite_point,
             FinitePoint2::new(first),
@@ -1141,7 +1135,6 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
-    // The parity of one corner settles most pairs without a distance.
     inner
         .first()
         .is_none_or(|corner| encloses(outer.iter().copied(), *corner))
@@ -1183,8 +1176,6 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
-/// The one of `count` loops that holds every other. A loop inside a hole bounds
-/// an island of the face.
 pub(in crate::decode) fn enclosing_loop(
     count: usize,
     contains: impl Fn(usize, usize) -> bool,

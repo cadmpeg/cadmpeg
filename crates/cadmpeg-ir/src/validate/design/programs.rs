@@ -81,8 +81,6 @@ pub(super) fn check_programs(index: &DesignRecords<'_>, findings: &mut Vec<Findi
     }
 }
 
-/// A program's owner is a feature of its scope, and a program with an owner
-/// has no stage.
 fn check_owner(index: &DesignRecords<'_>, program: &ParameterProgram, findings: &mut Vec<Finding>) {
     let id = program.id.as_str();
     let Some(owner) = &program.owner else {
@@ -181,8 +179,6 @@ fn target_text(target: &ParameterRef) -> String {
     }
 }
 
-/// Every `Assign` target of a statement list, on every path, walked without
-/// recursion.
 pub(super) fn assign_targets(statements: &[Statement]) -> Vec<&ParameterRef> {
     let mut targets = Vec::new();
     let mut pending: Vec<&Statement> = statements.iter().rev().collect();

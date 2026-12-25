@@ -6,8 +6,6 @@ use crate::test_support::carchive::{
     declaration, named_feature_object, put_empty_cstring, read_object, AFTER_NAMED_OBJECT,
 };
 
-/// `lead` zero bytes, a `moMaterialFolder_c` (its feature, an empty `CString` and u32 `0`),
-/// `gap` zero bytes and `after`; returns the bytes and the offset of `after`.
 fn material_then(lead: usize, gap: usize, after: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = vec![0; lead];
     bytes.extend(declaration("moMaterialFolder_c"));

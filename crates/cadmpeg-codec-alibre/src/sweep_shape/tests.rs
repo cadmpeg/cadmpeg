@@ -22,7 +22,6 @@ const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
-/// A direction across one of the three axes.
 fn across([x, y, z]: [f64; 3]) -> Vector3 {
     Vector3::new(z, x, y)
 }
@@ -65,7 +64,6 @@ fn sketch([origin, x, y, z]: [[f64; 3]; 4], curves: Vec<Curve>) -> Operation {
     }))
 }
 
-/// The YZ plane through the origin: the start of each path here.
 const START: [[f64; 3]; 4] = [[0.0; 3], Y, Z, X];
 
 fn circle(center: Vec2) -> Vec<Curve> {
@@ -135,7 +133,6 @@ fn refusal(profile: Operation, path: Vec<Curve>, surfaces: &[Surface]) -> &'stat
     }
 }
 
-/// The faces of a circle centred on the path of two lines and an arc.
 fn tube() -> Vec<Surface> {
     vec![
         cylinder([0.0; 3], X, RADIUS),
@@ -164,7 +161,6 @@ fn a_circle_about_a_smooth_path_shows_its_angle_to_the_path_and_no_twist() {
     );
 }
 
-/// Two half circles about `center`.
 fn half_circles(center: Vec2) -> Vec<Curve> {
     let [u, v] = center;
     let ends = [[u + RADIUS, v], [u - RADIUS, v]];
@@ -179,8 +175,6 @@ fn half_circles(center: Vec2) -> Vec<Curve> {
         .collect()
 }
 
-/// The faces of two half circles lie on the surfaces of the whole circle, two
-/// on each.
 fn halves(surfaces: Vec<Surface>) -> Vec<Surface> {
     surfaces
         .into_iter()
@@ -266,8 +260,6 @@ fn a_straight_path_does_not_show_the_orientation() {
     );
 }
 
-/// The profile stands at 30 degrees to the path, so its circle is an ellipse
-/// along the path.
 #[test]
 fn a_circle_at_an_angle_to_the_path_gives_an_elliptic_cylinder() {
     let (sine, cosine) = 30.0_f64.to_radians().sin_cos();
@@ -300,8 +292,6 @@ fn a_circle_at_an_angle_to_the_path_gives_an_elliptic_cylinder() {
     assert!(refusal(centred(), vec![path], &faces(1.0)).contains("keeps its size"));
 }
 
-/// The faces of a circle on a path with one sharp corner, whose two pieces
-/// meet.
 fn elbow() -> Vec<Surface> {
     vec![
         cylinder([0.0; 3], X, RADIUS),
@@ -392,7 +382,6 @@ fn a_path_with_no_free_end_on_the_profile_proves_nothing() {
     assert!(refusal(centred(), closed, &tube()).contains("keeps its size"));
 }
 
-/// A circle of 10 mm radius through the origin, which leaves it along x.
 const RING: Curve = Curve::Circle {
     center: [0.0, BEND],
     radius: BEND,
@@ -427,7 +416,6 @@ fn an_arc_that_ends_where_it_starts_is_a_full_circle() {
     assert!(compare(centred(), vec![round], &surfaces).is_ok());
 }
 
-/// The path of a square of 30 mm, from the profile along x.
 fn frame_path() -> Vec<Curve> {
     let corners = [[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]];
     (0..4)

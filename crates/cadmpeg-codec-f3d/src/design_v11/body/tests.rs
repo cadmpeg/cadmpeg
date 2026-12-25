@@ -56,8 +56,6 @@ pub(in crate::design_v11) mod unclosed_groups;
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
 
-/// Give the last parameter of `document` the owner record `record`, which
-/// states `evaluated`.
 pub(in crate::design_v11) fn place_last_parameter(
     mut document: Document,
     record: u32,
@@ -98,7 +96,6 @@ where
     scope_at(payload, SCOPE)
 }
 
-/// A work plane at `record` whose frame is the model's, moved 5 mm along x.
 pub(in crate::design_v11) fn work_plane(record: u32) -> DesignParameterScope {
     let mut plane = scope_at(DesignFeatureKind::WorkPlane, record);
     plane.with_work_plane_transform(
@@ -146,7 +143,6 @@ pub(in crate::design_v11) fn group(
     .unwrap()
 }
 
-/// The entity selection at `record` that names `identity` alone.
 pub(in crate::design_v11) fn entity(
     record: u32,
     identity: u64,
@@ -185,7 +181,6 @@ pub(in crate::design_v11) fn entity(
     .unwrap()
 }
 
-/// `scope` with the ordered references `records`.
 pub(in crate::design_v11) fn referring(
     mut scope: DesignParameterScope,
     records: &[u32],
@@ -199,7 +194,6 @@ pub(in crate::design_v11) fn referring(
     scope
 }
 
-/// The records of a document whose first scope is the one under test.
 pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) records: Records,
     pub(in crate::design_v11) parameters: Vec<DesignParameter>,
@@ -226,8 +220,6 @@ pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
 }
 
-/// Whether a loss of kind `code` that `stated` charges has `text` in its
-/// message.
 pub(in crate::design_v11) fn noted_with(stated: &Stated, code: F3dLossCode, text: &str) -> bool {
     stated
         .losses
@@ -295,7 +287,6 @@ impl Document {
         self
     }
 
-    /// Scalar owners of the first scope, each a record and its stored value.
     pub(in crate::design_v11) fn owners(
         mut self,
         owners: impl IntoIterator<Item = (u32, f64)>,
@@ -322,7 +313,6 @@ impl Document {
         self
     }
 
-    /// Occurrences that the definition of the scope lists, by their keys.
     pub(in crate::design_v11) fn occurrences(mut self, keys: &[&str]) -> Self {
         let mut root = ProductDefinition::new(
             crate::tree::file_root_id(),
@@ -342,7 +332,6 @@ impl Document {
         crate::record_ids::neutral_feature_id(&self.records.design_parameter_scopes[0])
     }
 
-    /// A parameter of the first feature whose source role is `role`.
     pub(in crate::design_v11) fn parameter(
         mut self,
         role: &str,
@@ -379,8 +368,6 @@ impl Document {
         self
     }
 
-    /// The operation of the first scope, with every scope a feature of the
-    /// design.
     pub(in crate::design_v11) fn stated(&self) -> Stated {
         self.stated_with_transfers(&HashMap::new())
     }
@@ -493,7 +480,6 @@ impl Document {
 }
 
 impl Stated {
-    /// The value of each marked field of the operation, with its exactness.
     pub(in crate::design_v11) fn inexact(&self) -> Vec<(serde_json::Value, Exactness)> {
         let operation = json::to_value(&self.operation).unwrap();
         let value = |mark: &Mark| {
@@ -503,7 +489,6 @@ impl Stated {
         self.marks.iter().map(value).collect()
     }
 
-    /// Whether the operation states every operand.
     pub(in crate::design_v11) fn complete(&self) -> bool {
         !self.marked && !self.noted(F3dLossCode::FeatureDesignOperandOmitted)
     }
@@ -512,8 +497,6 @@ impl Stated {
         self.losses.iter().any(|loss| loss.code == code.kind())
     }
 
-    /// Whether the note of the operands in the terms of the source names
-    /// `operand`.
     pub(in crate::design_v11) fn native(&self, operand: &str) -> bool {
         let native = F3dLossCode::FeatureDesignOperandNative.kind();
         self.losses
@@ -521,7 +504,6 @@ impl Stated {
             .any(|loss| loss.code == native && loss.message.contains(operand))
     }
 
-    /// Whether the one loss of omitted operands names `operand`.
     pub(in crate::design_v11) fn lost(&self, operand: &str) -> bool {
         let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
         let mut losses = self.losses.iter().filter(|loss| loss.code == omitted);
@@ -537,7 +519,6 @@ pub(in crate::design_v11) fn picks<O: MemberOrder>(selection: &Selection<O>) -> 
     members.as_slice()
 }
 
-/// The picks of a selection that extends no pick.
 pub(in crate::design_v11) fn unextended<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
     let Picks::Rule { terms, .. } = &selection.picks else {
         panic!("expected a rule")
@@ -556,7 +537,6 @@ pub(in crate::design_v11) fn occurrence(key: &str) -> OccurrenceId {
     OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap()
 }
 
-/// The operand record that names each pick.
 pub(in crate::design_v11) fn names<O: MemberOrder>(selection: &Selection<O>) -> Vec<i64> {
     records(picks(selection))
 }
@@ -1379,7 +1359,6 @@ fn path_document(reordered_owners: bool) -> Document {
         )
 }
 
-/// The stored settings of the path pattern of `document`.
 fn path_settings(
     document: &mut Document,
 ) -> &mut crate::records::feature::patterns::DesignPathPatternSettings {
@@ -1391,7 +1370,6 @@ fn path_settings(
     settings
 }
 
-/// The seed member stores the record index of the scope of an Extrude.
 #[test]
 fn a_path_pattern_names_the_feature_that_its_seed_member_indexes() {
     for known in [true, false] {
@@ -1423,7 +1401,6 @@ fn a_path_pattern_names_the_feature_that_its_seed_member_indexes() {
     }
 }
 
-/// A symmetric path pattern counts the instances of both sides together.
 #[test]
 fn a_symmetric_path_pattern_states_what_its_count_covers() {
     let stated = |count, total, flip| {
@@ -1618,8 +1595,6 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
     }
 }
 
-/// The face operand at `record` with the scope-reference `ordinal`, whose
-/// recipe names a face and resolves to none.
 pub(in crate::design_v11) fn face_operand_draft(
     record: u32,
     ordinal: u32,
@@ -1657,8 +1632,6 @@ pub(in crate::design_v11) fn face_operand_draft(
     }
 }
 
-/// `document`, whose tool member names the origin XZ plane, states a split by
-/// that plane.
 #[track_caller]
 pub(in crate::design_v11) fn assert_splits_by_the_origin_xz_plane(mut document: Document) {
     use crate::test_support::origin_types::{component_row, origin_design_types};
@@ -1688,8 +1661,6 @@ pub(in crate::design_v11) fn assert_splits_by_the_origin_xz_plane(mut document: 
     );
 }
 
-/// The face operand at `record` that resolves to the face `slot` of the state
-/// before the feature.
 pub(in crate::design_v11) fn face_operand(
     record: u32,
     slot: i64,
@@ -1705,7 +1676,6 @@ pub(in crate::design_v11) fn face_operand(
     .unwrap()
 }
 
-/// The face `slot` of a state, on the plane at height `z`.
 pub(in crate::design_v11) fn face_at(slot: i64, z: f64) -> DesignInputEntity {
     use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
     let plane = PlaneSurface::try_new(
@@ -1823,7 +1793,6 @@ fn sweep_states_its_stored_section_orientation() {
     }
 }
 
-/// The state `id` before a feature, with the entities that its operands select.
 pub(in crate::design_v11) fn state(id: i64, entities: Vec<DesignInputEntity>) -> DesignInputState {
     DesignInputState {
         state_id: id,
@@ -1832,7 +1801,6 @@ pub(in crate::design_v11) fn state(id: i64, entities: Vec<DesignInputEntity>) ->
     }
 }
 
-/// The edge `slot` of a state, with the middle `interior`.
 pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> DesignInputEntity {
     DesignInputEntity {
         entity: DesignGroupEntity::Edge,

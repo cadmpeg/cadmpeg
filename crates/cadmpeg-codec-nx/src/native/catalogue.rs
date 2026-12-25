@@ -93,7 +93,6 @@ impl ContainerNoted for AssemblyPlacement {
     }
 }
 
-/// Serialize a record family into its arena when non-empty.
 fn emit_arena<T: Serialize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[T],
@@ -141,7 +140,6 @@ fn emit_configurations(
     emit_arena(ctx, &records, row, ns)
 }
 
-/// The annotation key of the native record `id`.
 fn native_key(id: &str) -> Result<AnnotationKey, CodecError> {
     Identity::new(id)
         .map(AnnotationKey::from)
@@ -172,9 +170,6 @@ trait StreamNoted {
     fn stream_note(&self) -> (&str, u32, u64);
 }
 
-/// Emit the standard container-stream note for every record in a family: one
-/// `nx:container` note at the record's source offset with the phase's optional tag,
-/// plus the row's exactness.
 fn note_container<T: ContainerNoted>(
     records: &[T],
     catalogue_row: &CatalogueRow,
@@ -191,9 +186,6 @@ fn note_container<T: ContainerNoted>(
     Ok(())
 }
 
-/// Emit the standard per-stream note for every record in a family: one note in
-/// the record's own `nx:s{ordinal}` stream at its inflated offset tagged with
-/// the phase's optional tag, plus the row's exactness.
 fn note_per_stream<T: StreamNoted>(
     records: &[T],
     catalogue_row: &CatalogueRow,
@@ -854,7 +846,6 @@ fn note_display_jt_display_jt_documents(
     Ok(())
 }
 
-/// One row per native record family, note-bearing rows in emission order.
 pub(crate) const CATALOGUE: &[CatalogueRow] = &[
     CatalogueRow {
         arena: "display_jt_indices",
@@ -3767,7 +3758,6 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
     },
 ];
 
-/// Executable catalogue over the frozen NX family table.
 pub(super) const NATIVE_CATALOGUE: Catalogue<
     'static,
     NativeModel,

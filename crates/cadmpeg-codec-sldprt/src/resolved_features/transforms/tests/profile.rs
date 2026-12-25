@@ -47,8 +47,6 @@ use std::collections::{BTreeMap, HashMap};
 const EPS_FIT: f64 = 1.0e-8;
 const EPS_ARC_CONNECT: f64 = 1.0e-8;
 
-/// The record `id` of the history `"history"`, with `source` as its identity and
-/// ordinal.
 fn history_record(id: &str, source: u32, name: &str, xml_tag: &str) -> NativeFeature {
     NativeFeature {
         id: id.into(),
@@ -69,7 +67,6 @@ fn history_record(id: &str, source: u32, name: &str, xml_tag: &str) -> NativeFea
     }
 }
 
-/// The node `id` of the history record `native_ref`, in `role`.
 fn record_node(id: &str, native_ref: &str, role: Role) -> Node {
     Node {
         id: FeatureId::mint(id).expect("identity grammar"),
@@ -82,8 +79,6 @@ fn record_node(id: &str, native_ref: &str, role: Role) -> Node {
     }
 }
 
-/// The corners and sides of a triangle of the sketch `"sketch-native"` in
-/// `lane`, at consecutive offsets from `offset`.
 fn corner_triangle(lane: &str, offset: u64) -> Vec<SketchInputEntity> {
     let marker = |id: &str, ordinal: u32, coordinates_m: [f64; 2]| {
         let mut marker = SketchInputEntity::new(
@@ -168,7 +163,6 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
             Role::Sketch(None),
         ),
     ];
-    // The plane object holds the Front reference that it is parallel to.
     let mut payload = vec![0; 100];
     payload.extend_from_slice(b"moCompRefPlane_c");
     payload.extend([0; 12]);
@@ -794,9 +788,6 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         .iter()
         .all(|entity| entity.sketch == expected_sketch));
 
-    // A text placed in the replaced compact sketch moves to the marker
-    // sketch, anchored in its frame, and its off-plane position is charged
-    // once.
     let compact_id = SketchId::mint("sldprt:model:sketch#compact:lane:7").unwrap();
     let mut compact_sketch = sketches[0].clone();
     compact_sketch.id = compact_id.clone();
@@ -1268,10 +1259,6 @@ fn front_plane_record(feature: u32) -> Vec<u8> {
     record
 }
 
-/// The origin and normal of the configuration-object sketch of `Sketch1`.
-/// The main lane places the sketch on a plane with origin `(0, 31, 0)` mm
-/// and normal `+Y`. The configuration lane holds a Front plane record and,
-/// where `config_named`, an object-name record of `Sketch1` too.
 fn configuration_object_sketch_frame(config_named: bool) -> (Point3, Vector3) {
     const MAIN: &str = "sldprt:feature-input:resolved-features#1";
     const CONFIG: &str = "sldprt:feature-input:config-objects#1";

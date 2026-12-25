@@ -149,26 +149,14 @@ pub(super) fn project(
     )
 }
 
-/// The retained operands of a partial sweep.
 pub(super) struct PartialSweep<'a> {
-    /// The profile-selection record of the section.
     pub(super) profile: &'a PmDcFeatureProperty,
-    /// The profile-selection record of the path.
     pub(super) path: &'a PmDcFeatureProperty,
-    /// The guide-rail path selection (slot 11).
     pub(super) rail: Option<&'a PmDcFeatureProperty>,
-    /// The part operation.
     pub(super) boolean: Boolean,
-    /// Section selections after the first, which are not read.
     pub(super) further_sections: usize,
 }
 
-/// The retained operands of a sweep whose path form or controls differ from
-/// the admitted zero-control form. The property vector keeps the sweep operand
-/// slots, the part operation may create, cut, or join, the construction,
-/// orientation, and scaling enumerations may hold any value, and slot 11 may
-/// select a guide rail. A non-null slot outside the operand slots keeps the
-/// sweep native.
 pub(super) fn sweep_operands<'a>(
     source: &'a PmDcFeature,
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,

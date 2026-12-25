@@ -117,7 +117,6 @@ fn profile_region_member_preserves_fixed_words_and_nonzero_incidence_values() {
         .expect_err("nonzero u32 identity");
         assert!(error.to_string().contains("curve_primary_id"));
     }
-    // The word at index 1 is the secondary curve identity.
     let json = wire(3, 1, [0, 3, 0, 0, 1, 1, 0, 0]);
     let member: super::DesignSketchProfileRegionMember = assert_wire_preserved(&json);
     assert_eq!(
@@ -179,9 +178,7 @@ fn selection_with_loops(holes: &[bool]) -> super::DesignSketchProfileRegionSelec
 
 #[test]
 fn selection_beyond_one_face_rings_is_reported() {
-    // An outer loop whose later loops are holes: the exterior bytes are 1, 0, 0.
     assert!(selection_with_loops(&[false, true, true]).is_beyond_one_face_rings());
-    // Only the last loop is a hole, or every loop is outer.
     assert!(!selection_with_loops(&[false, true]).is_beyond_one_face_rings());
     assert!(!selection_with_loops(&[false, false]).is_beyond_one_face_rings());
 }

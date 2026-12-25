@@ -22,25 +22,17 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The parameters of one text string of a General Note.
 const STRING_WIDTH: usize = 12;
 
-/// A note presentation that waits for the entity budget that every other
-/// record leaves.
 pub(crate) struct PendingNote {
     annotation: PmiAnnotation,
     string: usize,
     provenance: cadmpeg_ir::SourceProvenance,
 }
 
-/// What the note pass reads from the passes before it and where it puts
-/// its presentations.
 pub(crate) struct Sink<'a> {
-    /// The note presentations, for [`admit`].
     pub(crate) pending: &'a mut Vec<PendingNote>,
-    /// The entities that the passes before the annotation pass decoded.
     pub(crate) decoded: &'a BTreeSet<u32>,
-    /// The trailing pointer analysis of each Parameter Data record.
     pub(crate) trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
 }
 
@@ -74,7 +66,6 @@ fn latin1_text(text: &[u8]) -> Option<String> {
         .collect()
 }
 
-/// The entities that name Type 212 notes.
 struct Owners {
     /// For each note, the drawings, dimensions, flag notes, labels, and
     /// symbols of an admitted form that name it, in Directory order.
@@ -134,9 +125,6 @@ fn note_owners(
     owners
 }
 
-/// The text bytes of string `index` of the note `record`, or `None` for a
-/// string that states nothing: one with no characters, or the Kanji null
-/// string of one blank.
 fn string_bytes(record: &ParameterRecord, index: usize) -> Option<&[u8]> {
     let start = 2 + index * STRING_WIDTH;
     let bytes = record.string_or_empty(start + 11)?;
@@ -144,10 +132,6 @@ fn string_bytes(record: &ParameterRecord, index: usize) -> Option<&[u8]> {
     (!bytes.is_empty() && (code != 2001 || bytes != b" ")).then_some(bytes)
 }
 
-/// The plane of the text of a note whose definition space `transform` places
-/// in model space: through the definition-space point `(0, 0, depth)`, with
-/// the transformation's first two axes, orthonormalized, as its x and y axes
-/// and their cross product as its normal.
 fn text_plane(transform: Transform, depth: f64) -> Option<Transform> {
     let rows = transform.affine_rows();
     let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
@@ -311,15 +295,12 @@ pub(super) fn project(
     Ok(())
 }
 
-/// The font of one string: its family, the font code whose characters its
-/// text bytes are, and whether the font gives the box width.
 struct Font {
     family: Option<String>,
     characters: i64,
     widths: bool,
 }
 
-/// One note and what its strings read besides its own record.
 struct Note<'a> {
     entry: &'a DirectoryEntry,
     record: &'a ParameterRecord,
@@ -426,7 +407,6 @@ impl Note<'_> {
         }
     }
 
-    /// The font of string `string`, whose font code is `code`.
     fn font(&self, string: usize, code: i64, losses: &mut Vec<LossNote>) -> Font {
         if code >= 0 {
             let family = font_family(code);
@@ -508,8 +488,6 @@ impl Note<'_> {
         }
     }
 
-    /// The text of string `string`, whose bytes are `bytes` in the characters
-    /// of font code `code`.
     fn text(
         &self,
         string: usize,
@@ -708,8 +686,6 @@ impl Note<'_> {
     }
 }
 
-/// States each note presentation of `pending` that the entity budget left by
-/// every other record admits, in order, one entity each.
 pub(crate) fn admit(
     ir: &mut CadIr,
     pending: Vec<PendingNote>,

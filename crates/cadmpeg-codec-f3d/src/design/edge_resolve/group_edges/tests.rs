@@ -11,7 +11,6 @@ fn a_member_keeps_the_selected_edge_that_it_states() {
     );
 }
 
-/// The order of the members does not give the edges that are left over.
 #[test]
 fn an_edge_that_no_member_states_belongs_to_the_set() {
     assert_eq!(
@@ -62,37 +61,31 @@ fn blend_member_order_requires_a_bijection_with_the_edge_set() {
 fn endpoint_clauses_give_the_one_assignment_of_the_blend_edges() {
     use super::clause_member_slots;
     for (members, clauses, slots, expected) in [
-        // Each clause names its own edge, against the slot order.
         (
             vec![None, None, None],
             vec![&[9][..], &[3], &[5]],
             vec![3, 5, 9],
             Some((vec![Some(9), Some(3), Some(5)], true)),
         ),
-        // The free edges of one member follow from those of the others.
         (
             vec![None, None, None],
             vec![&[3, 5][..], &[5], &[]],
             vec![3, 5, 9],
             Some((vec![Some(3), Some(5), Some(9)], true)),
         ),
-        // One edge is left for one member that has no clause evidence.
         (
             vec![Some(5), None],
             vec![&[][..], &[]],
             vec![3, 5],
             Some((vec![Some(5), Some(3)], true)),
         ),
-        // Two members can exchange their edges.
         (
             vec![None, None, None],
             vec![&[3, 5][..], &[3, 5], &[9]],
             vec![3, 5, 9],
             Some((vec![Some(3), Some(5), Some(9)], false)),
         ),
-        // The clause edge of a member is not an edge of the group.
         (vec![None, None], vec![&[3][..], &[7]], vec![3, 5], None),
-        // Two members bind the same single edge.
         (vec![None, None], vec![&[3][..], &[3]], vec![3, 5], None),
     ] {
         assert_eq!(

@@ -31,7 +31,6 @@ pub(crate) fn pair_in_graph<'a>(
     .then_some((entity, object))
 }
 
-/// Each table maps a key that two or more records carry to `None`.
 pub(crate) struct PairedRecords<'e, 'o> {
     entities: HashMap<(&'e str, u32), Option<&'e CatiaEntityRecord>>,
     entity_ids: HashMap<&'e str, Option<&'e CatiaEntityRecord>>,

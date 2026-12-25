@@ -4,11 +4,8 @@ use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{named_feature_object, AFTER_NAMED_OBJECT};
 use std::sync::Arc;
 
-/// The bytes of a named feature object with a header string before its feature-object block.
 const BLOCK_AT: usize = 28;
 
-/// A detail folder's author record: 104 bytes with f64 `1` at `one_at`, u32 `274`, the author,
-/// a time stamp and a feature-object block, then [`AFTER_NAMED_OBJECT`].
 fn author_bytes(one_at: usize, author: &str) -> Vec<u8> {
     let mut bytes = vec![0; 104];
     bytes[one_at..one_at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
@@ -26,7 +23,6 @@ fn read(bytes: &[u8]) -> (Option<V>, usize) {
     read_in(bytes, None)
 }
 
-/// The author record in `bytes`, read with the detail folder held by an object of `parent`.
 fn read_in(bytes: &[u8], parent: Option<&str>) -> (Option<V>, usize) {
     read_with(bytes, Some(10000), |reader| {
         if let Some(parent) = parent {

@@ -137,7 +137,6 @@ mod surface {
     use crate::loss::InventorLossCode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-    /// A surface loft at record 20 whose slot 6 names the wrapper record 5.
     fn loft() -> (PmDcFeature, PmDcFeatureLabel, Vec<PmDcFeatureProperty>) {
         let wrapper = test_property(
             5,
@@ -203,7 +202,6 @@ mod surface {
             .map(|feature| (key(feature), u64::from(feature.identity.record_ordinal)))
             .collect();
         let mut losses = Vec::new();
-        // A later feature only consumes the wrapper.
         assert!(!refuse_used_wrapper(
             &source,
             &[source.clone(), later],
@@ -239,10 +237,8 @@ fn refused_selection_guards_keep_face_loops_and_ambiguity_unresolved() {
             },
         )
     };
-    // A zero-value profile selection states its kernel-entity link.
     assert_eq!(selection_link_ordinal(&profile(0)), Some(4));
     assert!(states_sketch_wire(&profile(0)));
-    // Any other value states no zero-value selection.
     assert_eq!(selection_link_ordinal(&profile(1)), None);
 
     let section = |source_value: u32, source_index: u32| {
@@ -261,14 +257,10 @@ fn refused_selection_guards_keep_face_loops_and_ambiguity_unresolved() {
         record.edit(|payload| payload.header.source_index = source_index);
         record
     };
-    // A sketch wire stores source value 1 under another source index.
     let sketch_wire = section(1, 2);
     assert!(states_sketch_wire(&sketch_wire));
     assert_eq!(selection_link_ordinal(&sketch_wire), Some(4));
-    // A face loop stores its own source index.
     assert!(!states_sketch_wire(&section(2, 2)));
-    // Source index 1 cannot be told apart from a sketch wire.
     assert!(!states_sketch_wire(&section(1, 1)));
-    // Any other source value states neither form.
     assert!(!states_sketch_wire(&section(3, 2)));
 }

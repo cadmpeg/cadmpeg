@@ -17,7 +17,6 @@ use cadmpeg_ir::design::selection::{Ordered, PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 
-/// The value of a parameter in its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     Length(f64),
@@ -52,7 +51,6 @@ pub(crate) fn revolve(feature: &Feature) -> &Revolve {
     }
 }
 
-/// The edges and the size of a round of one set.
 pub(crate) fn round(feature: &Feature) -> (&Picks<Ordered>, Vec<&str>, Option<&FilletSize>) {
     let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
         panic!("a round: {:#?}", feature.definition.operation);
@@ -76,7 +74,6 @@ pub(crate) fn assert_unread_round(feature: &Feature) {
     assert_eq!(size, None);
 }
 
-/// An extrude or a revolve of which no operand is read.
 pub(crate) fn assert_unread_extrude(extrude: &Extrude) {
     assert!(matches!(extrude.profile.picks, Picks::Unread));
     assert_eq!(extrude.profile.native, None);
@@ -98,7 +95,6 @@ fn datum(feature: &Feature) -> &DatumElement {
     }
 }
 
-/// The resolved value of a datum plane.
 pub(crate) fn datum_plane(feature: &Feature) -> Option<&PlaneValue> {
     match datum(feature) {
         DatumElement::Plane(plane) => plane.resolved.as_ref(),
@@ -106,7 +102,6 @@ pub(crate) fn datum_plane(feature: &Feature) -> Option<&PlaneValue> {
     }
 }
 
-/// The resolved value of a datum coordinate system.
 pub(crate) fn datum_frame(feature: &Feature) -> Option<&FrameValue> {
     match datum(feature) {
         DatumElement::Frame(frame) => frame.resolved.as_ref(),
@@ -135,7 +130,6 @@ pub(crate) fn assert_unread_draft(feature: &Feature) {
     ));
 }
 
-/// The kind of a native operation.
 pub(crate) fn native_kind(feature: &Feature) -> &str {
     match &feature.definition.operation {
         FeatureOperation::Native { kind, .. } => kind.as_str(),
@@ -153,7 +147,6 @@ fn options(feature: &Feature) -> &NativeOptions {
     }
 }
 
-/// The native option `creo:<name>` of a feature as integers, in stored order.
 pub(crate) fn integers(feature: &Feature, name: &str) -> Vec<i64> {
     fn collect(option: &NativeOption, values: &mut Vec<i64>) {
         use cadmpeg_ir::design::dimension::Dimension;
@@ -177,7 +170,6 @@ pub(crate) fn integers(feature: &Feature, name: &str) -> Vec<i64> {
     values
 }
 
-/// The features the native option `creo:parents` names.
 pub(crate) fn parents(feature: &Feature) -> Vec<&str> {
     options(feature)
         .iter()
@@ -208,7 +200,6 @@ pub(crate) fn parameter<'a>(ir: &'a CadIr, named: &str) -> &'a DesignParameter {
         .expect("design parameter")
 }
 
-/// The stored value in the kind the parameter states.
 pub(crate) fn value(parameter: &DesignParameter) -> Option<Value> {
     Some(match parameter.value.as_ref()? {
         ParameterValue::Number(value) => match parameter.kind.as_ref() {
@@ -222,7 +213,6 @@ pub(crate) fn value(parameter: &DesignParameter) -> Option<Value> {
     })
 }
 
-/// The parameters the expression holds, those it places before the others.
 pub(crate) fn inputs(parameter: &DesignParameter) -> Vec<&ParameterId> {
     let ParameterDefinition::Expression(expression) = &parameter.definition else {
         panic!("an expression: {:?}", parameter.definition);
@@ -250,7 +240,6 @@ pub(crate) fn inputs(parameter: &DesignParameter) -> Vec<&ParameterId> {
         .collect()
 }
 
-/// The source text of an expression that references no parameter.
 pub(crate) fn text(parameter: &DesignParameter) -> &str {
     match &parameter.definition {
         ParameterDefinition::Expression(Expression::Source { tokens, .. }) => match &tokens[..] {
@@ -261,7 +250,6 @@ pub(crate) fn text(parameter: &DesignParameter) -> &str {
     }
 }
 
-/// The native kind of a sketch entity the decoder does not solve.
 pub(crate) fn entity_kind(entity: &SketchEntity<Planar>) -> Option<&str> {
     match &entity.definition {
         EntityDefinition::Defined { form, .. } => match &**form {

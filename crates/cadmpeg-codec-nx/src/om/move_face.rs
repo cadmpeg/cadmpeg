@@ -39,7 +39,6 @@ impl MoveFaceCore {
     }
 }
 
-/// Borrowed positions are valid only after every component, row and suffix admits.
 pub(crate) struct CoreView<'a> {
     bytes: &'a [u8],
     selectors: [u8; 3],

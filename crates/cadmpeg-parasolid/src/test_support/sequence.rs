@@ -148,7 +148,6 @@ pub fn face_fields() -> Vec<F> {
     fields
 }
 
-/// A partition transmit header with an embedded 13006 schema.
 fn header() -> Vec<u8> {
     transmit_header_of(
         b": TRANSMIT FILE (partition) node sequence",

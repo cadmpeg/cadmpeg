@@ -8,8 +8,6 @@ use std::time::{Duration, Instant};
 
 use super::WorkerPool;
 
-/// Generous ceiling when polling for asynchronous watchdog/worker exit under
-/// loaded CI runners; fast runs finish as soon as the condition holds.
 const IDLE_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -26,14 +24,10 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// A pool of `threads` workers that stay while the test runs.
 fn pool(threads: usize) -> WorkerPool {
     WorkerPool::new(threads, Duration::from_secs(60))
 }
 
-/// Runs a call that offers `helpers` copies of a task that runs the same
-/// call `depth` levels deeper, records in `seen` each thread that runs a
-/// part, and returns the parts of the outermost call that ran.
 fn ids(pool: &WorkerPool, helpers: usize, depth: usize, seen: &Mutex<HashSet<ThreadId>>) -> usize {
     let runs = AtomicUsize::new(0);
     let task = || {
@@ -162,8 +156,6 @@ fn a_panic_in_the_caller_waits_for_the_started_copies() {
     assert_eq!(finished.into_inner(), 1);
 }
 
-/// Successive schedules run on the global pool's workers and the calling
-/// thread, and start fewer threads than calls.
 #[test]
 fn schedules_reuse_the_global_workers() {
     let seen = Mutex::new(HashSet::new());
@@ -211,8 +203,6 @@ fn idle_workers_end_and_calls_start_them_again() {
 #[test]
 fn nested_join_starts_workers_for_all_pending_offers() {
     let pool = pool(3);
-    // Warm two workers and let both return to idle before starting a nested call
-    // whose combined pending offers (1 outer + 2 inner = 3) exceed the two idle workers.
     let warmup = Barrier::new(3);
     pool.join(
         2,
@@ -366,9 +356,6 @@ fn saturated_workers_do_not_block_non_pool_thread_nested_join() {
             drop(state);
             assert_eq!(pool.free_workers(), 0);
 
-            // A non-pool OS thread calling join while every worker is busy
-            // must take the zero-permit fast path immediately instead of
-            // blocking behind the busy workers on a scope latch.
             let start = Instant::now();
             let value = scope
                 .spawn(|| {
@@ -405,7 +392,6 @@ fn permits_return_after_normal_completion_and_panics() {
     let pool = pool(3);
     assert_eq!(pool.free_workers(), 3);
 
-    // Normal completion, including nested saturation taking the fast path.
     let enter = Barrier::new(4);
     let leave = Barrier::new(4);
     let helper_ran = AtomicUsize::new(0);
@@ -426,7 +412,6 @@ fn permits_return_after_normal_completion_and_panics() {
     assert_eq!(helper_ran.load(Ordering::SeqCst), 0);
     assert_eq!(pool.free_workers(), 3);
 
-    // Panicking helper.
     let barrier = Barrier::new(2);
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         pool.join(
@@ -441,7 +426,6 @@ fn permits_return_after_normal_completion_and_panics() {
     assert!(caught.is_err());
     assert_eq!(pool.free_workers(), 3);
 
-    // Panicking caller while helpers are running.
     let barrier = Barrier::new(3);
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         pool.join(
@@ -473,7 +457,6 @@ fn active_calls_during_idle_window_keep_pool_alive_without_waking_waiter() {
             barrier.wait();
         },
     );
-    // Keep calling into the pool every 40ms across more than the 120ms idle window.
     for _ in 0..5 {
         std::thread::sleep(Duration::from_millis(40));
         let barrier = Barrier::new(3);

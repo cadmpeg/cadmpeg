@@ -49,10 +49,8 @@ fn native_thin_revolve_parameters(kind: &str, class: &str) {
     let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
         panic!("thin revolve: {:?}", feature.definition.operation)
     };
-    // The wall is unread, so the result has no stated form and the wall lengths stay native.
     assert_eq!(revolve.output.body, None);
     let native_options = &revolve.native_options;
-    // No stored axis gives the turn sense of a partial turn, so the span does not state the angle.
     assert_eq!(revolve.span, None);
     assert_eq!(
         native_options["sldprt:D1"],
@@ -95,7 +93,6 @@ fn native_thin_cut_revolve_binds_angle_and_wall_lengths() {
     native_thin_revolve_parameters("Cut-Revolve-Thin", "moRevCutThin_c");
 }
 
-/// A full turn needs no sense: the span states its angle, which is then no native option.
 #[test]
 fn a_full_thin_revolve_states_its_angle_in_its_span_alone() {
     let source = with_history(

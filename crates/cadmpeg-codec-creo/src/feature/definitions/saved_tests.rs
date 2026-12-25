@@ -50,7 +50,6 @@ fn saved_spline_entities(
         .expect("saved spline entities admitted")
 }
 
-/// An order table and a segment table with one row each, both for `segment`.
 fn one_row_tables(
     internal_id: u32,
     segment: FeatureSegment,
@@ -65,7 +64,6 @@ fn one_row_tables(
     (order, segments)
 }
 
-/// Segment 42 about center 3.
 fn segment_42(kind: FeatureSegmentKind, vertical_horizontal: Option<u32>) -> FeatureSegment {
     FeatureSegment {
         center_id: Some(3),
@@ -90,7 +88,6 @@ fn positional_entities(
     )
 }
 
-/// The one saved entity of `payload`, which is a spline.
 #[track_caller]
 fn only_saved_spline(payload: &[u8]) -> FeatureSavedSpline {
     let mut entities =
@@ -674,7 +671,6 @@ fn saved_arc_replay_retains_a_structurally_terminated_scalar_prefix() {
 
 #[test]
 fn saved_generated_line_requires_its_orientation_invariant() {
-    // `2a f0 00` is the lattice image of 1.0.
     let payload = [
         0xe3, 8, 0xe2, 0x0f, 0x0f, 0x0f, 0x2a, 0xf0, 0x00, 0x0f, 0x0f, 0xe3,
     ];
@@ -1181,7 +1177,6 @@ fn saved_circular_radii_use_the_positive_dict_head_rule() {
 
 #[test]
 fn named_saved_line_resumes_positional_rows_after_reference_close() {
-    // `2a f0 00` is the lattice image of 1.0.
     let payload = b"\xe0\x00entity(line)\0\xf1\xe3\xe0\x01id\0\x01\xe0\x00gen_info\0\xe2\xe0\x02end1\0\xf1\xf8\x03\x18\xe5\xe0\x02end2\0\xf8\x03\x2a\xf0\x00\x18\xe4\xf1\xf7\x05\xe3\x02\xe2\x18\xe5\x2a\xf0\x00\x18\xe4\xe3";
     let rows = saved_line_entities(payload, 0, payload.len(), &scalar::ScalarCache::default());
     assert_eq!(rows.len(), 2);

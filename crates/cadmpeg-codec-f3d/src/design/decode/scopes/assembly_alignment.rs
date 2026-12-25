@@ -45,7 +45,6 @@ impl TryFrom<AsBuiltAlignmentDraft> for assembly::DesignAssemblyAlignmentForm {
     }
 }
 
-/// [`exact_assembly_alignment_with_types`] without the stream's record types.
 #[cfg(test)]
 pub(super) fn exact_assembly_alignment(
     bytes: &[u8],
@@ -124,8 +123,6 @@ fn placement_ordered_owner_run(
             == 1
 }
 
-/// The alignment of an assembly scope. `stream_types` names the stream's
-/// record types, which admit typed operand-path records.
 pub(super) fn exact_assembly_alignment_with_types(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -177,8 +174,6 @@ pub(super) fn exact_assembly_alignment_with_types(
             .filter(|alignment| alignment.paths_place_occurrences)
             .or(existing));
     }
-    // The registered grammar reads the facing and the joint reference, which a
-    // joint with such a path needs.
     let registered =
         super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)?;
     Ok(registered.or_else(|| {
@@ -394,7 +389,6 @@ fn legacy_assembly_alignment(
             {
                 return None;
             }
-            // Only an `As-built` scope has the additional-owner run.
             if matches!(scope.frame_length(), 422 | 444)
                 && scope.kind() != crate::records::feature::scope::DesignFeatureKind::AsBuilt
             {
@@ -424,7 +418,6 @@ fn legacy_assembly_alignment(
                     angle.evaluated_value().get(),
                     [0.0, 0.0, axial_offset.evaluated_value().get()],
                 ),
-                // A rigid as-built joint has no alignment owners.
                 [] if crate::design::assembly::rigid_as_built_scope(scope)
                     || crate::design::assembly::ownerless_as_built_scope(scope) =>
                 {
@@ -432,7 +425,6 @@ fn legacy_assembly_alignment(
                 }
                 _ => return None,
             };
-            // Both supported alignment lanes use one fixed four-owner allocation.
             let mut owners = Vec::new();
             for owner in alignment_lanes {
                 owners.push(crate::records::identity::Located {
@@ -509,7 +501,6 @@ fn legacy_assembly_alignment(
                 .operand_frame_variant()
                 .is_some_and(crate::design::assembly::AssemblyOperandFrameVariant::is_wide_family)
             {
-                // The wide scope lists its four owners first in its reference table.
                 if !scope
                     .reference_members()
                     .values()
@@ -539,7 +530,6 @@ fn legacy_assembly_alignment(
                 Ok(paths) => paths,
                 Err(error) => return Some(Err(error)),
             };
-            // A rigid group's members after its first two tie to its first.
             if let Some(leading) = paths.as_ref().filter(|_| {
                 crate::design::assembly::rigid_as_built_scope(scope)
             }) {

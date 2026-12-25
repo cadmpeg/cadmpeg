@@ -27,7 +27,6 @@ const EPS_COORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_DIAMETER_NONZERO: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
-/// Whether one generated-entity table of the feature is that of a counterbored hole.
 pub(in crate::decode) fn is_counterbore_hole(
     feature_id: u32,
     tables: &[crate::feature::entity::FeatureEntityTable],
@@ -461,7 +460,6 @@ fn simple_drilled_hole_cone_terminal_points(
     })
 }
 
-/// Read the two surfaces of `kind` that a hole feature's entity table owns.
 fn drilled_hole_surface_pair<T>(
     scan: &ContainerScan,
     table: &crate::feature::entity::FeatureEntityTable,

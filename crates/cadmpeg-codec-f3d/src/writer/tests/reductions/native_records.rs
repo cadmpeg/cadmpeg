@@ -17,13 +17,10 @@ use crate::test_support::round_trip::into_source_less;
 
 const OMITTED: &str = "export/native.records-omitted";
 
-/// The messages of the `export:native.records-omitted` losses of `report`.
 fn omitted(report: &ExportReport) -> Vec<&str> {
     cadmpeg_test_support::losses::charged(&report.losses, OMITTED)
 }
 
-/// `report` drops no native record set whole: no Design stream and no
-/// namespace.
 fn assert_no_whole_drop(report: &ExportReport) {
     for message in omitted(report) {
         assert!(
@@ -34,8 +31,6 @@ fn assert_no_whole_drop(report: &ExportReport) {
     }
 }
 
-/// Write `ir` with no source file; the write's report, the written bytes
-/// and their decode.
 fn write_with_bytes(ir: &CadIr) -> (ExportReport, Vec<u8>, CadIr) {
     let mut bytes = Vec::new();
     let report = cadmpeg_ir::codec::write::Encoder::plan(
@@ -48,19 +43,15 @@ fn write_with_bytes(ir: &CadIr) -> (ExportReport, Vec<u8>, CadIr) {
     (report, bytes, decoded.into_parts().0)
 }
 
-/// Write `ir` with no source file; the write's report and the decoded
-/// written bytes.
 fn write_with_report(ir: &CadIr) -> (ExportReport, CadIr) {
     let (report, _, decoded) = write_with_bytes(ir);
     (report, decoded)
 }
 
-/// Write `ir` with no source file and decode the written bytes.
 fn write_and_decode(ir: &CadIr) -> CadIr {
     write_with_report(ir).1
 }
 
-/// `report` charges no loss whose message holds `fragment`.
 fn assert_no_loss_naming(report: &ExportReport, fragment: &str) {
     assert!(
         report
@@ -149,8 +140,6 @@ fn sketch_curve_links_that_share_a_coedge_are_written_in_order() {
     assert_ne!(links[1].target, links[2].target);
 }
 
-/// A body visibility record of the unit cube's body under ASM body key
-/// `asm_body_key`, which states `visible`.
 fn body_visibility(
     ir: &CadIr,
     asm_body_key: u64,
@@ -187,7 +176,6 @@ fn a_body_visibility_that_disagrees_with_its_body_is_written_from_the_body() {
     assert_eq!(rows[0].entity_suffix, 985);
 }
 
-/// A `BodiesRoot` member that names Design entity `entity_suffix`.
 fn body_member(ordinal: u64, entity_suffix: u64) -> crate::records::bodies::DesignBodyMember {
     crate::records::bodies::DesignBodyMember::try_from(
         crate::records::bodies::DesignBodyMemberWire {
@@ -200,7 +188,6 @@ fn body_member(ordinal: u64, entity_suffix: u64) -> crate::records::bodies::Desi
     .expect("a BodiesRoot member")
 }
 
-/// The Design entities that the `BodiesRoot` members of `ir` name.
 fn body_member_entities(ir: &CadIr) -> Vec<u64> {
     f3d_native(ir)
         .design_body_members
@@ -628,8 +615,6 @@ fn sketch_records_whose_owner_is_absent_are_dropped_alone() {
     assert_eq!(indices, [33]);
 }
 
-/// Give `native` sketch container `0_277`, whose header names the records
-/// `references`, and record header `33`.
 fn sketch_container(native: &mut crate::native::F3dNative, references: &[u32]) {
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{
@@ -684,8 +669,6 @@ fn sketch_container(native: &mut crate::native::F3dNative, references: &[u32]) {
     }];
 }
 
-/// Sketch point `700` with sketch owner `owner`, whose companion names the
-/// curves `incident_curves`.
 fn sketch_point(
     owner: Option<u32>,
     incident_curves: Vec<u32>,
@@ -717,8 +700,6 @@ fn sketch_point(
     .expect("a sketch point")
 }
 
-/// The ids of the records `report` drops because they name a dropped
-/// sketch record.
 fn dropped_for_naming_a_dropped_record(report: &ExportReport) -> Vec<&str> {
     omitted(report)
         .into_iter()
@@ -1035,9 +1016,6 @@ fn several_asm_histories_are_dropped_and_the_design_stream_is_written() {
     assert_eq!(decoded.geometry.bodies.len(), ir.geometry.bodies.len());
 }
 
-/// The unit cube with a NURBS use curve on knots `[-2, 3]` on its first
-/// coedge and an embedded-curve tolerant-coedge record whose range is
-/// `record_range`.
 fn tolerant_coedge_cube(record_range: [f64; 2]) -> (CadIr, String) {
     use cadmpeg_asm::brep::records::{TolerantCoedgeExtension, TolerantCoedgeParameters};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -1124,8 +1102,6 @@ fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
         Pcurve, PcurveGeneralForm, PcurveGeometry, PcurveMetadata, PcurveNurbs,
     };
 
-    // A cube with one tolerant coedge. Its edge states [0, 10] mm. Its line
-    // pcurve reaches the edge vertices at 2 and 3, and the coedge states that.
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let coedge = ir.geometry.coedges[0].clone();
     let face = ir
@@ -1182,7 +1158,6 @@ fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
         cadmpeg_ir::math::Point2::new(along(u_axis), along(v_axis))
     };
     let (start, end) = (uv(&ends.start), uv(&ends.end));
-    // The line through `start` at 2 and `end` at 3, over the knots [0, 3].
     let at_zero =
         cadmpeg_ir::math::Point2::new(3.0 * start.u - 2.0 * end.u, 3.0 * start.v - 2.0 * end.v);
     let nurbs =
@@ -1309,8 +1284,6 @@ fn a_tolerant_edge_tail_on_an_edge_with_no_tolerance_is_dropped_alone() {
     assert!(f3d_native(&decoded).tolerant_edge_tails.is_empty());
 }
 
-/// Append to `ir` a copy of the unit cube under `prefix`, moved along x, and
-/// return the copy's body.
 fn append_cube(ir: &mut CadIr, prefix: &str, x: f64) -> cadmpeg_ir::topology::Body {
     let json = cadmpeg_ir::examples::unit_cube()
         .expect("unit cube fixture is admitted")
@@ -1343,11 +1316,6 @@ fn append_cube(ir: &mut CadIr, prefix: &str, x: f64) -> cadmpeg_ir::topology::Bo
     body
 }
 
-/// A body F3D has no record form for is omitted alone. Each other body is
-/// tested on its own without the native records of the document, with the
-/// carrier metadata only those records hold cleared: the cube whose use
-/// curve needs its tolerant-coedge record, and the cube whose edge has an
-/// ownership record, are both written with their records.
 #[test]
 fn a_body_with_no_record_form_is_omitted_alone_beside_native_records() {
     use cadmpeg_asm::brep::records::EdgeOwnership;
@@ -1401,12 +1369,9 @@ fn a_body_with_no_record_form_is_omitted_alone_beside_native_records() {
     assert_eq!(f3d_native(&decoded).tolerant_coedge_parameters.len(), 1);
 }
 
-/// A design with parameter scopes, parameter owners, owned parameters and
-/// sketch records.
 const SKETCHED: &[u8] =
     include_bytes!("../../../../tests/golden/fixtures/design_sketch_constraints.f3d");
 
-/// [`SKETCHED`] decoded, with no source file.
 fn sketched() -> CadIr {
     let decoded = crate::test_support::native_fixture::decode_full(SKETCHED);
     let (mut ir, _, _) = decoded.into_parts();
@@ -1414,8 +1379,6 @@ fn sketched() -> CadIr {
     ir
 }
 
-/// The name, expression and value in database units of each native
-/// parameter record of `ir`, by name.
 fn parameter_values(ir: &CadIr) -> Vec<(String, String, f64)> {
     let mut rows = f3d_native(ir)
         .design_parameters
@@ -1519,8 +1482,6 @@ fn an_edited_parameter_value_reaches_the_written_record() {
 fn a_design_stream_written_from_neutral_records_charges_no_regenerated_type_registration() {
     let mut ir = sketched();
     {
-        // The Design stream has no form for a recipe that states no record
-        // index.
         f3d_native_mut(&mut ir).construction_recipes[0].record_index = None;
     }
     let (report, decoded) = write_with_report(&ir);
@@ -1540,7 +1501,6 @@ fn a_design_stream_written_from_neutral_records_charges_no_regenerated_type_regi
     assert!(!f3d_native(&decoded).design_types.is_empty());
 }
 
-/// `ir` written and decoded, with no source file.
 fn rewritten(ir: &CadIr) -> (ExportReport, CadIr) {
     let (report, mut decoded) = write_with_report(ir);
     decoded.source = None;
@@ -1680,8 +1640,6 @@ fn unframed_design_records_precede_the_first_primary_record() {
     use crate::records::references::DesignClassTag;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    // A visible body writes the body map and its browser node, which are
-    // primary records.
     ir.geometry.bodies[0].visible = Some(true);
     {
         let mut native = f3d_native_mut(&mut ir);

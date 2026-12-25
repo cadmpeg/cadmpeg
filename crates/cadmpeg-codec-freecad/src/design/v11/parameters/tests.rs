@@ -36,7 +36,6 @@ fn parameter<'a>(ir: &'a CadIr, id: &str) -> &'a DesignParameter {
         .unwrap_or_else(|| panic!("{id}"))
 }
 
-/// The canonical text and reference ids of a neutral expression.
 fn neutral(parameter: &DesignParameter) -> (String, Vec<String>) {
     let wire = json::to_value(&parameter.definition).unwrap();
     assert_eq!(wire["kind"], "expression", "{wire}");
@@ -175,7 +174,6 @@ fn a_cell_of_unknown_quantity_is_an_assumed_real_that_a_lone_reference_keeps() {
         "{:?}",
         decoded.report().losses
     );
-    // The constraint bound to the cell keeps its dependency beside its text.
     let distance = parameter(ir, "fcstd:design:parameter#Sketch:constraint:1");
     let cadmpeg_ir::design::parameter::ParameterDefinition::Expression(Expression::Source {
         tokens,
@@ -243,7 +241,6 @@ fn a_cell_reads_its_content_as_freecad_does() {
         FiniteReal::new(0.5).map(cadmpeg_ir::design::parameter::ParameterValue::Number)
     );
 
-    // A display unit of the cell's quantity is the parameter's unit.
     assert_eq!(cell("A7").kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(neutral(cell("A7")), ("2[in]".to_owned(), Vec::new()));
     assert_eq!(
@@ -257,9 +254,6 @@ fn a_cell_reads_its_content_as_freecad_does() {
     );
     assert!(cell("A7").source_settings.is_empty());
 
-    // A unit with no symbol keeps the source's text. A display unit of a
-    // quantity cell that is no neutral unit is a native option; that of a
-    // text cell is a source setting.
     assert_eq!(cell("A8").kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         cell("A8").value,
@@ -285,7 +279,6 @@ fn a_cell_reads_its_content_as_freecad_does() {
     assert!(settings.get("fcstd:displayUnit").is_some(), "{settings}");
     assert!(cell("A10").native_options.is_empty());
 
-    // A unit of a dimension the vocabulary does not type is a native kind.
     assert_eq!(
         cell("A9").kind,
         Some(ValueKind::Native(
@@ -515,7 +508,6 @@ fn a_lone_reference_to_a_formula_cell_takes_the_cells_quantity() {
     );
 }
 
-/// Decodes `document` and returns its IR and loss notes.
 fn decode_with_losses(document: &str) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let decoded = FcstdCodec
         .decode(
@@ -538,8 +530,6 @@ fn charged(
         .any(|loss| loss.code == code && loss.message.contains(id))
 }
 
-/// The `Length` of an object `Consumer`, with the stored `value` and bound to
-/// `expression`, beside an object `Operand` with a `Length` of 5.
 fn consumer(
     property_type: &str,
     value: &str,
@@ -550,8 +540,6 @@ fn consumer(
     ))
 }
 
-/// The object `Length` has a `Size` and no `Value`, and `Consumer` has a
-/// `Length` of its own.
 #[test]
 fn a_path_whose_object_has_no_such_property_names_the_own_property() {
     for (expression, named) in [
@@ -670,7 +658,6 @@ fn a_formula_cell_takes_the_kind_freecad_computes() {
     }
     assert_eq!(neutral(cell("A3")), ("$0^2".to_owned(), vec![id("A1")]));
 
-    // A property of an object that is no parameter stays the source's text.
     for address in ["A5", "A8", "A9", "A10", "A11"] {
         assert!(
             charged(
@@ -682,7 +669,6 @@ fn a_formula_cell_takes_the_kind_freecad_computes() {
         );
     }
 
-    // FreeCAD keeps a formula it does not parse as the cell's text.
     assert_eq!(cell("A14").kind, Some(ValueKind::Text));
     assert_eq!(
         cell("A14").value,
@@ -691,7 +677,6 @@ fn a_formula_cell_takes_the_kind_freecad_computes() {
         ))
     );
 
-    // A formula in a cycle has no kind the file determines.
     assert_eq!(cell("A15").kind, None);
     assert!(charged(
         &losses,
@@ -779,34 +764,24 @@ fn text_times_a_number_a_linked_label_a_comparison_and_an_aggregate_take_freecad
         )
     };
 
-    // Python repeats text by an integer or a bool, and a link property's
-    // label is the named object's label. An integer property and a whole
-    // value cell are integers.
     for address in ["B1", "B2", "B3", "B4", "B5", "G1", "G2"] {
         assert_eq!(cell(address).kind, Some(ValueKind::Text), "{address}");
         assert!(!unkinded(address), "{address}: {losses:?}");
         assert!(!integer(address), "{address}: {losses:?}");
     }
 
-    // A formula cell holds an integer where its value is whole; the file
-    // does not store that value.
     assert_eq!(cell("G3").kind, Some(ValueKind::Text));
     assert!(!unkinded("G3"), "{losses:?}");
     assert!(integer("G3"), "{losses:?}");
-    // The cell that takes the number as an `int` carries the one charge; a
-    // cell that references it takes its text.
     assert_eq!(cell("G7").kind, Some(ValueKind::Text));
     assert!(!unkinded("G7"), "{losses:?}");
     assert!(!integer("G7"), "{losses:?}");
 
-    // A comparison, a truth constant, and a Bool property are bools. `==`
-    // compares any two values `FreeCAD` evaluates.
     for address in ["B6", "B7", "E1", "E2", "E3", "E7"] {
         assert_eq!(cell(address).kind, Some(ValueKind::Boolean), "{address}");
         assert!(!unkinded(address), "{address}: {losses:?}");
     }
 
-    // An aggregate passes over a text value.
     for (address, quantity) in [("B8", Quantity::LENGTH), ("C3", Quantity::LENGTH)] {
         assert_eq!(
             cell(address).kind,
@@ -816,11 +791,6 @@ fn text_times_a_number_a_linked_label_a_comparison_and_an_aggregate_take_freecad
         assert!(!unkinded(address), "{address}: {losses:?}");
     }
 
-    // FreeCAD raises on a range with a text cell, text times a length or a
-    // float, the label of a link with sub-names, text ordered against a
-    // number, a length ordered against a dimensionless function result, and
-    // a comparison with a tuple or `None`. It reads another property of a
-    // linked object at run time.
     for address in ["B9", "D1", "D2", "E4", "E5", "E6", "E8", "G4", "G5", "G6"] {
         assert_eq!(cell(address).kind, None, "{address}");
         assert!(unkinded(address), "{address}: {losses:?}");
@@ -864,16 +834,11 @@ fn a_comparison_freecad_refuses_an_aggregate_and_a_remainder_take_freecads_kind(
         )
     };
 
-    // `FreeCAD` refuses `None`, a tuple, a set, and a Python object as an
-    // operand of `==`, and a function with a unit error raises: the cell is
-    // in error and holds no value.
     for address in ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "J2", "J3"] {
         assert_eq!(cell(address).kind, None, "{address}");
         assert!(unkinded(address), "{address}: {losses:?}");
     }
 
-    // An aggregate passes over a value that is no number; a quantity object
-    // keeps its unit under `%`.
     for (address, quantity) in [("J1", Quantity::LENGTH), ("K1", Quantity::REAL)] {
         assert_eq!(
             cell(address).kind,
@@ -884,8 +849,6 @@ fn a_comparison_freecad_refuses_an_aggregate_and_a_remainder_take_freecads_kind(
     }
 }
 
-/// A sketch outside a body whose one distance constraint, with the driving
-/// flag `is_driving`, is bound to a sheet alias.
 fn bound_constraint(is_driving: &str) -> CadIr {
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
@@ -951,8 +914,6 @@ fn driven_constraint_keeps_its_source_expression_on_the_named_native_object() {
     ));
 }
 
-/// A sketch's constraint parameters take their index in its constraint
-/// list as their position.
 #[test]
 fn a_constraint_parameter_is_placed_by_its_index_in_the_constraint_list() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -972,8 +933,6 @@ fn a_constraint_parameter_is_placed_by_its_index_in_the_constraint_list() {
     }
 }
 
-/// A spreadsheet orders its cell parameters by its cells, so a cell
-/// parameter states no position.
 #[test]
 fn a_spreadsheet_cell_parameter_states_no_position() {
     let ir = decode_valid(SHEET_BOUND);

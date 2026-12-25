@@ -28,7 +28,6 @@ fn located<T>(value: T) -> Located<T> {
     Located { value, offset: 0 }
 }
 
-/// A hole from (10, 20, 30) mm that travels against the +z normal.
 fn extent() -> DesignHoleExtent {
     DesignHoleExtent {
         leading_word: Some(located(HOLE_TAP_SIMPLE)),
@@ -64,7 +63,6 @@ fn hole_scope(extent: DesignHoleExtent) -> DesignParameterScope {
     scope
 }
 
-/// The face that the hole starts on.
 fn face() -> DesignFaceOperand {
     face_at(
         70,
@@ -73,7 +71,6 @@ fn face() -> DesignFaceOperand {
     )
 }
 
-/// A direct face operand at `record` with the scope-reference `ordinal`.
 fn face_at(
     record: u32,
     ordinal: u32,
@@ -150,8 +147,6 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
     assert_eq!(names(targets), [81]);
 }
 
-/// The target records of a hole with `groups`, `None` where they are unread,
-/// and the losses of the hole.
 fn target_records(
     groups: Vec<DesignConstructionOperandGroup>,
     row: Option<crate::records::entity_header::SegmentType>,
@@ -178,7 +173,6 @@ fn target_records(
     (records, stated.losses)
 }
 
-/// Whether `losses` note an unverified participant body.
 fn unverified(losses: &[LossNote]) -> bool {
     let code = F3dLossCode::HoleParticipantBodyUnverified.kind();
     losses.iter().any(|loss| loss.code == code)
@@ -187,7 +181,6 @@ fn unverified(losses: &[LossNote]) -> bool {
 #[test]
 fn a_hole_names_every_member_of_its_body_group_as_a_target() {
     use crate::records::feature::path_features::pipe::BODY_GUID;
-    // The type table does not register body 101 in the second row.
     for (registered, unregistered) in [(&[81, 91, 101][..], false), (&[81, 91][..], true)] {
         let read = |ordinal, role| {
             target_records(
@@ -198,7 +191,6 @@ fn a_hole_names_every_member_of_its_body_group_as_a_target() {
         let first = read(0, DesignOperandRole::BODIES_A);
         assert_eq!(first.0, Some(vec![81, 91, 101]));
         assert_eq!(unverified(&first.1), unregistered);
-        // The group after the parameter owners has the same meaning.
         assert_eq!(read(4, DesignOperandRole::BODIES_B), first);
     }
 }
@@ -232,12 +224,8 @@ fn a_hole_without_one_group_of_whole_bodies_keeps_its_targets_unread() {
     }
 }
 
-/// The Design type table of the stream.
 const META: &str = "f3d:Design/MetaStream.dat";
 
-/// A hole at a point on a plane: its carrier input names a selection of the
-/// `identity` with the `secondary` identity, beside the `others` scopes and
-/// the type-table `rows`.
 fn plane_point_document(
     identity: u64,
     secondary: Option<u64>,
@@ -579,8 +567,6 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
         panic!("expected the two distance parameters")
     };
     assert_eq!((first, second), (&ref_dim_1.id, &ref_dim_2.id));
-    // The reference-table order of the groups, not their record order, pairs
-    // the distances.
     let reversed = document(extent())
         .groups([
             group(1, 50, &[51], DesignOperandRole::ROLE_0X21),
@@ -612,8 +598,6 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
             (vec![51], ref_dim_2.id.clone())
         ]
     );
-    // A second distance with one edge, two edges with one distance, or a
-    // distance with no edge stays unread.
     for unpaired in [
         document(extent())
             .groups([edge(50)])
@@ -632,8 +616,6 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
     }
 }
 
-/// A document whose hole has one more point record of `reference_type`, on
-/// the edge that the operand at record 90 selects.
 fn edge_document(reference_type: u32, fraction: Option<f64>) -> Document {
     let mut document = document(extent());
     let DesignScopePayloadMut::Hole(slot) =
@@ -691,9 +673,6 @@ fn a_point_record_on_an_edge_states_the_edge_and_the_place_on_it() {
     }
 }
 
-/// What a hole at x = 10 states for the stored place `fraction` on an edge
-/// along x between `ends`: its value, whether it is measured from the end of
-/// the edge, and whether it is assumed.
 fn place_between(fraction: f64, ends: [f64; 2]) -> (Option<ScalarDimension>, Option<bool>, bool) {
     let mut document = edge_document(11, Some(fraction));
     document.records.design_parameter_scopes[0]
@@ -731,11 +710,9 @@ fn a_place_on_an_edge_is_compared_with_the_ends_of_the_edge() {
         (0.0, [10.0, 50.0], None, false),
         (1.0, [-30.0, 10.0], None, false),
         (0.0, [10.0, 10.0], None, false),
-        // The edge runs from the other end.
         (0.0, [50.0, 10.0], Some(true), true),
         (1.0, [10.0, -30.0], Some(true), true),
         (0.25, [40.0, 0.0], Some(true), true),
-        // The point lies at neither end.
         (0.0, [0.0, 50.0], None, true),
         (1.0, [0.0, 50.0], None, true),
     ] {
@@ -748,9 +725,6 @@ fn a_place_on_an_edge_is_compared_with_the_ends_of_the_edge() {
     }
 }
 
-/// A whole-body recipe operand of the hole at `record`, named by the scope
-/// reference at `ordinal`, whose reference has the candidate and preceding
-/// faces `faces`.
 pub(in crate::design_v11) fn body_recipe(
     record: u32,
     ordinal: u32,
@@ -759,9 +733,6 @@ pub(in crate::design_v11) fn body_recipe(
     body_recipe_with(record, ordinal, &[faces])
 }
 
-/// A whole-body recipe operand of the hole at `record`, named by the scope
-/// reference at `ordinal`, with one reference per entry of `references`, each
-/// with those candidate and preceding faces.
 fn body_recipe_with(record: u32, ordinal: u32, references: &[&[u32]]) -> DesignBodyRecipeOperand {
     let width = 12 * u64::try_from(references.len()).unwrap();
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
@@ -810,7 +781,6 @@ fn body_recipe_with(record: u32, ordinal: u32, references: &[&[u32]]) -> DesignB
     .unwrap()
 }
 
-/// The B-rep faces with the entity numbers `faces`.
 fn face_ids(faces: &[u32]) -> Vec<FaceId> {
     faces
         .iter()
@@ -818,11 +788,6 @@ fn face_ids(faces: &[u32]) -> Vec<FaceId> {
         .collect()
 }
 
-/// The extent of a saved-depth control-1 hole with the ordered references
-/// `references`, the direct face operands `faces`, the role-0x5 group 28 with
-/// `members` beside the further groups `groups`, and the whole-body recipe
-/// operands `bodies`, and whether the hole charges the through-all body-face
-/// assumption and the general through-all assumption.
 fn through_all(
     references: &[u32],
     faces: Vec<DesignFaceOperand>,
@@ -927,7 +892,6 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         alternate_selector_edges: Vec::new(),
         operand_offset: None,
     });
-    // A name with a nonzero discriminator that joins no face counts as none.
     let mut discriminated = named.clone();
     discriminated.recipe_references[0].discriminator = 0x0400_0200;
     let mut joined = discriminated.clone();
@@ -975,7 +939,6 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
     );
 }
 
-/// A support context of the active face slot `slot`.
 fn support_context(slot: i64) -> DesignHistoricalFaceSupportContext {
     DesignHistoricalFaceSupportContext {
         active_face_slot: slot,
@@ -987,10 +950,6 @@ fn support_context(slot: i64) -> DesignHistoricalFaceSupportContext {
     }
 }
 
-/// The operand after the role-0x5 body can name faces. Where its candidate
-/// lanes are the face set of the role-0x4 body, the hole charges the body-face
-/// assumption; with any other face it names, the hole charges the general
-/// through-all assumption.
 #[test]
 fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
     use crate::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
@@ -1322,7 +1281,6 @@ fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
     assert_eq!(bore(&unthreaded).diameter, drill);
     assert!(unthreaded.noted(F3dLossCode::HoleTappedDiameterStored));
 
-    // Centimetre values whose millimetre values exceed the f64 range.
     let unread_minor = tapped(
         HOLE_TAP_TAPPED,
         Some(hole_thread(1.7e308, 1.6e308, 1.5e308)),
@@ -1480,7 +1438,6 @@ fn a_hole_notes_what_its_sizes_are_read_from() {
     assert!(repeated.stated().noted(independent));
 }
 
-/// Whether a loss of the hole names its extent.
 fn extent_lost(stated: &Stated) -> bool {
     stated
         .losses
@@ -1512,8 +1469,6 @@ fn a_blind_pointed_hole_measures_its_depth_to_the_shoulder() {
     ));
 }
 
-/// A control-1 hole without the saved-depth property keeps its `HoleDepth`
-/// beside its role-0x5 body; the depth does not bound it.
 #[test]
 fn a_through_all_hole_that_keeps_its_hole_depth_is_not_bounded_by_it() {
     let build = |saved: Option<f64>| {
@@ -1536,8 +1491,6 @@ fn a_through_all_hole_that_keeps_its_hole_depth_is_not_bounded_by_it() {
     assert!(extent_lost(&both));
 }
 
-/// A hole that keeps its depth in a `HoleDepth`, with one face operand that is
-/// no start face and the role-0x5 member 101, which is a whole body or not.
 #[test]
 fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
     let build = |control: u8, saved: bool, whole_body: bool| {
@@ -1574,8 +1527,6 @@ fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
     }
 }
 
-/// A control-1 hole whose face operands can name an extent face states no
-/// extent of its own kind: it stays unread under a named loss.
 #[test]
 fn a_non_distance_hole_whose_end_is_unproven_stays_unread() {
     let stated = document(DesignHoleExtent {
@@ -1590,8 +1541,6 @@ fn a_non_distance_hole_whose_end_is_unproven_stays_unread() {
     assert!(!extent_lost(&document(extent()).stated()));
 }
 
-/// A hole whose face selection is a record of its own, with the face slot that
-/// its placement selects and whether the transition of the hole states it.
 fn selecting_document(placement: Option<(i64, bool)>) -> Document {
     let mut scope = hole_scope(extent());
     let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
@@ -1624,8 +1573,6 @@ fn a_start_face_that_only_the_placement_selects_is_noted() {
     assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
 }
 
-/// The document of [`selecting_document`] with a planar Sketch whose entity
-/// identity is the primary identity of the face selection.
 fn sketch_selecting_document(identity: u64) -> Document {
     use crate::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,

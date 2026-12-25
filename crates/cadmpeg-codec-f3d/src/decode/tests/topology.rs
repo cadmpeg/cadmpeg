@@ -33,7 +33,6 @@ use crate::test_support::smbh_surfaces_fixture::synthetic_exact_spl_sur_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
-/// `ir` again, with its decoded ids moved under `prefix`.
 #[track_caller]
 fn renamed_copy(ir: &cadmpeg_ir::CadIr, prefix: &str, context: &str) -> cadmpeg_ir::CadIr {
     let json = ir
@@ -43,7 +42,6 @@ fn renamed_copy(ir: &cadmpeg_ir::CadIr, prefix: &str, context: &str) -> cadmpeg_
     cadmpeg_ir::document::CadIr::from_json(&json).expect(context)
 }
 
-/// Move the edges, vertices, points, and curves of `from` into `ir`.
 fn append_wire_carriers(ir: &mut cadmpeg_ir::CadIr, from: &mut cadmpeg_ir::CadIr) {
     ir.geometry.edges.append(&mut from.geometry.edges);
     ir.geometry.vertices.append(&mut from.geometry.vertices);
@@ -51,8 +49,6 @@ fn append_wire_carriers(ir: &mut cadmpeg_ir::CadIr, from: &mut cadmpeg_ir::CadIr
     ir.geometry.curves.append(&mut from.geometry.curves);
 }
 
-/// The generated model of `smbh`, with no source image and its first wire on
-/// the inward side.
 #[track_caller]
 fn inward_wire(smbh: &[u8]) -> cadmpeg_ir::CadIr {
     let mut source_less = into_source_less(decode_full(&f3d_with_smbh(smbh)));
@@ -120,7 +116,6 @@ fn decode_builds_valid_topology_and_geometry() {
         .provenance
         .contains_key(result.ir().geometry.bodies[0].id.as_str()));
 
-    // The plane decoded with its stored origin and complete parameter frame.
     match &result.ir().geometry.surfaces[0].geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
             let origin = plane_surface.origin();
@@ -132,7 +127,6 @@ fn decode_builds_valid_topology_and_geometry() {
         }
         other => panic!("expected plane, got {other:?}"),
     }
-    // Point coordinates converted centimetre → millimetre (×10).
     let xs: Vec<f64> = result
         .ir()
         .geometry
@@ -142,20 +136,16 @@ fn decode_builds_valid_topology_and_geometry() {
         .collect();
     assert!(xs.contains(&10.0));
 
-    // The decoded document is internally valid: refs resolve, the loop ring
-    // closes, no bounds violations.
     let report =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 
-    // Edges carry no analytic curve (their carriers were null), which is legal.
     assert!(result
         .ir()
         .geometry
         .edges
         .iter()
         .all(|e| e.curve().is_none()));
-    // The loop's coedge ring is the three coedges in order.
     assert_eq!(result.ir().geometry.loops[0].coedges().len(), 3);
 }
 
@@ -266,8 +256,6 @@ fn decode_transfers_generated_wire_body_topology() {
     );
 }
 
-/// The one wire body of `result` holds its one vertex, at the generated point,
-/// as a free vertex of its shell.
 #[track_caller]
 fn assert_free_vertex_wire(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -884,16 +872,15 @@ fn analytic_carrier_decode_covers_each_shape() {
     let refn = || Token::Ref(-1);
     let base = || vec![refn(), Token::Long(-1), refn()];
 
-    // cone with sine==0 decodes to a cylinder; |major| (cm) ×10 = radius (mm).
     let mut cyl = base();
     cyl.extend([
         Token::Position([0.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]), // axis
-        Token::Vector3([2.0, 0.0, 0.0]), // ref × r_major, |.|=2 cm
-        Token::Double(1.0),              // ratio
-        Token::Double(0.0),              // sine → cylinder
-        Token::Double(1.0),              // cosine
-        Token::Double(2.0),              // r1 = 2 cm
+        Token::Vector3([0.0, 0.0, 1.0]),
+        Token::Vector3([2.0, 0.0, 0.0]),
+        Token::Double(1.0),
+        Token::Double(0.0),
+        Token::Double(1.0),
+        Token::Double(2.0),
     ]);
     match decode_surface(&rec("cone", cyl)).unwrap().0 {
         SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
@@ -926,17 +913,13 @@ fn analytic_carrier_decode_covers_each_shape() {
         })
     );
 
-    // cone with nonzero sine keeps the acute half-angle atan2(|sine|, |cosine|).
-    // A both-negative sine/cosine pair has a positive slope (the radius still
-    // grows along `+axis`, so the axis is kept), and the negative cosine
-    // marks the inward native normal for the face-sense fold.
     let mut cone = base();
     cone.extend([
         Token::Position([0.0, 0.0, 0.0]),
         Token::Vector3([0.0, 0.0, 1.0]),
         Token::Vector3([2.0, 0.0, 0.0]),
         Token::Double(1.0),
-        Token::Double(-0.5), // sine (both-negative branch)
+        Token::Double(-0.5),
         Token::Double(-0.866_025_4),
         Token::Double(2.0),
     ]);
@@ -957,19 +940,15 @@ fn analytic_carrier_decode_covers_each_shape() {
         other => panic!("expected cone, got {other:?}"),
     }
 
-    // A negative sine with positive cosine shrinks the radius along the
-    // native axis; the IR cone grows along `+axis`, so the axis flips. The
-    // radius comes from the major-axis vector, not the trailing u-parameter
-    // scale double, which diverges on offset-derived surfaces.
     let mut shrinking = base();
     shrinking.extend([
         Token::Position([0.0, 0.0, 0.0]),
         Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Vector3([4.655, 0.0, 0.0]), // |major| = 4.655 cm
+        Token::Vector3([4.655, 0.0, 0.0]),
         Token::Double(1.0),
-        Token::Double(-0.5), // sine
+        Token::Double(-0.5),
         Token::Double(0.866_025_4),
-        Token::Double(5.055), // u-parameter scale, not the radius
+        Token::Double(5.055),
     ]);
     let (geo, inward) = decode_surface(&rec("cone", shrinking)).unwrap();
     assert!(!inward, "positive cosine keeps the outward normal");
@@ -985,11 +964,10 @@ fn analytic_carrier_decode_covers_each_shape() {
         other => panic!("expected cone, got {other:?}"),
     }
 
-    // sphere: the signed radius identifies a concave carrier and is preserved.
     let mut sph = base();
     sph.extend([
         Token::Position([0.0, 0.0, 0.0]),
-        Token::Double(-1.0), // concave
+        Token::Double(-1.0),
         Token::Vector3([1.0, 0.0, 0.0]),
         Token::Vector3([0.0, 0.0, 1.0]),
     ]);
@@ -1010,13 +988,12 @@ fn analytic_carrier_decode_covers_each_shape() {
         other => panic!("expected sphere, got {other:?}"),
     }
 
-    // torus: major/minor ×10; signed minor radius is preserved.
     let mut tor = base();
     tor.extend([
         Token::Position([0.0, 0.0, 0.0]),
         Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Double(1.0),  // major
-        Token::Double(-2.0), // signed minor radius, with |minor| > major
+        Token::Double(1.0),
+        Token::Double(-2.0),
         Token::Vector3([1.0, 0.0, 0.0]),
     ]);
     let (geo, inward_normal) = decode_surface(&rec("torus", tor)).unwrap();
@@ -1036,7 +1013,6 @@ fn analytic_carrier_decode_covers_each_shape() {
         other => panic!("expected torus, got {other:?}"),
     }
 
-    // ellipse with ratio 1 → circle; radius = |ref| (cm) ×10.
     let mut circ = base();
     circ.extend([
         Token::Position([0.0, 0.0, 0.0]),
@@ -1052,7 +1028,6 @@ fn analytic_carrier_decode_covers_each_shape() {
         other => panic!("expected circle, got {other:?}"),
     }
 
-    // ellipse with ratio != 1 → ellipse; minor = major·|ratio|.
     let mut ell = base();
     ell.extend([
         Token::Position([0.0, 0.0, 0.0]),
@@ -1070,7 +1045,6 @@ fn analytic_carrier_decode_covers_each_shape() {
         other => panic!("expected ellipse, got {other:?}"),
     }
 
-    // straight line: origin ×10, unit direction.
     let mut line = vec![refn(), refn(), refn()];
     line.extend([
         Token::Position([1.0, 0.0, 0.0]),
@@ -1091,7 +1065,6 @@ fn analytic_carrier_decode_covers_each_shape() {
 fn decode_keeps_face_on_unknown_surface() {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
-    // Rename the plane so the face rests on an undecoded carrier.
     let mut smbh = synthetic_geometry_smbh();
     let needle = b"\x0e\x05plane";
     let pos = smbh
@@ -1137,7 +1110,6 @@ fn decode_keeps_face_on_unknown_surface() {
     assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     assert!(note.message.contains("Native kinds: splne=1."));
 
-    // The decoded document still validates.
     let report =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
@@ -1222,9 +1194,6 @@ fn faces_with_missing_surface_references_are_given_up() {
             .filter(|record| record.head() == "face")
             .nth(1)
             .expect("second generated face");
-        // The face, its loop and coedges, and the edges, vertex and point
-        // that only its coedges reach, in their sort order. The shell that
-        // keeps the other face states unstated members.
         let dropped = [13, 14, 15, 19, 20, 24, 28, 5, 7]
             .map(|index| format!("f3d:brep:entity#{index}"))
             .join(", ");

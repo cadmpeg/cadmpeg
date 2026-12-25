@@ -23,7 +23,6 @@ fn tabled() -> [[f64; 4]; 4] {
     pose(EYE, [2.0, 3.0, 4.0])
 }
 
-/// A three-element path of the leaf that closes with `chain`.
 fn leaf_path(record: u64, chain: &[u64], rows: [[f64; 4]; 4]) -> DesignComponentPath {
     closing_frame(
         path(
@@ -76,8 +75,6 @@ impl Decided {
     }
 }
 
-/// Place the occurrences from `paths` and from one operation table for each of
-/// `tables`, a path with its final pose.
 fn decide(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
@@ -87,7 +84,6 @@ fn decide(
     decide_beside_unread(carriers, components, paths, tables, &[])
 }
 
-/// [`decide`] beside one operation table without a pose for each path of `unread`.
 fn decide_beside_unread(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
@@ -404,7 +400,6 @@ fn two_tables_of_the_present_chain_beside_a_superseded_table_give_no_pose() {
     let leaf = instance(&carriers, &[100, 500, 600]);
     let stored = decide(&carriers, &components, &[], &[]).world(&leaf);
     let older = [(&LEAF_CHAIN[1..], tabled())];
-    // Tables that share one path are one entry without a pose.
     for (shared, native, superseded) in [(&LEAF_CHAIN[..], 1, 0), (&LEAF_CHAIN[2..], 0, 1)] {
         let decided = decide_beside_unread(&carriers, &components, &[], &older, &[shared]);
         assert_close(decided.world(&leaf), stored);
@@ -442,7 +437,6 @@ fn a_superseded_table_of_a_component_placed_twice_moves_no_instance() {
     assert_eq!(notes.len(), 1);
 }
 
-/// Give the module the two-element record 900 with the pose `rows`.
 fn module_record(
     carriers: &mut [DesignComponentOccurrence],
     rows: [[f64; 4]; 4],
@@ -471,7 +465,6 @@ fn a_two_element_record_decides_against_the_operation_table() {
     assert_eq!(decided.applied, 0);
 }
 
-/// The module moved from its captured pose, that of `tabled`, to its record.
 fn moved_module() -> [[f64; 4]; 4] {
     pose(EYE, [5.0, 6.0, 7.0])
 }
@@ -484,8 +477,6 @@ fn a_container_at_its_record_moves_no_occurrence_away_from_a_record() {
         module_record(&mut carriers, moved_module()),
         leaf_path(901, &LEAF_CHAIN, recorded()),
     ];
-    // The sub-module stands at (9, 9, 9) in the module. Its table states that
-    // placement in the captured module, another one, or is absent.
     for (sub, moves) in [
         (None, false),
         (Some(pose(EYE, [11.0, 12.0, 13.0])), false),
@@ -526,7 +517,6 @@ fn a_record_that_agrees_with_the_table_holds_against_a_later_move_of_the_contain
             .any(|note| note.contains("stands at its component-path record"))
     };
     assert!(!carried(&decided));
-    // Without the record, the later move of the module carries the leaf.
     let decided = decide(&carriers, &components, &[module], &tables);
     let mut expected = recorded();
     for row in &mut expected[..3] {
@@ -536,7 +526,6 @@ fn a_record_that_agrees_with_the_table_holds_against_a_later_move_of_the_contain
     assert!(carried(&decided));
 }
 
-/// Give the sub-module the two-element record 900 with the pose of `moved_module`.
 fn sub_module_record(carriers: &mut [DesignComponentOccurrence]) -> DesignComponentPath {
     let elements = [
         (SUB_COMPONENT, Kind::Component),
@@ -608,7 +597,6 @@ fn a_nested_two_element_record_below_a_moved_container_is_reported() {
     assert_eq!(away, 1);
 }
 
-/// The three-element record 902 of the sub-module in the module.
 fn longer_sub_module_record(rows: [[f64; 4]; 4]) -> DesignComponentPath {
     let elements = [
         (MODULE, Kind::Occurrence),
@@ -618,7 +606,6 @@ fn longer_sub_module_record(rows: [[f64; 4]; 4]) -> DesignComponentPath {
     closing_frame(path(902, &elements, rows), &LEAF_CHAIN[..2]).0
 }
 
-/// The notes on an occurrence inside a container that stands at its record.
 fn container_notes(decided: &Decided) -> usize {
     decided
         .notes(F3dLossCode::OperationPoseFrameAssumed)
@@ -630,9 +617,7 @@ fn container_notes(decided: &Decided) -> usize {
 #[test]
 fn a_container_at_a_longer_record_without_a_table_leaves_the_table_pose_assumed() {
     let sub_pose = pose(EYE, [1.0, 2.0, 8.0]);
-    // The leaf is stored at the origin of the sub-module.
     for (rows, assumed) in [(sub_pose, 0), (recorded(), 1)] {
-        // The module has no record, or a record that its table confirms.
         for module_at_record in [false, true] {
             let (mut carriers, components) = fixture(1);
             let mut paths = vec![longer_sub_module_record(sub_pose)];

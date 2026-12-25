@@ -881,8 +881,6 @@ impl TryFrom<FeatureIdenticalInstanceOutputLaneWire> for FeatureIdenticalInstanc
     }
 }
 
-/// Decode and resolve exact ordered construction references in pattern
-/// payloads without assigning seed or transform semantics to their slots.
 pub(in crate::native) fn feature_pattern_references(
     container: &Container,
 ) -> Result<Vec<FeaturePatternReference>, cadmpeg_core::CodecError> {
@@ -929,8 +927,6 @@ pub(in crate::native) fn feature_pattern_references(
         .collect()
 }
 
-/// Decode and resolve the exact counted reference lane in `Pattern Feature`
-/// payloads without assigning roles to its references.
 pub(in crate::native) fn feature_pattern_counted_reference_lanes(
     container: &Container,
 ) -> Result<Vec<FeaturePatternCountedReferenceLane>, cadmpeg_core::CodecError> {
@@ -965,7 +961,6 @@ pub(in crate::native) fn feature_pattern_counted_reference_lanes(
     Ok(lanes)
 }
 
-/// Reconstruct ordered logical payloads from complete pattern-reference graphs.
 pub(in crate::native) fn feature_pattern_construction_payloads(
     container: &Container,
     labels: &[FeatureOperationLabel],
@@ -1040,7 +1035,6 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
     Ok(output)
 }
 
-/// Decode canonical printable strings from reconstructed pattern payloads.
 pub(in crate::native) fn feature_pattern_construction_strings(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -1066,7 +1060,6 @@ pub(in crate::native) fn feature_pattern_construction_strings(
     )
 }
 
-/// Decode complete shifted-binary64 lanes from reconstructed pattern payloads.
 pub(in crate::native) fn feature_pattern_construction_binary64_lanes(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
@@ -1099,7 +1092,6 @@ pub(in crate::native) fn feature_pattern_construction_binary64_lanes(
     )
 }
 
-/// Decode exact counted transform lanes from bounded pattern payloads.
 pub(in crate::native) fn feature_pattern_transform_lanes(
     container: &Container,
 ) -> Result<Vec<FeaturePatternTransformLane>, cadmpeg_core::CodecError> {
@@ -1138,7 +1130,6 @@ pub(in crate::native) fn feature_pattern_transform_lanes(
     Ok(lanes)
 }
 
-/// Decode exact counted output lanes from bounded multi-instance payloads.
 pub(in crate::native) fn feature_multi_instance_output_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureMultiInstanceOutputLane>, cadmpeg_core::CodecError> {
@@ -1172,8 +1163,6 @@ pub(in crate::native) fn feature_multi_instance_output_lanes(
     Ok(lanes)
 }
 
-/// Decode exact counted selector lanes from bounded identical-instance output
-/// payloads.
 pub(in crate::native) fn feature_identical_instance_output_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureIdenticalInstanceOutputLane>, cadmpeg_core::CodecError> {
@@ -1217,5 +1206,4 @@ use super::deserialize_reference_lane_count;
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");

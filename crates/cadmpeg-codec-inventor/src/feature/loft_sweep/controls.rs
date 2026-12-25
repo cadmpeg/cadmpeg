@@ -74,18 +74,14 @@ impl NativeReason {
     }
 }
 
-/// One admitted loft section: its link, the section's own source index, and
-/// its `source_value` field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AdmittedSection {
-    /// The loft-section selection record in the section list.
     pub(crate) record: PmDcReference,
     pub(crate) entity_link: PmDcReference,
     pub(crate) source_index: u32,
     pub(crate) source_value: u32,
 }
 
-/// The result and operation slots that distinguish the two loft classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Form {
     /// Part operation value 1 or 3; slot 13 holds one result body.
@@ -103,10 +99,6 @@ impl Form {
     }
 }
 
-/// A loft with one sketch-wire section and one face-loop section: the sketch
-/// section selects a sketch wire (`source_value == 1`), and the face-loop section
-/// stores its own content-header source index in `source_value`. Either can be
-/// first; `sketch_first` states the stored order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FaceLoopSections {
     pub(crate) sketch: AdmittedSection,
@@ -114,7 +106,6 @@ pub(crate) struct FaceLoopSections {
     pub(crate) sketch_first: bool,
 }
 
-/// The two admitted sections of a positional solid loft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidSections {
     /// Two sketch-wire sections (`source_value == 1`).
@@ -170,7 +161,6 @@ fn pair_face_loop(
     }
 }
 
-/// The part-operation code of a surface loft, which makes a new sheet body.
 const SURFACE_LOFT_OPERATION: u16 = 5;
 
 fn admit<'a>(
@@ -314,10 +304,6 @@ fn admit<'a>(
     Ok((admitted, op))
 }
 
-/// Whether the second participant of a surface-loft label is the face-loop
-/// participant record: a record of type `7ca882b3f445b9fffe4a7486104813a4`
-/// other than the sketch participant. `type_at` gives the record type string
-/// of a record ordinal in the feature's segment.
 pub(crate) fn face_loop_participant<'a>(
     label: &crate::feature::PmDcFeatureLabel,
     sketch_ordinal: u32,
@@ -337,10 +323,6 @@ pub(crate) fn face_loop_participant<'a>(
     type_at(*other) == Some(type_id_string(FACE_LOOP_PARTICIPANT_TYPE).as_str())
 }
 
-/// Whether the surface-body wrapper in slot 6 of `source` is already named by
-/// an earlier feature, so that this loft did not create it. `position` gives
-/// the history position of a feature; a feature without one cannot be ordered
-/// and counts as an earlier user.
 pub(crate) fn wrapper_used_earlier(
     source: &PmDcFeature,
     features: &[PmDcFeature],

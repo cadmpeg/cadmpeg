@@ -27,8 +27,6 @@ use cadmpeg_ir::CadIr;
 use crate::container::ContainerScan;
 use crate::native::F3dNative;
 
-/// The source archive that the fidelity of a document keeps. A write scans it
-/// and decodes it at most once.
 pub(crate) struct KeptArchive<'a> {
     bytes: &'a [u8],
     /// What the scan and the decode allocate.

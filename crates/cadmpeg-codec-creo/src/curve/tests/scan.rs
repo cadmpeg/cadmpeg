@@ -309,7 +309,6 @@ fn scan_decodes_pcurve_endpoints_in_both_face_frames() {
     .is_empty());
 }
 
-/// One positional curve row, from its id to the end of its body, on faces 10 and 11.
 fn positional_row_payload(row: &[u8]) -> Vec<u8> {
     let mut payload = visibgeom_payload(0, 1);
     payload.extend_from_slice(b"topol_ref_data\0");
@@ -325,7 +324,6 @@ fn push_quarter_turn_slots(payload: &mut Vec<u8>) {
     payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
 }
 
-/// The quarter-turn point array of labelled prototype curve 44.
 fn scan_labeled_prototype_points(label: &[u8], tail: &[u8]) -> container::ContainerScan<'static> {
     let mut payload = visibgeom_payload(0, 0);
     payload.extend_from_slice(b"crv_id\0\x2c type\0\x00 ");
