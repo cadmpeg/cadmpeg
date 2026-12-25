@@ -36,6 +36,61 @@ fn clear_state_bytes_of_a_joint_scope_state_no_suppression() {
 }
 
 #[test]
+fn each_assumption_on_the_state_bytes_of_a_tail_is_a_loss_that_names_its_feature() {
+    use super::DesignScopeTailFlags;
+    use crate::loss::F3dLossCode;
+
+    let clear = DesignScopeTailFlags {
+        suppression: [false; 2],
+        unevaluated: false,
+        wide_state: None,
+        state_offset: 0,
+        no_result: false,
+        rolled_back: false,
+        no_result_offset: 3,
+        envelope_offset: None,
+    };
+    let unevaluated = DesignScopeTailFlags {
+        unevaluated: true,
+        no_result: true,
+        ..clear
+    };
+    let wide = DesignScopeTailFlags {
+        suppression: [true, false],
+        wide_state: Some([2, 0, 0].into()),
+        no_result: true,
+        ..clear
+    };
+    for (flags, code, text) in [
+        (
+            unevaluated,
+            F3dLossCode::FeatureUnevaluatedStateAssumed,
+            "active feature with no current result",
+        ),
+        (
+            wide,
+            F3dLossCode::FeatureStateByteAboveOne,
+            "stores 2 at state byte 0;",
+        ),
+    ] {
+        let notes = flags.assumption_notes("feature f3d:model:feature#7", false);
+        let [note] = notes.as_slice() else {
+            panic!("one note: {notes:?}")
+        };
+        assert_eq!(note.code, code.kind());
+        assert!(
+            note.message.starts_with("feature f3d:model:feature#7 ") && note.message.contains(text),
+            "{}",
+            note.message
+        );
+    }
+    assert!(!unevaluated.suppressed());
+    assert!(wide.suppressed());
+    assert_eq!(wide.stored_state(), [2, 0, 0]);
+    assert!(clear.assumption_notes("feature", false).is_empty());
+}
+
+#[test]
 fn named_scope_reference_fields_use_omission_for_absence() {
     use super::DesignNamedScopeReferences;
     use crate::records::identity::Located;
