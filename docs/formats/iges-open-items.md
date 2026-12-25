@@ -151,14 +151,6 @@ from a conformant file.
 
 **Need.** Controlled Type 144 faces with seam-crossing or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
 
-### OFF-01. Parameter curves on an offset without a solved carrier
-
-**Question.** Which parameter values do boundary parameter curves on a Type 140 surface carry when its support is a Type 118, 120, 122, or 128 surface?
-
-**Known.** The decoder keeps such an offset as a construction without a solved carrier and reads no parameter curve on it (`procedural_source_parameter_map` in `trimming.rs`). A Type 143 or Type 144 face that needs the parameter curve is given up with `iges/geometry.not-projected`. A face that prefers its model-space curve stays without parameter curves.
-
-**Need.** Exports with trimmed Type 140 surfaces must establish that the parameters of the offset are the source parameters of its support, also through a chain of offsets.
-
 ## 6. Product structure, annotation, and presentation
 
 ### OCC-01. Product occurrence expansion limits
