@@ -201,6 +201,9 @@ pub(crate) enum RhinoLossCode {
     /// joining loss code to admission state must be able to tell them apart.
     /// The taxonomy family below is still the right one.
     SourceWriterStampUnverified,
+    /// The document stores the unit system `none`, so its lengths are read as
+    /// millimetres.
+    GeometryLengthUnitAssumed,
     SourceDialectUnverified,
     TopologyBodyKindGaugeSubstituted,
 }
@@ -275,6 +278,7 @@ impl RhinoLossCode {
             Self::EdgePcurveSampledToBspline => "geometry.edge-pcurve-sampled-to-bspline",
             Self::MeshNormalPrecisionReduced => "mesh.normal-precision-reduced",
             Self::SourceWriterStampUnverified => "source.writer-stamp-unverified",
+            Self::GeometryLengthUnitAssumed => "geometry.length-unit-assumed",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::TopologyBodyKindGaugeSubstituted => "topology.body-kind-gauge-substituted",
         }
@@ -297,7 +301,8 @@ impl RhinoLossCode {
             | Self::AnnotationUserdataDropped
             | Self::PolycurveJoinGap
             | Self::ReferenceMemberUnresolved
-            | Self::ReferenceMemberAmbiguous => LossTaxonomy::DecodeDiagnostic,
+            | Self::ReferenceMemberAmbiguous
+            | Self::GeometryLengthUnitAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::TrimPcurveDropped => LossTaxonomy::PcurveOmitted,
             Self::IntegrityFailure => LossTaxonomy::IntegrityFailure,
             Self::PresentationRecordDropped => LossTaxonomy::AssetNotTransferred,
@@ -477,6 +482,7 @@ mod tests {
                 "geometry.edge-pcurve-agreement-sampled",
                 "geometry.edge-pcurve-sampled-to-bspline",
                 "source.writer-stamp-unverified",
+                "geometry.length-unit-assumed",
                 "source.dialect-unverified",
                 "topology.body-kind-gauge-substituted",
             ]

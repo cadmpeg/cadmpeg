@@ -163,12 +163,12 @@ fn projection_counts_dependency_with_ambiguous_producers() {
 }
 
 #[test]
-fn full_history_document_retains_geometry_without_a_physical_binding() {
+fn full_history_document_retains_geometry_without_a_unit_scale() {
     let archive = ArchiveVersion::V8;
     let history_record = history_record_with_point_geometry(archive);
     for (unit, retained) in [
         (Some(2), false),
-        (Some(0), true),
+        (Some(0), false),
         (Some(255), true),
         (None, true),
     ] {

@@ -45,6 +45,8 @@ impl PartialEq for CachedValueViews {
 
 impl Eq for CachedValueViews {}
 
+const COMPACT_PREFIX_STALE_FLAG: u8 = 0x04;
+
 /// One `7C05` entity-table record paired with a `7C09` object record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "CatiaEntityRecordWire", into = "CatiaEntityRecordWire")]
@@ -174,6 +176,16 @@ impl CatiaEntityRecord {
             }
         };
         Some((class, [key(15), key(11)]))
+    }
+
+    /// Whether the compact `7C06` definition prefix sets
+    /// [`COMPACT_PREFIX_STALE_FLAG`] (waiting for an update).
+    pub(crate) fn is_stale(&self) -> bool {
+        let prefix = self.definition_prefix();
+        crate::wire::tokens::compact_prefix(prefix, 0).is_some()
+            && prefix
+                .get(crate::layout::compact_definition_prefix_header::FLAGS)
+                .is_some_and(|flags| flags & COMPACT_PREFIX_STALE_FLAG != 0)
     }
 
     #[cfg(test)]
@@ -489,6 +501,53 @@ mod tests {
                 .expect_err("frame length must match the body bytes");
             assert!(error.to_string().contains(field), "{error}");
         }
+    }
+
+    #[test]
+    fn is_stale_reads_bit_04_only_in_a_compact_prefix() {
+        let mut entity = CatiaEntityRecord {
+            id: "e".to_owned(),
+            object_graph: "g".to_owned(),
+            object_record: "o".to_owned(),
+            ordinal: 0,
+            byte_offset: 0,
+            lead: 0,
+            body: super::CatiaEntityRecordBody::Nested {
+                definition_prefix: vec![0x00, 0x0c, 0x35, 0x36],
+                definition_suffix: Vec::new(),
+                value_payload: Vec::new(),
+                record_suffix: Vec::new(),
+            },
+            definition_schema_selections: Vec::new(),
+            compact_class: None,
+            entity_id: 1,
+            value_schema_selections: Vec::new(),
+            formula_relation: None,
+            relation_expression: None,
+            reference_signature: None,
+            suffix_framing: None,
+            cached_value_views: super::CachedValueViews::default(),
+        };
+        assert!(entity.is_stale());
+
+        for (prefix, expected) in [
+            (vec![0x00, 0x08, 0x35, 0x36], false),
+            (vec![0x00, 0x04, 0x35, 0x36], true),
+            (vec![0x00, 0x00, 0x35, 0x36], false),
+            (vec![0x35, 0x04, 0x35, 0x36], false),
+            (vec![0x00, 0x04, 0x35], false),
+        ] {
+            entity.body = super::CatiaEntityRecordBody::Nested {
+                definition_prefix: prefix,
+                definition_suffix: Vec::new(),
+                value_payload: Vec::new(),
+                record_suffix: Vec::new(),
+            };
+            assert_eq!(entity.is_stale(), expected);
+        }
+
+        entity.body = super::CatiaEntityRecordBody::Inline(vec![0x00, 0x04, 0x35, 0x36]);
+        assert!(!entity.is_stale());
     }
 }
 

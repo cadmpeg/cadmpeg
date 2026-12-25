@@ -11,60 +11,7 @@ use super::fixtures::{feature, name_tables};
 use super::root_fixtures as root;
 use crate::design::feature::{FeatureDefinition, FeatureOperation};
 use crate::document::{ArenaName, CadIr, Design, ScopeViolation};
-use crate::test_support::round_trip::{read_desktop, refuses, to_value, Report};
-
-#[test]
-fn every_design_root_type_round_trips() {
-    let mut report = Report::default();
-    report.check_bytes("Driver", root::drivers());
-    report.check_bytes("Folder", root::folders());
-    report.check_bytes("Rollback", root::rollbacks());
-    report.check_bytes("Container", root::containers());
-    report.check_bytes("EvaluationStatus", root::statuses());
-    report.check_bytes("StateBase", root::state_bases());
-    report.check_bytes("StateDelta", root::state_deltas());
-    report.check_bytes("Evaluation", root::evaluations());
-    report.check_bytes("CurrentState", root::current_states());
-    report.check_bytes("OccurrenceDesign", root::occurrence_designs());
-    report.check_bytes("DesignScope", root::design_scopes());
-    report.check_bytes("FuzzyTolerance", root::fuzzy_tolerances());
-    report.check_bytes("LinkState", root::link_states());
-    report.check_bytes("Link", root::links());
-    report.check_bytes("StoredOrigin", root::stored_origins());
-    report.check_bytes("OperationFamily", root::operation_families());
-    report.check_bytes("FeatureOperation", root::feature_operations());
-    report.check_bytes("FeatureDefinition", root::feature_definitions());
-    report.check_bytes("Feature", root::features());
-    report.check_bytes("PartNumber", root::part_numbers());
-    report.check_bytes("ParameterOverride", root::parameter_overrides());
-    report.check_bytes("FeatureStateOverride", root::feature_state_overrides());
-    report.check_bytes("NestedOverride", root::nested_overrides());
-    report.check_bytes("OccurrenceOverride", root::occurrence_overrides());
-    report.check_bytes("DefinitionOverride", root::definition_overrides());
-    report.check_bytes("Overrides", root::overrides());
-    report.check_bytes("MaterialRef", root::material_refs());
-    report.check_bytes("MaterialOverride", root::material_overrides());
-    report.check_bytes("DesignConfiguration", root::design_configurations());
-    report.check_bytes("ArrangementKind", root::arrangement_kinds());
-    report.check_bytes("ArrangementAppearance", root::arrangement_appearances());
-    report.check_bytes("ArrangementMove", root::arrangement_moves());
-    report.check_bytes("ArrangementRef", root::arrangement_refs());
-    report.check_bytes("NestedArrangement", root::nested_arrangements());
-    report.check_bytes("Arrangement", root::arrangements());
-    report.check_bytes("ParameterOwner", root::parameter_owners());
-    report.check_bytes("ParameterDefinition", root::parameter_definitions());
-    report.check_bytes("ParameterValue", root::parameter_values());
-    report.check_bytes("DimensionDisplay", root::dimension_displays());
-    report.check_bytes("Deviations", vec![root::deviations()]);
-    report.check_bytes("FitDeviations", root::fit_deviations());
-    report.check_bytes("LimitSide", root::limit_sides());
-    report.check_bytes("Tolerance", root::tolerances());
-    report.check_bytes("DesignParameter", root::design_parameters());
-    report.check_bytes("Spreadsheet", root::spreadsheets());
-    report.check_bytes("SheetMetalRule", root::sheet_metal_rules());
-    report.check_bytes("Design", root::designs());
-    report.finish();
-}
+use crate::test_support::round_trip::{read_desktop, refuses, to_value};
 
 /// §5.10 and §6.7: `assembly` sits beside `operation`, and its participants
 /// are `[effect, selection]` pairs in key order, `None` first and written

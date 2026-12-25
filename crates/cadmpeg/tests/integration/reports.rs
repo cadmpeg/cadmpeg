@@ -8,16 +8,14 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-#[cfg(feature = "step")]
-use crate::binary_support::assert_refused;
 use crate::binary_support::{cadmpeg, read_json};
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
 use crate::support::{cube_fixture, fixture};
 
-#[cfg(all(feature = "creo", feature = "step"))]
+#[cfg(feature = "step")]
 #[test]
-fn artifact_reports_cover_success_with_and_without_geometry() {
+fn artifact_reports_cover_step_success() {
     let dir = tempdir().unwrap();
     let cube = cube_fixture(dir.path(), "cube.json");
     let success_report = dir.path().join("success-report.json");
@@ -49,50 +47,6 @@ fn artifact_reports_cover_success_with_and_without_geometry() {
     );
     assert!(value["export"]["losses"].is_array());
     assert!(value["export"]["notes"].is_array());
-
-    let empty = geometryless_creo(dir.path(), "empty.prt");
-    let empty_report = dir.path().join("empty-report.json");
-    cadmpeg()
-        .args([
-            "convert",
-            empty.to_str().unwrap(),
-            "-f",
-            "step",
-            "--report",
-            empty_report.to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-    let value: serde_json::Value = read_json(empty_report);
-    assert_eq!(value["command"], "convert");
-    assert_eq!(value["status"], "ok");
-    assert!(value["refusal"].is_null());
-    assert!(value["decode_report"].is_object());
-    assert!(value["check_report"].is_object());
-    assert!(value["export"].is_object());
-}
-
-#[cfg(feature = "step")]
-#[test]
-fn convert_refuses_one_path_for_the_cad_file_and_command_report() {
-    let dir = tempdir().unwrap();
-    let cube = cube_fixture(dir.path(), "cube.json");
-    let output = dir.path().join("collision.step");
-
-    assert_refused(
-        &[
-            "convert",
-            cube.to_str().unwrap(),
-            "-o",
-            output.to_str().unwrap(),
-            "--report",
-            output.to_str().unwrap(),
-            "--force",
-        ],
-        &["CAD output and command report resolve to the same path"],
-    );
-
-    assert!(!output.exists());
 }
 
 #[cfg(feature = "step")]

@@ -573,7 +573,7 @@ impl RetainedSourceRecord {
         stream: SourceOwner,
         record: UnknownRecord,
     ) -> Result<(UnknownId, Self), NativeConvertError> {
-        let (id, offset, raw, _) = record.into_parts();
+        let (id, offset, raw, untyped) = record.into_parts();
         let bytes = match raw {
             crate::unknown::RawRetainedBytes::Inline { data } => RetainedBytes::Inline { data },
             crate::unknown::RawRetainedBytes::Digest { byte_len, sha256 } => {
@@ -587,9 +587,11 @@ impl RetainedSourceRecord {
                 }
             }
         };
-        let retained = Self::from_bytes(stream, offset, bytes).map_err(|error| {
-            NativeConvertError::InvalidCollection(format!("retained record {id}: {error}"))
-        })?;
+        let retained = Self::from_bytes(stream, offset, bytes)
+            .map_err(|error| {
+                NativeConvertError::InvalidCollection(format!("retained record {id}: {error}"))
+            })?
+            .with_untyped(untyped);
         Ok((id, retained))
     }
 }
@@ -975,11 +977,11 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
         for (idx, (key, value)) in slice.iter().enumerate() {
             out.resize(out.len() + 2 * entry_level, b' ');
             batch
-                .render_at(0, out, &|s| key.serialize(s))
+                .render_serialize_at(0, out, key)
                 .map_err(CanonicalJsonError::from)?;
             out.extend_from_slice(b": ");
             batch
-                .render_at(entry_level, out, &|s| value.serialize(s))
+                .render_serialize_at(entry_level, out, value)
                 .map_err(CanonicalJsonError::from)?;
             if !(is_last && idx + 1 == slice.len()) {
                 out.push(b',');

@@ -6,8 +6,8 @@
 use cadmpeg_core::serde_erase::json;
 
 use crate::test_support::test_container::{
-    external_reference_segment, outer_container_catpart, standard_catpart, summary_preview_segment,
-    surface_alias_stream,
+    external_reference_segment, outer_container_catpart, outer_package_catpart, preview_stream,
+    sample_jpeg, standard_catpart, surface_alias_stream,
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_from_records, object_graph_record, object_graph_stream,
@@ -490,28 +490,15 @@ fn native_load_restores_segment_source_order_and_validates_retained_views() {
 }
 
 #[test]
-fn native_load_derives_complete_source_ordered_preview_views() {
-    let mut bytes = Vec::new();
-    for _ in 0..12 {
-        bytes.extend(summary_preview_segment());
-    }
+fn native_load_validates_outer_preview_metadata() {
+    let preview = preview_stream(&sample_jpeg());
+    let bytes = outer_package_catpart(&[("CATPreview", &preview)]);
     let native = crate::native::CatiaNative::decode(&bytes);
-    assert_eq!(native.preview_images.len(), 12);
+    assert_eq!(native.preview_images.len(), 1);
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store indexed preview views");
-    let loaded = crate::native::CatiaNative::load(&namespace).expect("load indexed preview views");
-    assert_eq!(
-        loaded
-            .preview_images
-            .iter()
-            .map(|preview| preview.id.clone())
-            .collect::<Vec<_>>(),
-        (0..12)
-            .map(|index| format!("catia:outer:preview#{index}"))
-            .collect::<Vec<_>>()
-    );
+    native.store(&mut namespace).expect("store preview view");
+    let loaded = crate::native::CatiaNative::load(&namespace).expect("load preview view");
+    assert_eq!(loaded.preview_images[0].id, "catia:outer:preview#0");
 
     let assert_rejected = |malformed: crate::native::CatiaNative| {
         let mut namespace = cadmpeg_ir::NativeNamespace::default();
@@ -523,13 +510,13 @@ fn native_load_derives_complete_source_ordered_preview_views() {
             Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
         ));
     };
-    let mut missing = native.clone();
-    missing.preview_images.pop();
-    assert_rejected(missing);
-    let mut invalid_width = native.clone();
-    invalid_width.preview_images[0].width += 1;
-    assert_rejected(invalid_width);
-    let mut invalid_data = native;
-    invalid_data.preview_images[0].data[0] = 0;
-    assert_rejected(invalid_data);
+    let mut bad_id = native.clone();
+    bad_id.preview_images[0].id = "catia:outer:preview#1".to_owned();
+    assert_rejected(bad_id);
+    let mut zero_width = native.clone();
+    zero_width.preview_images[0].width = 0;
+    assert_rejected(zero_width);
+    let mut zero_len = native;
+    zero_len.preview_images[0].byte_len = 0;
+    assert_rejected(zero_len);
 }

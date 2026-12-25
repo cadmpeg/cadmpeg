@@ -66,20 +66,14 @@ fn turning_settings_are_stated_only_on_turning_operations() {
             point: None,
         },
     )]);
-    assert_error(
-        &ir,
-        "operation states `axial`, which its class does not admit",
-    );
+    assert_error(&ir, "process.operation-states-class-does-not-admit");
     turning(&mut ir);
     assert_no_process_finding(&ir);
 
     let mut ir = document();
     ir.process.operations[2].technology.thread_hand =
         Some(constant(crate::design::options::Hand::Right));
-    assert_error(
-        &ir,
-        "`technology.thread_hand`, which its class does not admit",
-    );
+    assert_error(&ir, "process.operation-states-class-does-not-admit");
 }
 
 fn radius(base: RadiusFrom) -> crate::process::Choice<RadialLimit> {
@@ -103,7 +97,7 @@ fn radial_limits_name_stated_roles_and_reference_slots() {
         RadiusRole::Outer,
         radius(RadiusFrom::Limit(RadiusRole::Outer)),
     )]);
-    assert_error(&ir, "which is its own or not stated");
+    assert_error(&ir, "process.radial-limit-names-role-own-not");
 
     let mut ir = document();
     turning(&mut ir);
@@ -117,7 +111,7 @@ fn radial_limits_name_stated_roles_and_reference_slots() {
             radius(RadiusFrom::Limit(RadiusRole::OuterClearance)),
         ),
     ]);
-    assert_error(&ir, "reaches itself through `limit` bases");
+    assert_error(&ir, "process.radial-limit-reaches-itself-through-limit");
 
     let mut ir = document();
     turning(&mut ir);
@@ -125,23 +119,20 @@ fn radial_limits_name_stated_roles_and_reference_slots() {
         RadiusRole::Outer,
         radius(RadiusFrom::SelectionMax(text("sel"))),
     )]);
-    assert_error(&ir, "slot `sel` names no geometry of the operation");
+    assert_error(&ir, "process.slot-names-no-geometry-operation");
     ir.process.operations[2]
         .geometry
         .push(reference("sel", GeometrySource::Selection(Vec::new())));
-    assert_error(
-        &ir,
-        "slot `sel` names geometry that holds none of its a selection",
-    );
+    assert_error(&ir, "process.slot-names-geometry-holds-none");
     ir.process.operations[2].geometry[1].source =
         GeometrySource::Selection(vec![workpiece_selection(Some(0))]);
     assert_no_process_finding(&ir);
     ir.process.operations[2].geometry[1].role = GeometryRole::Boundary;
-    assert_error(&ir, "whose role is not `reference`");
+    assert_error(&ir, "process.slot-names-geometry-role-not-reference");
     let mut duplicate = ir.process.operations[2].geometry[1].clone();
     duplicate.role = GeometryRole::Reference;
     ir.process.operations[2].geometry.push(duplicate);
-    assert_error(&ir, "slot `sel` names two geometries of the operation");
+    assert_error(&ir, "process.slot-names-two-geometries-operation");
 
     let mut ir = document();
     turning(&mut ir);
@@ -163,17 +154,20 @@ fn radial_limits_name_stated_roles_and_reference_slots() {
             radius(RadiusFrom::Limit(RadiusRole::Inner)),
         ),
     ]);
-    assert_error(&ir, "it is the base of at most one");
-    assert_error(&ir, "which only `inner` or `outer` is");
-    assert_error(&ir, "whose base is `positions`");
-    assert_error(&ir, "slot `grooves` names geometry that holds no points");
+    assert_error(&ir, "process.positions-base-radial-roles-base-most");
+    assert_error(&ir, "process.radial-limit-based-positions-only-inner");
+    assert_error(&ir, "process.radial-limit-names-role-base-positions");
+    assert_error(&ir, "process.slot-names-geometry-holds-no");
 }
 
 #[test]
 fn heights_measured_from_geometry_need_it() {
     let mut ir = document();
     ir.process.operations[2].geometry[0].role = GeometryRole::Check;
-    assert_error(&ir, "which it does not hold");
+    assert_error(
+        &ir,
+        "process.height-measured-operation-machine-geometry-does",
+    );
 
     let mut ir = document();
     ir.process.operations[2].heights.insert(
@@ -183,7 +177,7 @@ fn heights_measured_from_geometry_need_it() {
             offset: None,
         },
     );
-    assert_error(&ir, "slot `top` names no geometry of the operation");
+    assert_error(&ir, "process.slot-names-no-geometry-operation");
 }
 
 fn lead(turn: LineTurn, arc: Option<f64>) -> Lead {
@@ -226,8 +220,8 @@ fn lead_angles() {
         entry: Some(lead(angle_turn(120.0, None), None)),
         exit: Some(lead(angle_turn(45.0, None), Some(2.0))),
     });
-    assert_error(&ir, "a literal lead angle lies outside 0° to 90°");
-    assert_error(&ir, "a lead with an arc states a `LineTurn::Angle`");
+    assert_error(&ir, "process.literal-lead-angle-lies-outside-0");
+    assert_error(&ir, "process.lead-arc-states-lineturn-angle");
 
     let mut ir = document();
     ir.process.parameters[0].value = Some(ParameterValue::Number(FiniteReal::new(0.0).unwrap()));
@@ -240,7 +234,7 @@ fn lead_angles() {
     });
     assert_no_process_finding(&ir);
     ir.process.parameters[0].value = None;
-    assert_error(&ir, "a lead with an arc states a `LineTurn::Angle`");
+    assert_error(&ir, "process.lead-arc-states-lineturn-angle");
     ir.process.operations[2].leads = Some(Leads {
         entry: Some(lead_on(
             angle_turn(45.0, None),
@@ -248,7 +242,7 @@ fn lead_angles() {
         )),
         exit: None,
     });
-    assert_error(&ir, "a lead with an arc states a `LineTurn::Angle`");
+    assert_error(&ir, "process.lead-arc-states-lineturn-angle");
 
     let mut ir = document();
     place_pin(&mut ir);
@@ -262,7 +256,7 @@ fn lead_angles() {
         )),
         exit: None,
     });
-    assert_error(&ir, "a lead with an arc states a `LineTurn::Angle`");
+    assert_error(&ir, "process.lead-arc-states-lineturn-angle");
 
     let mut ir = document();
     ir.process.operations[2].leads = Some(Leads {
@@ -272,10 +266,7 @@ fn lead_angles() {
         )),
         exit: None,
     });
-    assert_error(
-        &ir,
-        "measured from the spindle axis on an operation that is not turning",
-    );
+    assert_error(&ir, "process.lead-angle-measured-spindle-axis-operation");
     turning(&mut ir);
     assert_no_process_finding(&ir);
 }
@@ -327,7 +318,7 @@ fn a_through_arc_radius_reads_the_occurrences_cache() {
     if let Some(parameter) = ir.design.parameters.last_mut() {
         parameter.value = number(0.0);
     }
-    assert_error(&ir, "a lead with an arc states a `LineTurn::Angle`");
+    assert_error(&ir, "process.lead-arc-states-lineturn-angle");
 
     let mut ir = document();
     angled(&mut ir, 2.0);
@@ -352,7 +343,7 @@ fn a_through_arc_radius_reads_the_occurrences_cache() {
     if let Some(state) = ir.design.scopes[0].occurrences.get_mut(&pin()) {
         state.configuration = Some(ConfigurationRef::Named(text("large")));
     }
-    assert_error(&ir, "a lead with an arc states a `LineTurn::Angle`");
+    assert_error(&ir, "process.lead-arc-states-lineturn-angle");
 }
 
 #[test]
@@ -365,7 +356,7 @@ fn plunge_and_linking() {
         helix_taper: Some(lit(Angle::new(0.1).unwrap())),
         start_above: None,
     });
-    assert_error(&ir, "on a plunge whose kind is not `helix`");
+    assert_error(&ir, "process.plunge-helix-taper-stated-plunge-kind");
 
     let mut ir = document();
     ir.process.operations[2].linking = Some(Linking {
@@ -376,7 +367,7 @@ fn plunge_and_linking() {
         pull_out: None,
         pass_clearance: None,
     });
-    assert_error(&ir, "a literal `linking.lift` is negative");
+    assert_error(&ir, "process.literal-linking-lift-negative-lift-raises");
 
     let mut ir = document();
     turning(&mut ir);
@@ -391,24 +382,21 @@ fn plunge_and_linking() {
             axial: None,
         }),
     });
-    assert_error(&ir, "`pass_clearance` states neither `radial` nor `axial`");
+    assert_error(&ir, "process.pass-clearance-states-neither-radial-nor");
 }
 
 #[test]
 fn cycles_belong_to_drilling_and_probing() {
     let mut ir = document();
     ir.process.operations[2].cycle = ir.process.operations[1].cycle.clone();
-    assert_error(&ir, "which only a drilling or probing operation states");
+    assert_error(&ir, "process.operation-states-cycle-only-drilling-probing");
 
     let mut ir = document();
     ir.process.operations[1].kind = crate::process::operation::OperationKind::Machining {
         class: OperationClass::Probing,
         phase: None,
     };
-    assert_error(
-        &ir,
-        "a probing operation's `cycle` states `probe_at` and no other field",
-    );
+    assert_error(&ir, "process.probing-operation-cycle-states-probe-no");
     if let Some(cycle) = &mut ir.process.operations[1].cycle {
         cycle.depth = None;
         cycle.probe_at = Some(constant(ProbeAt::Picked));
@@ -419,10 +407,7 @@ fn cycles_belong_to_drilling_and_probing() {
     if let Some(cycle) = &mut ir.process.operations[1].cycle {
         cycle.probe_at = Some(constant(ProbeAt::Nominal));
     }
-    assert_error(
-        &ir,
-        "`cycle.probe_at` is stated on an operation that is not probing",
-    );
+    assert_error(&ir, "process.cycle-probe-stated-operation-not-probing");
 
     let mut ir = document();
     if let Some(depth) = ir.process.operations[1]
@@ -432,7 +417,7 @@ fn cycles_belong_to_drilling_and_probing() {
     {
         depth.tip_through = None;
     }
-    assert_error(&ir, "`cycle.depth` states no field");
+    assert_error(&ir, "process.cycle-depth-states-no-field");
 
     let mut ir = document();
     if let Some(depth) = ir.process.operations[1]
@@ -442,11 +427,11 @@ fn cycles_belong_to_drilling_and_probing() {
     {
         depth.break_through = Some(lit(length(-0.5)));
     }
-    assert_error(&ir, "a literal `cycle.depth.break_through` is negative");
+    assert_error(&ir, "process.literal-cycle-depth-break-through-negative");
 
     let mut ir = document();
     ir.process.operations[1].heights.clear();
-    assert_error(&ir, "the operation states no `bottom` height");
+    assert_error(&ir, "process.operation-cycle-states-depth-operation-states");
 }
 
 #[test]
@@ -455,27 +440,21 @@ fn a_tool_axis_control_picks_its_count() {
     let mut line = workpiece_selection(Some(0));
     line.selection.picks = Picks::Named(Members::default());
     ir.process.operations[2].tool_axis = Some(ToolAxisControl::ThroughLine { line: line.clone() });
-    assert_error(&ir, "`through_line.line` picks 0 entities; it picks one");
+    assert_error(&ir, "process.picks-entities-picks-one");
     ir.process.operations[2].tool_axis = Some(ToolAxisControl::AlongRuling { surfaces: line });
-    assert_error(&ir, "`along_ruling.surfaces` picks nothing");
+    assert_error(&ir, "process.picks-nothing-picks-least-one-face");
 }
 
 #[test]
 fn a_frame_origin_needs_a_frame_orientation() {
     let mut ir = document();
     ir.process.setups[0].wcs.origin = Some(constant(WcsOrigin::FrameOrigin));
-    assert_error(
-        &ir,
-        "WCS origin `frame_origin` is stated without a `frame` orientation",
-    );
+    assert_error(&ir, "process.wcs-origin-frame-origin-stated-without");
     ir.process.setups[0].wcs.orientation = Some(Choice {
         value: None,
         parameters: BTreeSet::from([id("parameter", "depth")]),
     });
-    assert_error(
-        &ir,
-        "WCS origin `frame_origin` is stated without a `frame` orientation",
-    );
+    assert_error(&ir, "process.wcs-origin-frame-origin-stated-without");
 }
 
 #[test]
@@ -492,15 +471,26 @@ fn technology_literals_and_rules() {
     });
     technology.stepdown_rule = Some(constant(StepRule::ConstantEngagement));
     technology.jet_cut = Some(constant(JetCut::Through));
-    assert_error(&ir, "a literal `roughing_pass_count` is 0");
-    assert_error(&ir, "a literal `closed_pass_overlap` is negative");
-    assert_error(&ir, "a literal `tabs.height` is not positive");
-    assert_error(&ir, "`at_points` tabs hold no point");
-    assert_error(&ir, "which only `stepover_rule` states");
+    let findings = process_findings(&ir);
+    for field in [
+        "roughing_pass_count",
+        "closed_pass_overlap",
+        "tabs.height",
+        "at_points",
+    ] {
+        assert!(
+            findings.iter().any(|finding| {
+                finding.rule.as_str() == "process.technology-value-ranges"
+                    && finding.message.contains(field)
+            }),
+            "{field} in {findings:#?}"
+        );
+    }
     assert_error(
         &ir,
-        "`jet_cut` is stated where the technology's tool is no jet cutter",
+        "process.stepdown-rule-constant-engagement-only-stepover",
     );
+    assert_error(&ir, "process.jet-cut-stated-where-technology-tool");
     ir.process.presets[0].technology = crate::test_support::empty_technology();
     ir.process.presets[0].technology.stepover_rule = Some(constant(StepRule::ConstantEngagement));
     assert_no_process_finding(&ir);
@@ -508,7 +498,7 @@ fn technology_literals_and_rules() {
 
 #[test]
 fn a_jet_cut_states_no_tool_only_where_the_tool_is_not_read() {
-    let no_jet = "`jet_cut` is stated where the technology's tool is no jet cutter";
+    let no_jet = "process.jet-cut-stated-where-technology-tool";
     let mut on_preset = document();
     on_preset.process.presets[0].tool = None;
     on_preset.process.presets[0].technology.jet_cut = Some(constant(JetCut::Through));
@@ -574,11 +564,8 @@ fn motion_cycles() {
             Motion::Cycle(Box::new(narrow)),
         ],
     };
-    assert_error(&ir, "states a probe clearance or overtravel");
-    assert_error(
-        &ir,
-        "a probe target's width, diameter, or spacing is not positive",
-    );
+    assert_error(&ir, "process.cycle-not-probe-cycle-states-probe");
+    assert_error(&ir, "process.probe-target-width-diameter-spacing-not");
 }
 
 fn profile(carrier: InlineCurve, range: Option<[f64; 2]>) -> ProcessGeometry {
@@ -613,7 +600,7 @@ fn line() -> InlineCurve {
     )
 }
 
-const UNBOUNDED: &str = "a profile curve on an unbounded carrier states no `range`";
+const UNBOUNDED: &str = "process.profile-curve-unbounded-carrier-states-no";
 
 fn ranged(carrier: InlineCurve, range: Option<[f64; 2]>) -> bool {
     let mut ir = document();
@@ -622,7 +609,7 @@ fn ranged(carrier: InlineCurve, range: Option<[f64; 2]>) -> bool {
         .push(profile(carrier, range));
     process_findings(&ir)
         .iter()
-        .all(|finding| !finding.message.contains(UNBOUNDED))
+        .all(|finding| finding.rule.as_str() != UNBOUNDED)
 }
 
 #[test]
@@ -677,8 +664,8 @@ fn a_tool_axis_control_picks_entities_of_its_kind() {
         ir.process.operations[2].tool_axis = Some(control);
         process_findings(&ir)
             .into_iter()
+            .filter(|finding| finding.rule.as_str() == "process.picks-picks")
             .map(|finding| finding.message)
-            .filter(|message| message.contains("; it picks a"))
             .collect::<Vec<_>>()
     };
     assert_eq!(
@@ -737,21 +724,21 @@ fn tool_dimensions_and_insert_designation_are_checked() {
     });
     ir.process.tools.push(cutting);
     let findings = process_findings(&ir);
-    for message in [
-        "tool's cutter.diameter is outside its allowed range",
-        "tool's cutter.corner_radius is outside its allowed range",
-        "insert's shape is not an ISO 1832 letter",
-        "insert's relief is not an ISO 1832 letter",
-        "insert's tolerance is not an ISO 1832 letter",
-        "insert's cross_section is not an ISO 1832 letter",
-        "tool's insert.inscribed_diameter is outside its allowed range",
-        "tool states corner_radius in both its cutter and insert",
+    for (rule, field) in [
+        ("process.tool-dimension-range", "cutter.diameter"),
+        ("process.tool-dimension-range", "cutter.corner_radius"),
+        ("process.insert-designation-letter", "shape"),
+        ("process.insert-designation-letter", "relief"),
+        ("process.insert-designation-letter", "tolerance"),
+        ("process.insert-designation-letter", "cross_section"),
+        ("process.tool-dimension-range", "insert.inscribed_diameter"),
+        ("process.insert-cutter-dimension-repeated", "corner_radius"),
     ] {
         assert!(
-            findings
-                .iter()
-                .any(|finding| finding.message.contains(message)),
-            "{message}: {findings:?}"
+            findings.iter().any(|finding| {
+                finding.rule.as_str() == rule && finding.message.contains(field)
+            }),
+            "{rule} / {field}: {findings:?}"
         );
     }
 
@@ -766,10 +753,11 @@ fn tool_dimensions_and_insert_designation_are_checked() {
     insert.inscribed_diameter = Some(lit(length(1.0)));
     let findings = process_findings(&ir);
     assert!(
-        !findings
-            .iter()
-            .any(|finding| finding.message.contains("insert's")
-                || finding.message.contains("tool's cutter.diameter")),
+        !findings.iter().any(|finding| {
+            finding.rule.as_str() == "process.insert-designation-letter"
+                || (finding.rule.as_str() == "process.tool-dimension-range"
+                    && finding.message.contains("cutter.diameter"))
+        }),
         "{findings:?}"
     );
 }

@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
@@ -35,7 +35,7 @@ use super::sketches::Owners;
 use crate::curve::neutral_unit;
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 use crate::feature::definitions::DimensionUnit;
-use crate::loss::{CreoLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::CreoLossCode;
 
 const LITERAL_AGREEMENT: f64 = 1e-12;
 
@@ -84,28 +84,16 @@ pub(super) fn project(
         }
         ir.design.parameters.push(design);
     }
-    for names in unread_kinds.chunks(NAMED_INSTANCES_PER_NOTE) {
-        losses.push(CreoLossCode::DesignParameterKindUnresolved.note(format!(
-            "Section dimension parameter kinds are unresolved; their stored type and values remain native: {}",
-            names.join(", ")
-        )));
-    }
+    losses.extend(CreoLossCode::DesignParameterKindUnresolved.notes_naming(
+        "Section dimension parameter kinds are unresolved; their stored type and values remain native",
+        &unread_kinds,
+    ));
     if !as_text.is_empty() {
-        let more = if as_text.len() > NAMED_INSTANCES_PER_NOTE {
-            ", ..."
-        } else {
-            ""
-        };
         losses.push(CreoLossCode::DesignParameterReferenceAsText.note(format!(
             "{} parameters hold a parameter that closes a cycle of their relation as text and \
-             state no dependency on it (each with the names it holds as text): {}{more}",
+             state no dependency on it (each with the names it holds as text): {}",
             as_text.len(),
-            as_text
-                .iter()
-                .take(NAMED_INSTANCES_PER_NOTE)
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", ")
+            NamedCount::of(&as_text)
         )));
     }
     Ok(())

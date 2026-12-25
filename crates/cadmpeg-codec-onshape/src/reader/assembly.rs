@@ -10,7 +10,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{component, BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind,
     Representation, RepresentationContent, RepresentationRef, Storage,
@@ -227,12 +227,11 @@ pub(super) fn read<'a>(
             .model
             .product_definitions
             .iter()
-            .filter(|definition| is_component_file(definition))
-            .filter_map(|definition| definition_key(definition.id.as_str()).map(str::to_owned))
+            .filter_map(|definition| definition.component_key().map(str::to_owned))
             .collect();
         let mut own_bodies = Vec::new();
         for body in &part.ir.geometry.bodies {
-            if id_qualifier(body.id.as_str()).is_some_and(|key| nested_file_keys.contains(key)) {
+            if component::key(body.id.as_str()).is_some_and(|key| nested_file_keys.contains(key)) {
                 continue;
             }
             own_bodies.push(body.id.clone());
@@ -533,30 +532,11 @@ pub(super) struct Rehome {
     key: Option<String>,
 }
 
-pub(super) fn id_qualifier(id: &str) -> Option<&str> {
-    let scope = id.split(':').nth(1)?;
-    scope.split_once('@').map(|(key, _)| key)
-}
-
-fn definition_key(id: &str) -> Option<&str> {
-    id.split_once('#').map(|(_, key)| key)
-}
-
-fn is_component_file(definition: &ProductDefinition) -> bool {
-    matches!(
-        definition.storage,
-        Storage::File {
-            source: Some(_),
-            ..
-        }
-    )
-}
-
 fn retained_definition_ids(home: &cadmpeg_ir::document::CadIr) -> BTreeSet<String> {
     home.model
         .product_definitions
         .iter()
-        .filter(|definition| is_component_file(definition))
+        .filter(|definition| definition.is_component_file())
         .map(|definition| definition.id.as_str().to_owned())
         .collect()
 }
@@ -582,10 +562,7 @@ impl Rehome {
             .filter(|_| home.source.is_some())
             .and_then(|id| cadmpeg_ir::ids::Identity::new(id.to_owned()).ok())
             .map(|id| id.with_key_tail(&tail).key().as_str().to_owned())
-            .filter(|key| {
-                !key.is_empty()
-                    && !key.contains(|c: char| matches!(c, ':' | '@' | '#') || c.is_whitespace())
-            });
+            .filter(|key| component::is_key(key));
         Self {
             definition,
             target_definition: None,
@@ -607,9 +584,7 @@ impl Rehome {
             .key()
             .as_str()
             .to_owned();
-        if key.is_empty()
-            || key.contains(|c: char| matches!(c, ':' | '@' | '#') || c.is_whitespace())
-        {
+        if !component::is_key(&key) {
             return Err(Error::Decode(
                 "derived Part Studio definition key cannot qualify component records".to_owned(),
             ));
@@ -638,14 +613,11 @@ impl Rehome {
         if is_definition && self.target_definition.is_some() {
             return self.target_definition.clone();
         }
-        if self.retained_definitions.contains(text) || id_qualifier(text).is_some() {
+        if self.retained_definitions.contains(text) || component::key(text).is_some() {
             return None;
         }
         match (&self.key, &self.tail) {
-            (Some(key), _) if !is_definition => {
-                let (format, rest) = text.split_once(':')?;
-                Some(format!("{format}:{key}@{rest}"))
-            }
+            (Some(key), _) if !is_definition => component::qualify(text, key),
             (_, Some(tail)) => Some([text, tail.as_str()].concat()),
             _ => None,
         }
@@ -653,9 +625,10 @@ impl Rehome {
 
     fn stream(&self, name: &str) -> Option<String> {
         let key = self.key.as_ref()?;
-        id_qualifier(name)
-            .is_none()
-            .then(|| format!("{}:{key}@{name}", crate::dialect::registry_ids::FORMAT))
+        component::key(name).is_none().then(|| {
+            let format = crate::dialect::registry_ids::FORMAT;
+            format!("{format}:{}", component::scope(key, name))
+        })
     }
 }
 
@@ -666,10 +639,10 @@ pub(super) fn strip_existing_components(
     let mut keys = BTreeSet::new();
     let mut paths = Vec::new();
     part.ir.model.product_definitions.retain(|definition| {
-        if !is_component_file(definition) || !existing.contains(&definition.id) {
+        if !definition.is_component_file() || !existing.contains(&definition.id) {
             return true;
         }
-        keys.extend(definition_key(definition.id.as_str()).map(str::to_owned));
+        keys.extend(definition.component_key().map(str::to_owned));
         if let Storage::File { document, .. } = &definition.storage {
             let path = document.path.as_ref();
             paths.extend(path.map(|path| component_label(path.as_str())));
@@ -679,7 +652,7 @@ pub(super) fn strip_existing_components(
     if keys.is_empty() {
         return;
     }
-    part.retain_records(&|id| id_qualifier(id).is_none_or(|key| !keys.contains(key)));
+    part.retain_records(&|id| component::key(id).is_none_or(|key| !keys.contains(key)));
     part.body
         .losses
         .retain(|loss| !paths.iter().any(|path| loss.message.starts_with(path)));
