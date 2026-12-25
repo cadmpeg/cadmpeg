@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 pub(in crate::families) enum B5VertexRef {
     /// Raw `05 08 01` vertex-table index.
     Raw(usize),
-    /// Native `5d` logical-vertex index.
     Logical(usize),
 }
 

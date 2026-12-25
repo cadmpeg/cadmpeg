@@ -277,7 +277,6 @@ fn a_ray_through_a_common_end_crosses_the_loop_once() {
 #[test]
 fn the_area_of_a_loop_does_not_depend_on_the_point_it_is_measured_from() {
     use std::f64::consts::{FRAC_PI_2, PI};
-    // A quarter disc of radius 2 with its corner at (3, 1).
     let corner = Point2::new(3.0, 1.0);
     let quarter = [
         PlanarSegment::Line {
@@ -314,11 +313,9 @@ fn an_arc_turns_by_its_chord_and_the_cap_it_bounds() {
         end_angle: start_angle + sweep,
     };
     let radius = 0.5_f64.sqrt();
-    // From (1, 0) over the top to (0, 0), on the circle about (0.5, -0.5).
     let upper = arc((0.5, -0.5), radius, FRAC_PI_4, FRAC_PI_2);
     let inside =
         |center: (f64, f64), point: Point2| (point.u - center.0).hypot(point.v - center.1) < radius;
-    // Back along the circle about (0.5, 0.5): a lens, or the long way around.
     let lens = [upper, arc((0.5, 0.5), radius, -3.0 * FRAC_PI_4, FRAC_PI_2)];
     let crescent = [upper, arc((0.5, 0.5), radius, -3.0 * FRAC_PI_4, -1.5 * PI)];
     for i in 0..=40 {
@@ -346,7 +343,6 @@ fn an_arc_turns_by_its_chord_and_the_cap_it_bounds() {
             );
         }
     }
-    // A point inside the circle of an arc but on the far side of its chord.
     let crescent = [
         arc((0.5, 0.726), 0.882, -2.174, 1.206),
         arc((0.5, -0.417), 0.651, 0.695, -4.531),

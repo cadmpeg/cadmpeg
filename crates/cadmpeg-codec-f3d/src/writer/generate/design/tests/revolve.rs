@@ -72,11 +72,7 @@ fn cylinder() -> Vec<(f64, f64)> {
 
 #[derive(Clone, Copy)]
 enum Plane {
-    /// `XZ`: sketch point `(u, v)` at `(u, 0, -v)`, `r` along `+x` and `z`
-    /// along `+z`.
     Xz,
-    /// `XY`: sketch point `(u, v)` at `(u, v, 0)`, `r` along `+x` and `z`
-    /// along `+y`.
     Xy,
 }
 
@@ -551,7 +547,6 @@ fn each_row_outside_the_slice_names_its_reason() {
     );
 }
 
-/// The user angle parameter `Turn` of `degrees`.
 fn turn_parameter(degrees: f64) -> DesignParameter {
     let mut turn = parameter(
         "turn",

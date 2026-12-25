@@ -608,9 +608,6 @@ mod tests {
             .is_none());
     }
 
-    /// A package whose leading member is an `eModel` stream that opens with
-    /// the HSF comment resolves to the read-only eDrawings codec at high
-    /// confidence.
     #[cfg(feature = "edrawings")]
     #[test]
     fn an_edrawings_package_resolves_to_the_read_only_edrawings_codec() {

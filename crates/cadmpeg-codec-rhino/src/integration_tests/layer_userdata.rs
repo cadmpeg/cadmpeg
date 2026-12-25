@@ -261,10 +261,6 @@ fn assert_layer_record_retained(result: &EditableDecodeResult, layer: &[u8], mes
     assert_valid(result);
 }
 
-/// The layer parent-link charge reaches the report as a typed loss code.
-///
-/// `parse_layer` creates the typed loss at the decision site. This asserts the
-/// code that survives the decode pipeline.
 #[test]
 fn unstamped_layer_carries_the_parent_link_typed_loss_code() {
     let archive = ArchiveVersion::V8;

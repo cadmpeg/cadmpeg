@@ -589,15 +589,10 @@ fn key(name: &str) -> Option<CodecName> {
 
 struct Read<'a> {
     parameters: &'a JointParameters,
-    /// The parameter of each driven length and angle.
     bindings: &'a BTreeMap<&'a str, &'a ParameterId>,
-    /// The names whose stated value binds their parameter.
     bound: BTreeSet<String>,
-    /// The names from which the joint derives a value it states as a
-    /// literal.
     derived: BTreeSet<&'static str>,
     used: BTreeSet<&'static str>,
-    /// The parameters the joint stores in degrees.
     degrees: &'static [&'static str],
 }
 
@@ -716,13 +711,9 @@ struct Products<'a> {
     placements: Placements<'a>,
     primary: HashMap<&'a str, Vec<&'a Occurrence>>,
     children: HashMap<(&'a ProductDefinitionId, &'a str), Vec<&'a Occurrence>>,
-    /// The name of each object, by id.
     names: HashMap<&'a str, &'a str>,
-    /// The id of each object, by name.
     ids: HashMap<&'a str, &'a str>,
-    /// The `Assembly` or `JointGroup` whose `Group` lists each object.
     owners: HashMap<&'a str, &'a str>,
-    /// The `JointGroup` objects.
     joint_groups: BTreeSet<&'a str>,
 }
 

@@ -667,16 +667,11 @@ fn loop_face(
     ring_region(topology, outer_index, &inside.direct, budget).map(Some)
 }
 
-/// The source loops inside one source loop.
 struct LoopsInside {
-    /// The loops that lie in no other loop inside it.
     direct: Vec<usize>,
-    /// Whether another loop lies in one of those.
     nested: bool,
 }
 
-/// The loops inside the ring `outer`. A ring that enters it may not meet it, and no two rings
-/// inside it may meet.
 fn loops_inside(topology: &Loops, outer: usize, budget: &mut Budget) -> Mapping<LoopsInside> {
     let mut members = vec![outer];
     for index in (0..topology.rings.len()).filter(|index| *index != outer) {
@@ -695,8 +690,6 @@ fn loops_inside(topology: &Loops, outer: usize, budget: &mut Budget) -> Mapping<
     })
 }
 
-/// Whether a part of `ring` lies inside the ring `outer`. A ring that only touches it from outside
-/// has none.
 fn ring_enters(ring: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> {
     for (edge, _) in &ring.edges {
         if edge_enters(edge, outer, budget)? {
@@ -706,8 +699,6 @@ fn ring_enters(ring: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> 
     Ok(false)
 }
 
-/// Whether a part of `edge` lies inside `ring`. The contacts with the ring split the edge, and the
-/// middle of a piece decides for the piece. An edge with an unresolved contact enters.
 fn edge_enters(edge: &Edge, ring: &Ring, budget: &mut Budget) -> Mapping<bool> {
     budget.work(ring.edges.len())?;
     let met: Vec<&Edge> = ring
@@ -771,7 +762,6 @@ fn ring_region(
     })
 }
 
-/// Whether each open curve of the sketch stays out of the face between the rings `outer` and `holes`.
 fn dividers_clear(
     topology: &Loops,
     outer: usize,
@@ -787,9 +777,6 @@ fn dividers_clear(
     Ok(true)
 }
 
-/// Whether an open curve stays out of the face between `outer` and its `holes`: it touches no
-/// other sketch curve, or it is a line that meets the outer ring only at its own ends and lies
-/// outside it, or lies inside a hole.
 fn divider_clear(
     divider: &Edge,
     topology: &Loops,
@@ -831,14 +818,12 @@ fn divider_clear(
     Ok(false)
 }
 
-/// Which of the source rings `rings` lies inside which other.
 fn ring_nesting(rings: &[&Ring], budget: &mut Budget) -> Mapping<Nesting> {
     Nesting::try_new(rings.len(), |outer, inner| {
         ring_holds(rings[outer], rings[inner], budget)
     })
 }
 
-/// Whether the ring `outer` holds the ring `inner`, which may not meet it.
 fn ring_holds(outer: &Ring, inner: &Ring, budget: &mut Budget) -> Mapping<bool> {
     budget.work(
         inner
@@ -1410,9 +1395,6 @@ fn conic_enters(
     }))
 }
 
-/// The parameters that cut `line` into pieces, its ends among them: where another curve ends on it,
-/// where another line crosses it, and where one of `points` lies on it. A line without a length has
-/// none.
 fn line_cuts<'a>(
     line: &Edge,
     others: impl IntoIterator<Item = &'a Edge>,
@@ -1763,10 +1745,7 @@ fn line_interval(
 }
 
 enum LineContact {
-    /// The fraction of the first line at which they cross; a meeting at an end of the first line
-    /// is taken as that end. The other line is crossed inside its own stored segment.
     Crossing(f64),
-    /// The lines have no single crossing point.
     Parallel,
 }
 
@@ -2610,8 +2589,6 @@ fn intersections(a: &Edge, b: &Edge) -> Mapping<Vec<[f64; 2]>> {
         })
         .collect()
 }
-/// Where two edges meet. Edges whose carriers are tangent meet at the point of contact, which the
-/// roots of [`intersections`] do not resolve.
 fn contacts(a: &Edge, b: &Edge) -> Mapping<Vec<[f64; 2]>> {
     let Ok(Some(point)) = tangent_contact(a, b) else {
         return intersections(a, b);
@@ -3267,9 +3244,7 @@ fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) ->
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Joint {
-    /// On the closed edge itself.
     Own(usize),
-    /// At a point where ends meet.
     Met(usize),
 }
 

@@ -424,17 +424,11 @@ struct RelationRecord {
 
 struct Relation {
     record: RelationRecord,
-    /// The occurrence a ground relation grounds.
     grounded: Option<u32>,
-    /// The placement a ground relation states, where it is a rigid placement.
     frame: Option<Transform>,
-    /// Geometrically verified planar or axial relation for a typed joint.
     typed: Option<TypedRelation>,
-    /// Why a non-ground relation stays native-only.
     untyped_reason: Option<UntypedReason>,
-    /// Whether a ground relation states another placement than its occurrence.
     mismatch: bool,
-    /// Constant words that hold another value than the specification states.
     notes: Vec<String>,
 }
 

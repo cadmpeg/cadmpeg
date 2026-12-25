@@ -155,8 +155,6 @@ fn uv(u: f64, v: f64) -> Point3 {
     Point3::new(u, v, 0.0)
 }
 
-/// A trim below a placement gives the spline of the placed circle; a range
-/// that runs backward gives it from its other end.
 #[test]
 fn a_placed_and_trimmed_circle_has_a_spline_in_both_directions() {
     let circle = PcurveGeometry::Circle(

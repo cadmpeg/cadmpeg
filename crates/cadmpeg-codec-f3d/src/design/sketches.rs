@@ -442,11 +442,9 @@ pub(crate) enum SketchConstraintDefinition {
     Vertical {
         entity: SketchEntityId,
     },
-    /// An entity locked in place.
     Fixed {
         entity: SketchEntityId,
     },
-    /// Two different points on one line along `axis`.
     SameCoordinate {
         first: SketchLocus,
         second: SketchLocus,
@@ -502,8 +500,6 @@ pub(crate) enum SketchConstraintDefinition {
         entities: Vec<SketchEntityId>,
         parameter: ParameterId,
     },
-    /// The parameter is twice the distance of the two entities, one of which is
-    /// a centreline.
     LinearDiameter {
         entities: [SketchEntityId; 2],
         parameter: ParameterId,
@@ -722,15 +718,11 @@ pub(crate) enum SpatialSketchGeometry {
         start_angle: Angle,
         end_angle: Angle,
     },
-    /// The point at the parameter `t` is `center + major cos t
-    /// reference_direction + minor sin t (normal x reference_direction)`.
     Ellipse {
         center: FinitePoint3,
         normal: UnitVector3,
         reference_direction: UnitVector3,
         radii: OrderedMajorRadius,
-        /// The start and end parameters of an elliptical arc. `None` is the
-        /// full ellipse.
         range: Option<[Angle; 2]>,
     },
     Nurbs {
@@ -739,7 +731,6 @@ pub(crate) enum SpatialSketchGeometry {
     NurbsSurface {
         surface: BsplineSurface,
     },
-    /// A curve that has no solved geometry. `kind` names its source form.
     Native {
         kind: &'static str,
     },
@@ -902,7 +893,6 @@ pub(crate) struct SpatialSketchConstraint {
     pub(crate) id: SketchConstraintId,
     pub(crate) sketch: SpatialSketchId,
     pub(crate) definition: SpatialSketchConstraintDefinition,
-    /// Whether a dimension drives the sketch, where its records say so.
     pub(crate) driving: Option<bool>,
     pub(crate) native_ref: Option<String>,
 }
@@ -915,8 +905,9 @@ pub(crate) struct SpatialSketchEntityPair {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SpatialSketchConstraintDefinition {
-    /// A point of the sketch held at its stored position.
-    Fixed { entity: SpatialSketchEntityId },
+    Fixed {
+        entity: SpatialSketchEntityId,
+    },
     Coincident {
         first: SpatialSketchEntityId,
         second: SpatialSketchEntityId,
@@ -970,7 +961,6 @@ pub(crate) enum SpatialSketchConstraintDefinition {
         entity: SpatialSketchEntityId,
         parameter: ParameterId,
     },
-    /// The radius or the diameter of a circle or an arc.
     Radial {
         entity: SpatialSketchEntityId,
         measure: RadialMeasure,

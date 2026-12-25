@@ -91,9 +91,6 @@ fn external_reference_counts_reject_dangling_revision_indices() {
     .is_none());
 }
 
-/// Inspects the framed carrier of one body under the service policy, then runs
-/// `checks` with a context that admits no entity, the body key, and the cache
-/// that holds that inspection.
 fn after_a_first_inspection(
     checks: impl FnOnce(
         &DecodeContext<'_>,
@@ -167,7 +164,6 @@ fn a_second_source_entity_reuses_the_carrier_inspection() {
     });
 }
 
-/// States of a fixed answer.
 struct Fixed {
     introduces: bool,
     outcome: fn(&CadIr) -> StateModel,

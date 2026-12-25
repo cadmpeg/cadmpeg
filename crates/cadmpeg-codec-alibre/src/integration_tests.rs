@@ -894,7 +894,6 @@ const FREE_SECTOR: u32 = 0xffff_ffff;
 struct SabSectors {
     offsets: Vec<usize>,
     length: usize,
-    /// File offset of the FAT entry of the last sector.
     last_fat_entry: usize,
 }
 
@@ -1065,15 +1064,10 @@ fn a_stream_whose_geometry_classes_are_unknown_decodes_no_carriers() {
 }
 
 struct ShellFace {
-    /// The id of the face.
     face: String,
-    /// The position of the face's surface reference token.
     surface_reference: usize,
-    /// The face record's offset.
     offset: usize,
-    /// The ids of the face's loops and of their coedges.
     loops_and_coedges: Vec<String>,
-    /// The id of the face's shell.
     shell: String,
 }
 

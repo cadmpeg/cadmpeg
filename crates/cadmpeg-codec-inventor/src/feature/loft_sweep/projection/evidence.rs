@@ -68,8 +68,6 @@ struct NamedFace<'a> {
     values: Vec<i64>,
 }
 
-/// A schema-44 generated naming record and the source index of its one source
-/// name.
 fn current_naming(attribute: &SourceAttribute) -> Option<(Naming<'_>, i64)> {
     let naming = NamingAttribute::of_attribute(attribute)?;
     if !matches!(
@@ -119,10 +117,6 @@ fn faces_of_one_solid<'a, T>(
     (names.is_empty() && solid).then_some((selected, body))
 }
 
-/// Faces of the carrier with the schema-44 naming attributes of `generator`,
-/// all in one solid body. Without `joined`, they are every face of that body.
-/// A joined result body also holds faces of the body it merged with, so
-/// `joined` admits faces that no attribute of the generator names.
 fn owned_faces_in(
     ir: ResultGeometry<'_>,
     generator: u32,
@@ -134,10 +128,6 @@ fn owned_faces_in(
             continue;
         };
         if attribute.name == LEGACY_SWEEP_CLASS {
-            // A malformed record that does not name this generator first
-            // leaves its face unowned, so one bad record elsewhere does not
-            // stop the check. A record that names the generator first but
-            // lacks the owned form refuses the sweep.
             match legacy_name_tail(attribute, generator) {
                 LegacyOwner::Generator(tail) => {
                     if names
@@ -952,8 +942,6 @@ fn loft_owned_consistent(
                 _ => false,
             }
         } else if name == LEGACY_CAP_CLASS || name == LEGACY_SIDE_CLASS {
-            // `legacy_owned_faces` refuses the whole loft for a legacy
-            // attribute of another form, so the screen does too.
             let Some(record) = LegacyRecord::read(attribute) else {
                 return false;
             };
@@ -1025,17 +1013,10 @@ fn loft_result_in(
 
 #[derive(Debug)]
 pub(in crate::feature::loft_sweep) enum Unproved {
-    /// Neither the final model nor the state after the loft holds a complete
-    /// generator-owned result.
     Result,
-    /// The history state of the loft does not decode.
     StateFailed,
-    /// A limit prevented the history-state result proof.
     Bounded(StateLimit),
-    /// The state after the loft holds a complete generator-owned result, and
-    /// the result body does not merge with a body of the preceding state.
     NotJoined,
-    /// The decode of a state failed.
     Codec(CodecError),
 }
 
@@ -1185,18 +1166,11 @@ fn joined_result(
 }
 
 enum LegacyOwner {
-    /// The first source name is the generator with name value -1; the tail
-    /// belongs to it.
     Generator(Vec<i64>),
-    /// Another feature's name comes first, or the record has no readable
-    /// first source name.
     Other,
-    /// The first source name is the generator, but the record lacks the
-    /// owned form.
     Refused,
 }
 
-/// The source index of the first source name of a legacy naming attribute.
 fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
     match values.get(5..8)? {
         [Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(1..)), Some(AttributeValue::Integer(first))] => {
@@ -1206,7 +1180,6 @@ fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
     }
 }
 
-/// A legacy naming attribute of integers.
 struct LegacyRecord {
     names: Vec<(i64, i64)>,
     tail: Vec<i64>,
@@ -1228,11 +1201,6 @@ impl LegacyRecord {
     }
 }
 
-/// The owner of a legacy naming attribute with the ten-integer sweep tail. The
-/// tail belongs to the first source name, so a record that lists the generator
-/// after another feature's name is not the sweep's. A record whose first name
-/// is the sweep owns the face only with name value -1 and the tail `section`,
-/// `span`, `role`, and seven zeros.
 fn legacy_name_tail(attribute: &SourceAttribute, generator: u32) -> LegacyOwner {
     if first_source(&attribute.values) != Some(i64::from(generator)) {
         return LegacyOwner::Other;

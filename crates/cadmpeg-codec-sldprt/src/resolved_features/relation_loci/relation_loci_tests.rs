@@ -62,7 +62,6 @@ fn dynamic_relation(
     }
 }
 
-/// A parameter of the dimension `D1` with no owner, display or native record.
 fn dimension_parameter(expression: impl Into<String>, value: ParameterValue) -> Parameter {
     Parameter {
         id: mint::<ParameterId>("synthetic:test:id#parameter"),

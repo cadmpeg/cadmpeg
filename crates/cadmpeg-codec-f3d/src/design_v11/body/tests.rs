@@ -204,10 +204,8 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) body_tails:
         Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     pub(in crate::design_v11) definitions: Vec<ProductDefinition>,
-    /// Records of the scopes that are no features of the design.
     pub(in crate::design_v11) outside_design: Vec<u32>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
-    /// The component of the first feature.
     pub(in crate::design_v11) component: Option<ProductDefinitionId>,
     pub(in crate::design_v11) sketch_components:
         HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
@@ -975,9 +973,6 @@ fn circular(symmetric: bool) -> DesignParameterScope {
     circular_with(3, 1.5, Some((symmetric, vec![2])), false)
 }
 
-/// A circular pattern of `count` over `angle` radians; `payload` is the
-/// symmetric byte and suppressed keys of a payload that reads, `separator`
-/// the `u8 1` separator of a 130-byte axis record.
 pub(in crate::design_v11) fn circular_with(
     count: u32,
     angle: f64,
@@ -1616,7 +1611,6 @@ fn face_split_picks_the_faces_that_its_tool_and_target_operands_resolve_to() {
     assert_eq!(picks(&targets.unwrap())[0].witness, witness(1));
 }
 
-/// The state `id` before a feature, with the entities that its operands select.
 pub(in crate::design_v11) fn state(id: i64, entities: Vec<DesignInputEntity>) -> DesignInputState {
     DesignInputState {
         state_id: id,

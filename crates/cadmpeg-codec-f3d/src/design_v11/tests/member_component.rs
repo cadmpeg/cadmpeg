@@ -199,8 +199,6 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
     assert_eq!(ir.model.product_definitions[1].bodies.len(), 1);
 }
 
-/// The root component of an archive member folds into the definition that
-/// stands for the member, and its scopes keep the id of the component.
 #[test]
 fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member() {
     let member = "f3d:xref:product-definition#outer.f3d";

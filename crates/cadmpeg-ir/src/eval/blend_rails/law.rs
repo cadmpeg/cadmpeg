@@ -13,9 +13,7 @@ const LEAST_CHANGE: f64 = 100.0;
 pub(super) struct Fit {
     pub(super) linear: f64,
     pub(super) smooth: f64,
-    /// The measure at the start and at the end by the linear law.
     linear_ends: [f64; 2],
-    /// The outermost measures.
     outermost: [f64; 2],
 }
 

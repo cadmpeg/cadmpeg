@@ -15,7 +15,6 @@ fn frame(bytes: &mut Vec<u8>, class: u8, payload: &[u8]) {
     bytes.extend_from_slice(payload);
 }
 
-/// The point of the surface of record `index` at the stored parameters `uv`.
 fn carrier_point(bytes: &[u8], index: usize, uv: [f64; 2]) -> Option<Point3> {
     let records = consolidated_records(bytes);
     let source = Source {
@@ -40,9 +39,6 @@ fn carrier_point(bytes: &[u8], index: usize, uv: [f64; 2]) -> Option<Point3> {
     carrier.evaluate(carrier.point(uv))
 }
 
-/// The stored U of a cylinder is an arc length. A line at a constant height is
-/// an arc about the axis, and the sweep of it is a part of the cylinder. The
-/// sweep has the parameter of the line, also over a part of the line.
 #[test]
 fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
     let numbers = |values: &[f64]| {

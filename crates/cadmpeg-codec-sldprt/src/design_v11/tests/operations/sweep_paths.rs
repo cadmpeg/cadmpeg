@@ -4,9 +4,6 @@
 use super::*;
 use cadmpeg_test_support::bytes::push_fields;
 
-/// The path that names curves of its sketch by their chain identifiers takes
-/// them in its order, also where the sketch holds other curves. An identifier
-/// of no curve leaves the path unread.
 #[test]
 fn a_walked_path_takes_the_curves_that_its_chain_names() {
     let ir = part_with_history(

@@ -1024,9 +1024,6 @@ fn a_hole_ring_that_crosses_a_chord_of_the_exterior_ring_is_its_hole() {
     assert_eq!(holes, [ring_curves(1)]);
 }
 
-/// The right half of the unit disk: an arc from `-PI / 2` to `PI / 2`, its
-/// closing diameter from the top to the bottom, and a radius from the
-/// origin to `(1, 0)` that divides it into two quarters.
 fn divided_half_disk() -> (Sketch, Vec<SketchEntity>) {
     use cadmpeg_ir::scalar::{Angle, Length};
     use std::f64::consts::FRAC_PI_2;

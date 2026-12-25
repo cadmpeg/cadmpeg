@@ -47,17 +47,13 @@ pub(crate) const NAMING_STATE_MODIFIED: i32 = 2;
 #[derive(Debug)]
 pub(crate) struct FaceSelector {
     pub(super) source: u32,
-    /// The stored `state` word: 0 or 2 for the naming form, -1 for the
-    /// direct form.
     state: i32,
     generators: Vec<u32>,
     key: u32,
-    /// The `topology` and `naming_form` words, which are equal.
     body_source: u32,
     body: PmDcReference,
     item: PmDcReference,
     context: PmDcReference,
-    /// The selector has the direct form.
     direct: bool,
 }
 
@@ -112,7 +108,6 @@ pub(in crate::feature) struct SelectedFace {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::feature) enum Surface {
-    /// The face stores no surface this reader classifies.
     Other,
     Plane,
     /// A cone with unit axis ratio within `EPS_CONE_RATIO`, or a non-finite
@@ -175,7 +170,6 @@ pub(crate) fn parse_with_states(
     let context = cursor.reference("face selector context")?;
     let key = cursor.u32("face selector key")?;
     let count = cursor.u32("face selector entity count")?;
-    // Each entity is eight bytes and the item reference follows them.
     let needed = usize::try_from(count)
         .ok()
         .and_then(|count| count.checked_mul(8))
@@ -206,9 +200,6 @@ pub(crate) fn parse_with_states(
     }))
 }
 
-/// Parses a direct face selector, or `None` for another selector form. The
-/// direct form has the fields of the direct edge selector, and its item is a
-/// face item.
 pub(super) fn parse_direct(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
@@ -516,8 +507,6 @@ fn face_name_family(family: &str) -> bool {
     )
 }
 
-/// The owner and the feature source indexes of an `NMx_Brep_Feature_tag` or
-/// `NMx_tweak_reblend_tag` attribute in a class-chain naming carrier.
 fn feature_tag_sources(record: &Record, schema: u32) -> Option<(i64, Vec<u32>)> {
     if !super::edge_selection::class_chain_matched_schema(schema) {
         return None;
@@ -602,20 +591,12 @@ pub(crate) fn selection_sources<'a>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// Move Face; the face collection is the native selection.
     MoveFace,
-    /// Extrusion; the end face is a native face item.
     Extrusion,
-    /// Shell; the removed faces are the native selection.
     Shell,
-    /// Face Draft; the drafted faces are the native selection.
     Draft,
-    /// Thread annotation; the single threaded face is the native selection.
     Thread,
-    /// Thicken without the face-offset form; the selection list is the native selection.
     Thicken,
-    /// Thicken in the face-offset form, a Move Face operation that carries the
-    /// Thicken source tag; the selection list is the native selection.
     ThickenOffset,
 }
 
@@ -841,11 +822,6 @@ fn extrusion_face_admitted(face: &SelectedFace, item: u32) -> bool {
         && state_admitted(Kind::Extrusion, face, 0)
 }
 
-/// Whether the selector state of a joined face admits the feature kind. A
-/// state-0 selector joins every kind. A state-2 selector joins schema-42 Move
-/// Face or either Thicken form through one owner with a feature tag for the
-/// selecting source and one matching attribute. A state-2 selector joins Shell or an extrusion
-/// through one owner, which `assumption_losses` names.
 fn state_admitted(kind: Kind, face: &SelectedFace, own_source: u32) -> bool {
     match face.state {
         0 => true,

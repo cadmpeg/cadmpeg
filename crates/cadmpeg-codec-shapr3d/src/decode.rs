@@ -16,7 +16,6 @@ use crate::dialect;
 use crate::loss::Shapr3dLossCode;
 use crate::sqlite::{self, BodyStorageKind, WorkspaceSummary};
 
-/// Decodes a `Shapr3D` `.shapr` workspace archive at the requested depth.
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;
     let mut losses = opened.losses;

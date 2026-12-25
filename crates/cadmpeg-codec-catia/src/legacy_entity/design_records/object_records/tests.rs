@@ -102,8 +102,6 @@ fn a_member_and_a_list_prefix_enter_the_string_table() {
     assert_eq!(object.references("Last"), Some(vec![Reference::Entity(7)]));
 }
 
-/// Each reading of the fields before parallel lists reads the lists again, and
-/// all readings have a common bound.
 #[test]
 fn the_selectors_of_parallel_lists_are_charged() {
     const COUNT: u32 = 1 << 12;
@@ -139,7 +137,6 @@ fn the_selectors_of_parallel_lists_are_charged() {
     assert!(work <= 2 * limit, "{work} reads");
 }
 
-/// The records before the first one that does not close keep their fields.
 #[test]
 fn a_record_after_an_unread_one_states_nothing() {
     let mut run = Run::new(&[]);

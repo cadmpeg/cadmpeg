@@ -42,7 +42,6 @@ const PICK_FORM: u16 = 9;
 pub(crate) const RELATIONS: u32 = 2;
 pub(crate) const COLLECTION: u32 = 1;
 const OCCURRENCE_LEN: usize = 229;
-/// The file moniker CLSID in stored byte order.
 const MONIKER_CLSID: [u8; 16] = [0x03, 0x03, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46];
 
 const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -282,14 +281,12 @@ pub(crate) enum RelationSpec {
         id: u32,
         reference: u32,
         rotation: [f64; 9],
-        /// In metres.
         translation: [f64; 3],
     },
     Planar {
         id: u32,
         operands: [u32; 2],
         picks: [u32; 2],
-        /// In metres.
         offset: f64,
         flags: u32,
         dimension: u32,
@@ -312,7 +309,6 @@ pub(crate) enum RelationSpec {
         id: u32,
         operands: [u32; 2],
         picks: [u32; 2],
-        /// In radians.
         angle: f64,
         flags: u32,
         dimension: u32,
@@ -321,8 +317,6 @@ pub(crate) enum RelationSpec {
         spec: Box<RelationSpec>,
         len: usize,
     },
-    /// `spec` with `bytes` written at the object offset `at`; the object grows
-    /// where they end past it.
     Patched {
         spec: Box<RelationSpec>,
         at: usize,
@@ -920,10 +914,6 @@ pub(crate) struct MemberSpec<'a> {
     pub(crate) occurrences: Vec<OccurrenceSpec>,
 }
 
-/// A family of assemblies: the root streams, the master storage holding the
-/// member table and one storage per member with the occurrences of its spec.
-/// `info` is the `FamilyInfo` stream; `table` replaces the member table when
-/// given.
 pub(crate) fn family_document(
     info: Vec<u8>,
     table: Option<Vec<u8>>,

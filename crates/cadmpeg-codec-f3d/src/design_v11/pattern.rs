@@ -362,8 +362,6 @@ pub(super) fn insert_compute_option(options: &mut NativeOptions, option: u32) {
     );
 }
 
-/// The instance that a stored key names: an odd position of a symmetric
-/// direction lies along it, and an even one lies against it.
 fn keyed_instance(
     stored: &DesignRectangularPatternConstruction,
     key: u32,

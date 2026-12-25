@@ -31,7 +31,6 @@ const SEARCHED_MM: f64 = 0.1;
 const STILL_MM: f64 = 1.0e-9;
 const STILL_WEIGHT: f64 = 1.0e-11;
 
-/// The closest point of a surface with the unit normal and the partials there.
 #[derive(Clone, Copy)]
 pub(crate) struct Foot {
     pub(crate) point: Point3,
@@ -53,11 +52,8 @@ impl Foot {
 
 #[derive(Clone, Copy)]
 enum Lane {
-    /// An interval with its count of seed intervals.
     Interval([f64; 2], usize),
-    /// The angle of a full turn, which has no end.
     Turn,
-    /// The length along a straight ruling, which has no end.
     Ruling,
 }
 
@@ -90,15 +86,12 @@ impl Lane {
 
 #[derive(Clone, Copy)]
 enum Direct<'ir> {
-    /// One offset of a NURBS surface with its signed distance.
     Offset(&'ir SolvedSurfaceGeometry, f64),
-    /// A rolling-ball jet.
     Jet(&'ir ProceduralSurfaceDefinition),
 }
 
 enum Carrier<'index, 'ir> {
     Solved(&'ir SolvedSurfaceGeometry),
-    /// A construction without a solved cache.
     Construction {
         evaluator: ModelSurfaceEvaluator<'index, 'ir>,
         lanes: [Lane; 2],
@@ -108,11 +101,7 @@ enum Carrier<'index, 'ir> {
 
 pub(crate) struct Support<'index, 'ir> {
     carrier: Carrier<'index, 'ir>,
-    /// Points of the surface over its parameter box, from the first search
-    /// that needs them.
     seeds: OnceCell<Vec<(Point2, SurfacePartials)>>,
-    /// The still intervals of each parameter of the NURBS surface that the
-    /// carrier evaluates.
     still: OnceCell<[Vec<Still>; 2]>,
 }
 
@@ -120,9 +109,7 @@ pub(crate) struct Support<'index, 'ir> {
 /// there differ by their rounding, which gives the partials any direction.
 struct Still {
     from: f64,
-    /// The first parameter after the interval.
     to: f64,
-    /// The nearest parameter at which the surface moves.
     beside: f64,
 }
 
@@ -368,10 +355,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
             .and_then(|at| self.foot_from(uv, at)))
     }
 
-    /// The foot at `uv`, where the surface has the point and partials `at`.
     fn foot_from(&self, uv: Point2, at: SurfacePartials) -> Option<Foot> {
-        // The partials vanish at the pole of a sphere, where the radius still
-        // gives the normal.
         let normal = match (&self.carrier, at.du.cross(at.dv).unit()) {
             (Carrier::Solved(SolvedSurfaceGeometry::Sphere(sphere)), None) => {
                 at.point.vector_from(sphere.center().get()).unit()
@@ -494,10 +478,6 @@ impl<'index, 'ir> Support<'index, 'ir> {
     }
 }
 
-/// The parameters in `bounds` whose image on the tangent plane is closest to
-/// `arm`. A lane that leaves its interval stays at the end, and the other lane
-/// is closest for that end. Where the lanes give no tangent plane, as at a border
-/// that shrinks to a point, the step is along the longer partial.
 fn bounded_step(
     uv: Point2,
     [du, dv]: [Vector3; 2],
@@ -525,7 +505,6 @@ fn bounded_step(
     Some(free)
 }
 
-/// The multiple of `partial` nearest to `arm`.
 fn along(arm: Vector3, partial: Vector3) -> Option<f64> {
     let squared = partial.dot(partial);
     (squared > 0.0).then(|| arm.dot(partial) / squared)
@@ -590,7 +569,6 @@ fn still_lane(
     intervals
         .into_iter()
         .filter_map(|[from, high]| {
-            // A knot belongs to the span after it, and the end to the last span.
             let to = if high < end { high } else { high.next_up() };
             let beside = if from > start {
                 from.next_down()
@@ -604,7 +582,6 @@ fn still_lane(
         .collect()
 }
 
-/// The partials of a construction, from its points where it states none.
 fn construction_partials(
     ctx: &DecodeContext<'_>,
     evaluator: &ModelSurfaceEvaluator<'_, '_>,
@@ -637,8 +614,6 @@ fn construction_partials(
     }))
 }
 
-/// The partials of a rolling-ball jet. Points of equal `u` share a section,
-/// which costs more than the points.
 fn jet_partials(
     jet: &ProceduralSurfaceDefinition,
     bounds: [Option<[f64; 2]>; 2],

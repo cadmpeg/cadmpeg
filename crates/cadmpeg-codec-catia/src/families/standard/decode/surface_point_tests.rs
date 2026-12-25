@@ -78,7 +78,6 @@ fn a_point_within_the_rounding_of_its_coordinates_lies_on_a_sheet() {
     }
 }
 
-/// A sheet over the poles `(u, v)`, with every second row of `u` raised by one.
 fn ridged(degree: u8, u_poles: u16, v_poles: u16) -> NurbsSurface {
     let axis = |poles: u16| {
         let spans = poles - u16::from(degree);

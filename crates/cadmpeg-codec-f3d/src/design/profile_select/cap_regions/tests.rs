@@ -306,8 +306,6 @@ fn rows_that_contradict_an_edge_reading_read_no_cap() {
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 }
 
-/// A cap bounded by one closed edge where it meets a cylinder of `radius`
-/// about `center` along `axis`, with its seam at angle 0.
 fn circle_topology(center: (f64, f64), radius: f64, axis: Vector3) -> AsmHistoricalTopology {
     let mut topology = loop_topology(&[(center.0 + radius, center.1)], &[(0, 0)]);
     topology.face_loops.push(AsmHistoricalRelation {
@@ -741,7 +739,6 @@ fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
     }
 }
 
-/// A parabolic arch from (2, 0) to (-2, 0) with its apex at (0, `apex`).
 fn arch(id: &str, apex: f64) -> SketchEntity {
     let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
         2,

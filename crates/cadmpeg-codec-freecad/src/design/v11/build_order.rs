@@ -10,14 +10,12 @@ use crate::design::operation::ReadOperation;
 
 pub(super) struct BuildOrder<'a> {
     reads: HashMap<&'a FeatureId, &'a ReadFeature>,
-    /// The Body that lists each object.
     owners: HashMap<&'a FeatureId, &'a FeatureId>,
 }
 
 struct Building<'m> {
     body: &'m FeatureId,
     tip: Option<&'m FeatureId>,
-    /// Each member, and whether it waits for its place.
     waiting: HashMap<&'m FeatureId, bool>,
 }
 

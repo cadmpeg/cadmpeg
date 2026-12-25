@@ -293,7 +293,6 @@ fn full_decode_reports_features_without_a_navigator() {
         .any(|code| code.starts_with("feature.")));
 }
 
-/// The timeline container and the suppressed state of its features.
 fn timeline_of(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> (&cadmpeg_ir::design::container::Container, Vec<Option<bool>>) {

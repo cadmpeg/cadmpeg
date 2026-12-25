@@ -194,7 +194,6 @@ pub fn homogeneous_spans<const DIMENSION: usize>(
     }
 }
 
-/// The poles of a Bezier polygon that [`value`] holds without an allocation.
 const INLINE_POLES: usize = 16;
 
 /// One level of de Casteljau's scheme: `poles` with one pole less, in place.

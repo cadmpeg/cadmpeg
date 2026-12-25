@@ -23,9 +23,6 @@ const CLOCKWISE_SQUARE: &str = "106,1,5,0,0.2,0.2,0.2,0.8,0.8,0.8,0.8,0.2,0.2,0.
 
 const SAMPLES_PER_COEDGE: u32 = 16;
 
-/// The model-space area of the loop `loop_id` about `normal`, traversed with
-/// each coedge sense applied: positive when the loop runs counterclockwise
-/// about `normal`.
 fn loop_area_about(ir: &CadIr, loop_id: &str, normal: Vector3) -> f64 {
     let loop_ = ir
         .geometry
@@ -144,9 +141,6 @@ fn decoded(bytes: Vec<u8>) -> CadIr {
     result.ir().clone()
 }
 
-/// Each loop keeps the face on its left about the +z support normal: the
-/// outer loop runs counterclockwise, the inner loop clockwise, and the
-/// parameter-curve uses of each coedge run with its coedge.
 fn assert_neutral_directions(ir: &CadIr) {
     let normal = Vector3::new(0.0, 0.0, 1.0);
     for (loop_id, role) in face_loops(ir) {
@@ -229,8 +223,6 @@ fn clockwise_outer_boundary_runs_counterclockwise_about_the_support_normal() {
     );
 }
 
-/// On the NURBS patch `S(u, v) = (u, v, 0)` the support normal is `+z`, and
-/// the winding comes from the parameter-space image.
 #[test]
 fn clockwise_outer_boundary_on_a_nurbs_support_runs_counterclockwise() {
     let ir = decoded(trimmed_nurbs_patch_file(CLOCKWISE_SQUARE, true));
@@ -239,9 +231,6 @@ fn clockwise_outer_boundary_on_a_nurbs_support_runs_counterclockwise() {
     assert_reversed_use(&ir, outer, [0.2, 0.2], [0.2, 0.8]);
 }
 
-/// A model-space boundary on a non-plane support has no parameter-space image
-/// and no planar model-space image, so it keeps its source traversal and
-/// reports the unresolved winding.
 #[test]
 fn model_space_boundary_on_a_nurbs_support_keeps_its_source_traversal_with_a_loss() {
     let result = decode(trimmed_nurbs_patch_file(CLOCKWISE_SQUARE, false));
@@ -271,9 +260,6 @@ fn inner_boundary_of_the_parameter_domain_runs_clockwise() {
     }
 }
 
-/// The read losses of the decode of `bytes` with the code
-/// `boundary-winding-unresolved`, and the closure checks of a support that
-/// the decode makes.
 fn band_read(bytes: Vec<u8>) -> (usize, usize) {
     super::super::winding::TURN_CLOSURE_CHECKS.with(|checks| checks.set(0));
     let result = crate::test_support::decode(bytes);
@@ -299,8 +285,6 @@ fn a_band_with_an_explicit_outer_ring_is_the_strip_between_its_rings() {
     );
 }
 
-/// With the outer-boundary flag zero, both rings keep their source
-/// traversal with an unresolved winding, and the reader checks no closure.
 #[test]
 fn a_band_with_no_outer_boundary_keeps_the_unresolved_winding() {
     assert_eq!(
@@ -309,9 +293,6 @@ fn a_band_with_no_outer_boundary_keeps_the_unresolved_winding() {
     );
 }
 
-/// A ring without a parameter curve has no image, so one ring is left to
-/// turn: both rings keep their source traversal with an unresolved winding,
-/// and the reader checks no closure.
 #[test]
 fn a_band_with_a_ring_without_a_parameter_curve_keeps_the_unresolved_winding() {
     assert_eq!(
@@ -320,16 +301,11 @@ fn a_band_with_a_ring_without_a_parameter_curve_keeps_the_unresolved_winding() {
     );
 }
 
-/// Where a boundary of the face has no parameter curve, the two rings bound
-/// no strip: all three boundaries keep their source traversal with an
-/// unresolved winding, and the reader checks no closure.
 #[test]
 fn a_band_with_a_hole_without_a_parameter_curve_keeps_the_unresolved_winding() {
     assert_eq!(band_read(ring_band_with_bare_hole_file(true)), (3, 0));
 }
 
-/// A face whose last boundary does not close is dropped with its geometry
-/// loss. The boundaries before it charge no unresolved winding.
 #[test]
 fn an_invalid_face_charges_no_unresolved_winding_for_its_valid_boundaries() {
     let result = crate::test_support::decode(ring_band_with_bare_hole_file(false));

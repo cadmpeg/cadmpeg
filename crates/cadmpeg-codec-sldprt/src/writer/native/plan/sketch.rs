@@ -172,15 +172,9 @@ struct Geometry<'a> {
     lines: Vec<Curve>,
     arcs: Vec<Curve>,
     handles: BTreeMap<&'a SketchEntityId, Operand>,
-    /// The point entity that is each role of each curve; `None` where several
-    /// are.
     roles: BTreeMap<(&'a SketchEntityId, u8), Option<usize>>,
-    /// The sketch coordinates of each point entity, whose records come first.
     positions: Vec<Point2>,
-    /// The point entities that disagree with a curve they define, past the
-    /// document's linear tolerance.
     moved: BTreeSet<usize>,
-    /// That tolerance, in metres.
     tolerance: f64,
 }
 
@@ -419,10 +413,7 @@ impl<'a> Geometry<'a> {
 }
 
 enum Rows<'a> {
-    /// Rows of the relation table. A coincidence that the shared point record
-    /// states has none.
     Relations(Vec<Relation>),
-    /// A dimension, with the parameter it holds.
     Dimension(Dimension, Option<&'a ParameterId>),
 }
 

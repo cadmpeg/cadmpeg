@@ -71,7 +71,6 @@ fn outside_curve(
     )
 }
 
-/// A curve outside the arrangement centred at `center`, of size 12 by 6.
 fn large_curve(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
     outside_curve(sketch, "large-curve", center, (6.0, 3.0))
 }

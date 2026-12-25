@@ -4,7 +4,6 @@ use super::OutputChain;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::test_support::history::delta_state;
 use std::collections::HashMap;
-/// A chain whose states hold the given body slots, newest first.
 fn history_with_bodies(bodies: [&[i64]; 3]) -> AsmHistory {
     let states = [(321, 2, Some(1)), (316, 1, Some(0)), (315, 0, None)]
         .into_iter()

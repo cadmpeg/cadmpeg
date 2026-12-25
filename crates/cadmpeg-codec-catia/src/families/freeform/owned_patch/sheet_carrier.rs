@@ -54,11 +54,9 @@ pub(super) enum Carrier<'a> {
     CachedTensor(&'a NurbsSurface),
     OwnedTensor(Box<NurbsSurface>),
     Extrusion(Box<NurbsSurface>),
-    /// A profile about an axis. `turn` states the angle over the native V.
     Revolution {
         surface: Box<NurbsSurface>,
         turn: RationalArc,
-        /// Whether the profile is a fit.
         fitted: bool,
     },
     OffsetTensor(&'a NurbsSurface, [[f64; 2]; 2], f64),

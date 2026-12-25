@@ -26,9 +26,7 @@ enum Curve<'a> {
 }
 
 enum Ends {
-    /// A curve with two ends.
     Two(Point3, Point3),
-    /// A curve that closes on itself.
     Closed,
 }
 

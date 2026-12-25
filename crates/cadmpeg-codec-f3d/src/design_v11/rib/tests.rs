@@ -89,8 +89,6 @@ fn a_parameter_of_its_role_states_the_thickness_and_another_role_leaves_it_unsta
     assert_eq!(rib.thickness, None);
 }
 
-/// A Rib whose draft-angle and root-fillet owners store `draft` and
-/// `fillet`, where `None` leaves the owner out.
 fn finished(draft: Option<f64>, fillet: Option<f64>) -> Document {
     let owners = [(120, Some(0.2)), (121, draft), (122, fillet)]
         .into_iter()
@@ -115,8 +113,6 @@ fn finish_note(stated: &crate::design_v11::body::tests::Stated) -> Option<&str> 
 const DRAFT_NOTE: &str = "the draft angle of owner record 121";
 const FILLET_NOTE: &str = "the root fillet radius of owner record 122";
 
-/// `document` with a parameter of `role` that owner record `record` holds,
-/// defined by the literal `text` and caching `value`.
 fn literal_placed(
     document: Document,
     role: &str,

@@ -94,8 +94,6 @@ pub(crate) struct Form {
     pub(crate) class_tag: [u8; 3],
 }
 
-/// The placement that the 404-byte frame names: the equal transform before
-/// the occurrence-role GUID and the placement marker.
 pub(crate) fn shifted_matrix_carrier() -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"298", 10);
@@ -282,7 +280,6 @@ pub(crate) fn exact(
     .unwrap()
 }
 
-/// The byte length of the LP-UTF16 occurrence role.
 pub(crate) const LP_ROLE_LENGTH: usize = 4 + 2 * ROLE.len();
 
 pub(crate) fn compact_carrier_matrix_at(carrier: &[u8]) -> usize {

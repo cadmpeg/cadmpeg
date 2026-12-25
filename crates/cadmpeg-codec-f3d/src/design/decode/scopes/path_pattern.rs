@@ -24,10 +24,7 @@ struct SettingsFrame {
     index: u32,
     at: usize,
     controls_at: usize,
-    /// Both owners stand before the seed group.
     reordered: bool,
-    /// The lists or the owner references do not agree with the place of the
-    /// controls.
     assumed: bool,
 }
 
@@ -231,9 +228,6 @@ fn record_frames_of_type<'a>(
     })
 }
 
-/// Header offset of the frame of `record_index` whose class tag names the
-/// type GUID. That frame must be unique, carry `version`, and be the first one
-/// of its record index.
 fn typed_record(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

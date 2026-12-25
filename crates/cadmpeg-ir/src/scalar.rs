@@ -135,7 +135,6 @@ impl From<FiniteBinary32> for f32 {
 }
 
 impl From<FiniteBinary32> for FiniteReal {
-    /// Widen an admitted finite binary32 value without another admission.
     fn from(value: FiniteBinary32) -> Self {
         Self(f64::from(value.get()))
     }
@@ -168,7 +167,6 @@ impl UnitBinary32 {
 }
 
 impl From<UnitBinary32> for Fraction {
-    /// Widen an admitted binary32 fraction without another admission.
     fn from(value: UnitBinary32) -> Self {
         Self(f64::from(value.get()))
     }
@@ -805,11 +803,6 @@ impl FiniteReal {
         ))
     }
 
-    /// `exp(-|self|)` and `(1 + exp(-|self|)²)²`, the tail and the squared
-    /// denominator of the hyperbolic tangent's derivative. The tail lies in
-    /// `[0, 1]`, so the denominator lies in `[1, 4]` and nothing is checked.
-    /// The route lives beside [`FiniteReal`] because only this module
-    /// constructs a nonzero value.
     pub(crate) fn hyperbolic_tail(self) -> (f64, NonZeroReal) {
         let tail = (-self.0.abs()).portable_exp();
         (tail, NonZeroReal((1.0 + tail * tail).powi(2)))
@@ -819,7 +812,6 @@ impl FiniteReal {
         NonZeroReal(self.0.portable_hypot(1.0))
     }
 
-    /// `exp(-|self|)` and `1 + exp(-|self|)^2`; the sum is in `[1, 2]`.
     pub(crate) fn hyperbolic_tail_unit_sum(self) -> (f64, NonZeroReal) {
         let tail = (-self.0.abs()).portable_exp();
         (tail, NonZeroReal(1.0 + tail * tail))
@@ -1178,14 +1170,6 @@ impl crate::units::FiniteVector3 {
         ))
     }
 
-    /// The unit direction, and the factors `[scale, scale, scale, length³]`
-    /// of the cubed length, where `scale` is the largest component magnitude
-    /// and `length` the norm of the components over it; none for the zero
-    /// vector.
-    ///
-    /// The scale of a nonzero vector is nonzero and finite. Each component
-    /// over it lies in `[-1, 1]` and the largest is `±1` exactly, so `length`
-    /// lies in `[1, √3]` and its cube in `[1, 3√3]`: nothing is checked.
     #[must_use]
     pub(crate) fn unit_with_cubed_length(self) -> Option<(crate::math::Vector3, [NonZeroReal; 4])> {
         let unit = self.unit_nonzero()?;
@@ -1213,12 +1197,6 @@ impl crate::units::FinitePoint2 {
     }
 }
 
-/// A real value or an infinity, never NaN.
-///
-/// The hypotenuse of two finite values, a finite value or an infinity over a
-/// nonzero finite length, and a finite length subtracted from one of these
-/// are all finite or infinite. The four-quadrant arctangent of two such values is
-/// finite, so it needs no check.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ExtendedReal(f64);
 
@@ -1227,7 +1205,6 @@ impl ExtendedReal {
         Self(value.0)
     }
 
-    /// Admit a value that is not NaN.
     pub(crate) fn new(value: f64) -> Option<Self> {
         (!value.is_nan()).then_some(Self(value))
     }
@@ -1240,7 +1217,6 @@ impl ExtendedReal {
         Self(origin.0 - scale.0 * step.0)
     }
 
-    /// The hypotenuse `hypot(x, y)` of two finite values: finite or `+inf`.
     pub(crate) fn hypot(x: FiniteReal, y: FiniteReal) -> Self {
         Self(x.0.portable_hypot(y.0))
     }
@@ -1260,18 +1236,14 @@ impl ExtendedReal {
         Self(self.0 / divisor.0)
     }
 
-    /// The four-quadrant arctangent of `self / x`, an angle in `[-π, π]`.
     pub(crate) fn atan2(self, x: Self) -> FiniteReal {
         FiniteReal(self.0.portable_atan2(x.0))
     }
 }
 
 pub(crate) enum SegmentPosition {
-    /// The value lies outside the segment.
     Outside,
-    /// The bounds are equal: the segment has zero width.
     Degenerate,
-    /// The value lies at this fraction of the segment, in `[0, 1]`.
     Within(FiniteReal),
 }
 
@@ -1323,14 +1295,6 @@ impl BeyondUnit {
 }
 
 impl PositiveReal {
-    /// `sqrt((1 - self) * (1 + self))` for a value below one, and none
-    /// otherwise.
-    ///
-    /// Below one each factor is at least `2^-53`: `1 - self` is exact from
-    /// one half on and at least one half before it. The product is normal and
-    /// at most one, so the root is positive and finite and nothing is
-    /// checked. The route lives beside [`FiniteReal`] because only this
-    /// module constructs one.
     pub(crate) fn unit_complement_root(self) -> Option<Self> {
         (self.0 < 1.0).then(|| Self(((1.0 - self.0) * (1.0 + self.0)).sqrt()))
     }

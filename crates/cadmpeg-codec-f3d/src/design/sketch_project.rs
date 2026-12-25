@@ -1197,11 +1197,6 @@ pub(crate) fn project_spatial_sketch_constraints(
 #[cfg(test)]
 mod tests;
 
-/// Local work cap for the closed-profile chain search of one spatial sketch.
-///
-/// Each chain step scans every unused open edge, so the search is quadratic
-/// in the sketch's open edges. An exhausted cap leaves the sketch with no
-/// derived profiles.
 pub(crate) const SPATIAL_PROFILE_SEARCH_WORK: usize = 1 << 24;
 
 #[derive(Debug, Clone, Copy)]

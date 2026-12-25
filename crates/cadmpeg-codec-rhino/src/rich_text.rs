@@ -89,7 +89,6 @@ fn stacked_fractions(text: &str) -> String {
 #[derive(Clone, Copy)]
 struct Group {
     hidden: bool,
-    /// How many characters follow a Unicode character in its place.
     skip: usize,
 }
 
@@ -97,7 +96,6 @@ struct Reader<'a> {
     rest: std::iter::Peekable<std::str::Chars<'a>>,
     plain: String,
     groups: Vec<Group>,
-    /// The fallback characters that are still to skip.
     fallback: usize,
     high_surrogate: Option<u16>,
     western: bool,

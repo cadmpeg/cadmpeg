@@ -67,8 +67,6 @@ fn datum_operation(scan: &crate::container::ContainerScan<'_>, feature_id: u32) 
     )
 }
 
-/// A scan of feature 4 with one definition whose `local_sys` turns the first
-/// axis of the model frame by `skew` toward the third.
 fn skewed_local_system_scan(skew: f64) -> crate::container::ContainerScan<'static> {
     use crate::feature::definitions::{
         FeatureParameterFrame, FeatureParameterFrameKind, FeatureParameterFrameOwner,

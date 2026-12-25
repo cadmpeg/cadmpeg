@@ -198,12 +198,6 @@ pub(crate) fn container_only_dimension_companions<'a>(
     container_only
 }
 
-/// Project dimensional parameter companions into parameter-backed sketch
-/// constraints. Solved linear measurements use the source kernel's absolute
-/// resolution. Two-locus dimensions have neutral semantics; aggregate and
-/// role-dependent forms remain explicit native constraints.
-/// Also returns the typed-reference frames whose relation is not the companion
-/// relation of their parameter.
 pub(crate) fn project_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
@@ -242,11 +236,8 @@ pub(crate) struct RepeatedMeasure {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeasuredMembers {
-    /// The length of each line.
     Lines(usize),
-    /// The distance of each pair.
     Pairs(usize),
-    /// The distance of the two parallel carriers that hold the lines.
     CarrierLines(usize),
 }
 
@@ -265,10 +256,6 @@ impl std::fmt::Display for MeasuredMembers {
     }
 }
 
-/// Project the dimension constraints of `inputs`. The plain frames project as
-/// in a document whose typed-reference frames are not read. The constraints of
-/// the typed frames are then merged ([`merge_typed_frame_constraints`]).
-/// `spatial` holds the planar identities of the spatial sketches.
 fn project_read_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
@@ -359,9 +346,7 @@ fn project_read_dimension_constraints(
 #[derive(Default)]
 struct TypedFrames<'a> {
     ids: HashSet<&'a str>,
-    /// The frames that name one member at most.
     searched: HashSet<&'a str>,
-    /// The frames that name a member that their container does not own.
     foreign: HashSet<&'a str>,
 }
 
@@ -382,17 +367,6 @@ fn repeated_measure_members(
     }
 }
 
-/// Add to `constraints` the constraint of each frame of `typed` in `read` whose
-/// parameters have no constraint in `constraints` other than native ones and
-/// repeated measures, which it replaces. These constraints replace no repeated
-/// measure by themselves: an offset of a frame of `searched`, which names one
-/// curve and not the other, a constraint in another sketch than the repeated
-/// measure or in a sketch of `spatial`, and a constraint of a frame of
-/// `foreign`. Typed constraints that share an identity and differ, these
-/// included, are not added. A kept constraint with no driving state takes the
-/// driving state that `read` gives its parameter. Also returns the typed frames
-/// whose constraint differs from every kept constraint of its parameter, and
-/// those whose constraint replaces a repeated measure.
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
@@ -1909,12 +1883,6 @@ fn text_style(bytes: &[u8], parameter: &DesignParameter) -> Option<u8> {
     .then_some(style)
 }
 
-/// Resolve one direct presentation carrier only when its selected geometry
-/// measures the parameter value. Presentation operands are authoritative for
-/// selection, while the geometric check prevents a presentation record from
-/// assigning a nearby entity with the same source sketch.
-/// The definition of the one presentation frame among `frames` whose operand
-/// measurement equals the parameter.
 fn governing_presentation_definition<'a>(
     frames: impl Iterator<Item = &'a crate::records::dimensions::DesignDimensionPresentationFrame>,
     scope: &str,
@@ -2096,10 +2064,6 @@ fn tangent_entity_distance_definition(
     })
 }
 
-/// What a linear dimension between two entities measures, where `evaluated_mm`
-/// is that measurement: a horizontal or vertical distance of two points, a
-/// distance of a point or a line from a line, a radius difference of two
-/// concentric circles, or the distance of two points.
 fn linear_dimension_definition(
     entities: [&crate::design::sketches::SketchEntity; 2],
     evaluated_mm: f64,
@@ -4728,10 +4692,6 @@ fn indirect_angular_lines(
     Some((first.clone(), second.clone()))
 }
 
-/// The directional distance of a two-point `Linear Dimension*` annotation
-/// frame whose horizontal and vertical point distances both equal the
-/// parameter, selected by the coordinate the two annotation payload points
-/// share.
 fn oriented_annotation_point_dimension(
     frame: &DesignDimensionAnnotationFrame,
     [first, second]: [&crate::design::sketches::SketchEntity; 2],
@@ -4803,10 +4763,6 @@ fn oriented_annotation_point_dimension(
     }
 }
 
-/// The horizontal or vertical distance between two points that measures
-/// `evaluated_mm`. Where both directions measure it, the kind mask of the frame
-/// selects one. An aligned frame whose two points are `evaluated_mm` apart
-/// measures along the two points and has no directional distance.
 fn directional_point_dimension(
     entities: &[&crate::design::sketches::SketchEntity],
     evaluated_mm: f64,
@@ -4969,9 +4925,6 @@ fn recipe_dimension_candidate_entities(
     entities
 }
 
-/// Resolve an ambiguous recipe-backed directional distance through one
-/// detached point on the extension of an axis-aligned bounded line. The other
-/// measured point must be an endpoint of that same line.
 fn recipe_extension_point_dimension(
     candidates: &[crate::design::sketches::SketchConstraintDefinition],
     entities: &[crate::design::sketches::SketchEntity],

@@ -39,12 +39,10 @@ const EMPTY_BOX: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 0.0];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CageForm {
-    /// An `ON_SubD` object.
     Subd,
     /// An `ON_Mesh` of the control net that carries the cage as
     /// `ON_SubDMeshProxyUserData` (§7.2.6).
     MeshProxy,
-    /// An `ON_Mesh` of the control net only.
     ControlMesh,
 }
 

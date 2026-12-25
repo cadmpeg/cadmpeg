@@ -410,9 +410,6 @@ fn numbers_print_in_the_ecmascript_form() {
     assert!(expr::format_number(f64::NAN).is_err());
 }
 
-/// "A chain is a run of one left-associative level of the grammar … held as
-/// one node with its operands in source order", and "an `if` that is the
-/// last operand of an `if` is a further case of it".
 #[test]
 fn a_run_of_one_level_is_one_node_and_an_if_in_last_place_is_a_further_case() {
     let leaf = |index| Node::Reference(parameter_ref(index));

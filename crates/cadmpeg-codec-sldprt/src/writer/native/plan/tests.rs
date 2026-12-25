@@ -38,7 +38,6 @@ fn extrusions(plan: &Plan<'_>) -> Vec<Extrusion> {
         .collect()
 }
 
-/// The messages of the plan's losses, by code.
 fn losses(ir: &CadIr) -> Vec<(String, String)> {
     Plan::of(ir)
         .losses(ir)
@@ -99,8 +98,6 @@ fn an_extrusion_whose_result_the_design_does_not_state_is_written_stale() {
     );
 }
 
-/// The state of a root with an unstated rollback is the state after the
-/// extrusion in its child container.
 #[test]
 fn an_extrusion_in_a_nested_container_with_an_unstated_rollback_is_written_stale() {
     let mut ir = cube_with_extrusion();
@@ -259,7 +256,6 @@ fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
     );
 }
 
-/// A configuration of the root scope of `ir` that overrides nothing.
 fn configuration(ir: &CadIr, name: &str) -> DesignConfiguration {
     DesignConfiguration {
         unstated: None,
@@ -315,8 +311,6 @@ fn the_active_configuration_states_the_written_features() {
     assert_boss_left_out_because(&ir, "it is suppressed");
 }
 
-/// A sketch `One` of the line from (3, 0) to (10, 0), whose start is the
-/// point entity at (1, 0).
 fn line_with_a_start_point() -> CadIr {
     let mut ir = design::cube();
     design::push_sketch(

@@ -112,7 +112,6 @@ fn the_active_row_supplies_the_suppression_that_the_records_do_not_store() {
     }
 }
 
-/// The name of the feature of `scope` and whether a loss names it composed.
 fn named(scope: DesignParameterScope) -> (String, bool) {
     let scopes = [scope];
     let timelines = synthetic_feature_timelines(&scopes);
@@ -163,8 +162,6 @@ fn an_assembly_item_takes_the_name_of_its_relation_record() {
     assert_eq!(named(joint), ("Hinge".to_owned(), false));
 }
 
-/// The thread companion of a Hole takes a position after the Hole. The items
-/// after it keep their order, also one without a scope.
 #[test]
 fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
     use crate::records::feature::scope::DesignScopePayload;

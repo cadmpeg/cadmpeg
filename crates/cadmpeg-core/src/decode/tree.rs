@@ -379,17 +379,10 @@ pub struct XmlNote {
 struct XmlPlan {
     /// The most nodes roxmltree makes.
     nodes: u64,
-    /// The bytes the parse holds and spends, with the analysis and the
-    /// scan's prefix set.
     cost: u64,
-    /// The bytes the DOCTYPE analysis holds.
     analysis: u64,
-    /// Distinct namespace prefixes.
     prefixes: u64,
-    /// Attributes, namespace declarations included, and distinct namespace
-    /// prefixes.
     entities: u64,
-    /// The nesting levels the parse reaches.
     depth: u64,
     /// Whether the text has a DOCTYPE, which roxmltree then reads.
     doctype: bool,
@@ -480,7 +473,6 @@ fn plan_xml<E>(
 #[derive(Clone, Copy)]
 enum TreeNeed {
     Bytes(u64),
-    /// The bound passes `u64`.
     Unbounded,
 }
 
@@ -511,14 +503,11 @@ struct XmlCounts {
     less_than: u64,
     /// `=` anywhere in the text. roxmltree reserves one attribute for each.
     equals: u64,
-    /// `=` outside quoted values in tags, one per attribute.
     attributes: u64,
-    /// The most attributes in one tag.
     tag_attributes: u64,
     /// The attribute pairs of each tag, summed. roxmltree compares each
     /// attribute with the earlier attributes of its tag.
     attribute_pairs: u128,
-    /// `xmlns` outside quoted values in tags, one per namespace declaration.
     declarations: u64,
     /// The deepest node, counted as roxmltree counts ancestors: the root
     /// element is one, and an element, text, CDATA, comment or instruction
@@ -530,10 +519,7 @@ struct XmlCounts {
     /// reference, a carriage return or CDATA, and a value with a reference,
     /// a tab or a line break.
     copies: u64,
-    /// The source bytes of those texts and values.
     copied: u64,
-    /// Whether the text closes each element it opens, and no other, and
-    /// ends outside markup.
     balanced: bool,
 }
 
@@ -579,7 +565,6 @@ struct XmlExpansion {
     lookups: u64,
     /// Entity declarations roxmltree stores.
     declared: u64,
-    /// Bytes the DOCTYPE analysis holds.
     analysis: u64,
     /// Whether expansions add attributes past roxmltree's reservation.
     attributes: bool,
@@ -587,10 +572,7 @@ struct XmlExpansion {
 
 struct XmlScope {
     range: Range<usize>,
-    /// A DOCTYPE inside `range`, of which only `<` and `=` count.
     skip: Range<usize>,
-    /// Elements open where the scan starts: none in a document, one in an
-    /// entity value, which expands inside an element.
     open: u64,
 }
 
@@ -857,9 +839,7 @@ fn xml_parse_cost(
 #[derive(Default)]
 struct JsonShape {
     depth: u64,
-    /// Array elements and the root value.
     values: u64,
-    /// Object members.
     members: u64,
     maps: u64,
     strings: u64,
@@ -1400,7 +1380,6 @@ mod tests {
         });
     }
 
-    /// A session with no root input, as an encode opens, under `limits`.
     fn with_session<T>(
         limits: impl FnOnce(&mut DecodePolicy),
         run: impl FnOnce(&DecodeContext<'_>) -> T,

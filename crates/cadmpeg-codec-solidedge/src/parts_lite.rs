@@ -35,8 +35,6 @@ pub(crate) enum OlderRole {
 
 const NAME_LIMIT: usize = 255;
 
-/// The body entries by body identifier. A repeated identifier keeps its
-/// first entry.
 pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
     let mut states = BTreeMap::new();
     let mut from = 0;
@@ -54,11 +52,8 @@ pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesignEntries {
-    /// The stream holds no body entry.
     Absent,
-    /// The one body entry states the first design body.
     Sole,
-    /// The entries state another body, or one of them does not read.
     Unproved,
 }
 

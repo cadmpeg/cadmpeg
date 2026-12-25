@@ -139,8 +139,6 @@ fn only_the_set_with_index_2_states_the_document_units() {
     );
 }
 
-/// Builds a type-5 property record whose value is `text` padded with
-/// `pad_units` extra UTF-16LE NUL code units.
 fn text_record(name: &str, raw_value: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let name_units: Vec<u8> = name

@@ -393,10 +393,6 @@ fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
     assert_eq!(parameters[0].value, Some(ParameterValue::Integer(4)));
 }
 
-/// The direction pick targets of a pattern whose two direction records have
-/// selection kind `kind` and name `identities`, in a stream whose origin axes
-/// are the identities 40, 41, and 42, with the operands `entities`; whether
-/// the layout is native, and whether a direction record disagrees.
 fn direction_targets(
     identities: [Option<u64>; 2],
     kind: u32,
@@ -551,7 +547,6 @@ fn a_distance_without_distribution_is_charged_once_for_both_runs() {
     }
 }
 
-/// The skipped instances of a pattern that stores the suppressed `keys`.
 fn skipped(counts: [u32; 2], symmetric: bool, keys: Vec<u32>) -> Vec<Vec<i32>> {
     let mut scope = scope(counts, [1.0, 1.0], 8, symmetric);
     let construction = stored(&mut scope);
@@ -737,7 +732,6 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
     }
 }
 
-/// Give `scope` a run of copies with `keys`, and place the occurrences `held`.
 fn list_components(scope: &mut DesignParameterScope, seeds: usize, keys: &[u32], held: &[&str]) {
     use crate::records::feature::patterns::{
         DesignComponentPatternCopy, DesignComponentPatternInstance, DesignComponentPatternRun,
@@ -767,7 +761,6 @@ fn list_components(scope: &mut DesignParameterScope, seeds: usize, keys: &[u32],
     scope.placed_occurrences = Some(placed);
 }
 
-/// The index and the occurrences of each instance of a component pattern.
 fn component_instances_of(operation: &FeatureOperation) -> Vec<(Vec<i32>, Vec<OccurrenceId>)> {
     let FeatureOperation::ComponentPattern(pattern) = operation else {
         panic!("component pattern");
@@ -781,7 +774,6 @@ fn component_instances_of(operation: &FeatureOperation) -> Vec<(Vec<i32>, Vec<Oc
 
 #[test]
 fn the_keys_of_a_component_pattern_place_its_copies_on_the_grid() {
-    // Keys 2, 3 and 5 are the positions [0, 1], [1, 0] and [1, 1].
     let held = ["seed", "a", "b", "c"];
     let mut listed = scope([2, 2], [1.0, 1.0], 8, false);
     list_components(&mut listed, 1, &[2, 3, 5], &held);
@@ -796,7 +788,6 @@ fn the_keys_of_a_component_pattern_place_its_copies_on_the_grid() {
             (vec![1, 1], vec![occurrence("c")])
         ]
     );
-    // A key past the counts gives no instance.
     list_components(&mut listed, 1, &[2, 3, 6], &held);
     let stated = document(listed).occurrences(&held).stated();
     assert_eq!(component_instances_of(&stated.operation).len(), 2);
@@ -845,15 +836,12 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
             (vec![2], vec![occurrence("b")])
         ]
     );
-    // A copy at a suppressed position is charged.
     let mut listed = circular_with(3, std::f64::consts::TAU, Some((false, vec![3])), false);
     list_components(&mut listed, 1, &[2, 3], &held);
     let stated = Document::new([listed]).occurrences(&held).stated();
     assert!(stated.lost("a suppressed instance"));
 }
 
-/// The pattern tells its copies apart, so the assumed sense of travel decides
-/// where each one stands, except at half a turn from the seed.
 #[test]
 fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
     use super::super::body::tests::{circular_with, noted_with};
@@ -886,7 +874,6 @@ fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
         (2, 360.0, false, vec![2], false),
         (2, 180.0, false, vec![2], false),
         (4, 360.0, false, vec![3], false),
-        // The keys of a symmetric full turn give no place.
         (4, 360.0, true, vec![2, 3, 4], false),
     ] {
         let label = format!("{count} over {degrees}, {symmetric}, {keys:?}");
@@ -896,7 +883,6 @@ fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
         let alternate = noted_with(&pattern, code, "alternate between the two sides");
         assert_eq!(alternate, symmetric && charged, "{label}");
     }
-    // Copies that no occurrence of the design holds have no place.
     assert!(!stated(4, 360.0, false, &[2, 3, 4], false).noted(code));
 }
 

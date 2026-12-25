@@ -16,11 +16,8 @@ const GEOMETRY_EXTENSION: &str = ".ol";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberRole {
-    /// The `.pvs` structure member.
     Structure,
-    /// An `.ol` geometry member.
     Geometry,
-    /// Any other member.
     Other,
 }
 
@@ -59,7 +56,6 @@ fn has_extension(name: &str, extension: &str) -> bool {
 pub(crate) struct Package<'a> {
     root: View<'a>,
     archive: ArchiveSnapshot<'a>,
-    /// Names of every member.
     names: BTreeSet<String>,
     structure: String,
     geometry: Vec<String>,

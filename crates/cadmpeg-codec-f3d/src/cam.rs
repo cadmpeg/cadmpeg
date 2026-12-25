@@ -130,9 +130,7 @@ fn unrecognised_form(node: XmlNode<'_>) -> bool {
 }
 
 struct Index<'a> {
-    /// The archive entry of the document.
     member: String,
-    /// Local descendant elements of each record, in document order.
     locals: HashMap<usize, Vec<XmlNode<'a>>>,
     setup: Vec<bool>,
     setup_ancestor: Vec<Option<XmlNode<'a>>>,
@@ -195,7 +193,6 @@ impl<'a> Index<'a> {
         })
     }
 
-    /// What a note calls `node`: its document, element and text offset.
     fn place(&self, node: XmlNode<'_>) -> String {
         format!(
             "CAM document {}, <{}> at offset {}",
@@ -246,10 +243,6 @@ fn literal_suffix(expression: &str) -> Option<&str> {
     (!expression[split..].is_empty()).then_some(&expression[split..])
 }
 
-/// The unit of a parameter's `value`, from the unit suffix of its `expression`
-/// literal. The suffix states the unit the user typed (`mm`, `cm`, `in`; `mmpm`,
-/// `cmpm`, `inpm`; `rpm`); `value` is always in millimeters, millimeters per
-/// minute, or revolutions per minute. Any other suffix names no unit.
 fn expression_unit(expression: &str) -> Option<&'static str> {
     match literal_suffix(expression)? {
         "mm" | "cm" | "in" => Some("mm"),

@@ -728,9 +728,6 @@ fn tangent_group_holding_every_ray_at_a_node_orders_by_curvature() {
     }
 }
 
-/// Identity decides a tie when the stored directions differ inside the
-/// tolerance. The directions here sort opposite to identity. The last case has
-/// no ray outside the tie.
 #[test]
 fn equal_curvature_ties_order_by_identity_over_angle() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-identity").expect("valid sketch ID");

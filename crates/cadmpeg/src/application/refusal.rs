@@ -23,14 +23,11 @@ use serde::Serialize;
 
 #[derive(Debug)]
 pub(crate) enum ApplicationError {
-    /// A modeled conversion policy or capability refusal.
     Refusal(Box<ConversionRefusal>),
-    /// A refusal after an input load completed.
     RefusalWithLoad {
         refusal: Box<ConversionRefusal>,
         load: Box<super::document::OwnedLoadReports>,
     },
-    /// Filesystem, I/O, malformed implementation, or artifact failure.
     Operational(anyhow::Error),
 }
 
@@ -234,37 +231,21 @@ impl ApplicationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RefusalCode {
-    /// A resource policy or allocator refused an operation.
     ResourceLimit,
-    /// Native input decoding failed with a classified codec error.
     DecodeFailed,
-    /// The input was identified but its dialect has no decode grammar.
     UnsupportedDialect,
-    /// The decode's strictness refused a loss of its report.
     StrictDecodeRejected,
-    /// `cadmpeg check` found errors.
     CheckFailed,
-    /// The write's strictness refused a loss of the export report.
     StrictExportRejected,
-    /// The measurement's strictness refused a loss of its report.
     StrictMeasureRejected,
-    /// The measured state is not current.
     StaleStateRejected,
-    /// The encoder cannot write the dialect `--to` named.
     UnsupportedTarget,
-    /// The document records less of its source than measurement needs.
     InsufficientDepth,
-    /// The selected format has no encoder in this build.
     UnsupportedOutputFormat,
-    /// The writer failed while it planned the output.
     EncodeFailed,
-    /// Binary container would stream to stdout without `--binary-stdout`.
     BinaryStdoutRejected,
-    /// An edit helper refused the requested change.
     EditRejected,
-    /// The target writes evaluated geometry and cannot persist a parameter edit.
     EditRequiresHistory,
-    /// The target's construction history is not verified for cache-free edit reopen.
     EditTargetUnverified,
 }
 
@@ -319,17 +300,11 @@ impl Serialize for RefusalCode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RefusalStage {
-    /// Input resolved but conversion planning rejected the request.
     Plan,
-    /// Input acquisition or decode refused.
     Decode,
-    /// Validation refused.
     Check,
-    /// Export loss policy or artifact emission refused.
     Export,
-    /// Measurement of a loaded document refused.
     Measure,
-    /// A parametric edit refused.
     Edit,
 }
 
@@ -354,125 +329,70 @@ impl Serialize for RefusalStage {
 
 #[derive(Debug)]
 pub(crate) enum ConversionRefusal {
-    /// An operation exhausted a policy budget or failed to allocate.
     ResourceLimit {
-        /// Original resource evidence from the operation that refused.
         limit: ResourceLimit,
-        /// Workflow stage that made the resource request.
         stage: RefusalStage,
     },
-    /// Native input decoding failed before a document could be produced.
     DecodeFailed {
-        /// Human-readable message.
         message: String,
     },
-    /// Input identity was recovered before the codec refused its dialect.
     UnsupportedDialect {
-        /// Every format layer identified before refusal.
         dialects: Box<DialectLayers>,
-        /// Codec-owned reason no decode grammar can admit it.
         reason: String,
     },
-    /// Decode completed, and the decode's strictness refused a loss in its
-    /// report.
     StrictDecodeRejected {
-        /// Completed decode report bound to the loss that caused refusal.
         rejection: cadmpeg_ir::codec::StrictDecodeRejection,
     },
-    /// A CADIR read completed, but the caller's decode strictness refused an
-    /// entry of its report.
     StrictReadRejected {
-        /// The completed read report.
         report: DecodeReport,
-        /// The index of the entry that refused the read.
         entry: usize,
     },
-    /// `cadmpeg check` found errors.
     CheckFailed {
-        /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
-        /// Validation report available for an optional `--report`.
         validation: ValidationReport,
     },
-    /// Export planning completed, and the write's strictness refused a loss
-    /// in its report.
     StrictExportRejected {
-        /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
-        /// Validation report of a check that ran to its end.
         validation: Option<ValidationReport>,
-        /// Completed export report bound to the loss that caused refusal.
         rejection: Box<StrictWriteRejection>,
     },
-    /// The measurement completed, and its strictness refused a loss in its
-    /// report.
     StrictMeasureRejected {
-        /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
-        /// The loss that caused refusal.
         loss: Box<LossNote>,
     },
-    /// The selected state, or a current state under `--reject-stale`, is not
-    /// current.
     StaleStateRejected {
-        /// Human-readable message.
         message: String,
-        /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
     },
-    /// The command-line target cannot select a writable output format.
     UnsupportedOutputFormat {
-        /// Human-readable selection failure.
         message: String,
     },
-    /// The encoder could not resolve or deliver the requested target.
     UnsupportedTarget {
-        /// Typed request state and the encoder's structured catalog.
         refusal: Box<TargetRefusal>,
-        /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
-        /// Validation report of a check that ran to its end.
         validation: Option<ValidationReport>,
     },
-    /// The writer failed while it planned the output.
     EncodeFailed {
-        /// The writer's failure.
         failure: WriterFailure,
-        /// The features whose states an edit before the write invalidated,
-        /// by name, when the document was edited.
         edited_features: Option<Vec<String>>,
-        /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
-        /// Validation report of a check that ran to its end.
         validation: Option<ValidationReport>,
     },
-    /// Binary container would write to stdout without an override.
     BinaryStdoutRejected {
-        /// Human-readable message.
         message: String,
     },
-    /// The document records less of its source than measurement needs.
     InsufficientMeasureDepth {
-        /// The input that records too little, where a command reads more than one.
         input: Option<String>,
-        /// The depth measurement needs and the depth the document records.
         depth: DepthReport,
-        /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
     },
-    /// An edit helper refused the requested change.
     EditRejected {
-        /// The edit helper's message.
         message: String,
     },
-    /// `--set` on a target that writes evaluated geometry only.
     EditRequiresHistory {
-        /// The target format, named as evaluated-geometry-only.
         message: String,
     },
-    /// `--set` or `--config` on a target whose cache-free edit reopen is unverified.
     EditTargetUnverified {
-        /// The fixed refusal message.
         message: String,
     },
 }
@@ -489,13 +409,9 @@ pub(crate) struct RefusalReport<'a> {
 
 #[derive(Debug)]
 pub(crate) struct RefusalEvidence<'a> {
-    /// Stable code for the report envelope and tests.
     code: RefusalCode,
-    /// Presentation message for stderr and `refusal.message`.
     pub(super) message: Cow<'a, str>,
-    /// Typed evidence the refusal carries beyond its message.
     detail: Option<RefusalDetail<'a>>,
-    /// Reports completed before the refusal, for an optional `--report`.
     pub(crate) reports: RefusalReports<'a>,
 }
 

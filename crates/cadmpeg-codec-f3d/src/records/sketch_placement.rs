@@ -238,8 +238,6 @@ pub(crate) enum DesignSketchFrameForm {
     MemberExplicit {
         paired_byte_offset: u64,
         transform: SketchPlacementMatrix,
-        /// The closing head reference carries an inline type GUID, making
-        /// the frame forty bytes longer.
         typed_reference: bool,
     },
 }

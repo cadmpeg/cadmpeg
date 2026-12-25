@@ -19,9 +19,7 @@ use crate::part21::{Instance, Part21, Value};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Configurations {
-    /// The name of each configuration, in list order.
     names: Vec<String>,
-    /// The name of the active configuration.
     active: Option<String>,
 }
 
@@ -53,9 +51,7 @@ pub(crate) fn stated(part: &Part21) -> Option<Configurations> {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Component {
-    /// What the file states, or `None` where its configurations do not read.
     stated: Option<Configurations>,
-    /// The design configurations of the definition, with their names.
     local: Vec<(String, ConfigurationId)>,
 }
 

@@ -342,10 +342,6 @@ fn b2_torus_parser_gates_the_axis_by_the_componentwise_right_handed_cross_produc
     assert_eq!(torus.frame.axis().get(), [quarter, quarter, 1.0]);
 }
 
-/// Each three-direction frame is admitted when the record is read only when
-/// its transverse directions are perpendicular to `1e-12`. The second
-/// transverse direction `(2e-12, 1, 0)` keeps the cross product with
-/// `(1, 0, 0)` equal to the axis `(0, 0, 1)`.
 #[test]
 fn b2_frames_refuse_transverse_directions_that_are_not_perpendicular() {
     let skew = 2.0e-12;

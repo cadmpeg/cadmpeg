@@ -349,12 +349,6 @@ impl PlanarSegment {
         }
     }
 
-    /// The signed crossings of the ray from `point` along `u` with the
-    /// segment. An arc has those of its chord, and a turn about a point in the
-    /// cap between the chord and the arc. A point level with the chord has the
-    /// same sum on both sides of it. The rule needs no angle of the point, so
-    /// that the arc and its neighbours take a ray through their common end
-    /// alike.
     fn ray_winding(&self, point: Point2) -> i32 {
         let (start, end) = self.ends();
         let Self::Arc {
@@ -380,7 +374,6 @@ impl PlanarSegment {
         if end.v <= point.v && point.v < start.v {
             return turn.min(0);
         }
-        // A point level with a horizontal chord counts as above it.
         let left_of_chord = match orientation(start, end, point) {
             Some(Ordering::Greater) => true,
             Some(Ordering::Less) => false,
@@ -416,8 +409,6 @@ pub fn loop_winding(point: Point2, segments: impl IntoIterator<Item = PlanarSegm
     winding
 }
 
-/// The signed crossings of the ray from `point` along `u` with the line from
-/// `start` to `end`.
 fn chord_ray_winding(point: Point2, start: Point2, end: Point2) -> i32 {
     if !ray_crosses(point, start, end) {
         0
@@ -473,7 +464,6 @@ fn is_full_turn(sweep: f64) -> bool {
     sweep.abs() >= TAU - EPS_FULL_TURN
 }
 
-/// Whether the arc from `start` to `end` passes `angle`.
 fn passes_angle(angle: f64, start: f64, end: f64) -> bool {
     is_full_turn(end - start) || directed_angle_parameter(angle, start, end).is_some()
 }

@@ -79,16 +79,11 @@ pub fn final_pcurve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<P
 
 struct PcurveBlock {
     pcurve: PcurveNurbs,
-    /// The degree; the closure follows it.
     degree: usize,
-    /// The value and multiplicity pairs of the knots.
     knots: Range<usize>,
-    /// The doubles of the control points, up to the end of the block.
     controls: Range<usize>,
 }
 
-/// Decode a 2D `nubs`/`nurbs` pcurve block at token `marker_pos`, returning
-/// the pcurve and the token index just past the block.
 pub(super) fn pcurve_block_with_end(
     toks: &[Token],
     marker_pos: usize,

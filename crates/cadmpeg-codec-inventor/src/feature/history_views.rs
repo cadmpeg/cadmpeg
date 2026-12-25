@@ -37,14 +37,9 @@ pub(crate) const MAX_STATE_VIEW_WORK: usize = 1 << 21;
 pub(crate) const MAX_STATE_VIEW_MODELS: usize = 4;
 
 pub(crate) enum StateModel {
-    /// The state decoded.
     Model(Box<InspectionGeometry>),
-    /// No state lists the feature, or the carrier has no archive to read.
     Unavailable,
-    /// The state lists the feature, and it does not materialize, decode or
-    /// transfer.
     Failed,
-    /// The state view reached a work or decode resource limit.
     Bounded(StateLimit),
 }
 
@@ -241,9 +236,7 @@ fn admit_view(ctx: &DecodeContext<'_>, evidence: &InspectionGeometry) -> Result<
 
 pub(crate) enum Decoded<T> {
     Scratch(T),
-    /// The state does not materialize, decode or transfer.
     Failed,
-    /// The decode reached a resource limit.
     Bounded(ResourceLimit),
 }
 
@@ -268,7 +261,6 @@ fn decode_scratch<T>(
     })
 }
 
-/// Materialize a state's record table for a bounded scratch read.
 pub(super) fn with_state_table<T>(
     ctx: &DecodeContext<'_>,
     archive: &HashMap<i64, Record>,

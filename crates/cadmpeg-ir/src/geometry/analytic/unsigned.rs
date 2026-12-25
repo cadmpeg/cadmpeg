@@ -76,8 +76,6 @@ impl ConeSurface {
         }
     }
 
-    /// The cone with its half angle in `[0, π/2]`. Reversing the axis and the
-    /// angle keeps the points, at `(-u, -v)`.
     fn unsigned(&self) -> Option<(Self, Option<UnsignedChart>)> {
         let angle = self.principal_half_angle();
         let reversed = angle < 0.0;
@@ -105,7 +103,6 @@ impl ConeSurface {
 }
 
 impl SphereSurface {
-    /// The sphere of positive radius, at `(u + π, -v)`.
     fn unsigned(&self) -> Option<(Self, UnsignedChart)> {
         let chart = UnsignedChart {
             sign: [1.0, -1.0],
@@ -117,9 +114,6 @@ impl SphereSurface {
 }
 
 impl TorusSurface {
-    /// The torus of positive tube radius in the standard parameter frame. A
-    /// negative tube radius moves the points to `(u, v + π)`, a reversed frame
-    /// to `(u + π, π - v)`, and both to `(u + π, 2π - v)`.
     fn unsigned(&self) -> Option<(Self, UnsignedChart)> {
         let (sign, offset) = match (
             self.parameter_frame_reversed(),

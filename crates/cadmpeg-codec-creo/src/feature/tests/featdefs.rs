@@ -482,7 +482,6 @@ fn scan_decodes_counted_featdefs_constraint_relations() {
     );
 }
 
-/// The one frame of the one definition that a `FeatDefs` section holds.
 fn single_section_frame(payload: Vec<u8>) -> crate::feature::definitions::FeatureParameterFrame {
     let data = build_prt("c", &[("FeatDefs", payload)]);
     let scan = container::scan_bytes_ok(data);

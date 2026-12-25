@@ -238,8 +238,6 @@ fn history_visits_a_repeated_member_once() {
     assert_eq!(history.order, vec![7, 2, 11, 21]);
 }
 
-/// Root order: work plane 42, origin folder 41 holding work planes 40 and 44,
-/// then the base tree. Work plane 43 has no browser position.
 fn work_plane_inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
     use crate::feature::work_plane::tests::work_plane;
     let (mut inventory, sketches) = inventory();
@@ -455,9 +453,6 @@ fn origin_membership_wins_wherever_else_a_label_lists_the_item() {
     assert_eq!(placed.holder, WorkGeometryHolder::OriginFolder);
 }
 
-/// Seed 2, pattern 3, generated instance 8. The pattern label lists the
-/// instance only when `listed`. The document root places the instance only
-/// when `placed`.
 fn surface_extrusion_pattern(listed: bool, placed: bool, flags: u32) -> FeatureInventory {
     let surface = super::super::SURFACE_EXTRUSION_CLASS_ID;
     let rectangular = super::super::RECTANGULAR_PATTERN_CLASS_ID;

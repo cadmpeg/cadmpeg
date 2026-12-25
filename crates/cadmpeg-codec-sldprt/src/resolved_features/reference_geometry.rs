@@ -60,8 +60,6 @@ const EPS_REFERENCE_GEOMETRY_RECONCILE_REFERENCE_PLANE_FRAME_WITH_SOURCE_E9: f64
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_TWO_POINT_FRAME_E9: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12: f64 = 1e-12;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9: f64 = 1e-9;
-/// The sine of the angle whose cosine is `1 - 1e-9`: the normals of an offset
-/// plane and its reference.
 const OFFSET_REFERENCE_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 const EPS_OFFSET_REFERENCE_POSITION: f64 = 1e-8;
 const EPS_REFERENCE_GEOMETRY_COMPLETE_REFERENCE_AXIS_TRIAD_E12: f64 = 1e-12;
@@ -535,9 +533,6 @@ pub(super) fn reference_planes(
     Ok(planes)
 }
 
-/// The distance a `D1` display shows: a bare number in the document's length
-/// unit `unit` where the part states one, otherwise the literal as
-/// [`parse_dimension_display_length`] reads it.
 fn displayed_offset_distance(text: &str, unit: Option<UnitSymbol>) -> Option<Length> {
     let (Some(shown), Some(unit)) = (DisplayNumber::of(text), unit) else {
         return parse_dimension_display_length(text);

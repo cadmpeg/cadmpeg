@@ -61,11 +61,7 @@ type PendingRegion<'a> = (&'a Sketch, &'a SketchProfileRegion);
 
 enum StagedProfile {
     Ready(DesignSelectedProfile),
-    /// The profile of the next `count` pending regions.
-    Regions {
-        sketch: SketchId,
-        count: usize,
-    },
+    Regions { sketch: SketchId, count: usize },
 }
 
 pub(crate) fn read(
@@ -199,12 +195,10 @@ impl Selected {
         }
     }
 
-    /// Drop the faces of each group whose id `drops` holds.
     pub(crate) fn drop_faces(&mut self, drops: impl Fn(&str) -> bool) {
         self.groups.retain(|group, _| !drops(group));
     }
 
-    /// State the selections on the records.
     pub(crate) fn state(
         mut self,
         scopes: &mut [DesignParameterScope],

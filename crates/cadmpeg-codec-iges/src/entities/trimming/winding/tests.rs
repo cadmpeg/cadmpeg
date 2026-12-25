@@ -392,8 +392,6 @@ fn turning_boundaries_that_bound_no_one_strip_have_no_winding() {
     assert!(strip_windings(&[lower, turning(1, false, 0, false, [0.0, 0.0])], false).is_empty());
 }
 
-/// Two rings whose lowest and highest points do not both put one ring below
-/// the other touch or cross, and bound no strip.
 #[test]
 fn rings_that_are_not_both_lower_and_higher_have_no_winding() {
     let crossing = [
@@ -505,10 +503,6 @@ fn a_circular_arc_has_its_exact_extremes() {
     }
 }
 
-/// A span of degree three has each extreme between its control extreme and
-/// the extreme of its evaluated points. The cubic `v = 12t(1 − t)` reaches 3
-/// inside the hull bound 4. A ring at 3.5 lies above it, inside the hull
-/// bound, and the two rings have no winding; a ring at 5 is ordered.
 #[test]
 fn a_ring_of_degree_three_is_ordered_only_beyond_its_control_hull() {
     let cubic = curve(
@@ -552,7 +546,6 @@ fn a_ring_of_degree_three_is_ordered_only_beyond_its_control_hull() {
     );
 }
 
-/// Points sampled on each parameter curve to check its stated extremes.
 const SHAPE_SAMPLES: u32 = 1024;
 
 const SHAPE_SAMPLE_AGREEMENT: f64 = 1.0e-5;

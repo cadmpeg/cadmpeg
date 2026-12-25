@@ -131,7 +131,6 @@ impl<'a> Records<'a> {
             return None;
         }
         let (primary_id, secondary_id) = (record.u64_le()?, record.u64_le()?);
-        // The sense of a curve of an exterior loop, before two operands.
         (record.u32_le()? == 1).then_some(())?;
         record.skip(8)?;
         (record.u64_le()? == 0).then_some(())?;

@@ -1517,10 +1517,6 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
 
 #[test]
 fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
-    // A half circle of radius 100 mm on a plane, as the only support. The
-    // height of one fitted interval over its chord is 0.12 mm. The tangent at
-    // each end is the chord of the last interval, so the fit leaves the arc by
-    // the radius times the square of the interval over 16 there.
     const SEGMENTS: u16 = 256;
     let turn = std::f64::consts::PI;
     let mut tokens = vec![
@@ -1574,7 +1570,6 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
         Token::False,
         Token::SubtypeClose,
     ]);
-    // The two faces name surfaces that are not decoded.
     let (out, _, reach) = two_face_shared_edge_walk(
         ref_record(8, "unread", &[-1]),
         ref_record(9, "unread", &[-1]),

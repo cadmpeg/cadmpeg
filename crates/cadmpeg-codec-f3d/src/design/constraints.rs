@@ -706,8 +706,6 @@ fn exact_circular_pattern(
     }) {
         return None;
     }
-    // Relation ordinals do not classify center/seed/generated; partition by
-    // geometry when the member and returned id sets match.
     let mut member_ids = HashSet::new();
     for entity in members {
         member_ids.insert(entity.id());

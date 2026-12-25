@@ -84,8 +84,6 @@ fn a_container_owner_takes_the_component_definition_of_its_roster() {
     }
 }
 
-/// The design of the default roster with a second container before or after
-/// the first.
 fn beside(second: Container) -> [RosterDesign; 2] {
     [vec![NAMES_OWNER, second], vec![second, NAMES_OWNER]].map(|containers| RosterDesign {
         containers,

@@ -5,23 +5,18 @@ use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::NUBS_MARKER;
 use crate::test_support::carrier::put_int;
 
-/// The tokens of a fixture record.
 fn tokens(bytes: &[u8], int_width: RefWidth) -> crate::sab::TokenSlice {
     crate::nurbs::toks::lex_test_span(bytes, int_width).expect("valid record fixture")
 }
 
-/// The curve of a bare block.
 fn block_curve(block: &[u8], int_width: RefWidth) -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     crate::nurbs::core::curve_cache(&tokens(block, int_width)).expect("a curve block")
 }
 
-/// The surface of a bare block.
 fn block_surface(block: &[u8], int_width: RefWidth) -> cadmpeg_ir::geometry::nurbs::NurbsSurface {
     crate::nurbs::core::surface_cache(&tokens(block, int_width)).expect("a surface block")
 }
 
-/// The number that the token at `position` stores, or the first number of a
-/// vector or position.
 fn number_at(tokens: &[crate::sab::Token], position: usize) -> f64 {
     use crate::sab::Token;
     match &tokens[position] {

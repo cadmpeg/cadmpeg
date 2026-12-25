@@ -11,7 +11,6 @@ const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 const OLDER: u32 = 3;
 const LATER: u32 = 40;
 
-/// A line of the Sketch or a circle given by its centre and radius.
 #[derive(Clone, Copy)]
 enum Shape {
     Line((f64, f64), (f64, f64)),
@@ -330,8 +329,6 @@ fn a_composed_first_region_with_two_exterior_loops_has_no_reading() {
     assert_eq!(read(true), None);
 }
 
-/// The number of uses of the exterior loop and of each hole loop of the one
-/// region that `rings` state.
 fn loop_lengths(
     outline: [Shape; 4],
     extra: &[(Shape, u32)],
@@ -427,8 +424,6 @@ fn few_lines_can_run_against_the_flags_of_a_ring_on_request() {
     }
 }
 
-/// The arc ends below the top line by more than rounding noise and by less than
-/// the tolerance, so the two have no crossing.
 #[test]
 fn the_end_of_an_arc_that_touches_a_line_cuts_it() {
     let outline = [

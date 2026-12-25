@@ -48,7 +48,6 @@ fn edge_flip_keeps_a_fixed_diagonal_and_flips_an_unfixed_one() {
     );
 }
 
-/// The turned-over second triangle holds half the square's model area.
 #[test]
 fn the_folded_share_is_the_area_of_the_turned_triangles() {
     let flat = square(vec![

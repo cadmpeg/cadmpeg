@@ -7,9 +7,7 @@ use cadmpeg_core::decode::View;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurnSense {
-    /// The reverse byte is `0`.
     Stored,
-    /// The reverse byte is `1`.
     Reversed,
 }
 
