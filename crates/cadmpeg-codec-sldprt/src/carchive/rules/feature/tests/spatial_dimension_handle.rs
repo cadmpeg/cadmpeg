@@ -1,14 +1,13 @@
 use super::handle_prefix;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::carchive::reader::{Stop, V};
 
 fn unit_component(with_version: Option<u32>) -> Vec<u8> {
     let mut bytes = vec![2, 0, 0, 0];
-    bytes.extend([0; 39]);
-    bytes.extend([0xff; 16]);
-    bytes.extend([0; 20]);
+    push_fields(&mut bytes, "00*39 ff*16 00*20");
     if let Some(version) = with_version {
         bytes.extend(version.to_le_bytes());
     }
@@ -147,9 +146,7 @@ fn a_spatial_handle_whose_second_operand_has_no_mark_stops() {
 fn a_planar_handle_keeps_its_twelve_bytes() {
     let mut bytes = declaration("moSkDimHandleValG2_c");
     bytes.extend(handle_prefix(None));
-    bytes.extend([0xbe, 0]);
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend([1, 0, 1, 0, 0, 0]);
+    push_fields(&mut bytes, "be 00 u32:2 01 00 01 00 00 00");
     bytes.extend(strings_and_tail());
     let (result, end) = read_handle(&bytes, 16000);
     assert!(result.is_ok(), "{result:?}");
@@ -247,9 +244,7 @@ fn a_flagged_spatial_handle_reuses_the_declared_classes() {
     let first_end = bytes.len();
     bytes.extend(0x8000_u16.to_le_bytes());
     bytes.extend(handle_prefix(None));
-    bytes.extend(91_u16.to_le_bytes());
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 12]);
+    push_fields(&mut bytes, "u16:91 u32:1 00*12");
     for ordinal in [3, 5] {
         bytes.extend(13_u16.to_le_bytes());
         bytes.extend(0x8002_u16.to_le_bytes());

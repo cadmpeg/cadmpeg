@@ -2,6 +2,7 @@
 use crate::axis::Axis;
 use crate::test_support::datum_plane_array;
 use crate::test_support::decode_section;
+use cadmpeg_test_support::bytes::push_fields;
 
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_test_support::wire;
@@ -23,12 +24,11 @@ use super::{
 #[test]
 fn datum_cylinder_array_decodes_one_active_cylinder() {
     let mut data = b"srf_array\0\xf8\x01".to_vec();
-    data.extend([8, 0x24, 3, 1, 1, 0]);
-    data.extend([
-        0x14, 0x2f, 0x10, 0x00, 0x2d, 0x1f, 0x6a, 0x7a, 0x29, 0x55, 0x38, 0x5e, 0x2f, 0x43, 0x00,
-        0x48, 0x29, 0x00, 0x2f, 0x10, 0x00, 0x43, 0xe8, 0x00, 0x48, 0x27, 0x80, 0x2f, 0x43, 0x00,
-        0x2a, 0xe8, 0x00,
-    ]);
+    push_fields(
+        &mut data,
+        "08 24 03 01 01 00 14 2f 10 00 2d 1f 6a 7a 29 55 38 5e 2f 43 00 48 29 00 2f 10 00 43 \
+             e8 00 48 27 80 2f 43 00 2a e8 00",
+    );
     let count = crate::decode::with_service_context(|ctx| {
         cylinders(ctx, &data, &mut Vec::new()).map(|records| records.len())
     })
@@ -195,14 +195,11 @@ fn positional_outline_uses_the_bounded_model_coordinate_lane() {
 #[test]
 fn positional_outline_retains_unbacked_coordinate_tokens_without_values() {
     let mut data = b"srf_array\0\xf8\x01".to_vec();
-    data.extend([4, 0x22, 3, 1, 1, 0]);
-    data.extend([0x0f; 4]);
-    data.extend([0x45, 0, 0, 0, 0, 0, 0]);
-    data.push(0x18);
-    data.extend([0x5c, 0, 0, 0, 0, 0, 0]);
-    data.extend([0x5c, 0, 0, 0, 0, 0, 0]);
-    data.push(0x18);
-    data.extend([0x45, 0, 0, 0, 0, 0, 0]);
+    push_fields(
+        &mut data,
+        "04 22 03 01 01 00 0f*4 45 00 00 00 00 00 00 18 5c 00 00 00 00 00 00 5c 00 00 00 00 \
+             00 00 18 45 00 00 00 00 00 00",
+    );
 
     let plane = &planes(&data)[0];
     assert_eq!(plane.plane().normal(), [0.0, 1.0, 0.0]);
@@ -245,9 +242,7 @@ fn decodes_compact_width_named_datum_identifiers() {
 #[test]
 fn bounds_a_datum_outline_at_the_next_validated_row() {
     let mut data = b"srf_array\0\xf8\x02".to_vec();
-    data.extend([4, 0x22, 1, 1, 1, 0]);
-    data.extend([0x0f; 4]);
-    data.extend([8, 0x22, 2, 1, 1, 0]);
+    push_fields(&mut data, "04 22 01 01 01 00 0f*4 08 22 02 01 01 00");
     push_outline(&mut data);
 
     let decoded = planes(&data);
@@ -301,12 +296,11 @@ fn named_outline_resolves_a_cache_indexed_nonzero_offset() {
 #[test]
 fn named_outline_decodes_backed_dictionary_coordinate_forms() {
     let mut data = b"\xe0\x01geom_id\0\x02\xe0\x01feat_id\0\x01outline\0\xf9\x02\x03".to_vec();
-    data.extend([0x18]);
-    data.extend([0x9f, 0, 0, 0, 0, 0, 0]);
-    data.extend([0xa5, 0, 0, 0, 0, 0, 0]);
-    data.extend([0x18]);
-    data.extend([0xa5, 0, 0, 0, 0, 0, 0]);
-    data.extend([0x9f, 0, 0, 0, 0, 0, 0]);
+    push_fields(
+        &mut data,
+        "18 9f 00 00 00 00 00 00 a5 00 00 00 00 00 00 18 a5 00 00 00 00 00 00 9f 00 00 00 00 \
+             00 00",
+    );
 
     let plane = named_plane(&data).expect("named plane");
     assert_eq!(plane.plane().normal(), [1.0, 0.0, 0.0]);
@@ -331,12 +325,11 @@ fn named_outline_decodes_backed_dictionary_coordinate_forms() {
 #[test]
 fn named_outline_retains_unbacked_coordinate_tokens_without_values() {
     let mut data = b"\xe0\x01geom_id\0\x02\xe0\x01feat_id\0\x01outline\0\xf9\x02\x03".to_vec();
-    data.extend([0x18]);
-    data.extend([0x5c, 0, 0, 0, 0, 0, 0]);
-    data.extend([0x45, 0, 0, 0, 0, 0, 0]);
-    data.extend([0x18]);
-    data.extend([0x45, 0, 0, 0, 0, 0, 0]);
-    data.extend([0x5c, 0, 0, 0, 0, 0, 0]);
+    push_fields(
+        &mut data,
+        "18 5c 00 00 00 00 00 00 45 00 00 00 00 00 00 18 45 00 00 00 00 00 00 5c 00 00 00 00 \
+             00 00",
+    );
 
     let plane = named_plane(&data).expect("zero-axis named plane");
     assert_eq!(plane.plane().normal(), [1.0, 0.0, 0.0]);
@@ -358,12 +351,11 @@ fn scan_discovers_model_space_datum_planes() {
 #[test]
 fn scan_discovers_complete_active_datum_cylinder_carrier() {
     let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([8, 0x24, 3, 1, 1, 0]);
-    datum.extend([
-        0x14, 0x2f, 0x10, 0x00, 0x2d, 0x1f, 0x6a, 0x7a, 0x29, 0x55, 0x38, 0x5e, 0x2f, 0x43, 0x00,
-        0x48, 0x29, 0x00, 0x2f, 0x10, 0x00, 0x43, 0xe8, 0x00, 0x48, 0x27, 0x80, 0x2f, 0x43, 0x00,
-        0x2a, 0xe8, 0x00,
-    ]);
+    push_fields(
+        &mut datum,
+        "08 24 03 01 01 00 14 2f 10 00 2d 1f 6a 7a 29 55 38 5e 2f 43 00 48 29 00 2f 10 00 43 \
+             e8 00 48 27 80 2f 43 00 2a e8 00",
+    );
     let scan = container::scan_bytes_ok(build_prt("c", &[("ActDatums", datum)]));
     assert_eq!(scan.planes.datum_cylinders.len(), 1);
     let cylinder = scan.planes.datum_cylinders[0];
@@ -483,12 +475,11 @@ fn active_datum_cylinder_envelope_decodes_direct_and_split_forms() {
 #[test]
 fn decode_transfers_active_datum_cylinder_with_source_namespace() {
     let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([8, 0x24, 3, 1, 1, 0]);
-    datum.extend([
-        0x14, 0x2f, 0x10, 0x00, 0x2d, 0x1f, 0x6a, 0x7a, 0x29, 0x55, 0x38, 0x5e, 0x2f, 0x43, 0x00,
-        0x48, 0x29, 0x00, 0x2f, 0x10, 0x00, 0x43, 0xe8, 0x00, 0x48, 0x27, 0x80, 0x2f, 0x43, 0x00,
-        0x2a, 0xe8, 0x00,
-    ]);
+    push_fields(
+        &mut datum,
+        "08 24 03 01 01 00 14 2f 10 00 2d 1f 6a 7a 29 55 38 5e 2f 43 00 48 29 00 2f 10 00 43 \
+             e8 00 48 27 80 2f 43 00 2a e8 00",
+    );
     let result = decode_section("ActDatums", datum);
     let surface = result
         .ir()

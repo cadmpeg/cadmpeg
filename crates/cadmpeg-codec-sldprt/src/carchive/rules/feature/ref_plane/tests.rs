@@ -1,6 +1,7 @@
 use super::named_object_after_values;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -120,10 +121,7 @@ fn a_three_point_plane_can_end_at_the_next_feature() {
     bytes.extend([0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
     bytes.extend([0; 2 + 14]);
     bytes.extend(crate::carchive::rules::feature::M12345);
-    bytes.extend([0; 4]);
-    bytes.extend(18000_u32.to_le_bytes());
-    bytes.extend([0; 12]);
-    bytes.extend([0xff; 4]);
+    push_fields(&mut bytes, "00*4 u32:18000 00*12 ff*4");
     for value in [-0.08_f64, 0.04, -1.8] {
         bytes.extend(value.to_le_bytes());
     }

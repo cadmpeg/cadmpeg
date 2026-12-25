@@ -9,6 +9,7 @@ use crate::test_support::carchive::{
     with_display_reader,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 fn bit7_handle(tail: usize, next: &[u8]) -> (Vec<u8>, usize) {
@@ -245,10 +246,7 @@ fn a_favourite_handle_of_swversion_20000_is_followed_by_four_zero_bytes_before_a
         Ok(flag_end + 54)
     );
     let mut other = favourite_handle_head(40);
-    other.extend([0xff, 0xfe, 0xff, 0x00]);
-    other.extend(0x204_u32.to_le_bytes());
-    other.extend([0; 50]);
-    other.extend([1, 2, 3, 4]);
+    push_fields(&mut other, "ff fe ff 00 u32:0x204 00*50 01 02 03 04");
     other.extend(flange_display());
     assert_ne!(
         favourite_handle_end_in(&other, 20000, false),

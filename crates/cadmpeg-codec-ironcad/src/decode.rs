@@ -475,13 +475,13 @@ fn acis_body<'a>(
     let mut cause = Cause::Undecoded;
     let decoded = ctx.run_part(|| {
         acis::decode(ctx, record.bytes, header, &stream)
-            .map(|decoded| (decoded.brep, decoded.reduced_records, decoded.unread))
+            .map(|decoded| (decoded.brep, decoded.extensions, decoded.unread))
             .map_err(|failure| {
                 cause = failure.cause;
                 failure.error
             })
     })?;
-    let (brep, reduced, unread) = match decoded {
+    let (brep, extensions, unread) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => {
             bodies.results.push((ordinal, Vec::new()));
@@ -490,7 +490,7 @@ fn acis_body<'a>(
             return Ok(());
         }
     };
-    let retained = unread.is_some() || reduced > 0;
+    let retained = unread.is_some() || extensions.is_some();
     bodies.pending.push((
         *record,
         ordinal,
@@ -505,11 +505,11 @@ fn acis_body<'a>(
              {offset} of the kernel bytes; the kernel record is retained"
         )));
     }
-    if reduced > 0 {
-        losses.push(IronCadLossCode::BodyExtensionsRetained.note(format!(
-            "{carrier}: {reduced} ACIS record(s) store an extended entity prefix whose \
-             extension integers have no neutral projection; the kernel record is retained"
-        )));
+    if let Some(text) = extensions {
+        losses.push(
+            IronCadLossCode::BodyExtensionsRetained
+                .note(format!("{carrier}: {text}; the kernel record is retained")),
+        );
     }
     if retained {
         retain(ctx, record, ordinal, ArenaClass::Model, bodies)?;

@@ -397,6 +397,7 @@ mod tests {
         MeshSource, Reader, M12345, V,
     };
     use crate::test_support::carchive::reader_over;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn macro_mesh_records_counts_and_honors_snapshot_restore() {
@@ -409,9 +410,7 @@ mod tests {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         }
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u32:1 u32:3");
         for i in [0_u32, 1, 2] {
             bytes.extend_from_slice(&i.to_le_bytes());
         }
@@ -446,9 +445,7 @@ mod tests {
     fn a_face_component_can_write_its_box_before_the_value_map() {
         let mut bytes = vec![0; 20];
         bytes.extend_from_slice(&M12345);
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&11000_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 12]);
+        push_fields(&mut bytes, "00*4 u32:11000 00*12");
         for value in [-1.0_f64, 1.0, 1.0, -1.0] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }

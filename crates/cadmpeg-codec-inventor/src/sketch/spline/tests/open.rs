@@ -6,6 +6,7 @@ use crate::test_support::sketch_curves::{open_cubic_bytes, open_cubic_entities};
 use crate::test_support::truncation::assert_exact_frame;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::{Operand, PlanarCurve, SketchRelation};
+use cadmpeg_test_support::ids::mint;
 
 pub(super) fn index(
     entities: &[PmDcSketchEntity],
@@ -290,8 +291,7 @@ fn open_cubic_endpoint_knots_have_exactly_four_repeats() {
 fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
     let entities = open_cubic_entities();
     let sources = index(&entities);
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#generated-2")
-        .expect("sketch");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#generated-2");
     let reads = entities
         .iter()
         .map(|source| crate::sketch::read::ReadEntity {

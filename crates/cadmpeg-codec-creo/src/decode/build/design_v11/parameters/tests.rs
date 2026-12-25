@@ -5,6 +5,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchConstraint};
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeReal};
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 use crate::curve::CurveExpressionQuantity;
@@ -48,7 +49,7 @@ fn declared(mut parameter: Parameter, unit: &str) -> Parameter {
 }
 
 fn scope() -> ProductDefinitionId {
-    ProductDefinitionId::mint("creo:model:product_definition#root").expect("scope id")
+    mint::<ProductDefinitionId>("creo:model:product_definition#root")
 }
 
 fn project_all(
@@ -146,9 +147,9 @@ fn a_section_dimension_is_the_literal_of_its_stored_number() {
     assert_eq!(projected.scope, scope());
     assert_eq!(
         projected.owner,
-        Some(ParameterOwner::Feature(
-            FeatureId::mint("creo:model:feature#40").expect("owner")
-        ))
+        Some(ParameterOwner::Feature(mint::<FeatureId>(
+            "creo:model:feature#40"
+        )))
     );
     assert_eq!(
         neutral_text(&project_one(&read(2, 1, length(25.4)))),
@@ -372,9 +373,9 @@ fn radial(key: &str, measure: RadialMeasure, parameter: &ParameterId) -> SketchC
     SketchConstraint {
         id: SketchConstraintId::mint(format!("creo:model:sketch_constraint#917:{key}"))
             .expect("constraint id"),
-        sketch: SketchId::mint("creo:model:sketch#917").expect("sketch id"),
+        sketch: mint::<SketchId>("creo:model:sketch#917"),
         relation: SketchRelation::Radial {
-            of: SketchEntityId::mint("creo:model:sketch_entity#917:arc").expect("entity id"),
+            of: mint::<SketchEntityId>("creo:model:sketch_entity#917:arc"),
             measure,
             value: Dimension::Parameter(parameter.clone()),
         },

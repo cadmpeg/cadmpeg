@@ -11,6 +11,7 @@ use crate::test_support::{build_prt, push_generated_plane_row};
 use cadmpeg_ir::design::options::WallSide;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_test_support::ids::mint;
 
 struct Fixture {
     scan: crate::container::ContainerScan<'static>,
@@ -274,8 +275,7 @@ fn removed(fixture: &Fixture) -> Faces {
 fn generated_face(surface_id: u32) -> Faces {
     Faces::generated(
         vec![(
-            cadmpeg_ir::design::ids::FeatureId::mint("creo:model:feature#3")
-                .expect("feature identity"),
+            mint::<cadmpeg_ir::design::ids::FeatureId>("creo:model:feature#3"),
             surface_id,
         )],
         format!("creo:allfeatur:shell_face_reference#17:{surface_id}"),

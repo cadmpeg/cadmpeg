@@ -29,6 +29,7 @@ use crate::test_support::put_class_declaration;
 use crate::test_support::put_f64_fields;
 use crate::test_support::records::{feature_lane, history_feature, input_class, input_name};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use std::collections::{BTreeMap, HashMap};
 
 const REFERENCE_POINT_NAME_END: usize = NAME_MARKER.len() + 1 + 12;
@@ -195,11 +196,10 @@ fn a_reference_point_that_two_layouts_place_apart_has_no_position() {
 #[test]
 fn sketch_block_terminal_identity_carries_its_origin() {
     let mut payload = vec![0; 100];
-    payload[8..12].copy_from_slice(&[0xff; 4]);
-    payload[20..26].copy_from_slice(&[0x02, 0, 0, 0, 0, 0]);
-    payload[26..28].copy_from_slice(&17_u16.to_le_bytes());
-    payload[48..52].copy_from_slice(&[0, 0, 1, 0]);
-    payload[52..54].copy_from_slice(&[0x73, 0x81]);
+    set_fields(
+        &mut payload,
+        "@8 ff*4 @20 02 00 00 00 00 00 u16:17 @48 00 00 01 00 73 81",
+    );
     for (index, value) in [0.125_f64, -0.25, 0.0].into_iter().enumerate() {
         let start = 54 + index * 8;
         payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
@@ -232,10 +232,10 @@ fn sketch_block_identity_normalization_is_inverted_for_placement() {
     payload.extend_from_slice(b"sgBlock");
     let body = payload.len();
     payload.resize(body + 192, 0);
-    payload[body + 4..body + 8].copy_from_slice(&28_u32.to_le_bytes());
-    payload[body + 8..body + 10].copy_from_slice(&[0xff, 0xff]);
-    payload[body + 13..body + 17].copy_from_slice(&[0xff; 4]);
-    payload[body + 21..body + 25].copy_from_slice(&[0, 0, 0x80, 0xbf]);
+    set_fields(
+        &mut payload[body..],
+        "@4 u32:28 ff ff @13 ff*4 @21 00 00 80 bf",
+    );
     for (index, value) in [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
         .into_iter()
         .enumerate()
@@ -1191,12 +1191,10 @@ fn constraint_midplane_uses_its_normal_form_with_opaque_prefix() {
     payload.extend(CLASS_MARKER);
     payload.extend(u16::try_from(CLASS.len()).unwrap().to_le_bytes());
     payload.extend(CLASS.as_bytes());
-    payload.extend([1, 2, 3, 4, 5, 6, 7, 8]);
-    payload.extend(1.0e-16f64.to_le_bytes());
-    payload.extend(0.145f64.to_le_bytes());
-    payload.extend(0.0f64.to_le_bytes());
-    payload.extend(0.0f64.to_le_bytes());
-    payload.extend(1.0f64.to_le_bytes());
+    push_fields(
+        &mut payload,
+        "01 02 03 04 05 06 07 08 f64:1.0e-16 f64:0.145 f64:0.0 f64:0.0 f64:1.0",
+    );
     assert_eq!(
         constraint_midplane_frame(&payload).unwrap(),
         Some((
@@ -1555,11 +1553,10 @@ fn compact_reference_plane_solves_omitted_basis_components() {
 #[test]
 fn compact_offset_plane_source_requires_the_reference_record() {
     let mut payload = Vec::new();
-    payload.extend(3u32.to_le_bytes());
-    payload.extend([
-        0x02, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x2d, 0x80, 0x2b, 0x80,
-    ]);
+    push_fields(
+        &mut payload,
+        "u32:3 02 00 00 00 00 05 00 00 00 00 00 00 00 00 00 2d 80 2b 80",
+    );
     assert_eq!(compact_offset_plane_source(&payload), Some(3));
     payload[19] ^= 1;
     assert_eq!(compact_offset_plane_source(&payload), None);

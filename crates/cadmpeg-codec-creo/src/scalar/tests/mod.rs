@@ -16,6 +16,7 @@ use super::{
     PlaneSupportFrameLayout, ScalarCache, POSITIONAL_SLOT_TABLE_WIDTH,
 };
 use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 mod literals;
@@ -646,9 +647,10 @@ fn compact_plane_rotation_origins_read_tiny_magnitude_literals() {
 #[test]
 fn compact_plane_rotation_origins_share_signed_literals_and_repeat_state() {
     let mut body = vec![0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f];
-    body.extend([
-        0x46, 0x10, 0, 0, 0, 0, 0, 0, 0x2d, 0x10, 0, 0, 0, 0, 0, 0, 0xe4,
-    ]);
+    push_fields(
+        &mut body,
+        "46 10 00 00 00 00 00 00 2d 10 00 00 00 00 00 00 e4",
+    );
     let cache = ScalarCache::default();
     let slots = super::decode_compact_plane_rotation(&body, &cache)
         .expect("compact rotation")

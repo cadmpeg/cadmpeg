@@ -5301,11 +5301,12 @@ mod digest_tests {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId};
     use cadmpeg_ir::topology::{Body, BodyKind};
+    use cadmpeg_test_support::ids::mint;
 
     fn named_body_document() -> CadIr {
         let mut ir = CadIr::empty();
         ir.geometry.bodies.push(Body {
-            id: BodyId::mint("synthetic:test:id#digest-body").unwrap(),
+            id: mint::<BodyId>("synthetic:test:id#digest-body"),
             kind: BodyKind::default(),
             transform: None,
             name: Some("digest body".to_owned()),
@@ -5351,7 +5352,7 @@ mod digest_tests {
             .push(appearance("synthetic:test:id#face-appearance"));
         ir.model.appearance_bindings.push(binding(
             "synthetic:test:id#face-binding",
-            AppearanceTarget::Face(FaceId::mint("synthetic:test:id#digest-face").unwrap()),
+            AppearanceTarget::Face(mint::<FaceId>("synthetic:test:id#digest-face")),
             "synthetic:test:id#face-appearance",
         ));
         let original = ir.clone();
@@ -5382,7 +5383,7 @@ mod digest_tests {
             .push(appearance("synthetic:test:id#face-appearance"));
         faces.model.appearance_bindings.push(binding(
             "synthetic:test:id#face-binding",
-            AppearanceTarget::Face(FaceId::mint("synthetic:test:id#digest-face").unwrap()),
+            AppearanceTarget::Face(mint::<FaceId>("synthetic:test:id#digest-face")),
             "synthetic:test:id#face-appearance",
         ));
         let mut with_body = faces.clone();
@@ -5394,7 +5395,7 @@ mod digest_tests {
             0,
             binding(
                 "synthetic:test:id#body-binding",
-                AppearanceTarget::Body(BodyId::mint("synthetic:test:id#digest-body").unwrap()),
+                AppearanceTarget::Body(mint::<BodyId>("synthetic:test:id#digest-body")),
                 "synthetic:test:id#body-appearance",
             ),
         );

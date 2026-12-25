@@ -14,6 +14,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 use crate::native::features::FeatureBooleanKind;
@@ -755,8 +756,8 @@ fn an_occurrence_under_the_arrangement_in_force_has_its_stored_placement() {
 
     let mut ir = CadIr::empty();
     stated_root(&mut ir);
-    let child = ProductDefinitionId::mint("nx:test:product-definition#child").expect("id");
-    let placed = OccurrenceId::mint("nx:test:occurrence#0").expect("id");
+    let child = mint::<ProductDefinitionId>("nx:test:product-definition#child");
+    let placed = mint::<OccurrenceId>("nx:test:occurrence#0");
     let placement = Transform::affine([
         [1.0, 0.0, 0.0, 10.0],
         [0.0, 1.0, 0.0, 20.0],

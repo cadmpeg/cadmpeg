@@ -2,6 +2,7 @@
 use crate::test_support::decode_section;
 use crate::test_support::plane_geometry;
 use crate::test_support::visible_surface;
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::assert_annotation;
@@ -107,11 +108,10 @@ fn decode_transfers_lane_specific_tabulated_line_extrusion_plane() {
     for value in [0.0, 0.0, 1.0] {
         push_generated_scalar(&mut payload, value);
     }
-    payload.extend_from_slice(&[0x00, 0x0c, 0x9a]);
-    payload.extend_from_slice(&[0x4a, 0x00, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x0f, 0x0f]);
-    payload.extend_from_slice(&[0x4a, 0x10, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x0f, 0x0f, 0xe3]);
+    push_fields(
+        &mut payload,
+        "00 0c 9a 4a 00 00 00 00 00 00 0f 0f 4a 10 00 00 00 00 00 0f 0f e3",
+    );
     let result = decode_section("ND:0:VisibGeom:0", payload);
 
     let surface = visible_surface(&result.ir().geometry.surfaces, 7);
@@ -241,9 +241,7 @@ fn decode_preserves_type_2c_direction_before_named_record() {
 #[test]
 fn decode_preserves_surface_parameter_slots_in_native_ir() {
     let mut payload = visibgeom_payload(1, 0);
-    payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[0x73, 0xe4, 0x2f, 0x43, 0, 0xe3, 0xe0]);
-    payload.push(0xe3);
+    push_fields(&mut payload, "07 26 04 01 00 00 73 e4 2f 43 00 e3 e0 e3");
     let data = build_prt("c", &[("VisibGeom", payload)]);
     let result = EditableDecodeResult::from(
         CreoCodec
@@ -605,10 +603,10 @@ fn decode_transfers_axis_aligned_plane_from_outline() {
     for value in [0.0, 0.0, 0.0, 0.0, -1.0, -1.0, 1.0, 1.0, 2.0, 1.0] {
         push_generated_scalar(&mut payload, value);
     }
-    payload.push(0xe3);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0x0f, 0xe4, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0, 0x0f, 0xe4]);
-    payload.push(0xe3);
+    push_fields(
+        &mut payload,
+        "e3 0f e4 0f e4 0f 0f 0f 0f 0f 46 08 00 00 00 00 00 00 0f e4 e3",
+    );
     let data = build_prt("c", &[("VisibGeom", payload)]);
     let expected_offset = cadmpeg_core::decode::u64_from_index(
         container::scan_bytes_ok(data.clone()).planes.local_systems[0].offset,
@@ -659,12 +657,10 @@ fn decode_transfers_axis_aligned_plane_from_outline() {
 #[test]
 fn decode_transfers_plane_from_complete_compact_rotation() {
     let mut payload = visibgeom_payload(1, 0);
-    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[0x0f; 10]);
-    payload.push(0xe3);
-    payload.extend_from_slice(&[
-        0x18, 0xe4, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x18, 0xe6, 0xe1, 0xe3,
-    ]);
+    push_fields(
+        &mut payload,
+        "07 22 04 01 00 00 0f*10 e3 18 e4 0f e4 18 e5 0f 18 e6 e1 e3",
+    );
 
     let result = decode_section("VisibGeom", payload);
 
@@ -704,12 +700,11 @@ fn decode_transfers_plane_from_complete_compact_rotation() {
 #[test]
 fn decode_uses_support_frame_to_chart_line_shaped_plane_outline() {
     let mut payload = visibgeom_payload(1, 0);
-    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[0x0f; 10]);
-    payload.push(0xe3);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0x0f, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0, 0x0f, 0xe4]);
-    payload.push(0xe3);
+    push_fields(
+        &mut payload,
+        "07 22 04 01 00 00 0f*10 e3 0f e4 0f 0f 0f 0f e4 0f 0f 46 08 00 00 00 00 00 00 0f e4 \
+             e3",
+    );
 
     let result = decode_section("VisibGeom", payload);
 
@@ -864,9 +859,7 @@ fn decode_does_not_promote_untyped_terminal_torus_scalars() {
 #[test]
 fn decode_replays_a_unique_section_prototype_minor_radius_at_type26_row_end() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0, 0x18, 0x0c]);
-    payload.extend_from_slice(&[0x29, 0xc9, 0x99]);
-    payload.push(0xe3);
+    push_fields(&mut payload, "07 26 04 01 00 00 18 0c 29 c9 99 e3");
     payload.extend_from_slice(b"srf_prim_ptr(torus)\0\xe0\x02local_sys\0\xf9\x04\x03");
     for value in [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, -2.0] {
         push_generated_scalar(&mut payload, value);

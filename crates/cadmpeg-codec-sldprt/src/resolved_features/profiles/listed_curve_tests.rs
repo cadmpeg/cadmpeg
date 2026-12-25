@@ -5,6 +5,8 @@
 
 use crate::test_support::sketch_records::coded_point_record;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::losses::charged_kind;
 use std::collections::BTreeMap;
 
@@ -63,9 +65,7 @@ fn sketch_with_line(
     identity: u32,
 ) -> (Vec<u8>, usize) {
     let mut payload = vec![0; 7];
-    payload.extend_from_slice(&2u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
+    push_fields(&mut payload, "u32:2 00*6 u32:1");
     point(&mut payload, 0.0, 0.0);
     point(&mut payload, 0.01, 0.0);
     payload.extend_from_slice(&0u32.to_le_bytes());
@@ -75,9 +75,7 @@ fn sketch_with_line(
 
 fn sketch_with_arc(code: u32, indices: [u16; 2]) -> (Vec<u8>, usize) {
     let mut payload = vec![0; 7];
-    payload.extend_from_slice(&3u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
+    push_fields(&mut payload, "u32:3 00*6 u32:1");
     point(&mut payload, 0.01, 0.0);
     point(&mut payload, 0.0, 0.01);
     point(&mut payload, 0.0, 0.0);
@@ -165,7 +163,7 @@ fn projection(
         }],
     }];
     let mut nodes = vec![Node {
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: Some("generated-profile".into()),
         suppressed: false,
         native_ref: "feature-native".into(),
@@ -314,7 +312,7 @@ fn a_readable_line_with_a_relation_code_is_a_line() {
 #[test]
 fn a_profile_stream_sketch_charges_no_word_loss() {
     let (payload, curve) = sketch_with_line(CODE_FOUR, 4, [0, 1], 0, u32::MAX);
-    let sketch = SketchId::mint("sldprt:model:sketch#profile:lane:1").expect("identity grammar");
+    let sketch = mint::<SketchId>("sldprt:model:sketch#profile:lane:1");
     let (kind, entity, losses) = projected_curve_in(payload, curve, Some(sketch));
     assert_eq!(kind, SketchInputKind::LineOrCircle);
     assert!(entity.is_none());
@@ -382,13 +380,9 @@ fn selector_twelve_role_one_circle_construction_agrees_between_projection_paths(
     let (mut payload, curve) = sketch_with_line(1, 12, [1, 1], 0, 0);
     payload.truncate(curve);
     coded_record_head(&mut payload, 1, 12);
-    payload.extend_from_slice(&1u16.to_le_bytes());
-    payload.extend_from_slice(&1u16.to_le_bytes());
-    payload.extend_from_slice(&1u32.to_le_bytes());
+    push_fields(&mut payload, "u16:1 u16:1 u32:1");
     payload.extend_from_slice(&F64_MINUS_ONE);
-    payload.extend_from_slice(&1u16.to_le_bytes());
-    payload.extend_from_slice(&0u16.to_le_bytes());
-    payload.extend_from_slice(&0u16.to_le_bytes());
+    push_fields(&mut payload, "u16:1 u16:0 u16:0");
     for _ in 0..4 {
         payload.extend_from_slice(&(-2i32).to_le_bytes());
     }

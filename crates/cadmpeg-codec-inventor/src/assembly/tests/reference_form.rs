@@ -2,6 +2,7 @@
 //! Reference-form occurrence identity and placement unit tests.
 
 use super::*;
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn reference_form_occurrence_ends_after_its_record_reference() {
@@ -58,10 +59,7 @@ fn reference_occurrence_fixture(occurrence_id: u32, reference: u32) -> Vec<u8> {
 
 fn reference_placement_fixture(occurrence_id: u32, reference: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 0xa2);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u32:0 u16:0xa2 u32:0 u32:0");
     bytes.push(1);
     push_u16(&mut bytes, 0x8421);
     push_u16(&mut bytes, 0x7bde);

@@ -22,6 +22,8 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap};
 
 const EPS_RADIUS: f64 = 1.0e-9;
@@ -372,13 +374,10 @@ fn declared_slot_handle_selects_indexed_dimension_center() {
     payload[slot_offset - declaration.len()..slot_offset].copy_from_slice(declaration);
     payload[slot_offset..slot_offset + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     payload[slot_offset + 5..slot_offset + 13].fill(0xff);
-    payload[slot_offset + 13..slot_offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[slot_offset + 17..slot_offset + 21].copy_from_slice(&0_u32.to_le_bytes());
-    payload[slot_offset + 23..slot_offset + 29]
-        .copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[slot_offset + 31..slot_offset + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[slot_offset + 48..slot_offset + 56].copy_from_slice(&1.0_f64.to_le_bytes());
+    set_fields(
+        &mut payload[slot_offset..],
+        "@13 00 00 80 bf u32:0 @23 05 00 01 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0",
+    );
     for (index, (selector, id)) in [
         (0x8301_u16, 0_u16),
         (0x82f7, 4),
@@ -727,7 +726,7 @@ fn declared_entity_handle_uses_curve_child_declaration_before_radius_uniqueness(
 #[test]
 fn transformed_dimensioned_arc_swaps_endpoint_identity_with_minor_geometry() {
     const EPS_FRAME: f64 = 1.0e-8;
-    let sketch = front_sketch(SketchId::mint("synthetic:test:id#sketch").unwrap());
+    let sketch = front_sketch(mint::<SketchId>("synthetic:test:id#sketch"));
     let transform = super::super::transforms::sketch_frame_marker_transform(&sketch, EPS_FRAME)
         .expect("axis-aligned sketch has a marker transform");
     let arc = super::DimensionedArcNative {
@@ -774,9 +773,7 @@ fn duplicated_compact_curve_address_identifies_a_radial_circle_witness() {
             if construction { 0x0c } else { 0x04 },
             0x00,
         ]);
-        payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-        payload[56..58].copy_from_slice(&9u16.to_le_bytes());
-        payload[58..60].copy_from_slice(&9u16.to_le_bytes());
+        set_fields(&mut payload, "@48 f64:1.0 u16:9 u16:9");
         payload[60..64].copy_from_slice(&u32::from(!construction).to_le_bytes());
         payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
         payload[72..76].copy_from_slice(&1i32.to_le_bytes());
@@ -833,9 +830,7 @@ fn native_radial_role_propagates_omitted_circle_construction_state() {
             if construction { 0x0c } else { 0x04 },
             0x00,
         ]);
-        payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-        payload[56..58].copy_from_slice(&1u16.to_le_bytes());
-        payload[58..60].copy_from_slice(&1u16.to_le_bytes());
+        set_fields(&mut payload, "@48 f64:1.0 u16:1 u16:1");
         payload[60..64].copy_from_slice(&u32::from(!construction).to_le_bytes());
         payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
         payload[72..76].copy_from_slice(&1i32.to_le_bytes());
@@ -885,8 +880,8 @@ fn native_radial_role_propagates_omitted_circle_construction_state() {
 #[test]
 fn radial_dimensions_normalize_radius_and_diameter_displays() {
     let parameter = |display, value| Parameter {
-        id: ParameterId::mint("synthetic:test:id#radial").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#sketch").expect("identity grammar")),
+        id: mint::<ParameterId>("synthetic:test:id#radial"),
+        owner: Some(mint::<FeatureId>("synthetic:test:id#sketch")),
         ordinal: 0,
         name: "radial".into(),
         expression: String::new(),
@@ -915,9 +910,9 @@ fn radial_dimensions_normalize_radius_and_diameter_displays() {
 
 #[test]
 fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
-    let feature_id = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
+    let feature_id = mint::<FeatureId>("synthetic:test:id#feature");
     let feature_ref = "feature";
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
     let marker_id = "marker";
     let relation = FeatureInputRelationInstance {
         id: "relation".into(),
@@ -966,7 +961,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
         repeats: None,
     };
     let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#parameter"),
         owner: Some(feature_id),
         ordinal: 0,
         name: "D1".into(),
@@ -979,7 +974,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
         native_ref: Some("scalar".into()),
     };
     let center = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#center").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#center"),
         sketch_id,
         SketchGeometry::try_from(SketchGeometryDefinition::Point {
             position: Point2::new(1.0, 2.0),
@@ -1008,7 +1003,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     let mut ambiguous = entities[..1].to_vec();
     ambiguous.push(
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#second-center").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#second-center"),
             entities[0].sketch.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Point {
                 position: Point2::new(1.0, 2.0),
@@ -1089,7 +1084,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
         .with_test_identity(Some(2), None),
     ]);
     let mut implicit_entities = vec![SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#implicit-center").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#implicit-center"),
         entities[0].sketch.clone(),
         SketchGeometry::try_from(SketchGeometryDefinition::Point {
             position: Point2::new(3.0, 4.0),

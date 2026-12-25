@@ -13,6 +13,7 @@ use crate::test_support::surface_row;
 use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::losses::charged_kind;
 
 #[test]
@@ -382,7 +383,7 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         assert!(super::circle_on_surface(&circle_geometry, &cylinder));
         let charts = vec![
             cadmpeg_ir::geometry::Surface {
-                id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#7").expect("surface"),
+                id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#7"),
                 geometry: cylinder.clone(),
                 source_object: None,
             },
@@ -562,7 +563,7 @@ fn hole_circle_intervals_require_owned_paired_samples() {
     let reference = Vector3::new(1., 0., 0.);
     let surfaces = [
         Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("creo:actdatums:surface#7").expect("cylinder id"),
+            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:actdatums:surface#7"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(Point3::new(1., -2., 0.), axis, reference, 4.)
                     .expect("cylinder"),
@@ -570,7 +571,7 @@ fn hole_circle_intervals_require_owned_paired_samples() {
             source_object: None,
         },
         Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("plane id"),
+            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#8"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(Point3::new(1., -2., 2.), axis, reference)
                     .expect("cap plane"),

@@ -1,5 +1,7 @@
 use crate::test_support::history::bare_lane;
 use crate::test_support::records::input_class;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -537,7 +539,7 @@ fn a_record_that_repeats_a_sketch_feature_names_its_sketch() {
         references: Vec::new(),
         repeats,
     };
-    let sketch = SketchId::mint("synthetic:test:sketch#s").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:sketch#s");
     let base = node("base", Role::Sketch(Some(sketch.clone())), None);
     let alias = node("alias", Role::Sketch(None), Some(feature("base")));
     let other = node("other", Role::Sketch(None), None);
@@ -719,7 +721,7 @@ fn zero_tail_generators(
     payload[tail::SIGNED_SELECTOR..tail::ZERO_TAIL]
         .copy_from_slice(&tail::SIGNED_SELECTOR_VALUE.to_le_bytes());
     lane.native_payload = bytes.into();
-    let sketch = SketchId::mint("synthetic:test:sketch#polygon").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:sketch#polygon");
     let mut items = Vec::new();
     for (index, (start, end)) in (0u32..).zip(square()) {
         let offset = u64::from(index) * u64::try_from(tail::LEN).expect("record length fits");
@@ -779,9 +781,10 @@ fn an_extrusion_joins_its_sides_only_where_every_cell_of_its_identities_has_a_cl
 }
 
 fn push_head(buf: &mut Vec<u8>, current: bool, locus: [u8; 4], state: u16, selector: u16) {
-    buf.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03, 0, 0, 0, 0, 0, 0, 0, 0]);
-    buf.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    buf.extend_from_slice(&[0; 6]);
+    push_fields(
+        buf,
+        "ff ff 1f 00 03 00 00 00 00 00 00 00 00 00 00 80 bf 00*6",
+    );
     buf.extend_from_slice(&locus);
     buf.extend_from_slice(&1u16.to_le_bytes());
     buf.extend_from_slice(&state.to_le_bytes());
@@ -823,9 +826,7 @@ fn push_line_record(
     push_head(buf, current, locus, sketch_state, 4);
     buf.extend_from_slice(&endpoints[0].to_le_bytes());
     buf.extend_from_slice(&endpoints[1].to_le_bytes());
-    buf.extend_from_slice(&1u32.to_le_bytes());
-    buf.extend_from_slice(&(-1.0f64).to_le_bytes());
-    buf.extend_from_slice(&0u32.to_le_bytes());
+    push_fields(buf, "u32:1 f64:-1.0 u32:0");
     match tail {
         Some((next_side, identity)) => {
             buf.extend_from_slice(&next_side.to_le_bytes());
@@ -919,7 +920,7 @@ fn legacy_84_byte_lines_on_locus_05_00_01_00_and_pre14_join_side_faces() {
         ),
     ];
     lane.native_payload = payload.into();
-    let sketch = SketchId::mint("synthetic:test:sketch#legacy").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:sketch#legacy");
     let items = offs
         .into_iter()
         .zip(corners)
@@ -1005,7 +1006,7 @@ fn terminal_90_byte_line_then_pre14_arc_list_joins_lines_and_arcs() {
     let a1_off = push_arc_record(&mut payload, true, [3, 0], 4, -1, 0, 0);
     lane.native_payload = payload.into();
 
-    let sketch = SketchId::mint("synthetic:test:sketch#mixed").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:sketch#mixed");
     let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
     let arc = |name: &str, offset: u64, start_rad: f64, end_rad: f64| {
         let marker =
@@ -1086,7 +1087,7 @@ fn duplicate_side_claim_in_sketch_list_emits_no_ambiguous_generator() {
         Some((0, 0)),
     );
     lane.native_payload = payload.into();
-    let sketch = SketchId::mint("synthetic:test:sketch#dup").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:sketch#dup");
     let items = [first, second]
         .into_iter()
         .enumerate()

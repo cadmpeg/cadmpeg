@@ -12,6 +12,7 @@ use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 const EPS_ARC_MIDPOINT: f64 = 1e-12;
@@ -48,7 +49,7 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
     assert_eq!(
         section_skamp_constraints(
             &collinear_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -88,7 +89,7 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
     assert_eq!(
         section_skamp_constraints(
             &midpoint_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -399,7 +400,7 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
     assert_eq!(
         section_skamp_constraints(
             &midpoint_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -450,7 +451,7 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &midpoint_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&midpoint_geometry),
         ))
         .expect("test section solve")[0]
@@ -468,7 +469,7 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &midpoint_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&unresolved_midpoint_geometry),
         ))
         .expect("test section solve")[0]
@@ -491,7 +492,7 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
     assert_eq!(
         section_skamp_constraints(
             &midpoint_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,

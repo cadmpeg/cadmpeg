@@ -4,6 +4,7 @@ use crate::carchive::rules::feature::next_object_within;
 use crate::carchive::rules::feature::M12345;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn element(radius: f64, flag: u32) -> Vec<u8> {
     let mut bytes = radius.to_le_bytes().to_vec();
@@ -47,11 +48,7 @@ fn the_next_object_search_stops_at_a_bend_element_declaration() {
 fn line(lead: &[u8], values: &[f64; 7]) -> (Vec<u8>, usize) {
     let mut bytes = lead.to_vec();
     bytes.extend(M12345);
-    bytes.extend([0; 4]);
-    bytes.extend(0x4a38_u32.to_le_bytes());
-    bytes.extend([0; 12]);
-    bytes.extend([0xff; 4]);
-    bytes.extend([0; 8]);
+    push_fields(&mut bytes, "00*4 u32:0x4a38 00*12 ff*4 00*8");
     for v in values {
         bytes.extend(v.to_le_bytes());
     }

@@ -5,6 +5,7 @@ use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{flange_display, with_display_reader};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -88,9 +89,7 @@ fn surface_id_rep() -> Vec<u8> {
     let mut bytes = SURFACE_ID_REP.to_vec();
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(OWNER);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&4_u32.to_le_bytes());
+    push_fields(&mut bytes, "00 00 u32:3 u32:4");
     bytes
 }
 

@@ -3494,23 +3494,10 @@ fn apply_kernel_header(
             )),
         );
     }
-    if let Some(value) = header.linear {
-        if let Some(linear) = cadmpeg_ir::scalar::PositiveLength::new(value * 10.0) {
-            ir.tolerances.linear = linear;
-        } else {
-            losses.push(InventorLossCode::KernelHeaderToleranceUnresolved.note(format!(
-                "kernel linear tolerance {value} cannot supply a positive finite millimetre tolerance; keeping the default"
-            )));
-        }
-    }
-    if let Some(value) = header.angular {
-        if let Some(angular) = cadmpeg_ir::scalar::PositiveAngle::new(value) {
-            ir.tolerances.angular = angular;
-        } else {
-            losses.push(InventorLossCode::KernelHeaderToleranceUnresolved.note(format!(
-                "kernel angular tolerance {value} cannot supply a positive finite tolerance; keeping the default"
-            )));
-        }
+    for (name, value) in header.state_tolerances(&mut ir.tolerances) {
+        losses.push(InventorLossCode::KernelHeaderToleranceUnresolved.note(format!(
+            "kernel {name} tolerance {value} cannot supply a positive finite tolerance; keeping the default"
+        )));
     }
     let Some(source) = ir.source.as_mut() else {
         return;

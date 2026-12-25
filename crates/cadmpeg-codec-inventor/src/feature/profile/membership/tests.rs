@@ -4,9 +4,10 @@ use super::*;
 use crate::feature::maps::BoundaryPiece;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_test_support::ids::mint;
 
 fn id() -> SketchId {
-    SketchId::mint("test:model:sketch#section").expect("sketch")
+    mint::<SketchId>("test:model:sketch#section")
 }
 
 fn entity(name: &str) -> SketchEntityId {
@@ -31,7 +32,7 @@ fn whole_region_curve_membership_checks_the_selected_outer_and_hole_loops() {
     assert!(contains(&id(), "outer"));
     assert!(contains(&id(), "hole"));
     assert!(!contains(&id(), "other"));
-    let other = SketchId::mint("test:model:sketch#other").expect("sketch");
+    let other = mint::<SketchId>("test:model:sketch#other");
     assert!(!contains(&other, "outer"));
     assert!(!contains_entity(
         &ProfileRead::Native("opaque".into()),

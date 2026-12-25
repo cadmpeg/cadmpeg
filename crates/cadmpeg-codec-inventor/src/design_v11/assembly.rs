@@ -258,6 +258,7 @@ pub(crate) fn scope_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::ids::mint;
     use std::collections::BTreeMap;
 
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
@@ -268,7 +269,7 @@ mod tests {
 
     fn document() -> (CadIr, OccurrenceId) {
         let mut ir = crate::test_support::root_part_ir();
-        let id = OccurrenceId::mint("inventor:assembly:occurrence#synthetic").expect("id");
+        let id = mint::<OccurrenceId>("inventor:assembly:occurrence#synthetic");
         ir.model.product_definitions[0].occurrences.push(id.clone());
         (ir, id)
     }
@@ -301,9 +302,9 @@ mod tests {
         use cadmpeg_ir::math::{Point2, Point3, Vector3};
         use cadmpeg_ir::units::FinitePoint2;
 
-        let owner = FeatureId::mint("inventor:design:feature#sketch").expect("feature");
-        let sketch = SketchId::mint("inventor:design:sketch#sketch").expect("sketch");
-        let entity = SketchEntityId::mint("inventor:design:sketch-entity#line").expect("entity");
+        let owner = mint::<FeatureId>("inventor:design:feature#sketch");
+        let sketch = mint::<SketchId>("inventor:design:sketch#sketch");
+        let entity = mint::<SketchEntityId>("inventor:design:sketch-entity#line");
         let axes = SketchAxes::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -330,10 +331,9 @@ mod tests {
                     },
                 ),
                 orientation: None,
-                id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+                id: mint::<cadmpeg_ir::design::ids::SketchConstraintId>(
                     "inventor:design:sketch-constraint#horizontal",
-                )
-                .expect("id"),
+                ),
                 sketch: sketch.clone(),
                 native_ref: "inventor:pmdc:constraint#horizontal".into(),
             },
@@ -365,7 +365,7 @@ mod tests {
         ir.model.product_definitions.insert(
             0,
             cadmpeg_ir::products::ProductDefinition::new(
-                ProductDefinitionId::mint("inventor:document:product#embedded").expect("embedded"),
+                mint::<ProductDefinitionId>("inventor:document:product#embedded"),
                 Storage::Embedded,
             ),
         );
@@ -374,8 +374,7 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let parameter = crate::design::ReadParameter {
-            id: cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#width")
-                .expect("id"),
+            id: mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#width"),
             owner: Some(owner.clone()),
             name: "width".into(),
             formula: crate::test_support::formula("3[mm]", &[]),
@@ -439,7 +438,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(errors.is_empty(), "{errors:?}");
 
-        let plane_id = FeatureId::mint("inventor:design:feature#plane").expect("plane");
+        let plane_id = mint::<FeatureId>("inventor:design:feature#plane");
         let plane = crate::feature::node::Node {
             id: plane_id.clone(),
             record: "inventor:pmdc:plane#plane".into(),
@@ -553,8 +552,7 @@ mod tests {
             Some(true)
         );
         let mut unowned_parameter = parameters[0].clone();
-        unowned_parameter.owner =
-            Some(FeatureId::mint("inventor:design:feature#missing").expect("feature"));
+        unowned_parameter.owner = Some(mint::<FeatureId>("inventor:design:feature#missing"));
         let unowned_parameters = [unowned_parameter];
         let unsupported_owner = super::super::Reads {
             parameters: &unowned_parameters,
@@ -630,7 +628,7 @@ mod tests {
         let first = read("first", "2[mm]", &[]);
         let dependent = read("dependent", "$0", &[&first.id]);
         let mut owned = read("pi", "3[mm]", &[]);
-        owned.owner = Some(FeatureId::mint("inventor:design:feature#owner").expect("feature"));
+        owned.owner = Some(mint::<FeatureId>("inventor:design:feature#owner"));
         let blocked = read("blocked", "$0", &[&owned.id]);
         let bridged = read("bridged", "$0 + $1", &[&first.id, &owned.id]);
         let mut ir = crate::test_support::root_part_ir();
@@ -787,14 +785,12 @@ mod tests {
         let (mut ir, id) = document();
         let embedded_body = solid(&mut ir, "embedded");
         let mut embedded = ir.model.product_definitions[0].clone();
-        embedded.id =
-            ProductDefinitionId::mint("inventor:product:definition#embedded").expect("id");
+        embedded.id = mint::<ProductDefinitionId>("inventor:product:definition#embedded");
         embedded.storage = Storage::Embedded;
         embedded.occurrences = Vec::new();
         embedded.bodies = vec![embedded_body.clone()];
         let mut external = embedded.clone();
-        external.id =
-            ProductDefinitionId::mint("inventor:product:definition#external").expect("id");
+        external.id = mint::<ProductDefinitionId>("inventor:product:definition#external");
         external.storage = ir.model.product_definitions[0].storage.clone();
         external.bodies = vec![solid(&mut ir, "external")];
         let root_body = solid(&mut ir, "root");
@@ -849,8 +845,7 @@ mod tests {
         let (mut ir, id) = document();
         let embedded_body = solid(&mut ir, "embedded");
         let mut embedded = ir.model.product_definitions[0].clone();
-        embedded.id =
-            ProductDefinitionId::mint("inventor:product:definition#embedded").expect("id");
+        embedded.id = mint::<ProductDefinitionId>("inventor:product:definition#embedded");
         embedded.storage = Storage::Embedded;
         embedded.occurrences = Vec::new();
         embedded.bodies = vec![embedded_body.clone()];

@@ -1242,23 +1242,40 @@ fn invalid_edge_tolerance_has_a_loss_and_retains_its_source_record() {
     }
 }
 
+/// A support side without a neutral surface and a blend whose native fields
+/// have no neutral place are losses of the document.
 #[test]
-fn conic_extrusion_unbound_support_has_one_loss_per_native_pcurve() {
-    for surface_present in [false, true] {
-        for pcurve_present in [false, true] {
-            let ir = unbound_support(surface_present, pcurve_present);
-            let losses = super::unmapped_support_chart_losses(&ir);
-            assert_eq!(
-                losses.len(),
-                usize::from(pcurve_present && !surface_present)
-            );
-            if let Some(loss) = losses.first() {
-                assert_eq!(
-                    loss.code,
-                    SatLossCode::GeometrySupportChartUnresolved.kind()
-                );
-                assert!(loss.message.contains("support side 0"));
-            }
-        }
+fn constructions_with_native_fields_have_sat_loss_codes() {
+    let mut graph = cadmpeg_asm::brep::AsmBrep::default();
+    graph
+        .stats
+        .other_record_kinds
+        .insert("procedural-surface-fields-unprojected".into(), 2);
+    for curve in unbound_support(false, true).geometry.procedural_curves {
+        let owner = cadmpeg_ir::ids::CurveId::try_from("sat:brep:curve#7").unwrap();
+        graph.curves.push(cadmpeg_ir::geometry::Curve {
+            parameter_range: None,
+            id: owner.clone(),
+            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None },
+            ),
+            source_object: None,
+        });
+        graph.procedural_curves.push((owner, curve));
+    }
+    let losses = sphere_losses_with(graph);
+    for (code, start) in [
+        (
+            SatLossCode::GeometryProceduralSurfaceFieldsUnprojected,
+            "2 ",
+        ),
+        (
+            SatLossCode::GeometrySupportChartUnresolved,
+            "Curve test:model:construction#0 support side 0 ",
+        ),
+    ] {
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == code.kind() && loss.message.starts_with(start)));
     }
 }

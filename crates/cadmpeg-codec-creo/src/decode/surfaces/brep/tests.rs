@@ -2,6 +2,7 @@
 
 use crate::test_support::{model_surface, plane_geometry, surface_row};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
@@ -1572,12 +1573,11 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             Some([[0.0, std::f64::consts::PI], [0.0, 6.0]])
         );
         let mut companion = b"srf_array\0\xf8\x01".to_vec();
-        companion.extend([12, 0x24, 4, 1, 0, 0]);
-        companion.extend([
-            0x15, 0x18, 0x18, 0x2f, 0x18, 0, 0x48, 0, 0, 0x2f, 0x08, 0, 0x48, 0, 0, 0x2f, 0, 0,
-            0x2f, 0x14, 0, 0x2f, 0x10, 0,
-        ]);
-        companion.push(0xe3);
+        push_fields(
+            &mut companion,
+            "0c 24 04 01 00 00 15 18 18 2f 18 00 48 00 00 2f 08 00 48 00 00 2f 00 00 2f 14 00 \
+                 2f 10 00 e3",
+        );
         companion.extend(frame);
         companion.extend([0x2f, 0, 0, 0xe3]);
         companion.extend(b"crv_array\0\xf3\xf8\0");
