@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prove complete body membership from one immutable historical topology.
 use super::topology_rows::sole_owners;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::unique_rows;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
-fn occurrence_counts(slots: &crate::history_records::PagedSlots) -> FastMap<i64, usize> {
+fn occurrence_counts(
+    slots: &cadmpeg_f3d_native::history_records::PagedSlots,
+) -> FastMap<i64, usize> {
     let mut counts = FastMap::default();
     for &slot in slots {
         *counts.entry(slot).or_default() += 1;
@@ -19,7 +21,9 @@ struct RelationIndex<'a> {
 }
 
 impl<'a> RelationIndex<'a> {
-    fn new(relations: &'a crate::history_records::SharedVec<AsmHistoricalRelation>) -> Self {
+    fn new(
+        relations: &'a cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
+    ) -> Self {
         Self {
             members_by_owner: unique_rows(
                 relations

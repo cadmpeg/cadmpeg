@@ -11,7 +11,7 @@ use super::{
     decode_rigid_matrix, lp_ascii_strict, take_owned_reference, XrefReference, IDENTITY_ROWS,
 };
 use crate::layout::operation_table_header as header;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const ACT_INSTANCE_TYPE_GUID: &str = "96E1B59A-1989-4493-AA92-67E6072135F6";
@@ -228,7 +228,10 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     }
     let mut reference = take_owned_reference(body, &mut at)?;
     let crosses_segment = form == TableForm::PathOrdinals
-        && matches!(reference, crate::bytes::Reference::CrossSegment { .. });
+        && matches!(
+            reference,
+            cadmpeg_f3d_native::bytes::Reference::CrossSegment { .. }
+        );
     if crosses_segment {
         reference = take_owned_reference(body, &mut at)?;
     }
@@ -381,7 +384,8 @@ pub(crate) fn read(
                 table.native += 1;
                 continue;
             };
-            let class = class_tag(body).and_then(crate::records::references::tagged_row);
+            let class =
+                class_tag(body).and_then(cadmpeg_f3d_native::records::references::tagged_row);
             let identity = carrier_index(body);
             if class != Some(*ordinal) || identity != Some(record.entity_id) {
                 table.native += 1;
@@ -492,16 +496,18 @@ fn instance_number(body: &[u8], entity: u64) -> Option<(u32, u64)> {
         return None;
     }
     match take_owned_reference(body, &mut at)? {
-        crate::bytes::Reference::Null | crate::bytes::Reference::Local { .. } => {}
+        cadmpeg_f3d_native::bytes::Reference::Null
+        | cadmpeg_f3d_native::bytes::Reference::Local { .. } => {}
         _ => return None,
     }
     take_owned_reference(body, &mut at)?.into_local()?;
-    at = crate::bytes::lp_utf16_bounded(body, at, 1..=64)?.1;
+    at = cadmpeg_f3d_native::bytes::lp_utf16_bounded(body, at, 1..=64)?.1;
     if body.get(at) != Some(&0) {
         return None;
     }
     at += 1;
-    let crate::bytes::Reference::CrossSegment { target, .. } = take_owned_reference(body, &mut at)?
+    let cadmpeg_f3d_native::bytes::Reference::CrossSegment { target, .. } =
+        take_owned_reference(body, &mut at)?
     else {
         return None;
     };
@@ -527,7 +533,7 @@ fn register(
     let carrier = carrier_index(body)
         .ok_or_else(|| CodecError::malformed("F3D operation table has no indexed identity"))?;
     let key = (
-        crate::ids::native_scope(stream),
+        cadmpeg_f3d_native::ids::native_scope(stream),
         pose.path_record_indices.clone(),
     );
     match table.poses.entry(key) {
@@ -573,13 +579,13 @@ pub(crate) fn local_matches(occurrence: &DesignComponentOccurrence) -> bool {
         .is_none_or(|pose| matches_pose(pose, u64::from(occurrence.record_index)))
 }
 
-fn matches_pose(pose: &crate::records::xref::XrefOperationPose, target: u64) -> bool {
+fn matches_pose(pose: &cadmpeg_f3d_native::records::xref::XrefOperationPose, target: u64) -> bool {
     parse(&pose.frame_bytes).is_some_and(|parsed| {
         parsed.target_record_index == target
             && carrier_index(&pose.frame_bytes) == Some(pose.carrier_record_index)
             && pose.transform.map_or(
                 IDENTITY_ROWS,
-                crate::records::xref::XrefPlacementTransform::rows,
+                cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
             ) == parsed.matrix
     })
 }

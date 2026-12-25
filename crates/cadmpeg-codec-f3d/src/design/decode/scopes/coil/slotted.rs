@@ -2,18 +2,18 @@
 //! Coil scopes whose driving dimensions occupy nullable reference slots.
 
 use super::CoilDiscriminators;
-use crate::bytes::{local_reference_target, typed_local_reference_target};
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::layout::coil_compact_scope_discriminators as compact;
 use crate::layout::coil_prefixed_long_scope_prologue as prologue;
 use crate::layout::coil_ten_reference_compact_prologue as references;
-use crate::records::feature::coil::{
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::{local_reference_target, typed_local_reference_target};
+use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilSection, DesignCoilSectionPlacement, DesignCoilTransform,
 };
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::identity::{MaybeRecordedValue, RecordedValue};
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::identity::{MaybeRecordedValue, RecordedValue};
 
 const PLAIN_REFERENCE_LEN: usize = 11;
 /// Bytes of a row-major f64 4x4 matrix.
@@ -35,7 +35,7 @@ impl Slots<'_> {
     fn member(&mut self) -> Option<u32> {
         let target = local_reference_target(self.bytes, self.view.position(), self.typed)?;
         self.view.take(if self.typed {
-            crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
             PLAIN_REFERENCE_LEN
         })?;

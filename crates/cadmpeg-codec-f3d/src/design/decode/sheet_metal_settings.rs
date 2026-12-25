@@ -2,21 +2,21 @@
 //! Decode MetaStream-bounded common sheet-metal settings frames.
 
 use super::sheet_metal_rule_record;
-use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
 use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
-use crate::records::identity::Located;
-use crate::records::references::tagged_row;
-use crate::records::sheet_metal_settings::{
+use cadmpeg_core::container::{ContainerEntry, ContainerRole};
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference, Reference};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::references::tagged_row;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{
     slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
     DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
     SETTINGS_GUID, SETTINGS_VERSIONS,
 };
-use cadmpeg_core::container::{ContainerEntry, ContainerRole};
-use cadmpeg_core::decode::{u64_from_index, View};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
@@ -37,7 +37,7 @@ pub(super) fn is_settings_stream(
     entry.role == role
         && entry
             .name
-            .strip_prefix(crate::ids::FLAT_PATTERN_FOLDER)
+            .strip_prefix(cadmpeg_f3d_native::ids::FLAT_PATTERN_FOLDER)
             .and_then(|name| name.strip_prefix("Design1/"))
             == Some(member)
 }
@@ -54,8 +54,8 @@ pub(crate) fn linked_record_indices(settings: &[DesignSheetMetalSettings]) -> Ve
     settings
         .iter()
         .flat_map(|settings| {
-            let stream = crate::ids::native_stream(settings.id())
-                .unwrap_or(crate::ids::DEFAULT_STREAM)
+            let stream = cadmpeg_f3d_native::ids::native_stream(settings.id())
+                .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM)
                 .to_owned();
             settings
                 .record_references()
@@ -173,7 +173,7 @@ fn rule_thickness(
         }
     }
     view.skip(rule::FIRST_ENTRY_NAME - rule::ENTRY_WORD)?;
-    let (name, width) = crate::bytes::lp_utf16_bounded(view.unread(), 0, 1..=64)?;
+    let (name, width) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(view.unread(), 0, 1..=64)?;
     if name != "Thickness" || width != rule::THICKNESS - rule::FIRST_ENTRY_NAME {
         return None;
     }
@@ -245,7 +245,7 @@ struct Rule {
 struct SettingsStream<'a> {
     entry_name: &'a str,
     bytes: &'a [u8],
-    registrations: &'a [crate::records::entity_header::SegmentTypeData],
+    registrations: &'a [cadmpeg_f3d_native::records::entity_header::SegmentTypeData],
     primary: &'a HashSet<u64>,
     by_entity: &'a crate::design::decode::meta::StreamTypes<'a>,
     frames_by_entity: &'a HashMap<u64, &'a PrimaryRecordFrame>,
@@ -361,7 +361,7 @@ fn parse_settings(
     version: u32,
     primary: &HashSet<u64>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
-    registrations: &[crate::records::entity_header::SegmentTypeData],
+    registrations: &[cadmpeg_f3d_native::records::entity_header::SegmentTypeData],
 ) -> Option<SettingsFields> {
     let read = |mask_first| {
         parse_order(
@@ -392,7 +392,7 @@ fn parse_order(
     version: u32,
     primary: &HashSet<u64>,
     types: &crate::design::decode::meta::StreamTypes<'_>,
-    registrations: &[crate::records::entity_header::SegmentTypeData],
+    registrations: &[cadmpeg_f3d_native::records::entity_header::SegmentTypeData],
     mask_first: bool,
 ) -> Option<SettingsFields> {
     let mut view = View::over_retained(bytes.get(frame.start..frame.end)?);

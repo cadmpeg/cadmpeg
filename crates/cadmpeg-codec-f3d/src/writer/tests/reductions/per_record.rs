@@ -13,13 +13,13 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::ProceduralCurve;
 
 use crate::loss::F3dLossCode;
-use crate::records::configuration::DesignConfiguration;
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::test_support::round_trip::into_source_less;
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_subset_curve_smbh;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_configuration;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::configuration::DesignConfiguration;
 
 fn is_subset(procedural: &ProceduralCurve) -> bool {
     matches!(

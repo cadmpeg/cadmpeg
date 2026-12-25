@@ -7,8 +7,10 @@ fn a_placement_three_point_construction_takes_the_solved_frame_or_reports_its_lo
     use crate::design::decode::operands::work_constructions::bind_placement_three_point;
     use crate::design::decode::placement_construction::work_planes::solved_frame;
     use crate::loss::F3dLossCode;
-    use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignWorkPlaneConstruction};
     use crate::test_support::work_plane::{placements, scope};
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
+        DesignVertexRecipe, DesignWorkPlaneConstruction,
+    };
     let placement = placements().remove(0);
     let recipe: DesignVertexRecipe = json::from_value(cadmpeg_core::json!({
         "record_index": 2, "byte_offset": 10, "class_tag": "369", "paired_byte_offset": 20,

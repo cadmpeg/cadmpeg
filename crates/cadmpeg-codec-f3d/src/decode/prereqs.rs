@@ -8,8 +8,9 @@ use cadmpeg_core::{decode::DecodeContext, CodecError};
 
 use crate::container::{self, BrepFacts, ContainerScan};
 use crate::design::decode::parameters::UnparsedParameterRecords;
-use crate::native::F3dNative;
-use crate::records::{
+use crate::xref::XrefTable;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::{
     bodies::{DesignBodyBinding, DesignBodyMember},
     decal::DesignRecordHeader,
     entity_header::{DesignEntityHeader, DesignFeatureTimeline, SegmentType},
@@ -18,7 +19,6 @@ use crate::records::{
     recipes::{ConstructionRecipe, DesignComponentNamingSpace},
     references::DesignMaterialAssignment,
 };
-use crate::xref::XrefTable;
 
 #[derive(Debug)]
 pub(super) struct ProductPrereqs {
@@ -49,7 +49,8 @@ pub(super) struct ProductPrereqs {
     pub(super) design_parameter_owners: Vec<DesignParameterOwner>,
     pub(super) design_component_occurrences: Vec<DesignComponentOccurrence>,
     pub(super) design_superseded_component_occurrences: usize,
-    pub(super) design_component_paths: Vec<crate::records::component_path::DesignComponentPath>,
+    pub(super) design_component_paths:
+        Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
     pub(super) design_ambiguous_current_poses: usize,
     pub(super) design_component_occurrence_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_parameter_scopes: Vec<DesignParameterScope>,
@@ -59,23 +60,24 @@ pub(super) struct ProductPrereqs {
     >,
     pub(super) design_parameter_scope_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_sheet_metal_settings:
-        Vec<crate::records::sheet_metal_settings::DesignSheetMetalSettings>,
+        Vec<cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings>,
     pub(super) design_sheet_metal_settings_given_up:
         Vec<crate::design::decode::record::GivenUpFrame>,
     pub(super) design_work_plane_inferred_axes: std::collections::HashMap<String, (u64, [u8; 2])>,
-    pub(super) design_joint_motions: Vec<crate::records::feature::joint_motion::DesignJointMotion>,
+    pub(super) design_joint_motions:
+        Vec<cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion>,
     pub(super) design_unbound_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
     pub(super) design_ungrammatical_motions:
         Vec<crate::design::decode::joint_motion::SkippedMotion>,
     pub(super) design_unnamed_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
     pub(super) design_external_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
     pub(super) design_hidden_occurrences:
-        Vec<crate::records::hidden_occurrences::DesignHiddenOccurrence>,
+        Vec<cadmpeg_f3d_native::records::hidden_occurrences::DesignHiddenOccurrence>,
     pub(super) design_feature_timelines: Result<Vec<DesignFeatureTimeline>, CodecError>,
     pub(super) design_new_components:
-        Vec<crate::records::feature::new_component::DesignNewComponent>,
+        Vec<cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent>,
     pub(super) design_timeline_groups:
-        Vec<crate::records::feature::timeline_group::DesignTimelineGroup>,
+        Vec<cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup>,
     pub(super) design_record_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_component_naming_spaces: Vec<DesignComponentNamingSpace>,
     pub(super) design_unbound_component_naming_spaces: usize,
@@ -91,13 +93,14 @@ fn drop_scope_tails(timelines: &mut [DesignFeatureTimeline], scopes: &[DesignPar
         .filter(|scope| scope.tail_flags.is_some())
         .filter_map(|scope| {
             Some((
-                crate::ids::native_stream(&scope.id)?,
+                cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
                 u64::from(scope.record_index),
             ))
         })
         .collect::<std::collections::HashSet<_>>();
     for timeline in timelines {
-        let Some(stream) = crate::ids::native_stream(timeline.id()).map(str::to_owned) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(timeline.id()).map(str::to_owned)
+        else {
             continue;
         };
         timeline.drop_item_tails(|record| stated.contains(&(stream.as_str(), record)));
@@ -215,7 +218,7 @@ pub(super) fn decode_with_mode(
 
 fn decode_history_index(
     scan: &ContainerScan,
-) -> Result<Vec<crate::history_records::AsmHistory>, CodecError> {
+) -> Result<Vec<cadmpeg_f3d_native::history_records::AsmHistory>, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let headers = Schedule::default().map(breps.len(), |at| {
         let brep = &breps[at];
@@ -226,12 +229,14 @@ fn decode_history_index(
             });
         }
         scan.with_entry_bytes(&brep.name, |bytes| {
-            Ok(crate::history_records::framing::HistoryHeaderIndex::read(
-                bytes,
-                history_ref_width(brep),
-                brep.history_boundary.unwrap_or(0),
+            Ok(
+                cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex::read(
+                    bytes,
+                    history_ref_width(brep),
+                    brep.history_boundary.unwrap_or(0),
+                )
+                .map(|index| index.history(&brep.name)),
             )
-            .map(|index| index.history(&brep.name)))
         })
     });
     let mut history_index = Vec::new();
@@ -261,7 +266,7 @@ fn read(
         naming_spaces,
         body_members,
         occurrences,
-    ) = crate::scoped::scope(|scope| {
+    ) = cadmpeg_f3d_native::scoped::scope(|scope| {
         macro_rules! scan_on {
             ($lane:literal, $read:expr) => {{
                 let read = $read;
@@ -422,7 +427,7 @@ fn read(
         },
         mode,
     )?;
-    let (joint_motions, admit_inputs) = crate::scoped::scope(|scope| {
+    let (joint_motions, admit_inputs) = cadmpeg_f3d_native::scoped::scope(|scope| {
         let scopes_ref = &design_parameter_scopes;
         let types_ref = &design_types;
         let joint_handle = (workers > 1 && !geometry_only).then(|| {
@@ -611,7 +616,7 @@ pub(super) fn history_ref_width(history_brep: &BrepFacts) -> cadmpeg_asm::kernel
 fn parameter_owner_indices(parameters: &[DesignParameter]) -> Vec<(String, u32)> {
     collect_related_indices(parameters.iter().filter_map(|parameter| {
         Some((
-            crate::ids::native_stream(&parameter.id)?,
+            cadmpeg_f3d_native::ids::native_stream(&parameter.id)?,
             parameter.owner_record_index()?,
         ))
     }))
@@ -635,7 +640,12 @@ fn related_record_headers(
 ) -> Result<Vec<DesignRecordHeader>, CodecError> {
     let held = existing
         .iter()
-        .filter_map(|record| Some((crate::ids::native_stream(&record.id)?, record.record_index)))
+        .filter_map(|record| {
+            Some((
+                cadmpeg_f3d_native::ids::native_stream(&record.id)?,
+                record.record_index,
+            ))
+        })
         .collect::<std::collections::HashSet<_>>();
     let mut wanted = Vec::new();
     for (stream, index) in indices {

@@ -77,7 +77,7 @@ fn text_fixture_records_preserve_styles_and_refuse_unrepresented_orientation() {
             "{}",
             case.label
         );
-        let replay: crate::records::sketch_geometry::SketchText =
+        let replay: cadmpeg_f3d_native::records::sketch_geometry::SketchText =
             json::from_value(json::to_value(&text).unwrap()).unwrap();
         assert_eq!(replay, text, "{}", case.label);
     }
@@ -93,7 +93,10 @@ fn native_sketch_text_refuses_zero_height() {
     .expect("sketch text record");
     let mut zero_height = json::to_value(&text).expect("serialize sketch text");
     zero_height["height"] = cadmpeg_core::json!(0.0);
-    assert!(json::from_value::<crate::records::sketch_geometry::SketchText>(zero_height).is_err());
+    assert!(
+        json::from_value::<cadmpeg_f3d_native::records::sketch_geometry::SketchText>(zero_height)
+            .is_err()
+    );
 }
 
 fn indexed_sketch_fixture() -> (
@@ -105,7 +108,7 @@ fn indexed_sketch_fixture() -> (
     usize,
 ) {
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::records::entity_header::SegmentTypeData;
+    use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
     const PARENT: u64 = 900;
     const POINT: u64 = 50;
@@ -219,14 +222,17 @@ fn indexed_sketch_fixture() -> (
             byte_offset: 0,
             type_guid: type_guid.to_owned().try_into().expect("type GUID"),
             type_guid_offset: 0,
-            base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+            base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
             version,
             version_offset: 0,
             module: module.into(),
-            entities: crate::records::identity::ReferenceRun::located(
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
                 entity_ids
                     .into_iter()
-                    .map(|value| crate::records::identity::Located { value, offset: 0 })
+                    .map(|value| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: 0,
+                    })
                     .collect(),
             ),
         };
@@ -336,7 +342,7 @@ fn indexed_sketch_fixture() -> (
 
 #[test]
 fn sketch_records_use_the_primary_index_live_copy() {
-    use crate::records::sketch_geometry::SketchCurveGeometry;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
     use cadmpeg_ir::math::{Point2, Point3};
 
     let (bytes, mut meta, live_point_at, live_curve_at, live_text_at, nested_at) =
@@ -922,11 +928,12 @@ fn an_indexed_class_tail_is_refused_with_a_misplaced_or_non_rigid_transform() {
 fn decode_sketch_text_at(
     bytes: &[u8],
     class_version: u32,
-) -> Option<crate::records::sketch_geometry::SketchText> {
+) -> Option<cadmpeg_f3d_native::records::sketch_geometry::SketchText> {
     crate::design::decode::sketch::decode_sketch_text_record(
         bytes,
         "Design/BulkStream.dat",
-        crate::records::references::DesignClassTag::try_from("329".to_owned()).unwrap(),
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("329".to_owned())
+            .unwrap(),
         class_version,
         304,
         7,
@@ -934,7 +941,9 @@ fn decode_sketch_text_at(
     .unwrap()
 }
 
-fn decode_sketch_text(bytes: &[u8]) -> Option<crate::records::sketch_geometry::SketchText> {
+fn decode_sketch_text(
+    bytes: &[u8],
+) -> Option<cadmpeg_f3d_native::records::sketch_geometry::SketchText> {
     decode_sketch_text_at(bytes, 4)
 }
 

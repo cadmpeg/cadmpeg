@@ -4,8 +4,6 @@
 pub(crate) mod construction;
 
 use crate::container::ContainerScan;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::ids::{self, native_stream};
 use crate::layout::compact_selection_envelope_prefix as selection_prefix;
 use crate::layout::{
     form_class_325_cage_entry, form_class_325_cage_table, form_class_328_cage_group,
@@ -13,10 +11,12 @@ use crate::layout::{
     form_class_350_member_owner_tail, form_serializer_frame_132,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::form_evidence as native;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::ids::{self, native_stream};
+use cadmpeg_f3d_native::records::feature::form_evidence as native;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::ids::{NativeId, SubdId};
@@ -325,7 +325,7 @@ impl<'scan> FormProjection<'scan> {
     ) -> Result<
         Option<(
             FormConstruction,
-            crate::records::feature::form_evidence::DesignFormEvidence,
+            cadmpeg_f3d_native::records::feature::form_evidence::DesignFormEvidence,
         )>,
         CodecError,
     > {
@@ -695,8 +695,8 @@ fn membership_evidence_conflicts(inputs: &FormInputs) -> bool {
     if membership_count_conflicts(inputs) {
         return true;
     }
-    let mut positions = crate::history_records::fast_map::FastMap::default();
-    let mut positions_by_member = crate::history_records::fast_map::FastMap::default();
+    let mut positions = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    let mut positions_by_member = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     for evidence in &inputs.position_evidence {
         if positions
             .insert(evidence.ordinal, evidence.observation)
@@ -708,7 +708,7 @@ fn membership_evidence_conflicts(inputs: &FormInputs) -> bool {
             return true;
         }
     }
-    let mut seen = crate::history_records::fast_map::FastSet::default();
+    let mut seen = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     let members = inputs
         .order_evidence
         .iter()
@@ -778,7 +778,7 @@ fn remap_membership(
 }
 
 fn membership_has_duplicate_members(membership: &FormMembership) -> bool {
-    let mut seen = crate::history_records::fast_map::FastSet::default();
+    let mut seen = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     match membership {
         FormMembership::Complete { members, .. } => {
             members.iter().any(|index| !seen.insert(*index))
@@ -1004,7 +1004,7 @@ fn native_reference(
     reference: &FormReference,
     resource: Option<FormResource>,
 ) -> Result<FormNativeReference, CodecError> {
-    use crate::bytes::Reference;
+    use cadmpeg_f3d_native::bytes::Reference;
     let (inline_type_guid, target) = match reference {
         Reference::Null => (None, FormNativeReferenceTarget::Null {}),
         Reference::Local {
@@ -1332,7 +1332,7 @@ impl FormFacts {
         ctx: &DecodeContext<'_>,
         scope: &DesignParameterScope,
         slot: ReferenceSlot,
-        reference: &crate::bytes::Reference<String, String>,
+        reference: &cadmpeg_f3d_native::bytes::Reference<String, String>,
         resource: Option<FormResource>,
     ) -> Result<(), CodecError> {
         let evidence = native_reference(ctx, scope, slot, reference, resource)?;
@@ -2552,7 +2552,9 @@ fn collect_membership(
     if scope.class_tag.as_str() == "328"
         && scopes
             .iter()
-            .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Form)
+            .filter(|scope| {
+                scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Form
+            })
             .count()
             == 1
         && form_class_328_envelope(bytes, records, scope)
@@ -2691,7 +2693,7 @@ fn stream_form_scopes<'a>(
     scopes
         .iter()
         .filter(|other| {
-            other.kind() == crate::records::feature::scope::DesignFeatureKind::Form
+            other.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Form
                 && native_stream(&other.id) == native_stream(&scope.id)
         })
         .collect()
@@ -2867,9 +2869,9 @@ fn body_membership(
                     ),
                     Some((target, inline)) => {
                         let expected = match ordinal {
-                            1 => Some(crate::records::presentation::BREP_CONTAINER_TYPE_GUID),
+                            1 => Some(cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID),
                             2 => Some(FORM_SURFACE_TYPE_GUID),
-                            3 => Some(crate::records::presentation::BODY_SCENE_NODE_TYPE_GUID),
+                            3 => Some(cadmpeg_f3d_native::records::presentation::BODY_SCENE_NODE_TYPE_GUID),
                             _ => None,
                         };
                         let valid_type = types.reference_matches(target, expected, inline);
@@ -3318,7 +3320,9 @@ struct FormRecordTypes {
 
 impl FormRecordTypes {
     fn of(meta: &crate::metastream::MetaStream) -> Self {
-        use crate::records::presentation::{BODY_SCENE_NODE_TYPE_GUID, BREP_CONTAINER_TYPE_GUID};
+        use cadmpeg_f3d_native::records::presentation::{
+            BODY_SCENE_NODE_TYPE_GUID, BREP_CONTAINER_TYPE_GUID,
+        };
         let mut types = Self {
             type_guids: meta
                 .types
@@ -3349,7 +3353,8 @@ impl FormRecordTypes {
             let entities = design_type.entities.values().copied();
             if guid.eq_ignore_ascii_case(FORM_BODY_TYPE_GUID) {
                 if FORM_BODY_TYPE_VERSIONS.contains(&version)
-                    && design_type.module == crate::records::entity_header::DESIGN_MODULE_FUSION
+                    && design_type.module
+                        == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
                     && design_type.base_type_guid.value().is_some_and(|base| {
                         base.as_str()
                             .eq_ignore_ascii_case("CB844AB6-240D-4FC9-9C9F-3679DC896D6F")
@@ -3420,7 +3425,7 @@ impl FormRecordTypes {
     }
 }
 
-type FormReference = crate::bytes::Reference<String, String>;
+type FormReference = cadmpeg_f3d_native::bytes::Reference<String, String>;
 
 fn foreign_type_conflict(reference: &FormReference) -> bool {
     matches!(reference, FormReference::CrossDocument { inline_type_guid: Some(inline), target_type_guid: Some(external), .. } if !inline.eq_ignore_ascii_case(external))
@@ -3434,8 +3439,10 @@ fn take_form_reference(
     if let Some(limit) = ctx.resource_refusal() {
         return Err(CodecError::ResourceLimit(limit));
     }
-    Ok(crate::bytes::take_reference_lossless(bytes, cursor)
-        .map(crate::bytes::Reference::into_owned))
+    Ok(
+        cadmpeg_f3d_native::bytes::take_reference_lossless(bytes, cursor)
+            .map(cadmpeg_f3d_native::bytes::Reference::into_owned),
+    )
 }
 
 struct FormBodyRun {
@@ -3467,24 +3474,27 @@ fn form_body_references(
     let mut runs = Vec::new();
     for at in 0..frame.len() {
         let Some(mut cursor) =
-            crate::records::presentation::physical_material_envelope_end(frame, at)
+            cadmpeg_f3d_native::records::presentation::physical_material_envelope_end(frame, at)
         else {
             continue;
         };
-        let Some((_, after_asset)) = crate::bytes::lp_utf16_bounded_view(frame, at, 36..=36) else {
+        let Some((_, after_asset)) =
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, at, 36..=36)
+        else {
             continue;
         };
         let Some((_, after_library)) =
-            crate::bytes::lp_utf16_bounded_view(frame, after_asset, 0..=36)
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_asset, 0..=36)
         else {
             continue;
         };
         let Some((_, after_label)) =
-            crate::bytes::lp_utf16_bounded_view(frame, after_library, 0..=256)
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_library, 0..=256)
         else {
             continue;
         };
-        let Some((token, _)) = crate::bytes::lp_utf16_bounded_view(frame, after_label, 1..=256)
+        let Some((token, _)) =
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_label, 1..=256)
         else {
             continue;
         };
@@ -4393,7 +4403,7 @@ fn form_typed_serializers(
         let primary_type = bytes
             .get(offset + 4..offset + 7)
             .and_then(|tag| std::str::from_utf8(tag).ok())
-            .and_then(crate::records::references::tagged_row)
+            .and_then(cadmpeg_f3d_native::records::references::tagged_row)
             .and_then(|index| types.type_guids.get(index));
         if primary_type.is_some_and(|guid| guid.eq_ignore_ascii_case(FORM_SERIALIZER_TYPE_GUID)) {
             if let Some(record) = View::u32_le_at(bytes, offset + 7) {

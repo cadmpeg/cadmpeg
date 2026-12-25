@@ -9,11 +9,11 @@ use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::Sketch;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::SketchEntityId;
 
 pub(super) fn resolve(

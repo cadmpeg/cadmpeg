@@ -10,11 +10,11 @@ use cadmpeg_ir::topology::FaceLoops;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::*;
-use crate::records::feature::work_geometry::{
+use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignEdgeTreatmentVertexOperand, DesignVertexRecipe, DesignVertexRecipeDraft,
     DesignVertexResolution,
 };
-use crate::records::topology::edge_identity::{
+use cadmpeg_f3d_native::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeIdentityOperandDraft,
 };
 

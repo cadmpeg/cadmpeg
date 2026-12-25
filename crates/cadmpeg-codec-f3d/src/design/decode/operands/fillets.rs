@@ -3,13 +3,13 @@
 
 use crate::design::treatment_sets::{lane_groups, law_of_roles, Law};
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::fillet::{
     DesignFilletMidpoint, DesignFilletRadiusGroup, DesignFilletRadiusLaw,
 };
 use std::collections::{HashMap, HashSet};
@@ -471,8 +471,9 @@ pub(crate) fn disambiguate_fixed_fillet_parameters(
             .iter()
             .any(|owner| native_stream(owner.id()) == Some(stream) && scope.names_owner(owner))
         {
-            if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) =
-                scope.payload_mut()
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Fillet(
+                slot,
+            ) = scope.payload_mut()
             {
                 slot.fixed = None;
             }

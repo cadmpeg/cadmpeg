@@ -2,13 +2,13 @@
 //! Scope history binding through the body entity suffixes of a Base Feature.
 
 use crate::history::scope_histories::bind_scope_histories;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
 
 #[test]
 fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
-    use crate::records::bodies::DesignBodyBinding;
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
@@ -81,7 +81,7 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
         .unwrap(),
     );
     let binding = |entity_suffix, source: &str| {
-        DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
+        DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: true,
@@ -165,8 +165,8 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
 
 #[test]
 fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
-    use crate::records::bodies::DesignBodyBinding;
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
@@ -242,7 +242,7 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
         scope
     };
     let binding = |entity_suffix, source: &str| {
-        DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
+        DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: true,
@@ -303,12 +303,12 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
 
 #[test]
 fn ambiguous_combine_histories_use_the_blob_of_its_body_nodes() {
-    use crate::records::bodies::DesignBodyBinding;
-    use crate::records::feature::combine::{
+    use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+    use cadmpeg_f3d_native::records::feature::combine::{
         BooleanKind, DesignCombineBodyNode, DesignCombineBodySelection, DesignCombineDestination,
         DesignCombineForm, DesignCombineOperation, DesignCombineTools,
     };
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
@@ -389,7 +389,7 @@ fn ambiguous_combine_histories_use_the_blob_of_its_body_nodes() {
         consumed_body_nodes: Vec::new(),
     });
     let binding = |entity_suffix, source: &str| {
-        DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
+        DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: true,

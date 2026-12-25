@@ -22,23 +22,25 @@ use crate::F3dCodec;
 
 #[test]
 fn generated_source_less_writes_design_type_metastream() {
-    use crate::records::entity_header::SegmentType;
+    use cadmpeg_f3d_native::records::entity_header::SegmentType;
 
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let mut native = f3d_native_mut(&mut source_less);
     native.design_types = vec![
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#0".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 0,
                 module: "Fusion".to_owned(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![1, 2]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    1, 2,
+                ]),
                 type_guid: "11111111-2222-3333-4444-555555555555"
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
                 version: 7,
                 version_offset: 0,
             },
@@ -46,16 +48,16 @@ fn generated_source_less_writes_design_type_metastream() {
         .unwrap(),
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#1".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 1,
-                module: crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![277]),
+                module: cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![277]),
                 type_guid: "22222222-3333-4444-5555-666666666666"
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Guid {
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                     value: "11111111-2222-3333-4444-555555555555"
                         .to_owned()
                         .try_into()
@@ -69,16 +71,16 @@ fn generated_source_less_writes_design_type_metastream() {
         .unwrap(),
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#2".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 2,
                 module: "FutureFeature".to_owned(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![999]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![999]),
                 type_guid: "33333333-4444-5555-6666-777777777777"
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Guid {
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                     value: "11111111-2222-3333-4444-555555555555"
                         .to_owned()
                         .try_into()
@@ -91,19 +93,21 @@ fn generated_source_less_writes_design_type_metastream() {
         )
         .unwrap(),
     ];
-    native.construction_recipes = vec![crate::records::recipes::ConstructionRecipe {
+    native.construction_recipes = vec![cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
         id: "f3d:generated:recipe#0".into(),
         byte_offset: 0,
-        kind: crate::records::recipes::ConstructionRecipeKind::Body,
-        design: Some(crate::records::recipes::ConstructionRecipeDesign {
-            id: crate::records::identity::RecordedValue {
-                value: "258".into(),
-                offset: 0,
+        kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body,
+        design: Some(
+            cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
+                id: cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: "258".into(),
+                    offset: 0,
+                },
+                selector: None,
             },
-            selector: None,
-        }),
+        ),
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 999,
             offset: 0,
         }),
@@ -121,7 +125,7 @@ fn generated_source_less_writes_design_type_metastream() {
         "Design type module name is GUID-shaped",
     );
     f3d_native_mut(&mut source_less).design_types[0].set_base_type_guid(
-        crate::records::entity_header::BaseTypeGuid::Guid {
+        cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
             value: "22222222-3333-4444-5555-666666666666"
                 .to_owned()
                 .try_into()
@@ -151,12 +155,12 @@ fn generated_source_less_writes_design_type_metastream() {
     assert_eq!(fusion.version, 7);
     assert_eq!(
         fusion.base_type_guid,
-        crate::records::entity_header::BaseTypeGuid::Absent
+        cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent
     );
     let sketch = types
         .iter()
         .find(|design_type| {
-            design_type.module == crate::records::entity_header::DESIGN_MODULE_SKETCH
+            design_type.module == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH
         })
         .expect("sketch-module type");
     assert_eq!(sketch.entities.values().count(), 0);
@@ -164,7 +168,7 @@ fn generated_source_less_writes_design_type_metastream() {
         sketch
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str),
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str),
         Some("11111111-2222-3333-4444-555555555555")
     );
     assert_eq!(sketch.version, 9);
@@ -178,7 +182,7 @@ fn generated_source_less_writes_design_type_metastream() {
 
 #[test]
 fn decoded_design_types_keep_their_metastream_order() {
-    use crate::records::entity_header::{SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
 
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     f3d_native_mut(&mut source_less).design_types = (0..20_u64)
@@ -188,12 +192,15 @@ fn decoded_design_types_keep_their_metastream_order() {
                 SegmentTypeData {
                     byte_offset: ordinal,
                     module: "Fusion".to_owned(),
-                    entities: crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        Vec::new(),
+                    ),
                     type_guid: format!("{ordinal:08x}-2222-3333-4444-555555555555")
                         .try_into()
                         .expect("type GUID"),
                     type_guid_offset: 0,
-                    base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+                    base_type_guid:
+                        cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
                     version: 1,
                     version_offset: 0,
                 },
@@ -233,7 +240,7 @@ fn decoded_design_types_keep_their_metastream_order() {
 
 #[test]
 fn generated_source_less_writes_design_recipes_and_persistent_references() {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         recipes::{ConstructionRecipe, ConstructionRecipeKind},
         references::{LostEdgeReference, PersistentReference, PersistentReferenceKind},
     };
@@ -253,15 +260,17 @@ fn generated_source_less_writes_design_recipes_and_persistent_references() {
         id: format!("f3d:generated:recipe#{ordinal}"),
         byte_offset: 0,
         kind,
-        design: Some(crate::records::recipes::ConstructionRecipeDesign {
-            id: crate::records::identity::RecordedValue {
-                value: format!("{}", 320 + ordinal),
-                offset: 0,
+        design: Some(
+            cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
+                id: cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: format!("{}", 320 + ordinal),
+                    offset: 0,
+                },
+                selector: None,
             },
-            selector: None,
-        }),
+        ),
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 100 + i32::try_from(ordinal).unwrap(),
             offset: 0,
         }),
@@ -429,7 +438,7 @@ fn generated_source_less_writes_design_recipes_and_persistent_references() {
 
 #[test]
 fn generated_source_less_writes_design_ownership_and_record_headers() {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         bodies::DesignBodyMember,
         decal::DesignRecordHeader,
         entity_header::{DesignEntityHeader, SegmentType},
@@ -439,30 +448,30 @@ fn generated_source_less_writes_design_ownership_and_record_headers() {
     let mut native = f3d_native_mut(&mut source_less);
     native.design_types = vec![SegmentType::try_new(
         "f3d:generated/MetaStream.dat:design-type#0".into(),
-        crate::records::entity_header::SegmentTypeData {
+        cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
             byte_offset: 0,
-            module: crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
-            entities: crate::records::identity::ReferenceRun::unlocated(vec![277]),
+            module: cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![277]),
             type_guid: "22222222-3333-4444-5555-666666666666"
                 .to_owned()
                 .try_into()
                 .expect("type GUID"),
             type_guid_offset: 0,
-            base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+            base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
             version: 4,
             version_offset: 0,
         },
     )
     .unwrap()];
     native.design_body_members = vec![
-        DesignBodyMember::try_from(crate::records::bodies::DesignBodyMemberWire {
+        DesignBodyMember::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyMemberWire {
             id: "f3d:generated:design-body-member#0".into(),
             byte_offset: 0,
             entity_suffix: 985,
             flags: 0,
         })
         .unwrap(),
-        DesignBodyMember::try_from(crate::records::bodies::DesignBodyMemberWire {
+        DesignBodyMember::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyMemberWire {
             id: "f3d:generated:design-body-member#1".into(),
             byte_offset: 1,
             entity_suffix: 8422,
@@ -474,21 +483,31 @@ fn generated_source_less_writes_design_ownership_and_record_headers() {
         id: "f3d:generated:entity-header#0".into(),
         byte_offset: 0,
 
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_277".to_owned())
-            .expect("valid entity ID"),
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_277".to_owned(),
+        )
+        .expect("valid entity ID"),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
         optional_slot_present: true,
-        registration: crate::records::entity_header::DesignEntityRegistration::new(
-            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
-            Some(crate::records::entity_header::SketchHeaderReferences {
-                record_reference: Some(584),
-                record_reference_offset: 0,
-                references: vec![33, 44]
-                    .into_iter()
-                    .map(|value| crate::records::identity::Located { value, offset: 0 })
-                    .collect(),
-            }),
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+        registration: cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
+            Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            Some(
+                cadmpeg_f3d_native::records::entity_header::SketchHeaderReferences {
+                    record_reference: Some(584),
+                    record_reference_offset: 0,
+                    references: vec![33, 44]
+                        .into_iter()
+                        .map(|value| cadmpeg_f3d_native::records::identity::Located {
+                            value,
+                            offset: 0,
+                        })
+                        .collect(),
+                },
+            ),
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
         )
         .expect("valid module registration"),
     }];
@@ -496,15 +515,19 @@ fn generated_source_less_writes_design_ownership_and_record_headers() {
         DesignRecordHeader {
             id: "f3d:generated:record-header#0".into(),
             record_index: 33,
-            class_tag: crate::records::references::DesignClassTag::try_from("350".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "350".to_owned(),
+            )
+            .unwrap(),
             byte_offset: 0,
         },
         DesignRecordHeader {
             id: "f3d:generated:record-header#1".into(),
             record_index: 44,
-            class_tag: crate::records::references::DesignClassTag::try_from("351".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "351".to_owned(),
+            )
+            .unwrap(),
             byte_offset: 0,
         },
     ];
@@ -514,10 +537,10 @@ fn generated_source_less_writes_design_ownership_and_record_headers() {
     {
         let mut native = f3d_native_mut(&mut source_less);
         native.design_entity_headers[0].registration =
-            crate::records::entity_header::DesignEntityRegistration::new(
+            cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
                 Some("Body".to_owned()),
                 None,
-                crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
             )
             .expect("body registration");
     }
@@ -575,7 +598,7 @@ fn generated_source_less_writes_design_ownership_and_record_headers() {
 }
 
 pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         entity_header::{DesignEntityHeader, SegmentType},
         sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchPoint},
         sketch_relations::{SketchRelation, SketchRelationMember, SketchRelationReturnMember},
@@ -587,16 +610,16 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
     native.design_types = vec![
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#0".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 0,
-                module: crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![277]),
+                module: cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![277]),
                 type_guid: crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
                 version: 1,
                 version_offset: 0,
             },
@@ -604,16 +627,16 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
         .unwrap(),
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#1".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 1,
-                module: crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![33]),
+                module: cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![33]),
                 type_guid: "60403D47-0C49-49B0-BDE8-1679608164A2"
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
                 version: 1,
                 version_offset: 0,
             },
@@ -621,16 +644,16 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
         .unwrap(),
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#2".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 2,
                 module: "Geometry".into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![100]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![100]),
                 type_guid: "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB"
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
                 version: 11,
                 version_offset: 0,
             },
@@ -638,16 +661,16 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
         .unwrap(),
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#3".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 3,
                 module: "Geometry".into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![600]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![600]),
                 type_guid: "DCA267ED-D615-4934-B64F-AD805E8003E2"
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
                 version: 2,
                 version_offset: 0,
             },
@@ -655,16 +678,16 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
         .unwrap(),
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#4".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 4,
                 module: "Geometry".into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![601]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![601]),
                 type_guid: "F0130424-8B7E-4092-93C9-1CA807482534"
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
                 version: 0,
                 version_offset: 0,
             },
@@ -672,16 +695,16 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
         .unwrap(),
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#5".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 5,
-                module: crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![602]),
+                module: cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned(),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![602]),
                 type_guid: "D82E012F-6DDD-4AED-BDE1-C0F7F9100B9B"
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
                 version: 3,
                 version_offset: 0,
             },
@@ -689,17 +712,17 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
         .unwrap(),
         SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#6".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 6,
                 module: "Geometry".into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![101]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![101]),
                 type_guid: crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE
                     .0
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
                 version: crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE.1,
                 version_offset: 0,
             },
@@ -710,41 +733,51 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
         id: "f3d:generated:sketch-header#0".into(),
         byte_offset: 0,
 
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_277".to_owned())
-            .expect("valid entity ID"),
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_277".to_owned(),
+        )
+        .expect("valid entity ID"),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
         optional_slot_present: true,
-        registration: crate::records::entity_header::DesignEntityRegistration::new(
-            Some(crate::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
-            Some(crate::records::entity_header::SketchHeaderReferences {
-                record_reference: Some(584),
-                record_reference_offset: 0,
-                references: vec![33]
-                    .into_iter()
-                    .map(|value| crate::records::identity::Located { value, offset: 0 })
-                    .collect(),
-            }),
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+        registration: cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
+            Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            Some(
+                cadmpeg_f3d_native::records::entity_header::SketchHeaderReferences {
+                    record_reference: Some(584),
+                    record_reference_offset: 0,
+                    references: vec![33]
+                        .into_iter()
+                        .map(|value| cadmpeg_f3d_native::records::identity::Located {
+                            value,
+                            offset: 0,
+                        })
+                        .collect(),
+                },
+            ),
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
         )
         .expect("valid module registration"),
     }];
     native.sketch_points =
         vec![
-            SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+            SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
                 id: "f3d:generated:sketch-point#0".into(),
                 record_index: 100,
                 owner_reference: Some(277),
                 geometry_group: None,
-                class_tag: crate::records::references::DesignClassTag::try_from("258".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("258".to_owned())
                     .unwrap(),
                 byte_offset: 0,
                 coordinate_offset: 89,
-                companion: crate::records::sketch_geometry::SketchPointCompanion {
+                companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
                     incident_curves: Vec::new(),
                 },
-                record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
+                record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
                     std::num::NonZeroU64::new(500).unwrap(),
-                    crate::records::sketch_geometry::SketchPointClosure::Selector0State1,
+                    cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State1,
                     Some(900),
                     0.0,
                 ),
@@ -759,8 +792,10 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             record_index: 600,
             owner_reference: Some(277),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "259".to_owned(),
+            )
+            .unwrap(),
             byte_offset: 0,
             geometry_offset: 133,
             entity_genesis: Some(901),
@@ -785,8 +820,10 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             record_index: 601,
             owner_reference: Some(277),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("260".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "260".to_owned(),
+            )
+            .unwrap(),
             byte_offset: 0,
             geometry_offset: 133,
             entity_genesis: None,
@@ -813,8 +850,10 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             record_index: 602,
             owner_reference: Some(277),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("261".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "261".to_owned(),
+            )
+            .unwrap(),
             byte_offset: 0,
             geometry_offset: 133,
             entity_genesis: None,
@@ -822,14 +861,15 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             secondary_id: 705,
             geometry: Some(SketchCurveGeometry::nurbs_from_parts(
                 None,
-                crate::records::references::DesignClassTag::try_from("365".to_owned()).unwrap(),
+                cadmpeg_f3d_native::records::references::DesignClassTag::try_from("365".to_owned())
+                    .unwrap(),
                 602,
-                crate::records::sketch_geometry::SketchNurbsGeometry::from_parts(
+                cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry::from_parts(
                     2,
                     1.0e-8,
                     8,
                     vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+                    cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_wire(
                         vec![
                             Point3::new(0.0, 0.0, 0.0),
                             Point3::new(10.0, 20.0, 0.0),
@@ -847,47 +887,51 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             fixed: None,
         },
     ];
-    native.sketch_relations =
-        vec![
-            SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-                id: "f3d:generated:sketch-relation#0".into(),
-                record_index: 33,
-                class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-                    .unwrap(),
-                byte_offset: 0,
-                state_offset: 0,
-                owner_reference: 277,
-                owner_entity_id: None,
-                owner_reference_offset: 0,
-                auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
-                rectangular_counted_reference_count: None,
-                members: (vec![
-                    SketchRelationMember {
-                        relation_ordinal: Some(0),
-                        ..SketchRelationMember::from_index(100)
-                    },
-                    SketchRelationMember {
-                        relation_ordinal: Some(0),
-                        ..SketchRelationMember::from_index(600)
-                    },
-                ])
-                .try_into()
-                .expect("uniform member resolution"),
-                definition: crate::records::sketch_relations::SketchRelationDefinition::new(
+    native.sketch_relations = vec![SketchRelation::try_new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+            id: "f3d:generated:sketch-relation#0".into(),
+            record_index: 33,
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "257".to_owned(),
+            )
+            .unwrap(),
+            byte_offset: 0,
+            state_offset: 0,
+            owner_reference: 277,
+            owner_entity_id: None,
+            owner_reference_offset: 0,
+            auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                Vec::new(),
+            ),
+            rectangular_counted_reference_count: None,
+            members: (vec![
+                SketchRelationMember {
+                    relation_ordinal: Some(0),
+                    ..SketchRelationMember::from_index(100)
+                },
+                SketchRelationMember {
+                    relation_ordinal: Some(0),
+                    ..SketchRelationMember::from_index(600)
+                },
+            ])
+            .try_into()
+            .expect("uniform member resolution"),
+            definition:
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
                     0x11, None,
                 )
                 .expect("valid relation definition"),
-                entity_genesis: None,
-                return_members: (vec![
-                    SketchRelationReturnMember::from_index(600),
-                    SketchRelationReturnMember::from_index(100),
-                ])
-                .try_into()
-                .expect("uniform member resolution"),
-                raw_bytes: vec![0; 160],
-            })
-            .unwrap(),
-        ];
+            entity_genesis: None,
+            return_members: (vec![
+                SketchRelationReturnMember::from_index(600),
+                SketchRelationReturnMember::from_index(100),
+            ])
+            .try_into()
+            .expect("uniform member resolution"),
+            raw_bytes: vec![0; 160],
+        },
+    )
+    .unwrap()];
     drop(native);
     source_less
 }
@@ -918,7 +962,9 @@ fn source_less_sketch_curve_retains_construction() {
 
 #[test]
 fn generated_source_less_writes_sketch_points_curves_and_constraints() {
-    use crate::records::sketch_relations::{SketchRelationMember, SketchRelationReturnMember};
+    use cadmpeg_f3d_native::records::sketch_relations::{
+        SketchRelationMember, SketchRelationReturnMember,
+    };
     use cadmpeg_ir::math::Point2;
 
     let mut source_less = sketch_graph_cube();
@@ -961,7 +1007,7 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
     );
     f3d_native_mut(&mut source_less).sketch_points[0].owner_reference = Some(277);
     f3d_native_mut(&mut source_less).design_types[6]
-        .set_entities(crate::records::identity::ReferenceRun::unlocated(Vec::new()));
+        .set_entities(cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()));
     crate::test_support::assert_written_with_loss(
         &source_less,
         None,
@@ -969,7 +1015,7 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
         "",
     );
     f3d_native_mut(&mut source_less).design_types[6]
-        .set_entities(crate::records::identity::ReferenceRun::unlocated(vec![101]));
+        .set_entities(cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![101]));
     f3d_native_mut(&mut source_less).design_types[2].set_version(10);
     crate::test_support::assert_written_with_loss(
         &source_less,
@@ -1077,11 +1123,11 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
     assert_eq!(native.sketch_points[0].depth(), 0.0);
     assert_eq!(
         native.sketch_points[0].closure(),
-        Some(crate::records::sketch_geometry::SketchPointClosure::Selector0State1)
+        Some(cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State1)
     );
     assert_eq!(
         native.sketch_points[0].companion(),
-        crate::records::sketch_geometry::SketchPointCompanionRef {
+        cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanionRef {
             prefix_present_zero: false,
             incident_curves: &[],
         }
@@ -1128,11 +1174,11 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
     assert_eq!(
         native.sketch_relations[0].resolved_members(),
         [
-            crate::records::sketch_relations::SketchRelationOperand::Point {
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand::Point {
                 record_index: 100,
                 persistent_id: Some(500),
             },
-            crate::records::sketch_relations::SketchRelationOperand::Curve {
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand::Curve {
                 record_index: 600,
                 primary_id: 700,
                 secondary_id: 701,
@@ -1142,12 +1188,12 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
     assert_eq!(
         native.sketch_relations[0].resolved_return_members(),
         [
-            crate::records::sketch_relations::SketchRelationOperand::Curve {
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand::Curve {
                 record_index: 600,
                 primary_id: 700,
                 secondary_id: 701,
             },
-            crate::records::sketch_relations::SketchRelationOperand::Point {
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand::Point {
                 record_index: 100,
                 persistent_id: Some(500),
             },
@@ -1164,7 +1210,7 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
         let persistent_id = std::num::NonZeroU64::new(point.persistent_id().unwrap()).unwrap();
         point
             .try_set_record_form(
-                crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version11 {
                     depth: 7.5,
                     entity_genesis: point.entity_genesis(),
                     padded_paired_reference: true,
@@ -1172,14 +1218,16 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
                     companion_prefix_present_zero: true,
                     persistent_id,
                     flags: [true, false, false, true, true, false, true, false],
-                    closure: crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
+                    closure: cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector4State0,
                 },
             )
             .unwrap();
         point
-            .try_set_companion(crate::records::sketch_geometry::SketchPointCompanion {
-                incident_curves: vec![600],
-            })
+            .try_set_companion(
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
+                    incident_curves: vec![600],
+                },
+            )
             .unwrap();
     }
     let extended_round_trip = round_trip::write_and_decode(
@@ -1193,11 +1241,11 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
     assert_eq!(extended_point.flags(), [1, 0, 0, 1, 1, 0, 1, 0]);
     assert_eq!(
         extended_point.closure(),
-        Some(crate::records::sketch_geometry::SketchPointClosure::Selector4State0)
+        Some(cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector4State0)
     );
     assert_eq!(
         extended_point.companion(),
-        crate::records::sketch_geometry::SketchPointCompanionRef {
+        cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanionRef {
             prefix_present_zero: true,
             incident_curves: &[600],
         }
@@ -1214,7 +1262,7 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
         let point = &mut zero_native.sketch_points[0];
         point
             .try_set_record_form(
-                crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version11 {
                     depth: 7.5,
                     entity_genesis: point.entity_genesis(),
                     padded_paired_reference: true,
@@ -1223,7 +1271,7 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
                     persistent_id: std::num::NonZeroU64::new(point.persistent_id().unwrap())
                         .unwrap(),
                     flags: [false, false, false, true, true, true, false, false],
-                    closure: crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
+                    closure: cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector4State0,
                 },
             )
             .unwrap();
@@ -1241,7 +1289,7 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
         let point = &mut zero_native.sketch_points[0];
         point
             .try_set_record_form(
-                crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version11 {
                     depth: -0.0,
                     entity_genesis: point.entity_genesis(),
                     padded_paired_reference: true,
@@ -1250,7 +1298,7 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
                     persistent_id: std::num::NonZeroU64::new(point.persistent_id().unwrap())
                         .unwrap(),
                     flags: [false, false, false, true, true, true, false, false],
-                    closure: crate::records::sketch_geometry::SketchPointClosure::Selector4State0,
+                    closure: cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector4State0,
                 },
             )
             .unwrap();
@@ -1278,7 +1326,7 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
     f3d_native_mut(&mut inconsistent).sketch_relations[0]
         .try_edit(|draft| {
             draft.members.resolve(|record_index| {
-                crate::records::sketch_relations::SketchRelationOperand::Point {
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand::Point {
                     record_index,
                     persistent_id: Some(u64::MAX),
                 }
@@ -1314,7 +1362,8 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
         .expect("generated entity identity has a stream")
         .0;
     second_owner.id = format!("{entity_scope}:sketch-header-conflict#1");
-    second_owner.entity_id = crate::records::identity::DesignEntityId::from_parts("0", 278);
+    second_owner.entity_id =
+        cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts("0", 278);
     entities.push(second_owner);
     let mut losses = Vec::new();
     crate::design::decode::sketch::bind_sketch_graph(
@@ -1333,30 +1382,30 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
 
 #[test]
 fn written_parameter_records_stay_listed_under_their_type_row() {
-    use crate::records::entity_header::SegmentType;
+    use cadmpeg_f3d_native::records::entity_header::SegmentType;
 
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let parameter = |ordinal: u32, record_index: u32, name: &str, expression: &str| {
-        crate::records::parameters::DesignParameter::try_from(
-            crate::records::parameters::DesignParameterDraft {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
                 id: format!("f3d:{stream}:design-parameter#{ordinal}"),
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
                     .unwrap(),
                 record_index,
                 source_ordinal: ordinal,
-                source: crate::records::parameters::DesignParameterSource::User {
+                source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                     source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                    family_discriminator: Some(crate::records::identity::Located {
-                        value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                    family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                         offset: 22,
                     }),
                 },
                 expression: expression.into(),
                 expression_offset: 36,
                 source_kind_offset: 70,
-                unit: Some(crate::records::identity::RecordedValue {
+                unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: "mm".into(),
                     offset: 110,
                 }),
@@ -1376,16 +1425,18 @@ fn written_parameter_records_stay_listed_under_their_type_row() {
         ];
         native.design_types = vec![SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#0".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 0,
                 module: "CommonData".to_owned(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![700, 701]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    700, 701,
+                ]),
                 type_guid: "7A6A3D31-BE74-4E19-9115-20642944C2E4"
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Guid {
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                     value: "63D6AD42-466A-40B7-9CCD-EB21BC500EF6"
                         .to_owned()
                         .try_into()

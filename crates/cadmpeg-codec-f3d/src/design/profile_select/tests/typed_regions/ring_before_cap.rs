@@ -4,10 +4,10 @@
 use super::*;
 use crate::design::profile_select::tests::after_state_picks::rectangle_cap;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::json;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) type SketchPoint = (f64, f64);

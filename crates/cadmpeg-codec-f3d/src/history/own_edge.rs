@@ -5,12 +5,12 @@ use super::body_closures::stable_ref;
 use super::edge_operand_history::EdgeReading;
 use super::face_resolution::effective_faces;
 use super::selection::EdgeContextIndex;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::dimensions::{reference_lanes, DesignRecipeReference};
-use crate::records::feature::scope_layout::sole;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeReference};
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 use std::collections::BTreeSet;
 
 pub(super) fn own_edge(

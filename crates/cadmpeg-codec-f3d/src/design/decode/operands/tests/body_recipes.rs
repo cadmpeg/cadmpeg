@@ -6,13 +6,13 @@ use crate::design::decode::operands::body_recipes::body_recipe_operand_end;
 use crate::design::decode::operands::body_recipes::body_recipe_prologue_end;
 use crate::design::decode::operands::body_recipes::parse_body_recipe_operand;
 use crate::design::decode::operands::body_recipes::unique_body_recipe;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 #[test]
 fn class_367_body_recipe_operand_decodes_scale_member_frame() {
@@ -40,7 +40,7 @@ fn class_367_body_recipe_operand_decodes_scale_member_frame() {
     indexed_header(&mut bytes, *b"280", 104);
 
     let group = DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             scope_reference_ordinal: 1,
             class_tag: "287".to_owned().try_into().unwrap(),
             paired_class_tag: "264".to_owned().try_into().unwrap(),
@@ -49,7 +49,7 @@ fn class_367_body_recipe_operand_decodes_scale_member_frame() {
                 80,
                 90,
                 crate::design::test_support::located_members(&[100], 21),
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::BODIES_A,
                 ),
             )
@@ -59,25 +59,32 @@ fn class_367_body_recipe_operand_decodes_scale_member_frame() {
     let mut record = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#100".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("367".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "367".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
     };
     let recipe = ConstructionRecipe {
         id: format!("f3d:Design/BulkStream.dat:construction-recipe#{recipe_at}"),
         byte_offset: u64_from_index(recipe_at),
         kind: ConstructionRecipeKind::Body,
-        design: Some(crate::records::recipes::ConstructionRecipeDesign {
-            id: crate::records::identity::RecordedValue {
-                value: "301".into(),
-                offset: 0,
+        design: Some(
+            cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
+                id: cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: "301".into(),
+                    offset: 0,
+                },
+                selector: Some(
+                    cadmpeg_f3d_native::records::recipes::ConstructionRecipeSelector {
+                        value: 6,
+                        byte_offset: 0,
+                    },
+                ),
             },
-            selector: Some(crate::records::recipes::ConstructionRecipeSelector {
-                value: 6,
-                byte_offset: 0,
-            }),
-        }),
+        ),
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 0,
             offset: 0,
         }),
@@ -159,7 +166,10 @@ fn body_recipe_envelope_uses_its_structural_record_boundary() {
     let header = DesignRecordHeader {
         id: "stream:record-100".into(),
         record_index: RECORD_INDEX,
-        class_tag: crate::records::references::DesignClassTag::try_from("365".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "365".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
     };
     let early = ConstructionRecipe {
@@ -168,7 +178,7 @@ fn body_recipe_envelope_uses_its_structural_record_boundary() {
         kind: ConstructionRecipeKind::Body,
         design: None,
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 0,
             offset: 0,
         }),
@@ -197,8 +207,10 @@ fn legacy_cut_body_recipe_closes_at_its_profile_group() {
     use crate::design::decode::operands::body_recipes::{
         parse_body_recipe_operand_frame_with_index, unique_body_recipe_with_index, BodyRecipeFrame,
     };
-    use crate::records::recipes::{ConstructionRecipeDesign, ConstructionRecipeSelector};
-    use crate::records::topology::body_recipe::DesignOperandOwner;
+    use cadmpeg_f3d_native::records::recipes::{
+        ConstructionRecipeDesign, ConstructionRecipeSelector,
+    };
+    use cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandOwner;
 
     let record = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:record#100".into(),
@@ -230,7 +242,7 @@ fn legacy_cut_body_recipe_closes_at_its_profile_group() {
         byte_offset: u64_from_index(recipe_at),
         kind: ConstructionRecipeKind::Body,
         design: Some(ConstructionRecipeDesign {
-            id: crate::records::identity::RecordedValue {
+            id: cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "291".into(),
                 offset: u64_from_index(next_at + 4),
             },
@@ -266,7 +278,7 @@ fn legacy_cut_body_recipe_closes_at_its_profile_group() {
     assert_eq!(operand.next_byte_offset(), u64_from_index(next_at));
     assert!(operand.references().is_empty());
     let wire = json::to_value(&operand).unwrap();
-    let reloaded: crate::records::topology::body_recipe::DesignBodyRecipeOperand =
+    let reloaded: cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand =
         json::from_value(wire).unwrap();
     assert_eq!(reloaded, operand);
     assert!(read(&bytes, 104).is_none());

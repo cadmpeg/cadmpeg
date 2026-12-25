@@ -9,10 +9,10 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use super::super::configuration_table::columns::Columns;
 use super::{plan, ID_WIDTH};
 use crate::design::configurations::{Configuration, TableRows};
-use crate::records::configuration::{
+use crate::test_support::configuration_table::table_document;
+use cadmpeg_f3d_native::records::configuration::{
     DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
 };
-use crate::test_support::configuration_table::table_document;
 
 const TABLE: &str = "FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.synthetic.dsgcfg";
 
@@ -44,7 +44,7 @@ fn documents() -> Vec<DesignConfiguration> {
 }
 
 fn id(row: &str) -> cadmpeg_ir::design::ids::ConfigurationId {
-    crate::ids::neutral_configuration_id(TABLE, row)
+    cadmpeg_f3d_native::ids::neutral_configuration_id(TABLE, row)
 }
 
 fn columns() -> Columns<'static> {
