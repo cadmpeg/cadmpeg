@@ -371,7 +371,7 @@ pub(crate) fn attach_wire_topology(
     wires: &[(StreamHandle, StreamWire)],
 ) -> Result<Vec<XtLoss>, CodecError> {
     let mut losses = Vec::new();
-    if wires.iter().all(|(_, wire)| wire.bodies.is_empty()) {
+    if wires.is_empty() {
         return Ok(Vec::new());
     }
     let mut points = ir
@@ -592,3 +592,6 @@ pub(crate) fn attach_wire_topology(
     }
     Ok(losses)
 }
+
+#[cfg(test)]
+mod tests;
