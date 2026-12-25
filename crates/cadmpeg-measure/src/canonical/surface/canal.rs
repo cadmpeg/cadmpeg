@@ -116,6 +116,7 @@ struct FrameCache {
     anchor: Point3,
     anchor_rate: Vector3,
     foot_second: [Option<SecondPartials>; 2],
+    foot_hessians: Option<([Vector3; 2], [Rows; 2])>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -275,24 +276,49 @@ fn bits<const N: usize>(values: [f64; N]) -> [u64; N] {
     values.map(f64::to_bits)
 }
 
-fn components(vector: Vector3) -> [f64; 3] {
-    [vector.x, vector.y, vector.z]
+/// Inline `Σ factor·a·bᵀ` for a single surface foot Jacobian without slice
+/// overhead, keeping left-to-right IEEE-754 summation order.
+#[inline]
+fn surface_follow_rows(su: Vector3, sv: Vector3, c0: f64, c1: f64, c2: f64) -> Rows {
+    let row = |su_r: f64, sv_r: f64| {
+        let s0 = c0 * su_r;
+        let s1 = c1 * su_r;
+        let s2 = c1 * sv_r;
+        let s3 = c2 * sv_r;
+        let x = (((0.0 + su.x * s0) + sv.x * s1) + su.x * s2) + sv.x * s3;
+        let y = (((0.0 + su.y * s0) + sv.y * s1) + su.y * s2) + sv.y * s3;
+        let z = (((0.0 + su.z * s0) + sv.z * s1) + su.z * s2) + sv.z * s3;
+        Vector3::new(x, y, z)
+    };
+    [row(su.x, sv.x), row(su.y, sv.y), row(su.z, sv.z)]
 }
 
-fn axis_unit(index: usize) -> Vector3 {
-    let mut unit = [0.0; 3];
-    unit[index] = 1.0;
-    Vector3::new(unit[0], unit[1], unit[2])
-}
-
-fn outer(terms: &[(f64, Vector3, Vector3)]) -> [Vector3; 3] {
-    std::array::from_fn(|row| {
-        terms
-            .iter()
-            .fold(Vector3::new(0.0, 0.0, 0.0), |sum, (factor, a, b)| {
-                sum + b.scale(factor * components(*a)[row])
-            })
-    })
+/// Inline distance Hessian matrix `(I - dP/dC - g·gᵀ) / d` matching
+/// `combine(&[(1.0, axis_unit(row)), (-1.0, follow[row]), (-along[row], normal)]).scale(inv_distance)`.
+#[inline]
+fn distance_hessian_rows(follow: Rows, normal: Vector3, inv_distance: f64) -> Rows {
+    let (nx, ny, nz) = (normal.x, normal.y, normal.z);
+    let [f0, f1, f2] = follow;
+    [
+        Vector3::new(
+            (1.0 + -f0.x) + nx * -nx,
+            (0.0 + -f0.y) + ny * -nx,
+            (0.0 + -f0.z) + nz * -nx,
+        )
+        .scale(inv_distance),
+        Vector3::new(
+            (0.0 + -f1.x) + nx * -ny,
+            (1.0 + -f1.y) + ny * -ny,
+            (0.0 + -f1.z) + nz * -ny,
+        )
+        .scale(inv_distance),
+        Vector3::new(
+            (0.0 + -f2.x) + nx * -nz,
+            (0.0 + -f2.y) + ny * -nz,
+            (1.0 + -f2.z) + nz * -nz,
+        )
+        .scale(inv_distance),
+    ]
 }
 
 fn apply(rows: &[Vector3; 3], vector: Vector3) -> Vector3 {
@@ -488,19 +514,12 @@ impl<'ir> CanalChart<'ir> {
             }
             CanalSupport::Surface(chart) => {
                 let chart = (**chart).chart();
-                if matches!(
-                    chart,
-                    Chart::Plane(_) | Chart::Cylinder(_) | Chart::Sphere(_) | Chart::Torus(_)
-                ) {
-                    if let Some(uv) = chart.closed_invert(x) {
-                        if let Some(partials) = chart.closed_partials(uv[0], uv[1]) {
-                            return Ok(Foot {
-                                point: partials.point,
-                                seed: uv,
-                                second: None,
-                            });
-                        }
-                    }
+                if let Some((uv, foot)) = chart.closed_invert_point(x) {
+                    return Ok(Foot {
+                        point: foot,
+                        seed: uv,
+                        second: None,
+                    });
                 }
                 let start = match chart.closed_invert(x).or(seed) {
                     Some(start) => start,
@@ -572,9 +591,10 @@ impl<'ir> CanalChart<'ir> {
             [reach.dot(first.du), reach.dot(first.dv)]
         };
         let size = |[a, b]: [f64; 2]| a.abs().max(b.abs());
-        let Some(second_partials) =
-            unless_skipped(chart.second_partials(eval, foot.seed[0], foot.seed[1]))?
-        else {
+        let Some(second_partials) = (match foot.second {
+            Some(second_partials) => Some(second_partials),
+            None => unless_skipped(chart.second_partials(eval, foot.seed[0], foot.seed[1]))?,
+        }) else {
             return Ok(foot);
         };
         let SecondPartials {
@@ -635,8 +655,19 @@ impl<'ir> CanalChart<'ir> {
         seeds: [Option<[f64; 2]>; 2],
     ) -> Measure<(Frame, FrameCache)> {
         let spine = self.spine()?;
+        self.frame_with_spine(eval, &spine, t, seeds)
+    }
+
+    /// [`Self::frame_with_cache`] reusing an already constructed spine chart.
+    fn frame_with_spine(
+        &self,
+        eval: &Eval<'_, '_>,
+        spine: &CurveChart<'ir>,
+        t: f64,
+        seeds: [Option<[f64; 2]>; 2],
+    ) -> Measure<(Frame, FrameCache)> {
         let (anchor, anchor_rate) =
-            spine.point_and_tangent(eval, Self::spine_parameter(&spine, t))?;
+            spine.point_and_tangent(eval, Self::spine_parameter(spine, t))?;
         let normal = anchor_rate
             .unit()
             .ok_or_else(|| no_value("the blend spine has no tangent"))?;
@@ -656,22 +687,33 @@ impl<'ir> CanalChart<'ir> {
                 seeded[index] && seeds[index].map(bits) != Some(bits(feet[index].seed))
             });
             seeds = feet.map(|foot| Some(foot.seed));
-            let (contacts, distances) =
-                NormalPair::from_contacts(centre, feet.map(|foot| foot.point))
-                    .ok_or_else(|| no_value("the ball centre lies on a blend support"))?;
+            let arm0 = centre.vector_from(feet[0].point);
+            let arm1 = centre.vector_from(feet[1].point);
+            let d0 = arm0.norm();
+            let d1 = arm1.norm();
+            if !d0.is_finite() || d0 <= 0.0 || !d1.is_finite() || d1 <= 0.0 {
+                return Err(no_value("the ball centre lies on a blend support"));
+            }
+            let n0 = Vector3::new(arm0.x / d0, arm0.y / d0, arm0.z / d0);
+            let n1 = Vector3::new(arm1.x / d1, arm1.y / d1, arm1.z / d1);
+            let contacts = NormalPair::new([n0, n1]);
+            let distances = [d0, d1];
             let tangent = contacts.tangent().unwrap_or(normal);
-            let residual = [
-                distances[0] - r,
-                distances[1] - r,
-                centre.vector_from(anchor).dot(tangent),
-            ];
-            let length = contacts.cross().norm();
             let reach = centre.vector_from(anchor);
+            let residual = [distances[0] - r, distances[1] - r, reach.dot(tangent)];
+            let length = contacts.cross().norm();
             let across = combine(&[(1.0, reach), (-reach.dot(tangent), tangent)]).norm();
             let turns = length > 0.0
                 && across > CANAL_PLANE_TURN_RELATIVE * distances[0].min(distances[1]) * length;
+            let mut second_cache = [None, None];
             let hessians = if turns {
-                self.distance_hessians(eval, centre, feet.map(|foot| foot.seed), &[None, None])?
+                self.distance_hessians_caching(
+                    eval,
+                    centre,
+                    feet.map(|foot| foot.seed),
+                    Some((feet.map(|foot| foot.point), distances)),
+                    &mut second_cache,
+                )?
             } else {
                 None
             };
@@ -682,16 +724,24 @@ impl<'ir> CanalChart<'ir> {
                 None => tangent,
             };
             let det = tangent.dot(contacts.cross());
+            let inv_det = 1.0 / det;
             let [first, second] = contacts.normals();
             let duals = [
-                second.cross(tangent).scale(1.0 / det),
-                tangent.cross(first).scale(1.0 / det),
+                second.cross(tangent).scale(inv_det),
+                tangent.cross(first).scale(inv_det),
             ];
             let band = resolution * (1.0 + row.dot(duals[0]).abs() + row.dot(duals[1]).abs());
             let solved = residual[0].abs() <= resolution
                 && residual[1].abs() <= resolution
                 && residual[2].abs() <= band;
-            converged = solved.then_some((feet, centre));
+            converged = if solved {
+                let mut solved_feet = feet;
+                solved_feet[0].second = second_cache[0];
+                solved_feet[1].second = second_cache[1];
+                Some((solved_feet, centre, hessians))
+            } else {
+                None
+            };
             let step = contacts
                 .step(row, residual.map(|value| -value), f64::MIN_POSITIVE)
                 .map(|terms| combine(&terms))
@@ -711,12 +761,22 @@ impl<'ir> CanalChart<'ir> {
             }
             centre = next;
         }
-        let (feet, centre) =
+        let (raw_feet, centre, converged_hessians) =
             converged.ok_or_else(|| no_value("the ball centre does not converge"))?;
         let feet = [
-            self.polished(eval, 0, centre, feet[0])?,
-            self.polished(eval, 1, centre, feet[1])?,
+            self.polished(eval, 0, centre, raw_feet[0])?,
+            self.polished(eval, 1, centre, raw_feet[1])?,
         ];
+        let feet_unchanged = [0, 1].iter().all(|&index| {
+            bits(feet[index].seed) == bits(raw_feet[index].seed)
+                && bits(<[f64; 3]>::from(feet[index].point))
+                    == bits(<[f64; 3]>::from(raw_feet[index].point))
+        });
+        let foot_hessians = if feet_unchanged {
+            converged_hessians
+        } else {
+            None
+        };
         let foot_second = [feet[0].second, feet[1].second];
         let seeds = feet.map(|foot| Some(foot.seed));
         let contact = feet.map(|foot| foot.point.vector_from(centre).unit());
@@ -744,6 +804,7 @@ impl<'ir> CanalChart<'ir> {
                 anchor,
                 anchor_rate,
                 foot_second,
+                foot_hessians,
             },
         ))
     }
@@ -877,7 +938,10 @@ impl<'ir> CanalChart<'ir> {
                 || (period.is_none()
                     && domain.is_some_and(|[start, end]| low < start || high > end))
         };
-        let at = |param: f64| self.frame(eval, param, centre.seeds);
+        let at = |param: f64| {
+            self.frame_with_spine(eval, &spine, param, centre.seeds)
+                .map(|(frame, _)| frame)
+        };
         Ok(if blocked(eval_t - h, eval_t + h) {
             let step = if blocked(eval_t, eval_t + 2.0 * h) {
                 -h
@@ -907,9 +971,12 @@ impl<'ir> CanalChart<'ir> {
         let [Some(first), Some(second)] = frame.seeds else {
             return Ok(None);
         };
-        let Some((normals, hessians)) =
-            self.distance_hessians(eval, frame.centre, [first, second], &cache.foot_second)?
-        else {
+        let Some((normals, hessians)) = (match cache.foot_hessians {
+            Some(cached) => Some(cached),
+            None => {
+                self.distance_hessians(eval, frame.centre, [first, second], &cache.foot_second)?
+            }
+        }) else {
             return Ok(None);
         };
         let [g0, g1] = normals;
@@ -966,35 +1033,50 @@ impl<'ir> CanalChart<'ir> {
         seeds: [[f64; 2]; 2],
         cached_second: &[Option<SecondPartials>; 2],
     ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
+        let mut second_cache = *cached_second;
+        self.distance_hessians_caching(eval, centre, seeds, None, &mut second_cache)
+    }
+
+    /// [`Self::distance_hessians`], reusing known foot points and distances
+    /// when supplied and recording newly evaluated support second partials.
+    fn distance_hessians_caching(
+        &self,
+        eval: &Eval<'_, '_>,
+        centre: Point3,
+        seeds: [[f64; 2]; 2],
+        known: Option<([Point3; 2], [f64; 2])>,
+        cached_second: &mut [Option<SecondPartials>; 2],
+    ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
         let zero = Vector3::new(0.0, 0.0, 0.0);
         let mut normals = [zero; 2];
         let mut hessians: [Rows; 2] = [[zero; 3]; 2];
         for index in 0..2 {
             let Some((foot, follow)) =
-                self.follow(eval, index, centre, seeds[index], cached_second[index])?
+                self.follow_caching(eval, index, centre, seeds[index], &mut cached_second[index])?
             else {
                 return Ok(None);
             };
             let away = centre.vector_from(foot);
-            let distance = away.norm();
+            let distance = match known {
+                Some((points, distances))
+                    if bits(<[f64; 3]>::from(foot)) == bits(<[f64; 3]>::from(points[index])) =>
+                {
+                    distances[index]
+                }
+                _ => away.norm(),
+            };
             if !distance.is_finite() || distance <= 0.0 {
                 return Ok(None);
             }
-            let normal = away.scale(1.0 / distance);
-            let along = components(normal);
-            hessians[index] = std::array::from_fn(|row| {
-                combine(&[
-                    (1.0, axis_unit(row)),
-                    (-1.0, follow[row]),
-                    (-along[row], normal),
-                ])
-                .scale(1.0 / distance)
-            });
+            let inv_distance = 1.0 / distance;
+            let normal = away.scale(inv_distance);
+            hessians[index] = distance_hessian_rows(follow, normal, inv_distance);
             normals[index] = normal;
         }
         Ok(Some((normals, hessians)))
     }
 
+    #[cfg(test)]
     fn follow(
         &self,
         eval: &Eval<'_, '_>,
@@ -1002,6 +1084,18 @@ impl<'ir> CanalChart<'ir> {
         centre: Point3,
         seed: [f64; 2],
         cached_second: Option<SecondPartials>,
+    ) -> Measure<Option<(Point3, [Vector3; 3])>> {
+        let mut slot = cached_second;
+        self.follow_caching(eval, index, centre, seed, &mut slot)
+    }
+
+    fn follow_caching(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        centre: Point3,
+        seed: [f64; 2],
+        cached_second: &mut Option<SecondPartials>,
     ) -> Measure<Option<(Point3, [Vector3; 3])>> {
         match &self.supports[index] {
             CanalSupport::Edge(curve) => {
@@ -1015,39 +1109,51 @@ impl<'ir> CanalChart<'ir> {
                 if !stiffness.is_finite() || stiffness <= 0.0 {
                     return Ok(None);
                 }
-                Ok(Some((point, outer(&[(1.0 / stiffness, tangent, tangent)]))))
+                let inv = 1.0 / stiffness;
+                let rows = [
+                    tangent.scale(inv * tangent.x),
+                    tangent.scale(inv * tangent.y),
+                    tangent.scale(inv * tangent.z),
+                ];
+                Ok(Some((point, rows)))
             }
             CanalSupport::Surface(chart) => {
                 let chart = (**chart).chart();
-                let SecondPartials {
-                    first,
-                    second: [uu, uv, vv],
-                } = match cached_second {
+                let second_partials = match *cached_second {
                     Some(second) => second,
                     None => match unless_skipped(chart.second_partials(eval, seed[0], seed[1]))? {
-                        Some(second) => second,
+                        Some(second) => {
+                            *cached_second = Some(second);
+                            second
+                        }
                         None => return Ok(None),
                     },
                 };
+                let SecondPartials {
+                    first,
+                    second: [uu, uv, vv],
+                } = second_partials;
                 // The foot conditions `(S − C)·S_u = (S − C)·S_v = 0`
                 // differentiated: `J·d(u, v) = [S_u, S_v]ᵀ·dC`.
                 let reach = first.point.vector_from(centre);
                 let (su, sv) = (first.du, first.dv);
+                let dot_nonzero = |b: Vector3| {
+                    if b.x == 0.0 && b.y == 0.0 && b.z == 0.0 {
+                        0.0
+                    } else {
+                        reach.dot(b)
+                    }
+                };
                 let j = [
-                    su.dot(su) + reach.dot(uu),
-                    su.dot(sv) + reach.dot(uv),
-                    sv.dot(sv) + reach.dot(vv),
+                    su.dot(su) + dot_nonzero(uu),
+                    su.dot(sv) + dot_nonzero(uv),
+                    sv.dot(sv) + dot_nonzero(vv),
                 ];
                 let det = j[0] * j[2] - j[1] * j[1];
                 if !det.is_finite() || det <= 0.0 {
                     return Ok(None);
                 }
-                let rows = outer(&[
-                    (j[2] / det, su, su),
-                    (-j[1] / det, su, sv),
-                    (-j[1] / det, sv, su),
-                    (j[0] / det, sv, sv),
-                ]);
+                let rows = surface_follow_rows(su, sv, j[2] / det, -j[1] / det, j[0] / det);
                 Ok(Some((first.point, rows)))
             }
         }
@@ -1407,6 +1513,7 @@ mod tests {
             let before_uncached_rates = eval.work.slice().consumed();
             let unkept = FrameCache {
                 foot_second: [None, None],
+                foot_hessians: None,
                 ..cache
             };
             let rates_uncached = canal
@@ -1843,5 +1950,241 @@ mod tests {
         assert!(target_slice
             .known_canal_frame((canal.blend, canal.placement), 0.45)
             .is_some());
+    }
+
+    #[test]
+    fn analytic_invert_point_and_distance_hessians_caching_match_bit_for_bit() {
+        let assert_vec_bit_eq = |a: Vector3, b: Vector3| {
+            assert_eq!(a.x.to_bits(), b.x.to_bits());
+            assert_eq!(a.y.to_bits(), b.y.to_bits());
+            assert_eq!(a.z.to_bits(), b.z.to_bits());
+        };
+        let assert_pt_bit_eq = |a: Point3, b: Point3| {
+            assert_eq!(a.x.to_bits(), b.x.to_bits());
+            assert_eq!(a.y.to_bits(), b.y.to_bits());
+            assert_eq!(a.z.to_bits(), b.z.to_bits());
+        };
+        let x = Vector3::new(1.0, 0.0, 0.0);
+        let y = Vector3::new(0.0, 1.0, 0.0);
+        let z = Vector3::new(0.0, 0.0, 1.0);
+        let origin = Point3::new(1.0, -2.0, 3.0);
+        let charts = [
+            Chart::Plane(PlaneChart {
+                origin,
+                eu: x,
+                ev: y,
+                h: 2.0,
+            }),
+            Chart::Cylinder(CylinderChart {
+                origin,
+                e1: x,
+                e2: y,
+                axis: z,
+                radius: 5.0,
+                h: 1.5,
+            }),
+            Chart::Sphere(SphereChart {
+                center: origin,
+                e1: x,
+                e2: y,
+                axis: z,
+                radius: -4.0,
+            }),
+            Chart::Torus(TorusChart {
+                center: origin,
+                e1: x,
+                e2: y,
+                axis: z,
+                major: 10.0,
+                minor: -2.0,
+                sheet: None,
+                reversed: false,
+                horn: false,
+            }),
+            Chart::Torus(TorusChart {
+                center: origin,
+                e1: x,
+                e2: y,
+                axis: z,
+                major: 10.0,
+                minor: -2.0,
+                sheet: None,
+                reversed: true,
+                horn: false,
+            }),
+        ];
+        let probe = Point3::new(7.5, 4.25, 5.1);
+        for chart in &charts {
+            let (uv_fast, pt_fast) = chart.closed_invert_point(probe).unwrap();
+            let uv_ref = chart.closed_invert(probe).unwrap();
+            let pt_ref = chart.closed_partials(uv_ref[0], uv_ref[1]).unwrap().point;
+            assert_eq!(uv_fast[0].to_bits(), uv_ref[0].to_bits());
+            assert_eq!(uv_fast[1].to_bits(), uv_ref[1].to_bits());
+            assert_pt_bit_eq(pt_fast, pt_ref);
+
+            // Second partials match separate closed_partials + second derivatives bit-for-bit.
+            let mut builder = Builder::new();
+            builder.plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+            let ir = builder.finish(BodyKind::Sheet);
+            let ctx = service_context();
+            let owners = Owners::new(&ir);
+            let pass = PassAllowance::new(1 << 20);
+            let slice = pass.face_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            };
+            let sp = chart
+                .second_partials(&eval, uv_ref[0], uv_ref[1])
+                .unwrap()
+                .unwrap();
+            let p_ref = chart.closed_partials(uv_ref[0], uv_ref[1]).unwrap();
+            assert_pt_bit_eq(sp.first.point, p_ref.point);
+            assert_vec_bit_eq(sp.first.du, p_ref.du);
+            assert_vec_bit_eq(sp.first.dv, p_ref.dv);
+        }
+
+        // Verify distance_hessians_caching matches uncached distance_hessians bit-for-bit,
+        // including the plane fast path and cached foot_hessians on reversed canals.
+        let mut builder = Builder::new();
+        let floor = builder.plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let wall = builder.cylinder(
+            crate::test_support::builders::Frame::z_up([0.0, 0.0, 0.0]),
+            12.0,
+        );
+        builder.face(&floor, Sense::Forward, &[], false);
+        builder.face(&wall, Sense::Forward, &[], false);
+        let spine_curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::from_lanes(
+                vec![
+                    Point3::new(10.0, 0.0, 2.0),
+                    Point3::new(8.0, 6.0, 2.0),
+                    Point3::new(0.0, 10.0, 2.0),
+                ],
+                None,
+            )
+            .unwrap(),
+            false,
+        )
+        .unwrap();
+        let mut ir = builder.finish(BodyKind::Sheet);
+        let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#hessian_cache").unwrap();
+        ir.geometry.curves.push(Curve {
+            id: spine_id.clone(),
+            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
+            ),
+            parameter_range: None,
+            source_object: None,
+        });
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("plane floor");
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(wall_cyl)) =
+            &ir.geometry.surfaces[1].geometry
+        else {
+            panic!("cylinder wall");
+        };
+        let floor_chart = Chart::Plane(PlaneChart {
+            origin: floor_plane.origin().get(),
+            eu: *floor_plane.frame().reference().as_raw(),
+            ev: floor_plane
+                .frame()
+                .axis()
+                .as_raw()
+                .cross(*floor_plane.frame().reference().as_raw()),
+            h: 1.0,
+        });
+        let wall_chart = Chart::Cylinder(CylinderChart {
+            origin: wall_cyl.origin().get(),
+            e1: *wall_cyl.frame().reference().as_raw(),
+            e2: wall_cyl
+                .frame()
+                .axis()
+                .as_raw()
+                .cross(*wall_cyl.frame().reference().as_raw()),
+            axis: *wall_cyl.frame().axis().as_raw(),
+            radius: wall_cyl.radius().get(),
+            h: 1.0,
+        });
+        let spine_record = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|c| c.id == spine_id)
+            .unwrap();
+        let ctx = service_context();
+        let owners = Owners::new(&ir);
+        let pass = PassAllowance::new(1 << 22);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        for normal_reversed in [false, true] {
+            let canal = CanalChart {
+                blend: 11,
+                spine: spine_record,
+                supports: [
+                    CanalSupport::Surface(Box::new(SupportChart::of(&floor_chart).unwrap())),
+                    CanalSupport::Surface(Box::new(SupportChart::of(&wall_chart).unwrap())),
+                ],
+                radius: 2.0,
+                placement: Placement::identity(),
+                normal_reversed,
+            };
+            let (frame, cache) = canal.frame_with_cache(&eval, 0.45, [None, None]).unwrap();
+            let seeds = [frame.seeds[0].unwrap(), frame.seeds[1].unwrap()];
+            let feet = [
+                canal.foot(&eval, 0, frame.centre, Some(seeds[0])).unwrap(),
+                canal.foot(&eval, 1, frame.centre, Some(seeds[1])).unwrap(),
+            ];
+            let distances = [
+                frame.centre.vector_from(feet[0].point).norm(),
+                frame.centre.vector_from(feet[1].point).norm(),
+            ];
+            let mut slot = [None, None];
+            let (n_fast, h_fast) = canal
+                .distance_hessians_caching(
+                    &eval,
+                    frame.centre,
+                    seeds,
+                    Some((feet.map(|f| f.point), distances)),
+                    &mut slot,
+                )
+                .unwrap()
+                .unwrap();
+            let (n_ref, h_ref) = canal
+                .distance_hessians(&eval, frame.centre, seeds, &[None, None])
+                .unwrap()
+                .unwrap();
+            for i in 0..2 {
+                assert_vec_bit_eq(n_fast[i], n_ref[i]);
+                for row in 0..3 {
+                    assert_vec_bit_eq(h_fast[i][row], h_ref[i][row]);
+                }
+            }
+            // Verify exact_rates with cached foot_hessians matches uncached bit-for-bit.
+            let uncached = FrameCache {
+                foot_second: [None, None],
+                foot_hessians: None,
+                ..cache
+            };
+            let r_fast = canal.exact_rates(&eval, &frame, &cache).unwrap().unwrap();
+            let r_ref = canal
+                .exact_rates(&eval, &frame, &uncached)
+                .unwrap()
+                .unwrap();
+            assert_vec_bit_eq(r_fast.centre, r_ref.centre);
+            assert_vec_bit_eq(r_fast.start, r_ref.start);
+            assert_vec_bit_eq(r_fast.axis, r_ref.axis);
+            assert_eq!(r_fast.beta.to_bits(), r_ref.beta.to_bits());
+        }
     }
 }

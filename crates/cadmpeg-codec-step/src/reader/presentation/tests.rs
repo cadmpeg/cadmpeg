@@ -8,6 +8,7 @@ use cadmpeg_ir::design::options::NativeOptions;
 
 mod depth_limits;
 mod layers;
+mod occurrence_styles;
 mod shared_walks;
 mod surface_styles;
 
