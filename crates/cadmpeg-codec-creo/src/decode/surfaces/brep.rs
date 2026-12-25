@@ -4,6 +4,7 @@
 use crate::vecmath::points_agree_within;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::disjoint_set::{groups, labels};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
@@ -858,57 +859,37 @@ fn exclude_carrier_only_shells(
     edge_vertices: &BTreeMap<u32, [u32; 2]>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> BTreeSet<u32> {
-    let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
-    let mut by_curve = BTreeMap::<u32, BTreeSet<u32>>::new();
-    let mut by_vertex = BTreeMap::<u32, BTreeSet<u32>>::new();
-    for (face_id, loops) in eligible_faces.iter() {
-        adjacency.entry(*face_id).or_default();
-        for lp in loops {
-            for half_edge in lp.half_edges() {
-                by_curve
-                    .entry(half_edge.curve_id)
-                    .or_default()
-                    .insert(*face_id);
-                if let Some([start, end]) = edge_vertices.get(&half_edge.curve_id) {
-                    for vertex in [*start, *end] {
-                        by_vertex.entry(vertex).or_default().insert(*face_id);
-                    }
-                }
-            }
-        }
+    /// What two faces of one shell share.
+    #[derive(PartialEq, Eq, Hash)]
+    enum Shared {
+        Curve(u32),
+        Vertex(u32),
     }
-    for incident in by_curve.values().chain(by_vertex.values()) {
-        for (index, first) in incident.iter().enumerate() {
-            for second in incident.iter().skip(index + 1) {
-                adjacency.entry(*first).or_default().insert(*second);
-                adjacency.entry(*second).or_default().insert(*first);
-            }
-        }
-    }
-    let mut remaining: BTreeSet<u32> = eligible_faces.keys().copied().collect();
+    let faces: Vec<u32> = eligible_faces.keys().copied().collect();
+    let curves = |loops: &[&crate::topology::Loop]| -> Vec<u32> {
+        let half_edges = loops.iter().flat_map(|lp| lp.half_edges());
+        half_edges.map(|half_edge| half_edge.curve_id).collect()
+    };
+    let uses = eligible_faces
+        .values()
+        .enumerate()
+        .flat_map(|(face, loops)| {
+            curves(loops).into_iter().flat_map(move |curve| {
+                let ends = edge_vertices.get(&curve).copied().into_iter().flatten();
+                std::iter::once(Shared::Curve(curve))
+                    .chain(ends.map(Shared::Vertex))
+                    .map(move |shared| (face, shared))
+            })
+        });
     let mut excluded = BTreeSet::new();
     let mut removed_curves = BTreeSet::new();
-    while let Some(start) = remaining.pop_first() {
-        let mut group = BTreeSet::from([start]);
-        let mut pending = vec![start];
-        while let Some(face_id) = pending.pop() {
-            for neighbor in adjacency.get(&face_id).into_iter().flatten() {
-                if remaining.remove(neighbor) {
-                    group.insert(*neighbor);
-                    pending.push(*neighbor);
-                }
-            }
-        }
+    for group in groups(&labels(faces.len(), uses)) {
+        let group: Vec<u32> = group.into_iter().map(|face| faces[face]).collect();
         if group.iter().all(|face_id| !namespaces.is_visible(*face_id)) {
-            for face_id in &group {
-                if let Some(loops) = eligible_faces.get(face_id) {
-                    for lp in loops {
-                        for half_edge in lp.half_edges() {
-                            removed_curves.insert(half_edge.curve_id);
-                        }
-                    }
-                }
-            }
+            let loops = group
+                .iter()
+                .filter_map(|face_id| eligible_faces.get(face_id));
+            removed_curves.extend(loops.flat_map(|loops| curves(loops)));
             excluded.extend(group);
         }
     }

@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
@@ -23,7 +23,6 @@ use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
-use super::super::sketch::pick;
 use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
@@ -289,7 +288,9 @@ impl<'a> Reader<'a> {
             points += 1;
             let unused = entity.roles.is_empty();
             if unused {
-                free.push(Some(pick(PickTarget::SketchEntity(entity.id.clone()))));
+                free.push(Some(Picked::new(PickTarget::SketchEntity(
+                    entity.id.clone(),
+                ))));
             }
             let at = model_point(frame, point);
             let bored = bores
@@ -370,7 +371,9 @@ impl<'a> Reader<'a> {
             if !seen.insert(&entity.id) {
                 return None;
             }
-            selected.push(pick(PickTarget::SpatialSketchEntity(entity.id.clone())));
+            selected.push(Picked::new(PickTarget::SpatialSketchEntity(
+                entity.id.clone(),
+            )));
         }
         if selected.is_empty() {
             return None;
@@ -1086,7 +1089,7 @@ fn scope_bodies<O: MemberOrder>(ids: &[u32]) -> Option<Picks<O>> {
     }
     super::picks::named(ids.iter().map(|&id| {
         (!matches!(id, 0 | u32::MAX)).then(|| {
-            let mut picked = pick(PickTarget::Native { within: None });
+            let mut picked = Picked::new(PickTarget::Native { within: None });
             picked.native = Some(native(&[id]));
             picked
         })

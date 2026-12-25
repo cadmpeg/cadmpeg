@@ -727,9 +727,49 @@ fn a_bounded_nurbs_edge_states_its_interval_as_a_trimmed_curve() {
         .expect("the NURBS curve")
         .id
         .clone();
+    let points = curve_points(&ir, &curve, [0.25, 0.75]);
     let (graph, trimmed) = bounded_edge_trim(ir, curve, [0.25, 0.75]);
     assert_eq!(trimmed.state.parameters(), [0.25, 0.75]);
+    assert_trim_points(&points, &trimmed);
     assert!(graph.get(NodeKind::BCurve, trimmed.state.basis()).is_some());
+}
+
+/// The points of the curve `id` of `ir` at `parameters`.
+fn curve_points(
+    ir: &cadmpeg_ir::document::CadIr,
+    id: &cadmpeg_ir::ids::CurveId,
+    parameters: [f64; 2],
+) -> [cadmpeg_ir::math::Point3; 2] {
+    let curve = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == *id)
+        .expect("the curve");
+    parameters.map(|parameter| {
+        cadmpeg_ir::eval::decode::curve_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &curve.geometry,
+            parameter,
+        )
+        .expect("a curve point")
+        .get()
+    })
+}
+
+/// Asserts that the ends of `trimmed` are `points` within the linear
+/// resolution of the format.
+fn assert_trim_points(
+    points: &[cadmpeg_ir::math::Point3; 2],
+    trimmed: &crate::xt::topology::TrimmedCurve,
+) {
+    for (point, stated) in points.iter().zip(trimmed.state.points()) {
+        let stated = cadmpeg_ir::math::Point3::from(stated);
+        assert!(
+            cadmpeg_ir::math::Point3::distance(*point, stated) <= super::LINEAR_RESOLUTION_MM,
+            "{point:?} is written as {stated:?}"
+        );
+    }
 }
 
 /// The trimmed curve that the first edge of `ir` states when it bounds the
@@ -769,7 +809,9 @@ fn a_bounded_line_edge_states_its_interval_in_metres() {
         .curve()
         .expect("a line")
         .clone();
+    let points = curve_points(&ir, &curve, [2.0, 10.0]);
     let (graph, trimmed) = bounded_edge_trim(ir, curve, [2.0, 10.0]);
+    assert_trim_points(&points, &trimmed);
     let parameters = trimmed.state.parameters();
     assert!((parameters[0] - 0.002).abs() <= 1.0e-15);
     assert!((parameters[1] - 0.010).abs() <= 1.0e-15);
@@ -788,7 +830,9 @@ fn bounded_circle_and_ellipse_edges_state_their_intervals_in_radians() {
         (count - 2, NodeKind::Ellipse),
     ] {
         let curve = ir.geometry.curves[index].id.clone();
+        let points = curve_points(&ir, &curve, [-0.5, 2.0]);
         let (graph, trimmed) = bounded_edge_trim(ir.clone(), curve, [-0.5, 2.0]);
+        assert_trim_points(&points, &trimmed);
         assert_eq!(trimmed.state.parameters(), [-0.5, 2.0]);
         assert!(graph.get(node_kind, trimmed.state.basis()).is_some());
     }
@@ -1338,6 +1382,37 @@ fn a_surface_curve_on_part_of_its_pcurve_states_a_trimmed_curve() {
     };
     let (full_trimmed, full_surface) = kinds([0.0, 2.0]);
     assert_eq!(kinds([0.5, 1.5]), (full_trimmed + 1, full_surface));
+}
+
+#[test]
+fn a_trimmed_surface_curve_states_its_end_points_on_the_support() {
+    let ir = surface_curve_model([0.5, 1.5]);
+    let id = ir
+        .geometry
+        .curves
+        .last()
+        .expect("the surface curve")
+        .id
+        .clone();
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let points = [0.5, 1.5].map(|parameter| {
+        cadmpeg_ir::eval::model_curve_point_by_id(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &index,
+            &id,
+            parameter,
+        )
+        .expect("a surface-curve point")
+        .get()
+    });
+    let stream = write_transmit_stream(&ir, &profile()).expect("a stream");
+    let graph = read_back(&stream);
+    let trimmed = graph
+        .trimmed_curves()
+        .into_iter()
+        .find(|trimmed| trimmed.state.parameters() == [0.5, 1.5])
+        .expect("the trim of the surface curve");
+    assert_trim_points(&points, &trimmed);
 }
 
 #[test]

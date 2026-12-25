@@ -10,14 +10,14 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::geometry::Surface;
 
 use super::names::Names;
 use super::parameters::Entries;
 use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
-use super::sketch::{pick, selection, Stored};
+use super::sketch::{selection, Stored};
 use crate::history::extrude_direction::Evidence;
 
 /// What the readers read besides the feature.
@@ -194,7 +194,7 @@ fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
             regions
                 .into_iter()
                 .map(|region| {
-                    pick(PickTarget::SketchRegion {
+                    Picked::new(PickTarget::SketchRegion {
                         sketch: sketch.clone(),
                         region,
                     })
@@ -203,7 +203,7 @@ fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
             Ok(Vec::new()),
         ),
         other => (
-            vec![pick(PickTarget::Sketch(sketch.clone()))],
+            vec![Picked::new(PickTarget::Sketch(sketch.clone()))],
             other.map(|(differences, _)| differences),
         ),
     };

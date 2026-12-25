@@ -8,6 +8,8 @@ use std::ops::ControlFlow;
 
 use cadmpeg_core::graph::follow;
 
+use cadmpeg_core::graph::dependency_order;
+
 use super::classes;
 use crate::decode::ModelingGraphScope;
 use crate::native::display::display_name;
@@ -685,13 +687,11 @@ fn order_components<'a>(
         .enumerate()
         .map(|(index, (id, _, _))| (*id, index))
         .collect::<HashMap<_, _>>();
-    let mut indegree = vec![0usize; components.len()];
-    let mut succ = vec![Vec::new(); components.len()];
+    let mut before = components.iter().map(|_| Vec::new()).collect::<Vec<_>>();
     let mut add_edge = |prev: u32, index: usize| {
         if let Some(&prev_index) = index_by_id.get(&prev) {
-            if prev_index != index && !succ[prev_index].contains(&index) {
-                indegree[index] += 1;
-                succ[prev_index].push(index);
+            if prev_index != index {
+                before[index].push(prev_index);
             }
         }
     };
@@ -733,29 +733,14 @@ fn order_components<'a>(
             }
         }
     }
-    let mut ready = indegree
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &degree)| (degree == 0).then_some(index))
-        .collect::<BTreeSet<_>>();
-    let mut emitted = vec![false; components.len()];
-    let mut out = Vec::with_capacity(components.len());
-    while let Some(index) = ready.pop_first() {
-        emitted[index] = true;
-        out.push(components[index]);
-        for &next in &succ[index] {
-            indegree[next] -= 1;
-            if indegree[next] == 0 {
-                ready.insert(next);
-            }
-        }
-    }
-    for (index, component) in components.iter().copied().enumerate() {
-        if !emitted[index] {
-            out.push(component);
-        }
-    }
-    out
+    let mut order = dependency_order(
+        components.len(),
+        |index| std::mem::take(&mut before[index]),
+        |index| index,
+    );
+    let ordered = order.iter().copied().collect::<HashSet<_>>();
+    order.extend((0..components.len()).filter(|index| !ordered.contains(index)));
+    order.into_iter().map(|index| components[index]).collect()
 }
 
 struct Walk<'a, 'm> {
