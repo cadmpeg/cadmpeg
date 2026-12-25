@@ -704,7 +704,6 @@ fn transfers_part_extrusion_symmetric_direction_magnitude() {
         }))
     );
     assert_eq!(extrude.output.body, Some(BodyForm::Sheet));
-    // An absent `TaperAngleRev` leaves the reverse half without a taper.
     let draft = extrude.draft.as_ref().unwrap();
     assert!(draft.start.is_none() && draft.end.is_some());
     assert!(result.ir().design.parameters.iter().any(|parameter| parameter.name.as_ref().is_some_and(|name| name.as_str() == "TaperAngle") && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - 3_f64.to_radians()).abs() < EPS_ANGLE)));

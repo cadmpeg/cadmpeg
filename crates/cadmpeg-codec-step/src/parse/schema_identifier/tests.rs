@@ -9,12 +9,8 @@ use super::AdmittedSchemaIdentifier;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Admitted {
-    /// The classifier rejects the identifier.
     Rejected,
-    /// The schema name and the optional object identifier are both valid.
     Valid,
-    /// The object identifier holds an out-of-range component. The fields are
-    /// the schema name and the first out-of-range component in source order.
     OutOfRange(String, String),
 }
 

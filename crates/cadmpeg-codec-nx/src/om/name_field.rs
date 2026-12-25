@@ -73,7 +73,6 @@ impl<T> NameField<String, u64, T> {
 }
 
 impl NameField<&str, usize, ()> {
-    /// The field with its own copy of the name.
     pub(crate) fn into_owned(self) -> NameField<String, usize, ()> {
         NameField {
             form: self.form,

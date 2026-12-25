@@ -87,7 +87,6 @@ fn an_attached_contour_keeps_selector_order_without_a_setback() {
     assert_eq!(sources, vec![vec![903], vec![901]]);
 }
 
-/// A Corner Seam of two edges of the feature `producer`.
 fn seam_record(
     producer: &str,
     form: cadmpeg_ir::design::ops::sheet_metal::CornerSeamForm,

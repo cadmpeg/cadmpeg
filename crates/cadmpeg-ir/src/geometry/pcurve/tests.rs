@@ -35,8 +35,6 @@ fn admitted_pcurve_point_replacement_preserves_weights_and_rejects_short_lanes()
     assert_eq!(curve.weights(), weights);
 }
 
-/// Asserts that a map which refuses the second of the two poles leaves
-/// `curve` as it was.
 #[track_caller]
 fn assert_second_pole_refusal_changes_nothing(curve: &mut PcurveNurbs) {
     use crate::units::FinitePoint2;

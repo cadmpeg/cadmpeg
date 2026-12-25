@@ -71,15 +71,6 @@ pub(crate) fn trimmed_chart_partition() -> Vec<u8> {
     bytes
 }
 
-/// The ring face of `disc_partition` whose edge names an `INTERSECTION` of a
-/// plane (node 21) and a NURBS surface (`B_SURFACE` 11, `NURBS_SURF` 13): degree
-/// 1 by 2, clamped, with poles `(0, 2v, 2v(1 - v))` mm on the `u = 0` row and
-/// `(2, 2v, 4v(1 - v))` mm on the `u = 1` row, so that the isoline `u = 1/2`
-/// has poles `(1, 0, 0)`, `(1, 1, 1.5)`, `(1, 2, 0)` mm. The plane is `x = 1`
-/// mm when `isoline_in_plane` is set and `x = 1.5` mm otherwise. The chart
-/// (node 12) holds the isoline points at `v = 0` and `v = 1/2` and a point
-/// count that differs from its stated count, so the chart is unusable. The
-/// edge's one vertex (node 19) is at `(5, 0, 0)` mm and no isoline reaches it.
 pub(crate) fn nurbs_isoline_intersection_partition(isoline_in_plane: bool) -> Vec<u8> {
     let mut bytes = disc_partition();
     let records = cadmpeg_parasolid::records::PrimaryRecords::read(&bytes)

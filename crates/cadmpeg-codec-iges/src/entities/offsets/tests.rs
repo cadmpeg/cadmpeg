@@ -278,7 +278,6 @@ fn linear_offset_keeps_finite_endpoints_across_wide_distances() {
     );
 }
 
-/// The ids in the `dropped=[..]` list of a `record.unreadable` message.
 fn dropped_ids(message: &str) -> Vec<&str> {
     message
         .split("dropped=[")

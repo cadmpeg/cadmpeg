@@ -21,8 +21,6 @@ fn cylinder(radius: f64) -> Vec<u8> {
     b2_frame(0x28, 0x05, &payload)
 }
 
-/// The point that the native parameters `uv` name on the surface of the last
-/// record of `stream`.
 fn point_on_last_record(stream: &[u8], uv: [f64; 2]) -> Point3 {
     let records = crate::wire::records::consolidated_records(stream);
     let journal = AllocationJournal::new(&records);

@@ -27,13 +27,10 @@ const HEADER: &[&str] = &["scope", "kind", "id", "name", "via"];
 
 #[derive(Debug, Args)]
 pub(crate) struct DependentsArgs {
-    /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.
     #[arg(value_name = "FILE")]
     file: PathBuf,
-    /// Write the JSON command report to standard output.
     #[arg(long)]
     json: bool,
-    /// Parameter seed: exact id, name, `owner.name`, or unique id suffix.
     #[arg(
         long,
         value_name = "ID",
@@ -41,17 +38,12 @@ pub(crate) struct DependentsArgs {
         required_unless_present = "feature"
     )]
     parameter: Option<String>,
-    /// Feature seed: exact id, name, or unique id suffix.
     #[arg(long, value_name = "ID")]
     feature: Option<String>,
-    /// Product definition: exact id, label, source name, or unique id suffix.
-    /// The seed and every row come from this scope.
     #[arg(long, value_name = "ID")]
     scope: Option<String>,
-    /// List what the seed reads. The default lists what reads the seed.
     #[arg(long)]
     upstream: bool,
-    /// Native decode selection.
     #[command(flatten)]
     decode: super::load::QueryDecodeArgs,
 }

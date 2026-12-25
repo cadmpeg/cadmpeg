@@ -16,9 +16,6 @@ use cadmpeg_ir::attributes::AttributeTarget;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const NAMES: [&str; 3] = ["6", "2", "5"];
 
-/// The state and the vertex that a work point after a feature of the state 4
-/// takes, and whether the validator accepts its recipe. In the final model
-/// `faces` carry the names. The feature is bound to `history`.
 fn resolved_and_valid(
     faces: [i64; 3],
     history: Option<&str>,

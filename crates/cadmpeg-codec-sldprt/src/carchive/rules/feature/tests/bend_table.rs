@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 const FIRST_DECLARED: u32 = 0x30;
 
-/// Runs `read` on a reader over `bytes` of a file whose version is not stated.
 fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     read_with_classes(bytes, HashMap::new(), FIRST_DECLARED, None, |reader| {
         reader.depth = 2;
@@ -13,7 +12,6 @@ fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     })
 }
 
-/// An axis: the 16-byte head and `count` f64 values.
 fn axis(count: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     for word in [8_u32, 16, 1, count] {

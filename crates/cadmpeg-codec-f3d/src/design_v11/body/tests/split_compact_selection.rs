@@ -55,8 +55,6 @@ fn sketch_scope(record: u32) -> DesignParameterScope {
     s
 }
 
-/// The line with the persistent identity `primary_id` of the sketch `owner`:
-/// its native record and its entity.
 pub(super) fn sketch_line(
     owner: u32,
     primary_id: u64,

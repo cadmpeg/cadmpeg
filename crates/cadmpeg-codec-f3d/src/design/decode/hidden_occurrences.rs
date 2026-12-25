@@ -177,10 +177,6 @@ fn occurrence_path(body: &[u8], occurrences: &BTreeSet<u32>) -> Option<Vec<u32>>
     (!path.is_empty()).then_some(path)
 }
 
-/// Record on each external occurrence the placement records of its design
-/// whose occurrences a hidden-occurrence record hides inside it. A record
-/// that also names local owners of the external occurrence is left out: it
-/// hides the occurrence only inside some instances of those owners.
 pub(crate) fn record_contained(
     references: &mut [XrefReference],
     hidden: &[DesignHiddenOccurrence],
@@ -233,14 +229,6 @@ pub(crate) fn carrier_records<'a>(
         .collect()
 }
 
-/// Mark each occurrence that a hidden-occurrence record names. An occurrence
-/// is hidden when it instantiates the record's target carrier, a local
-/// occurrence carrier or the placement carrier of an external reference, and,
-/// for each ancestor the record names, one of its containing occurrences
-/// instantiates that ancestor carrier. A record with an ancestor that has no
-/// admitted occurrence applies to nothing.
-/// `parents` names the occurrence each nested occurrence sits in.
-/// Return the number of paths that retain unbound carriers.
 pub(crate) fn apply_hidden_occurrences(
     occurrences: &mut [cadmpeg_ir::products::Occurrence],
     parents_of: &std::collections::BTreeMap<

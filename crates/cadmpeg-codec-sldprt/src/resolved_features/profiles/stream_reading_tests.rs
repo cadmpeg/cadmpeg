@@ -205,9 +205,6 @@ struct Decoded {
     sketches: Vec<Sketch>,
     entities: Vec<SketchEntity>,
     losses: Vec<LossNote>,
-    /// The sketch a second marker pass binds the sketch feature to, from
-    /// the feature's first binding and the first pass's sketches, as the
-    /// pass over configuration states does.
     rebound: Option<SketchId>,
 }
 
@@ -379,11 +376,6 @@ fn notes(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
-/// The radius-signature step left the feature's own interval-bound stream
-/// sketch, the box, unbound with the feature's name and bound the feature to
-/// another feature's stream circle. The feature binds the box its marker
-/// records draw; the unbound box is named a second reading of it, and the
-/// circle is no reading of it.
 #[test]
 fn the_stream_box_a_signature_binding_left_unbound_is_a_second_reading() {
     let circle_id = stream_id(0);
@@ -440,7 +432,6 @@ fn assert_no_marker_sketch(decoded: &Decoded) {
         .all(|entity| entity.sketch != marker_sketch_id()));
 }
 
-/// The one `sketch.marker-reading-unbound` note of `decoded`.
 fn unbound_note(decoded: &Decoded) -> &str {
     let unbound = notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound);
     let [note] = unbound.as_slice() else {
@@ -479,9 +470,6 @@ fn assert_marker_box_retained(decoded: &Decoded) {
     );
 }
 
-/// A held arc handle whose inline points define no minor arc keeps its
-/// marker role after the finalize pass, so the marker sketch that holds it
-/// does not take the binding from a stream circle either.
 #[test]
 fn a_marker_sketch_with_a_held_arc_handle_leaves_the_stream_circle_bound() {
     let circle_id = stream_id(0);
@@ -517,8 +505,6 @@ fn a_marker_sketch_with_a_held_arc_handle_leaves_the_stream_circle_bound() {
     );
 }
 
-/// The marker sketch of one feature that two lanes read alike joins the
-/// model once, with one loss.
 #[test]
 fn a_marker_sketch_two_lanes_read_alike_is_retained_once() {
     let stream = stream_id(0);
@@ -550,9 +536,6 @@ fn a_marker_sketch_two_lanes_read_alike_is_retained_once() {
     unbound_note(&decoded);
 }
 
-/// A marker sketch that adds an open curve to the stream sketch but has an
-/// entity without planar geometry is not read, and a loss names it, the
-/// stream sketch, and its open curve.
 #[test]
 fn a_non_planar_marker_sketch_with_an_open_curve_is_a_dropped_reading() {
     let stream = stream_id(0);
@@ -583,12 +566,6 @@ fn a_non_planar_marker_sketch_with_an_open_curve_is_a_dropped_reading() {
     assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).is_empty());
 }
 
-/// A pass that meets the marker sketch already read, as the pass over
-/// configuration states does, with the marker sketch parallel to the stream
-/// circle below it: where the decoded solid carries the circle on its edges
-/// and not the marker sketch's box on the circle's plane, the feature keeps
-/// the circle. Where the solid also carries the box there, or carries
-/// nothing, the feature binds the marker sketch.
 #[test]
 fn a_read_marker_sketch_off_the_solid_leaves_a_stream_circle_on_it_bound() {
     let circle_id = stream_id(0);
@@ -645,7 +622,6 @@ fn marker_sketches(decoded: &Decoded) -> Vec<&Sketch> {
         .collect()
 }
 
-/// Equal geometry in two configurations retains one sketch per configuration.
 #[test]
 fn a_marker_sketch_two_configurations_read_alike_keeps_both() {
     let stream = stream_id(0);

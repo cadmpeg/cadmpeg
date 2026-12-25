@@ -10,13 +10,9 @@ const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("read");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReadLossCode {
-    /// A spelling with one reading is stated in its canonical form.
     SpellingNormalized,
-    /// A value with one reading is stated as that value.
     ValueNormalized,
-    /// An id or key is stated twice with different values; no copy is kept.
     RecordRepeated,
-    /// A member the reader does not know is not stated.
     MemberIgnored,
 }
 

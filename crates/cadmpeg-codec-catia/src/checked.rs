@@ -11,7 +11,6 @@ pub(crate) trait DeviationTolerance: Copy {
     const TOLERANCE: f64;
 }
 
-/// Admits a measured length within `1e-9` of one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct RelaxedDeviation;
 
@@ -19,7 +18,6 @@ impl DeviationTolerance for RelaxedDeviation {
     const TOLERANCE: f64 = 1.0e-9;
 }
 
-/// Admits a measured length within `1e-12` of one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ExactDeviation;
 
@@ -77,19 +75,14 @@ pub(crate) struct UnitVector3<Tolerance: DeviationTolerance, Measurement: Length
     PhantomData<(Tolerance, Measurement)>,
 );
 
-/// A direction whose squared length is one to `1e-12`.
 pub(crate) type ExactUnitVector3 = UnitVector3<ExactDeviation, SquaredLength>;
 
-/// A direction whose norm is one to `1e-12`.
 pub(crate) type ExactNormUnitVector3 = UnitVector3<ExactDeviation, NormLength>;
 
-/// A direction whose `hypot` length is one to `1e-12`.
 pub(crate) type ExactHypotUnitVector3 = UnitVector3<ExactDeviation, HypotLength>;
 
-/// A direction whose squared length is one to `1e-9`.
 pub(crate) type RelaxedUnitVector3 = UnitVector3<RelaxedDeviation, SquaredLength>;
 
-/// A direction whose `hypot` length is one to `1e-9`.
 pub(crate) type RelaxedHypotUnitVector3 = UnitVector3<RelaxedDeviation, HypotLength>;
 
 /// A finite planar direction whose `hypot` length is one within `Tolerance`.
@@ -105,12 +98,9 @@ pub(crate) struct UnitVector2<Tolerance: DeviationTolerance>(
     PhantomData<Tolerance>,
 );
 
-/// A planar direction stored loosely, to a deviation tolerance of `1e-9`.
 pub(crate) type RelaxedUnitVector2 = UnitVector2<RelaxedDeviation>;
 
 impl<Tolerance: DeviationTolerance> UnitVector2<Tolerance> {
-    /// Constructs a planar direction whose `hypot` length is one within the
-    /// tolerance.
     pub(crate) fn from_hypot(value: [f64; 2]) -> Option<Self> {
         if !(value.iter().all(|component| component.is_finite())
             && (value[0].hypot(value[1]) - 1.0).abs() <= Tolerance::TOLERANCE)
@@ -120,18 +110,15 @@ impl<Tolerance: DeviationTolerance> UnitVector2<Tolerance> {
         cadmpeg_ir::units::UnitVector2::new(value).map(|direction| Self(direction, PhantomData))
     }
 
-    /// Returns the direction components.
     pub(crate) fn get(self) -> [f64; 2] {
         self.0.get()
     }
 
-    /// Turns the direction a quarter turn, to `[-second, first]`.
     #[cfg(test)]
     pub(crate) fn quarter_turn(self) -> Self {
         Self(self.0.quarter_turn(), PhantomData)
     }
 
-    /// Turns the direction a quarter turn the other way, to `[second, -first]`.
     pub(crate) fn reverse_quarter_turn(self) -> Self {
         Self(self.0.reverse_quarter_turn(), PhantomData)
     }
@@ -295,9 +282,7 @@ impl ByteExtent for usize {
 }
 
 pub(crate) struct Extents<Extent> {
-    /// The starts in increasing order.
     starts: Vec<Extent>,
-    /// The greatest end among the extents up to each start.
     reach: Vec<Extent>,
 }
 

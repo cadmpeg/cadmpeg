@@ -228,10 +228,6 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
     }));
 }
 
-/// The generated document whose second sketch point takes the persistent
-/// identity of the first and whose second curve takes the identities of the
-/// first, with `owners` as the owners of each first and second entity. Returns
-/// the ids of the second point and curve.
 fn shared_sketch_identities(owners: [Option<u32>; 2]) -> (cadmpeg_ir::CadIr, String, String) {
     let mut ir = generated_ir();
     let (point_id, curve_id) = {

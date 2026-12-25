@@ -106,9 +106,7 @@ fn matches_at(haystack: &[u8], at: usize, pattern: &[PatternByte]) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::inspect) enum StringEncoding {
-    /// A run of printable single-byte ASCII.
     Ascii,
-    /// A run of printable ASCII widened to UTF-16LE code units.
     Utf16le,
 }
 
@@ -123,11 +121,8 @@ impl StringEncoding {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(super) enum StringScan {
-    /// Runs of printable single-byte ASCII.
     Ascii,
-    /// Runs of printable ASCII widened to UTF-16LE code units.
     Utf16le,
-    /// Both of the above, merged and sorted by offset.
     Both,
 }
 

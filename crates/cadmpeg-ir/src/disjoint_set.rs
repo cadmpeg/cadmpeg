@@ -221,7 +221,6 @@ mod tests {
         }
     }
 
-    /// The groups that a search over every pair of items finds.
     fn pairwise(keys: &[Vec<usize>]) -> Vec<usize> {
         let mut labels = vec![usize::MAX; keys.len()];
         let mut next = 0;

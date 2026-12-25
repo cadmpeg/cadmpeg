@@ -37,9 +37,7 @@ pub(crate) struct ParameterUse {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Definition {
     Block(Block),
-    /// A sphere that makes a new body, recognized from the result body.
     Sphere(Sphere),
-    /// A body-writing sphere whose construction is unread.
     UnreadSphere {
         mode: Option<PrimitiveMode>,
     },
@@ -84,42 +82,29 @@ pub(crate) enum Definition {
     SymbolicThread(SymbolicThread),
     Thread,
     DetailedThread,
-    /// Boundary geometry the operation stores, whose result bodies are
-    /// resolved.
     StoredBrep,
-    /// A body-writing boundary operation whose result bodies are not resolved.
     Brep,
-    /// A captured result.
     Snapshot,
     Sketch(SketchRecord),
-    /// A history record with no modeling relation.
     HistoryNode,
     EdgeBlend,
     FaceBlend,
     Datum(DatumKind),
     BridgeCurve,
     ProjectedCurve,
-    /// A curve of two projected curve sections, with the expressions it
-    /// consumes by name.
     CombinedProjection {
         parameters: BTreeMap<NonBlankString, String>,
     },
     IntersectionCurve,
-    /// A line segment that a construction builds from references.
     AssociativeLine,
-    /// The outlines of a text.
     TextCurve {
         content: NonBlankString,
         font: Option<NonBlankString>,
     },
     Loft,
-    /// A revolution whose profile, axis and extent are unread.
     Revolve,
-    /// A sweep whose profile and path are unread.
     Sweep,
-    /// A ruled surface between two section strings whose inputs are unread.
     RuledSurface,
-    /// A planar sheet bounded by one closed string whose boundary is unread.
     BoundedPlane,
     CurveMesh,
     FreeformSurface,
@@ -138,8 +123,6 @@ pub(crate) enum Definition {
     Chamfer,
     Pattern,
     Hole(Hole),
-    /// An operation whose label assigns no construction, with the expressions
-    /// it consumes by name.
     Native {
         parameters: BTreeMap<NonBlankString, String>,
     },
@@ -210,9 +193,7 @@ pub(crate) enum ExtrudeForm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ThickenSide {
-    /// Along the face normals.
     Outside,
-    /// Against the face normals.
     Inside,
     Both,
 }
@@ -283,12 +264,10 @@ pub(crate) enum HoleExtent {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum HolePosition {
-    /// A line the hole lies on, with no drilling direction.
     Axis {
         origin: FinitePoint3,
         axis: NonzeroVector3,
     },
-    /// The entry point and the drilling direction.
     Directed {
         position: FinitePoint3,
         direction: NonzeroVector3,
@@ -299,12 +278,10 @@ pub(crate) enum HolePosition {
 pub(crate) enum BodyOperand {
     Unread,
     Native(String),
-    /// The feature input records of the bodies.
     Local {
         bodies: Vec<String>,
         native: String,
     },
-    /// The object record of each body, with its current body.
     Resolved {
         bodies: Vec<(String, BodyId)>,
         native: String,

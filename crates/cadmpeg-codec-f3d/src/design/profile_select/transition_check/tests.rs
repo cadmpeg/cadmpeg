@@ -154,7 +154,6 @@ fn ring_with_hole() -> Stored {
     }
 }
 
-/// The regions of selected loops state each hole that the stored rings name.
 #[test]
 fn a_whole_loop_leaves_out_the_stored_loops_inside_it() {
     for (rings, holes) in [
@@ -254,8 +253,6 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
     assert_eq!(profile, regions(vec![region(3, &[4]), disc(4)]));
 }
 
-/// The large disc in four arcs. Arcs that run against their circle join in the
-/// direction of the ring.
 #[test]
 fn a_ring_with_a_reversed_curve_is_measured_along_the_ring() {
     let half = |reversed: bool| {
@@ -282,8 +279,6 @@ fn a_ring_with_a_reversed_curve_is_measured_along_the_ring() {
     }
 }
 
-/// A part whose rings close belongs to the profile, also when the transition
-/// does not show it. The part can be a first region.
 #[test]
 fn a_closed_part_that_the_transition_does_not_show_is_added() {
     for outline in [&[1][..], &[1, 2]] {
@@ -295,8 +290,6 @@ fn a_closed_part_that_the_transition_does_not_show_is_added() {
     }
 }
 
-/// The rings of a part can close with an assumption only. The profile is then
-/// not read without this part.
 #[test]
 fn an_assumed_part_that_the_profile_does_not_cover_is_refused() {
     for (closed, part, assumed) in [(&[][..], 1, true), (&[], 2, false), (&[2], 2, true)] {
@@ -368,9 +361,6 @@ fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
     }
 }
 
-/// Two selected regions share a ring: the large disc without the small one, and
-/// the small one. The transition shows the large loop, both, or the first
-/// region with its hole.
 #[test]
 fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
     let shared = |complete| Stored {

@@ -60,15 +60,10 @@ use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 #[derive(Default)]
 struct DecodedBrep {
-    /// Representative stream header whose body is common to every merged site.
-    /// This can be present for an unresolved merge without selecting a site.
     metadata_header: Option<StreamHeader>,
     brep: Brep,
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
-    /// The configurations whose partition the decode gave up.
     given_up_partitions: BTreeSet<usize>,
-    /// The solves of the active site's decode, which the replay of the saved
-    /// states continues.
     solves: ReplaySolves,
 }
 
@@ -1350,11 +1345,6 @@ pub(crate) fn is_local_bodies_section(name: &str) -> bool {
 /// chain length (4).
 const MIN_LOCAL_BODY_ENTRY_LEN: usize = 18;
 
-/// Parse the per-entry `in_partition` flags of a `Config-<N>-FeatureBodies/LocalBodies`
-/// section, keyed by each chained section's `chain_len` offset (`stream.offset`).
-///
-/// Returns `None` when the section does not follow the framed entry layout
-/// through `payload.len()` (spec §3.3).
 fn local_bodies_entry_flags(payload: &[u8]) -> Option<BTreeMap<usize, u32>> {
     let entry_count = usize::try_from(View::u32_le_at(payload, 0)?).ok()?;
     if entry_count > payload.len() / MIN_LOCAL_BODY_ENTRY_LEN {
@@ -1636,11 +1626,6 @@ fn give_up_unbuilt_site(
     Ok(())
 }
 
-/// Decode the available Parasolid body streams into one B-rep. Returns
-/// `Ok(None)` when the streams frame but yield neither geometry nor a valid
-/// empty partition/deltas model, so the caller falls back to metadata. A
-/// framed stream that fails semantic decoding returns its error to the caller;
-/// it must not be mistaken for a metadata-only document.
 fn try_decode_brep(
     ctx: &DecodeContext<'_>,
     scan: &ScannedPart<'_, '_>,
@@ -2651,7 +2636,6 @@ fn push_display_meshes_with_schedule(
 struct Topology {
     identities: crate::swift::TopologyIdentityIndex,
     face_identities: Vec<(cadmpeg_ir::ids::FaceId, crate::brep::PersistentFaceIdentity)>,
-    /// The source id of the feature that modified each body.
     body_modifiers: Vec<(String, u32)>,
 }
 
@@ -4983,11 +4967,6 @@ fn mark_active_configuration(
     }
 }
 
-/// The position of the active configuration among `configurations`, each
-/// given by its name and partition index, as the document's active
-/// configuration name, else its active Parasolid block, selects it. A lone
-/// configuration is active unless the active partition is unresolved; where
-/// the active block names no configuration, only a lone one without an index.
 pub(crate) fn active_configuration_position(
     source: Option<&cadmpeg_ir::document::SourceMeta>,
     configurations: &[(Option<&str>, Option<u32>)],

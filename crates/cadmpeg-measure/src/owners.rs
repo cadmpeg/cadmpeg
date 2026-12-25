@@ -44,15 +44,10 @@ impl<'ir> std::ops::Deref for Owners<'_, 'ir> {
 #[derive(Default)]
 pub(crate) struct OwnerIndex<'ir> {
     pub(crate) surface_faces: crate::FastMap<&'ir str, Vec<&'ir Face>>,
-    /// Coedges of each edge, in coedge arena order.
     edge_coedges: HashMap<&'ir str, Vec<&'ir Coedge>, FastBuildHasher>,
-    /// Edges of each body, sorted.
     body_edges: BTreeMap<&'ir str, Vec<&'ir str>>,
-    /// The first body in ID order that owns each edge.
     edge_owner: HashMap<&'ir str, &'ir str, FastBuildHasher>,
-    /// Vertices of each body, sorted.
     body_vertices: BTreeMap<&'ir str, Vec<&'ir str>>,
-    /// Faces of each body, sorted.
     body_faces: BTreeMap<&'ir str, Vec<&'ir str>>,
 }
 

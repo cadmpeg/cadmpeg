@@ -37,22 +37,15 @@ pub(super) struct PlaneParams {
     /// The little-endian u32 carrier tag.
     pub(super) target: u32,
     pub(super) origin: FinitePoint3,
-    /// Plane normal from the positionally paired trim packet: finite, with a
-    /// squared length within `1e-6` of one.
     pub(super) normal: FiniteVector<3>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::families) enum AnalyticSurfaceKind {
-    /// A plane carrier.
     Plane,
-    /// A cylinder carrier.
     Cylinder,
-    /// A cone carrier.
     Cone,
-    /// A sphere carrier.
     Sphere,
-    /// A torus carrier.
     Torus,
 }
 
@@ -119,23 +112,17 @@ pub(crate) struct SurfacePrefix {
     pub(in crate::families) pos: usize,
     /// The little-endian u32 tag that identifies this carrier.
     pub(in crate::families) target: u32,
-    /// The kind byte (`0x32`..=`0x38`).
     pub(in crate::families) kind: AnalyticSurfaceKind,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(in crate::families) enum StandardSurfaceRecord {
-    /// Fixed-length analytic carrier record.
     Analytic(SurfacePrefix),
-    /// Face bounds and orientation for a carrier linked through an outer alias.
     Freeform {
-        /// Record byte offset.
         pos: usize,
         /// Little-endian u32 carrier tag.
         tag: u32,
-        /// Trimmed-face spatial bounds stored in the roster core.
         bounds: StandardFaceBounds,
-        /// Face orientation relative to the linked carrier.
         forward: bool,
     },
 }
@@ -182,7 +169,6 @@ fn face_bounds_at(brep: &[u8], position: usize) -> Option<StandardFaceBounds> {
 // resource-cap: MAX_F32_CONTAINMENT_ULPS = N
 const MAX_F32_CONTAINMENT_ULPS: f64 = 5.0;
 
-/// Read the spatial bounds of one complete face-local surface record.
 #[must_use]
 pub(in crate::families) fn standard_face_bounds(
     brep: &[u8],
@@ -334,7 +320,6 @@ impl StandardSurfaceRecordTable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RowRun {
     rows: usize,
-    /// The least face count that holds each face reference of the rows.
     faces: usize,
     end: usize,
 }
@@ -572,9 +557,7 @@ pub(super) fn standard_roster_records(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StandardRosterAssumption {
-    /// Unique contiguous chain of the face count.
     Unique,
-    /// First sequential SURFACE walk.
     Sequential,
     /// Raw `00 33` analytic-prefix signature order.
     Signature,
@@ -996,16 +979,11 @@ pub(super) fn decode_plane(params: &PlaneParams) -> Option<SurfaceGeometry> {
 /// Geometry family carried by one positional `0x60` or `0x52` edge row.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum StandardCurveGeometry {
-    /// The line equation is derived from endpoints or adjacent surfaces.
     Line,
-    /// Inline circle parameters.
     Circle {
-        /// Circle center in millimetres.
         center: FinitePoint3,
-        /// Circle radius in millimetres.
         radius: PositiveLength,
     },
-    /// A separately allocated spline carrier.
     Bspline,
 }
 
@@ -1169,7 +1147,6 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
     view.seek(prefix.pos + 3)?;
     match prefix.kind {
         AnalyticSurfaceKind::Sphere => {
-            // sphere: cx cy cz radius
             let (cx, cy, cz, r) = (
                 view.f32_be()?,
                 view.f32_be()?,
@@ -1460,8 +1437,6 @@ mod tests {
         assert!((axis.y + std::f64::consts::FRAC_1_SQRT_2).abs() < AXIS_COMPONENT_TOLERANCE);
     }
 
-    /// `count` torus records, each with a plane record in its last bytes, and
-    /// one support table behind the last of them.
     fn nested_rosters(count: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
         for tag in 1..=count {

@@ -58,8 +58,6 @@ use crate::loss::FreecadLossCode;
 use crate::native::{Binding, LinkTarget, ObjectRecord, PropertyRecord};
 use crate::placement::TurnAxis;
 
-/// The `ExternalGeometryExtension` flags that the definition of an external
-/// geometry states.
 const EXTERNAL_GEOMETRY_READ_FLAGS: u64 = EXTERNAL_GEOMETRY_DEFINING_FLAG
     | EXTERNAL_GEOMETRY_FROZEN_FLAG
     | EXTERNAL_GEOMETRY_MISSING_FLAG;
@@ -103,9 +101,7 @@ pub(crate) struct StoredConstraint {
     pub(crate) label_position: Option<FiniteReal>,
     pub(crate) native_ref: Option<String>,
     pub(crate) alignment: Option<StoredAlignment>,
-    /// The stored `InternalAlignmentType`.
     pub(crate) alignment_type: Option<i64>,
-    /// The stored `InternalAlignmentIndex`.
     pub(crate) alignment_index: Option<i64>,
 }
 
@@ -126,11 +122,8 @@ pub(crate) struct StoredOperand {
 
 #[derive(Debug)]
 pub(crate) enum OperandTarget {
-    /// One of the sketch's own axes or its origin.
     Frame(PrincipalEntity),
-    /// A sketch entity or a point on one.
     Locus(SketchLocus),
-    /// A `GeoId`, stored here, that names no entity of the sketch.
     Unresolved(i64),
 }
 
@@ -159,26 +152,17 @@ pub(super) struct Scope<'a> {
     pub(super) bodies: HashMap<&'a str, ContainerId>,
     pub(super) grouped: &'a BTreeSet<Member>,
     pub(super) containers: &'a [Container],
-    /// The stored shapes, where an attachment of the document needs them.
     pub(super) attached_geometry: Option<AttachedGeometry<'a>>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Targets {
-    /// The design features by the object they were read from, and whether
-    /// each is a datum.
     features: HashMap<String, (FeatureId, bool)>,
-    /// The origin planes, axes, and points by their object.
     origins: HashMap<String, PickTarget>,
-    /// The sketches by the object they were read from.
     sketches: HashMap<String, SketchId>,
-    /// The `PartDesign::Plane` objects.
     planes: HashSet<String>,
     plane_features: HashSet<FeatureId>,
-    /// The ordered container of each feature a Body holds, and its index
-    /// among the container's members.
     order: HashMap<FeatureId, (ContainerId, usize)>,
-    /// The features of the root `Group`.
     grouped: HashSet<FeatureId>,
     /// The features a Body lists at or after its stated rollback (its
     /// `Tip`), which no current state holds (§5.2). `FreeCAD` computes them
@@ -422,7 +406,6 @@ fn sketch(
             .map(|entity| (&entity.id, entity.planar.as_ref().map(Cow::Borrowed))),
     );
     for entity in &entities {
-        // A parabola has no center: its center position is its vertex.
         if let Some(PlanarCurve::Parabola { vertex, .. }) = &entity.planar {
             points.name(
                 &entity.id,
@@ -461,7 +444,6 @@ fn sketch(
                 NativeOption::Text(Dimension::Literal(property)),
             );
         }
-        // The definition states each flag that the decoder reads.
         if let Some(flags) = scope
             .stored
             .externals
@@ -723,8 +705,6 @@ fn alignment_relation(alignment: &StoredAlignment, native_options: &mut NativeOp
     }
 }
 
-/// States the type and the index of an internal alignment that gives its
-/// helper no role.
 fn unread_alignment(stored: &StoredConstraint, native_options: &mut NativeOptions) {
     for (key, value) in [
         ("alignment_type", stored.alignment_type),
@@ -740,8 +720,6 @@ fn unread_alignment(stored: &StoredConstraint, native_options: &mut NativeOption
     }
 }
 
-/// The end points of the line whose length or coordinate extent `stored`
-/// measures: `FreeCAD` measures between them (`Sketch.cpp`).
 fn ends_measured(
     stored: &StoredConstraint,
     entities: &HashMap<&SketchEntityId, &ReadEntity>,
@@ -833,8 +811,6 @@ impl View<'_> {
         }
     }
 
-    /// Whether `operand` is the center position of a parabola: its vertex,
-    /// a point of the curve that does not bound it.
     fn is_vertex(&self, operand: &StoredOperand) -> bool {
         matches!(
             &operand.target,
@@ -843,7 +819,6 @@ impl View<'_> {
         )
     }
 
-    /// Whether `stored` names the center position of a parabola.
     fn names_vertex(&self, stored: &StoredConstraint) -> bool {
         stored
             .operands
@@ -869,15 +844,9 @@ struct Stated {
     relation: SketchRelation<Planar>,
     /// The relation is `Native` where §6.1 types the constraint's kind.
     native: bool,
-    /// The relation's dimension binds the constraint's design parameter.
     bound: bool,
-    /// The relation states a curve for a point whose position is not
-    /// stored.
     unplaced: bool,
-    /// The angle a pointwise tangency or perpendicularity stores.
     angle_at_point: Option<Angle>,
-    /// A second relation that the constraint states, with its id: the ends
-    /// that a perpendicularity at two ends makes one point.
     ends: Option<(SketchConstraintId, SketchRelation<Planar>)>,
 }
 
@@ -1040,8 +1009,6 @@ fn typed(
             contact: None,
         },
         (5, [first, second, ..]) => {
-            // A curve touches another at an end, at the vertex of a parabola,
-            // or along itself, not at its center.
             if operands
                 .iter()
                 .take(2)
@@ -1049,7 +1016,6 @@ fn typed(
             {
                 return None;
             }
-            // Two points of contact bound their curves, and a vertex does not.
             if operands.len() == 2
                 && *first != 0
                 && *second != 0
@@ -1398,12 +1364,8 @@ fn native_source(
 
 #[derive(Clone, Copy)]
 enum Reading {
-    /// One principal plane of the object's placement: `FreeCAD`'s `ObjectXY`,
-    /// `ObjectXZ`, and `ObjectYZ` modes, and the plane of `ParallelPlane`.
     Frame(PrincipalEntity),
-    /// The plane the object's shape lies in: `FlatFace`.
     Plane,
-    /// The object's shape.
     Shape,
 }
 
@@ -1677,8 +1639,6 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
     }
 }
 
-/// The links of the support of `object`, one per subelement, as
-/// `FreeCAD` reads each subelement of a link as one reference.
 pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, Vec<String>)> {
     crate::attachment::SUPPORT_NAMES
         .iter()
@@ -1962,8 +1922,6 @@ fn support(
     } else {
         None
     };
-    // A reference with no design pick in a state the sketch reads makes the
-    // support the native pick of each reference.
     let native = |losses: &mut Vec<LossNote>| {
         let native = native_source(scope, links, &unlinked(targets, feature));
         losses.push(
@@ -2048,9 +2006,6 @@ fn support(
     vec![input(None, selection)]
 }
 
-/// The inputs of the proven `roles` of the references `links`. A reference
-/// with no design pick in a state the object reads is its native pick, which
-/// is charged.
 fn proven_inputs(
     scope: &Scope<'_>,
     targets: &Targets,
@@ -2109,8 +2064,6 @@ fn proven_inputs(
     Ok(inputs)
 }
 
-/// Whether an expression binds the `AttachmentOffset` of `object` or a
-/// component of it.
 fn binds_offset(scope: &Scope<'_>, object: &str) -> bool {
     scope
         .source
@@ -2126,28 +2079,13 @@ fn binds_offset(scope: &Scope<'_>, object: &str) -> bool {
 /// (§5.9 After).
 #[derive(Debug, Default)]
 struct OffsetBindings {
-    /// The translations along X, Y, and Z.
     base: [Option<ParameterId>; 3],
-    /// The rotations about Z (yaw), Y (pitch), and X (roll).
     rotation: [Option<ParameterId>; 3],
-    /// The rotation is one about the axis whose rotation `rotation` binds:
-    /// a bound `Rotation.Angle` about X, Y, or Z.
     about_axis: bool,
-    /// That turn is about the opposite direction of its axis.
     reversed: bool,
-    /// A bound `Rotation.Angle` about another axis: the rotation that turns Z
-    /// onto the axis, the inverse, and the parameter of the angle.
     other_axis: Option<(Box<[Transform; 2]>, ParameterId)>,
 }
 
-/// The parameter that binds each component of the `AttachmentOffset`
-/// `offset` of the attached object `object`: `Base.x`, `.y`, and
-/// `.z` bind the translations, `Rotation.Yaw`, `.Pitch`, and `.Roll` the
-/// rotations. `Rotation.Angle` binds one turn: `other_axis` where the property
-/// stores another axis than X, Y, or Z, and the rotation about the axis it
-/// stores where that axis is X, Y, or Z and no other rotation component is
-/// bound. Every other bound component stays a literal, charged. A translation
-/// that no expression binds takes the parameter that holds it, if any.
 fn offset_bindings(
     scope: &Scope<'_>,
     attached: &Attached<'_>,
@@ -2194,7 +2132,6 @@ fn offset_bindings(
         _ => None,
     };
     let (axis, reversed, other) = match turn {
-        // The rotations are in the order Z, Y, X.
         Some(TurnAxis::Frame { axis, reversed }) => (Some(2 - axis), reversed, None),
         Some(TurnAxis::Other(turns)) => (None, false, Some(turns)),
         None => (None, false, None),
@@ -2230,7 +2167,6 @@ fn offset_bindings(
             }),
         }
     }
-    // A formula can name a component that no expression binds.
     for (slot, component) in bindings.base.iter_mut().zip(["Base.x", "Base.y", "Base.z"]) {
         if slot.is_none() {
             *slot = parameter(component);
@@ -2316,7 +2252,6 @@ fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep>
     steps
 }
 
-/// Insert `value` under the `fcstd` key `key`.
 fn option(options: &mut NativeOptions, key: &str, value: NativeOption) {
     if let Some(key) = CodecName::new(&cadmpeg_core::codec_id!("fcstd"), key) {
         options.insert(key, value);

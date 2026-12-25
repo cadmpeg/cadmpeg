@@ -276,7 +276,6 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let tolerance = 1.0e-5;
 
-    // Attach pcurves and set tolerance on edges 0 (Unknown), 1 (agrees -> restored), and 2 (disagrees -> kept).
     let setup_edge = |ir: &mut cadmpeg_ir::CadIr, edge_idx: usize, nth_coedge: usize, tag: &str| {
         let edge_id = ir.geometry.edges[edge_idx].id.clone();
         let coedge_idx = ir
@@ -393,7 +392,6 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
         .unwrap()
         .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
 
-    // Edges 1 and 2 have a pcurve on both faces, so their agreement is sampled.
     let _ = setup_edge(&mut ir, 1, 1, "e1-other");
     let _ = setup_edge(&mut ir, 2, 1, "e2-other");
     let (surf1, pc1, s1, e1, r1, dr1) = setup_edge(&mut ir, 1, 0, "e1");
@@ -483,7 +481,6 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
         recovered.document.geometry.edges[2].carrier,
         ir.geometry.edges[2].carrier
     );
-    // Edge 1 keeps its own curve, so no loss counts it.
     assert_eq!(
         recovered.sampled.agreements,
         [ir.geometry.edges[2].id.clone()]

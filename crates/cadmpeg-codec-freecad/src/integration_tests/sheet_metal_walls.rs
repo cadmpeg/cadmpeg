@@ -24,7 +24,6 @@ const NATIVE_WALL: &str = "feature.sheet-metal-wall-not-transferred";
 
 struct Decoded {
     ir: CadIr,
-    /// The messages of the losses of walls that stay native.
     refused: Vec<String>,
 }
 

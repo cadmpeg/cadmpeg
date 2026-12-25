@@ -248,8 +248,6 @@ fn the_first_copy_directs_the_stated_axis() {
     assert!((direction - Vector3::new(0.0, 0.0, -1.0)).norm() <= 1e-12);
 }
 
-/// Three copies on the second arm, which turns against the axis, a quarter
-/// turn apart from the seed on.
 fn second_arm() -> Solid {
     let mut solid = Solid::default();
     solid.face(hole(12.0, 3.0), SEED.to_vec());

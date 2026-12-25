@@ -700,7 +700,6 @@ pub struct EmbeddedG2Blend {
     pub discontinuities: [Vec<f64>; 3],
 }
 
-/// Decode a `nullbs`-or-2D-block pcurve slot.
 pub(super) fn nullable_embedded_pcurve(cur: &mut Cur<'_>) -> Option<Nullable<PcurveNurbs>> {
     let saved = cur.pos();
     if cur.take_ident() == Some("nullbs") {
@@ -1777,7 +1776,6 @@ fn compound_loft_scale(cur: &mut Cur<'_>) -> Option<Nullable<EmbeddedCompoundLof
     }))
 }
 
-/// Exact rational quadratic NURBS of a full native ellipse.
 pub(super) fn ellipse_to_nurbs(
     center: [f64; 3],
     normal: [f64; 3],
@@ -1788,8 +1786,6 @@ pub(super) fn ellipse_to_nurbs(
     ellipse_over(center, normal, major, ratio, [turn, [0.0, 1.0]])
 }
 
-/// Exact rational quadratic NURBS of a native ellipse over the angles of
-/// `ranges`, on the knot domain that follows them.
 pub(super) fn ellipse_over(
     center: [f64; 3],
     normal: [f64; 3],
@@ -1826,18 +1822,12 @@ pub(super) fn ellipse_over(
 /// streams carry it.
 const LOFT_ASM_EXTENSION_ABSENT_THROUGH: u32 = 22600;
 
-/// Whether a revision-gated loft profile member in this stream carries the ASM
-/// integer. The stream save format selects this gate. The record serializer
-/// revision remains a separate field; one revision can carry the integer in a
-/// later stream and omit it in an earlier stream.
 fn revision_loft_carries_asm_extension(table: &SubtypeTable) -> bool {
     table
         .save_format_version()
         .is_none_or(|version| version > LOFT_ASM_EXTENSION_ABSENT_THROUGH)
 }
 
-/// Revision-gated loft profile data: the type-selected member payload, an
-/// optional ASM integer, and constraint subdata with trailing row pairs.
 fn revision_loft_profile_data(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -3920,7 +3910,6 @@ fn off_spl_sur(
             Ok(support) => support,
             Err(error) => return Some(Err(error)),
         };
-        // A helix support has no place to state a reversed sense.
         let forward_sense = matches!(
             span.get(support_start..support_start + 2),
             Some([Token::Ident(kind), Token::False]) if kind == "spline"
@@ -3944,8 +3933,6 @@ fn off_spl_sur(
         for _ in 0..4 {
             flags.push(cur.take_bool()?);
         }
-        // The first boolean negates the support normal. A helix support has no
-        // place to state a negated normal.
         if matches!(support, OffsetSupport::Helix(_)) && flags.first() != Some(&false) {
             return None;
         }

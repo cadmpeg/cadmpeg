@@ -310,7 +310,6 @@ fn expression(
 #[derive(Clone, Copy)]
 enum Group {
     Plain,
-    /// NX `deg(x)` returns the number `x · 180 / π`.
     Degrees,
     /// The argument of `sin` or `cos`, from its place in the canonical text.
     /// NX reads a dimensionless argument in degrees.

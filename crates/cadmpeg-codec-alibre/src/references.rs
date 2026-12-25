@@ -14,16 +14,11 @@ use crate::part21::{Instance, Value};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Reference {
-    /// The drive letter.
     drive: String,
-    /// The path without the drive and the extension.
     path: String,
     /// The document GUID in upper case.
     document: String,
-    /// The integer that tells a part (1), an assembly (2), and a sheet-metal
-    /// part (7).
     kind: i64,
-    /// The integer after the kind, 1 in every public file.
     last: i64,
 }
 

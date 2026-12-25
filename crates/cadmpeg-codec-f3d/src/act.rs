@@ -32,7 +32,6 @@ pub(crate) struct DecodedAct {
     pub(crate) registry_channels: Vec<ActRegistryChannel>,
     pub(crate) component_links: Vec<ActComponentLink>,
     pub(crate) table_references: Vec<ActTableReference>,
-    /// The segments that do not read, each with its reason.
     pub(crate) unread: Vec<(String, CodecError)>,
 }
 
@@ -45,7 +44,6 @@ struct RecordFrame {
     class_tag: DesignClassTag,
 }
 
-/// The indexed records of an ACT segment.
 fn decode_record_frames(bytes: &[u8], meta: &MetaStream) -> Result<Vec<RecordFrame>, CodecError> {
     if meta.records.is_empty() {
         return Err(CodecError::malformed(
@@ -76,8 +74,6 @@ fn sibling_meta_name(stream: &str) -> Option<String> {
     Some(format!("{prefix}MetaStream.dat"))
 }
 
-/// Decode each ACT segment of `scan`. A segment that does not read is absent,
-/// and [`DecodedAct::unread`] names it.
 pub(crate) fn decode(scan: &ContainerScan<'_>) -> DecodedAct {
     let mut decoded = DecodedAct::default();
     for entry in scan
@@ -92,7 +88,6 @@ pub(crate) fn decode(scan: &ContainerScan<'_>) -> DecodedAct {
     decoded
 }
 
-/// Append the records of the ACT segment `stream` to `decoded`.
 fn decode_segment(
     scan: &ContainerScan<'_>,
     stream: &str,

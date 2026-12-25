@@ -296,8 +296,6 @@ fn feature_input_column_targets_join_many_inputs_through_sole_uses_and_rows() {
     assert!(expected.len() > 400);
 }
 
-/// The pairwise rule the block-keyed join replaced: each block rescans every
-/// row slot, and each matching row rescans every table.
 fn pairwise_column_slots<'a>(
     data_block: &str,
     index_rows: &'a [crate::native::om::column_row::DataBlockIndexRow],

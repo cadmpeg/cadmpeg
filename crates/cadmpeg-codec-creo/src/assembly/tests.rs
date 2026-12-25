@@ -43,7 +43,6 @@ fn a_slot_token_outside_the_slot_table_has_no_reading() {
     );
 }
 
-/// The third row's offset and the offset of its `tha_ref` byte.
 fn third_row() -> (Vec<u8>, usize, usize) {
     let payload = members_table();
     let third_row = payload

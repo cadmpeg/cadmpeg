@@ -9,8 +9,6 @@ use cadmpeg_ir::CadIr;
 use crate::test_support::exchange::export;
 use crate::test_support::exchange::{decode_source, written_step};
 
-/// Signed volume of a closed planar solid by the divergence theorem, and
-/// whether every loop runs counterclockwise about its face's oriented normal.
 fn planar_solid_volume_and_ccw_loops(ir: &CadIr) -> (f64, bool) {
     use cadmpeg_ir::topology::{LoopBoundary, Sense};
     let geometry = &ir.geometry;

@@ -130,7 +130,6 @@ pub(in crate::feature::sheet_metal) fn label(
     )
 }
 
-/// The flange of the records of a plate, a bend and a corner.
 pub(in crate::feature::sheet_metal) fn flange_of(ordinal: u32, children: [u32; 3]) -> Flange {
     use crate::{
         record_identity::{Located, RecordTypeId},
@@ -276,7 +275,6 @@ fn selecting_fixture() -> Fixture {
     fixture
 }
 
-/// The attachment result with its refusal; a decode error fails the test.
 fn refusal(result: Result<EdgeRead, PlateError>) -> Result<EdgeRead, PlateRefusal> {
     result.map_err(|error| match error {
         PlateError::Refused(refusal) => refusal,
@@ -661,7 +659,6 @@ fn several_attachment_selectors_keep_order_and_witnesses_without_resolved_identi
     );
 }
 
-/// The codes that a bend with an unread line charges for its relief record.
 fn unread_line_relief_losses(fixture: &Fixture, controls: bool) -> Vec<String> {
     use super::super::operands::bend_controls;
     let controls = controls.then(|| {

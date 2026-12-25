@@ -283,7 +283,6 @@ struct ExactBoxPrologue {
     operation: DesignExtrudeOperation,
     operation_offset: usize,
     transform: crate::records::identity::Located<SketchPlacementMatrix>,
-    /// The table position after the last of the eight box members.
     members_end: usize,
 }
 

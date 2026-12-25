@@ -275,8 +275,6 @@ fn a_bounded_plane_face_is_dropped_with_its_given_up_boundary() {
         .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }
 
-/// The sense of the one coedge of each loop of the face `face_id`, outer loop
-/// first.
 fn loop_senses(
     result: &cadmpeg_ir::codec::DecodeResult,
     face_id: &str,
@@ -331,8 +329,6 @@ fn a_bounded_plane_runs_its_boundary_counterclockwise_about_its_normal() {
     }
 }
 
-/// The plane of the hole faces against the plane of its parent. The hole
-/// runs clockwise about the normal of the face, which is the parent's.
 #[test]
 fn a_legacy_hole_runs_clockwise_about_the_normal_of_its_face() {
     use cadmpeg_ir::topology::Sense::{Forward, Reversed};

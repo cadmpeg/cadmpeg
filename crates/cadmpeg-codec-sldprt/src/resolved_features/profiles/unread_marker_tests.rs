@@ -340,10 +340,6 @@ fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
     );
 }
 
-/// A line that a later reading gives a marker whose curve record states
-/// another form charges one loss naming the entity and the form; a line whose
-/// marker has no such record, or that an earlier finalize pass charged,
-/// charges none.
 #[test]
 fn a_later_line_on_a_marker_whose_record_is_not_a_line_charges_the_conflict() {
     let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {

@@ -9,8 +9,6 @@ fn parameter_text_field(text: &str) -> Vec<u8> {
     field
 }
 
-/// Discriminator 0 leaves offsets 22 through 29 zero, so the narrow reading is
-/// tried first and the wide reading follows when the narrow reading does not close.
 #[test]
 fn wide_parameter_with_discriminator_0_reads_after_the_narrow_form_fails() {
     for (source_ordinal, owner) in [(4u32, 229u32), (1, 201), (0x200, 0x2_C2E2), (0x100, 0x100)] {

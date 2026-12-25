@@ -651,8 +651,6 @@ fn local_variable_tables_and_studio_references_and_timeline_barriers() {
     );
 }
 
-/// A bundle whose Part Studio table is `local`, and whose first feature
-/// references a studio that holds `studio`, or only its variables `names`.
 fn table_bundle(local: &Value, studio: &Value, names: Option<&[&str]>) -> Vec<u8> {
     edit_members(&fixture("plate-fillet"), |members| {
         let mut features: Value =
@@ -678,7 +676,6 @@ fn table_bundle(local: &Value, studio: &Value, names: Option<&[&str]>) -> Vec<u8
     })
 }
 
-/// The name and position of each variable of `result`, by name.
 fn variables(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<(String, Option<u32>)> {
     let mut variables: Vec<_> = result
         .ir()
@@ -725,7 +722,6 @@ fn a_table_row_that_does_not_read_costs_only_that_variable() {
         .map(|(name, _)| name)
         .collect();
     assert_eq!(names, ["local_a", "local_b", "studio_a", "studio_b"]);
-    // The place of a variable with no owner is its row of the table.
     assert_eq!(variables(&result)[1].1, Some(6));
     let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
     for prefix in ["local", "studio"] {
@@ -780,7 +776,6 @@ fn a_named_studio_variable_that_the_table_does_not_list_is_reported() {
     assert!(missing[0].ends_with("subject: gone"), "{missing:?}");
     review::validate(partial);
 
-    // A reference that binds nothing is itself reported.
     let none = decode(&["gone"]);
     assert!(variables(&none).is_empty());
     let missing = losses(&none, OnshapeLossCode::ExternalMemberMissing);
@@ -868,7 +863,6 @@ fn a_later_reference_binds_a_name_that_an_earlier_one_refuses() {
             depth.definition,
             ParameterDefinition::Expression(cadmpeg_ir::design::expr::Expression::Neutral(_))
         ));
-        // The extrusion takes its depth from the later binding.
         let unread: Vec<_> = result
             .report()
             .losses

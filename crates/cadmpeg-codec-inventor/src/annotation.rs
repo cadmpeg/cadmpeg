@@ -76,9 +76,7 @@ struct Label {
 
 #[derive(Debug, Default)]
 struct Selections {
-    /// Face collection to its face items.
     collections: HashMap<u32, Vec<u32>>,
-    /// Face item to the source indexes of its face selectors.
     face_items: HashMap<u32, Vec<u32>>,
 }
 
@@ -92,7 +90,6 @@ struct Joins {
     failed_intents: HashSet<u32>,
     failed_items: HashSet<u32>,
     failed_sources: HashSet<u32>,
-    /// The records outside the grammar that only annotations read, with why.
     malformed: Vec<(u32, &'static str)>,
 }
 
@@ -259,13 +256,8 @@ struct Scope<'s, 'a, 'm> {
     joins: &'s Joins,
     parameters: &'s HashMap<u32, f64>,
     selections: &'s Selections,
-    /// The tolerance feature whose label lists each annotation owner, or
-    /// `None` when the labels of two tolerance features list the owner.
     features: &'s HashMap<u32, Option<u32>>,
-    /// Each tolerance feature of the segment, or `None` when it fails its
-    /// grammar.
     tolerance_features: &'s HashMap<u32, Option<ToleranceFeature>>,
-    /// The ordinals that a tolerance feature lists as members.
     members: &'s HashSet<u32>,
     names: &'s BodyNames<'m>,
 }
@@ -861,10 +853,7 @@ fn face_item_faces(scope: &Scope<'_, '_, '_>, item: u32) -> Option<Vec<PmiTarget
 
 struct Tolerance {
     stated: Option<DimensionTolerance>,
-    /// The tolerance form is one of the established codes.
     resolved: bool,
-    /// The stored lower and upper deviations that state no tolerance zone, or
-    /// that a fit stores in the wrong order.
     kept: Option<(FiniteReal, FiniteReal)>,
 }
 

@@ -281,8 +281,6 @@ fn revolve_keeps_axis_angles_and_output() {
     );
     assert_eq!(value.output.boolean, Some(Boolean::NewBody));
 }
-/// A chamfer whose support side is unread keeps its edges and sizes, names its
-/// support collection as the reference, states no swap, and is marked.
 #[test]
 fn an_unread_chamfer_support_keeps_the_size_and_marks_the_feature() {
     let angle = cadmpeg_ir::scalar::InteriorAngle::new(0.5).expect("angle");
@@ -732,8 +730,6 @@ fn unread_second_termination_keeps_the_first_limit() {
     );
 }
 
-/// The steps of a move that turns a body by 0.5 about Z and displaces it by
-/// `translation`.
 fn rotated_move_steps(
     translation: cadmpeg_ir::units::FiniteVector3,
 ) -> Vec<body_ops::TransformStep> {

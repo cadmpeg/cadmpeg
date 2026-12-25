@@ -34,9 +34,7 @@ const STRIP_LIFTS: [f64; 5] = [-2.0, -1.0, 0.0, 1.0, 2.0];
 struct Ring<'a> {
     index: usize,
     points: Cow<'a, [[f64; 2]]>,
-    /// The loop's own Green integral value, invariant under `(v, -u)`.
     integral: f64,
-    /// The net shift along the periodic coordinate.
     turns: i32,
     sample: OnceCell<Option<[f64; 2]>>,
 }

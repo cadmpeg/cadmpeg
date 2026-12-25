@@ -12,10 +12,7 @@ const EPS_PARALLEL_SINE: f64 = 1.0e-12;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Carrier {
-    /// The line through two stored ends. It meets a circle only between them.
     Segment([FinitePoint2; 2]),
-    /// A line without ends. It meets no circle, because nothing selects one of
-    /// the two crossings.
     Line {
         origin: FinitePoint2,
         direction: Point2,

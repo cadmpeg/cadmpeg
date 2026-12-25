@@ -28,11 +28,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 
-/// Decode the `BodiesRoot` member list following the doubled `BodiesRoot`
-/// marker in each design `BulkStream` entry in `scan`: each member's entity
-/// suffix and flags. The decode is rejected (no members returned for that
-/// stream) unless the declared count is fully consumed and immediately
-/// followed by a zero byte.
 pub(crate) fn decode_body_members(
     scan: &ContainerScan,
 ) -> Result<Vec<DesignBodyMember>, CodecError> {
@@ -443,17 +438,10 @@ impl BodyBinding {
     }
 }
 
-/// One exactly framed Design body-map record.
-///
-/// The record owns the blob name and its location, and its ordered `bindings`
-/// are the map's pairs: a binding's ordinal is its index and the pair count is
-/// `bindings.len()`.
 #[derive(Clone)]
 struct BodyMapRecord {
     blob_name: String,
-    /// Byte offset of the BREP blob name's UTF-16LE code units.
     blob_name_offset: usize,
-    /// The Body container that the typed reference tail names.
     container: Option<u64>,
     bindings: Vec<BodyBinding>,
 }
@@ -763,20 +751,10 @@ fn body_map_records(
 }
 
 struct BodyMapCarriers {
-    /// Carriers that bind bodies, and carriers with zero pairs and an empty
-    /// basename.
     maps: Vec<BodyMapRecord>,
-    /// Carriers with zero pairs and a `.smbh` basename. Such a carrier
-    /// selects no body.
     zero_pair_named: Vec<BodyMapRecord>,
 }
 
-/// Parse every exactly indexed BREP body-map carrier in a Design `BulkStream`.
-///
-/// The type GUID names a family with more than one record frame. The
-/// `MetaStream` entity list and primary record index select exact candidate
-/// extents. A candidate is a carrier only when one supported reserved-zero
-/// width makes its count, pair run, tail, and basename consume that extent.
 fn body_map_carriers(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -951,13 +929,6 @@ fn selected_body_map_records(
     Ok(choose_body_maps(bytes, meta, modern, snapshots)?.0)
 }
 
-/// Choose between the modern and the snapshot body maps of one Design stream,
-/// and state whether a flagged Base Feature makes the choice.
-///
-/// The modern body maps state the model bodies where the stream has any. Where
-/// all of them are empty while a Base Feature stores the result-run flag `1`,
-/// the snapshots state them, when every pair names a body entity suffix of such
-/// a Base Feature.
 fn choose_body_maps(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -1310,7 +1281,6 @@ pub(crate) fn decode_design_body_bindings(
 struct BodySelectors<'a> {
     active_basename: Option<&'a str>,
     body_keys: &'a [BodyNativeKey],
-    /// The blobs whose selectors are zero-based body ordinals.
     ordinal_blobs: &'a std::collections::BTreeSet<String>,
 }
 
@@ -1518,10 +1488,6 @@ pub(crate) struct DecodedBodyVisibility {
 
 const BODY_DISPLAY_FIRST_VERSION: u32 = 13;
 
-/// The display members of the body-presentation record of type version
-/// `record_version` in `start..end`. The
-/// byte `1` and the display flag stand before the one run of four f64 `-1`,
-/// and the f32 opacity after it.
 fn body_display(
     bytes: &[u8],
     start: usize,
@@ -1728,10 +1694,6 @@ fn typed_browser_node_hidden_flags_from_parts(
     out
 }
 
-/// Map each browser-node GUID to its Design entity suffix.
-///
-/// The GUID is the stable join between browser presentation records; the
-/// adjacent entity suffix joins the node back to the Design body map.
 pub(crate) fn scanned_browser_node_entities(bytes: &[u8]) -> HashMap<String, u64> {
     let mut entities = HashMap::new();
     let mut ambiguous = std::collections::HashSet::new();

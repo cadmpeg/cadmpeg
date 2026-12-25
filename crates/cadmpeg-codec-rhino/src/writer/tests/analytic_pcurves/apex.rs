@@ -177,8 +177,6 @@ fn a_cone_sector_with_a_hole_keeps_its_loss() {
     assert_apex_kept_out("sector with a hole", &ir);
 }
 
-/// A loop whose lines meet at the apex on one generator closes without an
-/// apex trim, and gets none.
 #[test]
 fn a_loop_that_meets_at_the_apex_on_one_generator_gets_no_apex_trim() {
     let cone = Support::cone();

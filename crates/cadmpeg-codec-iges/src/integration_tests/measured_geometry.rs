@@ -183,8 +183,6 @@ fn edge_direction_parameter_curve_measures_the_traversal_face() {
     assert_one_unit_area_face(&ir);
 }
 
-/// The clockwise source boundary decodes reversed, with its pcurve use on the
-/// reversed interval; the writer writes the pcurve in the coedge direction.
 #[test]
 fn reversed_nurbs_outer_boundary_write_round_trip_keeps_measured_geometry() {
     let ir = decoded(trimmed_nurbs_patch_file(

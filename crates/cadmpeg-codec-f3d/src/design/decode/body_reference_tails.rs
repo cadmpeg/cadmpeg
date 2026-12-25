@@ -89,9 +89,6 @@ fn indexed_header(
     (u64::from(view.u32_le()?) == frame.entity_id).then_some(())
 }
 
-/// Skip the nested record reference, the asset and context UUIDs, and the
-/// words around them. The reference names a record that stands one of
-/// `distances` after the record of `frame`.
 fn context(
     view: &mut View<'_>,
     frame: PrimaryRecordFrame,
@@ -199,10 +196,6 @@ fn is_recipe_selection_type(kind: &SegmentTypeData) -> bool {
     is_selection(kind, RECIPE_SELECTION_GUID) && matches!(kind.version, 2 | 3)
 }
 
-/// Visit each framed selection record of a type that `selects` admits with the
-/// flag byte of a recipe selection, which is false for a whole-body selection,
-/// and the local targets of its second reference run. A record outside this
-/// frame form is skipped.
 pub(super) fn for_each_selection(
     root: View<'_>,
     meta: &crate::metastream::MetaStream,

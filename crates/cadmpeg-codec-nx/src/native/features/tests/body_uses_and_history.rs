@@ -13,7 +13,6 @@ use crate::test_support::nx_arena;
 use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
 
-/// The body reference `id` of `operation#0` to body `body`.
 fn body_reference(id: &str, body: u8, source_offset: u64) -> FeatureBodyReference {
     FeatureBodyReference {
         ordinal: None,

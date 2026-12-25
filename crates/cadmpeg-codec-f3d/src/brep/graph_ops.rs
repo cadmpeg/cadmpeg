@@ -417,8 +417,6 @@ impl Brep {
             .map_err(CodecError::malformed)
     }
 
-    /// Qualify only the F3D link records and ASM-native namespace records derived
-    /// from an already-qualified ASM graph.
     pub(crate) fn qualify_f3d_links(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -490,7 +488,6 @@ impl Brep {
         Ok(())
     }
 
-    /// Qualify identity fields while preserving ordinary text and numeric payloads.
     pub(crate) fn qualify_ids(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -554,8 +551,6 @@ fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, u
     )
 }
 
-/// Qualify only the `.id` field of tag groups whose targets were already
-/// minted under `namespace`.
 pub(crate) fn qualify_tag_ids(
     tags: &mut [PersistentSubentityTag],
     format: IdFormat,
@@ -570,8 +565,6 @@ pub(crate) fn qualify_tag_ids(
     }
 }
 
-/// The tag groups `tags` with the ids that [`Brep::qualify_ids`] gives the
-/// graph of the blob under `namespace`.
 pub(crate) fn qualify_tags(
     ctx: &DecodeContext<'_>,
     tags: Vec<PersistentSubentityTag>,
@@ -588,9 +581,7 @@ pub(crate) fn qualify_tags(
 }
 
 pub(crate) struct Qualifier {
-    /// The text that opens an id of the format.
     format: String,
-    /// The text that opens a qualified id.
     qualified: String,
 }
 
@@ -668,8 +659,6 @@ pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
     region_bodies(asm, &linked_edges)
 }
 
-/// Bodies of `asm` whose every lump has an edge, has no edge outside
-/// `linked_edges`, and has no face that stores an attribute.
 fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId> {
     let mut attributed_faces = FastSet::default();
     for attribute in &asm.attributes {

@@ -394,8 +394,6 @@ fn entity_51_header_at(bytes: &[u8], offset: usize) -> Option<Entity51Header> {
     let sequence = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
     at += 4;
     let definition_xmt = read_xmt(bytes, &mut at)?;
-    // A value lane can hold 81 and then 0. The owner tells a record without
-    // fields from such a lane.
     let states_an_owner = || read_xmt(bytes, &mut { at }).is_some_and(|owner| owner > 1);
     (flags <= 0x20 && (flags > 0 || states_an_owner())).then_some(())?;
     Some(Entity51Header {
@@ -450,9 +448,7 @@ fn entity_51_record_from_frame(bytes: &[u8], frame: &Entity51Frame) -> Option<En
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LaneFault {
-    /// The bytes end inside the lane.
     Cut,
-    /// The lane holds a byte that the form does not admit.
     Invalid,
 }
 
@@ -680,8 +676,6 @@ fn definition_prefix_at(
             flags_at: at,
         })
     };
-    // The tag value also occurs inside other records. A known identifier tells
-    // a declaration from them.
     let known = identifiers.contains_key(&u32::from(identifier_xmt));
     prefix().map(Ok).or(known.then_some(Err(xmt)))
 }

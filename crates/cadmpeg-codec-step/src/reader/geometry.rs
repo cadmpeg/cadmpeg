@@ -418,31 +418,20 @@ const UNITLESS_CURVES: [&str; 7] = [
 const DERIVED_CURVES: [&str; 3] = ["CURVE_REPLICA", "TRIMMED_CURVE", "OFFSET_CURVE_3D"];
 const SURFACE_CURVES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
 
-/// The neutral length or angle of one unit of the parameter of each curve
-/// record.
 #[derive(Default)]
 struct CurveParameterScales {
     scales: BTreeMap<u64, CurveParameterScale>,
-    /// The lines without a readable factor whose parameter was read.
     unresolved_lines: RefCell<BTreeSet<u64>>,
 }
 
 #[derive(Clone, Copy)]
 enum CurveParameterScale {
     Stated(FiniteReal),
-    /// The factor of the `LINE` record that states no readable vector length:
-    /// the length unit of its context.
-    LengthUnit {
-        line: u64,
-        scale: PositiveReal,
-    },
+    LengthUnit { line: u64, scale: PositiveReal },
 }
 
 impl CurveParameterScales {
     fn resolve(exchange: &Exchange, unit_scales: &UnitScales) -> Self {
-        // Each curve has at most one parent, so every curve of a walk shares the
-        // scale at its end. A curve holds no scale while its walk is open, which
-        // gives a cycle none.
         let mut scales = BTreeMap::<u64, Option<CurveParameterScale>>::new();
         let mut walk = Vec::new();
         let curves = [
@@ -480,8 +469,6 @@ impl CurveParameterScales {
         }
     }
 
-    /// The scale of the curve record `curve`, where its parameter has a unit
-    /// or a stated spline domain.
     fn of(&self, curve: u64) -> Option<f64> {
         Some(match *self.scales.get(&curve)? {
             CurveParameterScale::Stated(scale) => scale.get(),
@@ -492,7 +479,6 @@ impl CurveParameterScales {
         })
     }
 
-    /// One loss for each line that [`Self::of`] read without its vector length.
     fn into_losses(self) -> impl Iterator<Item = LossNote> {
         self.unresolved_lines.into_inner().into_iter().map(|line| {
             StepLossCode::LineParameterScaleUnresolved.note(format!(
@@ -581,7 +567,6 @@ pub(super) fn decode(
     let angle_scale = match plane_angle_scale(exchange, ctx)? {
         Some(scale) => scale,
         None => {
-            // An exchange with no instance states no angle to scale.
             if !exchange.records().is_empty() {
                 losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
                     "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
@@ -1347,7 +1332,6 @@ pub(super) fn decode(
                 let mut trim_context = TrimParameterContext {
                     points: &points,
                     geometry,
-                    // A curve that is not in the map has a parameter without a unit.
                     parameter_scale: source_curve_parameter_scales.of(basis_step).unwrap_or(1.0),
                     parameter_offset,
                     tolerance: ir.tolerances.linear.get(),
@@ -3262,9 +3246,7 @@ enum TrimMasterRepresentation {
 
 struct TrimParameterContext<'a> {
     points: &'a BTreeMap<u64, FinitePoint3>,
-    /// The basis curve, where it has a solved form.
     geometry: Option<&'a SolvedCurveGeometry>,
-    /// The neutral value of one unit of the parameter of the basis curve.
     parameter_scale: f64,
     parameter_offset: f64,
     tolerance: f64,
@@ -4187,12 +4169,10 @@ fn context_length_uncertainties(
 }
 
 enum LinearUncertainty {
-    /// One distinct candidate, in millimetres.
     Value(PositiveLength),
-    /// No candidate, with the number of measures that did not resolve.
-    Empty { unresolved: usize },
-    /// Several distinct candidates in millimetres, sorted and without
-    /// duplicates, with the number of measures that did not resolve.
+    Empty {
+        unresolved: usize,
+    },
     Ambiguous {
         first: PositiveLength,
         second: PositiveLength,
@@ -5266,10 +5246,6 @@ fn trimmed_pcurve_parameterization(
     directed_parameter_range(pcurve_periodic_domain(geometry), start, end, sense)
 }
 
-/// `trim`, stated on the parameter of the STEP record of `basis`, on the
-/// parameter that `basis` keeps. A `TRIMMED_CURVE` has a local parameter that
-/// starts at zero at its first trim, and a trimmed pcurve keeps the parameter
-/// of its own basis.
 fn kept_pcurve_trim(basis: &PcurveGeometry, trim: [f64; 2], sense: bool) -> ([f64; 2], bool) {
     match basis {
         PcurveGeometry::Offset(offset) => kept_pcurve_trim(offset.basis(), trim, sense),

@@ -32,9 +32,7 @@ pub(super) fn parse_offset(text: &str) -> Result<u64, String> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum Endian {
-    /// Least significant byte first.
     Le,
-    /// Most significant byte first.
     Be,
 }
 
@@ -92,25 +90,15 @@ impl clap::builder::TypedValueParser for ScalarTypeParser {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(super) enum ScalarType {
-    /// Unsigned 8-bit.
     U8,
-    /// Signed 8-bit.
     I8,
-    /// Unsigned 16-bit.
     U16,
-    /// Signed 16-bit.
     I16,
-    /// Unsigned 32-bit.
     U32,
-    /// Signed 32-bit.
     I32,
-    /// Unsigned 64-bit.
     U64,
-    /// Signed 64-bit.
     I64,
-    /// IEEE-754 binary32.
     F32,
-    /// IEEE-754 binary64.
     F64,
 }
 

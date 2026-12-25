@@ -153,7 +153,6 @@ fn a_value_record_keeps_its_type_its_name_and_its_value() {
     });
 }
 
-/// One node of a location: its key and its object record.
 struct Stored<'k> {
     key: &'k [u8],
     entity: Option<u32>,

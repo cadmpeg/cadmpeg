@@ -119,8 +119,6 @@ fn a_complete_solid_gives_up_no_record() {
     assert!(decode(cone(), DecodePurpose::Model).withheld.is_empty());
 }
 
-/// A withheld record keeps the bytes of its record in the stream, so its
-/// part reads them without the stream.
 #[test]
 fn a_withheld_record_keeps_the_bytes_of_its_record() {
     let face = "face $-1 -1 $-1 $-1 $6 $2 $-1 $99 forward single #";

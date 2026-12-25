@@ -156,7 +156,6 @@ pub fn texts_agree(left: &str, right: &str) -> bool {
     }
 }
 
-/// Whether `text` is a sequence of IGES Fixed ASCII cards.
 fn is_fixed_ascii_card_text(text: &str) -> bool {
     if !text.ends_with('\n') {
         return false;
@@ -185,10 +184,6 @@ fn fixed_ascii_card_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Compares fixed-width IGES cards while ignoring padding at the end of a
-/// Parameter Data payload. A platform may spell one tolerated real with one
-/// fewer or more byte; the writer then changes the card framing, not the
-/// parameter stream.
 fn fixed_ascii_card_texts_agree(left: &str, right: &str) -> bool {
     let left_lines = fixed_ascii_card_lines(left);
     let right_lines = fixed_ascii_card_lines(right);
@@ -225,10 +220,6 @@ fn fixed_ascii_cards_agree(left_lines: &[&str], right_lines: &[&str]) -> bool {
     true
 }
 
-/// Compares an IGES file after a tolerated real changed the Parameter Data
-/// card boundaries. Directory and Terminate fields that declare those
-/// boundaries are derived framing, so compare the remaining fields exactly
-/// and compare Parameter Data as one stream per Directory Entry.
 fn fixed_ascii_reframed_cards_agree(left_lines: &[&str], right_lines: &[&str]) -> bool {
     if !fixed_ascii_parameter_sequences_are_positional(left_lines)
         || !fixed_ascii_parameter_sequences_are_positional(right_lines)

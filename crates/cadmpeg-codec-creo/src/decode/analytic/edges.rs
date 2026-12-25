@@ -54,9 +54,6 @@ pub(in crate::decode) fn orient_line_edge_carrier(
     Some([0.0, length])
 }
 
-/// The range of an edge on the line through `points`, its start and its end.
-/// A line that runs toward the end keeps its parameters, and another line is
-/// turned to run from the start.
 pub(in crate::decode) fn line_edge_parameter_range(
     geometry: &mut CurveGeometry,
     points: [[f64; 3]; 2],
@@ -179,9 +176,6 @@ pub(super) fn nonperiodic_nurbs_endpoint_points(
     Ok(Some([first, second]))
 }
 
-/// The parameters of the two points of an edge, in their order, on a carrier
-/// that is not periodic: the feet of both points on a spline of degree one, or
-/// the two ends of the domain of another spline.
 fn nonperiodic_nurbs_edge_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -215,7 +209,6 @@ fn nonperiodic_nurbs_edge_parameters(
     }
 
     let mapped = curve_end_points(ctx, geometry, FiniteReal::raw_array(range))?;
-    // An edge endpoint outside the finite range aligns with no carrier end.
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
     else {

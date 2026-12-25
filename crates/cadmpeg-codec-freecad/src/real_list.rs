@@ -8,14 +8,10 @@ use cadmpeg_ir::units::FiniteVector;
 
 use crate::layout::link_array_side_entry_header::LEN as HEADER;
 
-/// What is wrong with a list entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RealListFault {
-    /// The entry ends before its count does.
     Truncated,
-    /// The entry holds the count at neither width.
     Size { count: u32, bytes: usize },
-    /// A value is not finite.
     NotFinite,
 }
 

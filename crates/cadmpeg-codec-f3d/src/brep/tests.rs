@@ -591,11 +591,8 @@ fn sketch_region_brep(bodies: &[RegionBody], key: Option<u64>) -> Brep {
     }
 }
 
-/// A body is a sketch region only when each of its lumps is one, whatever the
-/// order of the lumps.
 #[test]
 fn a_body_with_an_ordinary_lump_beside_a_sketch_region_is_a_model_body() {
-    // A full sphere has no edge.
     const SPHERE: RegionBody = RegionBody {
         edges: 0,
         linked_edges: 0,

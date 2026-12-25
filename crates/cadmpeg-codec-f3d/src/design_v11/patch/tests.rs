@@ -175,9 +175,6 @@ fn a_boundary_weight_that_is_not_positive_is_not_stated() {
     );
 }
 
-/// A patch whose group runs follow the reference table `references`: the
-/// interior group 100, the boundary group 110, and the group 130 of the
-/// interior role that the interior list does not name.
 fn with_interior_groups(references: &[u32]) -> Stated {
     let position = |record| {
         let position = references.iter().position(|other| *other == record);

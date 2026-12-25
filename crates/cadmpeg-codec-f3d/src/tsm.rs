@@ -2175,8 +2175,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         );
     }
 
-    /// Deleted slots renumber the IR: a leading deleted vertex and edge slot
-    /// shift every program index by one without changing the emitted cage.
     #[test]
     fn deleted_slots_renumber_the_cage() {
         let shifted = QUAD_TOPOLOGY

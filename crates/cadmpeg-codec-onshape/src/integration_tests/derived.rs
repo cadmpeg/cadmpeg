@@ -475,7 +475,6 @@ fn refused_host_creator_cannot_prove_a_derived_boolean_operand() {
     assert!(model.source_step.is_some());
 }
 
-/// The fixture with its host studio renamed, folder and manifest included.
 fn renamed_host(id: &str) -> Vec<u8> {
     let bytes = fixture("derived");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();

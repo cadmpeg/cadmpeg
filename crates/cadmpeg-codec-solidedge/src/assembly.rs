@@ -162,9 +162,7 @@ fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Opti
 struct Stored {
     site: u32,
     shifted_tail: bool,
-    /// Whether the state word says the occurrence is grounded.
     grounded: Option<bool>,
-    /// The placement, or the reason it is not stated.
     transform: Result<Transform, String>,
 }
 

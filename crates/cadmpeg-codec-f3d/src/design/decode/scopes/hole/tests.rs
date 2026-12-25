@@ -4,8 +4,6 @@ const WORDED: super::ExtentLayout = super::ExtentLayout {
     leading_word: true,
     control: true,
 };
-/// The block after the extent controls of type versions 5 and 7: u32 `1`,
-/// four counted UTF-16 names, and the u32 hole type.
 fn standard_block(names: [&str; 4], hole_type: u32) -> Vec<u8> {
     let mut bytes = 1_u32.to_le_bytes().to_vec();
     for name in names {

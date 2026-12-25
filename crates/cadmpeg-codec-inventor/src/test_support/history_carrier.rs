@@ -253,8 +253,6 @@ pub(crate) fn lofted_carrier_bytes(width: RefWidth, name: &str) -> Vec<u8> {
     out
 }
 
-/// Naming tag that lists one source index, in the class chain of the
-/// schema-38, -40 and -42 tags with the stored schema `schema`.
 pub(crate) fn put_naming_tag(out: &mut Vec<u8>, width: RefWidth, schema: i64, source: i64) {
     put_plain(
         out,

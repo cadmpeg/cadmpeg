@@ -131,13 +131,9 @@ pub(super) const FLAG_EMPTY_HEAD: u8 = 1 << 5;
 const TOKEN_MASK: u8 = FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER | FLAG_HAS_PAYLOAD_IDENT;
 const SMALL_SORTED_LEN: usize = 32;
 
-/// O(1) / O(log n) adaptive record-index lookup table.
 pub(super) enum RecordLookup {
-    /// Sorted small vector `(index, pos)` for short slices (`len <= 32`).
     SmallSorted(Vec<(i64, u32)>),
-    /// Direct slot array indexed by non-negative `record.index`.
     Dense(Vec<u32>),
-    /// Fallback hash map for sparse high-index slices.
     Sparse(FastMap<i64, u32>),
 }
 
@@ -662,7 +658,6 @@ impl ReachableBits {
     }
 }
 
-/// Generation-stamped O(1) cycle-detection table shared across chain walks.
 pub(super) struct VisitedMarks {
     marks: Vec<u32>,
     gen: u32,
