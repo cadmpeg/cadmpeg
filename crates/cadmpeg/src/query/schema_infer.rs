@@ -17,7 +17,7 @@ use serde_json::Value;
 use cadmpeg_ir::ids::is_valid_identity;
 
 use super::document::CadirDocument;
-use super::item::{did_you_mean, field_cell, ParsedArena};
+use super::item::{field_cell, unknown_arena, ParsedArena};
 use super::{cell, print_json};
 use crate::application::refusal::ApplicationError;
 
@@ -318,12 +318,10 @@ fn need_arena_message(addressable: &[(String, u64)]) -> String {
 
 fn unknown_arena_message(requested: &str, addressable: &[(String, u64)]) -> String {
     let names: Vec<String> = addressable.iter().map(|(name, _)| name.clone()).collect();
-    let hint = did_you_mean(requested, &names)
-        .map(|suggestion| format!(" {suggestion};"))
-        .unwrap_or_default();
     format!(
-        "unknown arena {requested};{hint} addressable arenas in this document:\n{}infer fields \
+        "{} addressable arenas in this document:\n{}infer fields \
          with `cadmpeg query schema file FILE ARENA` using a name from the table",
+        unknown_arena(requested, &names),
         format_inventory(addressable)
     )
 }

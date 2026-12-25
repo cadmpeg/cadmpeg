@@ -192,9 +192,7 @@ pub(super) fn output(
             record["profiles"]["type"].as_str(),
             Some("all" | "curves" | "sided_curves")
         )
-        && record["thin"].is_null()
-        && record["extent"]["taper"].is_null()
-        && record["extent"]["taper2"].is_null();
+        && record["thin"].is_null();
     SolidOutput {
         body: solid_extrude.then_some(BodyForm::Solid),
         boolean: Some(
@@ -307,7 +305,6 @@ mod tests {
             ("operation", json!("other")),
             ("profiles", json!({"type":"other"})),
             ("thin", json!({"thickness":"1 mm"})),
-            ("extent", json!({"distance":"Depth", "taper":"1 deg"})),
         ] {
             let mut ambiguous = record.clone();
             ambiguous[key] = value;

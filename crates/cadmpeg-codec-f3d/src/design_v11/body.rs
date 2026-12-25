@@ -743,6 +743,9 @@ pub(super) fn project(
             }
         }
         if let Some(operation) = &operation {
+            if !matches!(operation, FeatureOperation::Revolve(_)) {
+                super::extrude::profile_place::charge(&mut source);
+            }
             let mut selected = exactness::selected(operation, read.groups(scope))?;
             if let FeatureOperation::Extrude(extrude) = operation {
                 if source
