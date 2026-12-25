@@ -82,11 +82,12 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What are the operand and value fields of each dimensional and non-dimensional sketch constraint?
 
-**Known.** `catia.md` §7.3 states the named fields of a compact `ConstraintDYS` payload, the owner of the record, its operands and value, and the relations of types 33 through 38, 40, 42, 44, 45, 46, and 49 through 51. A compact type 33 record with a circle operand stores the distance to an edge of the circle: the distance to the center is the value plus or minus the radius. A compact payload can also hold `mode` and `Activity` fields. A record that holds one of these fields can agree with the stored geometry.
+**Known.** `catia.md` §7.3 states the named fields of a compact `ConstraintDYS` payload, both stored-identity forms of `ftype` (the entity name and the `09 DC 64 11 00 00 01 1E 35 DC 47 A9` prefixed name whose number is three greater than the constraint type), the owner of the record, its operands and value, and the relations of types 33 through 38, 40, 42, 44, 45, 46, and 49 through 51. A compact type 33 record with a circle operand stores the distance to an edge of the circle: the distance to the center is the value plus or minus the radius. A compact payload can also hold `mode` and `Activity` fields. A record that holds one of these fields can agree with the stored geometry.
 
 **Need.** We must identify:
 
 - The relations of compact types 32, 52, 53, and 90, and of a compact record that has no `ftype` field.
+- The constraint types of three prefixed names of `ConstraintDYS.ftype` outside the standard sequence: document `09 DC 64 11 00 00 01 1E 35 DC 47 A1 00 00 00 01` with prefix `AC 96 17 E5 00 00 00 DB 38 3B E9 D3` and number `20` (with two `elts` operands, `values`, and `CstAttr_Dimension`); document `B9 7F 45 76 00 00 1B B0 4E CA 68 E1 00 00 00 03` with prefix `B9 7F 45 76 00 00 09 C4 4E CA 6C 37` and number `517`; and document `B9 7F 45 76 00 00 1B B0 4E CA 68 E1 00 00 00 03` with prefix `9D F1 C8 A2 00 00 2C E8 58 6C D1 AF` and number `49`.
 - The relations of constraints with an ellipse, spline, or imported three-dimensional operand that is no point, line, or circle.
 - The field that states which side of a circle a type 33 distance uses.
 - The values of the `mode` and `Activity` fields that state a driving, driven, active, or inactive constraint.

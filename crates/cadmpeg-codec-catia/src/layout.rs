@@ -1571,23 +1571,6 @@ pub(crate) mod b2_axis_mask_cylinder_header {
     pub(crate) const ZERO_MASK: usize = 24;
 }
 
-/// Byte offsets for the `constraint_type_name` record.
-///
-/// Spec §3.7.7. Record length 18 B.
-///
-/// ```text
-/// The record is the name of a stored identity (section 7.3.4).
-/// ```
-pub(crate) mod constraint_type_name {
-    /// Record length in bytes. Spec §3.7.7.
-    pub(crate) const LEN: usize = 18;
-    /// Stated value of `prefix` (`bytes[16]`). Spec §3.7.7.
-    pub(crate) const PREFIX_VALUE: [u8; 16] = [
-        0x02, 0x10, 0x80, 0x94, 0x19, 0xd2, 0x00, 0x00, 0x42, 0x8a, 0x37, 0x80, 0xbb, 0x56, 0x00,
-        0x04,
-    ];
-}
-
 /// Byte offsets for the `connector_proxy_point` record.
 ///
 /// Spec §3.7.8. Record length 38 B.
@@ -1666,6 +1649,24 @@ pub(crate) mod stored_identity_time {
     ];
     /// Offset of `time` (`u32`, little-endian). Spec §7.3.4.
     pub(crate) const TIME: usize = 12;
+}
+
+/// Byte offsets for the `stored_identity_prefixed_name` record.
+///
+/// Spec §7.3.4. Record length 18 B.
+///
+/// ```text
+/// The record is the name of a stored identity (section 7.3.4).
+/// ```
+pub(crate) mod stored_identity_prefixed_name {
+    /// Record length in bytes. Spec §7.3.4.
+    pub(crate) const LEN: usize = 18;
+    /// Stated value of `opening` (`bytes[2]`). Spec §7.3.4.
+    pub(crate) const OPENING_VALUE: [u8; 2] = [0x02, 0x10];
+    /// Offset of `prefix` (`bytes[12]`). Spec §7.3.4.
+    pub(crate) const PREFIX: usize = 2;
+    /// Offset of `number` (`u32`, big-endian). Spec §7.3.4.
+    pub(crate) const NUMBER: usize = 14;
 }
 
 /// Byte offsets for the `naming_report_row` record.

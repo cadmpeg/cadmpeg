@@ -3,11 +3,14 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 
-use super::{relation, Member, Shape, StoredConstraint};
+use super::{
+    relation, Member, Shape, StoredConstraint, CONSTRAINT_DOCUMENT, CONSTRAINT_TYPE_OFFSET,
+    CONSTRAINT_TYPE_PREFIX,
+};
 use crate::native::feature_tree::NamedFields;
 use crate::native::{CatiaCatalog, CatiaNative};
 use crate::test_support::test_feature_tree::{part, stream_with_catalog, CATALOG};
-use crate::test_support::test_product::linked_identity;
+use crate::test_support::test_product::{linked_identity, prefixed_identity};
 
 const FTYPE: u8 = 0x43;
 const ELTS: u8 = 0x44;
@@ -66,6 +69,46 @@ fn an_operand_can_have_a_descriptor() {
             value: None,
         })
     );
+}
+
+#[test]
+fn a_prefixed_ftype_states_the_type_minus_three() {
+    let mut payload = vec![FTYPE];
+    payload.extend(prefixed_identity(
+        CONSTRAINT_DOCUMENT,
+        CONSTRAINT_TYPE_PREFIX,
+        36 + CONSTRAINT_TYPE_OFFSET,
+        0,
+    ));
+    payload.extend([ELTS, 0x83, 0x81, 0x8a, 0x81, 0x8b, 0x81, 0xfe]);
+    assert_eq!(
+        read(&payload),
+        Some(StoredConstraint {
+            kind: 36,
+            operands: vec![9, 10],
+            value: None,
+        })
+    );
+
+    let mut wrong_doc = vec![FTYPE];
+    wrong_doc.extend(prefixed_identity([7; 16], CONSTRAINT_TYPE_PREFIX, 39, 0));
+    wrong_doc.extend([ELTS, 0x82, 0x81, 0x8a, 0x81, 0xfe]);
+    assert_eq!(read(&wrong_doc), None);
+
+    let mut wrong_prefix = vec![FTYPE];
+    wrong_prefix.extend(prefixed_identity(CONSTRAINT_DOCUMENT, [9; 12], 39, 0));
+    wrong_prefix.extend([ELTS, 0x82, 0x81, 0x8a, 0x81, 0xfe]);
+    assert_eq!(read(&wrong_prefix), None);
+
+    let mut underflow = vec![FTYPE];
+    underflow.extend(prefixed_identity(
+        CONSTRAINT_DOCUMENT,
+        CONSTRAINT_TYPE_PREFIX,
+        2,
+        0,
+    ));
+    underflow.extend([ELTS, 0x82, 0x81, 0x8a, 0x81, 0xfe]);
+    assert_eq!(read(&underflow), None);
 }
 
 #[test]
