@@ -405,7 +405,10 @@ fn a_profile_reads_the_mark_and_the_number_of_each_dimension_text() {
     .collect();
     let hole = hole_sketch_construction(&profile).expect("a drilled hole");
     assert_eq!(hole.diameter.get(), 5.0);
-    assert_eq!(hole.depth.map(|depth| depth.get()), Some(9.0));
+    assert_eq!(
+        hole.depth.map(cadmpeg_ir::scalar::PositiveLength::get),
+        Some(9.0)
+    );
     assert_eq!(hole.tip, Some(HoleTip::Flat));
 }
 
