@@ -45,8 +45,8 @@ pub(in crate::design) fn loops_of_rings(
     let mut loops = Vec::new();
     for (index, ring) in rings.iter().enumerate() {
         let reading = (tolerance, flags);
-        let Some(traced) = loops_of_ring(ring, index == 0, sketch, entities, reading, work, ctx)?
-        else {
+        let traced = loops_of_ring(ring, index == 0, sketch, entities, reading, work, ctx)?;
+        let Traced::Loops(traced) = traced else {
             return Ok(None);
         };
         loops.extend(traced);
@@ -60,8 +60,8 @@ pub(in crate::design) fn loops_of_rings(
 ///
 /// Such a curve bounds the ring with one or more adjacent pieces of today, or
 /// it no longer lies on the ring. `None` when these choices close no loop or
-/// more than one, when a changed curve divides the area of the loop, or when
-/// half of the curves of a ring or more were changed.
+/// more than one, when a choice is not read, when a changed curve divides the
+/// area of the loop, or when half of the curves of a ring or more were changed.
 pub(in crate::design) fn loops_of_changed_rings(
     rings: &[CountedMembers],
     sketch: &Sketch,
@@ -74,9 +74,13 @@ pub(in crate::design) fn loops_of_changed_rings(
     let mut loops = Vec::new();
     for (index, ring) in rings.iter().enumerate() {
         let exterior = index == 0;
-        if let Some(traced) = loops_of_ring(ring, exterior, sketch, entities, reading, work, ctx)? {
-            loops.extend(traced);
-            continue;
+        match loops_of_ring(ring, exterior, sketch, entities, reading, work, ctx)? {
+            Traced::Loops(traced) => {
+                loops.extend(traced);
+                continue;
+            }
+            Traced::Open | Traced::Miscounted => {}
+            Traced::Unread => return Ok(None),
         }
         let Some(choices) = ChangedCurves::of(ring, entities, tolerance, work) else {
             return Ok(None);
@@ -84,8 +88,13 @@ pub(in crate::design) fn loops_of_changed_rings(
         let mut found: Option<Vec<Edge<'_>>> = None;
         for number in 0..choices.count {
             let ring = choices.ring(number);
-            let traced = loops_of_ring(&ring, exterior, sketch, entities, reading, work, ctx)?;
-            let Some(Ok([walk])) = traced.map(<[Vec<Edge<'_>>; 1]>::try_from) else {
+            let traced = match loops_of_ring(&ring, exterior, sketch, entities, reading, work, ctx)?
+            {
+                Traced::Loops(traced) => traced,
+                Traced::Open | Traced::Miscounted => continue,
+                Traced::Unread => return Ok(None),
+            };
+            let Ok([walk]) = <[Vec<Edge<'_>>; 1]>::try_from(traced) else {
                 continue;
             };
             // A closed curve makes a loop without the other curves of the ring.
@@ -119,29 +128,27 @@ fn loops_of_ring<'a>(
     (tolerance, flags): (f64, Flags),
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<Vec<Edge<'a>>>>, CodecError> {
+) -> Result<Traced<'a>, CodecError> {
     let Some(curves) = ring_curves(ring, entities, work) else {
-        return Ok(None);
+        return Ok(Traced::Unread);
     };
     let trace = |near_first: bool| -> Result<Traced<'a>, CodecError> {
         let context = (sketch, entities, work, ctx);
         let edges = match ring_edges(ring, &curves, context, (tolerance, near_first))? {
             RingEdges::Named(edges) => edges,
             RingEdges::TooShort => return Ok(Traced::Open),
+            RingEdges::Miscounted => return Ok(Traced::Miscounted),
             RingEdges::Unread => return Ok(Traced::Unread),
         };
         Ok(directed_loops(edges, exterior, flags, tolerance)
             .filter(|loops| !exterior || loops.len() == 1)
             .map_or(Traced::Open, Traced::Loops))
     };
-    let mut traced = trace(false)?;
+    let traced = trace(false)?;
     if matches!(traced, Traced::Open) && near_cuts_differ(ring, &curves, tolerance) {
-        traced = trace(true)?;
+        return trace(true);
     }
-    Ok(match traced {
-        Traced::Loops(loops) => Some(loops),
-        Traced::Open | Traced::Unread => None,
-    })
+    Ok(traced)
 }
 
 /// Whether two walks have the same edges.
@@ -295,8 +302,9 @@ enum Traced<'a> {
     Loops(Vec<Vec<Edge<'a>>>),
     /// The pieces do not close the ring.
     Open,
-    /// No cuts give each curve the pieces that its entries count, or the work
-    /// budget is exhausted.
+    /// No cuts give each curve the pieces that its entries count.
+    Miscounted,
+    /// A curve is not read, or the work budget is exhausted.
     Unread,
 }
 
@@ -304,6 +312,8 @@ enum RingEdges<'a> {
     Named(Vec<Edge<'a>>),
     /// A named piece is no longer than the tolerance.
     TooShort,
+    /// As [`Traced::Miscounted`].
+    Miscounted,
     /// As [`Traced::Unread`].
     Unread,
 }
@@ -468,7 +478,7 @@ fn ring_edges<'a>(
     for (index, &(curve, segment)) in curves.iter().enumerate() {
         let read = |near| named_pieces(ring, curves, index, (tolerance, near));
         let Some((partition, mut named)) = read(near_first).or_else(|| read(!near_first)) else {
-            return Ok(RingEdges::Unread);
+            return Ok(RingEdges::Miscounted);
         };
         let charged = edges
             .len()
@@ -726,6 +736,7 @@ mod tests {
     use super::*;
     use crate::design::test_support::sketch_with_loops;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::scalar::{Angle, Length};
 
     const BUDGET: usize = 10_000;
     const TOLERANCE: f64 = 1.0e-7;
@@ -793,6 +804,67 @@ mod tests {
                 once.arrangement.remaining(),
                 "{pieces:?}"
             );
+        }
+    }
+    /// Three sides of a rectangle, and a line and an arc between the two
+    /// uprights, each of which can be the fourth side.
+    fn two_tops() -> (Sketch, Vec<SketchEntity>) {
+        let id = SketchId::mint("synthetic:test:id#changed-ring").unwrap();
+        let line = |[from, to]: [(f64, f64); 2]| {
+            SketchGeometry::line(Point2::new(from.0, from.1), Point2::new(to.0, to.1)).unwrap()
+        };
+        let arc = SketchGeometry::arc(
+            Point2::new(5.0, 7.0),
+            Length::new(34.0_f64.sqrt()).unwrap(),
+            Angle::new(0.4).unwrap(),
+            Angle::new(std::f64::consts::PI - 0.4).unwrap(),
+        )
+        .unwrap();
+        let entities = [
+            ("bottom", line([(0.0, 0.0), (10.0, 0.0)])),
+            ("right", line([(10.0, 0.0), (10.0, 12.0)])),
+            ("left", line([(0.0, 12.0), (0.0, 0.0)])),
+            ("line", line([(11.0, 10.0), (-1.0, 10.0)])),
+            ("arc", arc),
+        ]
+        .into_iter()
+        .map(|(name, geometry)| {
+            let entity = format!("synthetic:test:id#changed-ring-{name}");
+            SketchEntity::new(SketchEntityId::mint(entity).unwrap(), id.clone(), geometry)
+        })
+        .collect();
+        (sketch_with_loops(id, &[]), entities)
+    }
+
+    #[test]
+    fn a_changed_ring_is_read_only_when_every_choice_is() {
+        let (sketch, entities) = two_tops();
+        let stored = [[1, 1], [1, 2], [2, 2], [1, 1], [1, 1]];
+        let read = |curves: usize, budget: usize| {
+            let ring: CountedMembers = entities[..curves]
+                .iter()
+                .zip(stored)
+                .map(|(entity, pieces)| {
+                    let use_ = SketchEntityUse {
+                        entity: entity.id().clone(),
+                        reversed: false,
+                    };
+                    (use_, pieces)
+                })
+                .collect();
+            let work = ProfileGeometryWork::with_arrangement_work(budget);
+            let loops = crate::test_support::with_decode_context(|ctx| {
+                loops_of_changed_rings(&[ring], &sketch, &entities, TOLERANCE, &work, ctx)
+            })
+            .unwrap();
+            (loops.is_some(), work.arrangement.remaining())
+        };
+        let (one_top, _) = read(4, BUDGET);
+        assert!(one_top);
+        let (both, remaining) = read(5, BUDGET);
+        assert!(!both);
+        for budget in 0..BUDGET - remaining {
+            assert!(!read(5, budget).0, "{budget}");
         }
     }
 }
