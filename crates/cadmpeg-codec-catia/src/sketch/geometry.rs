@@ -7,13 +7,12 @@
 //! projected elements lists them. The curves stay in sketch coordinates. A
 //! support chart does not place them.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{DerivationMode, EllipseAxes, PlanarCurve};
-use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
@@ -34,10 +33,6 @@ const CHORD_PARAMETER_REL: f64 = 1.0e-6;
 const FULL_TURN: f64 = std::f64::consts::TAU;
 /// A stored span within this of one full turn is the full curve.
 const FULL_TURN_EPS: f64 = 1.0e-9;
-
-/// A point within this of an end or of a center lies there: the linear
-/// tolerance of a model.
-pub(super) const POINT_MM: f64 = 1.0e-3;
 
 /// Read the roster curves of each admitted compact sketch.
 pub(super) fn transfer(
@@ -119,52 +114,7 @@ fn read_roster(
     };
     sketch.projections = projected.elements;
     sketch.curves = curves;
-    let elements = roster.into_iter().chain(projected.records);
-    sketch.points = curve_points(sketch, elements, named);
     Ok(())
-}
-
-/// The points that the `elements` of `sketch` select as their ends and their
-/// centers, each at the place where it lies.
-fn curve_points<'n, 'a: 'n>(
-    sketch: &SketchRecord,
-    elements: impl Iterator<Item = &'n NamedRecord<'a>>,
-    named: &NamedRecords<'a>,
-) -> BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId> {
-    let drawn = sketch
-        .drawn()
-        .map(|(id, native_ref, curve)| (native_ref, (id, curve)))
-        .collect::<HashMap<_, _>>();
-    let mut points = BTreeMap::new();
-    for element in elements {
-        let Some((id, curve)) = drawn.get(element.entity.id.as_str()) else {
-            continue;
-        };
-        for (field, places) in [
-            ("StartPoint", &[CurvePoint::Start, CurvePoint::End][..]),
-            ("EndPoint", &[CurvePoint::End, CurvePoint::Start]),
-            ("Center", &[CurvePoint::Center]),
-        ] {
-            let Some((point, PlanarCurve::Point(position))) = named
-                .target(element, field)
-                .and_then(|target| drawn.get(target.entity.id.as_str()))
-            else {
-                continue;
-            };
-            let place = places.iter().find(|place| {
-                curve.role_point(&place.role()).is_some_and(|at| {
-                    let (at, position) = (at.get(), position.get());
-                    (at.u - position.u).portable_hypot(at.v - position.v) <= POINT_MM
-                })
-            });
-            if let Some(place) = place {
-                points
-                    .entry(((*id).clone(), *place))
-                    .or_insert_with(|| (*point).clone());
-            }
-        }
-    }
-    points
 }
 
 /// Whether a roster member of `class` is an element of the sketch. An `early`
@@ -217,23 +167,21 @@ pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
 
 /// The elements that a sketch computes from model geometry.
 #[derive(Default)]
-struct Projected<'n, 'a> {
+struct Projected {
     elements: Vec<SketchProjection>,
-    /// The records of the elements.
-    records: Vec<&'n NamedRecord<'a>>,
     /// The entities of the elements that a set lists.
     listed: HashSet<u32>,
     unread: Unread,
 }
 
-impl<'n, 'a> Projected<'n, 'a> {
+impl Projected {
     /// Add the elements that `set` lists.
     fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
         sketch: &SketchId,
         (set, mode): (&NamedRecord<'_>, &DerivationMode),
-        named: &'n NamedRecords<'a>,
+        named: &NamedRecords<'_>,
     ) -> Result<(), CodecError> {
         let source = named
             .target(set, "ImportedGeometry")
@@ -253,7 +201,7 @@ impl<'n, 'a> Projected<'n, 'a> {
         if source.is_none() || matches!(mode, DerivationMode::Native(_)) {
             self.unread = self.unread.max(Unread::Source);
         }
-        for (index, record) in (0_u32..).zip(elements.iter().copied()) {
+        for (index, record) in (0_u32..).zip(&elements) {
             if !self.listed.insert(record.entity.entity_id) {
                 continue;
             }
@@ -265,7 +213,6 @@ impl<'n, 'a> Projected<'n, 'a> {
             if curve.is_none() {
                 self.unread = Unread::Curve;
             }
-            self.records.push(record);
             let (construction, centerline) = curve.as_ref().map_or((None, None), |curve| {
                 marks(record.properties().octets("MngFlgs"), curve)
             });

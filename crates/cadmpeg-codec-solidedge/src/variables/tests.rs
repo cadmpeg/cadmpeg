@@ -1885,7 +1885,7 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
         &mut ir,
         301,
         SketchRelation::Radial {
-            of: c0,
+            of: c0.clone(),
             measure: RadialMeasure::Diameter,
             value: Dimension::Literal(Length::new(20.0).unwrap()),
         },
@@ -1901,6 +1901,15 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
             value: Dimension::Literal(Length::new(99.0).unwrap()),
         },
     );
+    push_constraint(
+        &mut ir,
+        303,
+        SketchRelation::Radial {
+            of: c0,
+            measure: RadialMeasure::Diameter,
+            value: Dimension::Literal(Length::new(20.0).unwrap()),
+        },
+    );
 
     let classes = ["Name Manager object", "CLSID_JDim"];
     // Build a kind=4 diameter JDim whose primary slot holds the radius (0.010 m)
@@ -1911,6 +1920,7 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     diam[140..144].copy_from_slice(&77_u32.to_le_bytes());
     diam[190..194].copy_from_slice(&77_u32.to_le_bytes());
     diam[194..202].copy_from_slice(&0.010_f64.to_le_bytes());
+    let without_tail = diam.clone();
     diam.extend_from_slice(&0.020_f64.to_le_bytes());
     diam.extend_from_slice(&[0x01, 0x00, 0x01, 0x00]);
     diam.extend_from_slice(&2_u32.to_le_bytes());
@@ -1920,12 +1930,16 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
         (300, "SketchLen", NmOwner::None),
         (301, "SketchDiam", NmOwner::None),
         (302, "MismatchLen", NmOwner::None),
+        (303, "HeaderDiam", NmOwner::None),
+        (304, "LooseDiam", NmOwner::None),
     ]);
     let objects = vec![
         (0, 1, nm),
         (1, 300, jdim_payload(1, 0.050, None, 52)),
         (1, 301, diam),
         (1, 302, jdim_payload(1, 0.050, None, 52)),
+        (1, 303, without_tail.clone()),
+        (1, 304, without_tail),
     ];
     let (cluster_bytes, map_bytes, tt_bytes) = build_psm_streams(&classes, &objects);
     let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
@@ -1943,14 +1957,24 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
     ctx.finish_session().unwrap();
     assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    let loose = param_named(&ir, "LooseDiam").value.as_ref();
+    let header = cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap();
+    assert_eq!(loose, Some(&ParameterValue::Number(header)));
     let len_param = param_named(&ir, "SketchLen");
     let diam_param = param_named(&ir, "SketchDiam");
-    assert_eq!(
-        diam_param.value,
-        Some(ParameterValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(20.0).unwrap()
-        ))
-    );
+    let header_param = param_named(&ir, "HeaderDiam");
+    for param in [diam_param, header_param] {
+        assert_eq!(
+            param.value,
+            Some(ParameterValue::Number(
+                cadmpeg_ir::scalar::FiniteReal::new(20.0).unwrap()
+            ))
+        );
+    }
+    assert!(matches!(
+        &ir.design.sketch_constraints[start_idx + 3].relation,
+        SketchRelation::Radial { value: Dimension::Parameter(id), .. } if id == &header_param.id
+    ));
     assert!(matches!(
         &ir.design.sketch_constraints[start_idx].relation,
         SketchRelation::Distance { value: Dimension::Parameter(id), .. } if id == &len_param.id

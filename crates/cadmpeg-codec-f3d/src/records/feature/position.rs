@@ -292,8 +292,3 @@ impl DesignCapturedPositions {
         next_path == self.paths.len()
     }
 }
-
-rewrite_native_scalar!(DesignPositionVersion);
-rewrite_native_scalar!(DesignCapturedPrefix);
-rewrite_native_record!(DesignCapturedPosition, []; {flag, target, matrix, path_index, occurrence});
-rewrite_native_record!(DesignCapturedPositions, []; {class_version, operation_base_version, prefix, rows, paths});

@@ -863,22 +863,7 @@ impl<T> SharedVec<T> {
     where
         T: Ord,
     {
-        let pages = &self.0.pages;
-        if pages.is_empty() {
-            return Err(0);
-        }
-        if pages.len() == 1 {
-            return pages[0].binary_search(target);
-        }
-        let page_idx = pages.partition_point(|page| page.last().is_some_and(|last| last < target));
-        if page_idx == pages.len() {
-            return Err(self.0.len);
-        }
-        let base = self.0.prefix[page_idx];
-        match pages[page_idx].binary_search(target) {
-            Ok(offset) => Ok(base + offset),
-            Err(offset) => Err(base + offset),
-        }
+        self.binary_search_by(|item| item.cmp(target))
     }
 
     #[inline]
@@ -887,19 +872,28 @@ impl<T> SharedVec<T> {
         key: &K,
         mut f: impl FnMut(&T) -> K,
     ) -> Result<usize, usize> {
+        self.binary_search_by(|item| f(item).cmp(key))
+    }
+
+    #[inline]
+    fn binary_search_by(
+        &self,
+        mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+    ) -> Result<usize, usize> {
         let pages = &self.0.pages;
         if pages.is_empty() {
             return Err(0);
         }
         if pages.len() == 1 {
-            return pages[0].binary_search_by_key(key, f);
+            return pages[0].binary_search_by(compare);
         }
-        let page_idx = pages.partition_point(|page| page.last().is_some_and(|last| f(last) < *key));
+        let page_idx =
+            pages.partition_point(|page| page.last().is_some_and(|last| compare(last).is_lt()));
         if page_idx == pages.len() {
             return Err(self.0.len);
         }
         let base = self.0.prefix[page_idx];
-        match pages[page_idx].binary_search_by_key(key, f) {
+        match pages[page_idx].binary_search_by(compare) {
             Ok(offset) => Ok(base + offset),
             Err(offset) => Err(base + offset),
         }
@@ -1191,15 +1185,17 @@ impl<T> SharedVec<T> {
     where
         T: Ord + Clone,
     {
-        if self.0.len <= 1 {
-            return;
-        }
-        let mut data = self.to_vec();
-        data.sort_unstable();
-        self.commit_pages(chunk_vec_into_pages(data));
+        self.sort_with(<[T]>::sort_unstable);
     }
 
     pub(crate) fn sort_by_key<K: Ord>(&mut self, f: impl FnMut(&T) -> K)
+    where
+        T: Clone,
+    {
+        self.sort_with(|rows| rows.sort_by_key(f));
+    }
+
+    fn sort_with(&mut self, sort: impl FnOnce(&mut [T]))
     where
         T: Clone,
     {
@@ -1207,7 +1203,7 @@ impl<T> SharedVec<T> {
             return;
         }
         let mut data = self.to_vec();
-        data.sort_by_key(f);
+        sort(&mut data);
         self.commit_pages(chunk_vec_into_pages(data));
     }
 
@@ -1231,41 +1227,29 @@ impl<T> SharedVec<T> {
 impl SharedVec<i64> {
     #[inline]
     pub(crate) fn has_adjacent_equal(&self) -> bool {
-        let mut prev: Option<i64> = None;
-        for page in &self.0.pages {
-            for &value in page.iter() {
-                if prev == Some(value) {
-                    return true;
-                }
-                prev = Some(value);
-            }
-        }
-        false
+        self.any_adjacent(|before, value| before == value)
     }
 
     #[inline]
     pub(crate) fn is_strictly_sorted(&self) -> bool {
-        let mut prev: Option<i64> = None;
-        for page in &self.0.pages {
-            for &value in page.iter() {
-                if prev.is_some_and(|p| p >= value) {
-                    return false;
-                }
-                prev = Some(value);
-            }
-        }
-        true
+        !self.any_adjacent(|before, value| before >= value)
     }
 
     #[inline]
     pub(crate) fn has_descending_adjacent(&self) -> bool {
-        let mut prev: Option<i64> = None;
+        self.any_adjacent(|before, value| before > value)
+    }
+
+    /// Whether `holds` a value and the one after it.
+    #[inline]
+    fn any_adjacent(&self, holds: impl Fn(i64, i64) -> bool) -> bool {
+        let mut before: Option<i64> = None;
         for page in &self.0.pages {
             for &value in page.iter() {
-                if prev.is_some_and(|p| p > value) {
+                if before.is_some_and(|before| holds(before, value)) {
                     return true;
                 }
-                prev = Some(value);
+                before = Some(value);
             }
         }
         false

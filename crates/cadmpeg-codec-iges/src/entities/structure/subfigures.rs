@@ -236,8 +236,7 @@ pub(super) fn project(
                 record,
                 entries,
                 sources.records,
-                global.length_factor_mm(),
-                global.real_precision(),
+                global.matrix_context(),
                 ctx,
             ) {
                 Ok(_) => None,

@@ -21,7 +21,7 @@ use crate::test_support::test_feature_tree::{
 };
 use crate::test_support::test_product::linked_identity;
 
-const CLASSES: [&str; 14] = [
+const CLASSES: [&str; 16] = [
     "2DPoint",
     "2DLine",
     "2DCircle",
@@ -36,6 +36,8 @@ const CLASSES: [&str; 14] = [
     "values",
     "father",
     "SolveManager",
+    "StartPoint",
+    "EndPoint",
 ];
 const POINT: u8 = 0x45;
 const LINE: u8 = 0x46;
@@ -51,6 +53,8 @@ const ELTS: u8 = 0x4f;
 const VALUES: u8 = 0x50;
 const FATHER: u8 = 0x51;
 const SOLVE_MANAGER: u8 = 0x52;
+const START_POINT: u8 = 0x53;
+const END_POINT: u8 = 0x54;
 
 /// Entity identities of the fixture sketch's support, its axes, and its first
 /// curve.
@@ -62,7 +66,8 @@ const A: u8 = 12;
 const B: u8 = 13;
 const C: u8 = 14;
 
-type Curve = (u8, Vec<u8>);
+/// The class of a curve, its scalars, and its fields.
+type Curve = (u8, Vec<u8>, Vec<u8>);
 
 /// A field whose list pairs each entity with the null persistent identity.
 fn list_field(tag: u8, entities: &[u8]) -> Vec<u8> {
@@ -87,7 +92,7 @@ fn constraint_payload(kind: u32, operands: &[u8], value: Option<u8>) -> Vec<u8> 
 }
 
 fn point(u: f64, v: f64) -> Curve {
-    (POINT, point_packet(u, v))
+    (POINT, point_packet(u, v), vec![0xfe])
 }
 
 fn real(bytes: &mut Vec<u8>, value: f64) {
@@ -108,7 +113,13 @@ fn line(origin: [f64; 2], direction: [f64; 2], length: f64) -> Curve {
         real(&mut bytes, value);
     }
     bytes.extend([0xe7, 0xfe]);
-    (LINE, bytes)
+    (LINE, bytes, vec![0xfe])
+}
+
+/// `curve` with the points that it selects as its ends.
+fn selecting((class, scalars, _): Curve, [start, end]: [u8; 2]) -> Curve {
+    let fields = vec![START_POINT, 0x81 + start, END_POINT, 0x81 + end, 0xfe];
+    (class, scalars, fields)
 }
 
 fn circle(u: f64, v: f64, radius: f64) -> Curve {
@@ -117,7 +128,7 @@ fn circle(u: f64, v: f64, radius: f64) -> Curve {
         real(&mut bytes, value);
     }
     bytes.extend([0xe7, 0xfe]);
-    (CIRCLE, bytes)
+    (CIRCLE, bytes, vec![0xfe])
 }
 
 fn record(entity_id: u8, tag: u8, payload: Vec<u8>) -> ValuedEntity {
@@ -160,10 +171,10 @@ fn decode_with_axes(
     records.push(record(V, AXIS_V, vec![0xfe]));
     let mut roster = vec![SUPPORT_ID];
     let mut next = A;
-    for (tag, packet) in curves {
+    for (tag, packet, fields) in curves {
         records.push(ValuedEntity {
             value: field_packet(packet),
-            ..record(next, tag, vec![0xfe])
+            ..record(next, tag, fields)
         });
         roster.push(next);
         next += 1;
@@ -386,6 +397,13 @@ fn a_type_35_constraint_makes_a_point_the_center_of_a_circle() {
         &[A, ORIGIN],
         None,
     ));
+    // The point does not lie at the center.
+    native(&decode_constraint(
+        vec![point(1.0, 1.5), circle(1.0, 1.0, 2.0)],
+        35,
+        &[A, B],
+        None,
+    ));
 }
 
 #[test]
@@ -543,7 +561,9 @@ fn a_dimension_transfers_with_its_stored_value() {
         Some(4.0),
     );
     let SketchRelation::Distance {
-        along: None, value, ..
+        along: Some(DistanceAxis::Aligned),
+        value,
+        ..
     } = stated(&distance)
     else {
         panic!("a distance");
@@ -564,11 +584,6 @@ fn a_dimension_transfers_with_its_stored_value() {
         panic!("a distance along the horizontal axis");
     };
     literal(value, 3.0);
-    let length = decode_constraint(vec![line([0.0, 0.0], [1.0, 0.0], 7.0)], 37, &[A], Some(7.0));
-    let SketchRelation::Length { value, .. } = stated(&length) else {
-        panic!("a length");
-    };
-    literal(value, 7.0);
     let radius = decode_constraint(vec![circle(0.0, 0.0, 2.5)], 44, &[A], Some(2.5));
     let SketchRelation::Radial { value, .. } = stated(&radius) else {
         panic!("a radius");
@@ -595,6 +610,78 @@ fn a_dimension_transfers_with_its_stored_value() {
         &[A],
         None,
     ));
+}
+
+#[test]
+fn a_line_length_is_the_distance_of_the_ends_of_the_line() {
+    let result = decode_constraint(vec![line([1.0, 0.0], [0.0, 1.0], 7.0)], 37, &[A], Some(7.0));
+    let SketchRelation::Distance {
+        a,
+        b,
+        along: Some(DistanceAxis::Aligned),
+        doubled: None,
+        value: Dimension::Literal(value),
+    } = stated(&result)
+    else {
+        panic!("a distance");
+    };
+    assert_eq!(value.get(), 7.0);
+    let ends = [a, b].map(|end| match curve(&result, end) {
+        PlanarCurve::Point(at) => at.get(),
+        other => panic!("a point, not {other:?}"),
+    });
+    let [start, end] = ends;
+    assert_eq!((end.u - start.u).hypot(end.v - start.v), 7.0);
+    native(&decode_constraint(
+        vec![line([1.0, 0.0], [0.0, 1.0], 7.0)],
+        37,
+        &[A],
+        None,
+    ));
+}
+
+/// A length with an axis is the distance of the ends of its line along the axis.
+#[test]
+fn a_line_length_can_be_measured_along_an_axis() {
+    let diagonal = || vec![line([1.0, 0.0], [0.6, 0.8], 5.0)];
+    for (axis, principal, length) in [
+        (H, PrincipalEntity::XAxis, 3.0),
+        (V, PrincipalEntity::YAxis, 4.0),
+    ] {
+        let result = decode_constraint(diagonal(), 37, &[A, axis], Some(length));
+        let SketchRelation::Distance {
+            along: Some(DistanceAxis::Along(Operand::Frame(along))),
+            value: Dimension::Literal(value),
+            ..
+        } = stated(&result)
+        else {
+            panic!("a distance along an axis");
+        };
+        assert_eq!((*along, value.get()), (principal, length));
+    }
+    native(&decode_constraint(diagonal(), 37, &[A, H], None));
+    native(&decode_constraint(diagonal(), 37, &[A, ORIGIN], Some(3.0)));
+    native(&decode_constraint(diagonal(), 37, &[H, A], Some(3.0)));
+}
+
+/// The length of a line is measured between the points that the line selects
+/// as its ends. The decoder adds no point beside them.
+#[test]
+fn a_line_length_uses_the_points_that_the_line_selects() {
+    let curves = vec![
+        selecting(line([1.0, 0.0], [0.0, 1.0], 7.0), [B, C]),
+        point(1.0, 0.0),
+        point(1.0, 7.0),
+    ];
+    let result = decode_constraint(curves, 37, &[A], Some(7.0));
+    let [_, start, end] = result.ir().design.sketch_entities.as_slice() else {
+        panic!("three entities");
+    };
+    let SketchRelation::Distance { a, b, .. } = stated(&result) else {
+        panic!("a distance");
+    };
+    assert_eq!(a, &Operand::Entity(start.id.clone()));
+    assert_eq!(b, &Operand::Entity(end.id.clone()));
 }
 
 /// A type without a stated relation and an operand that is no transferred

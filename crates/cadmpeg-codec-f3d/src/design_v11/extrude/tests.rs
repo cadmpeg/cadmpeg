@@ -1861,6 +1861,7 @@ mod absent_limits;
 mod cut_taper;
 mod direction_to_target;
 mod opaque_walls;
+mod opposed_normal;
 mod other_component;
 mod place_in_target;
 mod plane_targets;

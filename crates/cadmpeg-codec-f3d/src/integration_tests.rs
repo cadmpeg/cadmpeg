@@ -46,6 +46,7 @@ mod fusion_combine_patterns;
 mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_component_mirrors;
+mod fusion_component_patterns;
 mod fusion_component_reedit;
 mod fusion_copy_paste;
 mod fusion_cut_paste_rolled_back;

@@ -5,13 +5,12 @@
 //! typed relation. The design sketch and its relation are built from these
 //! records.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{DerivationMode, Planar, PlanarCurve, SketchRelation};
-use cadmpeg_ir::design::stated_relation::CurvePoint;
+use cadmpeg_ir::design::ops::sketch::{
+    DerivationMode, EntityRole, Planar, PlanarCurve, SketchEntity, SketchRelation,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
@@ -106,8 +105,11 @@ pub(crate) struct SketchRecord {
     pub(crate) splines: Vec<SketchSpline>,
     /// Elements that the sketch computes from model geometry.
     pub(crate) projections: Vec<SketchProjection>,
-    /// The point of the sketch at each end and each center that has one.
-    pub(crate) points: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
+    /// The ends of the lines whose length a constraint states.
+    pub(crate) line_ends: Vec<SketchEntity<Planar>>,
+    /// The points that stand at the ends and the centers of curves, each with
+    /// one such role.
+    pub(crate) roles: Vec<(SketchEntityId, EntityRole<Planar>)>,
     /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
     pub(crate) unstated_constraints: bool,
     pub(crate) unread: Unread,

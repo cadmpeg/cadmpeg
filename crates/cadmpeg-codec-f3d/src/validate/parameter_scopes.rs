@@ -15,6 +15,7 @@ use super::{
 };
 use crate::design::decode::scopes::extrude::{
     frame_layouts,
+    pick_normal::opposed_normal_admitted,
     place_words::extrude_target_words_admitted,
     side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
     through_all,
@@ -2019,6 +2020,11 @@ pub(super) fn validate_parameter_scopes(
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && extrude_limit_faces_hold(scope, &scope_groups)
+            && scope.extrude_opposed_normal().is_none_or(|opposed| {
+                scope
+                    .extrude_prologue()
+                    .is_some_and(|prologue| opposed_normal_admitted(opposed, prologue))
+            })
             && extrude_profile_places_hold(scope, &scope_groups)
             && unique_index;
         if !valid {

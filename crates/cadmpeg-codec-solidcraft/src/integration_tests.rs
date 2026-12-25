@@ -444,12 +444,18 @@ fn sketch_constraints_and_dimensions_drive_the_design_parameters() {
     let k1 = constraint("k1").to_string();
     assert!(k1.contains("origin") && k1.contains(&entity("p1")), "{k1}");
     assert_eq!(constraint("k3")["kind"], "perpendicular");
-    assert_eq!(constraint("k4")["kind"], "length");
-    let k4 = constraint("k4").to_string();
-    assert!(
-        k4.contains(&entity("l1")) && k4.contains("solidcraft:design:parameter#d1"),
-        "{k4}"
-    );
+    // The length of a line is the distance of its ends.
+    let k4 = constraint("k4");
+    assert_eq!(k4["kind"], "distance");
+    assert_eq!(k4["value"]["along"]["kind"], "aligned");
+    let k4 = k4.to_string();
+    for named in [
+        entity("p1"),
+        entity("p2"),
+        "solidcraft:design:parameter#d1".to_owned(),
+    ] {
+        assert!(k4.contains(&named), "{k4}");
+    }
     assert_eq!(constraint("k6")["kind"], "native");
     assert!(constraint("k6")
         .to_string()

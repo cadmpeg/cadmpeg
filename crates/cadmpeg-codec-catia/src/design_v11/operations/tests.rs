@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design operation of each kind of record (`catia.md` §7.3.2).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -66,7 +64,8 @@ fn a_sketch_is_typed_and_its_unread_entities_mark_the_feature() {
         curves: Vec::new(),
         splines: Vec::new(),
         projections: Vec::new(),
-        points: BTreeMap::new(),
+        line_ends: Vec::new(),
+        roles: Vec::new(),
         unstated_constraints: false,
         unread: Unread::Curve,
     })));

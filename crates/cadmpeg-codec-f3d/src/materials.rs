@@ -783,8 +783,26 @@ fn decode_protein_entry<'a>(
             });
         }
     };
-    let (catalog, descriptions) = definition_catalog_with_descriptions(ctx, &source)?;
-    let mut appearances = if let Some(outcome) = source.schema_records(ctx, &record_frames)? {
+    let mut unread = Vec::new();
+    let (catalog, descriptions) = definition_catalog_with_descriptions(ctx, &source)
+        .unwrap_or_else(|error| {
+            unread.push(error);
+            (
+                std::collections::HashMap::new(),
+                std::collections::HashMap::new(),
+            )
+        });
+    let schema_records = source
+        .schema_records(ctx, &record_frames)
+        .unwrap_or_else(|error| {
+            unread.push(error);
+            None
+        });
+    for error in unread {
+        let cause = Cause::Unreadable.of(&error);
+        given_up.extend(scan.give_up_entry(ctx, &entry.name, cause, error)?);
+    }
+    let mut appearances = if let Some(outcome) = schema_records {
         let stream = scan.entry_stream(&format!("{}/{instance_name}", entry.name))?;
         for rejected in &outcome.rejected {
             let frame = usize::try_from(rejected.ordinal)
@@ -2918,6 +2936,11 @@ fn resolve_body_physical_materials(
                 }
             };
             let Some(phys_def) = phys_def else {
+                losses.push(F3dLossCode::BodyPhysicalMaterialUnresolved.note(format!(
+                    "Body {body} names the physical material {} ({}), which no Protein library of the document states once; its physical material and density stay unbound.",
+                    material.physical_token,
+                    material.physical_guid.as_deref().unwrap_or("no asset GUID"),
+                )));
                 continue;
             };
             let material_id = crate::ids::physical_material_id(appearance_key(&phys_def.guid)?);

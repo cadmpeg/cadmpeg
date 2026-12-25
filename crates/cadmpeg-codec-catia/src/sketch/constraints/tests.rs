@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
+use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::design::stated_relation::CurvePoint;
 
-use super::{relation, relations, type_number, Member, Shape, StoredConstraint};
+use super::{relation, type_number, Member, Shape, StoredConstraint};
 use crate::native::feature_tree::NamedFields;
 use crate::native::{CatiaCatalog, CatiaNative};
 use crate::test_support::test_feature_tree::{part, stream_with_catalog, CATALOG};
@@ -32,12 +29,8 @@ fn read(payload: &[u8]) -> Option<StoredConstraint> {
     StoredConstraint::read(&NamedFields::of(payload, &catalog()))
 }
 
-fn entity(name: &str) -> SketchEntityId {
-    SketchEntityId::mint(format!("catia:outer:sketch-entity#{name}")).unwrap()
-}
-
-fn curve(shape: Shape) -> Member {
-    Member::Curve(entity("0000000000-0000000001"), shape)
+fn entity() -> SketchEntityId {
+    SketchEntityId::mint("catia:outer:sketch-entity#0000000000-0000000001").unwrap()
 }
 
 /// A stored identity with the one name `name`.
@@ -75,37 +68,6 @@ fn a_type_has_an_entity_name_or_a_type_name() {
     long.push(0);
     assert_eq!(type_number(&named_type(&long)), None);
     assert_eq!(type_number(&named_type(&type_name(0x24)[..17])), None);
-}
-
-/// A length with an axis is measured between the ends of its line, so both
-/// need a point.
-#[test]
-fn a_length_along_an_axis_is_a_distance_of_the_ends() {
-    let (line, axis) = (curve(Shape::Line), Member::Frame(PrincipalEntity::XAxis));
-    let of = entity("0000000000-0000000001");
-    let mut points = BTreeMap::from([((of.clone(), CurvePoint::Start), entity("start"))]);
-    assert_eq!(relations(37, &[&line, &axis], Some(2.0), &points), None);
-    points.insert((of, CurvePoint::End), entity("end"));
-    let stated = relations(37, &[&line, &axis], Some(2.0), &points).unwrap();
-    let [SketchRelation::Distance {
-        a: Operand::Entity(a),
-        b: Operand::Entity(b),
-        along: Some(DistanceAxis::Along(Operand::Frame(PrincipalEntity::XAxis))),
-        ..
-    }] = stated.as_slice()
-    else {
-        panic!("one distance along the axis: {stated:?}");
-    };
-    assert_eq!((a, b), (&entity("start"), &entity("end")));
-    let origin = Member::Frame(PrincipalEntity::Origin);
-    for (operands, value) in [
-        ([&line, &axis], None),
-        ([&line, &origin], Some(2.0)),
-        ([&line, &line], Some(2.0)),
-        ([&axis, &line], Some(2.0)),
-    ] {
-        assert_eq!(relations(37, &operands, value, &points), None);
-    }
 }
 
 #[test]
@@ -159,10 +121,10 @@ fn a_repeated_or_unwalked_field_leaves_the_constraint_native() {
 
 #[test]
 fn a_dimension_without_a_value_has_no_relation() {
-    let (line, circle) = (curve(Shape::Line), curve(Shape::Circle));
+    let id = entity();
+    let [line, circle] = [Shape::Line, Shape::Circle].map(|shape| Member::Curve(&id, shape));
     for (kind, operands) in [
         (33, vec![&line, &line]),
-        (37, vec![&line]),
         (38, vec![&line, &line]),
         (44, vec![&circle]),
     ] {
@@ -173,7 +135,8 @@ fn a_dimension_without_a_value_has_no_relation() {
 
 #[test]
 fn types_forty_nine_and_fifty_take_a_line_and_their_own_axis() {
-    let line = curve(Shape::Line);
+    let id = entity();
+    let line = Member::Curve(&id, Shape::Line);
     let horizontal = Member::Frame(PrincipalEntity::XAxis);
     let vertical = Member::Frame(PrincipalEntity::YAxis);
     assert!(matches!(
@@ -193,11 +156,9 @@ fn types_forty_nine_and_fifty_take_a_line_and_their_own_axis() {
 /// record does not state which edge.
 #[test]
 fn a_distance_from_a_circle_has_no_relation() {
-    let (point, line, circle) = (
-        curve(Shape::Point),
-        curve(Shape::Line),
-        curve(Shape::Circle),
-    );
+    let id = entity();
+    let [point, line, circle] =
+        [Shape::Point, Shape::Line, Shape::Circle].map(|shape| Member::Curve(&id, shape));
     for other in [&point, &line, &circle] {
         assert_eq!(relation(33, &[&circle, other], Some(2.0)), None);
         assert_eq!(relation(33, &[other, &circle], Some(2.0)), None);

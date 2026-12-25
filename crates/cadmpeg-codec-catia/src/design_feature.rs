@@ -9,7 +9,7 @@ use cadmpeg_ir::ids::{Identity, IdentityComponent};
 
 use crate::operation::{Operation, PrincipalPlane, Record as OperationRecord};
 use crate::sketch::record::{ConstraintRecord, SketchRecord, Unread};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
 use crate::design_v11;
@@ -368,7 +368,8 @@ fn admit_compact_features(
                 curves: Vec::new(),
                 splines: Vec::new(),
                 projections: Vec::new(),
-                points: BTreeMap::new(),
+                line_ends: Vec::new(),
+                roles: Vec::new(),
                 unstated_constraints: false,
                 unread: Unread::Curve,
             }))

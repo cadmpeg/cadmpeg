@@ -355,6 +355,13 @@ impl Read<'_> {
         exact.chamfer(&lane.id, &record.name)
     }
 
+    /// The word that states whether the solid loft `record` merges its result.
+    pub(in crate::design_v11) fn loft_merge(&self, record: &records::Feature) -> Option<u32> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let merge = |lane: &records::FeatureInputLane| exact.loft_merge(&lane.id, &record.name);
+        merge(self.lane(|lane| merge(lane).is_some())?)
+    }
+
     /// What the plane reference of the body mirror `record` names, as the
     /// archive walk read it.
     pub(in crate::design_v11) fn mirror_plane(
@@ -445,6 +452,18 @@ impl Read<'_> {
         let mut children = lanes.map(|lane| exact.children(&lane.id, number));
         let children = children.find(|children| !children.is_empty());
         children.unwrap_or_default().to_vec()
+    }
+
+    /// The faces that the components of the object of `record` name. `None`
+    /// where one names another kind of entity.
+    pub(in crate::design_v11) fn walked_faces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let faces = exact.entities_in(&lane.id, &span)?;
+        faces.iter().all(|face| face.names_face()).then_some(faces)
     }
 
     /// The edges that the object of the planar surface `record` names.

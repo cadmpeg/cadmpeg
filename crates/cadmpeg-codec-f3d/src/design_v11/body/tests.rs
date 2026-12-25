@@ -38,7 +38,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 mod circular_spacing;
 mod mirror_origin_plane;
-mod mirror_plane_placement;
+pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
 mod path_patterns;
 mod pipe;
@@ -1034,7 +1034,7 @@ fn circular(symmetric: bool) -> DesignParameterScope {
 /// A circular pattern of `count` over `angle` radians; `payload` is the
 /// symmetric byte and suppressed keys of a payload that reads, `separator`
 /// the `u8 1` separator of a 130-byte axis record.
-pub(super) fn circular_with(
+pub(in crate::design_v11) fn circular_with(
     count: u32,
     angle: f64,
     payload: Option<(bool, Vec<u32>)>,

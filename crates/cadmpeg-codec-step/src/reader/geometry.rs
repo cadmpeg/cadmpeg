@@ -2,6 +2,7 @@
 //! STEP representation units, placements, and geometry carriers.
 
 use crate::ids::{key_word, kind};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{
@@ -464,54 +465,97 @@ const DERIVED_CURVES: [&str; 3] = ["CURVE_REPLICA", "TRIMMED_CURVE", "OFFSET_CUR
 /// The curves that take the parameter of their basis curve.
 const SURFACE_CURVES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
 
-fn resolve_source_curve_parameter_scales(
-    exchange: &Exchange,
-    unit_scales: &UnitScales,
-) -> BTreeMap<u64, FiniteReal> {
-    // Each curve has at most one parent, so every curve of a walk shares the
-    // scale at its end. A curve holds no scale while its walk is open, which
-    // gives a cycle none.
-    let mut scales = BTreeMap::<u64, Option<FiniteReal>>::new();
-    let mut walk = Vec::new();
-    let curves = [
-        &["LINE"][..],
-        &ANGLE_CURVES,
-        &UNITLESS_CURVES,
-        &DERIVED_CURVES,
-        &SURFACE_CURVES,
-    ]
-    .concat();
-    for (start, _) in exchange.entities_any(&curves) {
-        let mut id = start;
-        let scale = loop {
-            if let Some(&scale) = scales.get(&id) {
-                break scale;
+/// The neutral length or angle of one unit of the parameter of each curve
+/// record.
+#[derive(Default)]
+struct CurveParameterScales {
+    scales: BTreeMap<u64, CurveParameterScale>,
+    /// The lines without a readable factor whose parameter was read.
+    unresolved_lines: RefCell<BTreeSet<u64>>,
+}
+
+#[derive(Clone, Copy)]
+enum CurveParameterScale {
+    Stated(FiniteReal),
+    /// The factor of the `LINE` record that states no readable vector length:
+    /// the length unit of its context.
+    LengthUnit {
+        line: u64,
+        scale: PositiveReal,
+    },
+}
+
+impl CurveParameterScales {
+    fn resolve(exchange: &Exchange, unit_scales: &UnitScales) -> Self {
+        // Each curve has at most one parent, so every curve of a walk shares the
+        // scale at its end. A curve holds no scale while its walk is open, which
+        // gives a cycle none.
+        let mut scales = BTreeMap::<u64, Option<CurveParameterScale>>::new();
+        let mut walk = Vec::new();
+        let curves = [
+            &["LINE"][..],
+            &ANGLE_CURVES,
+            &UNITLESS_CURVES,
+            &DERIVED_CURVES,
+            &SURFACE_CURVES,
+        ]
+        .concat();
+        for (start, _) in exchange.entities_any(&curves) {
+            let mut id = start;
+            let scale = loop {
+                if let Some(&scale) = scales.get(&id) {
+                    break scale;
+                }
+                scales.insert(id, None);
+                walk.push(id);
+                match curve_parameter_step(id, exchange, unit_scales) {
+                    CurveParameterStep::Scale(scale) => break Some(scale),
+                    CurveParameterStep::Parent(parent) => id = parent,
+                    CurveParameterStep::Absent => break None,
+                }
+            };
+            for id in walk.drain(..) {
+                scales.insert(id, scale);
             }
-            scales.insert(id, None);
-            walk.push(id);
-            match source_curve_parameter_scale_value(id, exchange, unit_scales) {
-                CurveParameterStep::Scale(scale) => break Some(scale),
-                CurveParameterStep::Parent(parent) => id = parent,
-                CurveParameterStep::Absent => break None,
-            }
-        };
-        for id in walk.drain(..) {
-            scales.insert(id, scale);
+        }
+        Self {
+            scales: scales
+                .into_iter()
+                .filter_map(|(id, scale)| Some((id, scale?)))
+                .collect(),
+            unresolved_lines: RefCell::default(),
         }
     }
-    scales
-        .into_iter()
-        .filter_map(|(id, scale)| Some((id, scale?)))
-        .collect()
+
+    /// The scale of the curve record `curve`, where its parameter has a unit
+    /// or a stated spline domain.
+    fn of(&self, curve: u64) -> Option<f64> {
+        Some(match *self.scales.get(&curve)? {
+            CurveParameterScale::Stated(scale) => scale.get(),
+            CurveParameterScale::LengthUnit { line, scale } => {
+                self.unresolved_lines.borrow_mut().insert(line);
+                scale.get()
+            }
+        })
+    }
+
+    /// One loss for each line that [`Self::of`] read without its vector length.
+    fn into_losses(self) -> impl Iterator<Item = LossNote> {
+        self.unresolved_lines.into_inner().into_iter().map(|line| {
+            StepLossCode::LineParameterScaleUnresolved.note(format!(
+                "LINE #{line} parameter scale did not resolve; the document length scale was used"
+            ))
+        })
+    }
 }
 
 enum CurveParameterStep {
-    Scale(FiniteReal),
+    Scale(CurveParameterScale),
     Parent(u64),
     Absent,
 }
 
-fn source_curve_parameter_scale_value(
+fn curve_parameter_step(
     id: u64,
     exchange: &Exchange,
     unit_scales: &UnitScales,
@@ -521,25 +565,30 @@ fn source_curve_parameter_scale_value(
     };
     let is_any = |names: &[&str]| names.iter().any(|name| record.partial(name).is_some());
     if record.partial("LINE").is_some() {
-        let Some(magnitude) = named_parameter(record, "LINE", 2)
+        let unit = unit_scales.length([id]);
+        let stated = named_parameter(record, "LINE", 2)
             .and_then(Value::reference)
             .and_then(|vector| exchange.records().get(vector))
             .filter(|vector| vector.partial("VECTOR").is_some())
             .and_then(|vector| named_parameter(vector, "VECTOR", 2))
             .and_then(Value::number)
             .and_then(PositiveReal::new)
-        else {
-            return CurveParameterStep::Absent;
-        };
-        let scale = magnitude.get() * unit_scales.length([id]).get();
-        return FiniteReal::new(scale)
-            .map_or(CurveParameterStep::Absent, CurveParameterStep::Scale);
+            .and_then(|magnitude| FiniteReal::new(magnitude.get() * unit.get()));
+        return CurveParameterStep::Scale(stated.map_or(
+            CurveParameterScale::LengthUnit {
+                line: id,
+                scale: unit,
+            },
+            CurveParameterScale::Stated,
+        ));
     }
     if is_any(&ANGLE_CURVES) {
-        return CurveParameterStep::Scale(FiniteReal::from(unit_scales.angle([id])));
+        return CurveParameterStep::Scale(CurveParameterScale::Stated(FiniteReal::from(
+            unit_scales.angle([id]),
+        )));
     }
     if is_any(&UNITLESS_CURVES) {
-        return CurveParameterStep::Scale(FiniteReal::ONE);
+        return CurveParameterStep::Scale(CurveParameterScale::Stated(FiniteReal::ONE));
     }
     let parent = DERIVED_CURVES
         .into_iter()
@@ -592,8 +641,7 @@ pub(super) fn decode(
     degree_factor_corrections(exchange, &mut losses, ctx)?;
     let unit_scales = resolve_unit_scales(exchange, scale, angle_scale, &mut losses, ctx)?;
     let angle_scale = angle_scale.get();
-    let source_curve_parameter_scales =
-        resolve_source_curve_parameter_scales(exchange, &unit_scales);
+    let source_curve_parameter_scales = CurveParameterScales::resolve(exchange, &unit_scales);
     let mut typed = Claims::default();
     let mut apll_point_names = BTreeMap::new();
     let mut vectors = BTreeMap::new();
@@ -1348,26 +1396,16 @@ pub(super) fn decode(
             let Some(parameter_geometry) = solved(parameter_step) else {
                 continue;
             };
-            let record_scale = unit_scales.length([id]);
-            let record_angle_scale = unit_scales.angle([id]).get();
             let parameter_offset = curve_parameter_offsets
                 .get(&basis_step)
                 .copied()
                 .unwrap_or(0.0);
-            let linear_parameter_scale = line_parameter_scale(
-                exchange,
-                basis_reference_step,
-                record_scale,
-                &mut losses,
-                ctx,
-            )?;
             let (start, end) = {
                 let mut trim_context = TrimParameterContext {
                     points: &points,
                     geometry,
-                    parameter_geometry,
-                    angle_scale: record_angle_scale,
-                    linear_parameter_scale: linear_parameter_scale.get(),
+                    // A curve that is not in the map has a parameter without a unit.
+                    parameter_scale: source_curve_parameter_scales.of(basis_step).unwrap_or(1.0),
                     parameter_offset,
                     tolerance: ir.tolerances.linear.get(),
                     master_representation,
@@ -2645,6 +2683,7 @@ pub(super) fn decode(
         }
     }
     typed.extend(units::redundant_exponents(exchange));
+    losses.extend(source_curve_parameter_scales.into_losses());
     Ok((
         StageOutcome {
             value: GeometryData {
@@ -3318,10 +3357,8 @@ struct TrimParameterContext<'a> {
     points: &'a BTreeMap<u64, FinitePoint3>,
     /// The basis curve, where it has a solved form.
     geometry: Option<&'a SolvedCurveGeometry>,
-    /// The curve that gives the basis curve its parameter.
-    parameter_geometry: &'a SolvedCurveGeometry,
-    angle_scale: f64,
-    linear_parameter_scale: f64,
+    /// The neutral value of one unit of the parameter of the basis curve.
+    parameter_scale: f64,
     parameter_offset: f64,
     tolerance: f64,
     master_representation: TrimMasterRepresentation,
@@ -4426,12 +4463,7 @@ fn trim_parameter_value(
     context: &TrimParameterContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     let _depth = context.ctx.enter_nested("step_trim_parameter_value_walk")?;
-    let scale = parameter_scale(
-        context.parameter_geometry,
-        context.angle_scale,
-        context.linear_parameter_scale,
-        context.ctx,
-    )?;
+    let scale = context.parameter_scale;
     match value {
         Value::Integer(value) => Ok(cadmpeg_core::convert::f64_from_i64(*value)
             .map(|value| scale * value + context.parameter_offset)),
@@ -4508,110 +4540,6 @@ fn select_trim_parameter(
             }
         }
     }
-}
-
-fn parameter_scale(
-    geometry: &SolvedCurveGeometry,
-    angle_scale: f64,
-    linear_parameter_scale: f64,
-    ctx: &DecodeContext<'_>,
-) -> Result<f64, CodecError> {
-    let _depth = ctx.enter_nested("step_trim_parameter_scale_walk")?;
-    match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Ok(angle_scale),
-        SolvedCurveGeometry::Line(_) => Ok(linear_parameter_scale),
-        SolvedCurveGeometry::Transformed(placed) => {
-            parameter_scale(placed.basis(), angle_scale, linear_parameter_scale, ctx)
-        }
-        SolvedCurveGeometry::Parabola(_)
-        | SolvedCurveGeometry::Hyperbola(_)
-        | SolvedCurveGeometry::Nurbs(_)
-        | SolvedCurveGeometry::Polyline(_)
-        | SolvedCurveGeometry::Degenerate(_)
-        | SolvedCurveGeometry::Composite { .. }
-        | SolvedCurveGeometry::Unknown { .. } => Ok(1.0),
-    }
-}
-
-fn line_parameter_scale(
-    exchange: &Exchange,
-    curve: u64,
-    length_scale: PositiveReal,
-    losses: &mut Vec<LossNote>,
-    ctx: &DecodeContext<'_>,
-) -> Result<PositiveReal, CodecError> {
-    fn inherited_parent(record: &RawRecord) -> Option<u64> {
-        if record.partial("CURVE_REPLICA").is_some() {
-            return named_parameter(record, "CURVE_REPLICA", 1).and_then(ValueExt::reference);
-        }
-        if record.partial("TRIMMED_CURVE").is_some() {
-            return named_parameter(record, "TRIMMED_CURVE", 1).and_then(ValueExt::reference);
-        }
-        if record.partial("OFFSET_CURVE_3D").is_some() {
-            return named_parameter(record, "OFFSET_CURVE_3D", 1).and_then(ValueExt::reference);
-        }
-        if record.partials.iter().any(|partial| {
-            matches!(
-                partial.name.as_str(),
-                "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-            )
-        }) {
-            return surface_curve_basis(record);
-        }
-        None
-    }
-
-    fn resolve(
-        exchange: &Exchange,
-        curve: u64,
-        length_scale: PositiveReal,
-        losses: &mut Vec<LossNote>,
-        visiting: &mut BTreeSet<u64>,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<PositiveReal, CodecError> {
-        if visiting.contains(&curve) {
-            return Ok(length_scale);
-        }
-        let _depth = ctx.enter_nested("step_line_parameter_scale_walk")?;
-        visiting.insert(curve);
-        let Some(record) = exchange.records().get(curve) else {
-            visiting.remove(&curve);
-            return Ok(length_scale);
-        };
-        let result = if record.partial("LINE").is_some() {
-            if let Some(scale) = named_parameter(record, "LINE", 2)
-                .and_then(ValueExt::reference)
-                .and_then(|vector| exchange.records().get(vector))
-                .filter(|record| record.partial("VECTOR").is_some())
-                .and_then(|record| named_parameter(record, "VECTOR", 2))
-                .and_then(ValueExt::number)
-                .and_then(PositiveReal::new)
-                .and_then(|magnitude| PositiveReal::new(magnitude.get() * length_scale.get()))
-            {
-                Ok(scale)
-            } else {
-                losses.push(StepLossCode::LineParameterScaleUnresolved.note(format!(
-                        "LINE #{curve} parameter scale did not resolve; the document length scale was used"
-                    )));
-                Ok(length_scale)
-            }
-        } else if let Some(parent) = inherited_parent(record) {
-            resolve(exchange, parent, length_scale, losses, visiting, ctx)
-        } else {
-            Ok(length_scale)
-        };
-        visiting.remove(&curve);
-        result
-    }
-
-    resolve(
-        exchange,
-        curve,
-        length_scale,
-        losses,
-        &mut BTreeSet::new(),
-        ctx,
-    )
 }
 
 fn orthogonal_reference(axis: UnitVector3, reference: UnitVector3) -> Option<UnitVector3> {
@@ -5543,7 +5471,7 @@ fn surface_parameter_scales_for_step(
     geometry: &SurfaceGeometry,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     procedural_surface_parameter_scales(
@@ -5620,7 +5548,7 @@ fn procedural_surface_parameter_scales(
     geometry: &SurfaceGeometry,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     let _depth = ctx.enter_nested("step_surface_parameter_scale_walk")?;
@@ -5680,7 +5608,7 @@ fn surface_geometry_parameter_scales<'a>(
     geometry: Option<&SolvedSurfaceGeometry>,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<SurfaceScaleStep<'a>, CodecError> {
     let _depth = ctx.enter_nested("step_surface_geometry_scale_walk")?;
@@ -5738,7 +5666,7 @@ fn procedural_definition_parameter_scales(
     definition: &ProceduralSurfaceDefinition,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     match definition {
@@ -5803,55 +5731,22 @@ fn directrix_parameter_scale(
     curve_id: &CurveId,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     if let Some(source_scale) =
-        step_instance_id(curve_id.as_str()).and_then(|id| source_curve_parameter_scales.get(&id))
+        step_instance_id(curve_id.as_str()).and_then(|id| source_curve_parameter_scales.of(id))
     {
-        return Ok(Some(source_scale.get()));
+        return Ok(Some(source_scale));
     }
-    directrix_parameter_scale_inner(
-        ir,
-        curve_id,
-        length_scale,
-        angle_scale,
-        &mut BTreeSet::new(),
-        ctx,
-    )
-}
-
-fn directrix_parameter_scale_inner(
-    ir: &CadIr,
-    curve_id: &CurveId,
-    length_scale: f64,
-    angle_scale: f64,
-    active: &mut BTreeSet<CurveId>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<f64>, CodecError> {
-    if active.contains(curve_id) {
-        return Ok(None);
-    }
-    let _depth = ctx.enter_nested("step_directrix_scale_walk")?;
-    let key = curve_id.as_str().to_string();
-    let key = geometry_or_none!(CurveId::mint(key).ok());
-    active.insert(key);
-    let scale = if let Some(curve) = ir
-        .geometry
+    ir.geometry
         .curves
         .iter()
         .find(|curve| curve.id == *curve_id)
-    {
-        if let Some(solved) = curve.geometry.solved() {
+        .and_then(|curve| curve.geometry.solved())
+        .map_or(Ok(None), |solved| {
             directrix_geometry_parameter_scale(solved, length_scale, angle_scale, ctx)
-        } else {
-            Ok(None)
-        }
-    } else {
-        Ok(None)
-    };
-    active.remove(curve_id);
-    scale
+        })
 }
 
 fn directrix_geometry_parameter_scale(

@@ -5,6 +5,7 @@ use super::{
     distance_owner, linked_rule, local, typed, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
 };
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::scopes::as_built_joint_code::flag;
 use crate::design::decode::scopes::parameter_scope::ParameterScopeSources;
 use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::sheet_metal_contour_v7_prefix as prefix;
@@ -37,14 +38,6 @@ const DIRECTION_LEN: usize = 24;
 
 fn word(view: &mut View<'_>, expected: u32) -> Option<()> {
     (view.u32_le()? == expected).then_some(())
-}
-
-fn flag(view: &mut View<'_>) -> Option<bool> {
-    match view.u8()? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
 }
 
 /// The member of the profile group, the record that lists its curves, and the

@@ -734,11 +734,8 @@ impl Statements<'_, '_> {
                 });
             }
         }
-        for ((curve, place), point) in &record.points {
-            roles.entry(point).or_default().push(EntityRole {
-                of: curve.clone(),
-                role: place.role(),
-            });
+        for (point, role) in &record.roles {
+            roles.entry(point).or_default().push(role.clone());
         }
         let free = record.curves.iter().map(|curve| {
             (
@@ -804,6 +801,11 @@ impl Statements<'_, '_> {
                 source_settings: NativeOptions::new(),
                 native_ref: native_record_id(native_ref.clone()),
             });
+        }
+        for end in &record.line_ends {
+            self.ctx
+                .charge_entities(1, "project a CATIA sketch entity")?;
+            self.sketch_entities.push(end.clone());
         }
         self.charges.splines.extend(
             record

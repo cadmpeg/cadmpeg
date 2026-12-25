@@ -762,6 +762,34 @@ pub struct SubtypeTable {
 impl SubtypeTable {
     /// Build the table over each framed record's payload tokens, in order.
     pub fn from_records(records: &[crate::sab::Record]) -> Self {
+        let parallelism = cadmpeg_core::parallelism();
+        if records.len() >= 4_096 && parallelism > 1 {
+            let workers = parallelism.min(12);
+            let chunk_len = records.len().div_ceil(workers);
+            let chunk_count = records.len().div_ceil(chunk_len);
+            let chunks = cadmpeg_core::parallelism::Schedule::at_once(workers).map(
+                chunk_count,
+                |chunk_idx| {
+                    let start = chunk_idx * chunk_len;
+                    let end = records.len().min(start + chunk_len);
+                    let mut local_defs = Vec::new();
+                    let mut open_stack = Vec::new();
+                    for record in &records[start..end] {
+                        Self::push_record_defs(&mut local_defs, &mut open_stack, record);
+                    }
+                    local_defs
+                },
+            );
+            let total: usize = chunks.iter().map(Vec::len).sum();
+            let mut defs = Vec::with_capacity(total);
+            for mut chunk in chunks {
+                defs.append(&mut chunk);
+            }
+            return Self {
+                defs,
+                save_format_version: None,
+            };
+        }
         Self::collect(records)
     }
 
@@ -1787,5 +1815,39 @@ mod tests {
             only_open.span(0).expect("span").tokens()
         );
         assert!(table.span(1).is_none());
+    }
+
+    #[test]
+    fn subtype_table_from_records_parallel_matches_serial() {
+        let records: Vec<crate::sab::Record> = (0..5_000)
+            .map(|i| crate::sab::Record {
+                index: i,
+                name: "plane-surface".to_owned(),
+                tokens: if i % 3 == 0 {
+                    crate::sab::TokenSlice::from_vec(vec![
+                        Token::SubtypeOpen,
+                        ident("nested_def"),
+                        Token::Long(i64::try_from(i).unwrap()),
+                        Token::SubtypeClose,
+                    ])
+                } else {
+                    crate::sab::TokenSlice::from_vec(vec![Token::Long(i64::try_from(i).unwrap())])
+                },
+                offset: i * 16,
+                len: 16,
+            })
+            .collect();
+        let serial =
+            cadmpeg_core::parallelism::serially(|| super::SubtypeTable::from_records(&records));
+        let parallel = super::SubtypeTable::from_records(&records);
+        assert_eq!(parallel.defs.len(), serial.defs.len());
+        for idx in 0..serial.defs.len() {
+            assert_eq!(parallel.defs[idx].start, serial.defs[idx].start);
+            assert_eq!(parallel.defs[idx].end, serial.defs[idx].end);
+            assert_eq!(
+                parallel.span(idx).expect("parallel span").tokens(),
+                serial.span(idx).expect("serial span").tokens()
+            );
+        }
     }
 }

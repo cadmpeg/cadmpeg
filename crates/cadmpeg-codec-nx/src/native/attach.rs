@@ -16,7 +16,7 @@ use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -1033,23 +1033,10 @@ fn attach_jpeg_family(
             .derived(&id, "media_type")
             .map_err(cadmpeg_core::CodecError::from)?;
 
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            asset_label,
-        )?;
+        let name = family.asset_name(ordinal, &entry.name, &mut taken)?;
         ir.model.assets.push(
-            Asset::try_new(
-                id,
-                Some(family.asset_name(ordinal, &entry.name, &mut taken)?),
-                Some("image/jpeg".to_string()),
-                AssetContent::Embedded {
-                    data: cadmpeg_ir::assets::AssetData::new(bytes.to_vec()).ok_or_else(|| {
-                        CodecError::Malformed("asset data must not be empty".into())
-                    })?,
-                },
-                None,
-            )
-            .map_err(CodecError::Malformed)?,
+            Asset::embed(ctx, asset_label, id, Some(&name), Some("image/jpeg"), bytes)?
+                .ok_or_else(|| CodecError::malformed("asset data must not be empty"))?,
         );
     }
     Ok(())
@@ -1086,29 +1073,21 @@ fn attach_material_texture_assets(
 
     let mut assets = Vec::new();
     for (texture, bytes) in sources {
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
+        let id = extended_id::<AssetId>(texture.id.as_str(), &cadmpeg_ir::identity_key!("asset"))
+            .ok_or_else(|| {
+            CodecError::malformed(format_args!("NX material texture id is not an identity"))
+        })?;
+        let mut asset = Asset::embed(
+            ctx,
             "retain NX TIFF material asset",
-        )?;
-        assets.push(
-            Asset::try_new(
-                extended_id::<AssetId>(texture.id.as_str(), &cadmpeg_ir::identity_key!("asset"))
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "NX material texture id is not an identity"
-                        ))
-                    })?,
-                Some(texture.name().to_owned()),
-                Some("image/tiff".to_string()),
-                AssetContent::Embedded {
-                    data: cadmpeg_ir::assets::AssetData::new(bytes.to_vec()).ok_or_else(|| {
-                        CodecError::Malformed("asset data must not be empty".into())
-                    })?,
-                },
-                native_record_id(texture.id.clone()),
-            )
-            .map_err(CodecError::Malformed)?,
-        );
+            id,
+            Some(texture.name()),
+            Some("image/tiff"),
+            bytes,
+        )?
+        .ok_or_else(|| CodecError::malformed("asset data must not be empty"))?;
+        asset.native_ref = native_record_id(texture.id.clone());
+        assets.push(asset);
     }
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     for (texture, asset) in textures.iter().zip(&assets) {

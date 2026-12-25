@@ -15,7 +15,7 @@ use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::roxmltree::Node;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey};
@@ -308,7 +308,7 @@ pub(crate) fn apply_package_extras<'a>(
                     );
                     dropped.push(format!("attachment {index} payload is empty"));
                 }
-                PushOutcome::Rejected(reason) => {
+                PushOutcome::Unnamed => {
                     record_decl_metadata(
                         ir,
                         &mut next_attr,
@@ -318,7 +318,9 @@ pub(crate) fn apply_package_extras<'a>(
                         Some(size),
                         &mut dropped,
                     );
-                    dropped.push(format!("attachment {index} payload rejected ({reason})"));
+                    dropped.push(format!(
+                        "attachment {index} payload rejected (asset name must not be empty)"
+                    ));
                 }
             }
         }
@@ -334,9 +336,9 @@ pub(crate) fn apply_package_extras<'a>(
                             PushOutcome::Empty => {
                                 dropped.push(format!("attachment {index} preview is empty"));
                             }
-                            PushOutcome::Rejected(reason) => {
+                            PushOutcome::Unnamed => {
                                 dropped.push(format!(
-                                    "attachment {index} preview rejected ({reason})"
+                                    "attachment {index} preview rejected (asset name must not be empty)"
                                 ));
                             }
                         }
@@ -372,7 +374,7 @@ pub(crate) fn apply_package_extras<'a>(
 enum PushOutcome {
     Stored(u64),
     Empty,
-    Rejected(String),
+    Unnamed,
 }
 
 fn push_asset(
@@ -382,39 +384,26 @@ fn push_asset(
     name: &str,
     raw: &[u8],
 ) -> Result<PushOutcome, CodecError> {
-    if raw.is_empty() {
-        return Ok(PushOutcome::Empty);
-    }
-    let size = u64_from_index(raw.len());
-    ctx.retain_bytes(size, RETAIN_ATTACHMENT)?;
-    let Some(data) = AssetData::new(raw.to_vec()) else {
-        return Ok(PushOutcome::Empty);
-    };
     let id = AssetId::compose(
         &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
         IdentityKey::encode_segment(&format!("attachment-{}", *next_asset)),
     );
-    *next_asset += 1;
     let display = name
         .rsplit(['/', '\\'])
         .next()
         .filter(|part| !part.is_empty())
-        .unwrap_or(name)
-        .to_owned();
-    let media_type = media_type_for_name(display.as_str()).map(str::to_owned);
-    match Asset::try_new(
-        id,
-        Some(display),
-        media_type,
-        AssetContent::Embedded { data },
-        None,
-    ) {
-        Ok(asset) => {
-            ir.model.assets.push(asset);
-            Ok(PushOutcome::Stored(size))
-        }
-        Err(error) => Ok(PushOutcome::Rejected(error)),
+        .unwrap_or(name);
+    if display.trim().is_empty() && !raw.is_empty() {
+        return Ok(PushOutcome::Unnamed);
     }
+    let media_type = media_type_for_name(display);
+    let asset = Asset::embed(ctx, RETAIN_ATTACHMENT, id, Some(display), media_type, raw)?;
+    let Some(asset) = asset else {
+        return Ok(PushOutcome::Empty);
+    };
+    *next_asset += 1;
+    ir.model.assets.push(asset);
+    Ok(PushOutcome::Stored(u64_from_index(raw.len())))
 }
 
 fn record_decl_metadata(
@@ -458,15 +447,13 @@ fn record_decl_metadata(
 }
 
 fn media_type_for_name(name: &str) -> Option<&'static str> {
-    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
-    match ext.as_str() {
+    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    match extension.as_str() {
         "stp" | "step" => Some("application/step"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "png" => Some("image/png"),
         "pdf" => Some("application/pdf"),
         "xml" => Some("application/xml"),
         "txt" => Some("text/plain"),
-        _ => None,
+        _ => image_media_type(name),
     }
 }
 

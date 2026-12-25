@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint2;
@@ -56,7 +54,8 @@ fn sketch(curves: Vec<SketchCurve>) -> SketchRecord {
         curves,
         splines: Vec::new(),
         projections: Vec::new(),
-        points: BTreeMap::new(),
+        line_ends: Vec::new(),
+        roles: Vec::new(),
         unstated_constraints: false,
         unread: Unread::Source,
     }

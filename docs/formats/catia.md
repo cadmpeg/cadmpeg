@@ -2811,7 +2811,7 @@ A compact sketch owns the `ConstraintDYS` records that its roster holds. A recor
 | 34 | two lines | collinear |
 | 34 | two circles | concentric, and equal in radius |
 | 35 | two circles | concentric |
-| 35 | a point and a circle | the point is the center of the circle |
+| 35 | a point and a circle, where the point lies at the center | the point is the center of the circle |
 | 36 | two circles, or a circle and a line | tangent |
 | 37 | line | length equal to the value |
 | 37 | a line, then the horizontal or the vertical axis | distance of the ends of the line along the axis, equal to the value |
@@ -2825,7 +2825,7 @@ A compact sketch owns the `ConstraintDYS` records that its roster holds. A recor
 | 50 | a line and the vertical axis | vertical |
 | 51 | a point and a line | the point is the midpoint of the line |
 
-The value is the finite suffix evaluation of the record that `values` selects. It is in millimetres, and in degrees for type 38. An angle transfers in radians. A dimension without this evaluation stays native. Type 32 has one operand and no value. A point has only a position, so the type holds the operand in its place. A type 34 constraint of two circles transfers as two relations: the circles are concentric, and they are equal. A type 35 constraint of a point and a circle transfers as the center role of the point on the circle. Where the circle has another center point, the two points are coincident. The ends of the line of a type 37 constraint with an axis are the points that hold its start and end roles. Without the two points, the constraint stays native. A type 33 distance to a circle is measured from an edge of the circle. It stays native (DI-22). A midpoint constraint with a sketch axis operand stays native. Any other compact `ConstraintDYS` type, operand list, or untransferred operand stays native, and the sketch reports `design.sketch-constraints-unstated` (DI-22).
+The value is the finite suffix evaluation of the record that `values` selects. It is in millimetres, and in degrees for type 38. An angle transfers in radians. A dimension without this evaluation stays native. Type 32 has one operand and no value. A point has only a position, so the type holds the operand in its place. A type 34 constraint of two circles transfers as two relations: the circles are concentric, and they are equal. A type 35 constraint of a point and a circle transfers as the center role of the point on the circle. Where the circle has another center point, the two points are coincident. A type 37 constraint transfers as the distance of the two ends of its line. An end is the point that holds the start or the end role of the line. Where the sketch stores no such point, the decoder adds it. A type 33 distance to a circle is measured from an edge of the circle. It stays native (DI-22). A midpoint constraint with a sketch axis operand stays native. Any other compact `ConstraintDYS` type, operand list, or untransferred operand stays native, and the sketch reports `design.sketch-constraints-unstated` (DI-22).
 
 A value record is a record whose compact class is `LENGTH`, `ANGLE`, `Real`, or `Integer`. A record of another class, such as `Radius` or `Depth`, is a value record of the kind that the class field of its suffix value names. A `LENGTH` is in millimetres. An `ANGLE` is in degrees in every feature, and it transfers in radians. A `Real` and an `Integer` have no unit. `E6` carries the finite binary64 magnitude, `E7` is one, and `E8` is zero.
 

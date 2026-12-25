@@ -490,8 +490,6 @@ impl From<DesignDraftTwoSided> for u32 {
     }
 }
 
-mod identity_rewrite;
-
 #[cfg(test)]
 mod tests {
     use super::{DesignShellOperation, DesignShellOutsideWall};

@@ -633,8 +633,10 @@ pub fn edit_unverified(message: impl Into<String>) -> LossNote {
 /// bytes of an `untyped` record, and `export:source.unchecked` beside it for a
 /// patch. Each note names the records and the classes they can hold (§3.4,
 /// Paths).
-#[must_use]
-pub fn carried_source_losses(fidelity: Option<&SourceFidelity>, path: &WritePath) -> Vec<LossNote> {
+pub(super) fn carried_source_losses(
+    fidelity: Option<&SourceFidelity>,
+    path: &WritePath,
+) -> Vec<LossNote> {
     let patched = match path {
         WritePath::Synthesized { .. } => return Vec::new(),
         WritePath::VerbatimReplay => false,

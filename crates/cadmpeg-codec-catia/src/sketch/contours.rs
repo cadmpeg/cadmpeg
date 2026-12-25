@@ -9,8 +9,11 @@ use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 
-use super::geometry::POINT_MM;
 use super::record::{SketchRecord, Unread};
+
+/// A point within this of an end or of a center lies there: the linear
+/// tolerance of a model.
+pub(super) const POINT_MM: f64 = 1.0e-3;
 
 /// The curves of a contour.
 enum Contour<'s> {

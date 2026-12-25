@@ -2,6 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::attributes::{AttributeTarget, SourceAttribute};
+use crate::codec::write::NamedOutside;
+use crate::ids::AttributeId;
 use crate::topology::{BodyKind, FaceLoops, RegionUnstated};
 
 use super::{without_faces_and_bodies, without_partial_topology};
@@ -81,9 +84,13 @@ fn a_dropped_face_opens_its_solid_into_a_valid_sheet() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
     let dropped = ir.geometry.faces[0].id.as_str().to_owned();
-    let written =
-        without_faces_and_bodies(&ir, &BTreeSet::from([dropped.as_str()]), &BTreeSet::new())
-            .unwrap();
+    let written = without_faces_and_bodies(
+        &ir,
+        &BTreeSet::from([dropped.as_str()]),
+        &BTreeSet::new(),
+        &mut None,
+    )
+    .unwrap();
     let geometry = &written.geometry;
     assert_eq!(geometry.faces.len(), ir.geometry.faces.len() - 1);
     assert!(geometry
@@ -110,7 +117,7 @@ fn dropping_every_face_leaves_out_the_shell_region_body_and_carriers() {
         .iter()
         .map(|face| face.id.as_str())
         .collect::<BTreeSet<_>>();
-    let written = without_faces_and_bodies(&ir, &faces, &BTreeSet::new()).unwrap();
+    let written = without_faces_and_bodies(&ir, &faces, &BTreeSet::new(), &mut None).unwrap();
     let geometry = &written.geometry;
     assert!(geometry.bodies.is_empty());
     assert!(geometry.regions.is_empty());
@@ -127,8 +134,13 @@ fn a_dropped_body_takes_its_topology_and_carriers() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
-    let written =
-        without_faces_and_bodies(&ir, &BTreeSet::new(), &BTreeSet::from([body.as_str()])).unwrap();
+    let written = without_faces_and_bodies(
+        &ir,
+        &BTreeSet::new(),
+        &BTreeSet::from([body.as_str()]),
+        &mut None,
+    )
+    .unwrap();
     let geometry = &written.geometry;
     assert!(geometry.bodies.is_empty());
     assert!(geometry.regions.is_empty());
@@ -138,4 +150,37 @@ fn a_dropped_body_takes_its_topology_and_carriers() {
     assert!(geometry.coedges.is_empty());
     assert!(geometry.edges.is_empty());
     assert!(geometry.points.is_empty());
+}
+
+#[test]
+fn turns_that_share_the_outside_names_drop_the_same_records() {
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let [first, second] = [0, 1].map(|at| ir.geometry.faces[at].clone());
+    ir.model.attributes.push(SourceAttribute {
+        id: AttributeId::mint("test:model:attribute#surface").unwrap(),
+        target: AttributeTarget::Surface(second.surface.clone()).into(),
+        name: "surface".into(),
+        values: Vec::new(),
+    });
+    let drop = |ir: &crate::CadIr, face: &str, outside: &mut Option<NamedOutside>| {
+        without_faces_and_bodies(ir, &BTreeSet::from([face]), &BTreeSet::new(), outside).unwrap()
+    };
+    let mut outside = None;
+    let mut shared = ir.clone();
+    let mut separate = ir;
+    for face in [&first, &second] {
+        shared = drop(&shared, face.id.as_str(), &mut outside);
+        separate = drop(&separate, face.id.as_str(), &mut None);
+        assert_eq!(shared, separate);
+    }
+    let holds = |id| {
+        shared
+            .geometry
+            .surfaces
+            .iter()
+            .any(|surface| surface.id == id)
+    };
+    assert!(!holds(first.surface));
+    assert!(holds(second.surface));
 }
