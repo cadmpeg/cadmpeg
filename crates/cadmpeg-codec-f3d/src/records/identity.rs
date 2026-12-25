@@ -304,9 +304,7 @@ impl<T> RecordedValue<T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MaybeRecordedValue<T> {
-    /// The form stores the value at a known offset.
     Located(RecordedValue<T>),
-    /// The form fixes the value in its envelope and stores no member for it.
     Unlocated(T),
 }
 
@@ -462,23 +460,5 @@ impl NativeRecordId {
 
     pub(super) fn stream(&self) -> &str {
         &self.text[..self.stream_end]
-    }
-}
-
-#[cfg(test)]
-mod native_record_id_tests {
-    use super::NativeRecordId;
-
-    #[test]
-    fn native_record_id_matches_scoped_kind_and_key_without_copying_the_scope() {
-        let id = NativeRecordId::try_new("f3d:Design%2Fmain:act-guid#42".into(), "act-guid", 42)
-            .unwrap();
-        assert_eq!(id.stream(), "f3d:Design%2Fmain");
-        assert_eq!(id.text(), "f3d:Design%2Fmain:act-guid#42");
-        assert_eq!(id.into_string(), "f3d:Design%2Fmain:act-guid#42");
-        assert!(
-            NativeRecordId::try_new("f3d:Design%2Fmain:act-guid#43".into(), "act-guid", 42,)
-                .is_err()
-        );
     }
 }

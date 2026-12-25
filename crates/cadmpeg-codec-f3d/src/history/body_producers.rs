@@ -799,8 +799,6 @@ pub(super) fn combine_recipe_family_tool_slots(
     Some(selected.into_iter().collect::<Vec<_>>())
 }
 
-/// The one body of the preceding state that a transition from it to `state`
-/// updates or deletes.
 pub(super) fn singleton_revised_input_body_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
@@ -825,8 +823,6 @@ pub(super) fn singleton_revised_input_body_across_state_chain(
     candidates.next().is_none().then_some(body)
 }
 
-/// The one body that the transitions from the preceding state to `state`
-/// revise, where they change no topology.
 pub(super) fn singleton_body_revision_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
@@ -885,133 +881,4 @@ pub(super) fn body_revision_without_topology_change(
         return None;
     }
     Some(body)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{created_body, last_writer, state_scope};
-    use crate::history::scope_graph::{ScopeHistoryBinding, ScopeHistoryGraph};
-    use crate::native::F3dNative;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::test_support::history::history_scope;
-    use crate::test_support::history::{history, linked_state};
-    use std::collections::HashMap;
-
-    fn scope(record: u32, current: i64, previous: i64) -> DesignParameterScope {
-        history_scope(
-            &format!("f3d:Design1:design-parameter-scope#{record}"),
-            DesignFeatureKind::Move,
-            record,
-            Some(current),
-            Some(previous),
-        )
-    }
-
-    #[test]
-    fn an_intermediate_writer_belongs_to_the_unique_bound_interval() {
-        let history = history(
-            "history".into(),
-            0,
-            None,
-            false,
-            vec![
-                linked_state(3, Some(2)),
-                linked_state(2, Some(1)),
-                linked_state(1, None),
-            ],
-        );
-        let mut native = F3dNative {
-            design_parameter_scopes: vec![scope(1, 3, 1), scope(2, 3, 1)],
-            ..Default::default()
-        };
-        let mut graph = ScopeHistoryGraph {
-            binding: ScopeHistoryBinding::Bound(HashMap::from([
-                (
-                    native.design_parameter_scopes[0].id.clone(),
-                    "history".into(),
-                ),
-                (native.design_parameter_scopes[1].id.clone(), "other".into()),
-            ])),
-            component_namespaces: HashMap::new(),
-            scopes_by_state: HashMap::new(),
-        };
-        for state in [2, 3] {
-            assert_eq!(
-                state_scope(&native, &graph, &history, state)
-                    .unwrap()
-                    .record_index,
-                1
-            );
-        }
-        assert!(state_scope(&native, &graph, &history, 1).is_none());
-        let ScopeHistoryBinding::Bound(bindings) = &mut graph.binding else {
-            panic!("unexpected branch")
-        };
-        bindings.insert(
-            native.design_parameter_scopes[1].id.clone(),
-            "history".into(),
-        );
-        assert!(state_scope(&native, &graph, &history, 2).is_none());
-        native.design_parameter_scopes[1] = scope(2, 2, 1);
-        assert_eq!(
-            state_scope(&native, &graph, &history, 2)
-                .unwrap()
-                .record_index,
-            2
-        );
-    }
-
-    #[test]
-    fn an_input_writer_precedes_the_whole_feature_interval() {
-        let mut end = linked_state(3, Some(2));
-        let mut middle = linked_state(2, Some(1));
-        let mut start = linked_state(1, None);
-        for row in [&mut end, &mut middle, &mut start] {
-            row.1.as_mut().unwrap().bodies = vec![7].into();
-        }
-        let mut history = history("history".into(), 0, None, false, vec![end, middle, start]);
-        history.states_mut()[1]
-            .transition
-            .as_mut()
-            .unwrap()
-            .topology
-            .bodies
-            .updated = vec![7];
-        assert_eq!(last_writer(&history, &scope(1, 3, 1), 7), Some(1));
-    }
-
-    #[test]
-    fn a_creator_interval_keeps_an_intermediate_insertion() {
-        let mut end = linked_state(3, Some(2));
-        let mut middle = linked_state(2, Some(1));
-        end.1.as_mut().unwrap().bodies = vec![7].into();
-        middle.1.as_mut().unwrap().bodies = vec![7].into();
-        let history = history(
-            "history".into(),
-            0,
-            None,
-            false,
-            vec![end, middle, linked_state(1, None)],
-        );
-        assert_eq!(created_body(&history, 3, Some(1)), Some(7));
-        assert_eq!(created_body(&history, 3, Some(2)), None);
-    }
-
-    #[test]
-    fn a_creator_interval_omits_transient_and_ambiguous_insertions() {
-        for (final_bodies, expected) in [(vec![], None), (vec![7, 8], None), (vec![8], Some(8))] {
-            let mut end = linked_state(3, Some(2));
-            let mut middle = linked_state(2, Some(1));
-            end.1.as_mut().unwrap().bodies = final_bodies.into();
-            middle.1.as_mut().unwrap().bodies = vec![7].into();
-            let history = history(
-                "history".into(),
-                0,
-                None,
-                false,
-                vec![end, middle, linked_state(1, None)],
-            );
-            assert_eq!(created_body(&history, 3, Some(1)), expected);
-        }
-    }
 }

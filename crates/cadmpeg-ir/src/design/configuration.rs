@@ -96,8 +96,6 @@ pub struct DesignConfiguration {
 }
 
 impl DesignConfiguration {
-    /// Whether the configuration states nothing of its own: no override, no
-    /// arrangement put in force, and no material.
     pub(crate) fn states_nothing(&self) -> bool {
         self.overrides == Overrides::default()
             && self.active_arrangements.is_empty()
@@ -671,8 +669,6 @@ pub struct Arrangement {
 }
 
 impl Arrangement {
-    /// Whether this arrangement stands in for `other` because both state the same kind.
-    /// An arrangement that states no kind replaces nothing.
     pub(crate) fn replaces(&self, other: &Self) -> bool {
         self.kind.is_some() && self.kind == other.kind
     }

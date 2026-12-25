@@ -101,7 +101,6 @@ struct Member<'ir> {
     occurrence: &'ir Occurrence,
     parent: &'ir str,
     placement: Option<Transform>,
-    /// The bodies the member shows.
     bodies: &'ir [BodyId],
 }
 

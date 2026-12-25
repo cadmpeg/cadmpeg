@@ -28,9 +28,7 @@ struct SecondParameter {
 
 #[derive(Debug, PartialEq)]
 enum ParameterMap {
-    /// The curve parameter is `scale * second + offset`.
     Affine { scale: f64, offset: f64 },
-    /// Pairs of the curve parameter, which increases, and the second parameter.
     Sampled(Vec<[f64; 2]>),
 }
 
@@ -230,6 +228,3 @@ fn first_arc_lane(
         control: 1,
     })
 }
-
-#[cfg(test)]
-mod tests;

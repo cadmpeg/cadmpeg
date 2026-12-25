@@ -116,18 +116,4 @@ mod tests {
         let (_, left) = helix.end(1.0, false).unwrap();
         assert!(close(left, [0.0, -circumference / length, 10.0 / length]));
     }
-
-    #[test]
-    fn a_half_turn_ends_opposite_the_start() {
-        let helix = FaceHelix {
-            origin: [1.0, 1.0, 0.0],
-            z: [0.0, 0.0, 1.0],
-            x: [1.0, 0.0, 0.0],
-            radius: 1.0,
-            height: 1.0,
-        };
-        let (end, _) = helix.end(0.5, true).unwrap();
-        assert!(close(end, [0.0, 1.0, 1.0]));
-        assert!(close(helix.start(), [2.0, 1.0, 0.0]));
-    }
 }

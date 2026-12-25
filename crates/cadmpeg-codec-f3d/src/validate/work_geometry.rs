@@ -431,8 +431,6 @@ pub(super) fn valid_vertex_recipe(
         Some(resolution) => {
             let state_id = resolution.state_id;
             let vertex_slot = resolution.vertex_slot();
-            // The state ids of two body histories can be equal, and the
-            // resolution does not name its history.
             let histories = ctx.documents.of(&scope.id);
             histories.iter().any(|history| {
                 let mut states = history

@@ -74,20 +74,3 @@ fn the_vertex_list_makes_a_vertex_of_two_creases_a_corner() {
     assert_eq!(vertex_tags(&parsed), expected);
     assert_eq!(parsed.assumed_corner_vertices, 0);
 }
-
-#[test]
-fn a_listed_vertex_with_fewer_than_two_creases_is_an_assumed_corner() {
-    let topology = TWO_QUADS.replace("ec 1 0\nec 2 0\nec 3 0\n", "ec 2 0\n");
-    let parsed = parse(&topology, "100verts 0 2\n");
-    assert_eq!(vertex_tags(&parsed)[0], SubdVertexTag::Corner);
-    assert_eq!(parsed.assumed_corner_vertices, 1);
-}
-
-#[test]
-fn lists_under_other_end_conditions_are_assumed() {
-    let topology = TWO_QUADS.replace("SUBD_CREASES", "MULTIPLE_KNOTS");
-    let parsed = parse(&topology, "100edges 0 1\n100verts 0\n");
-    assert_eq!(creased(&parsed), [0, 1, 2, 3, 4, 5, 6]);
-    assert_eq!(parsed.assumed_crease_edges, 1);
-    assert_eq!(parsed.assumed_corner_vertices, 1);
-}

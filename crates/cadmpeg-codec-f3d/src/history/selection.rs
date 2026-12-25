@@ -141,8 +141,6 @@ pub(super) fn recipe_selector_candidates(
     selected
 }
 
-/// Edge contexts of one topology. A coedge, loop or face row that the topology
-/// states several times gives no context.
 pub(super) struct EdgeContextIndex<'a> {
     incident: FastMap<i64, Vec<&'a AsmHistoricalCoedge>>,
     loops: FastMap<i64, Option<&'a [i64]>>,
@@ -717,10 +715,6 @@ fn ambiguous_history_state_ids(histories: &[&AsmHistory]) -> HashSet<i64> {
     ambiguous
 }
 
-/// Select the complete BREP-history set owned by one component context.
-/// `None` means the stream predates component naming-space registrations and
-/// retains the aggregate compatibility path. `Some(empty)` is a known
-/// component with no history-bearing BREP.
 fn component_histories<'a>(
     context_id: &str,
     naming_spaces: &[DesignComponentNamingSpace],
@@ -1668,8 +1662,6 @@ pub(super) fn finish_mirror_selection_planes(
     losses
 }
 
-/// Bind persistent Mirror plane selections to exact planes in the selected
-/// historical topology.
 #[cfg(test)]
 pub(crate) fn bind_mirror_selection_planes(
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
@@ -2354,23 +2346,6 @@ impl StateFaces {
                         faces.insert((index, kind, entity), face);
                     }
                 }
-            }
-        });
-        faces
-    }
-
-    #[cfg(test)]
-    fn collect_history_faces_serial(
-        history: &AsmHistory,
-        queries: &FastMap<usize, FastSet<(AsmHistoricalEntityKind, i64)>>,
-    ) -> FaceLookup {
-        let mut faces = FaceLookup::default();
-        let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
-        history.visit_topologies(&wanted, |index, topology| {
-            if let Some(topology) = topology {
-                identity_faces(topology, &queries[&index], |kind, entity, face| {
-                    faces.insert((index, kind, entity), face);
-                });
             }
         });
         faces
@@ -3071,18 +3046,13 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
 }
 
 enum NamedFace<'a> {
-    /// The reference names one preceding face, and these are its boundaries.
     Unique(&'a [crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext]),
-    /// The reference names `named` preceding faces, the transition changes
-    /// exactly one of them, and these are its boundaries.
     Changed {
         boundaries:
             &'a [crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext],
         named: usize,
     },
-    /// The reference names one preceding face without a complete boundary.
     Invalid,
-    /// The reference names zero or several preceding faces.
     NotUnique,
 }
 

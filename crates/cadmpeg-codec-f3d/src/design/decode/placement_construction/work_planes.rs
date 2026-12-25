@@ -48,9 +48,6 @@ pub(crate) fn unique_placement<'a>(
     candidates.next().is_none().then_some(placement)
 }
 
-/// Placement `refType` of a `WorkPlane` whose sketches measure their
-/// coordinates from the foot of the perpendicular from the design origin to the
-/// plane instead of from the plane entity's origin.
 const FOOT_ORIGIN_REF_TYPE: u32 = 5;
 
 /// The ids of the sketch placements whose coordinates are measured from the
@@ -235,8 +232,6 @@ fn entity_of_scope(scope: u32, entities: &[u32]) -> Option<u32> {
         })
 }
 
-/// The `WorkPlane` scope reference that follows the ordinal at `cursor` and
-/// five zero bytes.
 fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
     cadmpeg_core::decode::View::u32_le_at(bytes, *cursor)?;
     let zeros = cursor.checked_add(4)?;

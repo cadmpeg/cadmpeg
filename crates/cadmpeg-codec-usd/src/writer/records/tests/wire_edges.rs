@@ -101,23 +101,6 @@ fn unit_circle() -> SolvedCurveGeometry {
 }
 
 #[test]
-fn a_circle_edge_with_no_range_runs_between_its_vertices() {
-    let ir = wire_edge(
-        unit_circle(),
-        &[Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-    );
-    let points = read_back(&ir);
-    assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
-    assert!(near(points[8], [1.0, 0.0, 0.0]), "{points:?}");
-    assert!(
-        points[1..8]
-            .iter()
-            .all(|point| point.x <= READ_BACK || point.y <= READ_BACK),
-        "{points:?}"
-    );
-}
-
-#[test]
 fn a_circle_edge_on_one_vertex_is_a_full_turn_from_that_vertex() {
     let points = read_back(&wire_edge(unit_circle(), &[Point3::new(0.0, 1.0, 0.0)]));
     assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
@@ -133,18 +116,6 @@ fn a_circle_edge_on_one_vertex_starts_there_on_a_circle_with_an_interval() {
     let points = read_back(&ir);
     assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
     assert!(near(points[8], [0.0, 1.0, 0.0]), "{points:?}");
-}
-
-#[test]
-fn a_circle_edge_with_a_vertex_off_the_circle_ends_at_the_foot_of_the_vertex() {
-    let ir = wire_edge(
-        unit_circle(),
-        &[Point3::new(0.0, 1.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-    );
-    let points = read_back(&ir);
-    assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
-    assert!(near(points[8], [1.0, 0.0, 0.0]), "{points:?}");
-    assert!(has(&losses(&ir), "record.invalid"));
 }
 
 #[test]

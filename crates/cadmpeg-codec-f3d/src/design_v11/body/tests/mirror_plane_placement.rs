@@ -107,7 +107,6 @@ fn mirror_pick(operation: &FeatureOperation) -> &Picked {
     &picks.as_slice()[0]
 }
 
-/// The point and the direction that witness the pick of the mirror plane.
 fn mirror_witness(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
     let witness = mirror_pick(operation).witness.as_ref().unwrap();
     numbers(witness.point.unwrap(), witness.direction.unwrap())
@@ -223,7 +222,6 @@ fn a_placed_origin_plane_of_another_component_is_no_assumption() {
 
 pub(in crate::design_v11) const ROOT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001";
 pub(in crate::design_v11) const PART_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000002";
-/// The XZ planes of the origins of the root component and of the part.
 pub(in crate::design_v11) const ROOT_XZ: u64 = 14;
 pub(in crate::design_v11) const PART_XZ: u64 = 64;
 
@@ -236,9 +234,6 @@ pub(in crate::design_v11) fn owner(uuid: &str) -> DesignScopeOwner {
     DesignScopeOwner::Component(id)
 }
 
-/// A Mirror of the part, where `in_part`, or of the root component, whose plane
-/// is a `WorkPlane` of the root component or else the origin plane `identity`.
-/// The root component places the part at each of `places`.
 fn two_components(in_part: bool, identity: Option<u64>, places: &[&str]) -> Document {
     let mut mirror = mirror_scope(construction(identity.is_none().then_some(41)));
     mirror.product_owner = Some(owner(if in_part { PART_UUID } else { ROOT_UUID }));
@@ -253,9 +248,6 @@ fn two_components(in_part: bool, identity: Option<u64>, places: &[&str]) -> Docu
     with_part(document, in_part, places)
 }
 
-/// `document` with the part, which the root component places at each of
-/// `places`, and the origins of both. Its first feature belongs to the part,
-/// where `in_part`, or to the root component.
 pub(in crate::design_v11) fn with_part(
     document: Document,
     in_part: bool,
@@ -341,7 +333,6 @@ fn the_pick_of_a_mirror_plane_states_the_component_that_holds_it() {
         assert_eq!(pick.target, target, "{identity:?}");
         assert_eq!(pick.context, context, "{identity:?} {places:?}");
         if context.is_some() {
-            // The resolved plane alone states the frame of the Mirror.
             assert_eq!(pick.witness, None);
             let (origin, normal) = mirror_plane(&stated.operation);
             let moved = if identity.is_some() {

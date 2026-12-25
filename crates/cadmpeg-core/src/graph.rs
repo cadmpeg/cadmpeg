@@ -36,13 +36,9 @@ const COMPLETE: usize = usize::MAX;
 struct Visit<T> {
     node: usize,
     targets: T,
-    /// The lowest order number that the walk from here reached.
     lowest: usize,
-    /// The number of nodes in incomplete sets before this one.
     below: usize,
-    /// Whether an edge of the node leads to itself.
     to_itself: bool,
-    /// Whether an edge path from the node leads to a complete cycle.
     to_cycle: bool,
 }
 
@@ -337,10 +333,7 @@ pub enum Refusal {
 /// and a later edge to the node does not walk its edges again.
 #[derive(Debug)]
 pub struct Descent<K> {
-    /// The nodes from the root to the node where the walk stands, each with
-    /// the number of edges that the walk passed.
     path: Vec<(K, usize)>,
-    /// The nodes that the walk reached, and whether each is on the path.
     reached: HashMap<K, bool>,
     limit: u64,
 }

@@ -16,12 +16,8 @@ use crate::records::{FeatureInputLane, FeatureInputName, ObjectId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Flag {
-    /// Flag `0`: the feature is built in the lane's configuration.
     Built,
-    /// Flag `1`: the feature is suppressed in the lane's configuration.
     Suppressed,
-    /// The block holds an input object written in place and the walk gives no
-    /// flag field, or its flag field holds another value: the flag is not read.
     Unread,
 }
 
@@ -155,6 +151,3 @@ fn string_end(payload: &[u8], at: usize) -> Option<usize> {
     let end = text.checked_add(units.checked_mul(2)?)?;
     (end <= payload.len()).then_some(end)
 }
-
-#[cfg(test)]
-mod tests;

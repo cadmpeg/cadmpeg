@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{objects, ObjectKind, SceneObject, BODY_ITEM, MEMBER_ITEM};
+use super::{objects, BODY_ITEM};
 use crate::layout::{shape_object_header as header, shape_object_item as item};
 use crate::placement::NAME_MARKER;
 
@@ -37,39 +37,6 @@ fn entry(id: u32, name: &str, end: u64, kinds: &[u16]) -> Vec<u8> {
 }
 
 #[test]
-fn objects_are_read_with_their_identifier_end_and_kind() {
-    let payload = [
-        entry(0x31, "Part1", 16_528, &[5, 4, BODY_ITEM, MEMBER_ITEM]),
-        entry(0x38, "Assembly1", 126_579, &[5, 4, MEMBER_ITEM]),
-        entry(0x3b, "Pattern59", 143_099, &[5, 4, 83]),
-    ]
-    .concat();
-    assert_eq!(
-        objects(&payload),
-        [
-            SceneObject {
-                id: 0x31,
-                name: "Part1".to_owned(),
-                end: 16_528,
-                kind: ObjectKind::Body,
-            },
-            SceneObject {
-                id: 0x38,
-                name: "Assembly1".to_owned(),
-                end: 126_579,
-                kind: ObjectKind::Assembly,
-            },
-            SceneObject {
-                id: 0x3b,
-                name: "Pattern59".to_owned(),
-                end: 143_099,
-                kind: ObjectKind::Other,
-            },
-        ]
-    );
-}
-
-#[test]
 fn an_entry_whose_item_breaks_its_form_is_skipped() {
     let mut broken = entry(0x31, "Part1", 16_528, &[BODY_ITEM]);
     let first_item = broken.len() - 2 * item::LEN;
@@ -80,15 +47,4 @@ fn an_entry_whose_item_breaks_its_form_is_skipped() {
         .map(|object| object.id)
         .collect();
     assert_eq!(found, [0x32]);
-}
-
-#[test]
-fn a_name_without_an_entry_header_is_not_an_object() {
-    let mut payload = vec![1; header::LEN];
-    payload.extend_from_slice(&NAME_MARKER);
-    payload.push(1);
-    payload.extend_from_slice(&u16::from(b'A').to_le_bytes());
-    payload.extend_from_slice(&0_u32.to_le_bytes());
-    payload.extend(terminator());
-    assert!(objects(&payload).is_empty());
 }

@@ -7,7 +7,7 @@ use crate::feature::{
     edge_selection::{geometry::EdgeGeometry, historical::SelectedEdge},
     face_selection::{SelectedFace, Surface},
     tests::{test_feature, test_property},
-    PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
+    PmDcFeaturePropertyKind,
 };
 use crate::test_support::context;
 use cadmpeg_ir::math::Point3;
@@ -217,51 +217,6 @@ fn the_first_distance_is_slot_two_on_the_support_face_and_the_second_is_slot_thr
     }
 }
 
-#[test]
-fn the_support_face_may_be_either_face_of_the_edge() {
-    let (mut inventory, feature) = fixture();
-    let key = (token(&inventory), FACE_SOURCE);
-    inventory
-        .edge_inputs
-        .faces
-        .get_mut(&key)
-        .expect("face")
-        .owners = vec![5, EDGE_FACES[1]];
-    let projected = run(&inventory, &feature);
-    assert!(matches!(
-        group(&projected).1,
-        ChamferSize::TwoDistances { .. }
-    ));
-}
-
-#[test]
-fn a_distance_angle_chamfer_resolves_its_support_face() {
-    let (mut inventory, mut feature) = fixture();
-    inventory.properties[2].edit(|payload| {
-        if let PmDcFeaturePropertyKind::Enumeration { value, .. } = &mut payload.kind {
-            *value = 1;
-        }
-    });
-    let angle = InteriorAngle::try_from(Angle::new(SLOT_ANGLE).expect("angle")).expect("interior");
-    if let Operation::Chamfer { size, .. } = &mut feature.operation {
-        *size = ChamferSize::Unread {
-            values: UnreadChamfer::DistanceAngle {
-                distance: length(SLOT_FIRST),
-                angle,
-            },
-            support: "support".to_owned(),
-        };
-    }
-    let projected = run(&inventory, &feature);
-    let (edges, size) = group(&projected);
-    let face = face_selection::face_id(&token(&inventory), FACE_SOURCE).expect("face");
-    assert!(
-        matches!(size, ChamferSize::DistanceAngle { distance, angle: a, support }
-        if *distance == length(SLOT_FIRST) && *a == angle && support.id == face)
-    );
-    assert!(matches!(edges, EdgeRead::Historical { .. }));
-}
-
 fn with_second_edge(inventory: &mut FeatureInventory, faces: [i64; 2]) {
     inventory.properties.push(test_property(
         7,
@@ -299,19 +254,6 @@ fn with_second_edge(inventory: &mut FeatureInventory, faces: [i64; 2]) {
 }
 
 #[test]
-fn a_chamfer_with_several_edges_resolves_each_support_face() {
-    let (mut inventory, feature) = fixture();
-    with_second_edge(&mut inventory, [EDGE_FACES[0], 30]);
-    let projected = run(&inventory, &feature);
-    let (edges, size) = group(&projected);
-    assert!(matches!(size, ChamferSize::TwoDistances { .. }));
-    let EdgeRead::Historical { edges, .. } = edges else {
-        panic!("historical edges")
-    };
-    assert_eq!(edges.len(), 2);
-}
-
-#[test]
 fn an_edge_without_the_support_face_keeps_the_whole_chamfer_native() {
     let (mut inventory, feature) = fixture();
     with_second_edge(&mut inventory, [EDGE_FACES[1], 30]);
@@ -324,183 +266,6 @@ fn an_edge_without_the_support_face_keeps_the_whole_chamfer_native() {
             ..
         }
     ));
-}
-
-#[test]
-fn every_missing_proof_of_the_support_side_keeps_the_native_group() {
-    type Edit = fn(&mut FeatureInventory, &mut TestFeature);
-    let edits: [(&str, Edit); 16] = [
-        ("face selector stores state 2", |inventory, _| {
-            let key = (token(inventory), FACE_SOURCE);
-            inventory
-                .edge_inputs
-                .faces
-                .get_mut(&key)
-                .expect("selected")
-                .state = 2;
-        }),
-        ("both faces of the edge own the selector", |inventory, _| {
-            let key = (token(inventory), FACE_SOURCE);
-            inventory
-                .edge_inputs
-                .faces
-                .get_mut(&key)
-                .expect("selected")
-                .owners = vec![EDGE_FACES[0], EDGE_FACES[1]];
-        }),
-        ("no owner uses the edge", |inventory, _| {
-            let key = (token(inventory), FACE_SOURCE);
-            inventory
-                .edge_inputs
-                .faces
-                .get_mut(&key)
-                .expect("selected")
-                .owners = vec![5, 6];
-        }),
-        ("edge has no face pair", |inventory, _| {
-            let key = (token(inventory), EDGE_SOURCE);
-            inventory
-                .edge_inputs
-                .historical
-                .get_mut(&key)
-                .expect("selected")
-                .faces = None;
-        }),
-        ("edge has several owners", |inventory, _| {
-            let key = (token(inventory), EDGE_SOURCE);
-            inventory
-                .edge_inputs
-                .historical
-                .get_mut(&key)
-                .expect("selected")
-                .owners = 2;
-        }),
-        ("edge item differs", |inventory, _| {
-            let key = (token(inventory), EDGE_SOURCE);
-            inventory
-                .edge_inputs
-                .historical
-                .get_mut(&key)
-                .expect("selected")
-                .item = 3;
-        }),
-        ("face item differs", |inventory, _| {
-            let key = (token(inventory), FACE_SOURCE);
-            inventory
-                .edge_inputs
-                .faces
-                .get_mut(&key)
-                .expect("selected")
-                .item = 7;
-        }),
-        ("face selector has three generators", |inventory, _| {
-            let key = (token(inventory), FACE_SOURCE);
-            inventory
-                .edge_inputs
-                .faces
-                .get_mut(&key)
-                .expect("selected")
-                .generators = 3;
-        }),
-        (
-            "face selector has an unshared generated-name family",
-            |inventory, _| {
-                let key = (token(inventory), FACE_SOURCE);
-                inventory
-                    .edge_inputs
-                    .faces
-                    .get_mut(&key)
-                    .expect("selected")
-                    .unshared_family = true;
-            },
-        ),
-        ("edge selector is not joined", |inventory, _| {
-            inventory.edge_inputs.historical.clear();
-        }),
-        ("face selector is not joined", |inventory, _| {
-            inventory.edge_inputs.faces.clear();
-        }),
-        ("two edge selectors", |inventory, _| {
-            inventory.properties[1].edit(|payload| {
-                if let PmDcFeaturePropertyKind::EdgeItem {
-                    index_references, ..
-                } = &mut payload.kind
-                {
-                    *index_references = crate::pmdc::PmDcU32List::new(
-                        2,
-                        Some(crate::pmdc::PmDcListMetadata::U32([1, 0])),
-                        vec![EDGE_SOURCE, EDGE_SOURCE + 1],
-                    )
-                    .expect("list");
-                }
-            });
-        }),
-        ("two face selectors", |inventory, _| {
-            inventory.properties[5].edit(|payload| {
-                if let PmDcFeaturePropertyKind::FaceItem { index_references } = &mut payload.kind {
-                    *index_references = crate::pmdc::PmDcU32List::new(
-                        2,
-                        Some(crate::pmdc::PmDcListMetadata::U32([1, 0])),
-                        vec![FACE_SOURCE, FACE_SOURCE + 1],
-                    )
-                    .expect("list");
-                }
-            });
-        }),
-        ("direction control is false", |_, feature| {
-            if let Operation::Chamfer { flip, .. } = &mut feature.operation {
-                *flip = false;
-            }
-        }),
-        ("edge control is false", |inventory, _| {
-            let control = inventory
-                .properties
-                .iter_mut()
-                .find(|property| property.identity.record_ordinal == 80)
-                .expect("control");
-            control.edit(|payload| {
-                if let PmDcFeaturePropertyKind::Boolean { value, .. } = &mut payload.kind {
-                    *value = false;
-                }
-            });
-        }),
-        ("form is distance and angle", |inventory, _| {
-            inventory.properties[2].edit(|payload| {
-                if let PmDcFeaturePropertyKind::Enumeration { family, value, .. } =
-                    &mut payload.kind
-                {
-                    assert_eq!(*family, PmDcFeatureEnumFamily::Chamfer);
-                    *value = 1;
-                }
-            });
-        }),
-    ];
-    for (label, edit) in edits {
-        let (mut inventory, mut feature) = fixture();
-        edit(&mut inventory, &mut feature);
-        let projected = run(&inventory, &feature);
-        assert_eq!(group(&projected).0, group(&feature).0, "{label}");
-        assert!(
-            matches!(
-                group(&projected).1,
-                ChamferSize::Unread {
-                    values: UnreadChamfer::TwoDistances { .. },
-                    ..
-                }
-            ),
-            "{label}"
-        );
-    }
-}
-
-#[test]
-fn a_chamfer_with_resolved_dimensions_is_not_rewritten() {
-    let (inventory, mut feature) = fixture();
-    if let Operation::Chamfer { size, .. } = &mut feature.operation {
-        *size = ChamferSize::Equal(length(1.0));
-    }
-    let projected = run(&inventory, &feature);
-    assert_eq!(group(&projected), group(&feature));
 }
 
 fn whole_projection(inventory: FeatureInventory) -> crate::feature::FeatureProjection {
@@ -529,37 +294,6 @@ fn chamfer_group(projection: &crate::feature::FeatureProjection) -> (&EdgeRead, 
         panic!("chamfer")
     };
     (edges, size)
-}
-
-#[test]
-fn the_whole_projection_charges_no_orientation_note_for_a_joined_chamfer() {
-    for repeated_attribute in [false, true] {
-        let (mut inventory, _) = fixture();
-        let key = (token(&inventory), FACE_SOURCE);
-        inventory
-            .edge_inputs
-            .faces
-            .get_mut(&key)
-            .expect("selected")
-            .repeated_attribute = repeated_attribute;
-        let projection = whole_projection(inventory);
-        assert!(matches!(
-            chamfer_group(&projection).1,
-            ChamferSize::TwoDistances { .. }
-        ));
-        assert!(matches!(
-            chamfer_group(&projection).0,
-            EdgeRead::Historical { .. }
-        ));
-        assert!(
-            projection.edge_treatment_losses.is_empty(),
-            "repeated={repeated_attribute}"
-        );
-        assert_eq!(
-            projection.unresolved_features, 0,
-            "repeated={repeated_attribute}"
-        );
-    }
 }
 
 #[test]

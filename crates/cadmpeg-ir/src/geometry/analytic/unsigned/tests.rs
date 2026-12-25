@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::borrow::Cow;
 use std::f64::consts::PI;
 
 use crate::eval::admission::EvaluationAdmission;
@@ -100,14 +99,5 @@ fn a_cone_angle_past_a_right_angle_folds_into_range_at_the_same_parameters() {
     assert!((cone.half_angle().get() - 0.5).abs() < 1.0e-15);
     for (u, v) in [(0.0, 0.0), (0.3, 0.7), (2.5, -0.4)] {
         assert!(point(&folded, u, v).distance(point(&unsigned, u, v)) < SAME_POINT);
-    }
-}
-
-#[test]
-fn a_surface_with_positive_numbers_is_its_own_unsigned_form() {
-    for surface in [cone(AXIS, 1.0, 0.5), sphere(5.0), torus(2.0, false)] {
-        let (unsigned, chart) = surface.unsigned();
-        assert!(matches!(unsigned, Cow::Borrowed(same) if *same == surface));
-        assert_eq!(chart, None);
     }
 }

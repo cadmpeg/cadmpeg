@@ -21,10 +21,12 @@ use clap::Args;
 
 use super::{print_json, read_input, sniff_kind, ArtifactKind};
 
+/// Input selection for `query fidelity`.
 #[derive(Debug, Args)]
 #[command(mut_arg("output", |arg| arg.value_name("FILE").requires("stream")),
     mut_arg("force", |arg| arg.requires("output")))]
 pub(crate) struct FidelityArgs {
+    /// Decode sidecar (`<stem>.fidelity.json`), or `-` for standard input.
     pub(super) file: PathBuf,
     /// Extract the retained bytes of this source stream instead of
     /// printing the table.

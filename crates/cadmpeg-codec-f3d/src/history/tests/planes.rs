@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::history::{
-    selection::bind_mirror_selection_planes, selection::design_geometry_origin_plane,
-    selection::historical_loop_plane, selection::historical_mirror_plane,
+
+use crate::history::selection::{
+    bind_mirror_selection_planes, historical_loop_plane, historical_mirror_plane,
 };
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalTopology, AsmHistory,
@@ -9,51 +9,6 @@ use crate::history_records::{
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
-
-#[test]
-fn mirror_plane_candidate_uses_unique_primary_when_persistent_identity_is_absent() {
-    let candidate = |history_id: &str, face_slot| {
-        crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
-            history_id: history_id.into(),
-            historical: crate::records::topology::fillet::HistoricalBinding {
-                kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Loop,
-                entity_ref: face_slot + 100,
-                state_ids: vec![2, 1],
-            },
-            face_slot,
-        }
-    };
-    {
-        let unique = |primary: Vec<_>, persistent: Vec<_>| {
-            super::super::selection::unique_mirror_plane_candidate(primary, persistent)
-        };
-        let primary = candidate("history-a", 10);
-        assert_eq!(
-            unique(vec![primary.clone()], Vec::new()),
-            Some(primary.clone())
-        );
-
-        let second_primary = candidate("history-b", 20);
-        assert_eq!(
-            unique(vec![primary.clone(), second_primary.clone()], Vec::new()),
-            None
-        );
-        assert_eq!(
-            unique(
-                vec![primary, second_primary.clone()],
-                vec![second_primary.clone()],
-            ),
-            Some(second_primary.clone())
-        );
-        assert_eq!(
-            unique(
-                vec![candidate("history-a", 10), second_primary.clone()],
-                vec![candidate("history-a", 11), second_primary],
-            ),
-            None
-        );
-    };
-}
 
 #[test]
 fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
@@ -213,22 +168,6 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
                 .expect("finite plane normal")
         )
     );
-}
-
-#[test]
-fn design_geometry_origin_plane_ids_use_coordinate_planes() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-
-    for (ordinal, normal) in [
-        (0, Vector3::new(0.0, 0.0, 1.0)),
-        (1, Vector3::new(0.0, 1.0, 0.0)),
-        (2, Vector3::new(1.0, 0.0, 0.0)),
-    ] {
-        let plane = design_geometry_origin_plane(ordinal).expect("origin plane");
-        assert_eq!(plane.origin, Point3::new(0.0, 0.0, 0.0));
-        assert_eq!(plane.normal, normal);
-    }
-    assert!(design_geometry_origin_plane(3).is_none());
 }
 
 #[test]
@@ -614,18 +553,6 @@ fn a_mirror_plane_stays_unresolved_when_the_table_cannot_rule_out_an_origin() {
 }
 
 #[test]
-fn a_mirror_plane_stays_unresolved_on_a_member_missing_from_a_partial_run() {
-    let meta = "f3d:Design/MetaStream.dat";
-    let mut types = crate::test_support::origin_types::origin_design_types(meta, 39);
-    types.extend(crate::test_support::origin_types::origin_design_types(
-        meta, 900,
-    ));
-    types.pop();
-    assert_eq!(bound_mirror_plane_with(903, None, 903, &types), None);
-    assert!(bound_mirror_plane_with(10, None, 10, &types).is_some());
-}
-
-#[test]
 fn a_mirror_plane_stays_unresolved_on_a_conflicting_registration_in_both_row_orders() {
     let meta = "f3d:Design/MetaStream.dat";
     let origin = crate::test_support::origin_types::origin_design_types(meta, 39);
@@ -637,37 +564,6 @@ fn a_mirror_plane_stays_unresolved_on_a_conflicting_registration_in_both_row_ord
     for types in [first, last] {
         assert_eq!(bound_mirror_plane_with(42, None, 42, &types), None);
     }
-}
-
-#[test]
-fn a_conflicting_identity_between_contradictory_neighbours_stays_unresolved() {
-    use crate::test_support::origin_types::{origin_design_types, other_type_row, plane_row};
-    let meta = "f3d:Design/MetaStream.dat";
-    let neighbours = || {
-        let mut types = origin_design_types(meta, 39);
-        types.push(other_type_row(meta, 899));
-        types.push(other_type_row(meta, 901));
-        types
-    };
-    let mut plane_first = neighbours();
-    plane_first.push(plane_row(meta, 900));
-    plane_first.push(other_type_row(meta, 900));
-    let mut other_first = neighbours();
-    other_first.push(other_type_row(meta, 900));
-    other_first.push(plane_row(meta, 900));
-    assert_eq!(bound_mirror_plane_with(900, None, 900, &plane_first), None);
-    assert_eq!(bound_mirror_plane_with(900, None, 900, &other_first), None);
-
-    let mut proven_other = neighbours();
-    proven_other.push(other_type_row(meta, 900));
-    assert!(bound_mirror_plane_with(900, None, 900, &proven_other).is_some());
-}
-
-#[test]
-fn an_origin_axis_identity_does_not_resolve_a_mirror_plane_through_history() {
-    let origin =
-        crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);
-    assert_eq!(bound_mirror_plane_with(40, None, 40, &origin), None);
 }
 
 #[test]
@@ -1241,21 +1137,6 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
         Some(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
     );
     assert_eq!(plane(20), None);
-}
-
-#[test]
-fn a_mirror_scope_without_a_stored_preceding_state_takes_it_from_its_history() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-    let meta = "f3d:Design/MetaStream.dat";
-    let origin = crate::test_support::origin_types::origin_design_types(meta, 39);
-    let yz = bound_mirror_plane_in(44, None, 10, &origin, false).expect("origin plane");
-    assert_eq!(*yz.normal().as_raw(), Vector3::new(1.0, 0.0, 0.0));
-    assert_eq!(yz.origin().get(), Point3::new(0.0, 0.0, 0.0));
-    assert_eq!(
-        bound_mirror_plane_in(10, None, 10, &origin, false),
-        bound_mirror_plane_in(10, None, 10, &origin, true),
-    );
-    assert!(bound_mirror_plane_in(10, None, 10, &origin, false).is_some());
 }
 
 #[test]

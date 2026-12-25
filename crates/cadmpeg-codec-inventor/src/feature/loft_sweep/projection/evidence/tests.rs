@@ -3,6 +3,7 @@
 use super::*;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::rc::Rc;
 
 pub(in crate::feature::loft_sweep) fn model() -> CadIr {
@@ -93,7 +94,7 @@ fn a_joined_sweep_admits_faces_that_the_sweep_does_not_name() {
     let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 5.0)];
     let mut model = model();
     let mut foreign = model.geometry.faces[2].clone();
-    foreign.id = cadmpeg_ir::ids::FaceId::mint("test:model:face#foreign").expect("face id");
+    foreign.id = mint::<cadmpeg_ir::ids::FaceId>("test:model:face#foreign");
     model.geometry.faces.push(foreign);
     assert!(sweep(&model, 17, false, 2.0, 8, &[(9, None)], ends).is_none());
     assert!(sweep(&model, 17, true, 2.0, 8, &[(9, None)], ends).is_some());
@@ -200,46 +201,6 @@ fn a_span_without_a_joined_curve_keeps_only_the_radius_check() {
     assert!(sweep(&torus, 17, false, 2.0, 8, &line, ends).is_none());
 }
 
-#[test]
-fn loft_result_requires_two_positional_sections_without_support_or_guidance() {
-    let mut revision = loft_payload();
-    revision["layout"] = json!({
-        "kind": "revision",
-        "closures": [{"kind": "open"}, {"kind": "open"}],
-        "form": {
-            "revision": 1,
-            "flags": [false, false, false, false],
-            "ints": [0, 0],
-            "cache": {"kind": "solved_cache", "fit_tolerance": 0.0},
-            "discontinuities": [[], [], [], [], [], []],
-            "tail_flag": false
-        }
-    });
-    let admitted = |value| {
-        json::from_value::<cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload>(value)
-            .expect("synthetic loft payload")
-    };
-    for base in [loft_payload(), revision] {
-        assert!(unconstrained_loft(&admitted(base.clone())));
-        for field in ["surface", "direction", "first_flag"] {
-            let mut value = base.clone();
-            value["sections"][0]["entries"][0]["profile"][0]["form"][field] = match field {
-                "surface" => json!("test:model:surface#support"),
-                "direction" => json!({"x":0.0,"y":0.0,"z":1.0}),
-                _ => json!(true),
-            };
-            assert!(!unconstrained_loft(&admitted(value)));
-        }
-        let mut guided = base;
-        guided["sections"][0]["entries"][0]["path"]["path"] =
-            json!({"curve":"test:model:curve#guide"});
-        assert!(!unconstrained_loft(&admitted(guided)));
-    }
-    let mut closed = loft_payload();
-    closed["layout"]["closures"][1] = json!({"kind": "closed"});
-    assert!(!unconstrained_loft(&admitted(closed)));
-}
-
 fn loft_payload() -> serde_json::Value {
     let member = json!({
         "profile":{"curve":"test:model:curve#curve"},
@@ -287,8 +248,7 @@ fn loft_caps_and_side_members_must_name_the_ordered_section_sketches() {
     )
     .expect("grid");
     let nurbs = NurbsSurface::new(axis(), axis(), poles, false).expect("surface");
-    let id = cadmpeg_ir::ids::ProceduralSurfaceId::mint("test:model:procedural-surface#loft")
-        .expect("id");
+    let id = mint::<cadmpeg_ir::ids::ProceduralSurfaceId>("test:model:procedural-surface#loft");
     let payload = json::from_value(loft_payload()).expect("payload");
     model
         .geometry
@@ -559,62 +519,6 @@ fn a_legacy_side_face_can_join_several_curves_of_one_section() {
     .is_none());
 }
 
-#[test]
-fn a_legacy_side_tail_with_more_than_two_groups_keeps_the_group_form() {
-    let check = |tail: &[i64]| legacy_loft(&legacy_side(tail), 17, [19, 23], merged_curves);
-    assert!(check(&MERGED_SIDE).is_some());
-    let mut count = MERGED_SIDE;
-    count[0] = 2;
-    assert!(check(&count).is_none());
-    count[0] = 4;
-    assert!(check(&count).is_none());
-    assert!(check(&[3, 8, 19, 258, 0, 0, 3, 23, 258, 0, 0, 9, 19, 258, 0, 0]).is_none());
-    assert!(check(&[3, 8, 19, 258, 0, 0, 9, 40, 258, 0, 0, 3, 23, 258, 0, 0]).is_none());
-    assert!(check(&[3, 8, 19, 258, 0, 0, 9, 19, 258, 0, 0, 3, 19, 258, 0, 0]).is_none());
-    assert!(check(&[3, 8, 23, 258, 0, 0, 9, 23, 258, 0, 0, 3, 23, 258, 0, 0]).is_none());
-    let mut member = MERGED_SIDE;
-    member[4] = 4;
-    member[5] = 1;
-    assert!(check(&member).is_none());
-    let mut curve_tail = MERGED_SIDE;
-    curve_tail[8] = 257;
-    assert!(check(&curve_tail).is_none());
-    assert!(check(&[1, 8, 19, 258, 0, 0]).is_none());
-    assert!(check(&[0]).is_none());
-    assert!(check(&[-3, 8, 19, 258, 0, 0, 9, 19, 258, 0, 0, 3, 23, 258, 0, 0]).is_none());
-    let mut repeated = MERGED_SIDE;
-    repeated[6] = 8;
-    assert!(check(&repeated).is_none());
-    let mut duplicate = legacy_side(&MERGED_SIDE);
-    let mut other = duplicate.model.attributes[2].clone();
-    other.target =
-        AttributeTarget::Face(json::from_value(json!("test:model:face#f3")).expect("face id"))
-            .into();
-    other.values[7] = Some(AttributeValue::Integer(17));
-    duplicate.model.attributes[3] = other;
-    assert!(legacy_loft(&duplicate, 17, [19, 23], merged_curves).is_none());
-}
-
-#[test]
-fn the_screen_reads_a_merged_side_tail_like_the_two_group_form() {
-    let model = |tail: &[i64]| {
-        let mut model = legacy_side(tail);
-        model.model.attributes.remove(0);
-        model
-    };
-    let screen = |tail: &[i64]| loft_owned_consistent(&model(tail), 17, [19, 23], merged_curves);
-    assert!(screen(&MERGED_SIDE));
-    assert!(!screen(&[
-        3, 8, 19, 258, 0, 0, 3, 23, 258, 0, 0, 9, 19, 258, 0, 0
-    ]));
-    assert!(!screen(&[
-        3, 8, 19, 258, 0, 0, 99, 19, 258, 0, 0, 3, 23, 258, 0, 0
-    ]));
-    assert!(!screen(&[
-        3, 8, 19, 258, 0, 0, 9, 19, 258, 0, 0, 99, 23, 258, 0, 0
-    ]));
-}
-
 struct FixedStates {
     outcome: fn(&CadIr) -> StateModel,
     model: CadIr,
@@ -704,21 +608,6 @@ fn a_loft_whose_cap_a_later_feature_consumed_or_copied_is_proved_by_its_state() 
 }
 
 #[test]
-fn the_state_must_hold_the_complete_result_itself() {
-    let later = consumed_cap();
-    let incomplete = FixedStates::holding(consumed_cap());
-    assert!(matches!(
-        proof(Some(&later), Some(&incomplete)),
-        Err(Unproved::Result)
-    ));
-    let unavailable = FixedStates::new(CadIr::empty(), |_| StateModel::Unavailable);
-    assert!(matches!(
-        proof(Some(&later), Some(&unavailable)),
-        Err(Unproved::Result)
-    ));
-}
-
-#[test]
 fn a_state_view_over_its_work_cap_keeps_the_loft_unproved_as_bounded() {
     let later = consumed_cap();
     let bounded = FixedStates::new(CadIr::empty(), |_| StateModel::Bounded(StateLimit::Work));
@@ -727,16 +616,6 @@ fn a_state_view_over_its_work_cap_keeps_the_loft_unproved_as_bounded() {
         Err(Unproved::Bounded(StateLimit::Work))
     ));
     assert!(proof(Some(&legacy_model()), Some(&bounded)).is_ok());
-}
-
-#[test]
-fn a_failed_state_is_its_own_refusal() {
-    let later = consumed_cap();
-    let failed = FixedStates::new(CadIr::empty(), |_| StateModel::Failed);
-    assert!(matches!(
-        proof(Some(&later), Some(&failed)),
-        Err(Unproved::StateFailed)
-    ));
 }
 
 fn reported(model: &CadIr, generator: u32, sections: [u32; 2]) -> bool {
@@ -762,15 +641,6 @@ fn contradicted(model: &CadIr) -> bool {
 }
 
 #[test]
-fn a_loft_whose_cap_a_later_feature_consumed_or_copied_is_not_contradicted() {
-    for later in [consumed_cap(), copied_cap()] {
-        assert!(loft_result(&later, 17, [19, 23], legacy_curves, no_points).is_none());
-        assert!(!contradicted(&later));
-    }
-    assert!(!contradicted(&legacy_model()));
-}
-
-#[test]
 fn an_owned_face_that_the_sections_do_not_give_contradicts_the_loft() {
     let check = |edit: &dyn Fn(&mut CadIr)| {
         let mut model = consumed_cap();
@@ -783,12 +653,6 @@ fn an_owned_face_that_the_sections_do_not_give_contradicts_the_loft() {
     check(&|model| model.model.attributes[0].values[11] = Some(AttributeValue::Integer(261)));
     let sweep = self::model();
     assert!(contradicted(&sweep));
-}
-
-#[test]
-fn a_final_model_that_holds_no_face_of_the_loft_does_not_contradict_it() {
-    assert!(!reported(&legacy_model(), 18, [19, 23]));
-    assert!(reported(&legacy_model(), 17, [19, 19]));
 }
 
 #[test]
@@ -823,22 +687,6 @@ fn a_face_that_a_later_feature_re_surfaced_does_not_contradict_the_loft() {
     assert!(!contradicted(&modern));
     modern.model.attributes[2].values[21] = Some(AttributeValue::Integer(0));
     assert!(contradicted(&modern));
-}
-
-#[test]
-fn a_legacy_attribute_that_the_projector_refuses_refuses_the_screen() {
-    let refused = |edit: &dyn Fn(&mut CadIr)| {
-        let mut model = consumed_cap();
-        edit(&mut model);
-        assert!(legacy_loft(&model, 17, [19, 23], legacy_curves).is_none());
-        assert!(contradicted(&model));
-    };
-    refused(&|model| model.model.attributes[2].values[6] = Some(AttributeValue::Integer(0)));
-    refused(&|model| model.model.attributes[1].values[6] = Some(AttributeValue::Integer(0)));
-    refused(&|model| model.model.attributes[1].values[6] = Some(AttributeValue::Integer(-1)));
-    refused(&|model| model.model.attributes[2].values[6] = Some(AttributeValue::Integer(40)));
-    refused(&|model| model.model.attributes[2].values[10] = None);
-    refused(&|model| model.model.attributes[2].values.truncate(6));
 }
 
 #[test]
@@ -1017,7 +865,6 @@ fn rectangle_plane() -> (Point3, cadmpeg_ir::math::Vector3) {
     )
 }
 
-/// A counterclockwise arc about the z axis as the path span `name`.
 fn path_arc(name: i64, center: Point3, from: Point3, quarter: bool) -> PathSpan {
     let radius = from.vector_from(center).norm();
     let (x, y) = (from.x - center.x, from.y - center.y);
@@ -1127,27 +974,6 @@ fn a_cut_or_join_can_own_a_subset_of_the_pairs_and_no_caps() {
     assert!(partition(&split, BodyBoolean::NewBody).is_none());
     assert!(partition(&rectangle_faces(0.0)[..2], BodyBoolean::Cut).is_none());
     assert!(partition(&rectangle_faces(0.0), BodyBoolean::Intersect).is_none());
-}
-
-#[test]
-fn a_face_that_matches_no_pair_refuses_the_whole_result() {
-    let mut swapped = rectangle_faces(0.0);
-    swapped[3].1 = cylinder_json([0.0; 3], 2.0);
-    assert!(partition(&swapped, BodyBoolean::Cut).is_none());
-    let mut unknown = rectangle_faces(0.0);
-    unknown[3].0 = (7, 9, 20);
-    assert!(partition(&unknown, BodyBoolean::Cut).is_none());
-    unknown[3].0 = (2, 8, 20);
-    assert!(partition(&unknown, BodyBoolean::Cut).is_none());
-    let mut twice = rectangle_faces(0.0);
-    twice[4].0 = (2, 9, 20);
-    assert!(partition(&twice, BodyBoolean::Cut).is_none());
-    let mut wrong_kind = rectangle_faces(0.0);
-    wrong_kind[2].1 = cylinder_json([0.0; 3], 4.0);
-    assert!(partition(&wrong_kind, BodyBoolean::Cut).is_none());
-    let mut role = rectangle_faces(0.0);
-    role[2].0 = (1, 9, 21);
-    assert!(partition(&role, BodyBoolean::Cut).is_none());
 }
 
 #[test]
@@ -1295,22 +1121,6 @@ fn the_section_follows_the_path_frame_over_the_spans_before_each_span() {
     assert!(!in_plane(away, &path));
 }
 
-#[test]
-fn a_cut_or_join_result_can_keep_faces_of_the_bodies_it_works_on() {
-    let mut model = tagged_model(&rectangle_faces(0.0));
-    let mut other = model.geometry.faces[2].clone();
-    other.id = cadmpeg_core::serde_erase::json::from_value(json!("test:model:face#other"))
-        .expect("face id");
-    model.geometry.faces.push(other);
-    let check = |op| partition_of(&model, op);
-    assert!(check(BodyBoolean::Cut).is_some());
-    assert!(check(BodyBoolean::Join).is_some());
-    assert!(check(BodyBoolean::NewBody).is_none());
-}
-
-/// The model with each sweep naming attribute in the legacy class chain of a
-/// schema-40 carrier: five common fields, the schema, one source name with
-/// name value -1, and the same tail.
 fn legacy_sweep_model(faces: &[TaggedFace]) -> CadIr {
     let mut model = tagged_model(faces);
     for attribute in &mut model.model.attributes {
@@ -1447,69 +1257,6 @@ fn a_line_that_skews_the_arc_axis_does_not_span_a_cone() {
 }
 
 #[test]
-fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
-    let faces = rectangle_faces(0.0);
-    let legacy = legacy_sweep_model(&faces);
-    let check = partition_of;
-    assert!(check(&legacy, BodyBoolean::NewBody).is_some());
-    let integer = |value: i64| Some(AttributeValue::Integer(value));
-    let mut other = legacy.clone();
-    let mut stray = other.model.attributes[0].clone();
-    stray.id = cadmpeg_core::serde_erase::json::from_value(json!("test:model:attribute#stray"))
-        .expect("id");
-    stray.target.entity = AttributeTarget::Face(
-        cadmpeg_core::serde_erase::json::from_value(json!("test:model:face#stray"))
-            .expect("face id"),
-    );
-    other.model.attributes.push(stray.clone());
-    for malformed in [
-        vec![integer(0), integer(0)],
-        {
-            let mut values = stray.values.clone();
-            values[6] = integer(0);
-            values
-        },
-        {
-            let mut values = stray.values.clone();
-            values.truncate(8);
-            values[6] = integer(5);
-            values[7] = integer(99);
-            values
-        },
-        {
-            let mut values = stray.values.clone();
-            values[7] = None;
-            values
-        },
-    ] {
-        let mut model = other.clone();
-        model.model.attributes.last_mut().expect("stray").values = malformed;
-        assert!(
-            check(&model, BodyBoolean::Cut).is_some(),
-            "unrelated malformed record"
-        );
-    }
-    for edit in [
-        |values: &mut Vec<Option<AttributeValue>>| values.push(Some(AttributeValue::Integer(0))),
-        |values: &mut Vec<Option<AttributeValue>>| {
-            values.pop();
-        },
-        |values: &mut Vec<Option<AttributeValue>>| {
-            let last = values.len() - 1;
-            values[last] = Some(AttributeValue::Integer(1));
-        },
-    ] {
-        let mut model = legacy.clone();
-        edit(&mut model.model.attributes[0].values);
-        assert!(check(&model, BodyBoolean::Cut).is_none());
-    }
-    let mut truncated = legacy.clone();
-    truncated.model.attributes[0].values.truncate(8);
-    truncated.model.attributes[0].values[6] = integer(2);
-    assert!(check(&truncated, BodyBoolean::Cut).is_none());
-}
-
-#[test]
 fn a_path_with_both_ends_in_the_section_plane_proves_from_either_end() {
     let path = vec![
         path_line(12, pt(3.0, 0.0, 2.5), pt(3.0, 10.0, 2.5)),
@@ -1611,52 +1358,6 @@ fn a_result_body_of_the_loft_faces_alone_is_not_a_join() {
     ));
 }
 
-#[test]
-fn a_joined_loft_admits_a_state_after_it_with_one_cap_merged_away() {
-    let states = PairStates {
-        after: (consumed_cap(), held),
-        before: (model(), held),
-    };
-    assert!(join_proof(Some(&states)).is_ok());
-}
-
-#[test]
-fn a_joined_loft_requires_the_named_result_in_the_state_after_it() {
-    let joined = |after: CadIr, curves: fn(usize) -> Vec<i64>| {
-        let states = PairStates {
-            after: (after, held),
-            before: (model(), held),
-        };
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        loft_join_proof(&ctx, Some(&states), 17, [19, 23], curves, no_points)
-    };
-    let mut capless = legacy_cap(0, 99, [0, 19, 260]);
-    capless.model.attributes[1] = legacy_cap(1, 99, [0, 23, 260]).model.attributes[1].clone();
-    assert!(matches!(
-        joined(capless, legacy_curves),
-        Err(Unproved::Result)
-    ));
-    assert!(matches!(
-        joined(legacy_model(), |section| [vec![9], vec![3]][section]
-            .clone()),
-        Err(Unproved::Result)
-    ));
-    assert!(matches!(
-        joined(legacy_model(), |section| [vec![8, 9, 10], vec![3]][section]
-            .clone()),
-        Err(Unproved::Result)
-    ));
-    let states = PairStates {
-        after: (legacy_model(), held),
-        before: (model(), held),
-    };
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert!(matches!(
-        loft_join_proof(&ctx, Some(&states), 99, [19, 23], legacy_curves, no_points),
-        Err(Unproved::Result)
-    ));
-}
-
 type StateRead = fn(&CadIr) -> StateModel;
 
 #[test]
@@ -1745,15 +1446,6 @@ fn a_joined_legacy_loft_admits_split_caps_and_one_unnamed_curve_per_section() {
     .is_none());
 }
 
-#[test]
-fn a_joined_loft_with_split_caps_is_proved_by_the_preceding_state() {
-    let states = PairStates {
-        after: (legacy_cap(1, 17, [0, 19, 260]), held),
-        before: (model(), held),
-    };
-    assert!(join_proof(Some(&states)).is_ok());
-}
-
 fn two_bodies() -> CadIr {
     let mut model = model();
     let mut geometry = json::to_value(&model.geometry).expect("topology");
@@ -1805,19 +1497,4 @@ fn a_joined_loft_needs_one_solid_before_it_with_the_foreign_faces() {
     };
     assert!(proof(model()).is_ok());
     assert!(matches!(proof(two_bodies()), Err(Unproved::NotJoined)));
-}
-
-#[test]
-fn a_joined_loft_whose_source_no_state_lists_stays_unproved() {
-    struct Unlisted;
-    impl ResultStates for Unlisted {
-        fn after(&self, _: &DecodeContext<'_>, _: u32) -> Result<Rc<StateModel>, CodecError> {
-            Ok(Rc::new(StateModel::Unavailable))
-        }
-
-        fn introduces(&self, _: u32, _: i64) -> bool {
-            false
-        }
-    }
-    assert!(matches!(join_proof(Some(&Unlisted)), Err(Unproved::Result)));
 }

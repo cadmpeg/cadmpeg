@@ -53,8 +53,6 @@ pub(crate) struct Operands {
     records: HashMap<(String, u32), Option<Operand>>,
     raw: HashMap<(String, u32), Option<[u8; 16]>>,
     lengths: HashMap<(String, u32), u64>,
-    /// The parameter each count integer variable is bound to, by segment token
-    /// and the ordinal of the count record.
     pub(super) count_bindings: HashMap<(String, u32), Option<crate::pmdc::PmDcReference>>,
 }
 
@@ -720,9 +718,6 @@ fn axis(
     })
 }
 
-/// The parameter that drives the count in the integer variable at `ordinal`,
-/// when a record binds it to a dimensionless parameter whose value is that
-/// count.
 pub(super) fn count_parameter(
     source: &PmDcPatternFeature,
     ordinal: u32,
@@ -944,9 +939,6 @@ fn fixed_extensions(source: &PmDcPatternFeature, count: u32) -> bool {
             .all(|(index, value)| *value == if index == 5 { count } else { 0 })
 }
 
-/// The seeds of a pattern placed at `placement`: its participants, when there
-/// is one and they are distinct features of the model history that stand
-/// before the pattern.
 pub(super) fn feature_seeds(
     source: &PmDcPatternFeature,
     history: &history::History,
@@ -969,8 +961,6 @@ pub(super) fn feature_seeds(
     (!seeds.is_empty()).then_some(Ok(seeds))
 }
 
-/// Whether the record that `reference` names is a feature record of a kind
-/// that a pattern can repeat.
 fn is_seed_record(
     source: &PmDcPatternFeature,
     reference: crate::pmdc::PmDcReference,

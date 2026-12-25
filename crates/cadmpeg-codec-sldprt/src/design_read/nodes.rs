@@ -41,16 +41,12 @@ pub(crate) struct Node {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Role {
     Sketch(Option<SketchId>),
-    /// A sketch that repeats the profile of the sketch feature it names.
     Dissected(FeatureId),
     SpatialSketch(Option<SpatialSketchId>),
     Block(Option<SketchId>),
     Instance {
-        /// The block definition's source, with its feature.
         block: Option<(u32, FeatureId)>,
-        /// The profile feature that owns the instance.
         host: Option<FeatureId>,
-        /// The stored insertion origin in model coordinates.
         origin: Option<FinitePoint3>,
         placement: Option<Transform>,
     },
@@ -59,7 +55,6 @@ pub(crate) enum Role {
     Revolve(Profile),
     Sweep {
         profile: Profile,
-        /// Whether the record states its path.
         path: bool,
     },
     LinearPattern,
@@ -71,13 +66,11 @@ pub(crate) enum Plane {
     Principal(PrincipalPlane),
     Placed {
         frame: OrthogonalPlaneFrame,
-        /// Whether the decoder constructs the u axis of `frame`.
         constructed: bool,
     },
     Offset {
         reference: Option<PlaneReference>,
         distance: Length,
-        /// The normal and the u axis that the plane stores.
         stored: Option<(Vector3, Vector3)>,
     },
 }
@@ -92,9 +85,7 @@ pub(crate) enum PlaneReference {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Profile {
     Unread,
-    /// The record that the feature names.
     Record(String),
-    /// The sketch of the profile stream that the feature encloses.
     Sketch(SketchId),
 }
 

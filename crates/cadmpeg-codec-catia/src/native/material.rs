@@ -58,7 +58,6 @@ pub(crate) fn stored_name<'c>(
 pub(crate) enum StoredDensity {
     Absent,
     Stated(PositiveReal),
-    /// The density has no reading, or two materials of the label differ in it.
     Unread,
 }
 
@@ -72,11 +71,8 @@ pub(crate) struct Rendering {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum StoredRendering {
-    /// The material has no rendering, or its rendering states no look.
     Absent,
     Stated(Box<Rendering>),
-    /// The rendering has no reading, or two materials of the label differ in
-    /// it.
     Unread,
 }
 
@@ -213,7 +209,6 @@ fn density<'n>(named: &NamedRecords<'n>, material: &NamedRecord<'n>) -> StoredDe
 enum Listed<T> {
     None,
     One(T),
-    /// The list has no reading, or holds several such members.
     Unread,
 }
 

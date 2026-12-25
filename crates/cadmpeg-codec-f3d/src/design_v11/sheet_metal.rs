@@ -18,7 +18,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection,
+    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -60,8 +60,6 @@ mod contour;
 mod reliefs;
 pub(super) mod seams;
 
-/// A rule record as the native record that names it repeats its values, with
-/// lengths in centimetres.
 struct StoredRule<'a> {
     name: Option<&'a str>,
     named_by: &'a str,
@@ -408,20 +406,16 @@ fn height_offset(owner: u32, source: &mut Source<'_>) -> Option<Dimension<Length
 
 struct EdgeFlange<'a> {
     edges: Vec<u32>,
-    /// Whether the scope stores an edge whose group is unread.
     unread_edge: bool,
     height: Option<u32>,
     angle: Option<u32>,
     radius: Option<f64>,
-    /// The scalar of the scope in millimetres.
     thickness_copy: Option<f64>,
     datum: Option<DesignSheetMetalHeightDatum>,
     position: Option<DesignBendPosition>,
     settings: Option<u32>,
-    /// The target group and the offset owner of a height up to an object.
     height_target: Option<(u32, u32)>,
     flipped: bool,
-    /// Whether the corners between the walls are mitered.
     mitered: Option<bool>,
     frame: Frame<'a>,
 }
@@ -1078,8 +1072,6 @@ fn length_option(value: Dimension<PositiveLength>) -> NativeOption {
     })
 }
 
-/// A contour flange. Where its record does not give the extent and the side of
-/// the sheet, or its profile does not read, its values are native options.
 pub(super) fn contour_flange(
     stored: Option<&DesignContourFlangeOperation>,
     source: &mut Source<'_>,
@@ -1310,60 +1302,78 @@ fn unread_group<O: MemberOrder>(
     }
 }
 
+/// The selection of the members of the group at `record`, or one with no read
+/// picks where the group does not read.
+fn stored_group(
+    record: Option<u32>,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> SetSelection {
+    let group = record
+        .and_then(|record| source.read.group_at(source.scope, record))
+        .filter(|group| !group.members().is_empty());
+    match group {
+        Some(group) => source.members(Some(group), operand),
+        None => unread_group(record, operand, source),
+    }
+}
+
+/// An unfold. Its bend group names both faces of each picked bend.
 pub(super) fn unfold(
     stored: Option<&DesignUnfoldOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
-    if let Some(stored) = stored {
+    if let Some(factor) = stored.and_then(|stored| stored.rule_k_factor.as_ref()) {
         native_options.insert(
-            cadmpeg_ir::codec_name!("f3d:unfold_all_bends"),
-            match stored.control.value {
-                value @ 0..=1 => {
-                    source.assume(
-                        F3dLossCode::UnfoldAllBendsFlagAssumed,
-                        format_args!("control {value} is read as the all-bends flag"),
-                    );
-                    NativeOption::Bool(Dimension::Literal(value == 1))
-                }
-                value => NativeOption::Integer(Dimension::Literal(i64::from(value))),
-            },
+            cadmpeg_ir::codec_name!("f3d:unfold_k_factor"),
+            NativeOption::Real(Dimension::Literal(factor.value)),
         );
-        if let Some(factor) = &stored.rule_k_factor {
-            if stored.rule_reference_assumed {
-                source.assume(
-                    F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
-                    "the one registered rule before the settings tail is read as the linked rule",
-                );
-            }
-            native_options.insert(
-                cadmpeg_ir::codec_name!("f3d:unfold_k_factor"),
-                NativeOption::Real(Dimension::Literal(factor.value)),
-            );
-            if stored.rule_values_assumed {
-                source.assume(
-                    F3dLossCode::UnfoldMaterialScalarFactorAssumed,
-                    "the material scalar of the linked version-0 rule is read as the neutral-axis factor",
-                );
-            }
-        } else {
-            source.unstated("the neutral-axis factor");
-        }
+    } else if stored.is_some() {
+        source.unstated("the neutral-axis factor");
     } else {
         source.unstated("the operation frame");
     }
-    if stored.is_some() {
-        source.assume(
-            F3dLossCode::UnfoldSelectionSlotsAssumed,
-            "the stationary and bend groups are read from their stored slot order",
-        );
+    if let Some(stored) = stored.filter(|stored| stored.rule_k_factor.is_some()) {
+        if stored.rule_reference_assumed {
+            source.assume(
+                F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
+                "the one registered rule before the settings tail is read as the linked rule",
+            );
+        }
+        if stored.rule_values_assumed {
+            source.assume(
+                F3dLossCode::UnfoldMaterialScalarFactorAssumed,
+                "the material scalar of the linked version-0 rule is read as the neutral-axis factor",
+            );
+        }
     }
     let fixed = stored.map(|stored| stored.stationary_group.value);
-    let bends = stored.map(|stored| stored.bend_group.value);
+    let fixed = stored_group(fixed, "the stationary face", source);
+    let bends = match stored.map(|stored| stored.control.value) {
+        Some(1) => {
+            source.assume(
+                F3dLossCode::UnfoldAllBendsFlagAssumed,
+                "control 1 is read as the all-bends flag (SM-02)",
+            );
+            BendSet::All
+        }
+        control => {
+            if let Some(control) = control.filter(|control| *control != 0) {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("f3d:unfold_all_bends"),
+                    NativeOption::Integer(Dimension::Literal(i64::from(control))),
+                );
+                source.unstated("the all-bends control");
+            }
+            let bends = stored.map(|stored| stored.bend_group.value);
+            BendSet::Selected(stored_group(bends, "the bends", source))
+        }
+    };
     sheet_metal(
         SheetMetalKind::Unfold {
-            fixed: Some(unread_group(fixed, "the stationary face", source)),
-            bends: Some(BendSet::Selected(unread_group(bends, "the bends", source))),
+            fixed: Some(fixed),
+            bends: Some(bends),
         },
         native_options,
     )

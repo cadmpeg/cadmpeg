@@ -56,7 +56,6 @@ fn messages(records: &[Located<Payload>], rule: bool) -> Vec<String> {
 fn a_typed_record_names_its_stored_record_once_and_only_stored_records() {
     let unresolved = "Inventor PmDc test-record record or reference does not resolve";
     let repeated = "Inventor native data repeats a Inventor PmDc test record";
-    // A null reference, a reference to the last record and a qualified one.
     for reference in [0, 2, 0x8000_0002] {
         assert!(messages(&[typed(TYPE, "segment", 0, reference)], true).is_empty());
     }

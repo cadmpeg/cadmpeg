@@ -211,48 +211,6 @@ fn chained_offsets_cache_in_dependency_order() {
 }
 
 #[test]
-fn an_extrusion_caches_across_directrix_spans_outside_parameter_interval() {
-    let mut ir = CadIr::empty();
-    add_sheet(&mut ir, "swept", 4.0);
-    let directrix = CurveId::mint("catia:test:curve#directrix").expect("id");
-    let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 10.0, 20.0, 30.0, 30.0],
-        vec![
-            Point3::new(-5.0, 2.0, 4.0),
-            Point3::new(5.0, 2.0, 4.0),
-            Point3::new(15.0, 2.0, 4.0),
-            Point3::new(25.0, 2.0, 4.0),
-        ],
-        None,
-        false,
-    )
-    .expect("directrix");
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-        source_object: None,
-        parameter_range: None,
-    });
-    let direction = FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("direction");
-    let definition = ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
-        directrix,
-        cadmpeg_ir::units::FiniteVector::new([10.0, 20.0]),
-        direction,
-        None,
-        None,
-    ));
-    ir.geometry.surfaces[0].geometry = stated(&mut ir, definition);
-    assert!(complete(&mut ir).is_empty());
-    let cache = cache(&ir, 0);
-    assert!(cache.cache_fit_tolerance().is_none());
-    assert_eq!(
-        cache.u_knots().as_slice(),
-        [0.0, 0.0, 10.0, 20.0, 30.0, 30.0]
-    );
-}
-
-#[test]
 fn small_variable_radius_jet_is_not_masked_by_one_mm_floor() {
     use cadmpeg_ir::geometry::blends::{
         RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,

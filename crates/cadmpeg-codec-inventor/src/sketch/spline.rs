@@ -77,9 +77,6 @@ fn curve(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineCurve
     Ok(curve)
 }
 
-/// The curve tail: one reference list, or a gate pair whose gate `1, 0`
-/// stores two reference lists. The form is read from the bytes: a list starts
-/// with the type-2 marker word, a gate with its count word.
 fn spline_tail(cursor: &mut Cursor<'_>) -> Result<SplineTail, CodecError> {
     if cursor.peek_u32("spline tail marker")? == LIST_MARKER_WORD {
         return Ok(SplineTail::List {

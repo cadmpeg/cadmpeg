@@ -125,14 +125,10 @@ struct Run {
 /// The pass and record that emitted each row of each arena of a graph.
 #[derive(Clone)]
 pub struct RowOrder {
-    /// The pass of the last mark.
     pass: Pass,
-    /// The order of the rows emitted since the last mark.
     key: u64,
-    /// The number of rows of each arena at the last mark.
     lens: [usize; ARENAS],
     runs: [Vec<Run>; ARENAS],
-    /// Whether an arena lost rows that an earlier mark counted.
     broken: bool,
 }
 
@@ -421,17 +417,11 @@ pub struct Decoded {
 }
 
 struct Unit {
-    /// The resource operations of its decode.
     trace: Rc<DecodeTrace>,
     stats: Stats,
-    /// Sorted record slot indices (`record.index`) of this unit's records.
     slots: Vec<usize>,
-    /// Bitmask of arenas (`0..ARENAS`) this unit emitted rows into.
     arenas_mask: u64,
-    /// Minimum run key per touched arena `(arena_idx, min_key)`.
     arena_min_keys: Box<[(u8, u64)]>,
-    /// Whether a record of the unit refers to a slot that its table does
-    /// not hold, which a later table may fill.
     open: bool,
 }
 
@@ -630,85 +620,23 @@ impl TraceSummary {
     }
 }
 
-type KindCounts<'a> = (&'a mut BTreeMap<String, usize>, &'a BTreeMap<String, usize>);
-
-fn kind_counts<'a>(dst: &'a mut Stats, src: &'a Stats) -> [KindCounts<'a>; 5] {
-    [
-        (
-            &mut dst.missing_face_surface_kinds,
-            &src.missing_face_surface_kinds,
-        ),
-        (&mut dst.unknown_surface_kinds, &src.unknown_surface_kinds),
-        (&mut dst.procedural_curve_kinds, &src.procedural_curve_kinds),
-        (&mut dst.undecoded_pcurve_kinds, &src.undecoded_pcurve_kinds),
-        (&mut dst.other_record_kinds, &src.other_record_kinds),
-    ]
-}
-
-fn stats_add(dst: &mut Stats, src: &Stats) {
-    dst.mesh_surface_faces += src.mesh_surface_faces;
-    dst.nurbs_surfaces += src.nurbs_surfaces;
-    dst.nurbs_curves += src.nurbs_curves;
-    dst.partial_procedural_supports += src.partial_procedural_supports;
-    dst.helix_axes_assumed += src.helix_axes_assumed;
-    for (target, source) in kind_counts(dst, src) {
-        for (kind, count) in source {
-            *target.entry(kind.clone()).or_default() += count;
-        }
-    }
-}
-
-fn stats_sub(dst: &mut Stats, src: &Stats) {
-    dst.mesh_surface_faces -= src.mesh_surface_faces;
-    dst.nurbs_surfaces -= src.nurbs_surfaces;
-    dst.nurbs_curves -= src.nurbs_curves;
-    dst.partial_procedural_supports -= src.partial_procedural_supports;
-    dst.helix_axes_assumed -= src.helix_axes_assumed;
-    for (target, source) in kind_counts(dst, src) {
-        for (kind, count) in source {
-            if let std::collections::btree_map::Entry::Occupied(mut entry) =
-                target.entry(kind.clone())
-            {
-                if *entry.get() <= *count {
-                    entry.remove();
-                } else {
-                    *entry.get_mut() -= count;
-                }
-            }
-        }
-    }
-}
-
 /// The units of the last record table of one stream that a decode by unit
 /// read, and the rows of its graph.
 pub struct StreamUnits {
-    /// The record revisions of the table, in slot order.
     records: Vec<Held>,
-    /// The unit of each of `records`.
     labels: Vec<usize>,
-    /// Persistent slot-to-position map over `records`.
     slot_to_pos: PersistentSlotIndex,
     units: Vec<Option<Unit>>,
-    /// The labels of `units` that hold no unit.
     free: Vec<usize>,
-    /// Unit labels whose `open` flag is true.
     open_units: Vec<usize>,
-    /// Epoch-stamped broken-unit marks (`broken_marks[label] == epoch`).
     broken_marks: Vec<u32>,
     epoch: u32,
-    /// Additive trace totals across live units with purely additive traces.
     clean_trace_totals: TraceSummary,
-    /// Live units whose trace cannot be summarized additively.
     complex_units: BTreeSet<usize>,
-    /// Sum of `Stats` across live units.
     clean_stats: Stats,
-    /// The rows of the table's graph, while the caller keeps it.
     graph: Option<AsmBrep>,
-    /// The runs of the rows of each arena of the graph, in order.
     runs: [Vec<Run>; ARENAS],
-    /// Reusable scratch storage for record-table splicing.
     scratch_records: Vec<Held>,
-    /// Reusable scratch storage for unit-label splicing.
     scratch_labels: Vec<usize>,
 }
 
@@ -1074,74 +1002,6 @@ fn prune_and_merge_tail<T>(
         new_runs,
         stale,
     })
-}
-
-#[cfg(test)]
-fn flatten_segments(segments: &[TailSegment]) -> Vec<u32> {
-    let mut out = Vec::new();
-    for seg in segments {
-        match seg {
-            TailSegment::Copy { old_start, len } => {
-                out.extend(*old_start..*old_start + *len);
-            }
-            TailSegment::Rows(rows) => {
-                out.extend_from_slice(rows);
-            }
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-fn prune_and_merge<T>(
-    last_rows: Vec<T>,
-    last_runs: Vec<Run>,
-    clean: &[bool],
-    decoded: Vec<(usize, Vec<T>, Vec<Run>)>,
-) -> Result<(Merged<T>, Merged<T>), CodecError> {
-    if decoded.is_empty()
-        && last_runs.iter().all(|run| {
-            clean
-                .get(index_from_u32(run.unit))
-                .copied()
-                .unwrap_or(false)
-        })
-        && last_runs
-            .iter()
-            .map(|run| index_from_u32(run.len))
-            .sum::<usize>()
-            == last_rows.len()
-    {
-        let total_u32 = u32::try_from(last_rows.len())
-            .map_err(|_| malformed("an ASM graph holds more rows than its origins count"))?;
-        return Ok((
-            Merged {
-                rows: last_rows,
-                origins: (0..total_u32).collect(),
-                runs: last_runs,
-            },
-            Merged::empty(),
-        ));
-    }
-    let mut out_rows = Vec::new();
-    let mut out_runs = Vec::new();
-    let spliced = prune_and_merge_tail(
-        &mut out_rows,
-        &mut out_runs,
-        last_rows,
-        last_runs,
-        0,
-        |unit| clean.get(unit).copied().unwrap_or(false),
-        decoded,
-    )?;
-    Ok((
-        Merged {
-            rows: out_rows,
-            origins: flatten_segments(&spliced.segments),
-            runs: out_runs,
-        },
-        spliced.stale,
-    ))
 }
 
 #[cfg(test)]
@@ -2045,7 +1905,7 @@ impl StreamUnits {
                 } else {
                     self.complex_units.remove(&label);
                 }
-                stats_sub(&mut self.clean_stats, &unit.stats);
+                self.clean_stats.remove(&unit.stats);
             }
         }
 
@@ -2591,7 +2451,7 @@ impl StreamUnits {
             } else {
                 self.complex_units.insert(label);
             }
-            stats_add(&mut self.clean_stats, &unit.stats);
+            self.clean_stats.merge(&unit.stats);
             if unit.open {
                 self.open_units.push(label);
             }

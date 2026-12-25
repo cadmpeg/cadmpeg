@@ -4,7 +4,6 @@ use cadmpeg_core::{decode::ParseError, CodecError};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Error {
-    /// Bytes that break the bundle form.
     #[error("{0}")]
     Decode(String),
     /// An intact version 1 bundle that the reader does not decode, with the

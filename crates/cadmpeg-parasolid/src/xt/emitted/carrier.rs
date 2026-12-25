@@ -162,7 +162,6 @@ pub struct IntersectionCarrier {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Support<'a> {
-    /// A surface carrier; the pcurve is in the IR's parameters of it.
     Surface(&'a SurfaceGeometry),
 }
 

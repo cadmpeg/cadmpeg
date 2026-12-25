@@ -557,14 +557,6 @@ pub(crate) fn decoded_group_keys(groups: &[DesignConstructionOperandGroup]) -> D
         .collect()
 }
 
-/// Settle the fillet sets of each scope against the radius groups that the
-/// order of the owners gives. The radius-law and `TangencyWeight` parameters
-/// of a set apply to its groups, so a group that differs takes them. A set
-/// names its edge group alone; its face group is the group that had the
-/// parameters of the edge group. A set list that names an edge group outside
-/// the decoded construction-operand groups of its scope is cleared, unless its
-/// laws project without the group. Returns the scopes with a group that
-/// differed.
 pub(crate) fn settle_fillet_sets(
     scopes: &mut [DesignParameterScope],
     decoded_groups: &DecodedGroupKeys,

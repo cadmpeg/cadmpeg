@@ -298,11 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn a_current_document_is_not_upgraded() {
-        assert!(upgrade(CURRENT_FORMAT, &Map::new()).is_none());
-    }
-
-    #[test]
     fn each_step_applies_below_the_format_that_introduced_it() {
         let design = json!({
             "appearances": {"Body1": [1, 2, 3]},

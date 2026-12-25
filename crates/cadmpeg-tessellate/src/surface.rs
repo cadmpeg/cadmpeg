@@ -62,7 +62,6 @@ pub(crate) struct Carrier<'t, 'ir> {
     pub(crate) work: &'t WorkBudget,
     pub(crate) admission: EvaluationAdmission<'t, 't>,
     evaluator: ModelSurfaceEvaluator<'t, 'ir>,
-    /// The solved geometry, when the carrier has one.
     solved: Option<&'ir SolvedSurfaceGeometry>,
     analytic: Option<&'ir SolvedSurfaceGeometry>,
     pub(crate) periods: [Option<f64>; 2],
@@ -71,11 +70,8 @@ pub(crate) struct Carrier<'t, 'ir> {
     pub(crate) normal_sign: f64,
     pub(crate) apex: Option<f64>,
     pub(crate) pole_circles: Vec<f64>,
-    /// The swept directrix of a procedural carrier with no bounded domain.
     sweep: Option<Sweep<'ir>>,
-    /// Surface points already evaluated, by the bits of their parameters.
     points: RefCell<HashMap<[u64; 2], Option<Point3>, FastBuildHasher>>,
-    /// Surface partials already evaluated, by the bits of their parameters.
     partials: RefCell<HashMap<[u64; 2], Option<SurfacePartials>, FastBuildHasher>>,
 }
 
@@ -104,9 +100,7 @@ impl Sweep<'_> {
 
 #[derive(Clone, Copy)]
 enum Motion {
-    /// `S(u, v) = C(u) + v·direction`.
     Linear { direction: Vector3 },
-    /// `S(u, v)` turns `C(v)` by the angle `u` about the axis.
     Revolution { origin: Point3, axis: Vector3 },
 }
 

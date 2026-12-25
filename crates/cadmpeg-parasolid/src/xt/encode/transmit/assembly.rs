@@ -30,13 +30,9 @@ const UNCLASSIFIED_TRANSFORM: u32 = 0;
 
 #[derive(Default)]
 pub(super) struct PartIndices {
-    /// ASSEMBLY identity by structure index.
     assemblies: Vec<u32>,
-    /// INSTANCE identities by ASSEMBLY, in chain order.
     instances: Vec<Vec<u32>>,
-    /// TRANSFORM identities by ASSEMBLY and INSTANCE.
     transforms: Vec<Vec<Option<u32>>>,
-    /// The INSTANCEs that place each part, in stream order.
     of_part: BTreeMap<PartTarget, Vec<u32>>,
 }
 

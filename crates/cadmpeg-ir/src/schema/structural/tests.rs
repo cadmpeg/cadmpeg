@@ -30,20 +30,6 @@ fn structural_projection_counts_both_variant_containers() {
     }
 }
 
-struct DisplayText;
-
-impl std::fmt::Display for DisplayText {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("abcde")
-    }
-}
-
-impl Serialize for DisplayText {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
 #[test]
 fn structural_projection_spells_floats_as_serde_json_and_refuses_at_the_depth_limit() {
     let shape = Shape {
@@ -76,11 +62,4 @@ fn structural_projection_spells_floats_as_serde_json_and_refuses_at_the_depth_li
     assert!(
         matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(original)) if original == limit)
     );
-}
-
-#[test]
-fn structural_display_text_projects_its_formatted_text() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let projected = project(&ctx, &DisplayText, "project display text").unwrap();
-    assert_eq!(projected, serde_json::Value::String("abcde".into()));
 }

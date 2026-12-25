@@ -261,6 +261,7 @@ pub(crate) fn decode_face_operands(
         let is_bend_stationary = matches!(
             scope.kind(),
             crate::records::feature::scope::DesignFeatureKind::Bend
+                | crate::records::feature::scope::DesignFeatureKind::Unfold
                 | crate::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
         ) && group.role() == DesignOperandRole::ROLE_0X10;
         let is_rip_face = scope.kind() == crate::records::feature::scope::DesignFeatureKind::Rip
@@ -535,8 +536,6 @@ pub(crate) fn decode_face_operands(
                 | crate::records::feature::scope::DesignFeatureKind::WorkAxis
         )
         .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
-        // Of the direct references of a circular pattern, its axis alone can
-        // select a face.
         let circular =
             design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern);
         let axis_selection = scope

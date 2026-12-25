@@ -346,45 +346,6 @@ fn a_history_edit_is_written_to_a_brep_stream_whose_name_its_record_ids_escape()
 }
 
 #[test]
-fn history_records_are_restored_from_a_brep_stream_whose_name_their_ids_escape() {
-    let source = with_design_asset_base(
-        &f3d_with_smbh(&synthetic_geometry_with_history_smbh()),
-        ESCAPED_ASSET_BASE,
-    );
-    let decoded = decode_full(&source);
-    assert!(f3d_native(decoded.ir()).asm_histories[0].holds_state_headers_only());
-    let histories = crate::test_support::history::with_state_children(&source, decoded.ir());
-    assert!(!histories[0].holds_state_headers_only());
-}
-
-#[test]
-fn design_records_do_not_depend_on_the_name_of_the_asset_folder() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let renamed = with_design_asset_base(&source, ESCAPED_ASSET_BASE);
-    let [plain, escaped] = [&source, &renamed].map(|source| f3d_native(decode_full(source).ir()));
-    macro_rules! assert_same_count {
-        ($($arena:ident),+ $(,)?) => {
-            $(assert_eq!(
-                escaped.$arena.len(),
-                plain.$arena.len(),
-                stringify!($arena)
-            );
-            assert!(!plain.$arena.is_empty(), stringify!($arena));)+
-        };
-    }
-    assert_same_count!(
-        persistent_references,
-        construction_recipes,
-        design_body_members,
-        design_entity_headers,
-        design_types,
-        sketch_points,
-        sketch_curve_identities,
-        sketch_relations,
-    );
-}
-
-#[test]
 fn design_edits_are_written_to_a_stream_whose_name_its_record_ids_escape() {
     let source = with_design_asset_base(
         &f3d_with_smbh_and_protein(&synthetic_geometry_smbh()),

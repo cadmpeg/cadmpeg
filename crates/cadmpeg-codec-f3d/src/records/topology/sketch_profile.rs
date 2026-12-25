@@ -397,7 +397,6 @@ pub(crate) struct DesignSketchProfileAtomicRegion {
     pub(crate) loops: Vec<DesignSketchProfileRegion>,
 }
 
-// Serde requires `skip_serializing_if` predicates to borrow the field.
 fn is_false<T: Copy + Into<bool>>(value: &T) -> bool {
     !(*value).into()
 }
@@ -430,8 +429,6 @@ impl DesignSketchProfileRegionSelection {
         Some(rings)
     }
 
-    /// The exterior loops of each selected region that has atomic regions and
-    /// states more than one exterior loop, each loop once.
     pub(crate) fn exteriors_beside_atomic_regions(&self) -> Vec<&DesignSketchProfileRegion> {
         self.selected_regions()
             .into_iter()
@@ -453,7 +450,6 @@ impl DesignSketchProfileRegionSelection {
             .collect()
     }
 
-    /// The members of the selected and the atomic regions.
     fn members(&self) -> impl Iterator<Item = &DesignSketchProfileRegionMember> {
         self.regions
             .iter()

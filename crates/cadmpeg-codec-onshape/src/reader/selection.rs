@@ -19,7 +19,6 @@ pub(super) struct Picked {
 pub(super) enum Profile {
     Sketch(SketchId),
     Entities(Entities),
-    /// Trimmed regions of one sketch.
     Regions {
         sketch: SketchId,
         regions: Vec<TrimmedRegion>,

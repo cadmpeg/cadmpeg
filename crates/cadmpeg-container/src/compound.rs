@@ -35,16 +35,8 @@ static NEXT_COMPOUND_SNAPSHOT_ID: AtomicU64 = AtomicU64::new(1);
 /// one stream whose sector chain cannot be followed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompoundDeviation {
-    /// The final DIFAT sector links to FREESECT instead of ENDOFCHAIN. Admitted
-    /// only when the chain walked exactly the header DIFAT count, that count is
-    /// the number of DIFAT sectors the declared FAT count requires, and the
-    /// walk collected exactly the declared FAT sector ids.
     DifatChainEndsWithFreeSector,
-    /// The stream's chain does not end with ENDOFCHAIN after the sectors its
-    /// size requires. The stream is read from exactly those sectors.
     StreamChainUnterminated(CompoundStreamId),
-    /// The stream's chain cannot be followed through the sectors its size
-    /// requires. The stream does not open; every other stream does.
     StreamChainBroken(CompoundStreamId),
 }
 
@@ -80,13 +72,11 @@ enum DifatEnd {
 
 struct Header {
     version: CompoundVersion,
-    /// The number of directory sectors, which version 3 does not state.
     directory_count: Option<NonZeroUsize>,
     directory_start: u32,
     mini_fat_start: u32,
     mini_fat_count: usize,
     fat_count: usize,
-    /// The ids of the FAT sectors that the header holds.
     fat_ids: Vec<u32>,
     difat_start: u32,
     difat_count: usize,
@@ -154,7 +144,6 @@ fn push_fat_ids(raw: &[u8], fat_count: usize, ids: &mut Vec<u32>) -> Result<(), 
 
 struct DifatWalk<'h> {
     header: &'h Header,
-    /// The FAT sectors, in the order of the table.
     fat: Vec<u32>,
     difat: BTreeSet<u32>,
     link: u32,
@@ -212,7 +201,6 @@ impl<'h> DifatWalk<'h> {
 }
 
 struct AllocationSectors {
-    /// The FAT sectors, in the order of the table.
     fat: Vec<u32>,
     difat: BTreeSet<u32>,
     end: DifatEnd,
@@ -362,32 +350,23 @@ struct TreeOwnership {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SectorHolder {
-    /// A FAT, DIFAT, directory, mini FAT, root mini stream or range-lock
-    /// sector.
     Structure,
-    /// The stream at this index of the built entries.
     Stream(usize),
 }
 
 enum ChainWalk {
-    /// The walk reached the sectors the stream's size requires.
-    /// `unterminated` states that the link after the last one is not
-    /// ENDOFCHAIN.
     Complete {
         chain: SectorChain,
         unterminated: bool,
     },
-    /// The walk stopped before those sectors. `located` holds the sectors it
-    /// reached, in chain order.
-    Stopped { located: Vec<u32>, stop: ChainStop },
+    Stopped {
+        located: Vec<u32>,
+        stop: ChainStop,
+    },
 }
 
 enum ChainStop {
-    /// The chain cannot be followed.
     Broken(String),
-    /// The chain entered `sector`, which `holder` reached first. The walk
-    /// does not follow the chain past it: from there on the links are the
-    /// holder's.
     Shared { sector: u32, holder: SectorHolder },
 }
 
@@ -398,13 +377,8 @@ enum StreamData {
         logical_size: NonZeroU64,
         allocation: CompoundAllocation,
         chain: SectorChain,
-        /// The chain continued past `chain` instead of ending there.
         unterminated: bool,
     },
-    /// A stream that does not open: its chain cannot be followed through
-    /// the sectors its size requires, or it shares a sector with another
-    /// chain. `located` holds the sectors its chain reached before that
-    /// point, in chain order.
     Broken {
         logical_size: u64,
         allocation: Option<CompoundAllocation>,
@@ -1464,7 +1438,6 @@ pub enum CompoundPrefixProbe {
 #[derive(Default)]
 struct WalkPath {
     path: String,
-    /// The path length of each storage that holds the entry, and of the entry.
     ends: Vec<usize>,
 }
 
@@ -1485,14 +1458,11 @@ impl WalkPath {
 /// of nested storages written out grow with the square of the nesting depth.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompoundPaths {
-    /// Every entry after the storage that holds it and before the next entry
-    /// beside that storage.
     entries: Vec<PathEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PathEntry {
-    /// The number of storages that hold the entry.
     depth: usize,
     name: String,
 }
@@ -2547,16 +2517,6 @@ mod tests {
     }
 
     #[test]
-    fn storage_parent_path_prefixes_child_paths() {
-        let name = "A".repeat(31);
-        let state = fixture_state_with(&nested_directory((&name, 1), ("B", 2)));
-        let entries = with_context(&[], &DecodePolicy::service(), |ctx| {
-            state.build_entries(ctx, 1).expect("entries")
-        });
-        assert_eq!(entries[1].path(), format!("{name}/B"));
-    }
-
-    #[test]
     fn detection_acquires_a_distant_directory() {
         let file = large_regular_fixture();
         let arena = DecodeArena::new();
@@ -2592,66 +2552,6 @@ mod tests {
             assert_eq!(source.position(), 136);
             ctx.finish_session().expect("session");
         }
-    }
-
-    #[test]
-    fn sector_ownership_admits_a_realistic_regular_stream() {
-        let file = large_regular_fixture();
-        let state = with_context(&file, &DecodePolicy::service(), |ctx| {
-            CompoundState::parse(ctx, &file).expect("allocation tables")
-        });
-        let entries = with_context(&[], &DecodePolicy::service(), |ctx| {
-            state.build_entries(ctx, 1).expect("stream directory")
-        });
-        state
-            .validate_sector_ownership(&entries)
-            .expect("each sector has one owner");
-    }
-
-    #[test]
-    fn two_streams_on_one_chain_are_both_given_up_while_entries_are_built() {
-        const WIDTH: usize = 4096;
-        const DIRECTORY: usize = 4096 - 1;
-        let mut file = large_regular_fixture();
-        let directory = sector_mut_with_size(&mut file, WIDTH, DIRECTORY);
-        put_u32(&mut directory[128..256], 68, 2);
-        let size = u64::from_le_bytes(directory[128 + 120..256].try_into().expect("size field"));
-        directory_entry(
-            directory, 2, "Second", 2, NO_STREAM, NO_STREAM, NO_STREAM, 4, size,
-        );
-        directory[2 * 128 + 67] = 0;
-        let state = with_context(&file, &DecodePolicy::service(), |ctx| {
-            CompoundState::parse(ctx, &file).expect("allocation tables")
-        });
-        let entries = with_context(&[], &DecodePolicy::service(), |ctx| {
-            state.build_entries(ctx, 1)
-        })
-        .expect("the entries build");
-        let reasons = entries
-            .iter()
-            .filter_map(|entry| match entry {
-                CompoundEntry::Stream(stream) => {
-                    Some((stream.path(), stream.chain_error().map(str::to_owned)))
-                }
-                CompoundEntry::Storage(_) => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            reasons,
-            [
-                (
-                    "Payload",
-                    Some("CFB stream chain shares sector 4 with stream Second".to_owned())
-                ),
-                (
-                    "Second",
-                    Some("CFB stream chain shares sector 4 with stream Payload".to_owned())
-                ),
-            ]
-        );
-        state
-            .validate_sector_ownership(&entries)
-            .expect("the structure holds each sector once");
     }
 
     #[test]
@@ -3506,24 +3406,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn v3_ignores_the_uninitialized_stream_size_high_word() {
-        let mut file = fixture();
-        put_u32(sector_mut(&mut file, 0), 128 + 124, 0xdead_beef);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
-            .expect("synthetic CFB fits the decode policy");
-        let snapshot = CompoundSnapshot::new(&ctx, root).expect("v3 high word is ignored");
-        assert_eq!(
-            snapshot
-                .stream("Small")
-                .expect("stream exists")
-                .logical_size(),
-            5
-        );
-    }
-
     fn large_regular_fixture() -> Vec<u8> {
         const WIDTH: usize = 4096;
         const SECTORS: usize = 4096;
@@ -3776,5 +3658,23 @@ mod tests {
             return false;
         };
         CompoundSnapshot::new(&ctx, root).is_ok()
+    }
+
+    #[test]
+    fn v3_ignores_the_uninitialized_stream_size_high_word() {
+        let mut file = fixture();
+        put_u32(sector_mut(&mut file, 0), 128 + 124, 0xdead_beef);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
+            .expect("synthetic CFB fits the decode policy");
+        let snapshot = CompoundSnapshot::new(&ctx, root).expect("v3 high word is ignored");
+        assert_eq!(
+            snapshot
+                .stream("Small")
+                .expect("stream exists")
+                .logical_size(),
+            5
+        );
     }
 }

@@ -73,7 +73,6 @@ fn solidcraft_to_freecad() {
     verify_pad(&convert(dir.path(), "pad.sc", "converted.FCStd"));
 }
 
-/// Two infinite lines that one point holds together leave the pad as it is.
 #[test]
 fn solidcraft_infinite_lines_to_freecad() {
     let mut ir = source_less();

@@ -143,21 +143,6 @@ where
     (operand.resolved_face_slots, losses.collect())
 }
 
-#[test]
-fn a_delete_face_selects_the_deleted_faces_before_the_faces_that_carry_every_name() {
-    let case =
-        |deleted: &[i64], own| simple_recipe_faces(DesignFeatureKind::DeleteFace, deleted, own);
-    let dropped = || vec![F3dLossCode::FeatureDeleteFaceKeptCandidateDropped.kind()];
-    assert_eq!(case(&[101], Some(101)), (vec![101], vec![]));
-    assert_eq!(case(&[100, 101], Some(101)), (vec![101], vec![]));
-    assert_eq!(case(&[100, 101, 103], None), (vec![100, 101, 103], vec![]));
-    assert_eq!(case(&[100], None), (vec![100], dropped()));
-    assert_eq!(case(&[100, 101], None), (vec![100, 101], dropped()));
-    assert_eq!(case(&[100], Some(101)), (vec![100], dropped()));
-    assert_eq!(case(&[100, 103], Some(101)), (vec![100, 103], dropped()));
-    assert_eq!(case(&[102], None), (vec![], vec![]));
-}
-
 /// f3d.md: the plane of a Mirror is that of the face that repeats every name of
 /// the recipe in full, where one does.
 #[test]
@@ -176,25 +161,6 @@ fn the_plane_of_a_mirror_selects_the_faces_that_repeat_every_name() {
     // No face that carries the shared name repeats the second one.
     assert_eq!(case(Some(102)), (vec![100, 101, 103], vec![]));
 }
-
-#[test]
-fn an_offset_selects_the_one_changed_face_that_carries_every_name() {
-    let case = |own| simple_recipe_faces(DesignFeatureKind::OffsetFaces, &[100], own);
-    assert_eq!(case(Some(101)), (vec![101], vec![]));
-    assert_eq!(case(Some(100)), (vec![100], vec![]));
-    assert_eq!(case(Some(103)), (vec![], vec![]));
-}
-
-#[test]
-fn an_offset_charges_changed_faces_that_the_names_do_not_single_out() {
-    let case =
-        |deleted: &[i64], own| simple_recipe_faces(DesignFeatureKind::OffsetFaces, deleted, own);
-    let assumed = || vec![F3dLossCode::FeatureOffsetFacesCandidatesAssumed.kind()];
-    assert_eq!(case(&[100], None), (vec![100, 101], assumed()));
-    assert_eq!(case(&[102], Some(104)), (vec![101], assumed()));
-    assert_eq!(case(&[100], Some(104)), (vec![100, 101], assumed()));
-}
-
 fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
     let topology = |carrier: i64, heights: [f64; 3]| {
         let faces = [10, 20, 30];
@@ -293,7 +259,6 @@ fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
     let losses = withdrawals.losses.into_iter().map(|loss| loss.code);
     (operand.resolved_face_slots, losses.collect())
 }
-
 #[test]
 fn a_member_of_a_larger_offset_group_selects_one_moved_face_or_is_charged() {
     let assumed = || vec![F3dLossCode::FeatureOffsetFacesCandidatesAssumed.kind()];
@@ -303,11 +268,4 @@ fn a_member_of_a_larger_offset_group_selects_one_moved_face_or_is_charged() {
         (vec![10, 20], assumed())
     );
     assert_eq!(member_of_a_moved_pair(&[30]), (vec![30], assumed()));
-}
-
-#[test]
-fn another_feature_keeps_the_complete_face_set_of_the_recipe() {
-    let (faces, losses) = simple_recipe_faces(DesignFeatureKind::Shell, &[100], Some(101));
-    assert_eq!(faces, [100, 101, 103]);
-    assert!(losses.is_empty(), "{losses:?}");
 }

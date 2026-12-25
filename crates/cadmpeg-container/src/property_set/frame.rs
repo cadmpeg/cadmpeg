@@ -19,7 +19,6 @@ pub struct PropertySetStream<'a> {
     pub system_identifier: u32,
     /// The stated class identifier, in stored byte order.
     pub clsid: [u8; 16],
-    /// The section entries.
     list: View<'a>,
 }
 
@@ -110,7 +109,6 @@ impl<'a> PropertySetStream<'a> {
 pub struct Section<'a> {
     /// The section, as long as it states.
     pub view: View<'a>,
-    /// The property entries.
     list: View<'a>,
 }
 
@@ -246,7 +244,6 @@ impl<'a> Section<'a> {
 #[derive(Debug)]
 pub struct Slots<'a> {
     section: View<'a>,
-    /// The offset and the property of each value, by offset.
     order: Vec<(u32, u32)>,
     /// Whether the property list has the same order.
     pub in_order: bool,

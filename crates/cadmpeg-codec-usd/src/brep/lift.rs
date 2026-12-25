@@ -193,7 +193,6 @@ fn bezier_point(coefficients: &[[f64; 4]], s: f64) -> Option<[f64; 3]> {
 struct Composition<'a> {
     surface: &'a NurbsSurfaceRecord,
     curve: &'a Nurbs<2>,
-    /// The pcurve weight, or `None` when every weight of both is one.
     weight: Option<Nurbs<1>>,
 }
 

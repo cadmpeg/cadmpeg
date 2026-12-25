@@ -12,7 +12,6 @@ use crate::design::construction::{
     InputReference, InputRole, PlaneValue, PostStep, Relation, Subject,
 };
 use crate::design::dimension::Dimension;
-use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use crate::design::ids::ParameterId;
 use crate::design::ops::shared::{RunSides, Spacing, UpToFill};
 use crate::design::options::SymmetricMeasure;
@@ -201,14 +200,6 @@ pub(in crate::design::ops) fn solid_output() -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Sheet {}),
         boolean: Some(Boolean::NewBody {}),
-    }
-}
-
-pub(in crate::design::ops) fn expression() -> Expression {
-    Expression::Source {
-        dialect: ExpressionDialect::Inventor,
-        tokens: vec![ExpressionToken::Text("2 * μ".to_owned())],
-        unplaced: Vec::new(),
     }
 }
 
