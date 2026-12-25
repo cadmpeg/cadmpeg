@@ -775,42 +775,6 @@ impl DesignScopeTailFlags {
         )
     }
 
-    /// The loss notes of the assumptions under which the feature that
-    /// `subject` names is read from these flags. `stateless` tells whether the
-    /// feature commits no history state (f3d.md §3.1, "In every form, the state
-    /// bytes").
-    #[cfg(test)]
-    pub(crate) fn assumption_notes(
-        &self,
-        subject: &str,
-        stateless: bool,
-    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        use crate::loss::F3dLossCode;
-        let wide = self.wide_state.map(|state| {
-            let state = state.into_inner();
-            let bytes = (0..3)
-                .filter(|byte| state[*byte] > 1)
-                .map(|byte| format!("{} at state byte {byte}", state[byte]))
-                .collect::<Vec<_>>()
-                .join(" and ");
-            F3dLossCode::FeatureStateByteAboveOne.note(format!(
-                "{subject} stores {bytes}; a state byte that is not zero is read as set (open item DR-1032)"
-            ))
-        });
-        let assumed = self.unevaluated || !(self.rolled_back || stateless);
-        let active = (self.no_result && assumed && !self.suppressed()).then(|| {
-            let code = if self.unevaluated {
-                F3dLossCode::FeatureUnevaluatedStateAssumed
-            } else {
-                F3dLossCode::FeatureNoResultActiveAssumed
-            };
-            code.note(format!(
-                "{subject} stores the no-result flag and no suppression state byte; it is read as an active feature with no current result"
-            ))
-        });
-        wide.into_iter().chain(active).collect()
-    }
-
     pub(crate) fn lie_within(&self, scope: &DesignParameterScope) -> bool {
         let (Some(state_end), Some(end)) = (
             self.state_offset.checked_add(3),

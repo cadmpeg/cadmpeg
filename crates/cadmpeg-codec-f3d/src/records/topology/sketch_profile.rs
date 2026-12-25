@@ -108,15 +108,6 @@ impl DesignSketchProfileOperand {
             paired_byte_offset: self.paired_byte_offset,
         }
     }
-    #[cfg(test)]
-    pub(crate) fn member_kind_assumption_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
-        self.has_assumed_member_kind().then(|| {
-            crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
-                "Sketch-profile operand record {} stores curve members of kind {ASSUMED_MEMBER_KIND}, which are read as members of kind 2 (DR-124).",
-                self.record_index
-            ))
-        })
-    }
     pub(crate) fn has_assumed_member_kind(&self) -> bool {
         self.region_selection.as_ref().is_some_and(|selection| {
             selection
@@ -631,6 +622,3 @@ cadmpeg_core::named_optional_field!(
     [bool; 2],
     "compact_tail_flags"
 );
-
-#[cfg(test)]
-mod tests;

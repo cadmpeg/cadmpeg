@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::assert_wire_preserved;
+use crate::bytes::test_support::assert_wire_preserved;
 use cadmpeg_core::serde_erase::json as json_wire;
 
 use super::scope::{DesignFeatureKind, DesignParameterScope};

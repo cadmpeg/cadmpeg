@@ -804,7 +804,7 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
         record(4, "edge", Some(18)),
         record(4, "face", Some(19)),
     ]);
-    compact.retain_state_headers();
+    compact.retain_state_headers(crate::history::entity_change);
     assert!(compact.holds_state_headers_only());
     assert_eq!(snapshot_edge_identity_revision(3, &compact), Some(17));
     assert_eq!(snapshot_edge_identity_revision(4, &compact), None);

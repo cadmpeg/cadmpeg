@@ -1313,3 +1313,6 @@ pub(crate) fn sketchless_profile_selection_losses(
     }
     Ok(losses)
 }
+
+#[cfg(test)]
+mod tests;

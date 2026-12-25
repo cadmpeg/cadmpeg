@@ -11,17 +11,12 @@ use cadmpeg_core::parallelism::{parallelism, Schedule};
 
 #[cfg(test)]
 thread_local! {
-    static LOAD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LOAD_HOOK: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
-pub(crate) fn reset_load_count() {
-    LOAD_COUNT.set(0);
-}
-
-#[cfg(test)]
-pub(crate) fn load_count() -> usize {
-    LOAD_COUNT.get()
+pub(crate) fn set_load_hook(hook: Option<fn()>) -> Option<fn()> {
+    LOAD_HOOK.replace(hook)
 }
 
 use serde::{Deserialize, Serialize};
@@ -2583,7 +2578,9 @@ impl F3dNative {
                 skipped.as_deref_mut(),
             )?;
         #[cfg(test)]
-        LOAD_COUNT.set(LOAD_COUNT.get() + 1);
+        if let Some(hook) = LOAD_HOOK.get() {
+            hook();
+        }
         let mut native = Self {
             sketch_relations,
             ..Self::default()
@@ -3458,5 +3455,12 @@ pub(crate) fn set_parameter_scopes_arena(
     namespace.set_arena(ctx, "design_parameter_scopes", scopes)
 }
 
+#[cfg(test)]
+pub(crate) fn f3d_family_names() -> Vec<&'static str> {
+    F3D_FAMILIES.iter().map(|row| row.arena).collect()
+}
+
+#[cfg(test)]
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
