@@ -4,9 +4,8 @@ use crate::design::decode::sketch::{
     decode_circular_arc, decode_elliptical_arc, decode_line, SketchCurveClass,
     CURRENT_SKETCH_NURBS_TYPE, SKETCH_ELLIPSE_TYPE,
 };
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+use crate::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossNote;
 
 fn tested_decode_sketch_curve_geometry(
     payload: &[u8],
