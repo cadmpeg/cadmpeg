@@ -87,11 +87,12 @@ fn header_state_pairs_ignore_bound_transition_predecessors() {
     assert!(unique_history_state_pair(&histories, 10, 6).is_none());
     assert_eq!(StateLookup::new(&histories).pair(None, 10, 6), None);
 
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:native:scope#0",
         crate::records::feature::scope::DesignFeatureKind::Fillet,
         0,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| draft.history_state_id = Some(10))
         .unwrap();
@@ -223,11 +224,12 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
     };
     let histories = [history("first"), history("second")];
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#100"),
         crate::records::feature::scope::DesignFeatureKind::Revolve,
         100,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(9);
@@ -235,11 +237,12 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let next_scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let next_scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#200"),
         crate::records::feature::scope::DesignFeatureKind::Sketch,
         200,
-    );
+    )
+    .unwrap();
     let binding = DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
         component_owner: None,
         component_owner_unresolved: false,
@@ -383,11 +386,12 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
         unique_history_state_pair(&histories, 10, 4).expect("raw reachable state pair");
     assert_eq!(current.state_id, 10);
     assert_eq!(previous.state_id, 4);
-    let mut omitted_predecessor = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut omitted_predecessor = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:native:scope#0",
         crate::records::feature::scope::DesignFeatureKind::Fillet,
         0,
-    );
+    )
+    .unwrap();
     omitted_predecessor
         .try_edit(|draft| {
             draft.history_state_id = Some(10);
@@ -398,20 +402,22 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
         Some(6)
     );
 
-    let mut root = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut root = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:native:scope#1",
         crate::records::feature::scope::DesignFeatureKind::BaseFlange,
         1,
-    );
+    )
+    .unwrap();
     root.try_edit(|draft| {
         draft.history_state_id = Some(4);
     })
     .unwrap();
-    let mut successor = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut successor = crate::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:native:scope#2",
         crate::records::feature::scope::DesignFeatureKind::EdgeFlange,
         2,
-    );
+    )
+    .unwrap();
     successor
         .try_edit(|draft| {
             draft.history_state_id = Some(10);
@@ -798,7 +804,7 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
         record(4, "edge", Some(18)),
         record(4, "face", Some(19)),
     ]);
-    compact.retain_state_headers();
+    compact.retain_state_headers(crate::history::entity_change);
     assert!(compact.holds_state_headers_only());
     assert_eq!(snapshot_edge_identity_revision(3, &compact), Some(17));
     assert_eq!(snapshot_edge_identity_revision(4, &compact), None);
@@ -873,11 +879,12 @@ fn bound_state_pair_keeps_repeated_numeric_ids_in_one_history() {
     assert_eq!(state.parent, "history-b");
     assert_eq!(previous.parent, "history-b");
 
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         "scope",
         crate::records::feature::scope::DesignFeatureKind::Combine,
         0,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| draft.history_state_id = Some(11))
         .unwrap();
@@ -1499,11 +1506,12 @@ fn edge_recipe_scope_binding(
 
 fn state_pair_peer() -> crate::records::feature::scope::DesignParameterScope {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let mut peer = DesignParameterScope::empty(
+    let mut peer = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#99",
         DesignFeatureKind::BaseFeature,
         2,
-    );
+    )
+    .unwrap();
     peer.try_edit(|draft| {
         draft.history_state_id = Some(3);
         draft.previous_history_state_id = Some(2);

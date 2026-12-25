@@ -10,7 +10,8 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 fn scope(record: u32, state: Option<i64>) -> DesignParameterScope {
     let id = format!("{STREAM}:design-parameter-scope#{record}");
-    let mut scope = DesignParameterScope::empty(&id, DesignFeatureKind::Extrude, record);
+    let mut scope =
+        DesignParameterScope::try_empty(&id, DesignFeatureKind::Extrude, record).unwrap();
     scope
         .try_edit(|draft| draft.history_state_id = state)
         .unwrap();

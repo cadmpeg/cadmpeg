@@ -231,11 +231,12 @@ fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
     );
     let archive =
         crate::test_support::zip_fixture::design_stream_archive(ENTRY, &stream, &metadata);
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("f3d:{ENTRY}:design-parameter-scope#0"),
         DesignFeatureKind::try_from("Convert Mesh".to_owned()).unwrap(),
         7,
-    );
+    )
+    .unwrap();
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         let held = crate::test_support::with_decode_context(|ctx| {
             read(
@@ -296,11 +297,12 @@ fn combine_and_plane_cut_charge_only_the_source_fields_read() {
             );
             let archive =
                 crate::test_support::zip_fixture::design_stream_archive(ENTRY, &stream, &metadata);
-            let scope = DesignParameterScope::empty(
+            let scope = DesignParameterScope::try_empty(
                 &format!("f3d:{ENTRY}:design-parameter-scope#7"),
                 DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
                 7,
-            );
+            )
+            .unwrap();
             crate::test_support::zip_fixture::with_scan(&archive, |scan| {
                 let read_with = |timeline| {
                     crate::test_support::with_decode_context(|ctx| {

@@ -74,11 +74,12 @@ impl Prologue<'_> {
             PAYLOAD,
             self.typed.then_some("EA0E146E-0000-4000-8000-000000000000"),
         );
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#0",
             DesignFeatureKind::RPattern,
             SCOPE,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.reference_count_offset = u64_from_index(bytes.len());

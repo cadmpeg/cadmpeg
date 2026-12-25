@@ -12,11 +12,12 @@ pub(crate) const STREAM: &str = "f3d:native/BulkStream.dat";
 const GROUP: u32 = 704;
 
 pub(crate) fn linked(record_index: u32, link: Option<&str>) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record_index}"),
         DesignFeatureKind::ReverseNormal,
         record_index,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::ReverseNormal(slot) = scope.payload_mut() {
         *slot = Some(DesignReverseNormalOperation {
             body_group: Located {
