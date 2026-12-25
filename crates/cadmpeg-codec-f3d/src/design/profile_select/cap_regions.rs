@@ -37,7 +37,7 @@ use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::planar::circle;
-use cadmpeg_ir::math::planar::segment::point_chord_distance;
+use cadmpeg_ir::math::planar::segment::{angle_in_sweep, point_chord_distance, PlanarSegment};
 use cadmpeg_ir::math::planar::{encloses, ray_crosses};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -45,7 +45,7 @@ use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, atomic_sketch_regions_cached, boundary_use_carrier,
     boundary_use_carrier_indexed, boundary_use_samples, boundary_use_samples_indexed,
-    profile_loop_contains_points, AtomicSketchRegion, BoundaryCarrier, ProfileGeometryWork,
+    profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork,
 };
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::keyed_rows::{KeyedRows, Several};
@@ -152,6 +152,25 @@ enum Piece {
         start: f64,
         sweep: f64,
     },
+}
+
+impl From<PlanarSegment> for Piece {
+    fn from(segment: PlanarSegment) -> Self {
+        match segment {
+            PlanarSegment::Line { start, end } => Self::Line(start, end),
+            PlanarSegment::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => Self::Arc {
+                center,
+                radius: radius.get(),
+                start: start_angle,
+                sweep: end_angle - start_angle,
+            },
+        }
+    }
 }
 
 impl Piece {
@@ -291,14 +310,8 @@ impl Piece {
                 start,
                 sweep,
             } => {
-                let turned =
-                    ((point.v - center.v).atan2(point.u - center.u) - start).rem_euclid(TAU);
-                let within = if sweep >= 0.0 {
-                    turned <= sweep
-                } else {
-                    turned == 0.0 || turned >= TAU + sweep
-                };
-                if within {
+                let angle = (point.v - center.v).atan2(point.u - center.u);
+                if angle_in_sweep(angle, start, start + sweep, 0.0) {
                     (distance(point, center) - radius).abs()
                 } else {
                     let [first, _, last] = self.points();
@@ -671,20 +684,7 @@ fn refine_carrier_samples_indexed(
                     Some(work) => boundary_use_carrier_indexed(usage, entities, work)?,
                     None => boundary_use_carrier(usage, entities)?,
                 };
-                pieces.push(match carrier {
-                    BoundaryCarrier::Line { start, end } => Piece::Line(start, end),
-                    BoundaryCarrier::Arc {
-                        center,
-                        radius,
-                        start,
-                        sweep,
-                    } => Piece::Arc {
-                        center,
-                        radius,
-                        start,
-                        sweep,
-                    },
-                });
+                pieces.push(Piece::from(carrier));
             }
         }
         let interior = |point| {
@@ -910,20 +910,7 @@ fn sampled_cap_outline_agrees_indexed(
         let Some(carrier) = carrier else {
             return Ok(false);
         };
-        outline.push(match carrier {
-            BoundaryCarrier::Line { start, end } => Piece::Line(start, end),
-            BoundaryCarrier::Arc {
-                center,
-                radius,
-                start,
-                sweep,
-            } => Piece::Arc {
-                center,
-                radius,
-                start,
-                sweep,
-            },
-        });
+        outline.push(Piece::from(carrier));
         let points = match work {
             Some(work) => boundary_use_samples_indexed(usage, entities, work, CURVE_SAMPLES, ctx)?,
             None => boundary_use_samples(usage, entities, CURVE_SAMPLES, ctx)?,
@@ -1621,20 +1608,7 @@ fn outlines_agree_indexed(
                 curves.push((&use_.entity, range, points, 1));
                 continue;
             };
-            let piece = match carrier {
-                BoundaryCarrier::Line { start, end } => Piece::Line(start, end),
-                BoundaryCarrier::Arc {
-                    center,
-                    radius,
-                    start,
-                    sweep,
-                } => Piece::Arc {
-                    center,
-                    radius,
-                    start,
-                    sweep,
-                },
-            };
+            let piece = Piece::from(carrier);
             match counted
                 .iter_mut()
                 .find(|(entity, other, _)| *entity == &use_.entity && piece.same(other, tolerance))

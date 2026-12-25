@@ -2,7 +2,9 @@
 //! State-dependent point association tails.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use serde::{Deserialize, Serialize};
 
 use super::{PmDcSketchEntityKind, PmDcSketchEntityPayload, PointTail};
@@ -127,11 +129,8 @@ fn on_segment(
     let (Some(start), Some(end)) = (at(*start), at(*end)) else {
         return false;
     };
-    segment_gap(
-        point,
-        [start[0].get(), start[1].get()],
-        [end[0].get(), end[1].get()],
-    ) <= PAIRED_ON_CURVE_CM
+    let [start, end] = [start, end].map(|end| Point2::new(end[0].get(), end[1].get()));
+    point_chord_distance(Point2::new(point[0], point[1]), (start, end)) <= PAIRED_ON_CURVE_CM
 }
 
 fn on_circle(
@@ -168,33 +167,15 @@ fn on_circle(
     if sweep == 0.0 {
         return false;
     }
-    let along = ((point[1] - center[1]).atan2(point[0] - center[0]) - start_angle)
-        .rem_euclid(std::f64::consts::TAU);
-    if along <= sweep {
-        return true;
-    }
-    // Outside the sweep the distance to the arc is the distance to the
-    // nearer endpoint of the mathematical arc.
-    let on_end = |theta: f64| {
-        let x = center[0] + radius * theta.cos();
-        let y = center[1] + radius * theta.sin();
-        (point[0] - x).hypot(point[1] - y) <= PAIRED_ON_CURVE_CM
-    };
-    on_end(start_angle) || on_end(start_angle + sweep)
-}
-
-fn segment_gap(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> f64 {
-    let vx = end[0] - start[0];
-    let vy = end[1] - start[1];
-    let den = vx * vx + vy * vy;
-    let (x, y) = if den > 0.0 {
-        let t = (((point[0] - start[0]) * vx) + ((point[1] - start[1]) * vy)) / den;
-        let t = t.clamp(0.0, 1.0);
-        (start[0] + t * vx, start[1] + t * vy)
-    } else {
-        (start[0], start[1])
-    };
-    (point[0] - x).hypot(point[1] - y)
+    PositiveLength::new(radius).is_some_and(|radius| {
+        let arc = PlanarSegment::Arc {
+            center: Point2::new(center[0], center[1]),
+            radius,
+            start_angle,
+            end_angle: start_angle + sweep,
+        };
+        arc.distance(Point2::new(point[0], point[1])) <= PAIRED_ON_CURVE_CM
+    })
 }
 
 /// The two scalars and two entity operands of a state-2 point tail, with the

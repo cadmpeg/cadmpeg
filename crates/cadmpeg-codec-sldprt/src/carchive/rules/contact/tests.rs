@@ -44,7 +44,7 @@ fn a_curve_contact_value_block_ends_at_the_next_object() {
     let end = bytes.len();
     bytes.extend_from_slice(&crate::test_support::carchive::inline_declaration("moX_c"));
     read_with(&bytes, None, |reader| {
-        assert_eq!(super::curve_contact_block_end(reader), Some(end));
+        assert_eq!(super::curve_contact_block(reader), Some((20, end)));
     });
 }
 
@@ -67,4 +67,68 @@ fn a_long_face_selection_tail_is_found_by_its_zero_bytes_and_minus_12345_run() {
     assert!(follows(&tail(10)));
     assert!(!follows(&tail(8)));
     assert!(!follows(&[0; 64]));
+}
+
+/// The closing u32 of a contact is its condition, also where the values of the feature follow it.
+#[test]
+fn a_curve_contact_keeps_the_condition_that_ends_it() {
+    let contact = |condition: u32, closing: bool| {
+        let mut bytes = crate::test_support::carchive::inline_declaration("moCurveContactData_c");
+        let start = bytes.len();
+        // A null curve reference.
+        bytes.extend_from_slice(&[0, 0]);
+        if closing {
+            bytes.extend_from_slice(&[0; 8]);
+        } else {
+            bytes.push(0);
+            bytes.extend_from_slice(&[0xff; 8]);
+            bytes.extend_from_slice(&[0; 8]);
+        }
+        put_u32(&mut bytes, condition);
+        if closing {
+            bytes.extend_from_slice(&[0; 14]);
+            put_f64s(&mut bytes, &[1.0]);
+            bytes.extend_from_slice(&[0; 4]);
+        }
+        bytes.extend_from_slice(&crate::test_support::carchive::inline_declaration("moX_c"));
+        read_with(&bytes, None, |reader| {
+            reader.p = start;
+            super::curvecontactdata(reader).expect("the contact reads");
+            let [walked] = &reader.curve_contacts[..] else {
+                panic!("one contact")
+            };
+            assert_eq!(walked.curve, None);
+            walked.condition
+        })
+    };
+    assert_eq!(contact(0x12, false), Some(0x12));
+    assert_eq!(contact(2, true), Some(2));
+}
+
+/// The condition is unread where the bytes before the f64 `1` of the values are not zero, or are
+/// too few to hold it. The contact stays.
+#[test]
+fn a_curve_contact_without_its_closing_word_has_no_condition() {
+    let contact = |own: &[u8]| {
+        let mut bytes = vec![0; 20];
+        let start = bytes.len();
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(own);
+        put_f64s(&mut bytes, &[1.0]);
+        bytes.extend_from_slice(&crate::test_support::carchive::inline_declaration("moX_c"));
+        read_with(&bytes, None, |reader| {
+            reader.p = start;
+            super::curvecontactdata(reader).expect("the contact reads");
+            let [walked] = &reader.curve_contacts[..] else {
+                panic!("one contact")
+            };
+            walked.condition
+        })
+    };
+    let mut own = [0; 20];
+    own[2] = 1;
+    assert_eq!(contact(&own), Some(1));
+    own[8] = 7;
+    assert_eq!(contact(&own), None);
+    assert_eq!(contact(&[2, 0, 0, 0]), None);
 }
