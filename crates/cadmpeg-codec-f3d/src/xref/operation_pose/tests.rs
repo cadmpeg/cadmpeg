@@ -1677,6 +1677,23 @@ fn an_unsettled_table_form_keeps_its_losses() {
     }
 }
 
+/// The entries of rolled-back items do not settle the form of a table.
+#[test]
+fn only_the_entries_up_to_the_cursor_settle_a_form() {
+    for version in [1, 2] {
+        let mut pose = model().1.into_values().next().unwrap();
+        pose.table_version = Some(version);
+        pose.path_ordinal = None;
+        pose.frame = entry_frame(version, &[10], 2, [1, 0], TURNED_30);
+        assert!(pose.has_settled_form(), "{version}");
+        let cursor_at = pose.frame.len() - 2 * (2 + 11 + 1 + 128) - 8;
+        assert_eq!(pose.frame[cursor_at..cursor_at + 4], 1_u32.to_le_bytes());
+        pose.frame[cursor_at..cursor_at + 4].copy_from_slice(&0_u32.to_le_bytes());
+        assert!(parse(&pose.frame).is_some(), "{version}");
+        assert!(!pose.has_settled_form(), "{version}");
+    }
+}
+
 #[test]
 fn a_version_4_table_without_a_cross_segment_reference_has_no_settled_form() {
     let path = [12, 10];

@@ -70,12 +70,13 @@ impl OperationPose {
                     (
                         self.table_version,
                         table.path_record_indices.len(),
+                        table.applied_count,
                         table.entry_count,
                     ),
-                    (Some(1), 1..=2, 2..)
-                        | (Some(2), 1..=3, 2..)
-                        | (Some(4), 2, _)
-                        | (Some(4), 3, 1)
+                    (Some(1), 1..=2, 2.., _)
+                        | (Some(2), 1..=3, 2.., _)
+                        | (Some(4), 2, _, _)
+                        | (Some(4), 3, _, 1)
                 )
                 && (self.table_version != Some(4)
                     || self.path_ordinal.is_some() && table.crosses_segment)
@@ -94,6 +95,8 @@ pub(super) struct DirectPose {
     /// Whether a reference to another segment follows the path ordinals.
     crosses_segment: bool,
     entry_count: u32,
+    /// The number of entries up to the cursor.
+    applied_count: u32,
     current_flags: [u8; 2],
 }
 
@@ -296,7 +299,8 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     }
     let target_record_index = *header.path_record_indices.last()?;
     // Entries after the cursor belong to rolled-back items.
-    let current = entries.get(cursor?)?;
+    let cursor = cursor?;
+    let current = entries.get(cursor)?;
     Some(if current.removed() {
         ParsedTable::Removed
     } else {
@@ -310,6 +314,7 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
             path_ordinal: header.path_numbers.first().copied(),
             crosses_segment: header.crosses_segment,
             entry_count,
+            applied_count: u32::try_from(cursor).ok()?.checked_add(1)?,
             current_flags: current.flags,
         })
     })
