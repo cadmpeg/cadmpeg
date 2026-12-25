@@ -1,12 +1,33 @@
 use super::*;
 
+fn stored(name: &'static str, states: &'static [i64]) -> Stored {
+    Stored { name, states }
+}
+
+fn two_histories(x: &'static [i64], y: &'static [i64]) -> [Stored; 2] {
+    [stored("BREP.x", x), stored("BREP.y", y)]
+}
+
+fn planned_pairs(planned: &[Planned]) -> Vec<(usize, Vec<Option<i64>>)> {
+    planned
+        .iter()
+        .map(|item| (item.entry, item.targets.clone()))
+        .collect()
+}
+
+fn ambiguous_two(state: i64) -> Kind {
+    Kind::Ambiguous {
+        state,
+        stored: vec![0, 1],
+        previous: None,
+        contested: None,
+    }
+}
+
 #[test]
 fn an_item_whose_state_is_not_placed_has_no_evaluation_and_the_walk_goes_on() {
     let design = design(&["c", "a", "u", "b", "d"], "d", Vec::new());
-    let stored = [Stored {
-        name: "BREP.x",
-        states: &[1, 2, 3, 4],
-    }];
+    let stored = [stored("BREP.x", &[1, 2, 3, 4])];
     let (entries, inferred) = walk(
         &design,
         vec![
@@ -22,10 +43,7 @@ fn an_item_whose_state_is_not_placed_has_no_evaluation_and_the_walk_goes_on() {
     let Plan { planned, stop, .. } = plan_of(&entries, &stored);
     assert_eq!(stop, None);
     assert_eq!(
-        planned
-            .iter()
-            .map(|planned| (planned.entry, planned.targets.clone()))
-            .collect::<Vec<_>>(),
+        planned_pairs(&planned),
         [(3, vec![Some(3)]), (1, vec![Some(2)]), (0, vec![Some(1)])]
     );
     let [loss] = unresolved(&design.scope.definition, &entries, &histories(&stored))
@@ -45,10 +63,7 @@ fn an_item_whose_state_is_not_placed_has_no_evaluation_and_the_walk_goes_on() {
 #[test]
 fn an_unplaced_item_that_steps_a_history_keeps_the_states_before_it() {
     let design = design(&["c", "a", "u", "b", "d"], "d", Vec::new());
-    let stored = [Stored {
-        name: "BREP.x",
-        states: &[1, 2, 4, 5],
-    }];
+    let stored = [stored("BREP.x", &[1, 2, 4, 5])];
     let (entries, inferred) = walk(
         &design,
         vec![
@@ -68,10 +83,7 @@ fn an_unplaced_item_that_steps_a_history_keeps_the_states_before_it() {
     } = plan_of(&entries, &stored);
     assert_eq!(stop, None);
     assert_eq!(
-        planned
-            .iter()
-            .map(|planned| (planned.entry, planned.targets.clone()))
-            .collect::<Vec<_>>(),
+        planned_pairs(&planned),
         [(3, vec![Some(4)]), (1, vec![Some(2)]), (0, vec![Some(1)])]
     );
     let [gap] = gaps.as_slice() else {
@@ -87,35 +99,6 @@ fn an_unplaced_item_that_steps_a_history_keeps_the_states_before_it() {
         "{}",
         loss.message
     );
-}
-
-fn two_histories(x: &'static [i64], y: &'static [i64]) -> [Stored; 2] {
-    [
-        Stored {
-            name: "BREP.x",
-            states: x,
-        },
-        Stored {
-            name: "BREP.y",
-            states: y,
-        },
-    ]
-}
-
-fn planned_pairs(planned: &[Planned]) -> Vec<(usize, Vec<Option<i64>>)> {
-    planned
-        .iter()
-        .map(|item| (item.entry, item.targets.clone()))
-        .collect()
-}
-
-fn ambiguous_two(state: i64) -> Kind {
-    Kind::Ambiguous {
-        state,
-        stored: vec![0, 1],
-        previous: None,
-        contested: None,
-    }
 }
 
 #[test]
@@ -251,10 +234,7 @@ fn items_of_other_histories_between_two_unmet_states_take_the_later_state() {
 #[test]
 fn a_later_item_whose_state_before_it_is_below_an_earlier_items_state_ends_the_states_there() {
     let design = design(&["a", "b", "c"], "c", Vec::new());
-    let stored = [Stored {
-        name: "BREP.x",
-        states: &[1, 2, 3, 4],
-    }];
+    let stored = [stored("BREP.x", &[1, 2, 3, 4])];
     let (entries, inferred) = walk(
         &design,
         vec![
@@ -271,29 +251,14 @@ fn a_later_item_whose_state_before_it_is_below_an_earlier_items_state_ends_the_s
         stop,
     } = plan_of(&entries, &stored);
     assert!(gaps.is_empty());
-    assert_eq!(
-        planned,
-        [Planned {
-            entry: 1,
-            targets: vec![Some(2)],
-        }]
-    );
+    assert_eq!(planned_pairs(&planned), [(1, vec![Some(2)])]);
     assert_eq!(stop.expect("a stop").features, [feature_id("a")]);
 }
 
 #[test]
 fn two_gaps_of_two_histories_name_only_the_items_between_their_own_items() {
     let design = design(&["a", "group", "c", "d"], "d", Vec::new());
-    let stored = [
-        Stored {
-            name: "BREP.x",
-            states: &[1, 2, 3],
-        },
-        Stored {
-            name: "BREP.y",
-            states: &[1, 2, 3],
-        },
-    ];
+    let stored = two_histories(&[1, 2, 3], &[1, 2, 3]);
     let (entries, _) = walk(
         &design,
         vec![
@@ -312,17 +277,8 @@ fn two_gaps_of_two_histories_name_only_the_items_between_their_own_items() {
     } = plan_of(&entries, &stored);
     assert_eq!(stop, None);
     assert_eq!(
-        planned,
-        [
-            Planned {
-                entry: 2,
-                targets: vec![Some(2), Some(3)],
-            },
-            Planned {
-                entry: 0,
-                targets: vec![None, Some(1)],
-            },
-        ]
+        planned_pairs(&planned),
+        [(2, vec![Some(2), Some(3)]), (0, vec![None, Some(1)])]
     );
     assert_eq!(
         gaps.iter()
@@ -345,16 +301,7 @@ fn the_items_in_a_gap_of_a_history_take_the_state_before_the_later_item() {
             bound(0, 3, Some(2)),
             bound(1, 6, Some(5)),
         ],
-        &[
-            Stored {
-                name: "BREP.x",
-                states: &[1, 2, 3],
-            },
-            Stored {
-                name: "BREP.y",
-                states: &[5, 6],
-            },
-        ],
+        &two_histories(&[1, 2, 3], &[5, 6]),
         &[
             Ok(read(
                 3,
@@ -411,10 +358,7 @@ fn an_evaluation_over_the_entity_limit_ends_the_states_there_and_keeps_the_later
             bound(0, 2, Some(1)),
             bound(0, 3, Some(2)),
         ],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2, 3],
-        }],
+        &[stored("BREP.x", &[1, 2, 3])],
         &[Ok(read(
             3,
             x(3.0),
@@ -448,18 +392,9 @@ fn an_evaluation_over_the_entity_limit_ends_the_states_there_and_keeps_the_later
 fn two_items_whose_scopes_bind_one_state_of_a_history_lie_in_the_histories_that_store_it() {
     let design = design(&["a", "b", "c"], "c", Vec::new());
     let stored = [
-        Stored {
-            name: "BREP.x",
-            states: &[2, 3],
-        },
-        Stored {
-            name: "BREP.y",
-            states: &[2, 3, 5],
-        },
-        Stored {
-            name: "BREP.z",
-            states: &[1, 2],
-        },
+        stored("BREP.x", &[2, 3]),
+        stored("BREP.y", &[2, 3, 5]),
+        stored("BREP.z", &[1, 2]),
     ];
     let (entries, inferred) = walk(
         &design,
@@ -497,10 +432,7 @@ fn two_items_whose_scopes_bind_one_state_of_a_history_lie_in_the_histories_that_
 fn two_items_of_the_one_history_that_stores_their_state_are_not_contested_and_the_walk_stops_there()
 {
     let design = design(&["a", "b", "c"], "c", Vec::new());
-    let stored = [Stored {
-        name: "BREP.x",
-        states: &[1, 2, 3],
-    }];
+    let stored = [stored("BREP.x", &[1, 2, 3])];
     let tail = |state, previous| Tail {
         state: Some(state),
         previous: Some(previous),

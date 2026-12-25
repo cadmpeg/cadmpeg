@@ -2,7 +2,8 @@
 //! Compact parameter frames with the null owner.
 
 use super::super::parse_design_parameter_record;
-use super::{compact_param, parameter_type_metadata};
+use super::parameter_type_metadata;
+use crate::test_support::lp_utf16;
 
 /// A compact null-owner parameter frame with class tag `372`, record index
 /// 901, and the twelve-byte tail naming collection 19.
@@ -18,18 +19,21 @@ fn compact_null_owner_parameter_record_with_ordinal(
     expression_trailer: [u8; 5],
     source_ordinal: u32,
 ) -> Vec<u8> {
-    compact_param(
-        (b"372", 901, None, source_ordinal, None),
-        (
-            expression,
-            expression_trailer,
-            "Linear Dimension-2",
-            Some("mm"),
-            "d87",
-            0.635,
-            19,
-        ),
-    )
+    let mut out = Vec::new();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(b"372");
+    out.extend_from_slice(&901u32.to_le_bytes());
+    out.extend_from_slice(&[0; 15]);
+    out.extend_from_slice(&source_ordinal.to_le_bytes());
+    out.push(0);
+    lp_utf16(&mut out, expression);
+    out.extend_from_slice(&expression_trailer);
+    lp_utf16(&mut out, "Linear Dimension-2");
+    lp_utf16(&mut out, "mm");
+    lp_utf16(&mut out, "d87");
+    out.extend_from_slice(&0.635f64.to_le_bytes());
+    out.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out
 }
 
 #[test]
@@ -55,18 +59,21 @@ fn compact_null_owner_parameter_has_no_owner_binding() {
 }
 
 fn compact_document_parameter_record(class_tag: &[u8; 3], source_kind: &str) -> Vec<u8> {
-    compact_param(
-        (class_tag, 901, None, 6, None),
-        (
-            "200 mm",
-            [0, 0, 0, 0, 1],
-            source_kind,
-            Some("mm"),
-            "Ex",
-            20.0,
-            19,
-        ),
-    )
+    let mut out = Vec::new();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(class_tag);
+    out.extend_from_slice(&901u32.to_le_bytes());
+    out.extend_from_slice(&[0; 15]);
+    out.extend_from_slice(&6u32.to_le_bytes());
+    out.push(0);
+    lp_utf16(&mut out, "200 mm");
+    out.extend_from_slice(&[0, 0, 0, 0, 1]);
+    lp_utf16(&mut out, source_kind);
+    lp_utf16(&mut out, "mm");
+    lp_utf16(&mut out, "Ex");
+    out.extend_from_slice(&20f64.to_le_bytes());
+    out.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out
 }
 
 #[test]

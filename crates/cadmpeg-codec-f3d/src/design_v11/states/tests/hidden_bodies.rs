@@ -805,12 +805,12 @@ fn a_history_with_an_unconsumed_body_whose_read_fails_leaves_the_other_states() 
 type WalkSummary = Vec<Result<(i64, usize, Option<usize>), String>>;
 
 fn run_parallel_history_reads(
+    policy: &DecodePolicy,
     bytes: &[u8],
     count: usize,
     heads: &[Option<i64>],
     wants: &[Vec<Option<Want>>],
     workers: usize,
-    max_entities: Option<u64>,
 ) -> (WalkSummary, u64) {
     let design = design(&["a", "b"], "b", Vec::new());
     let current = design
@@ -833,11 +833,7 @@ fn run_parallel_history_reads(
         .collect::<Vec<_>>();
     let held = vec![BTreeSet::new(); count];
     let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
-    let mut policy = DecodePolicy::desktop();
-    if let Some(limit) = max_entities {
-        policy.limits.max_entities = limit;
-    }
-    crate::test_support::with_decode_policy(&policy, |ctx| {
+    crate::test_support::with_decode_policy(policy, |ctx| {
         let outcomes = with_reader(ctx, &design, workers, &mut Vec::new(), |reader| {
             reader
                 .reads(&histories, &held, heads, &consumed, wants, &current)
@@ -846,9 +842,7 @@ fn run_parallel_history_reads(
                 .map(|walk| walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))
                 .collect::<Vec<_>>()
         });
-        if max_entities.is_some() {
-            assert_eq!(ctx.resource_refusal(), None);
-        }
+        assert_eq!(ctx.resource_refusal(), None);
         (outcomes, ctx.usage().entities)
     })
 }
@@ -865,7 +859,9 @@ fn parallel_walks_retry_the_same_history_at_the_entity_limit() {
     let heads = vec![Some(3); 19];
     let wants = vec![vec![Some(want(2, &[])); 19], vec![None; 19]];
     let run = |workers, limit| {
-        run_parallel_history_reads(&bytes, 19, &heads, &wants, workers, Some(limit))
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_entities = limit;
+        run_parallel_history_reads(&policy, &bytes, 19, &heads, &wants, workers)
     };
     let full = run(1, u64::MAX);
     assert!(full.1 > 0);
@@ -888,7 +884,8 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     let mut heads = vec![Some(5); 12];
     heads[1] = Some(999);
     let wants = vec![vec![Some(want(4, &[])); 12], vec![Some(want(3, &[])); 12]];
-    let run = |workers| run_parallel_history_reads(&bytes, 12, &heads, &wants, workers, None).0;
+    let policy = DecodePolicy::desktop();
+    let run = |workers| run_parallel_history_reads(&policy, &bytes, 12, &heads, &wants, workers).0;
     let serial = run(1);
     assert!(serial[0].is_ok());
     assert!(serial[1].is_err());

@@ -78,7 +78,6 @@ fn assert_one_in_each(case: &str, profiles: &ClosedSketchProfiles, first: &str, 
 }
 
 type LineSpec<'a> = (&'a str, (f64, f64), (f64, f64));
-type ArcSpec<'a> = (&'a str, (f64, f64), f64, f64, f64);
 
 fn test_lines(sketch: &SketchId, segments: &[LineSpec<'_>]) -> Vec<SketchEntity> {
     segments
@@ -91,6 +90,7 @@ fn test_lines(sketch: &SketchId, segments: &[LineSpec<'_>]) -> Vec<SketchEntity>
 
 #[test]
 fn branched_profile_topologies_resolve_expected_loops() {
+    type ArcSpec<'a> = (&'a str, (f64, f64), f64, f64, f64);
     enum Expectation {
         AllContain(&'static str),
         OneInEach(&'static str, &'static str),
@@ -310,17 +310,27 @@ fn tangent_notch(
     } else {
         (rotation - FRAC_PI_2, rotation - FRAC_PI_2 + PI / 3.0)
     };
-    let id = |name: &str| format!("synthetic:test:id#{name}");
-    vec![
-        arc_entity(sketch, &id(arc_id), at(0.0, 1.0), 1.0, first, second),
-        line_entity(sketch, &id(chord_id), at(0.0, 0.0), at(3.0, 0.0)),
-        line_entity(sketch, &id("notch-close"), at(top, rise), at(3.0, 0.0)),
-        line_entity(sketch, &id("body-left-top"), at(-2.0, 0.0), at(0.0, 0.0)),
-        line_entity(sketch, &id("body-right-top"), at(3.0, 0.0), at(5.0, 0.0)),
-        line_entity(sketch, &id("body-right"), at(5.0, 0.0), at(5.0, -3.0)),
-        line_entity(sketch, &id("body-bottom"), at(5.0, -3.0), at(-2.0, -3.0)),
-        line_entity(sketch, &id("body-left"), at(-2.0, -3.0), at(-2.0, 0.0)),
-    ]
+    let mut entities = vec![arc_entity(
+        sketch,
+        &format!("synthetic:test:id#{arc_id}"),
+        at(0.0, 1.0),
+        1.0,
+        first,
+        second,
+    )];
+    entities.extend(test_lines(
+        sketch,
+        &[
+            (chord_id, at(0.0, 0.0), at(3.0, 0.0)),
+            ("notch-close", at(top, rise), at(3.0, 0.0)),
+            ("body-left-top", at(-2.0, 0.0), at(0.0, 0.0)),
+            ("body-right-top", at(3.0, 0.0), at(5.0, 0.0)),
+            ("body-right", at(5.0, 0.0), at(5.0, -3.0)),
+            ("body-bottom", at(5.0, -3.0), at(-2.0, -3.0)),
+            ("body-left", at(-2.0, -3.0), at(-2.0, 0.0)),
+        ],
+    ));
+    entities
 }
 
 #[test]
@@ -371,7 +381,7 @@ fn tangent_arc_pair(
         large_radius * (1.0 - sweep.cos()),
     );
     let corner = large_end.0 + 2.0;
-    vec![
+    let mut entities = vec![
         arc_entity(sketch, &id(small), at(0.0, 1.0), 1.0, start, start + sweep),
         arc_entity(
             sketch,
@@ -381,23 +391,23 @@ fn tangent_arc_pair(
             start,
             start + sweep,
         ),
-        line_entity(
-            sketch,
-            &id("wall"),
-            at(small_end.0, small_end.1),
-            at(large_end.0, large_end.1),
-        ),
-        line_entity(
-            sketch,
-            &id("right-top"),
-            at(large_end.0, large_end.1),
-            at(corner, 0.0),
-        ),
-        line_entity(sketch, &id("left-top"), at(-2.0, 0.0), at(0.0, 0.0)),
-        line_entity(sketch, &id("right"), at(corner, 0.0), at(corner, -3.0)),
-        line_entity(sketch, &id("bottom"), at(corner, -3.0), at(-2.0, -3.0)),
-        line_entity(sketch, &id("left"), at(-2.0, -3.0), at(-2.0, 0.0)),
-    ]
+    ];
+    entities.extend(test_lines(
+        sketch,
+        &[
+            (
+                "wall",
+                at(small_end.0, small_end.1),
+                at(large_end.0, large_end.1),
+            ),
+            ("right-top", at(large_end.0, large_end.1), at(corner, 0.0)),
+            ("left-top", at(-2.0, 0.0), at(0.0, 0.0)),
+            ("right", at(corner, 0.0), at(corner, -3.0)),
+            ("bottom", at(corner, -3.0), at(-2.0, -3.0)),
+            ("left", at(-2.0, -3.0), at(-2.0, 0.0)),
+        ],
+    ));
+    entities
 }
 
 #[test]
@@ -428,7 +438,7 @@ fn tangent_arcs_on_opposite_sides_order_by_the_sign_of_curvature() {
     let up_end = (sweep.sin(), 1.0 - sweep.cos());
     let down_end = (2.0 * sweep.sin(), -2.0 * (1.0 - sweep.cos()));
     for (up, down) in [("a-up", "b-down"), ("b-up", "a-down")] {
-        let entities = vec![
+        let mut entities = vec![
             arc_entity(
                 &sketch,
                 &id(up),
@@ -445,12 +455,17 @@ fn tangent_arcs_on_opposite_sides_order_by_the_sign_of_curvature() {
                 FRAC_PI_2 - sweep,
                 FRAC_PI_2,
             ),
-            line_entity(&sketch, &id("wall"), up_end, down_end),
-            line_entity(&sketch, &id("right"), down_end, (down_end.0, -3.0)),
-            line_entity(&sketch, &id("bottom"), (down_end.0, -3.0), (-2.0, -3.0)),
-            line_entity(&sketch, &id("left"), (-2.0, -3.0), (-2.0, 0.0)),
-            line_entity(&sketch, &id("left-top"), (-2.0, 0.0), (0.0, 0.0)),
         ];
+        entities.extend(test_lines(
+            &sketch,
+            &[
+                ("wall", up_end, down_end),
+                ("right", down_end, (down_end.0, -3.0)),
+                ("bottom", (down_end.0, -3.0), (-2.0, -3.0)),
+                ("left", (-2.0, -3.0), (-2.0, 0.0)),
+                ("left-top", (-2.0, 0.0), (0.0, 0.0)),
+            ],
+        ));
         let mut expected = vec![
             names(&[up, down, "wall"]),
             names(&[down, "right", "bottom", "left", "left-top"]),
@@ -470,7 +485,7 @@ fn every_tangent_node_in_a_component_orders_by_curvature_when_identity_order_dif
     let id = |name: &str| format!("synthetic:test:id#{name}");
     let sweep = PI / 3.0;
     let (run, rise) = (sweep.sin(), 1.0 - sweep.cos());
-    let entities = vec![
+    let mut entities = vec![
         arc_entity(
             &sketch,
             &id("a-left-arc"),
@@ -488,13 +503,18 @@ fn every_tangent_node_in_a_component_orders_by_curvature_when_identity_order_dif
             -FRAC_PI_2 - sweep,
             -FRAC_PI_2,
         ),
-        line_entity(&sketch, &id("top"), (run, rise), (6.0 - run, rise)),
-        line_entity(&sketch, &id("left-top"), (-2.0, 0.0), (0.0, 0.0)),
-        line_entity(&sketch, &id("right-top"), (6.0, 0.0), (8.0, 0.0)),
-        line_entity(&sketch, &id("right"), (8.0, 0.0), (8.0, -3.0)),
-        line_entity(&sketch, &id("bottom"), (8.0, -3.0), (-2.0, -3.0)),
-        line_entity(&sketch, &id("left"), (-2.0, -3.0), (-2.0, 0.0)),
     ];
+    entities.extend(test_lines(
+        &sketch,
+        &[
+            ("top", (run, rise), (6.0 - run, rise)),
+            ("left-top", (-2.0, 0.0), (0.0, 0.0)),
+            ("right-top", (6.0, 0.0), (8.0, 0.0)),
+            ("right", (8.0, 0.0), (8.0, -3.0)),
+            ("bottom", (8.0, -3.0), (-2.0, -3.0)),
+            ("left", (-2.0, -3.0), (-2.0, 0.0)),
+        ],
+    ));
     let mut expected = vec![
         names(&["a-left-arc", "b-chord", "c-right-arc", "top"]),
         names(&[
@@ -716,51 +736,19 @@ fn equal_curvature_ties_order_by_identity_over_angle() {
 #[test]
 fn inward_bridge_preserves_each_closed_loop() {
     let sketch = SketchId::mint("synthetic:test:id#inward-bridge").unwrap();
-    let entities = vec![
-        line_entity(
-            &sketch,
-            "synthetic:test:id#outer-bottom",
-            (0.0, 0.0),
-            (4.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#outer-right",
-            (4.0, 0.0),
-            (4.0, 4.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#outer-top",
-            (4.0, 4.0),
-            (0.0, 4.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#outer-left",
-            (0.0, 4.0),
-            (0.0, 0.0),
-        ),
-        line_entity(&sketch, "synthetic:test:id#bridge", (0.0, 0.0), (1.0, 1.0)),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#inner-bottom",
-            (1.0, 1.0),
-            (2.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#inner-right",
-            (2.0, 1.0),
-            (1.0, 2.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#inner-left",
-            (1.0, 2.0),
-            (1.0, 1.0),
-        ),
-    ];
+    let entities = test_lines(
+        &sketch,
+        &[
+            ("outer-bottom", (0.0, 0.0), (4.0, 0.0)),
+            ("outer-right", (4.0, 0.0), (4.0, 4.0)),
+            ("outer-top", (4.0, 4.0), (0.0, 4.0)),
+            ("outer-left", (0.0, 4.0), (0.0, 0.0)),
+            ("bridge", (0.0, 0.0), (1.0, 1.0)),
+            ("inner-bottom", (1.0, 1.0), (2.0, 1.0)),
+            ("inner-right", (2.0, 1.0), (1.0, 2.0)),
+            ("inner-left", (1.0, 2.0), (1.0, 1.0)),
+        ],
+    );
     let profiles = profiles_of(&sketch, &entities);
     assert_eq!(profiles.len(), 2);
     let ids = |profile: &[crate::design::sketches::SketchEntityUse]| {

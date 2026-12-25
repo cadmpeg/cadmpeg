@@ -1065,7 +1065,13 @@ fn motion_links_couple_the_features_of_their_member_joints() {
         ];
         let losses = restate(&mut features, &[first, second, link], &[]);
         assert!(losses.is_empty(), "{}: {losses:?}", case.name);
-        let JointKind::Coupling { coupling, joints } = &the_joint(&features[2]).kind else {
+        let FeatureOperation::Joint(link_joint) = &features[2].definition.operation else {
+            panic!(
+                "{}: expected a joint, got {:?}",
+                case.name, features[2].definition.operation
+            );
+        };
+        let JointKind::Coupling { coupling, joints } = &link_joint.kind else {
             panic!("{}: expected a coupling", case.name);
         };
         assert_eq!(coupling, &case.expected, "{}", case.name);

@@ -173,7 +173,7 @@ fn embedded_partition_is_admitted_over_transmit_sharing_its_index_in_either_orde
             files.push(pb);
         }
         let result = decode(test_support::document_of(&files));
-        super::assert_partition_admitted_over_transmit(&result, true);
+        super::assert_partition_admitted_over_transmit(&result, Some("embedded kernel"));
     }
 }
 

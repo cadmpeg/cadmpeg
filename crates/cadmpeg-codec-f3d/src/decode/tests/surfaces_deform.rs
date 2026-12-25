@@ -18,7 +18,7 @@ use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::round_trip::{
-    assert_linear_curve, decode_smbh, into_source_less, set_line, write_and_decode,
+    assert_linear_curve_named, decode_smbh, into_source_less, set_line, write_and_decode,
 };
 use crate::test_support::smbh_blends_fixture::synthetic_g2_blend_spl_sur_smbh;
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_helix_curve_smbh;
@@ -82,9 +82,13 @@ fn set_lines<'a>(
 }
 
 #[track_caller]
-fn assert_linear_curves<const N: usize>(ir: &CadIr, expected: [(CurveId, [f64; 2]); N]) {
+fn assert_linear_curves<const N: usize>(
+    ir: &CadIr,
+    case: &str,
+    expected: [(CurveId, [f64; 2]); N],
+) {
     for (curve_id, range) in expected {
-        assert_linear_curve(ir, &curve_id, range);
+        assert_linear_curve_named(ir, &curve_id, range, case);
     }
 }
 
@@ -667,6 +671,7 @@ fn generated_explicit_formula_sweep_decodes_and_writes_full_graph() {
     ));
     assert_linear_curves(
         round_trip.ir(),
+        "generated_explicit_formula_sweep_decodes_and_writes_full_graph",
         [(profile, [-0.5, 1.5]), (spine, [-2.0, 3.0])],
     );
 }
@@ -725,6 +730,7 @@ fn generated_sweeps_decode_and_write_full_graph() {
     use cadmpeg_ir::geometry::laws::{LawExpression, LawFormula};
     use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
 
+    #[track_caller]
     fn run_sweep<const N: usize>(
         case: &str,
         label: &str,
@@ -757,7 +763,7 @@ fn generated_sweeps_decode_and_write_full_graph() {
             check_round_trip(&round_trip_native.layout),
             "{case}: round-trip sweep layout mismatch"
         );
-        assert_linear_curves(round_trip.ir(), bounded_curves);
+        assert_linear_curves(round_trip.ir(), case, bounded_curves);
     }
 
     run_sweep(

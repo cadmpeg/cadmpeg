@@ -213,22 +213,11 @@ fn pick_targets(selection: &cadmpeg_ir::design::selection::OrderedSelection) -> 
 
 #[test]
 fn two_profiles_in_one_set_merge_and_resolve_cross_profile_keypoint() {
-    let doc = build_doc(
-        &[10],
+    let doc = two_profile_set_doc(
+        &XY,
+        &[200, 300],
+        &[201],
         vec![
-            obj(10, "CLSID_JMPart", part_extrude(&[101, 111], 20, 21, 22)),
-            obj(20, "Double Value Object", double_body(13.0)),
-            obj(21, "Double Value Object", double_body(2.0)),
-            obj(22, "Double Value Object", double_body(0.01)),
-            obj(
-                100,
-                "CLSID_JProfileSet",
-                profile_set_body(&[101, 111], &[], true),
-            ),
-            obj(101, "CLSID_JProfile", profile_body(&XY, 102, 1)),
-            obj(102, "CLSID_JProfile2d", profile_2d(&[200, 300])),
-            obj(111, "CLSID_JProfile", profile_body(&XY, 112, 1)),
-            obj(112, "CLSID_JProfile2d", profile_2d(&[201])),
             obj(200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
             obj(201, "CLSID_JLine2d", line_body(0.01, 0.0, 0.01, 0.01)),
             obj(300, "CLSID_JKeyPoint2d", keypoint_body(200, 201, 0x2, 0x1)),
