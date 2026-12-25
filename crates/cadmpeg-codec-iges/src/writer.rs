@@ -4150,7 +4150,8 @@ fn validate_trimmed_sheet_topology<'a>(
             }
         }
     }
-    if let Some(unwritten) = Unwritten::together(refused_faces) {
+    if let Some(mut unwritten) = Unwritten::together(refused_faces) {
+        unwritten.unjoined = true;
         return Err(unwritten);
     }
     let mut admitted_edges = used_edges.clone();

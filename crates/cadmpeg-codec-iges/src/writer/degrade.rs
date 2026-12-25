@@ -24,6 +24,10 @@ pub(super) struct Unwritten {
     /// The failures of further faces that the same step found. Each stands
     /// whether or not the records of the others go.
     pub(super) also: Vec<Self>,
+    /// Whether the faces failed as trimmed surfaces, each on its own. The
+    /// faces of a shell pass other checks when too few of them are left to
+    /// share an edge.
+    pub(super) unjoined: bool,
 }
 
 impl From<CodecError> for Unwritten {
@@ -39,6 +43,7 @@ impl Unwritten {
             error,
             records,
             also: Vec::new(),
+            unjoined: false,
         }
     }
 
@@ -127,8 +132,7 @@ pub(super) fn synthesize_dropping(
         let mut smaller = culprits.dropped_from(&document)?;
         // The trimmed surfaces of a document without B-rep topology pass other
         // checks, so no face that is checked there goes with the others here.
-        let brep = further > 0 && super::has_brep_topology(&document);
-        while brep && further > 0 && !super::has_brep_topology(&smaller) {
+        while !unwritten.unjoined && further > 0 && !super::has_brep_topology(&smaller) {
             further /= 2;
             (culprits, notes) = Culprits::of(&document, &unwritten, further);
             smaller = culprits.dropped_from(&document)?;
