@@ -8039,6 +8039,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     if hd_x_is_1(&hd) {
         units(reader)?;
     }
+    let scope_at = reader.p;
     let scope = hole_data::read_body_scope(reader)?;
     let oid = count_
         .get("oid")
@@ -8051,6 +8052,9 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     });
     if let (Some(oid), Some(ids)) = (oid, ids) {
         reader.hole_scopes.push((oid, ids));
+    }
+    if let (Some(oid), Some(bodies)) = (oid, scope.get("bodies").as_list()) {
+        reader.hole_targets.push((oid, scope_at, bodies.len()));
     }
     if let Some(at) = (reader.p..reader.p + HOLE_BODY_FLAGS_REACH)
         .find(|&q| isclass(reader, q, PMARK).unwrap_or(false))

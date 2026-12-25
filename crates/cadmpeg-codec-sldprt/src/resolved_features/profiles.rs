@@ -176,6 +176,9 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane read a component in an assembly context.
     contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The holes of each lane whose scope lists bodies: the object identifier,
+    /// where the list starts, and its count.
+    hole_targets: HashMap<String, Vec<(u32, usize, usize)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
     /// The names of the flat patterns that the walk of each lane read, each
@@ -387,6 +390,35 @@ impl ExactProfiles {
         entities: Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>,
     ) {
         self.entities.insert(lane.to_owned(), entities);
+    }
+
+    /// The first `count` components that the walk of the lane `lane` read after
+    /// `at`, each by the list of a face of the body that it names. `None` where
+    /// one of them names no body of this part.
+    pub(crate) fn bodies_at(&self, lane: &str, at: usize, count: usize) -> Option<Vec<&Vec<u32>>> {
+        use crate::carchive::reader::WalkedEntity;
+        let entities = self.entities.get(lane)?;
+        let first = entities.partition_point(|(end, _)| *end <= at);
+        let listed = entities.get(first..first.checked_add(count)?)?;
+        let bodies = listed.iter().map(|(_, entity)| match entity {
+            Some(WalkedEntity::Body(list)) => list.as_ref(),
+            _ => None,
+        });
+        bodies.collect()
+    }
+
+    /// Keep the holes of the lane `lane` whose scope lists bodies.
+    pub(crate) fn insert_hole_targets(&mut self, lane: &str, holes: Vec<(u32, usize, usize)>) {
+        self.hole_targets.insert(lane.to_owned(), holes);
+    }
+
+    /// The bodies that the scope of the one hole `object` of the lane `lane`
+    /// lists, as [`Self::bodies_at`] gives them.
+    pub(crate) fn hole_target(&self, lane: &str, object: u32) -> Option<Vec<&Vec<u32>>> {
+        let holes = self.hole_targets.get(lane)?.iter();
+        let mut holes = holes.filter(|(hole, ..)| *hole == object);
+        let (_, at, count) = *holes.next().filter(|_| holes.next().is_none())?;
+        self.bodies_at(lane, at, count)
     }
 
     /// Whether the walk of the lane `lane` stopped before the end of `span`.
