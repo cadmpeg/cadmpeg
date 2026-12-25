@@ -180,7 +180,9 @@ impl<'a> BodySplit<'a> {
             return None;
         };
         let targets = targets.items.as_deref()?;
-        let body = |item: &Option<WalkedEntity>| matches!(item, Some(WalkedEntity::Body(_)));
+        let body = |item: &Option<WalkedEntity>| {
+            matches!(item, Some(WalkedEntity::Body(_) | WalkedEntity::BodyBy(_)))
+        };
         let shaped = targets.iter().chain(bodies.items.as_deref()?).all(body);
         let tools = tools.items.as_deref()?;
         shaped.then_some(Self { tools, targets })

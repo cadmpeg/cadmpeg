@@ -88,21 +88,45 @@ fn a_line_lengthened_past_a_corner_keeps_its_part_of_the_ring() {
     }
 }
 
+/// The count of the divider has one more piece than the line, or one less with
+/// two free ends, so the divider is not a lengthened line. The other entries of
+/// the ring end at two points of the divider, and one piece of it joins them.
 #[test]
-fn a_piece_count_that_free_ends_do_not_account_for_keeps_the_native_pick() {
-    for (end, pieces) in [((2.0, 6.0), [1, 3]), ((2.0, 6.0), [2, 3])] {
+fn a_piece_count_that_free_ends_do_not_account_for_is_that_of_a_changed_line() {
+    for (start, pieces, part) in [
+        ((2.0, 0.0), [1, 3], [0.0, 0.5]),
+        ((2.0, 0.0), [2, 3], [0.0, 0.5]),
+        ((2.0, -3.0), [1, 2], [1.0 / 3.0, 2.0 / 3.0]),
+    ] {
         let mut ring = LEFT_PART;
         ring[1].2 = pieces;
-        let bound = bind(&divided((2.0, 0.0), end), &LOOP, &ring, false);
-        assert_eq!(region(&bound), None);
+        let bound = bind(&divided(start, (2.0, 6.0)), &LOOP, &ring, false);
+        let [low, high] = divider_part(&bound).unwrap_or_else(|| panic!("{:?}", bound.losses));
+        assert!((low - part[0]).abs() < 1.0e-9 && (high - part[1]).abs() < 1.0e-9);
+        assert!(bound.inferred);
+        assert_eq!(
+            bound
+                .losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>(),
+            [F3dLossCode::FeatureProfileChangedCurveAssumed.kind()]
+        );
     }
+}
+
+/// The bottom side also has another piece count, so half of the curves of the
+/// ring were changed.
+#[test]
+fn piece_counts_of_half_of_the_curves_keep_the_native_pick() {
     let mut ring = LEFT_PART;
-    ring[1].2 = [1, 2];
-    let bound = bind(&divided((2.0, -3.0), (2.0, 6.0)), &LOOP, &ring, false);
+    ring[0].2 = [1, 3];
+    ring[1].2 = [1, 3];
+    let bound = bind(&divided((2.0, 0.0), (2.0, 6.0)), &LOOP, &ring, false);
     assert_eq!(region(&bound), None);
     assert!(!holds(
         &bound.losses,
-        F3dLossCode::FeatureProfileLengthenedLineAssumed
+        F3dLossCode::FeatureProfileChangedCurveAssumed
     ));
 }
 

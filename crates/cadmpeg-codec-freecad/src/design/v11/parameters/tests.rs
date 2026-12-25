@@ -1231,3 +1231,31 @@ fn feature_dynamic_scalar_properties_bind_formulas_without_unread_flag_loss() {
         )
     );
 }
+
+#[test]
+fn hiddenref_of_enumeration_string_has_text_kind() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object name="Sheet" type="Spreadsheet::Sheet"/></Objects>
+<ObjectData Count="1">
+ <Object name="Sheet"><Properties Count="2">
+  <Property name="Size" type="App::PropertyEnumeration" group="Size" doc="" attr="0" ro="0" hide="0">
+   <Integer value="0" CustomEnum="true"/>
+   <CustomEnumList count="2"><Enum value="Small"/><Enum value="Large"/></CustomEnumList>
+  </Property>
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1">
+   <Cell address="A2" content="=hiddenref(.Size.String)"/>
+  </Cells></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let (ir, losses) = decode_with_losses(document);
+    let cell = parameter(&ir, "fcstd:design:parameter#Sheet:cell:A2");
+    assert_eq!(cell.kind, Some(ValueKind::Text));
+    assert!(
+        !charged(
+            &losses,
+            crate::loss::FreecadLossCode::ParameterKindUnread,
+            "fcstd:design:parameter#Sheet:cell:A2"
+        ),
+        "{losses:?}"
+    );
+}

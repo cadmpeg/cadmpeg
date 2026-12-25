@@ -175,6 +175,7 @@ pub(crate) mod target;
 mod turn_cut;
 mod unjoined;
 mod unwritable_uses;
+mod wire_bodies;
 
 fn body(
     bytes: Vec<u8>,
@@ -743,7 +744,12 @@ fn synthesize(
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
     let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
-    let forward = exact::forward_normals(placed.as_ref());
+    let wire_bodies::Restated {
+        document: unwired,
+        kept: restated_curves,
+        losses: wire_losses,
+    } = wire_bodies::wire_bodies_as_free_records(ctx, token, placed.as_ref())?;
+    let forward = exact::forward_normals(unwired.as_ref());
     let oriented = if brep {
         Cow::Borrowed(forward.as_ref())
     } else {
@@ -765,6 +771,7 @@ fn synthesize(
     losses.extend(pole_losses);
     losses.extend(unwritable_losses);
     losses.extend(placement_losses);
+    losses.extend(wire_losses);
     losses.extend(unbounded_analytic);
     losses.extend(procedural_reduction_losses(&index)?);
     for body in ir
@@ -788,7 +795,7 @@ fn synthesize(
             );
         }
     }
-    let ignored = if has_brep_topology(ir) || has_trimmed_sheet_topology(ir) {
+    let mut ignored = if has_brep_topology(ir) || has_trimmed_sheet_topology(ir) {
         let ignored = ignored_carrier_geometry(ctx, &index)?;
         let used_edges = ir
             .geometry
@@ -826,6 +833,7 @@ fn synthesize(
     } else {
         IgnoredCarrierGeometry::default()
     };
+    ignored.restated = restated_curves;
     let mut presentations = BTreeMap::new();
 
     let mut entities = if has_brep_topology(ir) {
@@ -930,6 +938,7 @@ fn synthesize(
                 version,
                 ownership: &ownership,
                 ignored: &BTreeSet::new(),
+                restated: &ignored.restated,
             },
             &mut entities,
             &mut consumed_curves,
@@ -965,7 +974,12 @@ fn synthesize(
         ));
     }
 
-    let minimum_resolution = minimum_resolution_for_output(ctx, &index)?;
+    // The curves of a wire body state no tolerance, but its edges and vertices
+    // do.
+    let minimum_resolution = match &unwired {
+        Cow::Borrowed(_) => minimum_resolution_for_output(ctx, &index)?,
+        Cow::Owned(_) => minimum_resolution_for_output(ctx, &TopologyIndex::new(placed.as_ref()))?,
+    };
     if let Some(loss) = minimum_resolution_loss(ir, minimum_resolution) {
         losses.push(loss);
     }
@@ -1049,6 +1063,7 @@ fn append_free_edge(
     }
     let geometry = flatten_curve(solved_curve(curve)?)?;
     let span = edge_span(ctx, index, edge, &geometry)?;
+    let first = entities.len();
     let curve_index = append_curve_entity(
         ctx,
         entities,
@@ -1063,6 +1078,7 @@ fn append_free_edge(
             reference_offset: 0,
         },
     )?;
+    ensure_version_support(&entities[first..], version)?;
     mark_curve_descendants(ir, curve_id, consumed_curves)?;
     let mut restated = vec![edge.id.as_str().to_owned()];
     for vertex in edge.vertices() {
@@ -2270,6 +2286,7 @@ fn brep_entities(
             version,
             ownership: &ownership,
             ignored: &ignored_carriers.curves,
+            restated: &ignored_carriers.restated,
         },
         &mut entities,
         &mut consumed_curve_ids,
@@ -3020,6 +3037,9 @@ struct IgnoredCarrierGeometry {
     curves: std::collections::BTreeSet<String>,
     vertices: std::collections::BTreeSet<String>,
     points: std::collections::BTreeSet<String>,
+    /// Curves of wire edges, and curves that those list, of which free copies
+    /// state the parts in use.
+    restated: std::collections::BTreeSet<CurveId>,
 }
 
 impl IgnoredCarrierGeometry {
@@ -3062,6 +3082,7 @@ fn ignored_carrier_geometry(
         curves: std::collections::BTreeSet::new(),
         vertices: std::collections::BTreeSet::new(),
         points: std::collections::BTreeSet::new(),
+        restated: std::collections::BTreeSet::new(),
     };
     for body in &ir.geometry.bodies {
         if !is_decoder_free_geometry_body(body) {
@@ -3449,6 +3470,7 @@ fn topology_entities(
             version,
             ownership: &ownership,
             ignored: &ignored_carriers.curves,
+            restated: &ignored_carriers.restated,
         },
         &mut entities,
         &mut consumed_curves,
@@ -7190,8 +7212,10 @@ struct UnownedCurves<'a, 'ir> {
     version: crate::IgesVersion,
     ownership: &'a ownership::SourceOwnership<'ir>,
     ignored: &'a BTreeSet<String>,
+    restated: &'a BTreeSet<CurveId>,
 }
 
+/// A `restated` curve is not written: free curves state the parts of it in use.
 fn append_unowned_curves(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -7205,14 +7229,23 @@ fn append_unowned_curves(
         version,
         ownership,
         ignored,
+        restated,
     } = request;
+    // A curve that a composite lists comes after the composites: a composite
+    // that is written consumes it.
+    let listed = ir
+        .geometry
+        .curves
+        .iter()
+        .flat_map(wire_bodies::listed)
+        .collect::<BTreeSet<_>>();
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
-    curves.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+    curves.sort_by_key(|curve| (listed.contains(&curve.id), curve.id.as_str()));
     let line_forms = source_line_forms(token, ir);
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
-        if consumed.contains(curve.id.as_str()) {
+        if consumed.contains(curve.id.as_str()) || restated.contains(&curve.id) {
             continue;
         }
         if ignored.contains(curve.id.as_str()) {
@@ -7230,6 +7263,7 @@ fn append_unowned_curves(
             "curve",
             curve.id.as_str(),
             |entities, _| {
+                let first = entities.len();
                 let geometry = flatten_curve(solved_curve(curve)?)?;
                 let form = match source_sequence(curve.source_object.as_ref())
                     .and_then(|sequence| line_forms.get(&sequence))
@@ -7263,6 +7297,7 @@ fn append_unowned_curves(
                         reference_offset: 0,
                     },
                 )?;
+                ensure_version_support(&entities[first..], version)?;
                 mark_curve_descendants(ir, &curve.id, consumed)?;
                 Ok(())
             },
