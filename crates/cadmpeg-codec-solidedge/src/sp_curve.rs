@@ -478,10 +478,9 @@ mod tests {
     use super::{ir_parameters, nearest_station, polyline, FIT_TOLERANCE_MM, MAX_SAMPLE_POINTS};
     const TARGET_MM: f64 = 5.0e-6;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::math::{Point2, Point3};
     use cadmpeg_ir::units::FinitePoint2;
 
     const EPS_POINT: f64 = 1.0e-9;
@@ -510,26 +509,11 @@ mod tests {
     }
 
     fn plane() -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 5.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        )
+        cadmpeg_test_support::model::xy_plane_at(Point3::new(0.0, 0.0, 5.0))
     }
 
     fn cylinder() -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                10.0,
-            )
-            .expect("cylinder"),
-        )
+        cadmpeg_test_support::model::z_cylinder(10.0)
     }
 
     fn map(surface: &SolvedSurfaceGeometry, mut pcurve: PcurveNurbs) -> PcurveNurbs {

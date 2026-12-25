@@ -67,18 +67,7 @@ fn decoded(source: &[u8]) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     (result.ir().clone(), result.report().losses.clone())
 }
 
-fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
-    ir.design
-        .configurations
-        .iter()
-        .find(|configuration| {
-            configuration
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored == name)
-        })
-        .unwrap()
-}
+use cadmpeg_test_support::design::configuration_named as named;
 
 #[test]
 fn the_configurations_of_a_part_with_no_feature_are_those_of_its_scope() {

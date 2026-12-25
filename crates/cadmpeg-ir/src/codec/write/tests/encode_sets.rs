@@ -15,7 +15,10 @@ use crate::validate::design::fixture::{id, unresolved};
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
-use super::{reported_lowering, uniform_dispositions, NEUTRAL_ENCODER};
+use super::{
+    cadir_backend, reported_lowering, synthesized_body, uniform_dispositions, CadirBackend,
+    NEUTRAL_ENCODER,
+};
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::CodecError;
 
@@ -51,25 +54,11 @@ fn the_destination_names_the_root_output_of_an_encode_that_names_none() {
     );
 }
 
-struct PerFileEncoder;
-
-impl EncoderBackend for PerFileEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
+fn per_file_encoder() -> CadirBackend<
+    true,
+    impl Fn(&DecodeContext<'_>, EncodeInput<'_>) -> Result<ExportBody, CodecError>,
+> {
+    cadir_backend(|_, input| {
         let definitions = &input.ir.model.product_definitions;
         let root = definitions
             .iter()
@@ -102,7 +91,7 @@ impl EncoderBackend for PerFileEncoder {
             }),
             crate::codec::write::NativeDispositions::written(),
         ))
-    }
+    })
 }
 
 fn definition_id(key: &str) -> crate::ids::ProductDefinitionId {
@@ -162,10 +151,10 @@ fn a_per_file_encode_writes_one_output_per_file_definition() {
         (definition_id("part"), output_name("part.out")),
     ]);
     assert_eq!(
-        PerFileEncoder.output_definitions(&ir),
+        per_file_encoder().output_definitions(&ir),
         [Some(definition_id("root")), Some(definition_id("part"))]
     );
-    let plan = PerFileEncoder
+    let plan = per_file_encoder()
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap();
     assert_eq!(
@@ -276,7 +265,7 @@ fn an_unplaced_definition_with_occurrences_or_meshes_is_named_as_placed() {
 #[test]
 fn a_per_file_encode_that_names_only_the_root_is_refused_before_planning() {
     let ir = two_file_document();
-    let error = PerFileEncoder
+    let error = per_file_encoder()
         .plan(EncodeInput::new(&ir, None))
         .unwrap_err();
     let EncodeError::OutputUnnamed { definition, reason } = error else {
@@ -293,7 +282,7 @@ fn a_plan_with_several_outputs_refuses_one_destination() {
         (definition_id("root"), output_name("assembly.out")),
         (definition_id("part"), output_name("part.out")),
     ]);
-    let plan = PerFileEncoder
+    let plan = per_file_encoder()
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap();
     let mut bytes = Vec::new();
@@ -313,7 +302,7 @@ fn two_outputs_with_one_name_are_refused_before_planning() {
         (definition_id("root"), output_name("one.out")),
         (definition_id("part"), output_name("one.out")),
     ]);
-    let error = PerFileEncoder
+    let error = per_file_encoder()
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap_err();
     let EncodeError::OutputUnnamed { definition, reason } = error else {
@@ -323,58 +312,46 @@ fn two_outputs_with_one_name_are_refused_before_planning() {
     assert_eq!(reason, UnnamedOutput::RepeatedName);
 }
 
-struct HeldRecordsEncoder {
-    refused: &'static [&'static str],
+fn held_records_body(refused: &[&str], input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+    let model = &input.ir.model;
+    let root = model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .map_or("", |definition| definition.id.as_str());
+    if refused.contains(&root) {
+        return Err(CodecError::malformed(
+            "the test writer refuses this definition",
+        ));
+    }
+    let features = input
+        .ir
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.as_str())
+        .collect::<Vec<_>>();
+    let tessellations = model
+        .tessellations
+        .iter()
+        .map(|tessellation| tessellation.id.as_str())
+        .collect::<Vec<_>>();
+    let payload = format!("{}|{}", features.join(","), tessellations.join(","));
+    Ok(ExportBody::synthesized(
+        payload.into_bytes(),
+        input.ir,
+        ArenaCoverage::Complete,
+        crate::codec::write::NativeDispositions::written(),
+    ))
 }
 
-impl EncoderBackend for HeldRecordsEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        let model = &input.ir.model;
-        let root = model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map_or("", |definition| definition.id.as_str());
-        if self.refused.contains(&root) {
-            return Err(CodecError::malformed(
-                "the test writer refuses this definition",
-            ));
-        }
-        let features = input
-            .ir
-            .design
-            .features
-            .iter()
-            .map(|feature| feature.id.as_str())
-            .collect::<Vec<_>>();
-        let tessellations = model
-            .tessellations
-            .iter()
-            .map(|tessellation| tessellation.id.as_str())
-            .collect::<Vec<_>>();
-        let payload = format!("{}|{}", features.join(","), tessellations.join(","));
-        Ok(ExportBody::synthesized(
-            payload.into_bytes(),
-            input.ir,
-            ArenaCoverage::Complete,
-            crate::codec::write::NativeDispositions::written(),
-        ))
-    }
+fn held_records_encoder(
+    refused: &'static [&'static str],
+) -> CadirBackend<
+    true,
+    impl Fn(&DecodeContext<'_>, EncodeInput<'_>) -> Result<ExportBody, CodecError>,
+> {
+    cadir_backend(move |_, input| held_records_body(refused, input))
 }
 
 fn two_file_document_with_records() -> CadIr {
@@ -419,7 +396,7 @@ fn each_output_of_an_encode_set_holds_only_its_definitions_records() {
         (definition_id("root"), output_name("assembly.out")),
         (definition_id("part"), output_name("part.out")),
     ]);
-    let plan = HeldRecordsEncoder { refused: &[] }
+    let plan = held_records_encoder(&[])
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap();
     let mut written = Vec::new();
@@ -445,11 +422,9 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
         (definition_id("part"), output_name("part.out")),
     ]);
     let input = EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names));
-    let plan = HeldRecordsEncoder {
-        refused: &["test:model:definition#part"],
-    }
-    .plan(input)
-    .unwrap();
+    let plan = held_records_encoder(&["test:model:definition#part"])
+        .plan(input)
+        .unwrap();
     assert_eq!(
         plan.outputs(),
         [PlannedOutput {
@@ -466,11 +441,9 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
     assert_eq!(unwritten.len(), 1, "{:?}", plan.report().losses);
     assert!(unwritten[0].message.contains("test:model:definition#part"));
 
-    let error = HeldRecordsEncoder {
-        refused: &["test:model:definition#root", "test:model:definition#part"],
-    }
-    .plan(input)
-    .unwrap_err();
+    let error = held_records_encoder(&["test:model:definition#root", "test:model:definition#part"])
+        .plan(input)
+        .unwrap_err();
     assert!(matches!(error, EncodeError::Failed(_)), "got {error:?}");
 }
 
@@ -495,12 +468,7 @@ impl EncoderBackend for PlannedDocuments {
         (): (),
     ) -> Result<ExportBody, CodecError> {
         self.0.lock().unwrap().push(input.ir.clone());
-        Ok(ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            crate::codec::write::NativeDispositions::written(),
-        ))
+        Ok(synthesized_body(input.ir))
     }
 }
 
@@ -547,15 +515,12 @@ impl EncoderBackend for LoweringPerFile {
 
     fn plan_resolved(
         &self,
-        ctx: &DecodeContext<'_>,
-        token: crate::native::NativeToken,
+        _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
-        let mut body = HeldRecordsEncoder {
-            refused: self.refused,
-        }
-        .plan_resolved(ctx, token, input, ())?;
+        let mut body = held_records_body(self.refused, input)?;
         let feature = &input.ir.design.features[0].id;
         if self.reporting.contains(&key(feature.as_str())) {
             let mut rows = reported_lowering();
@@ -665,11 +630,9 @@ fn an_encode_set_names_only_written_outputs_missing_from_a_partial_lowering() {
 fn a_record_only_an_unwritten_output_holds_is_charged_as_unheld() {
     let ir = two_file_document_with_records();
     let names = two_names();
-    let plan = HeldRecordsEncoder {
-        refused: &["test:model:definition#root"],
-    }
-    .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
-    .unwrap();
+    let plan = held_records_encoder(&["test:model:definition#root"])
+        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
+        .unwrap();
     let [message] = unheld(plan.report())[..] else {
         panic!("one record.unheld loss: {:?}", plan.report().losses)
     };
@@ -1241,7 +1204,7 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
         configuration: None,
     });
     let names = two_names();
-    let report = PerFileEncoder
+    let report = per_file_encoder()
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap()
         .write_each(|_, _| Ok(()))
@@ -1258,44 +1221,23 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
     assert_eq!(charged("without the records of other outputs they name"), 0);
 }
 
-struct EditedEncoder;
-
-impl EncoderBackend for EditedEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    const DEFINITION_PER_FILE: bool = true;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        ctx: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
+fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
+    let mut written = Vec::new();
+    cadir_backend::<true, _>(|ctx, input| {
         Ok(ExportBody::synthesized(
             input.edited(ctx)?.to_string().into_bytes(),
             input.ir,
             ArenaCoverage::Declared(uniform_dispositions(ArenaDisposition::Written)),
             crate::codec::write::NativeDispositions::written(),
         ))
-    }
-}
-
-fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
-    let mut written = Vec::new();
-    EditedEncoder
-        .plan(EncodeInput::new(ir, None).with_outputs(outputs).unedited())
-        .unwrap()
-        .write_each(|_, bytes| {
-            written.push(String::from_utf8_lossy(bytes).into_owned());
-            Ok(())
-        })
-        .unwrap();
+    })
+    .plan(EncodeInput::new(ir, None).with_outputs(outputs).unedited())
+    .unwrap()
+    .write_each(|_, bytes| {
+        written.push(String::from_utf8_lossy(bytes).into_owned());
+        Ok(())
+    })
+    .unwrap();
     written
 }
 

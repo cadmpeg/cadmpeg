@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
@@ -20,22 +20,12 @@ fn scope(index: u32, kind: DesignFeatureKind) -> DesignParameterScope {
 }
 
 fn feature(scope: &DesignParameterScope, operation: FeatureOperation) -> Feature {
-    Feature {
-        id: crate::record_ids::neutral_feature_id(scope),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: cadmpeg_ir::native::native_record_id(scope.id.clone()),
-    }
+    let mut feature = cadmpeg_test_support::design::bare_feature(
+        crate::record_ids::neutral_feature_id(scope),
+        operation,
+    );
+    feature.native_ref = cadmpeg_ir::native::native_record_id(scope.id.clone());
+    feature
 }
 
 fn fixture() -> (Records, Design) {

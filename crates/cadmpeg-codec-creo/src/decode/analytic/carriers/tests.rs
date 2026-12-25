@@ -29,15 +29,7 @@ fn carrier_surface(id: u32, geometry: SurfaceGeometry) -> Surface {
 fn cylinder_surface(id: u32, radius: f64) -> Surface {
     carrier_surface(
         id,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                radius,
-            )
-            .expect("valid CylinderSurface fixture"),
-        )),
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(radius)),
     )
 }
 
