@@ -51,6 +51,28 @@ fn drawing_reference_walk_refuses_depth_limit() {
 const PRODUCT_STRING_LIMIT_SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=APPLICATION_CONTEXT('mechanical design');#2=PRODUCT_CONTEXT('',#1,'mechanical');#3=PRODUCT('P','Part name','',(#2));#4=PRODUCT_DEFINITION_FORMATION('','',#3);#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');#6=PRODUCT_DEFINITION('part','Description',#4,#5);#7=PRODUCT('C','Child name','',(#2));#8=PRODUCT_DEFINITION_FORMATION('','',#7);#9=PRODUCT_DEFINITION('child','',#8,#5);#10=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u','Child instance','',#6,#9,$);ENDSEC;END-ISO-10303-21;";
 
 #[test]
+fn the_relating_definition_of_a_usage_is_an_assembly() {
+    use cadmpeg_ir::products::ProductDefinitionKind;
+
+    let decoded = decode_source(PRODUCT_STRING_LIMIT_SOURCE);
+    let definitions = &decoded.ir().model.product_definitions;
+    let kinds = ["P", "C"].map(|number| {
+        definitions
+            .iter()
+            .find(|definition| definition.part_number.as_deref() == Some(number))
+            .expect("the definition of the product")
+            .kind
+    });
+    assert_eq!(
+        kinds,
+        [
+            Some(ProductDefinitionKind::Assembly),
+            Some(ProductDefinitionKind::Part)
+        ]
+    );
+}
+
+#[test]
 fn product_descriptions_transfer_from_product_and_definition() {
     let decoded = decode_inline(
         "#1=APPLICATION_CONTEXT('mechanical design');

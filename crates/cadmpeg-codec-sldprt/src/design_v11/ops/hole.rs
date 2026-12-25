@@ -1033,10 +1033,20 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         }
         Targets::Selected(bodies)
     } else {
-        ids.and_then(|ids| scope_bodies(ids)).map_or_else(
-            || Targets::unread(Anchor::Input),
-            |picks| Targets::Selected(reader.selection(picks)),
-        )
+        let chained = context.read.objects.hole_makers.get(&reader.record.id);
+        let chained = chained.and_then(|makers| chained_bodies(&reader, makers));
+        match (chained, ids) {
+            (Some(picks), Some(ids)) => {
+                let mut bodies = reader.selection(picks);
+                bodies.native = vec![super::body::local_ids(ids)].try_into().ok();
+                reader.out.hole_chains.push(reader.feature.id.clone());
+                Targets::Selected(bodies)
+            }
+            _ => ids.and_then(|ids| scope_bodies(ids)).map_or_else(
+                || Targets::unread(Anchor::Input),
+                |picks| Targets::Selected(reader.selection(picks)),
+            ),
+        }
     };
     FeatureOperation::Hole(Box::new(Hole {
         positions,
@@ -1051,6 +1061,58 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// The bodies that a hole cuts, from the records `makers` of the features that
+/// made its body identifiers. Each feature gives the body that it changes an
+/// identifier of its own, so the identifiers of one body run back from the last
+/// feature that changes it to the one that makes it. `None` where a feature
+/// before that one states no Boolean, and where the last one is a cut.
+fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Option<Picks<O>> {
+    use super::swept::{source_boolean, SourceBoolean};
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::options::BooleanOp;
+
+    let context = reader.context;
+    let mut bodies = Vec::new();
+    for (index, maker) in makers.iter().enumerate() {
+        if makers[..index].contains(maker) {
+            // A feature gives one body one identifier.
+            return None;
+        }
+        let last = index + 1 == makers.len();
+        let mut records = context
+            .read
+            .histories
+            .iter()
+            .flat_map(|history| &history.features);
+        let record = records.find(|record| record.id == *maker)?;
+        let feature = context.features.get(maker)?;
+        if !context.precedes(feature, &reader.feature.id) {
+            return None;
+        }
+        let stored = context.read.objects.operations.get(maker).cloned();
+        let makes = match source_boolean(record).or(stored.map(SourceBoolean::Apply)) {
+            Some(SourceBoolean::NewBody) => true,
+            // A cut makes no body, so the feature that made it is missing.
+            Some(SourceBoolean::Apply(BooleanOp::Cut | BooleanOp::Intersect)) if last => {
+                return None;
+            }
+            _ if last => true,
+            Some(SourceBoolean::Apply(_)) => false,
+            None => return None,
+        };
+        if makes {
+            bodies.push(Some(Picked::new(PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Body,
+                feature: feature.clone(),
+                role: None,
+                generator: None,
+                index: None,
+            }))));
+        }
+    }
+    super::picks::named(bodies.into_iter())
 }
 
 /// What the stored solid shows of the points of a position sketch that it

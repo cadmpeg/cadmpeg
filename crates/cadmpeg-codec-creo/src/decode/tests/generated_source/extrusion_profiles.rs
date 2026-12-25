@@ -151,8 +151,7 @@ fn extrusion_profile_area_includes_oriented_arc_sector() {
             .expect("valid profile entity"),
     ];
     assert!(
-        (extrusion_profile_signed_area(&ctx, &counterclockwise)
-            .expect("compute the extrusion profile signed area")
+        (extrusion_profile_signed_area(&counterclockwise)
             .expect("positive area")
             .get()
             - std::f64::consts::FRAC_PI_2)
@@ -160,8 +159,7 @@ fn extrusion_profile_area_includes_oriented_arc_sector() {
             < 1.0e-12
     );
     assert!(
-        (extrusion_profile_signed_area(&ctx, &clockwise)
-            .expect("compute the extrusion profile signed area")
+        (extrusion_profile_signed_area(&clockwise)
             .expect("negative area")
             .get()
             + std::f64::consts::FRAC_PI_2)
