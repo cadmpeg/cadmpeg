@@ -264,7 +264,7 @@ impl<'a> Parameters<'a> {
             // the stage. A path names them by the stage's object.
             let stage = parameter.name.as_ref().and_then(|name| {
                 let (stage, property) = name.as_str().split_once('.')?;
-                let object = id_key(graph.named(stage)?.id());
+                let object = id_key(graph.names.named(stage)?.id());
                 let (holder, _) = id_key(parameter.id.as_str()).rsplit_once(':')?;
                 (holder == object && object != owner)
                     .then(|| (object.to_owned(), property.to_owned()))
