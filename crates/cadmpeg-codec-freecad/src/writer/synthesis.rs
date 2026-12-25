@@ -11,8 +11,7 @@ use cadmpeg_ir::codec::write::{
     ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, Presence};
+use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -202,22 +201,6 @@ pub(super) fn plan_without_history(
 /// Why a component that no occurrence places in the product is omitted.
 const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
 
-/// The bodies that the `absent` definitions own and no other definition does.
-fn absent_bodies<'a>(
-    ir: &'a CadIr,
-    absent: &BTreeSet<&ProductDefinitionId>,
-) -> BTreeSet<&'a BodyId> {
-    let owned = |out: bool| {
-        ir.model
-            .product_definitions
-            .iter()
-            .filter(move |definition| absent.contains(&definition.id) == out)
-            .flat_map(|definition| &definition.bodies)
-    };
-    let present = owned(false).collect::<BTreeSet<_>>();
-    owned(true).filter(|body| !present.contains(body)).collect()
-}
-
 fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let ir = input.ir;
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
@@ -229,10 +212,9 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     let mut gui = String::new();
     let topology = super::topology::index(ir);
     let presence = Presence::new(ir);
-    let absent = presence.absent_definitions();
-    let absent_bodies = absent_bodies(ir, &absent);
+    let absent = presence.absent_parts();
     for (index, body) in ir.geometry.bodies.iter().enumerate() {
-        if absent_bodies.contains(&body.id) {
+        if absent.bodies.contains(&body.id) {
             dropped(&mut losses, body.id.as_str(), OUT_OF_PRODUCT);
             continue;
         }
@@ -288,21 +270,13 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         .product_definitions
         .iter()
         .enumerate()
-        .filter(|(_, definition)| !absent.contains(&definition.id))
+        .filter(|(_, definition)| !absent.definitions.contains(&definition.id))
         .map(|(index, definition)| (definition.id.clone(), format!("Product{index}")))
         .collect::<BTreeMap<_, _>>();
-    let below_absent = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| absent.contains(&definition.id))
-        .flat_map(|definition| &definition.occurrences)
-        .collect::<BTreeSet<_>>();
     let refusal = |occurrence: &Occurrence| {
-        if let Some(absence) = presence.absence(&[occurrence]) {
-            Some(absence.stated())
-        } else if below_absent.contains(&occurrence.id) {
-            Some(OUT_OF_PRODUCT)
+        if absent.occurrences.contains(&occurrence.id) {
+            let absence = presence.absence(&[occurrence]);
+            Some(absence.map_or(OUT_OF_PRODUCT, Absence::stated))
         } else if occurrence
             .transform
             .as_ref()

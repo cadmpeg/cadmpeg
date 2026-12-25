@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
-    Absence, InstanceState, Occurrence, Presence, ProductDefinition, Storage,
+    decisive_path, Absence, InstanceState, Occurrence, Presence, ProductDefinition, Storage,
 };
 use cadmpeg_ir::transform::Transform;
 
@@ -234,30 +234,8 @@ pub fn part_structure(ir: &CadIr) -> PartStructure {
             planner.omit(occurrence, OccurrenceOmission::ParentNotWritten);
         }
     }
-    // A partition with no root part states every BODY as one. An empty root
-    // ASSEMBLY leaves the bodies of absent components unplaced.
-    let absent =
-        |omitted: &OmittedOccurrence| matches!(omitted.cause, OccurrenceOmission::Absent(_));
-    if planner.out.is_empty() && planner.out.omitted.iter().any(absent) {
-        planner.push_assembly(Vec::new());
-    }
     planner.charge_shared_bodies();
     planner.out
-}
-
-/// Whether an occurrence above the last one of `path` overrides that instance
-/// or one below it.
-fn overridden(path: &[&Occurrence]) -> bool {
-    path.iter().enumerate().any(|(at, holder)| {
-        let below = &path[at + 1..];
-        !below.is_empty()
-            && holder.overrides.iter().any(|nested| {
-                nested
-                    .path
-                    .past(below.iter().map(|step| &step.id))
-                    .is_some()
-            })
-    })
 }
 
 impl<'a> Planner<'a> {
@@ -401,7 +379,7 @@ impl<'a> Planner<'a> {
         occurrence: &'a Occurrence,
         path: &mut Vec<&'a Occurrence>,
     ) -> Option<InstancePart> {
-        let shared = !overridden(path);
+        let shared = decisive_path(path).len() == 1;
         if let Some(stated) = self.stated.get(&occurrence.id).filter(|_| shared) {
             return stated.clone();
         }

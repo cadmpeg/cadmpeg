@@ -169,7 +169,8 @@ impl AssemblyPlan {
         }
         refuse_configured_suppression(ir)?;
         let omitted_components: BTreeSet<_> = Presence::new(ir)
-            .absent_definitions()
+            .absent_parts()
+            .definitions
             .into_iter()
             .cloned()
             .collect();

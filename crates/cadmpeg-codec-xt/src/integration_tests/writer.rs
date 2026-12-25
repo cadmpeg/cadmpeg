@@ -221,32 +221,42 @@ fn a_root_part_occurrence_reads_back_as_the_root_part() {
     assert_eq!(roots.len(), 1);
 }
 
-/// A component that is out of the product states no INSTANCE, and its body is
-/// not a root part.
+/// A component that is out of the product states no INSTANCE, and its body
+/// reads back nowhere: a BODY that no INSTANCE places is a part of the root.
 #[test]
 fn a_suppressed_component_is_omitted_and_charged() {
-    let mut ir = cube_root(Transform::identity());
-    ir.model.occurrences[0].suppressed = Some(true);
-    let (bytes, report) = write(&ir).unwrap();
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == XtLossCode::WriterOccurrenceOmitted.kind()
-            && loss.message.contains("it is suppressed")
-    }));
-    let decoded = read(&bytes);
-    let placed = |ir: &CadIr| {
-        let prototypes = ir.model.occurrences.iter().map(|row| &row.prototype);
-        let bodies = prototypes.map(|prototype| {
-            let mut definitions = ir.model.product_definitions.iter();
-            definitions
-                .find(|row| row.id == *prototype)
-                .unwrap()
-                .bodies
-                .len()
-        });
-        bodies.sum::<usize>()
+    let mut ir = cadmpeg_test_support::assembly::two_cubes();
+    let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
+    let [shown, spare] = [bodies[0].clone(), bodies[1].clone()];
+    for (name, body, x) in [("shown", shown, 0.0), ("spare", spare.clone(), 40.0)] {
+        let part = part_definition(&format!("test:model:product#{name}"), vec![body]);
+        let occurrence = placed(name, &part.id, x);
+        ir.model.product_definitions.push(part);
+        place(&mut ir, None, occurrence);
+    }
+    let bodies = |ir: &CadIr| {
+        let owned = ir.model.product_definitions.iter();
+        let owned = owned
+            .map(|definition| definition.bodies.len())
+            .sum::<usize>();
+        (ir.geometry.bodies.len(), owned, ir.model.occurrences.len())
     };
-    assert_eq!(placed(&ir), 1);
-    assert_eq!(placed(decoded.ir()), 0);
+    let written = |ir: &CadIr| {
+        let (bytes, report) = write(ir).unwrap();
+        let states = |code: XtLossCode, text: &str| {
+            let mut losses = report.losses.iter();
+            losses.any(|loss| loss.code == code.kind() && loss.message.contains(text))
+        };
+        let occurrence = states(XtLossCode::WriterOccurrenceOmitted, "it is suppressed");
+        let body = states(XtLossCode::WriterBodyOmitted, spare.as_str());
+        assert_eq!(occurrence, body);
+        (bodies(read(&bytes).ir()), body)
+    };
+    assert_eq!(written(&ir), ((2, 2, 2), false));
+    ir.model.occurrences[1].suppressed = Some(true);
+    assert_eq!(written(&ir), ((1, 1, 1), true));
+    ir.model.occurrences[0].suppressed = Some(true);
+    assert_eq!(written(&ir), ((0, 0, 0), true));
 }
 
 /// The override that one placement of an assembly states for a component
