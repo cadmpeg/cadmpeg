@@ -49,9 +49,23 @@ fn close_control_points_do_not_tilt_the_plane_of_a_curve() {
             panic!("the points lie on one plane")
         }
     };
-    assert_eq!(normal(&points), Vector3::new(0.0, 0.0, -1.0));
+    assert_eq!(normal(&points), Vector3::new(0.0, 0.0, 1.0));
     points.reverse();
     assert!(normal(&points).z > 1.0 - 1.0e-6);
+}
+
+/// The two turns of an S-shaped polygon enclose equal areas on its two sides.
+#[test]
+fn the_first_turn_of_an_s_shaped_polygon_sets_its_normal() {
+    for side in [1.0, -1.0] {
+        let points = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [2.0, 1.0]]
+            .map(|[x, y]| Point3::new(x, side * y, 0.0));
+        let ControlPointPlane::Unique(normal) = classify_control_point_plane(&points, 1.0e-3)
+        else {
+            panic!("the points lie on one plane")
+        };
+        assert_eq!(normal, Vector3::new(0.0, 0.0, side));
+    }
 }
 
 #[test]

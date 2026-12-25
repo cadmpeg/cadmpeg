@@ -651,8 +651,10 @@ pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) 
     distance == 0.0 || distance < minimum_resolution
 }
 
-/// The plane that holds the control points within `tolerance`. Its normal
-/// points to the side from which the control polygon turns counterclockwise.
+/// The plane that holds the control points within `tolerance`. The first turn
+/// of the control points about the first one runs counterclockwise around its
+/// normal. The area of the polygon does not serve: that of an S-shaped polygon
+/// can be zero.
 pub(crate) fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPointPlane {
     let Some(plane) = PointPlane::through(points)
         .filter(|plane| plane.reach > tolerance && plane.width > tolerance)
@@ -662,14 +664,15 @@ pub(crate) fn classify_control_point_plane(points: &[Point3], tolerance: f64) ->
     if plane.gap > tolerance {
         return ControlPointPlane::NonPlanar;
     }
-    let turn = points
-        .windows(2)
-        .map(|pair| {
-            let [from, to] = [0, 1].map(|end| pair[end].vector_from(plane.origin));
-            from.cross(to).dot(plane.normal)
-        })
-        .sum::<f64>();
-    ControlPointPlane::Unique(if turn < 0.0 {
+    let offsets = || points.iter().map(|point| point.vector_from(points[0]));
+    let turn = offsets()
+        .find(|offset| offset.norm() > tolerance)
+        .and_then(|along| {
+            offsets()
+                .map(|offset| along.cross(offset).dot(plane.normal))
+                .find(|turn| turn.abs() > tolerance * along.norm())
+        });
+    ControlPointPlane::Unique(if turn.is_some_and(|turn| turn < 0.0) {
         plane.normal.scale(-1.0)
     } else {
         plane.normal
