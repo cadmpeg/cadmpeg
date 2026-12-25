@@ -16,12 +16,7 @@ use crate::transform::Transform;
 const COPIES: &str = "test:placed";
 
 fn shifted() -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, 25.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("a translation")
+    crate::test_support::translate(25.0, 0.0, 0.0)
 }
 
 fn placement(body: &Body) -> Option<Transform> {

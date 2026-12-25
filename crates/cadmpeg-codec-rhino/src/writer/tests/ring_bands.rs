@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::{
     CompoundComponent, CompoundCurveConstruction, DirectedParameterRange, ProceduralCurveDefinition,
@@ -30,16 +30,7 @@ const MINOR: f64 = 5.0;
 const INNER: f64 = PI - 0.3;
 
 fn torus() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Torus(
-        TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            MAJOR,
-            MINOR,
-        )
-        .expect("a torus"),
-    )
+    cadmpeg_test_support::model::z_torus(MAJOR, MINOR)
 }
 
 fn ring(v: f64) -> [f64; 3] {

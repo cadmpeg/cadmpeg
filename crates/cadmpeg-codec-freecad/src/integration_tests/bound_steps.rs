@@ -33,10 +33,7 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
 }
 
 fn recipe(file: &str) -> DecodeResult {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    decode(std::fs::read(path).expect("CC0 recipe"))
+    decode(crate::test_support::recipe(file))
 }
 
 fn parameter<'a>(ir: &'a CadIr, key: &str) -> &'a DesignParameter {
@@ -67,14 +64,7 @@ fn references(parameter: &DesignParameter) -> Vec<String> {
 }
 
 fn messages(result: &DecodeResult, code: FreecadLossCode) -> Vec<&str> {
-    let code = code.note("").code;
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|note| note.code == code)
-        .map(|note| note.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.note("").code)
 }
 
 fn assert_offsets_held(result: &DecodeResult) {
