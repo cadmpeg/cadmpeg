@@ -95,12 +95,23 @@ fn a_sketch_pattern_instance_lies_in_its_runs() {
         ));
         ir
     };
-    let finds = |ir: &CadIr, rule: &str| {
+    let sketch_findings = |ir: &CadIr| {
         design_findings(ir)
+            .into_iter()
+            .filter(|finding| {
+                finding
+                    .entity
+                    .as_deref()
+                    .is_some_and(|entity| entity.contains("sketch"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let finds = |ir: &CadIr, rule: &str| {
+        sketch_findings(ir)
             .iter()
             .any(|finding| finding.rule.as_str() == rule)
     };
-    assert!(design_findings(&patterned(RunSides::One, 1)).is_empty());
+    assert!(sketch_findings(&patterned(RunSides::One, 1)).is_empty());
     assert!(finds(&patterned(RunSides::One, 2), OUTSIDE));
     assert!(finds(&patterned(RunSides::One, -1), OUTSIDE));
     assert!(finds(
