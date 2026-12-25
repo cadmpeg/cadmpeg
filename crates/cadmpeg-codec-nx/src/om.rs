@@ -139,27 +139,19 @@ mod index_table;
 use index_table::{DescendingU32Edges, FixedIndex, OffsetIndex};
 use parameter_name::ParameterName;
 
-/// One NX object-model entity payload without a fixed object-id table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EntityRecord<'a> {
-    /// Absolute byte offset of the entity payload.
     pub(crate) offset: usize,
-    /// Exactly bounded serialized entity payload.
     pub(crate) bytes: &'a [u8],
 }
 
-/// One NX object-model entity in a fixed-width object-id table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FixedEntityRecord<'a> {
-    /// Object identifier and the absolute offset of its table word.
     pub(crate) object_id: (u32, u64),
-    /// Absolute byte offset of the entity payload.
     pub(crate) offset: usize,
-    /// Exactly bounded serialized entity payload.
     pub(crate) bytes: &'a [u8],
 }
 
-/// How one indexed section stores entity identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum IndexedStore<'a> {
     /// Every record carries a fixed-width object id.
@@ -178,94 +170,65 @@ pub(crate) enum IndexedStore<'a> {
     },
 }
 
-/// One length-framed NX object-model class definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TypeDefinition<'a> {
-    /// Absolute byte offset of the definition's length byte.
     pub(crate) offset: usize,
-    /// Registered `UGS::` class name.
     pub(crate) name: &'a str,
-    /// Complete registry bytes following the class name.
     pub(crate) registry_tail: &'a [u8],
 }
 
-/// One member declaration in an NX OM field registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FieldDefinition<'a> {
-    /// Offset of the declaration length byte.
     pub(crate) offset: usize,
-    /// Registered field name, including a bounded plain-name declaration.
     pub(crate) name: &'a str,
-    /// Complete registry bytes following the member name.
     pub(crate) registry_tail: &'a [u8],
 }
 
-/// One self-framed printable string value in an NX OM entity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StringValue<'a> {
-    /// Absolute byte offset of the `66 32 03` marker.
     pub(crate) offset: usize,
-    /// Printable value bytes.
     pub(crate) value: PrintableString<&'a str>,
 }
 
 /// One canonical UUID in the compact NX OM string frame `03 26, text, 00`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UuidStringValue<'a> {
-    /// Absolute byte offset of the `03 26` marker.
     pub(crate) offset: usize,
     /// Canonical lowercase UUID text.
     pub(crate) value: crate::canonical_uuid::CanonicalUuid<&'a str>,
 }
 
-/// One self-framed printable string in a surface-referenced payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfacePayloadString<'a> {
-    /// Payload-relative offset of the `66 1b 03` marker.
     pub(crate) offset: usize,
-    /// Exact non-empty string value.
     pub(crate) value: crate::payload_text::PayloadText<&'a str>,
 }
 
-/// Self-framed NX product/version marker in an OM store root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoreVersion<'a> {
-    /// Absolute offset of the `04 01` marker.
     pub(crate) offset: usize,
-    /// Exact printable product/version text, including the `NX ` prefix.
     pub(crate) value: ProductText<&'a str>,
 }
 
-/// Header of an internally pointed size-framed OM record area.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecordAreaHeader<'a> {
-    /// Absolute offset of the first control word.
     pub(crate) offset: usize,
     /// Three little-endian control words preceding the product record.
     pub(crate) control_words: [u32; 3],
-    /// Product/version record following the control words.
     pub(crate) product: StoreVersion<'a>,
 }
 
-/// One RGB definition from an NX part color table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ColorTableDefinition<'a> {
-    /// Color name paired by table order.
     pub(crate) name: &'a str,
-    /// Exact normalized components and their payload offsets.
     pub(crate) components: [(ColorComponent, usize); 3],
-    /// Byte offset of the opening `05` marker.
     pub(crate) offset: usize,
 }
 
-/// Complete 216-entry NX part color table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ColorTable<'a> {
-    /// Byte offset of the counted name roster.
     pub(crate) offset: usize,
-    /// Exact background components and their payload offsets.
     pub(crate) background: [(ColorComponent, usize); 3],
-    /// Ordered definitions for color indices 1 through 216.
     pub(crate) definitions: [ColorTableDefinition<'a>; PALETTE_SIZE],
 }
 
@@ -305,9 +268,6 @@ const COLOR_TABLE_DEFINITION_PREAMBLE: [u8; 21] = [
     0x01, 0x80, 0xd9, 0x80, 0xc8,
 ];
 
-// Validate a complete palette through borrowed names, component widths, and
-// index tokens. The owning color vectors are materialized only after this
-// self-framed candidate has passed every check.
 fn color_table_end(bytes: &[u8], start: usize) -> Option<usize> {
     if bytes.get(start..start + COLOR_TABLE_NAME_HEADER.len()) != Some(&COLOR_TABLE_NAME_HEADER) {
         return None;
@@ -382,7 +342,6 @@ fn color_table_at(bytes: &[u8], start: usize) -> Option<ColorTable<'_>> {
     })
 }
 
-/// Decode every complete NX part color table in a bounded byte region.
 pub(crate) fn color_tables(bytes: &[u8]) -> Vec<ColorTable<'_>> {
     let mut tables = Vec::new();
     let mut start = 0;
@@ -404,20 +363,15 @@ pub(crate) fn color_tables(bytes: &[u8]) -> Vec<ColorTable<'_>> {
     tables
 }
 
-/// One exact shifted-IEEE scalar field in a reconstructed construction payload.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ConstructionPayloadScalarField {
-    /// Payload-relative offset of the `50 59 66` marker.
     pub(crate) offset: usize,
-    /// Serialized field discriminator following the marker.
     pub(crate) field_code: u8,
-    /// Checked shifted-binary64 atom.
     pub(crate) scalar: ShiftedBinary64,
 }
 
 const SHIFTED_BINARY64_SCALAR_FRAME_LEN: usize = 13;
 
-/// Decode exact `50 59 66, field_code, 00, shifted-f64` construction fields.
 pub(crate) fn construction_payload_scalar_fields(
     bytes: &[u8],
 ) -> Vec<ConstructionPayloadScalarField> {
@@ -446,25 +400,19 @@ pub(crate) fn construction_payload_scalar_fields(
     fields
 }
 
-/// Exact type-free named point record spanning consecutive store blocks.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OffsetStoreNamedPoint {
-    /// Exact `Point<positive decimal>` name.
     pub(crate) name: String,
-    /// Two checked scalar atoms and their frame offsets in block order.
     pub(crate) values: [LocatedBinary64; 2],
-    /// Minimal number of consecutive blocks containing both scalar frames.
     pub(crate) block_count: usize,
 }
 
-/// Decode a named two-scalar point from a streaming block sequence.
 pub(crate) fn offset_store_named_point<'a>(
     blocks: impl IntoIterator<Item = &'a [u8]>,
 ) -> Option<OffsetStoreNamedPoint> {
     let mut bytes = Vec::new();
     let mut candidate = None;
     for (block_ordinal, block) in blocks.into_iter().enumerate() {
-        // A later type-free name starts the next bounded data-block object.
         if !bytes.is_empty()
             && name_field::scan(block)
                 .first()
@@ -523,7 +471,6 @@ pub(crate) fn parse_positive_decimal_suffix(value: &str, prefix: &str) -> Option
     (ordinal != 0).then_some(ordinal)
 }
 
-/// Unit declared by an NX numeric-expression serialization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ExpressionUnit {
     /// Model length in millimeters as serialized by NX.
@@ -536,66 +483,44 @@ pub(crate) enum ExpressionUnit {
     Native(String),
 }
 
-/// One numeric expression decoded from an exactly bounded OM entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NumericExpression<'a> {
-    /// Persistent identity of the containing OM entity, when indexed.
     pub(crate) object_id: Option<u32>,
-    /// Absolute byte offset of the expression text.
     pub(crate) offset: usize,
-    /// NX parameter name.
     pub(crate) name: ParameterName<&'a str>,
-    /// Declared native unit.
     pub(crate) unit: ExpressionUnit,
-    /// Exact expression text following the serialized name separator.
     pub(crate) expression: &'a str,
 }
 
 impl NumericExpression<'_> {
-    /// Finite value when the expression is context-free arithmetic.
     pub(crate) fn constant_value(&self) -> Option<FiniteReal> {
         crate::formula::constant(self.expression)
     }
 }
 
-/// One validated external entity-index/object-id-table pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IndexedSection<'a> {
-    /// Self-anchored base used by every entity-index offset.
     pub(crate) base: usize,
-    /// Absolute offset of the entity-index array.
     pub(crate) entity_index_offset: usize,
-    /// Absolute offset of the object-id table or offset-only identity metadata.
     pub(crate) object_id_table_offset: usize,
-    /// Length-framed class definitions preceding the entity index.
     pub(crate) types: Arc<[TypeDefinition<'a>]>,
-    /// Length-framed member definitions preceding the entity index.
     pub(crate) fields: Arc<[FieldDefinition<'a>]>,
-    /// Identity store used by this section.
     pub(crate) store: IndexedStore<'a>,
 }
 
-/// Internally pointed record-area bytes with their absolute offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RecordArea<'a> {
-    /// Absolute offset of the record-area start.
     pub(crate) offset: usize,
-    /// Exact record-area bytes, including the 12-byte control prefix.
     pub(crate) bytes: &'a [u8],
 }
 
-/// One size-framed NX object-model section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Section<'a> {
-    /// Offset of the `ff ff ff ff` section signature.
     pub(crate) offset: usize,
     /// Complete section length including its 16-byte header.
     byte_len: usize,
-    /// Class declarations in the section's contiguous type registry.
     pub(crate) types: Arc<[TypeDefinition<'a>]>,
-    /// Member declarations in the section's field registry.
     pub(crate) fields: Arc<[FieldDefinition<'a>]>,
-    /// Internally pointed record area, when the section carries one.
     pub(crate) record_area: Option<RecordArea<'a>>,
     /// Operation headers validated while the section's record area is framed.
     operation_headers: Arc<[OperationHeader]>,
@@ -603,16 +528,12 @@ pub(crate) struct Section<'a> {
     cached_operation_labels: Arc<[OperationLabel<'a>]>,
 }
 
-/// A feature operation name in a size-framed feature-history record area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationLabel<'a> {
-    /// Complete operation header and its exact reference encodings.
     pub(crate) header: OperationHeader,
-    /// Printable operation name without its terminating NUL.
     pub(crate) value: &'a str,
 }
 
-/// One unlabeled operation record bounded by validated operation headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UnlabeledOperationRecord<'a> {
     header: OperationHeader,
@@ -637,69 +558,50 @@ impl<'a> UnlabeledOperationRecord<'a> {
     }
 }
 
-/// Terminal common-frame suffix with its independently matched preceding frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationTerminalFrame {
     pub(crate) immediate_common_frame_offset: Option<usize>,
     pub(crate) frame: TerminalFrame<usize>,
 }
 
-/// One length-framed UTF-8 string in a bounded operation payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationPayloadString<'a> {
-    /// Absolute offset of the `04` marker.
     pub(crate) offset: usize,
-    /// Exact non-empty string value.
     pub(crate) value: crate::payload_text::PayloadText<&'a str>,
 }
 
-/// Marker selecting a bounded operation text frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationTextMarker {
     Text,
     String,
 }
 
-/// One length-framed UTF-8 text frame in a bounded operation payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationPayloadTextFrame<'a> {
-    /// Marker selecting the payload text-frame family.
     pub(crate) marker: OperationTextMarker,
-    /// Absolute offset of the marker.
     pub(crate) offset: usize,
-    /// Exact non-empty text value.
     pub(crate) value: crate::payload_text::PayloadText<&'a str>,
 }
 
-/// One canonical variable-width object index in an operation payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PayloadObjectReference<T = ReferenceIndexToken, O = usize> {
-    /// Absolute offset of the width marker.
     pub(crate) offset: O,
-    /// Checked token retaining the exact marker and width.
     pub(crate) token: T,
 }
 
-/// One exact counted transform lane in a pattern operation payload.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PatternPayloadTransformLane {
-    /// Absolute offset of the opening `01, count` field.
     pub(crate) offset: usize,
-    /// Schema index framing every row in the lane.
     pub(crate) row_schema_index: NonZeroU8,
     pub(crate) rows: PatternRows<LocatedCompactIndex, usize>,
 }
 
-/// Exact counted instance-output lane in a multi-instance operation payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MultiInstanceOutputPayloadLane {
-    /// Absolute offset of the opening `25 01, count` field.
     pub(crate) offset: usize,
-    /// Complete selector groups and their trailing references.
     pub(crate) outputs: instances::MultiInstanceOutputs<usize>,
 }
 
-/// Count schema index with room for the three consecutive selector-row indices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IdenticalInstanceSchemaIndex(u8);
 
@@ -717,29 +619,20 @@ impl IdenticalInstanceSchemaIndex {
     }
 }
 
-/// Exact counted selector lane in an identical-instance output payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IdenticalInstanceOutputPayloadLane {
-    /// Absolute offset of the leading schema index.
     pub(crate) offset: usize,
-    /// Schema index preceding the count field.
     pub(crate) leading_schema_index: u8,
-    /// Schema index framing the serialized count.
     pub(crate) count_schema_index: IdenticalInstanceSchemaIndex,
-    /// Ordered non-null compact selectors with their exact source tokens.
     pub(crate) selectors: compact::CountedIndexMembers<LocatedCompactIndex>,
 }
 
-/// Exact construction header in a point-feature payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PointFeaturePayloadHeader {
-    /// Construction object referenced by the header.
     pub(crate) reference: PayloadObjectReference,
-    /// Serialized header mode.
     pub(crate) mode: discriminators::PointHeaderMode,
 }
 
-/// Exact six-scalar lane selected by a point-feature construction header.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PointFeatureScalarLane {
     /// Six checked shifted-binary64 atoms in byte order.
@@ -754,27 +647,18 @@ impl PointFeatureScalarLane {
     }
 }
 
-/// Exact leading construction branch in a `SWP104` payload.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Swp104PayloadLeadingBranch {
-    /// One-based parameter-class index in the owning OM section.
     pub(crate) parameter_class_index: NonZeroU8,
-    /// Four finite shifted-binary64 values in serialized order.
     pub(crate) scalars: [ShiftedBinary64; 4],
-    /// Whether one zero byte precedes the profile-class index.
     pub(crate) leading_zero: bool,
-    /// One-based profile-class index in the owning OM section.
     pub(crate) profile_class_index: NonZeroU8,
-    /// Exact state lane preceding the successor marker.
     pub(crate) state_lane: Swp104StateLane,
-    /// Ordered member column references.
     pub(crate) members: BranchItems<reference_index::PayloadIndexToken>,
-    /// Successor column reference.
     pub(crate) successor: reference_index::PayloadIndexToken,
 }
 
 impl Swp104PayloadLeadingBranch {
-    /// Test the complete non-null consecutive column sequence without allocation.
     pub(crate) fn consecutive_column_indices(
         indices: impl IntoIterator<Item = reference_index::PayloadIndexToken>,
     ) -> bool {
@@ -810,14 +694,10 @@ impl Swp104PayloadLeadingBranch {
     }
 }
 
-/// Exact pair of scaled shifted-binary64 atoms in a reconstructed sketch payload.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchPayloadFixedPair {
-    /// Payload-relative offset of the discriminator.
     pub(crate) offset: usize,
-    /// Ordered values reconstructed from the `30` shifted-binary64 atoms and scaled by `1/4`.
     pub(crate) values: [SketchScaledAtom; 2],
-    /// Exact discriminator and branch prefix selecting the pair layout.
     pub(crate) form: SketchPairForm,
 }
 
@@ -831,12 +711,9 @@ impl SketchPayloadFixedPair {
     }
 }
 
-/// Exact mixed scaled shifted-binary64 and shifted-binary32 pair in a sketch payload.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchPayloadMixedPair {
-    /// Payload-relative offset of the discriminator.
     pub(crate) offset: usize,
-    /// Exact scaled binary64 and binary32 atoms.
     pub(crate) scalars: SketchMixedScalars,
 }
 
@@ -847,14 +724,10 @@ impl SketchPayloadMixedPair {
     }
 }
 
-/// Exact pair of signed Q1.55 atoms following a datum-CSYS branch discriminator.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DatumCsysPayloadFixedPair {
-    /// Payload-relative offset of the discriminator.
     pub(crate) offset: usize,
-    /// Ordered dimensionless Q1.55 values.
     pub(crate) values: [Q155; 2],
-    /// Exact discriminator selecting the pair branch.
     pub(crate) form: DatumPairForm,
 }
 
@@ -868,104 +741,69 @@ impl DatumCsysPayloadFixedPair {
     }
 }
 
-/// Fixed scalar header in one bounded extrusion payload.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ExtrudePayloadHeader {
-    /// Absolute offset of the first shifted-IEEE scalar.
     pub(crate) offset: usize,
-    /// Ordered finite scalar values.
     pub(crate) scalars: [ShiftedBinary64; 2],
 }
 
-/// Four construction-block references carried by a `HOLE PACKAGE` payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HolePackageConstructionGroupLane {
-    /// Payload-relative offset of the fixed lane prefix.
     pub(crate) offset: usize,
-    /// Compact selector preceding the repeated branch byte.
     pub(crate) selector: NonZeroU8,
-    /// Branch byte repeated between the two reference pairs.
     pub(crate) branch: NonZeroU8,
-    /// Ordered first and second construction-block pairs.
     pub(crate) references: [PayloadObjectReference; 4],
 }
 
-/// One wrapped member index in a branch-`11` operation body clause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationBodyMemberGroup {
-    /// Zero-based body-reference occurrence order.
     pub(crate) body_reference_ordinal: u32,
-    /// Serialized body object index.
     pub(crate) body_object_index: u32,
-    /// Ordered compact indices and their absolute source positions.
     pub(crate) members: Vec<LocatedCompactIndex>,
 }
 
-/// Exact continuation following a `TRIM BODY` branch-`11` member lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationBody11Continuation {
-    /// Zero-based body-reference occurrence order.
     pub(crate) body_reference_ordinal: u32,
-    /// Serialized body object index.
     pub(crate) body_object_index: u32,
-    /// Exact compact continuation index and its absolute source offset.
     pub(crate) continuation: LocatedCompactIndex,
-    /// Exact required terminal reference and its absolute source offset.
     pub(crate) terminal: PayloadObjectReference,
 }
 
-/// Homogeneous checked references in an operation body lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperationBodyReferenceLaneValues {
     CompactIndex(Vec<LocatedCompactIndex>),
     PayloadObjectIndex(Vec<PayloadObjectReference<reference_index::PayloadIndexToken>>),
 }
 
-/// Counted reference lane following an operation body scalar clause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationBodyReferenceLane {
-    /// Zero-based body-reference occurrence order.
     pub(crate) body_reference_ordinal: u32,
-    /// Serialized body object index.
     pub(crate) body_object_index: u32,
-    /// Branch discriminator following the body-reference terminator.
     pub(crate) branch: discriminators::OperationBodyReferenceBranch,
-    /// Ordered non-null lane values with their encoding.
     pub(crate) values: OperationBodyReferenceLaneValues,
 }
 
-/// Self-framed NX parameter name in one bounded expression declaration record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ExpressionDeclarationName<'a> {
-    /// Byte offset of the `04` marker within the containing byte range.
     pub(crate) offset: usize,
-    /// Exact `p<decimal>[_qualifier]` name.
     pub(crate) name: ParameterName<&'a str, u32>,
-    /// Independently framed numeric literal in the declaration record.
     pub(crate) literal: Option<&'a str>,
-    /// The first value of an admitted declaration scalar lane.
     pub(crate) cached_value: Option<FiniteReal>,
 }
 
-/// Primary body-object reference carried by one bounded operation record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationBodyReference {
-    /// Absolute offset of the object-index token.
     pub(crate) offset: usize,
-    /// Referenced body object index.
     pub(crate) object_index: reference_index::FeatureReferenceToken,
 }
 
-/// Object-index reference in one bounded offset-only OM data block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DataBlockObjectReference {
-    /// Byte offset of the object-index token within the containing byte range.
     pub(crate) offset: usize,
-    /// Required feature index with its exact encoding.
     pub(crate) object_index: reference_index::FeatureReferenceToken,
 }
 
-/// Boolean operation kind stored after an operation label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BooleanOperationKind {
     /// Add tool bodies to the target.
@@ -976,26 +814,19 @@ pub(crate) enum BooleanOperationKind {
     Intersect,
 }
 
-/// One feature-history Boolean with object-index operands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BooleanOperation {
-    /// Absolute offset of the operation label tag.
     pub(crate) offset: usize,
-    /// Boolean operation kind.
     pub(crate) kind: BooleanOperationKind,
-    /// Target body reference and its exact source token.
     pub(crate) target: PayloadObjectReference,
-    /// Ordered tool body references and their exact source tokens.
     pub(crate) tools: Vec<PayloadObjectReference>,
 }
 
 impl<'a> IndexedSection<'a> {
-    /// Return the section base used by its external record offsets.
     pub(crate) const fn base_offset(&self) -> usize {
         self.base
     }
 
-    /// Fixed-width object-id records, when this section is that store.
     pub(crate) fn as_fixed(&self) -> Option<&[FixedEntityRecord<'a>]> {
         match &self.store {
             IndexedStore::Fixed { records } => Some(records.as_ref()),
@@ -1003,7 +834,6 @@ impl<'a> IndexedSection<'a> {
         }
     }
 
-    /// Control block, column storage, and records of an offset-only store.
     pub(crate) fn as_offset_only(
         &self,
     ) -> Option<(&EntityRecord<'a>, &'a [u8], &[EntityRecord<'a>])> {
@@ -1017,7 +847,6 @@ impl<'a> IndexedSection<'a> {
         }
     }
 
-    /// Decode explicit numeric-expression text within bounded entity records.
     pub(crate) fn numeric_expressions(&self) -> Vec<NumericExpression<'a>> {
         self.numeric_expression_records()
             .into_iter()
@@ -1025,7 +854,6 @@ impl<'a> IndexedSection<'a> {
             .collect()
     }
 
-    /// Decode expressions together with their owning record ordinal.
     pub(crate) fn numeric_expression_records(&self) -> Vec<(usize, NumericExpression<'a>)> {
         let records: Vec<(usize, &'a [u8], Option<u32>)> = match &self.store {
             IndexedStore::Fixed { records: source } => source
@@ -1057,12 +885,10 @@ impl<'a> IndexedSection<'a> {
 }
 
 impl<'a> FixedEntityRecord<'a> {
-    /// Decode every strictly framed printable string in this bounded record.
     pub(crate) fn string_values(&self) -> Vec<StringValue<'a>> {
         string_values(self.bytes, self.offset)
     }
 
-    /// Decode tagged references within this fixed-record table.
     pub(crate) fn references(
         &self,
         record_count: usize,
@@ -1099,7 +925,6 @@ impl<'a> Section<'a> {
         self.record_area.map(|area| (area.offset, area.bytes))
     }
 
-    /// Decode the validated record-area control and product header.
     pub(crate) fn record_area_header(&self) -> Option<RecordAreaHeader<'a>> {
         let (offset, bytes) = self.record_area_parts()?;
         let control_words = [
@@ -1120,13 +945,11 @@ impl<'a> Section<'a> {
         })
     }
 
-    /// Decode strictly framed operation labels for parser/cache tests.
     #[cfg(test)]
     pub(crate) fn operation_labels(&self) -> Vec<OperationLabel<'a>> {
         self.cached_operation_labels.to_vec()
     }
 
-    /// Decode fully framed Boolean operations from the pointed record area.
     pub(crate) fn boolean_operations(&self) -> Vec<BooleanOperation> {
         let Some((base_offset, bytes)) = self.record_area_parts() else {
             return Vec::new();
@@ -1134,7 +957,6 @@ impl<'a> Section<'a> {
         boolean_operations_with_labels(bytes, base_offset, &self.cached_operation_labels)
     }
 
-    /// Bound operation records and retain their ordinal in the complete label sequence.
     pub(crate) fn operation_records_with_label_ordinals(
         &self,
     ) -> Vec<(usize, OperationRecord<'a>)> {
@@ -1149,7 +971,6 @@ impl<'a> Section<'a> {
         )
     }
 
-    /// Bound validated operation headers that have no complete label frame.
     pub(crate) fn unlabeled_operation_records_with_ordinals(
         &self,
     ) -> Vec<(usize, UnlabeledOperationRecord<'a>)> {
@@ -1164,10 +985,6 @@ impl<'a> Section<'a> {
         )
     }
 
-    /// Decode the bounded state-counter map of a feature-history record area.
-    ///
-    /// The section-role check is intentional. The same byte patterns occur in
-    /// ordinary model-store payloads, where they do not carry operation state.
     pub(crate) fn operation_state_counter_map(&self) -> Option<StateCounterMap> {
         let is_feature_history = self
             .types
@@ -1184,8 +1001,6 @@ impl<'a> Section<'a> {
         StateCounterMap::read(bytes, base_offset)
     }
 
-    /// Decode the field-declared `m_rollForwardStates` group table before the
-    /// bounded operation-state counter map.
     pub(crate) fn operation_state_group_table(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1289,7 +1104,6 @@ impl<'a> Section<'a> {
         Ok(None)
     }
 
-    /// Decode the bounded per-object status lane after the operation records.
     pub(crate) fn operation_state_status_table(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1299,8 +1113,6 @@ impl<'a> Section<'a> {
             .and_then(OperationStateBlock::into_status_table))
     }
 
-    /// Decode the contiguous standalone message records immediately before
-    /// the roll-forward table or counter-map boundary.
     pub(crate) fn operation_state_messages(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1311,12 +1123,6 @@ impl<'a> Section<'a> {
         Ok(block.into_messages())
     }
 
-    /// Decode complete rows in an audit-trail record area.
-    ///
-    /// The registry role check prevents the same compact byte patterns in
-    /// feature-history and model areas from being interpreted as audit data.
-    /// Unknown bytes before, between, and after complete rows remain outside
-    /// this typed view.
     pub(crate) fn audit_trail_rows(&self) -> Option<Vec<AuditTrailRow>> {
         let has_audit_marker = self
             .types
@@ -1346,7 +1152,6 @@ impl<'a> Section<'a> {
         audit_trail_rows(bytes, start, bytes.len(), base_offset)
     }
 
-    /// Decode unambiguous primary body references from bounded operation records.
     pub(crate) fn operation_body_references(&self) -> Vec<(usize, OperationBodyReference)> {
         let mut references = Vec::new();
         for (ordinal, record) in self.operation_records_with_label_ordinals() {
@@ -1358,7 +1163,6 @@ impl<'a> Section<'a> {
     }
 }
 
-/// Decode complete feature-operation headers and their label frames.
 fn operation_labels<'a>(
     bytes: &'a [u8],
     base_offset: usize,
@@ -1489,7 +1293,6 @@ fn unlabeled_operation_records_with_ordinals<'a>(
     records
 }
 
-/// Decode ordered `03|04, length, text, 00` frames from one operation payload.
 pub(crate) fn operation_payload_text_frames(
     record: OperationPayload<'_>,
 ) -> Vec<OperationPayloadTextFrame<'_>> {
@@ -1534,7 +1337,6 @@ pub(crate) fn operation_payload_text_frames(
     frames
 }
 
-/// Decode ordered `04, length, text, 00` strings from one operation payload.
 pub(crate) fn operation_payload_strings(
     record: OperationPayload<'_>,
 ) -> Vec<OperationPayloadString<'_>> {
@@ -1550,7 +1352,6 @@ pub(crate) fn operation_payload_strings(
     strings
 }
 
-/// Decode an exact nonempty duplicated shifted-binary64 lane before a hole template.
 pub(crate) fn simple_hole_repeated_scalar_lane(
     record: OperationPayload<'_>,
 ) -> Option<NonEmpty<RepeatedScalar<usize>>> {
@@ -1600,7 +1401,6 @@ pub(crate) fn simple_hole_repeated_scalar_lane(
     NonEmpty::from_admitted_vec(repeated)
 }
 
-/// Decode the unique four-block construction-group lane in a `HOLE PACKAGE` payload.
 pub(crate) fn hole_package_construction_group_lane(
     record: OperationPayload<'_>,
 ) -> Option<HolePackageConstructionGroupLane> {
@@ -1669,7 +1469,6 @@ pub(crate) fn hole_package_construction_group_lane(
     candidate
 }
 
-/// Decode the unique counted reference field in a bounded `SKETCH` payload.
 pub(crate) fn sketch_payload_references(
     record: OperationPayload<'_>,
 ) -> Option<SketchReferenceField> {
@@ -1697,7 +1496,6 @@ fn payload_object_index(bytes: &[u8]) -> Option<(ReferenceIndexToken, usize)> {
     Some((token, token.raw().len()))
 }
 
-/// Decode the unique exactly counted transform lane in a bounded pattern payload.
 pub(crate) fn pattern_payload_transform_lane(
     record: OperationPayload<'_>,
 ) -> Option<PatternPayloadTransformLane> {
@@ -1864,7 +1662,6 @@ pub(crate) fn pattern_payload_transform_lane(
     candidate
 }
 
-/// Decode the unique exactly counted instance-output lane in a bounded payload.
 pub(crate) fn multi_instance_output_payload_lane(
     record: OperationPayload<'_>,
 ) -> Option<MultiInstanceOutputPayloadLane> {
@@ -1904,10 +1701,6 @@ pub(crate) fn multi_instance_output_payload_lane(
         (record.payload().get(at..at + REFERENCE_PREFIX.len()) == Some(&REFERENCE_PREFIX))
             .then_some(())?;
         at += REFERENCE_PREFIX.len();
-        // The row ordinals state the instance count. One trailing reference
-        // follows for every instance after the first, so the ordinal domain
-        // states how many references the lane carries; `MultiInstanceOutputs`
-        // refuses a lane whose reference count does not cover every instance.
         let trailing_instances = 1..instance_count;
         let mut trailing_references = Vec::new();
         for _ in trailing_instances {
@@ -1940,8 +1733,6 @@ pub(crate) fn multi_instance_output_payload_lane(
     candidate
 }
 
-/// Decode the unique exactly counted selector lane in an
-/// `IDENTICAL INSTANCE OUTPUT` payload.
 pub(crate) fn identical_instance_output_payload_lane(
     record: OperationPayload<'_>,
 ) -> Option<IdenticalInstanceOutputPayloadLane> {
@@ -2018,7 +1809,6 @@ pub(crate) fn identical_instance_output_payload_lane(
         })
 }
 
-/// Decode the exact leading construction header in a bounded `POINT` payload.
 pub(crate) fn point_feature_payload_header(
     record: OperationPayload<'_>,
 ) -> Option<PointFeaturePayloadHeader> {
@@ -2054,7 +1844,6 @@ pub(crate) fn point_feature_payload_header(
     })
 }
 
-/// Decode the exact cross-block scalar lane selected by a `POINT` header target.
 pub(crate) fn point_feature_scalar_lane(
     preceding_block: &[u8],
     target_block: &[u8],
@@ -2083,8 +1872,6 @@ pub(crate) fn point_feature_scalar_lane(
     })
 }
 
-/// Decode the exact leading construction branch in a bounded `SWP104`
-/// payload.
 pub(crate) fn swp104_payload_leading_branch(
     record: OperationPayload<'_>,
 ) -> Option<Swp104PayloadLeadingBranch> {
@@ -2137,7 +1924,6 @@ pub(crate) fn swp104_payload_leading_branch(
     })
 }
 
-/// Decode the fixed two-scalar header in a bounded `EXTRUDE` payload.
 pub(crate) fn extrude_payload_header(record: OperationPayload<'_>) -> Option<ExtrudePayloadHeader> {
     if record.name() != "EXTRUDE"
         || record.payload().get(..5) != Some(&[0x0f, 0x00, 0x00, 0x01, 0x00])
@@ -2153,7 +1939,6 @@ pub(crate) fn extrude_payload_header(record: OperationPayload<'_>) -> Option<Ext
     })
 }
 
-/// Decode wrapped member lanes following branch-`11` body scalar clauses.
 pub(crate) fn operation_body_members(
     record: OperationBodyInput<'_>,
 ) -> Vec<OperationBodyMemberGroup> {
@@ -2209,7 +1994,6 @@ pub(crate) fn operation_body_members(
     groups
 }
 
-/// Decode exact continuations following `TRIM BODY` branch-`11` member lanes.
 pub(crate) fn operation_body_11_continuations(
     record: OperationBodyInput<'_>,
 ) -> Vec<OperationBody11Continuation> {
@@ -2286,7 +2070,6 @@ pub(crate) fn operation_body_11_continuations(
     continuations
 }
 
-/// Decode complete unwrapped counted reference lanes following body scalar clauses.
 pub(crate) fn operation_body_reference_lanes(
     record: OperationBodyInput<'_>,
 ) -> Vec<OperationBodyReferenceLane> {
@@ -2362,15 +2145,12 @@ fn operation_body_reference_lane_values<T>(
     (record.bytes().get(at..at + 4) == Some(&[0x00, 0x00, 0x0b, 0x00])).then_some(values)
 }
 
-/// Decode one complete datum-plane descriptor block.
 pub(crate) fn datum_plane_descriptor_block(
     bytes: &[u8],
 ) -> Option<crate::om::plane_descriptor::PlaneDescriptor> {
     plane_descriptor::PlaneDescriptor::read(bytes)
 }
 
-/// Decode the zero-terminated scalar run after every occurrence of each form's
-/// discriminator, in source order. `read` returns an atom and its width.
 fn terminated_scalar_lanes<F: ScalarFrame, D: AsRef<[u8]>>(
     bytes: &[u8],
     forms: [F; 2],
@@ -2415,8 +2195,6 @@ fn terminated_scalar_lanes<F: ScalarFrame, D: AsRef<[u8]>>(
     lanes
 }
 
-/// Decode every complete scalar-vector frame in a reconstructed sketch
-/// payload.
 pub(crate) fn sketch_payload_scalar_lanes(
     bytes: &[u8],
 ) -> Vec<FramedScalarRun<SketchScalarLaneForm, ()>> {
@@ -2432,7 +2210,6 @@ pub(crate) fn sketch_payload_scalar_lanes(
     )
 }
 
-/// Decode every exactly framed scaled shifted-binary64 pair in a reconstructed sketch payload.
 pub(crate) fn sketch_payload_fixed_pairs(bytes: &[u8]) -> Vec<SketchPayloadFixedPair> {
     let mut pairs = Vec::new();
     for form in SketchPairForm::ALL {
@@ -2467,7 +2244,6 @@ pub(crate) fn sketch_payload_fixed_pairs(bytes: &[u8]) -> Vec<SketchPayloadFixed
     pairs
 }
 
-/// Decode every exactly framed mixed scaled shifted-binary64/binary32 pair in a sketch payload.
 pub(crate) fn sketch_payload_mixed_pairs(bytes: &[u8]) -> Vec<SketchPayloadMixedPair> {
     let discriminator = SketchPairForm::Legacy.discriminator();
     let mut pairs = Vec::new();
@@ -2509,7 +2285,6 @@ fn sketch_fixed_atom(bytes: &[u8], offset: usize) -> Option<SketchScaledAtom> {
     ))
 }
 
-/// Decode every exactly framed signed Q1.55 pair in a datum-CSYS payload.
 pub(crate) fn datum_csys_payload_fixed_pairs(bytes: &[u8]) -> Vec<DatumCsysPayloadFixedPair> {
     let mut pairs = Vec::new();
     for form in DatumPairForm::ALL {
@@ -2554,7 +2329,6 @@ pub(crate) fn datum_csys_payload_fixed_pairs(bytes: &[u8]) -> Vec<DatumCsysPaylo
     pairs
 }
 
-/// Decode every complete shifted-binary64 lane in a reconstructed draft graph payload.
 pub(crate) fn construction_binary64_lanes(
     bytes: &[u8],
 ) -> Vec<FramedScalarRun<ConstructionBinary64Frame, ()>> {
@@ -2596,7 +2370,6 @@ pub(crate) fn construction_binary64_lanes(
     lanes
 }
 
-/// Decode every complete shifted-binary32 lane in a reconstructed draft graph payload.
 pub(crate) fn draft_construction_binary32_lanes(
     bytes: &[u8],
 ) -> Vec<FramedScalarRun<DraftBinary32Branch, ()>> {
@@ -2608,14 +2381,12 @@ pub(crate) fn draft_construction_binary32_lanes(
     )
 }
 
-/// Decode a bounded datum-CSYS descriptor containing one unique maximal identity run.
 pub(crate) fn datum_csys_descriptor_block(
     bytes: &[u8],
 ) -> Option<crate::om::csys_descriptor::CsysDescriptor> {
     csys_descriptor::CsysDescriptor::read(bytes)
 }
 
-/// Decode every complete identity frame in a reconstructed draft construction payload.
 pub(crate) fn draft_construction_identity_frames(
     bytes: &[u8],
 ) -> Vec<crate::om::draft_identity::DraftIdentityFrame> {
@@ -2628,7 +2399,6 @@ pub(crate) fn draft_construction_identity_frames(
     frames
 }
 
-/// Decode compact object IDs followed by their complete frame discriminator.
 pub(crate) fn data_block_object_frames(bytes: &[u8]) -> Vec<LocatedCompactIndex> {
     const DISCRIMINATOR: [u8; 18] = [
         0x00, 0x72, 0x01, 0xc0, 0x20, 0x02, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x01,
@@ -2652,7 +2422,6 @@ pub(crate) fn data_block_object_frames(bytes: &[u8]) -> Vec<LocatedCompactIndex>
     references
 }
 
-/// Decode the unique `04, length, p<decimal>[_qualifier], 00` declaration name.
 pub(crate) fn expression_declaration_name(bytes: &[u8]) -> Option<ExpressionDeclarationName<'_>> {
     let mut declaration = None;
     let mut literal = None;
@@ -2824,7 +2593,6 @@ pub(crate) fn unindexed_expression_caches(bytes: &[u8]) -> Vec<UnindexedExpressi
     values
 }
 
-/// Decode the unique direct primary-body field in one operation.
 pub(crate) fn operation_body_reference(
     record: OperationBodyInput<'_>,
 ) -> Option<OperationBodyReference> {
@@ -2872,7 +2640,6 @@ fn operation_body_reference_candidates(
     })
 }
 
-/// Decode every ordered direct primary-body field in one operation.
 pub(crate) fn operation_body_references(
     record: OperationBodyInput<'_>,
 ) -> Vec<OperationBodyReference> {
@@ -2883,17 +2650,12 @@ pub(crate) fn operation_body_references(
     references
 }
 
-/// Decode every exact nested `01 02 tag index 97 75 01 02 endpoint_tag index ff` frame.
-///
-/// Both indices are non-null and canonical. Endpoint tags `10`, `12`, and
-/// `15` select the body-image field across the supported schema generations.
 pub(crate) fn operation_body_write_frames(
     record: OperationPayload<'_>,
 ) -> Vec<BodyWriteFrame<usize>> {
     body_write_frames(record.payload(), record.payload_offset())
 }
 
-/// Decode body-write frames from one independently bounded unlabeled record.
 pub(crate) fn unlabeled_operation_body_write_frames(
     record: UnlabeledOperationRecord<'_>,
 ) -> Vec<BodyWriteFrame<usize>> {
@@ -2950,7 +2712,6 @@ fn feature_object_index(bytes: &[u8], at: usize) -> Option<(Option<u32>, usize)>
     }
 }
 
-/// Decode complete message records in one already bounded state region.
 #[cfg(test)]
 fn operation_state_messages(bytes: &[u8], base_offset: usize) -> Vec<OperationStateMessage<'_>> {
     let mut messages = Vec::new();
@@ -3057,7 +2818,6 @@ fn operation_state_group_table_before_counter_map(
     Ok(OperationStateGroupTable::new(groups, trailing))
 }
 
-/// Decode a complete bounded `m_rollForwardStates` group table.
 #[cfg(test)]
 fn operation_state_group_table(
     bytes: &[u8],
@@ -3239,7 +2999,6 @@ fn operation_state_journal_groups_before_boundary(
     (!groups.is_empty()).then_some(groups)
 }
 
-/// Decode a complete bounded state journal.
 #[cfg(test)]
 fn operation_state_journal(
     bytes: &[u8],
@@ -3260,13 +3019,6 @@ fn operation_state_journal(
     (!groups.is_empty() && at == end).then_some(groups)
 }
 
-/// Return one decoded candidate only when the scan produced exactly one.
-///
-/// A number of OM fields are discovered by probing every byte in an already
-/// bounded payload. Materializing all successful probes lets overlapping
-/// malformed framing turn a linear scan into an allocation proportional to
-/// the number of hits. The parser needs only the uniqueness decision, so keep
-/// the first candidate and reject as soon as a second one is complete.
 fn unique_candidate<T>(candidates: impl IntoIterator<Item = T>) -> Option<T> {
     let mut candidate = None;
     for next in candidates {
@@ -3278,7 +3030,6 @@ fn unique_candidate<T>(candidates: impl IntoIterator<Item = T>) -> Option<T> {
     candidate
 }
 
-/// Decode every exact common frame in one bounded operation payload.
 pub(crate) fn operation_common_frames(record: OperationPayload<'_>) -> Vec<CommonFrame<usize>> {
     let decode = |start: usize, marker| {
         if marker == [1, 1, 1] && record.name() != "DELETE" {
@@ -3309,7 +3060,6 @@ pub(crate) fn operation_common_frames(record: OperationPayload<'_>) -> Vec<Commo
     frames
 }
 
-/// Decode the unique terminal common-frame suffix and its exact immediate common frame.
 pub(crate) fn operation_terminal_frame(
     record: OperationPayload<'_>,
 ) -> Option<OperationTerminalFrame> {
@@ -3337,7 +3087,6 @@ pub(crate) fn operation_terminal_frame(
     }))
 }
 
-/// Decode ordered `04 00, object_index, 02 0b` references from one bounded block.
 pub(crate) fn data_block_object_references(bytes: &[u8]) -> Vec<DataBlockObjectReference> {
     let mut references = Vec::new();
     let mut at = 0usize;
@@ -3449,7 +3198,6 @@ fn counted_feature_object_indices(
     Some((values, cursor))
 }
 
-/// Decode count-framed runs of same-section record references.
 pub(crate) fn counted_record_references(
     bytes: &[u8],
     base_offset: usize,
@@ -3493,7 +3241,6 @@ pub(crate) fn counted_record_references(
     references
 }
 
-/// Decode self-identifying persistent handles and exact adjacent handle pairs.
 fn record_references(bytes: &[u8], base_offset: usize) -> Vec<LocatedReference<DirectReference>> {
     let parsed = references(bytes, base_offset);
     let mut out = Vec::new();
@@ -3520,7 +3267,6 @@ fn record_references(bytes: &[u8], base_offset: usize) -> Vec<LocatedReference<D
     out
 }
 
-/// Decode tagged references wholly contained in `bytes`.
 pub(crate) fn references(
     bytes: &[u8],
     base_offset: usize,
@@ -3552,7 +3298,6 @@ pub(crate) fn references(
     out
 }
 
-/// Decode `66 32 03` printable-string values wholly contained in `bytes`.
 pub(crate) fn string_values(bytes: &[u8], base_offset: usize) -> Vec<StringValue<'_>> {
     const MARKER: &[u8] = &[0x66, 0x32, 0x03];
 
@@ -3663,7 +3408,6 @@ mod uuid_string_value_tests {
     }
 }
 
-/// Decode `66 1b 03, byte-length, printable UTF-8, 00` values in `bytes`.
 pub(crate) fn surface_payload_strings(bytes: &[u8]) -> Vec<SurfacePayloadString<'_>> {
     const MARKER: &[u8] = &[0x66, 0x1b, 0x03];
 
@@ -3700,12 +3444,6 @@ pub(crate) fn surface_payload_strings(bytes: &[u8]) -> Vec<SurfacePayloadString<
     strings
 }
 
-/// Decode every strictly length-framed numeric expression in an OM payload.
-///
-/// The `hostglobalvariables` marker identifies the owning table. Individual
-/// records are self-framed as `handle, 04, length, text, 00`, so expression
-/// decoding does not depend on an object-id table having the same cardinality
-/// as an external entity-index array.
 pub(crate) fn numeric_expressions(bytes: &[u8]) -> Vec<NumericExpression<'_>> {
     if !bytes
         .windows(b"hostglobalvariables".len())
@@ -3770,7 +3508,6 @@ fn section_envelopes(bytes: &[u8]) -> Vec<(usize, usize)> {
     envelopes
 }
 
-/// Locate independently size-framed OM sections and their type registries.
 pub(crate) fn sections(bytes: &[u8]) -> Result<Vec<Section<'_>>, CodecError> {
     let mut out = Vec::new();
     for (offset, end) in section_envelopes(bytes) {
@@ -3919,18 +3656,11 @@ impl<'a> IndexedCandidate<'a> {
         }
     }
 
-    /// Bytes the type and field registry scans read before the entity index;
-    /// an entity index before the base leaves no registry to scan.
     fn registry_span(&self) -> Option<usize> {
         self.start().checked_sub(self.base())
     }
 }
 
-/// Registry bytes [`indexed_sections`] may scan while materializing the
-/// candidates of one payload. Every candidate scans the bytes between its base
-/// and its entity index, and candidates of one payload share those bytes, so
-/// the total is quadratic in the payload without a bound. The sections NX
-/// writes scan each payload byte about once.
 // resource-cap: MAX_INDEXED_SECTION_REGISTRY_WORK = 4
 pub(crate) const MAX_INDEXED_SECTION_REGISTRY_WORK: usize = 1 << 28;
 
@@ -3966,17 +3696,6 @@ fn product_record_count_within(ranges: &[ProductRecordRange], lower: usize, uppe
     contained.len()
 }
 
-/// Select outer indexed interpretations before materializing section records.
-///
-/// The entity-index and object-id arrays are the physical ownership envelope
-/// of an indexed section. A second valid table wholly inside that envelope is
-/// serialized record content, not another section. Partial overlap remains in
-/// the result because neither candidate owns the other candidate's bytes.
-///
-/// Sorting by start and then descending end makes the furthest end of all
-/// admitted candidates sufficient to recognize every nested candidate. This
-/// keeps the admission pass linear after sorting and, more importantly, keeps
-/// rejected candidates as layout metadata rather than allocated records.
 fn select_outer_indexed_candidates(
     mut candidates: Vec<IndexedCandidate<'_>>,
 ) -> Vec<IndexedCandidate<'_>> {
@@ -4052,9 +3771,6 @@ fn materialize_indexed_candidate(candidate: IndexedCandidate<'_>) -> IndexedSect
     }
 }
 
-/// Locate validated NX OM entity-index/object-id-table pairs.
-///
-/// Each candidate charges its registry span to `budget`.
 pub(crate) fn indexed_sections<'a>(
     bytes: &'a [u8],
     budget: &WorkBudget,
@@ -4197,10 +3913,6 @@ pub(crate) fn indexed_sections<'a>(
             {
                 continue;
             }
-            // The first two data ranges contain the sole product marker. Reject
-            // random count words before allocating and walking the full offset
-            // table; malformed payloads commonly satisfy the cheap monotonicity
-            // checks while carrying no self-framed NX record at all.
             let product_record_count =
                 product_record_count_within(&product_record_ranges, first, second).checked_add(
                     product_record_count_within(&product_record_ranges, second, third),
@@ -4238,7 +3950,6 @@ pub(crate) fn indexed_sections<'a>(
     sections
 }
 
-/// Decode the first self-framed NX product/version marker in `bytes`.
 pub(crate) fn store_version(
     bytes: &[u8],
     base_offset: usize,
@@ -4258,9 +3969,6 @@ pub(crate) fn store_version(
         })
 }
 
-/// Decode the zero-prefixed offset-store control form as ordered 24-bit values.
-///
-/// Each word is serialized `00, value:u24 LE`. The complete form is atomic.
 fn offset_store_control_values(bytes: &[u8]) -> Option<NonEmpty<ControlWord24>> {
     if !bytes.len().is_multiple_of(4) {
         return None;
@@ -4395,7 +4103,6 @@ fn offset_store_product_anchored_form(
     })
 }
 
-/// One complete admitted offset-only store control-block form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OffsetStoreControlForm {
     /// Complete `00 + value:u24 LE` word array.
@@ -4413,11 +4120,6 @@ pub(crate) enum OffsetStoreControlForm {
     },
 }
 
-/// Classify one complete offset-only store control lane atomically.
-///
-/// Product-anchored storage may cross the physical boundary between the
-/// control block and the first column block. Exactly one admitted grammar must
-/// accept the complete control envelope.
 pub(crate) fn offset_store_control_form(
     control: &[u8],
     first_record: Option<&[u8]>,

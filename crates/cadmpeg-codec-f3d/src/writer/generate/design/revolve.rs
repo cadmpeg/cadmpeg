@@ -33,7 +33,6 @@ use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, Entity, PlannedSketch};
 
-/// Millimetres per Fusion length unit (cm).
 const MM_PER_CM: f64 = 10.0;
 /// The expression of the `AlongAngle` parameter of a full turn (f3d.md
 /// §3.1, "Angle owners").
@@ -44,43 +43,29 @@ const NOT_PICKED_LINE: &str =
 const UNHELD: &str = "its profile names a curve or point its sketch does not hold";
 const NOT_FULL_TURN: &str = "its extent is not one-sided full turn";
 
-/// The revolve the design writes as a `Revolve` item.
 #[derive(Debug)]
 pub(super) struct RevolvePlan<'a> {
     pub(super) feature: &'a FeatureId,
-    /// The position of its sketch in [`super::sketch::SketchPlan::items`].
     pub(super) sketch: usize,
-    /// The number of `Sketch` items before it in the timeline.
     pub(super) after: usize,
-    /// The number of timeline items before it.
     pub(super) preceding: usize,
-    /// The loops of the profile region in stored order.
     pub(super) profile: Vec<ProfileLoop>,
-    /// Whether a curve that bounds nothing runs inside the profile region.
     pub(super) open_curve: bool,
-    /// The axis line, by its position in [`PlannedSketch::curves`].
     pub(super) axis: usize,
     /// The profile curves that lie on the axis line: their loop entries take
     /// no side entry and make no face.
     on_axis: BTreeSet<usize>,
-    /// The `AlongAngle` parameter.
     pub(super) angle: OwnedParameter,
-    /// The body and faces of its state; `None` for a rolled-back revolve.
     pub(super) result: Option<RevolveResult<'a>>,
 }
 
-/// The result body of a `Revolve` item and its faces.
 #[derive(Debug)]
 pub(super) struct RevolveResult<'a> {
     pub(super) body: &'a BodyId,
-    /// The face of each loop entry off the axis, in [`RevolvePlan::entries`]
-    /// order.
     pub(super) sides: Vec<&'a FaceId>,
 }
 
 impl RevolvePlan<'_> {
-    /// Each loop entry whose curve does not lie on the axis, with its loop
-    /// and its position in the loop, in side-token order.
     pub(super) fn entries(&self) -> impl Iterator<Item = (&ProfileLoop, usize)> {
         off_axis(&self.profile, &self.on_axis)
     }
@@ -94,10 +79,6 @@ fn off_axis<'p>(
         .filter(move |(profile_loop, at)| !on_axis.contains(&profile_loop.entries[*at].curve))
 }
 
-/// The rows of `revolve` after the shared rows of `rows`, in order; the
-/// first that fails names the reason. An angle that binds a user parameter
-/// takes it out of `parameters`; the `AlongAngle` parameter takes the source
-/// ordinal `ordinal`. A failed plan leaves `parameters` as it was.
 pub(super) fn plan<'a>(
     rows: &Rows<'a, '_>,
     revolve: &'a Revolve,
@@ -128,9 +109,6 @@ pub(super) fn plan<'a>(
     new_solid(&revolve.output)?;
     let result = body
         .map(|body| {
-            // The scope frame stores the solid flag, and a full turn of a
-            // sheet has the faces of the solid: the face row cannot tell
-            // them apart.
             let kind = target
                 .geometry
                 .bodies
@@ -163,7 +141,6 @@ pub(super) fn plan<'a>(
     })
 }
 
-/// The origin plane of a sketch in model coordinates.
 struct Frame {
     u: [f64; 3],
     v: [f64; 3],
@@ -175,13 +152,11 @@ impl Frame {
         Some(Self { u, v })
     }
 
-    /// The model point, in mm, of the sketch point `at`, in cm.
     fn model(&self, [u, v]: [f64; 2]) -> [f64; 3] {
         add(scale(self.u, u * MM_PER_CM), scale(self.v, v * MM_PER_CM))
     }
 }
 
-/// A sketch line in sketch coordinates, in cm.
 struct SketchLine {
     start: [f64; 2],
     end: [f64; 2],
@@ -189,7 +164,6 @@ struct SketchLine {
 }
 
 impl SketchLine {
-    /// The line `curve` of `sketch`, where it is a line of positive length.
     fn of(sketch: &PlannedSketch<'_>, curve: usize) -> Option<SketchLine> {
         let CurveGeometry::Line { start, end } = sketch.curves.get(curve)?.geometry else {
             return None;
@@ -204,7 +178,6 @@ impl SketchLine {
         })
     }
 
-    /// The line in model coordinates, in mm.
     fn model(&self, frame: &Frame) -> ModelLine {
         let origin = frame.model(self.start);
         let end = frame.model(self.end);
@@ -216,15 +189,11 @@ impl SketchLine {
     }
 }
 
-/// A line in model coordinates: a point and a unit direction, in mm.
 struct ModelLine {
     origin: [f64; 3],
     direction: [f64; 3],
 }
 
-/// Row 5: the axis is a line of the profile sketch, by a `Coincident`
-/// pick of the whole line or by a resolved value collinear with one, a
-/// construction line before a profile line. Returns its curve.
 fn axis(
     construction: &Construction<kinds::Axis>,
     sketch: &PlannedSketch<'_>,
@@ -277,9 +246,6 @@ fn axis(
     }
 }
 
-/// The written line of `sketch` that `input`, a `Coincident` pick of a
-/// whole sketch entity, names, in either sense: a full turn about the line
-/// makes the same solid in both.
 fn picked_line(
     input: &ConstructionInput,
     sketch: &PlannedSketch<'_>,
@@ -326,8 +292,6 @@ fn picked_line(
     }
 }
 
-/// Row 5: the profile lies on one side of the axis `line`, within
-/// `tolerance` cm. Returns the profile curves that lie on the line.
 fn beside(
     sketch: &PlannedSketch<'_>,
     profile: &[ProfileLoop],
@@ -354,7 +318,6 @@ fn beside(
     Ok(on_axis)
 }
 
-/// The full turn of a revolve.
 enum Turn<'a> {
     Literal,
     /// The written parameter that holds it, with its name.
@@ -362,7 +325,6 @@ enum Turn<'a> {
 }
 
 impl Turn<'_> {
-    /// The `AlongAngle` parameter with the source ordinal `ordinal`.
     fn own(self, parameters: &mut ParameterPlan, ordinal: u32) -> OwnedParameter {
         match self {
             Self::Literal => {
@@ -411,7 +373,6 @@ fn turn<'a>(
     }
 }
 
-/// The kind of surface a profile curve sweeps about the axis.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Plane,
@@ -421,7 +382,6 @@ enum Kind {
     Torus,
 }
 
-/// The body's faces.
 struct Faces<'a> {
     surfaces: Vec<(&'a FaceId, Option<&'a SolvedSurfaceGeometry>)>,
     linear: f64,
@@ -442,9 +402,6 @@ impl<'a> Faces<'a> {
         }
     }
 
-    /// Row 8: for each curve of `curves`, the one face of the surface it
-    /// sweeps about `axis` that holds three of its points; every face found
-    /// once. `None` where a face is missing, ambiguous or left over.
     fn matched(
         &self,
         sketch: &PlannedSketch<'_>,
@@ -472,8 +429,6 @@ impl<'a> Faces<'a> {
         (distinct == sides.len() && sides.len() == self.surfaces.len()).then_some(sides)
     }
 
-    /// The surface `curve` sweeps about `axis`, and three of its points in
-    /// model coordinates.
     fn sweep(
         &self,
         sketch: &PlannedSketch<'_>,
@@ -529,8 +484,6 @@ impl<'a> Faces<'a> {
         }
     }
 
-    /// The surface a circular curve whose centre lies `offset` mm from the
-    /// axis sweeps.
     fn round(&self, offset: f64) -> Kind {
         if offset <= self.linear {
             Kind::Sphere
@@ -539,7 +492,6 @@ impl<'a> Faces<'a> {
         }
     }
 
-    /// Whether `surface` is a surface of kind `kind` about `line`.
     fn about(&self, surface: &SolvedSurfaceGeometry, kind: Kind, line: &ModelLine) -> bool {
         let along = |direction: &UnitVector3| {
             (dot(vector(direction.as_raw()), line.direction).abs() - 1.0).abs() <= self.angular
@@ -565,7 +517,6 @@ impl<'a> Faces<'a> {
         }
     }
 
-    /// Whether `surface` holds the point `at`.
     fn holds(&self, surface: &SolvedSurfaceGeometry, at: [f64; 3]) -> bool {
         surface
             .signed_distance(Point3::from(at))

@@ -4,7 +4,6 @@
 use super::{decode_arithmetic, parse_probability_context, ArithmeticWorkBound};
 use cadmpeg_ir::scalar::FiniteBinary32;
 
-/// Run one JT decoder over `bytes` under the default policy.
 fn decode_stream<T>(
     bytes: &[u8],
     decode: impl FnOnce(
@@ -109,7 +108,6 @@ fn range(minimum: f32, maximum: f32) -> super::QuantizedRange {
     super::QuantizedRange::new(minimum, maximum).expect("test quantization range is ordered")
 }
 
-/// Append the `width` low bits of `value`, most significant first.
 fn push_field(bits: &mut Vec<u8>, value: u32, width: u8) {
     bits.extend(
         (0..width)
@@ -118,8 +116,6 @@ fn push_field(bits: &mut Vec<u8>, value: u32, width: u8) {
     );
 }
 
-/// A bitlength-coded Int32 CDP2 packet of `value_count` values whose code is
-/// `bits`, packed into 32-bit words.
 fn bitlength_packet(bits: &[u8], value_count: u32) -> Vec<u8> {
     let mut packet = value_count.to_le_bytes().to_vec();
     packet.push(1);
@@ -137,7 +133,6 @@ fn bitlength_packet(bits: &[u8], value_count: u32) -> Vec<u8> {
     packet
 }
 
-/// A packet of four fixed-width codes, 0 to 3.
 fn counting_packet() -> Vec<u8> {
     let mut bits = Vec::new();
     push_field(&mut bits, 0, 1);
@@ -162,7 +157,6 @@ fn coordinate_array(packet: &[u8]) -> Vec<u8> {
 fn jt_int32_cdp2_decodes_empty_and_bitlength_packets() {
     assert_eq!(decode_int32_cdp2(&[0, 0, 0, 0]), Some((vec![], 4)));
 
-    // Fixed-width mode: range [-1, 1], followed by codes for 1 and -1.
     let mut bits = vec![0];
     push_field(&mut bits, 2, 6);
     push_field(&mut bits, 2, 6);
@@ -176,7 +170,6 @@ fn jt_int32_cdp2_decodes_empty_and_bitlength_packets() {
         Some((vec![1, -1], packet.len()))
     );
 
-    // Variable-width mode: mean 10, one two-bit run containing +1 and -1.
     let mut bits = vec![1];
     push_field(&mut bits, 10, 32);
     push_field(&mut bits, 3, 3);
@@ -709,11 +702,11 @@ fn single_symbol_probability_packet(raw: u32) -> (Vec<u8>, Vec<u8>) {
 fn jt_variable_bitlength_delta_cycles_decode() {
     let mut bits = vec![1_u8];
     bits.extend([0; 32]);
-    bits.extend([0, 1, 0, 0, 0, 1]); // delta width 2, run width 1
+    bits.extend([0, 1, 0, 0, 0, 1]);
     for _ in 0..128 {
-        bits.extend([0, 1, 0, 1, 1, 0]); // +1, +1, -2
+        bits.extend([0, 1, 0, 1, 1, 0]);
     }
-    bits.extend([0, 0, 1]); // zero delta, run one
+    bits.extend([0, 0, 1]);
     let packet = bitlength_packet(&bits, 1);
     assert_eq!(decode_int32_cdp2(&packet), Some((vec![0], packet.len())));
 }

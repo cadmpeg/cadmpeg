@@ -5,8 +5,6 @@ use super::{annotation, charged, cube, faces, read, write, StepLossCode, StepSch
 
 const PLANE: &str = "[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0]]";
 
-/// Asserts that one annotation of `definition` is charged with `code` and a
-/// message that holds `what`.
 fn is_charged(targets: &Value, definition: &str, code: StepLossCode, what: &str) {
     let definition = definition.replace("PLANE", PLANE);
     let definition: Value = serde_json::from_str(&definition).expect("definition");
@@ -266,7 +264,6 @@ fn text_at_a_point_is_charged_for_the_axes_that_it_does_not_state() {
     );
 }
 
-/// A semantic annotation that is marked, and one whose visibility is stated.
 #[test]
 fn a_mark_and_a_visibility_are_charged() {
     let definition = cadmpeg_core::json!({"kind": "datum", "identification": "A"});
@@ -288,8 +285,6 @@ fn a_mark_and_a_visibility_are_charged() {
     }
 }
 
-/// No distance from a feature to itself is written for a location whose sides
-/// the document does not state.
 #[test]
 fn a_location_without_sides_is_not_written_on_one_aspect() {
     let definition = cadmpeg_core::json!({

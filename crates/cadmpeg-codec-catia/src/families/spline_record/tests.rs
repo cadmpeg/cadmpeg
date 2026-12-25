@@ -421,7 +421,7 @@ fn class21_spline_uses_the_stored_knot_origin() {
 fn single_span_cubic_spline_decodes_exact_bezier_pcurve() {
     let mut bytes = vec![0x05, 0x1e];
     bytes.extend(2.0_f64.to_le_bytes());
-    bytes.extend([0x0d, 0x09, 0x0c]); // degree 3, 2 distinct knots, uniform marker
+    bytes.extend([0x0d, 0x09, 0x0c]);
     for value in [1.0_f64, 3.0, 0.0, 2.0, 1.0, 2.0, 2.0, 2.0, 3.0, 2.0] {
         bytes.extend(value.to_le_bytes());
     }
@@ -436,7 +436,6 @@ fn single_span_cubic_spline_decodes_exact_bezier_pcurve() {
 
 #[test]
 fn explicit_multiplicity_spline_decodes_0x1a_and_extended_0x3a() {
-    // Form 0x1a: 2 spans, degree 5, 3 distinct knots, explicit multiplicities [6, 2, 6] => 8 poles.
     let mut bytes = vec![0x05, 0x1a, 0x09];
     bytes.extend(1.5_f64.to_le_bytes());
     bytes.extend([0x15, 0x0d, 0x04]);
@@ -455,12 +454,10 @@ fn explicit_multiplicity_spline_decodes_0x1a_and_extended_0x3a() {
         .get();
     assert!((mid.v - 2.0).abs() < TOLERANCE);
 
-    // Reject invalid interior multiplicity (> degree).
     let mut bad = bytes.clone();
     bad[14 + 24 + 1] = 0x19;
     assert!(spline(&bad).is_none());
 
-    // Extended 0x3a with marker 0x00 (leading=1) and explicit multiplicities [6, 2, 3, 6] => 11 poles.
     let mut ext = vec![0x05, 0x3a, 0x05];
     ext.extend(2.0_f64.to_le_bytes());
     ext.extend([0x15, 0x11, 0x00, 0x05]);
@@ -472,7 +469,7 @@ fn explicit_multiplicity_spline_decodes_0x1a_and_extended_0x3a() {
         ext.extend(f64::from(i).to_le_bytes());
         ext.extend((-1.0_f64).to_le_bytes());
     }
-    ext.push(0x05); // trailing = 1
+    ext.push(0x05);
     let (_, ext_range) = spline(&ext).expect("extended explicit multiplicity 0x3a");
     assert_eq!(ext_range, [0.0, 2.0]);
 }
@@ -529,7 +526,6 @@ fn u32_chart_spline_reads_a_quintic_span() {
 
 #[test]
 fn compact_space_spline_reads_one_and_several_spans() {
-    // Single-span degree-5 B_16 curve with shifted knots [10.0, 25.0] and terminal-span tail [0.0, 15.0].
     let mut payload = vec![0x15, 0x09, 0x0c];
     for k in [10.0_f64, 25.0] {
         payload.extend_from_slice(&k.to_le_bytes());
@@ -550,7 +546,6 @@ fn compact_space_spline_reads_one_and_several_spans() {
     assert_eq!(curve.nurbs.control_points().len(), 6);
     assert_eq!(curve.range, Some([10.0, 25.0]));
 
-    // Multi-span degree-5 A_16 curve with 4 knots [0, 10, 20, 22] and terminal-span tail [0.0, 2.0].
     let mut a_payload = vec![0x15, 0x11, 0x0c];
     for k in [0.0_f64, 10.0, 20.0, 22.0] {
         a_payload.extend_from_slice(&k.to_le_bytes());
@@ -576,14 +571,14 @@ fn compact_space_spline_reads_one_and_several_spans() {
 fn u32_chart_spline_reads_the_00_marker_and_stored_multiplicities() {
     const TOL: f64 = 1.0e-12;
     let mut payload = vec![0x05, 0x00, 0x00];
-    payload.extend_from_slice(&3_u32.to_le_bytes()); // degree 3
-    payload.extend_from_slice(&3_u32.to_le_bytes()); // 3 distinct knots
+    payload.extend_from_slice(&3_u32.to_le_bytes());
+    payload.extend_from_slice(&3_u32.to_le_bytes());
     payload.push(0x00);
-    payload.extend_from_slice(&0_u32.to_le_bytes()); // no leading span
+    payload.extend_from_slice(&0_u32.to_le_bytes());
     for knot in [0.0_f64, 1.0, 2.0] {
         payload.extend_from_slice(&knot.to_le_bytes());
     }
-    payload.push(0x00); // explicit multiplicities [4, 2, 4] -> 10 - 4 = 6 poles
+    payload.push(0x00);
     for mult in [4_u32, 2, 4] {
         payload.extend_from_slice(&mult.to_le_bytes());
     }
@@ -607,7 +602,6 @@ fn u32_chart_spline_reads_the_00_marker_and_stored_multiplicities() {
 
 #[test]
 fn compact_chart_spline_reads_forms_1a_3a_and_1e() {
-    // 0x1a form: 1 span, degree 1, 2 knots, 2 poles
     let mut p1a = vec![0x05, 0x1a, 0x05];
     p1a.extend_from_slice(&1.0_f64.to_le_bytes());
     p1a.extend_from_slice(&[0x05, 0x09, 0x0c]);
@@ -625,19 +619,17 @@ fn compact_chart_spline_reads_forms_1a_3a_and_1e() {
     assert_eq!(nurbs.control_points().len(), 2);
     assert!((range[1] - 1.0).abs() < 1.0e-12);
 
-    // 0x3a form with explicit multiplicities (0x04): 3 knots, mults [2, 1, 2] -> 3 poles
     let mut p3a = vec![0x05, 0x3a, 0x05];
     p3a.extend_from_slice(&1.0_f64.to_le_bytes());
     p3a.extend_from_slice(&[0x05, 0x0d, 0x04]);
     for k in [0.0_f64, 1.0, 2.0] {
         p3a.extend_from_slice(&k.to_le_bytes());
     }
-    // Explicit compact-int multiplicities: 2 (0x09), 1 (0x05), 2 (0x09)
     p3a.extend_from_slice(&[0x09, 0x05, 0x09]);
     for v in [0.0_f64, 0.0, 1.0, 1.0, 2.0, 0.0] {
         p3a.extend_from_slice(&v.to_le_bytes());
     }
-    p3a.push(0x05); // one trailing span
+    p3a.push(0x05);
     let ChartSpline {
         nurbs: nurbs3a,
         range: range3a,
@@ -647,14 +639,12 @@ fn compact_chart_spline_reads_forms_1a_3a_and_1e() {
     assert_eq!(nurbs3a.control_points().len(), 3);
     assert_eq!(range3a, [0.0, 1.0]);
 
-    // 0x1a form with explicit multiplicities (0x04): degree 5, 4 knots, mults [6, 2, 3, 6] -> 11 poles
     let mut p1a_explicit = vec![0x05, 0x1a, 0x0d];
     p1a_explicit.extend_from_slice(&1.0_f64.to_le_bytes());
     p1a_explicit.extend_from_slice(&[0x15, 0x11, 0x04]);
     for k in [0.0_f64, 1.0, 2.0, 3.0] {
         p1a_explicit.extend_from_slice(&k.to_le_bytes());
     }
-    // Multiplicities [6, 2, 3, 6] encoded as compact_uint (4n+1): 0x19, 0x09, 0x0d, 0x19
     p1a_explicit.extend_from_slice(&[0x19, 0x09, 0x0d, 0x19]);
     for i in 0..11 {
         p1a_explicit.extend_from_slice(&(f64::from(i)).to_le_bytes());
@@ -670,7 +660,6 @@ fn compact_chart_spline_reads_forms_1a_3a_and_1e() {
     assert_eq!(nurbs1a_exp.knots().len(), 17);
     assert!((range1a_exp[1] - 3.0).abs() < 1.0e-12);
 
-    // 0x1e single-span cubic pcurve (no explicit span_count byte)
     let mut p1e = vec![0x05, 0x1e];
     p1e.extend_from_slice(&2.0_f64.to_le_bytes());
     p1e.extend_from_slice(&[0x0d, 0x09, 0x0c]);
@@ -690,7 +679,6 @@ fn compact_chart_spline_reads_forms_1a_3a_and_1e() {
     assert_eq!(nurbs1e.control_points().len(), 4);
     assert!((range1e[1] - 2.0).abs() < 1.0e-12);
 
-    // 0x1e single-span degree-2 and degree-4 pcurves decode; non-extended 0x1e rejects >2 knots.
     for deg in [2u32, 4u32] {
         let mut p1e_deg = vec![0x05, 0x1e];
         p1e_deg.extend_from_slice(&1.0_f64.to_le_bytes());
@@ -742,7 +730,7 @@ fn build_spline_payload(
             pl.push(m * 4 + 1);
         }
     }
-    pl.push(0x01); // non-rational
+    pl.push(0x01);
     for pt in points {
         for c in pt {
             pl.extend(c.to_le_bytes());
@@ -848,10 +836,8 @@ fn a_space_spline_is_active_between_its_stored_limits() {
         (&[0x0c][..], &[][..], [1, 3], [0.0, 3.0], Some([0.0, 6.0])),
         (&[0x0c], &[], [1, 2], [0.25, 0.5], Some([0.25, 1.5])),
         (&[0x04], stored, [2, 3], [0.0, 1.0], Some([1.0, 4.0])),
-        // One leading knot: ordinal 1 selects the second knot.
         (&[0x08, 0x05], &[], [1, 1], [0.0, 2.0], Some([1.0, 3.0])),
         (&[0x00, 0x05], stored, [1, 2], [0.0, 1.0], Some([1.0, 4.0])),
-        // The limits pass the last knot, name no knot, or do not increase.
         (&[0x0c], &[], [1, 3], [0.0, 6.0], None),
         (&[0x08, 0x05], &[], [1, 4], [0.0, 0.0], None),
         (&[0x0c], &[], [2, 1], [0.0, 0.0], None),
@@ -899,7 +885,6 @@ fn u32_space_spline_refuses_a_knot_count_that_its_bytes_cannot_hold() {
     assert!(space_spline(&oversized).is_none());
 }
 
-/// The implicit interior multiplicity does not depend on the integer width.
 #[test]
 fn implicit_interior_knots_follow_the_degree_in_both_widths() {
     for (degree, multiplicity) in [(1_u32, 1_u32), (2, 1), (3, 1), (5, 3)] {

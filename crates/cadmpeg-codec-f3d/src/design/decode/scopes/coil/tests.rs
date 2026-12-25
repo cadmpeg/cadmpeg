@@ -26,7 +26,6 @@ fn marked(bytes: &mut [u8], offset: usize, record_index: u32) {
     bytes[offset + 5..offset + 11].fill(0);
 }
 
-/// Decodes the placement of `scope` with no construction recipes.
 fn decode_coil_placement(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -790,7 +789,6 @@ fn compact_coil_scope_uses_its_own_closed_discriminators() {
     assert_eq!(scope.coil_clockwise(), Some(false));
     assert_eq!(scope.coil_clockwise_offset(), Some(25));
 
-    // A right-hand coil travels clockwise viewed along its positive axis.
     let mut right_hand = bytes.clone();
     right_hand[25] = 0;
     let scope = parse_parameter_scope(
@@ -1048,8 +1046,6 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
             );
         }
     }
-    // The 573-byte Boolean form places its section controls at the offsets
-    // of the 578-byte form.
     let boolean = scope(573, 1, 2, 3);
     assert_eq!(boolean.coil_section_placement_offset(), Some(216));
     assert_eq!(boolean.coil_section_offset(), Some(231));
@@ -1142,7 +1138,6 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
         assert_eq!(decoded.coil_section_placement(), None);
     }
 
-    // Offset 21 is the left-hand Boolean of every long form.
     for length in [450, 572, 578] {
         let left = scope_with(length, 1, 1, 1, &|bytes| bytes[21] = 1);
         assert_eq!(left.coil_clockwise(), Some(false), "{length}");
@@ -1166,8 +1161,6 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
 
 #[test]
 fn prefixed_long_coil_scope_reads_the_long_form_fields_four_bytes_later() {
-    // The 582-byte form holds a body-target group after the other eight
-    // references; the 560-byte form holds none.
     for (frame_length, reference_members, operation, left_hand, expected) in [
         (
             582,

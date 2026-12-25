@@ -341,17 +341,6 @@ fn authored_with_retained_native_envelope_writer_pipeline_round_trips_a_cube_and
     semantic_writer_omits_subds_and_names_them();
 }
 
-// --------------------------------------------------------------------------
-// Resolution of a write request against the source and target-report honesty
-// on every write path.
-// --------------------------------------------------------------------------
-
-/// A part declaring `swVersion`, so its dialect is a versioned row this writer
-/// cannot synthesize and can only preserve.
-///
-/// The envelope carries a `swModel` as well as the version, so the semantic
-/// writer can run over this part: without one it refuses before resolution is
-/// reached, and the resolution is what these tests are about.
 fn versioned_part() -> Vec<u8> {
     let mut bytes = sldprt_with_body_and_history(&triangle_body());
     bytes.extend(make_block(
@@ -398,8 +387,6 @@ fn classify(bytes: Vec<u8>) -> String {
         .to_string()
 }
 
-/// The flagship case: `convert in.sldprt -o out.sldprt` on a part whose version
-/// is not the catalog row keeps the part it was handed, and says so.
 #[test]
 fn inherit_replays_a_versioned_part_and_names_its_dialect() {
     let source = versioned_part();
@@ -433,8 +420,6 @@ fn inherit_replays_a_versioned_part_and_names_its_dialect() {
     assert_eq!(classify(written), "sldprt:sw-version-12000-plus");
 }
 
-/// A document read back from CADIR JSON keeps its design. Unedited, it replays
-/// its retained part; edited, it writes what the decoded part with the same edit writes.
 #[test]
 fn a_cadir_read_part_replays_unedited_and_writes_an_edit_as_its_decode_does() {
     let source = versioned_part();
@@ -474,8 +459,6 @@ fn a_cadir_read_part_replays_unedited_and_writes_an_edit_as_its_decode_does() {
     assert_eq!(written(&read), written(&held));
 }
 
-/// Asserts that `plan` writes the catalog row and that its one target loss,
-/// `sldprt/target.source-dialect-displaced`, names both dialects.
 #[track_caller]
 fn assert_displaced_to_the_row(plan: cadmpeg_ir::codec::write::ExportPlan) {
     assert_eq!(named_target(&plan), "sldprt:unknown");
@@ -535,8 +518,6 @@ fn inherit_synthesizes_an_off_catalog_cadir_read_part_at_the_catalog_row() {
     assert_displaced_to_the_row(plan);
 }
 
-/// Cross-dialect synthesis does not consume the retained Native envelope: it
-/// synthesizes one.
 #[test]
 fn explicit_cross_dialect_synthesis_writes_a_synthesized_native_envelope() {
     let result = decode(versioned_part());
@@ -620,8 +601,6 @@ fn the_patch_path_names_the_preserved_dialect() {
     assert_eq!(classify(written), claimed);
 }
 
-/// A part holding an empty `__ZLB` stream: its wrapper states a zero
-/// uncompressed size and a zero member size.
 fn versioned_part_with_an_empty_wrapped_stream() -> Vec<u8> {
     let mut bytes = sldprt_with_body_and_history(&triangle_body());
     bytes.extend(make_block(

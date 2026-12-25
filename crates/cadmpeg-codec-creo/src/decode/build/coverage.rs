@@ -15,8 +15,6 @@ use super::super::operation::{
     Effect, FillBoundary, Helix, HelixAxis, HoleForm, HolePlacement, Operand, Operation, Profile,
 };
 
-/// The measures of [`Tally`]. A report states each of them, also where no
-/// feature counts towards it.
 const FEATURE_KEYS: [CoverageKey; 76] = [
     key::TRANSFERRED_CHAMFER_FEATURE_COUNT,
     key::TRANSFERRED_DRAFT_FEATURE_COUNT,
@@ -96,7 +94,6 @@ const FEATURE_KEYS: [CoverageKey; 76] = [
     key::TRANSFERRED_VARIABLE_RADIUS_FILLET_FEATURE_COUNT,
 ];
 
-/// The features that count towards each measure.
 struct Tally(BTreeMap<CoverageKey, usize>);
 
 impl Tally {
@@ -108,8 +105,6 @@ impl Tally {
         *self.0.entry(key).or_default() += 1;
     }
 
-    /// Counts a feature of `kind`, which is incomplete where one of `open`
-    /// holds.
     fn operation(
         &mut self,
         kind: CoverageKey,
@@ -130,8 +125,6 @@ impl Tally {
     }
 }
 
-/// Counts the features of `records` by kind, and by whether the rows give
-/// their operands, in `coverage`.
 pub(super) fn collect_feature_coverage(
     scan: &ContainerScan,
     records: &[FeatureRecord],
@@ -354,8 +347,6 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 ),
             ],
         ),
-        // The decoder reads no faces, pull direction, angle or sense of a
-        // draft.
         Operation::Draft { neutral } => tally.operation(
             key::TRANSFERRED_DRAFT_FEATURE_COUNT,
             key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
@@ -423,7 +414,6 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 ),
             ],
         ),
-        // The decoder reads no operand of an intersection or a mirror.
         Operation::Intersect => {
             tally.count(key::TRANSFERRED_SECTION_SHAPE_FEATURE_COUNT);
             tally.count(key::TRANSFERRED_INCOMPLETE_SECTION_SHAPE_FEATURE_COUNT);

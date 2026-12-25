@@ -78,12 +78,6 @@ fn insert_generating_segment_id(ids: &mut BTreeSet<u32>, id: u32) {
     ids.insert(id);
 }
 
-/// Transfer one exact surface carrier per resolved revolution generator.
-///
-/// A saved spline whose revolved lanes the IR carrier refuses states no
-/// surface. The model carries the feature and its directrix curve without that
-/// surface, so the refusal is a loss note naming the feature and the spline
-/// offset.
 pub(in super::super) fn transfer_resolved_revolution_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -505,8 +499,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
 #[cfg(test)]
 mod tests;
 
-/// Admit each `(identity, geometry, offset, source object)` vertex orbit that
-/// the model does not hold.
 fn admit_vertex_orbit_curves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,

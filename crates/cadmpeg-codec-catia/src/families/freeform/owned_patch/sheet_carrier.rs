@@ -863,7 +863,6 @@ mod tests {
         let cylinder = SpatialCylinder::read(&cyl).expect("tail-7 cylinder");
         assert!(cylinder.matches_radius(2.0));
 
-        // 28-byte uncompressed analytic bridge (cylinder, torus, sphere).
         for (kind, expected_class) in [(1_u16, 0x28_u8), (2, 0x2b), (3, 0x2a)] {
             let mut bridge = vec![0x85, 0x05, 0x05, 0x05, 0x05, 0x05];
             bridge.extend(kind.to_le_bytes());

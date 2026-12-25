@@ -14,17 +14,6 @@ use crate::history_records::sole_relation_members;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashSet};
 
-/// Resolve a Draft face whose persistent selector lane is ambiguous in the
-/// active B-rep by following the surface carrier through the exact Draft
-/// transition.
-///
-/// Draft changes the selected face's actual surface geometry. The same
-/// transition may update tangent or context faces, so the transition is
-/// admissible only when exactly one face from the operand's alternate lane (or,
-/// when no alternate lane exists, its exact candidate lane) changes surface
-/// geometry. A missing, duplicate, or unchanged surface is not a selection
-/// proof. Carrier record identities are not compared: a history update may
-/// assign a new carrier record without changing the surface.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum DraftSurfaceGeometry {
     Plane {
@@ -256,8 +245,6 @@ pub(crate) fn effective_faces(
     }
 }
 
-/// The threaded face that the transition changes, and whether its radius lies
-/// above half the major diameter of its external thread.
 pub(super) fn resolve_thread_face_by_transition(
     scope: &crate::records::feature::scope::DesignParameterScope,
     candidates: &[cadmpeg_ir::ids::FaceId],
@@ -665,8 +652,6 @@ pub(super) fn resolve_direct_face_recipe_clauses(
     resolved
 }
 
-/// The referenced candidate faces of the simple face recipe and the `past`
-/// ones, each with its slot.
 pub(crate) fn datum_referenced_faces<'a>(
     program: &[i32],
     candidates: &'a [cadmpeg_ir::ids::FaceId],

@@ -19,7 +19,6 @@ use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
 use cadmpeg_ir::CadIr;
 
-/// A clamped polynomial curve of `degree` with one span along x from `start`.
 fn single_span_line(degree: usize, start: f64) -> NurbsCurve {
     let mut knots = vec![0.0; degree + 1];
     knots.extend(vec![1.0; degree + 1]);
@@ -43,7 +42,6 @@ fn composite_elevation_over_the_blend_limit_is_refused_by_name() {
         let low = NurbsCurve::from_lanes(1, knots, points, None, false).unwrap();
         let high = single_span_line(1024, f64::from(spans));
 
-        // 64 spans raised to degree 1024 need 64 * 1025² blends, over 2^26.
         let error = concatenate_nurbs(
             decode_ctx,
             vec![(low, [0.0, f64::from(spans)], ()), (high, [0.0, 1.0], ())],
@@ -221,12 +219,9 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
     });
 }
 
-/// A child whose knot vector is not clamped to its declared interval states
-/// that cause, not an endpoint join that was never tested.
 #[test]
 fn a_child_that_does_not_elevate_states_its_own_cause() {
     crate::test_support::with_service_context(&[], |decode_ctx| {
-        // Child A: degree 1 with non-clamped knots.
         let first = NurbsCurve::from_lanes(
             1,
             vec![0.0, 0.5, 1.0, 1.5],
@@ -235,7 +230,6 @@ fn a_child_that_does_not_elevate_states_its_own_cause() {
             false,
         )
         .expect("valid child");
-        // Child B: degree 2, clamped, starting at child A's last control point.
         let second = NurbsCurve::from_lanes(
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],

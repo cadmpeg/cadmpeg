@@ -117,7 +117,6 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
     );
 }
 
-/// The archive walk corrects one extrusion class to another, and no other class.
 #[test]
 fn a_walked_extrusion_class_replaces_a_bound_one() {
     let record = |ordinal: u32, source: &str, class: &str| {
@@ -153,8 +152,6 @@ fn a_walked_extrusion_class_replaces_a_bound_one() {
     );
 }
 
-/// A `Config-N` class of a record's own object goes before the class of a sibling of its type
-/// token, so a sibling that has a class does not keep the streams from being read.
 #[test]
 fn a_configured_class_goes_before_the_class_of_a_sibling() {
     let record = |ordinal: u32, source: &str| {
@@ -189,8 +186,6 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
         Some("moExtrusion_c")
     );
 }
-/// The archive walk reads a class token by the class map: its class of a sketch
-/// goes before the bound one. Its class of another kind of feature does not.
 #[test]
 fn a_walked_sketch_class_corrects_the_bound_one() {
     let record = |ordinal: u32, source: &str, class: &str| {
@@ -234,8 +229,6 @@ fn a_walked_sketch_class_corrects_the_bound_one() {
         ]
     );
 }
-/// A sketch element that shares its object and class with a feature takes the class of a sketch of
-/// its type token. A detail folder takes its class from its own type token.
 #[test]
 fn a_shared_object_classes_its_feature_and_a_detail_folder_its_token() {
     let record = |ordinal: u32, tag: &str, source: &str, kind: &str| {
@@ -490,7 +483,6 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
         Some(TreeNodeRole::LightsAndCameras)
     );
     assert_eq!(role(&early_lights, &origin_at_six), None);
-    // The unnamed nodes need no layout.
     for roster in [&body_folders[..], &origin_at_six, &[]] {
         assert_eq!(role(&views, roster), Some(TreeNodeRole::ExplodedViews));
         assert_eq!(role(&sheet_root, roster), Some(TreeNodeRole::SheetMetal));
@@ -650,8 +642,6 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
     );
 }
 
-/// A sketch-block instance record: the marker at offset 8 follows the object
-/// identifier, and the 256 bytes from the marker hold the fixed fields.
 fn block_instance_payload(source: u32, flag: u32, padding: u32, rows: [f64; 9]) -> Vec<u8> {
     let marker = 8;
     let mut payload = vec![0; marker + 256];
@@ -685,9 +675,6 @@ fn block_instance_history(source: &str) -> Vec<FeatureHistory> {
     }]
 }
 
-/// The definitions that block instances 27 and 28 bind, where instances 25 and 26 hold the
-/// definitions 650 and 700 in place and the others write `indices`. `cut` bytes are missing from
-/// the end of the stream.
 fn indexed_definitions(indices: [u16; 2], cut: usize) -> [Option<String>; 2] {
     let instance = "moSketchBlockInst_c";
     let definition = "moSketchBlockDef_c";
@@ -748,7 +735,6 @@ fn a_repeated_block_instance_binds_the_definition_that_its_index_names() {
     let named = |source: &str| Some(source.to_owned());
     assert_eq!(bound([0x20, 0x15], 0), [named("700"), named("650")]);
     assert_eq!(bound([0x15, 0x20], 0), [named("650"), named("700")]);
-    // With one index left, neither of the two definitions is established.
     for unread in [0, 0x7fff] {
         assert_eq!(bound([0x20, unread], 0), [None, None], "{unread:#x}");
     }
@@ -1061,7 +1047,6 @@ fn cut_list_item_and_its_quantity_are_tree_nodes() {
     assert_eq!(feature_tree_node_role(&quantity, &[]), None);
 }
 
-/// A mate-reference group: an entry, the opener `MateReferences`, and the folder that closes it.
 fn mate_reference_group(entry_kind: &str, opener_kind: &str) -> Vec<Feature> {
     let mut entry = feature("entry", Some("36"), 0);
     entry.kind = entry_kind.into();

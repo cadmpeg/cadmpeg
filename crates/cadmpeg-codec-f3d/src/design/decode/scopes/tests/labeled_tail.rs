@@ -13,7 +13,6 @@ use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
 
 const LABEL: &str = "Renamed";
 
-/// The reference slot after the first tail reference.
 #[derive(Clone, Copy)]
 enum Slot {
     Omitted,
@@ -51,8 +50,6 @@ impl Default for PlainTail<'_> {
     }
 }
 
-/// A scope with current state 7 and a plain tail, labeled unless the
-/// label is empty; returns the frame and the end of the feature-family name.
 fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -60,8 +57,6 @@ fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
     bytes.extend_from_slice(&12u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    // Read as LP-UTF16 from the count, the reference's first code unit is a
-    // control character, so the reference table reads as no family name.
     push_reference_u64(&mut bytes, 0x100);
     bytes.extend_from_slice(&7u32.to_le_bytes());
     lp_utf16(&mut bytes, tail.kind);
@@ -242,7 +237,6 @@ fn each_plain_tail_form_reads_a_label_of_256_code_units() {
     }
 }
 
-/// A short label can give a tail the length of a tail without a label.
 #[test]
 fn a_labeled_tail_with_the_length_of_a_fixed_tail_reads_its_label() {
     for (length, slot, second_epoch, long_form) in PLAIN_FORMS {
@@ -349,8 +343,6 @@ fn labeled_scope_admits_its_shifted_preceding_state_offset_or_none() {
     assert_eq!(absent.previous_history_state_id_offset(), None);
 }
 
-/// The tail flags of state bytes `state` at `state_at` and lane flags
-/// `flags` at `flags_at`.
 fn tail_flags(
     state: [u8; 3],
     flags: [u8; 2],
@@ -428,9 +420,6 @@ fn plain_tail_state_bytes_are_zero_unless_the_no_result_flag_is_set() {
     }
 }
 
-/// A state byte above `1` beside a set no-result flag is read as set; the
-/// tail keeps its stored state bytes and its lane flags, and the scope
-/// reloads unchanged.
 #[test]
 fn a_plain_tail_state_byte_above_one_is_read_as_set() {
     for long_form in [true, false] {
@@ -460,9 +449,6 @@ fn a_plain_tail_state_byte_above_one_is_read_as_set() {
     }
 }
 
-/// A typed Fillet frame with the flags at tail offset 141 and the state
-/// bytes, labeled when `labeled`; returns the frame and the end of the
-/// feature-family name.
 fn typed_flagged_frame(labeled: bool, flags: [u8; 2], state: [u8; 3]) -> (Vec<u8>, usize) {
     let kind = "Fillet";
     let mut bytes = typed_scope_frame(41, kind);
@@ -506,7 +492,6 @@ fn typed_tails_read_their_state_bytes_and_lane_flags() {
     }
 }
 
-/// A typed tail state byte above `1` is read as set, with its lane flags.
 #[test]
 fn a_typed_tail_state_byte_above_one_is_read_as_set() {
     for labeled in [false, true] {
@@ -529,8 +514,6 @@ fn a_typed_tail_state_byte_above_one_is_read_as_set() {
     }
 }
 
-/// Stored state bytes reload only where one is above `1` and they agree with
-/// the set state bytes.
 #[test]
 fn scope_wire_refuses_stored_state_bytes_that_disagree_with_the_set_bytes() {
     let (bytes, _) = plain_labeled_frame(&PlainTail {
@@ -614,8 +597,6 @@ fn scope_wire_refuses_tail_flags_outside_the_tail_or_set_without_the_no_result_f
     );
 }
 
-/// A scope reads flags that an earlier envelope of its record stores when they
-/// lie after the start of that envelope and before its own start.
 #[test]
 fn scope_wire_admits_the_flags_of_an_earlier_envelope() {
     use crate::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
@@ -666,9 +647,6 @@ fn scope_wire_admits_the_flags_of_an_earlier_envelope() {
     }
 }
 
-/// The decoder gives a later envelope that stores no flags the flags of the
-/// latest earlier envelope that stores them, located at those flag bytes, and
-/// the kept scope reloads unchanged.
 #[test]
 fn carried_flags_of_an_earlier_envelope_reload() {
     use crate::design::decode::scopes::parameter_scope::{
@@ -695,8 +673,6 @@ fn carried_flags_of_an_earlier_envelope_reload() {
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
         .expect("test decode context");
-    // The envelopes whose tails are left unread, and the one whose flags the
-    // last envelope takes.
     for (unread, source) in [(&[2][..], 1), (&[1, 2][..], 0)] {
         let mut variants = scopes.to_vec();
         for index in unread {
@@ -728,9 +704,6 @@ fn carried_flags_of_an_earlier_envelope_reload() {
     }
 }
 
-/// Two envelopes of one record that differ only in a state byte of `2` keep
-/// the later envelope with its own tail state, whichever envelope is
-/// primary-indexed, and one note names both states.
 #[test]
 fn envelopes_that_differ_only_in_a_state_byte_of_two_keep_the_later() {
     use crate::design::decode::scopes::parameter_scope::{
@@ -800,8 +773,6 @@ fn envelopes_that_differ_only_in_a_state_byte_of_two_keep_the_later() {
     }
 }
 
-/// The tail flags a fixed tail stores 15 bytes before the end of its frame
-/// are read where the plain grammar does not match the tail.
 #[test]
 fn an_end_anchored_tail_reads_its_lane_flags_before_the_timestamp_reference() {
     use super::super::parameter_scope::end_anchored_scope_tail;

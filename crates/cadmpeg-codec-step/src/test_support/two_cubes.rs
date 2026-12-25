@@ -6,7 +6,6 @@ use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::polyhedron::{box_faces, polyhedron};
 
-/// Adds a cube of side 3 to `ir`, with its least corner at x = 20.
 #[track_caller]
 pub(crate) fn append_second_cube(ir: &mut CadIr) {
     let second = polyhedron(
@@ -39,9 +38,6 @@ pub(crate) fn append_second_cube(ir: &mut CadIr) {
     ir.geometry.surfaces.extend(second.geometry.surfaces);
 }
 
-/// A unit cube named `first` and a cube of side 3 named `second` beside it, in
-/// a document that states no product structure. The second is a sheet body
-/// with `sheet`.
 #[track_caller]
 pub(crate) fn named_two_cubes(sheet: bool) -> CadIr {
     let mut ir = unit_cube().expect("unit cube");

@@ -4,8 +4,6 @@ use crate::test_support::lp_utf16;
 
 const SCOPE_RECORD: u32 = 2180;
 
-/// A `RemoveBody` scope whose labeled tail references records whose indices
-/// are `field_id + 256 * lane_high_byte`, with evaluation epoch `class_word`.
 fn remove_body_scope(lane_high_byte: u64, class_word: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());

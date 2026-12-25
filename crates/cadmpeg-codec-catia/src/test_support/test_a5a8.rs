@@ -7,15 +7,15 @@ use crate::test_support::test_container::object_main_catpart;
 
 pub(crate) fn a8_surface_stream() -> Vec<u8> {
     let mut payload = Vec::new();
-    payload.push(0); // lead
-    payload.extend_from_slice(&[9, 0, 0, 9, 1]); // degree, flags, K, marker
-    payload.extend_from_slice(&le_f64(0.0));
-    payload.extend_from_slice(&le_f64(1.0));
-    payload.extend_from_slice(&[13, 13]); // multiplicities [3, 3]
+    payload.push(0);
     payload.extend_from_slice(&[9, 0, 0, 9, 1]);
     payload.extend_from_slice(&le_f64(0.0));
     payload.extend_from_slice(&le_f64(1.0));
-    payload.extend_from_slice(&[13, 13, 1]); // multiplicities and plain mode
+    payload.extend_from_slice(&[13, 13]);
+    payload.extend_from_slice(&[9, 0, 0, 9, 1]);
+    payload.extend_from_slice(&le_f64(0.0));
+    payload.extend_from_slice(&le_f64(1.0));
+    payload.extend_from_slice(&[13, 13, 1]);
     for i in 0..9 {
         for value in [f64::from(i), f64::from(i / 3), f64::from(i % 3)] {
             payload.extend_from_slice(&le_f64(value));
@@ -31,14 +31,12 @@ pub(crate) fn a8_surface_stream() -> Vec<u8> {
     record
 }
 
-/// The knots 0, 1, ... for `count` sites.
 fn push_ordinal_knots(payload: &mut Vec<u8>, count: u32) {
     for knot in 0..count {
         payload.extend_from_slice(&le_f64(f64::from(knot)));
     }
 }
 
-/// The jet arrays of a `count`-site pcurve and its parameter range.
 fn push_unit_pcurve_jets(payload: &mut Vec<u8>, count: u32) {
     for array in 0..4 {
         for _ in 0..count {
@@ -149,8 +147,6 @@ pub(crate) fn a8_surface_stream_with_pcurve() -> Vec<u8> {
 
 pub(crate) fn a8_rational_surface_stream() -> Vec<u8> {
     let mut record = a8_surface_stream();
-    // Header is 11 bytes; the common-form mode follows the two degree/knot
-    // sections at record offset 58 for this 2×2 distinct-knot fixture.
     record[58] = 0x05;
     for _ in 0..9 {
         record.extend_from_slice(&le_f64(2.0));
@@ -355,14 +351,14 @@ fn a5_surface_record_with_tail(poles: [[f64; 3]; 4], tail: &[u8]) -> Vec<u8> {
     let mut record = Vec::new();
     record.extend_from_slice(&[0xa5, 0x03, 0x34]);
     record.extend_from_slice(&0u32.to_le_bytes());
-    record.push(0); // unclassified byte before the compact header
-    record.extend_from_slice(&[5, 9, 0x0c]); // degree 1, two U knots
+    record.push(0);
+    record.extend_from_slice(&[5, 9, 0x0c]);
     record.extend_from_slice(&le_f64(0.0));
     record.extend_from_slice(&le_f64(1.0));
-    record.extend_from_slice(&[5, 9, 0x0c]); // degree 1, two V knots
+    record.extend_from_slice(&[5, 9, 0x0c]);
     record.extend_from_slice(&le_f64(0.0));
     record.extend_from_slice(&le_f64(1.0));
-    record.push(0x01); // non-rational
+    record.push(0x01);
     for pole in poles {
         for value in pole {
             record.extend_from_slice(&le_f64(value));
@@ -424,8 +420,8 @@ pub(crate) fn a5_rational_surface_stream() -> Vec<u8> {
     record[46] = 0x05;
     let tail = record.split_off(143);
     record.extend_from_slice(&[0x01, 0x07, 0x00]);
-    record.extend_from_slice(&le_f64(2.0)); // mirrored seed row -> [2, 2]
-    record.push(0x02); // copy the row for the second u row
+    record.extend_from_slice(&le_f64(2.0));
+    record.push(0x02);
     record.extend_from_slice(&tail);
     let payload_len = u32::try_from(record.len() - 8).unwrap();
     record[3..7].copy_from_slice(&payload_len.to_le_bytes());

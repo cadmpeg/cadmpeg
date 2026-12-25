@@ -23,9 +23,6 @@ fn reference(bytes: &mut [u8], at: usize, record: u32) -> usize {
     at + 11
 }
 
-/// A current reference-aware distance prologue with seven null slots and the
-/// thin-wall block `thin`, `[location, wall record]` per side. A two-sided
-/// frame names `TAPER` in its side-two taper slot.
 fn frame(direction: u32, thin: u8, walls: [(u32, Option<u32>); 2]) -> (Vec<u8>, usize) {
     let mut bytes = vec![0; 240];
     bytes[28..32].copy_from_slice(&4u32.to_le_bytes());
@@ -142,8 +139,6 @@ fn a_solid_extrude_keeps_its_wall_locations_and_names_no_owner() {
     );
 }
 
-/// Reads the prologue and the walls of a solid one-sided distance that stores
-/// `word` in its target option.
 fn parse_behind_word(
     mut bytes: Vec<u8>,
     word: u32,
@@ -187,8 +182,6 @@ fn the_wall_block_is_read_behind_an_opaque_target_option() {
     assert_eq!(parse_behind_word(unknown, 5, &members).1, None);
 }
 
-/// The profile-group count takes the place of the block in type versions 5
-/// and 6.
 #[test]
 fn an_early_type_version_stores_no_wall_block() {
     let (bytes, _) = frame(1, 0, [(0, None), (0, None)]);
@@ -230,8 +223,6 @@ fn a_block_with_an_unknown_value_or_a_foreign_owner_is_not_read() {
 
 const OFFSET: u32 = 250;
 
-/// A current reference-aware one-sided face-target prologue whose payload
-/// names `OFFSET`, followed by a thin-wall block that names `FIRST_WALL`.
 fn target_frame() -> (Vec<u8>, usize) {
     let mut bytes = vec![0; 240];
     bytes[28..32].copy_from_slice(&4u32.to_le_bytes());
@@ -271,9 +262,6 @@ fn a_face_target_thin_extrude_names_its_wall_owner() {
     assert_eq!(parse(&second_target, &[OFFSET, FIRST_WALL]), None);
 }
 
-/// A two-sided face-target prologue with target option `0` and a distance
-/// second side stores the side-two taper slot after its payload's second-side
-/// extent, then the thin-wall block with a wall owner for each side.
 #[test]
 fn a_face_target_and_distance_thin_extrude_names_a_wall_owner_for_each_side() {
     let mut bytes = vec![0; 240];

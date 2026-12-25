@@ -20,7 +20,6 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::topology::Unstated;
 
-/// Four aspects #11 to #14, each with one point, and a nominal of 5 mm.
 const ASPECTS: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
 #3=PRODUCT_DEFINITION_SHAPE('','',#9);
@@ -55,7 +54,6 @@ fn dimension(result: &DecodeResult, id: u64) -> &PmiDimension {
     }
 }
 
-/// The source records of the targets of an annotation.
 fn targets(result: &DecodeResult, id: u64) -> Vec<u64> {
     let targets = annotation(result, id).targets.iter();
     targets
@@ -269,7 +267,6 @@ fn a_value_format_is_that_of_the_one_presentation_of_the_dimension() {
     assert_eq!((format.decimals, format.trim_zeros), (Some(3), Some(true)));
     assert_eq!((&format.prefix, &format.suffix), (&None, &None));
     assert!(annotation(&result, 60).source_settings.is_empty());
-    // The format also states two digits before the decimal mark.
     assert!(retains_record_number(result.ir(), 52));
 }
 
@@ -430,7 +427,6 @@ fn a_path_of_a_dimension_that_is_no_length_is_charged() {
     ));
 }
 
-/// The losses of one code.
 fn count(result: &DecodeResult, code: StepLossCode) -> usize {
     let losses = result.report().losses.iter();
     losses.filter(|loss| loss.code == code.kind()).count()
@@ -672,7 +668,6 @@ fn an_aspect_identifies_a_mesh() {
     assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
 }
 
-/// Datum A, #60, that a placed target establishes, and no geometry.
 const PLACED_DATUM: &str = "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
 #60=DATUM('','',#3,.F.,'A');
 #61=PLACED_DATUM_TARGET_FEATURE('','point',#3,.T.,'1');

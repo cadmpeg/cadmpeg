@@ -14,11 +14,8 @@ use crate::records::feature::surface_ops::{
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// A surface patch. Each operand is the group that selects it.
 pub(crate) struct Patch<'a> {
-    /// `None` where the reference table has no known form.
     pub(crate) bounds: Option<Bounds<'a>>,
-    /// The groups that the patch passes through.
     pub(crate) passing: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) normal: Option<DesignSurfacePatchNormalState>,
 }
@@ -35,8 +32,6 @@ pub(crate) enum Bounds<'a> {
 pub(crate) struct Segment<'a> {
     pub(crate) curve: &'a DesignConstructionOperandGroup,
     pub(crate) condition: Condition,
-    /// The stored ordinal of the side that a tangent or curvature condition
-    /// meets.
     pub(crate) side: u32,
     pub(crate) seed: bool,
 }
@@ -55,8 +50,6 @@ impl<'a> Segment<'a> {
     }
 }
 
-/// How the patch meets a segment, with the weight of the condition where the
-/// stored one is admitted.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Condition {
     Contact,
@@ -85,8 +78,6 @@ impl From<&DesignSurfacePatchBoundary> for Condition {
     }
 }
 
-/// The patch of `scope`, whose operand groups are `groups` in the order of its
-/// reference table.
 pub(crate) fn read<'a>(
     ctx: &DecodeContext<'_>,
     scope: &DesignParameterScope,
@@ -170,7 +161,6 @@ fn single_path<'a>(
     }
 }
 
-/// The reference table of a scope in the interior-group form.
 struct Partition<'a> {
     segments: Vec<Segment<'a>>,
     interior: Vec<&'a DesignConstructionOperandGroup>,
@@ -208,8 +198,6 @@ impl Partition<'_> {
     }
 }
 
-/// The references of a scope that its groups and settings records claim. A
-/// claim holds where the reference is the record and no other claim has it.
 struct Claims<'a> {
     scope: &'a DesignParameterScope,
     claimed: Vec<bool>,
@@ -238,8 +226,6 @@ impl<'a> Claims<'a> {
                 .is_some_and(|slot| !std::mem::replace(slot, true))
     }
 
-    /// Claim `group` and, after it, each of its members. The result is the
-    /// ordinal that follows them.
     fn run(&mut self, group: &DesignConstructionOperandGroup) -> Option<usize> {
         let mut ordinal = usize::try_from(group.scope_reference_ordinal).ok()?;
         let members = group.members().iter().map(|member| member.value);
@@ -252,7 +238,6 @@ impl<'a> Claims<'a> {
         Some(ordinal)
     }
 
-    /// Claim a boundary group, its one member and its settings record.
     fn segment(
         &mut self,
         group: &DesignConstructionOperandGroup,
@@ -268,7 +253,6 @@ impl<'a> Claims<'a> {
             && self.claim(Some(ordinal), settings.record_index)
     }
 
-    /// The references that no claim holds.
     fn rest(&self) -> impl Iterator<Item = usize> + '_ {
         (0..)
             .zip(&self.claimed)

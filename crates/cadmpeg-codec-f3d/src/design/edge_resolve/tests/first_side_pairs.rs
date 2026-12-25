@@ -19,9 +19,6 @@ fn side(header_value: i32, scalars: &[i32]) -> DesignTopologyRecipeSide {
     }
 }
 
-/// A member whose first side names references 1, 3, and 2, with the shared
-/// edge lanes listed in reference order and local topology order 3, 1, 2.
-/// The context of one recipe reference. `face_slot` is its preceding face.
 fn reference_context(
     ordinal: usize,
     face_slot: Option<usize>,
@@ -71,8 +68,6 @@ fn proven_operand(record_index: u32, edge: i64) -> DesignEdgeOperand {
     operand
 }
 
-/// A proven member on edge 10, a member with candidates 11 and 12, and a
-/// member whose only candidate is 12.
 fn members() -> Vec<DesignEdgeOperand> {
     vec![
         proven_operand(10, 10),
@@ -86,7 +81,6 @@ fn assign(operands: &[DesignEdgeOperand]) -> Option<Vec<i64>> {
     first_side_pair_edge_group_assignment(&operands)
 }
 
-/// Binds a group whose members are `operands`, in order, under `selection`.
 fn bind_state_group(
     group_record_index: u32,
     operands: &[DesignEdgeOperand],
@@ -464,7 +458,6 @@ fn first_side_pair_skips_absent_context_and_resolves_two_live_shared_lanes() {
         Some(vec![77])
     );
 
-    // Non-deleted shared overlap without changed-lane agreement stays unresolved.
     op.recipe_reference_contexts[1].shared_edge_slots = vec![91, 92];
     op.recipe_reference_contexts[2].shared_edge_slots = vec![92, 93];
     assert_eq!(
@@ -472,7 +465,6 @@ fn first_side_pair_skips_absent_context_and_resolves_two_live_shared_lanes() {
         None
     );
 
-    // A non-absent context with empty lanes keeps the conservative rejection.
     let mut with_face = three_reference_operand(31, [&[], &[77, 81], &[77, 82]]);
     with_face.transition_deleted_edge_slots = vec![77, 88];
     assert_eq!(
@@ -480,7 +472,6 @@ fn first_side_pair_skips_absent_context_and_resolves_two_live_shared_lanes() {
         None
     );
 
-    // A four-reference primary side with one absent context reduces to three live lanes.
     let mut four = three_reference_operand(32, [&[], &[10, 11], &[11, 12]]);
     four.recipe_structure = Some(DesignEdgeRecipeStructure {
         root: 2,
@@ -495,7 +486,6 @@ fn first_side_pair_skips_absent_context_and_resolves_two_live_shared_lanes() {
         Some(vec![11])
     );
 
-    // A four-reference primary side with all four contexts live stays unresolved.
     four.recipe_reference_contexts[0] = reference_context(0, Some(100), &[10, 11], &[10, 11]);
     assert_eq!(
         crate::design::edge_resolve::first_side_pair_edge_candidates(&four),

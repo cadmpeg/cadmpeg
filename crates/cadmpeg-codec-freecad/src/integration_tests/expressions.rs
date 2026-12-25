@@ -35,7 +35,6 @@ fn recipe(name: &str) -> DecodeResult {
     decoded
 }
 
-/// The parameter `name` of the feature of object `object`.
 fn parameter<'a>(ir: &'a CadIr, object: &str, name: &str) -> &'a DesignParameter {
     let prefix = format!("fcstd:design:parameter#{object}:");
     ir.design
@@ -48,8 +47,6 @@ fn parameter<'a>(ir: &'a CadIr, object: &str, name: &str) -> &'a DesignParameter
         .unwrap_or_else(|| panic!("{object}.{name}: {:?}", ir.design.parameters))
 }
 
-/// The canonical text of the parameter's expression, and the names of the
-/// parameters it reads.
 fn neutral(ir: &CadIr, parameter: &DesignParameter) -> (String, Vec<String>) {
     let wire = json::to_value(&parameter.definition).unwrap();
     assert_eq!(wire["value"]["kind"], "neutral", "{wire}");
@@ -193,7 +190,6 @@ fn the_offset_of_a_datum_plane_follows_its_expression() {
     }
 }
 
-/// Every `FCStd` file of the corpus, in path order.
 fn corpus() -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut pending = vec![fixtures()];
@@ -252,7 +248,6 @@ fn each_translated_expression_of_the_corpus_gives_its_stored_value() {
     assert!(tested > 0);
 }
 
-/// A sheet whose cell `A2` holds `formula`, which can read `A1`, 1 mm.
 fn sheet(formula: &str) -> DecodeResult {
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
@@ -283,8 +278,6 @@ fn cell_is_neutral(decoded: &DecodeResult) -> bool {
 #[test]
 fn a_long_formula_translates_up_to_the_token_limit() {
     let sum = |terms: usize| vec!["A1"; terms].join(" + ");
-    // 500 terms are 999 tokens, and 600 terms are more than the 1024 that the
-    // reader takes.
     let within = sheet(&sum(500));
     assert!(cell_is_neutral(&within));
     assert!(charged(&within, FreecadLossCode::ParameterKindUnread).is_empty());
@@ -300,7 +293,6 @@ fn a_long_formula_translates_up_to_the_token_limit() {
 fn a_deep_formula_translates_up_to_the_depth_of_an_expression() {
     let nested = |depth: usize| format!("{}A1{}", "abs(".repeat(depth), ")".repeat(depth));
     assert!(cell_is_neutral(&sheet(&nested(20))));
-    // The kind of a formula past the limit is not found, and the text stays.
     let past = sheet(&nested(100));
     assert!(!cell_is_neutral(&past));
     assert_eq!(

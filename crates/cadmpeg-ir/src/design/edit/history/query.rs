@@ -289,12 +289,6 @@ impl DesignDependencies {
         }
     }
 
-    /// Returns what the records of `features` name outside them, and in turn
-    /// what those records name, without the features that `kept` holds and
-    /// what only they name. A state that a record reads in its own scope is
-    /// the work of the scope and names no feature; a state of another scope
-    /// names each feature it can contain. The result has no evaluation and no
-    /// current state.
     #[must_use]
     pub(crate) fn named_outside(
         &self,

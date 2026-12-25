@@ -6,13 +6,10 @@ use crate::test_support::test_owned::{
     OwnedTestEntity, FIXTURE_GLOBAL,
 };
 
-/// A logically dependent Type 410 Form 0 view with the default scale and no
-/// clipping planes.
 pub(crate) fn placed_view() -> OwnedTestEntity {
     OwnedTestEntity::new(410, 0, "VIEW", "00020100", "410,1,1,0,0,0,0,0,0;")
 }
 
-/// A logically dependent Type 410 Form 1 perspective view.
 pub(crate) fn placed_perspective_view() -> OwnedTestEntity {
     OwnedTestEntity::new(
         410,
@@ -31,10 +28,8 @@ pub(crate) fn sheet_file(view: OwnedTestEntity, properties: &[(i64, &str)]) -> V
     sheet_file_with_global(MILLIMETRE_GLOBAL, view, properties)
 }
 
-/// A Global record of model unit millimetre and model scale 1.
 const MILLIMETRE_GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
 
-/// [`sheet_file`] with the Global record `global`.
 pub(crate) fn sheet_file_with_global(
     global: &[u8],
     view: OwnedTestEntity,
@@ -65,8 +60,6 @@ pub(crate) fn sheet_file_with_global(
     owned_test_file_with_global(&entities, global)
 }
 
-/// A Type 108 plane at D1 and a Type 410 Form 0 view at D3 whose left
-/// clipping plane is that plane.
 pub(crate) fn clipped_view_file() -> Vec<u8> {
     owned_test_file(&[
         OwnedTestEntity::new(108, 0, "PLANE", "00000100", "108,0,0,1,0,0,0,0,0,0;"),
@@ -74,8 +67,6 @@ pub(crate) fn clipped_view_file() -> Vec<u8> {
     ])
 }
 
-/// A Type 124 Form 0 transformation at D1 with the Parameter Data `matrix`,
-/// and a Type 410 Form 0 view at D3 whose model-to-view transformation it is.
 pub(crate) fn transformed_view_file(matrix: &[u8]) -> Vec<u8> {
     owned_test_file_with_fields(
         &[

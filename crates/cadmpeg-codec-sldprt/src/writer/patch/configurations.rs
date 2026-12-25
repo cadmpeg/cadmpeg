@@ -23,8 +23,6 @@ use crate::resolved_features::relation_geometry::is_reference_relation_parameter
 use crate::resolved_features::scalars::FeatureObjects;
 use crate::writer::patch_active_configuration_xml;
 
-/// The value of `parameter` that `own` states: the cache, else the value of
-/// a literal.
 fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Option<ParameterValue> {
     own.value.clone().or_else(|| match &own.expression {
         Some(Expression::Neutral(Neutral(node))) => {
@@ -35,8 +33,6 @@ fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Optio
     })
 }
 
-/// The value of `parameter` in `configuration`, where no other parameter
-/// decides it.
 fn value_in(
     parameter: &DesignParameter,
     configuration: &DesignConfiguration,
@@ -49,7 +45,6 @@ fn value_in(
 }
 
 impl Patcher<'_> {
-    /// The names, parameter values and active configurations that differ.
     pub(super) fn configurations(&mut self) -> Result<(), CodecError> {
         let (read, stored) = (&self.read.design, &self.stored.design);
         let configurations = read
@@ -130,8 +125,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// The parameter values that differ in the configuration at `at`: those
-    /// it states, and those of the base that an edit changes.
     fn configuration_values(
         &mut self,
         at: usize,
@@ -229,8 +222,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Whether each document XML of the source takes `name` for its active
-    /// configuration.
     fn document_names_active(&self, name: &str) -> Result<(), Unwritable> {
         for section in self.image.scan.sections() {
             patch_active_configuration_xml(self.ctx, section.payload(), name)??;
@@ -238,8 +229,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes `value` to the scalar that states `parameter` in the lane of
-    /// `configuration`.
     fn write_configuration_value(
         native: &mut crate::native::SldprtNative,
         place: Option<(usize, usize)>,
@@ -254,7 +243,6 @@ impl Patcher<'_> {
         Ok(write_scalar(native, lane, scalar, number)?)
     }
 
-    /// Index unambiguous scalars by parameter for one configuration lane.
     fn configuration_scalars(&self, lane_index: usize) -> HashMap<ParameterId, (usize, usize)> {
         let read = &self.source;
         let lane = &self.native.feature_input_lanes[lane_index];
@@ -318,7 +306,6 @@ impl Patcher<'_> {
             .collect()
     }
 
-    /// Makes `active` the active configuration of the scope at `at`.
     fn write_active_configuration(
         &mut self,
         at: usize,

@@ -35,28 +35,18 @@ use crate::resolved_features::hops::face_lists;
 /// `FACE_ID_2001` codes of the end-face classes (§5.7).
 const END_FACE_CODES: [i64; 2] = [40, 81];
 
-/// The farthest, in millimetres, a point of a cap edge lies from the sketch
-/// curve it lies on.
 const EPS_ON_CURVE_MM: f64 = 1.0e-3;
 
-/// The points sampled on each cap edge, besides its ends.
 const EDGE_SAMPLES: u32 = 3;
 
-/// The sketch geometry that the caps of an extrusion are read against.
 pub(in crate::design_v11) struct Caps<'a> {
     pub(in crate::design_v11) sketches: &'a [Sketch],
     pub(in crate::design_v11) entities: &'a [SketchEntity<Planar>],
-    /// The source identifier of each feature's history record.
     pub(in crate::design_v11) producers: HashMap<FeatureId, u32>,
-    /// The sketch entity that generates each side face, by the producer's
-    /// source identifier and the entity's local identifier.
     pub(in crate::design_v11) generators: &'a HashMap<(u32, u32), SketchEntityId>,
 }
 
 impl Caps<'_> {
-    /// The regions of the profile sketch of the solid extrusion `feature` that
-    /// its caps in `state`, the state after it, bound, where they differ from
-    /// the regions of the whole sketch.
     pub(in crate::design_v11) fn regions(
         &self,
         feature: &Feature,
@@ -93,8 +83,6 @@ impl Caps<'_> {
         )
     }
 
-    /// The region picks of `sketch` that the cap `loops` bound, where they
-    /// differ from the regions of the whole sketch.
     fn picks(
         sketch: &SketchId,
         loops: &[Vec<SketchEntityId>],
@@ -117,7 +105,6 @@ impl Caps<'_> {
         selection(picks).ok()
     }
 
-    /// The origin, normal and u-axis of `sketch`.
     fn frame(&self, sketch: &SketchId) -> Option<(Point3, Vector3, Vector3)> {
         let record = self.sketches.iter().find(|record| &record.id == sketch)?;
         let SketchPlane::Placed(plane) = &record.plane else {
@@ -132,14 +119,6 @@ impl Caps<'_> {
     }
 }
 
-/// The loops of sketch curves whose side faces the extrusion `producer`
-/// made in `state`: the curves that generate its side faces, where they
-/// form closed chains of whole curves that meet no other, and where a region
-/// of the sketch that shares a curve with them is not bounded by them alone.
-/// A curve whose side face a later feature took, or that the extrusion
-/// merged into another face, leaves its chain open, and no loops are stated.
-/// A side face whose curve the identity records do not join leaves the side
-/// curves incomplete, and no loops are stated.
 fn side_loops(
     sketch: &SketchId,
     state: &HeldState,
@@ -182,10 +161,6 @@ fn side_loops(
     if side_curves.is_empty() || side_curves.len() != sides.len() {
         return None;
     }
-    // A region that cut or added no material makes no side face, as a
-    // region that the extrusion does not take does. Only a region left out
-    // that shares a curve with a side curve shows that the extrusion did not
-    // take it.
     let shown = profile_check::region_curves(sketch, curves)?
         .iter()
         .any(|region| {
@@ -205,10 +180,6 @@ fn side_loops(
     )
 }
 
-/// The loops of sketch curves that the caps of the extrusion `producer` bound
-/// in `state`: the caps at its start, else at its end. Each loop is the curves
-/// its edges lie on, in ring order. `None` where no cap is found, or an edge
-/// lies on no sketch curve or on several.
 fn cap_loops(
     state: &HeldState,
     producer: i64,
@@ -224,7 +195,6 @@ fn cap_loops(
         let NativeNameValue::Integers(values) = &native.value else {
             continue;
         };
-        // A face that later features merged keeps each of its lists.
         let lists = face_lists(values).unwrap_or_else(|| vec![values.as_slice()]);
         for list in lists {
             if let &[code, source, _, 0, end, ..] = list {
@@ -270,7 +240,6 @@ fn cap_loops(
         edges.push(points);
     }
     let v_axis = normal.cross(u_axis);
-    // A stored frame can be left-handed: try both senses of its v-axis.
     Ok([1.0, -1.0].into_iter().find_map(|sign: f64| {
         let local = |point: &Point3| {
             let d = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
@@ -278,8 +247,6 @@ fn cap_loops(
         };
         let mut loops = Vec::new();
         for ring in &edges {
-            // A cap lies in a plane parallel to the sketch's, where the
-            // extrusion starts or ends.
             let mut offsets = ring.iter().flatten().map(|point| local(point).2);
             let offset = offsets.next()?;
             if offsets.any(|w| (w - offset).abs() > EPS_ON_CURVE_MM) {
@@ -289,8 +256,6 @@ fn cap_loops(
                 .iter()
                 .map(|points| curve_through(points.iter().map(local), curves))
                 .collect::<Vec<_>>();
-            // A loop that no edge of lies on a sketch curve is a later
-            // feature's, such as a hole through the cap.
             if on.iter().all(Option::is_none) {
                 continue;
             }
@@ -310,8 +275,6 @@ fn cap_loops(
     }))
 }
 
-/// The one curve of `curves` that every point lies on, in the sketch's
-/// coordinates.
 fn curve_through<'c>(
     points: impl Iterator<Item = (f64, f64, f64)>,
     curves: &HashMap<&'c SketchEntityId, &PlanarCurve>,
@@ -328,7 +291,6 @@ fn curve_through<'c>(
     if let [(entity, _)] = on.as_slice() {
         return Some(**entity);
     }
-    // Overlapping curves: the one whose ends are the edge's ends.
     let ends = points.get(..2)?;
     let mut ending = on.into_iter().filter(|(_, curve)| {
         curve.ends().is_some_and(|curve_ends| {
@@ -343,8 +305,6 @@ fn curve_through<'c>(
     ending.next().is_none().then_some(*entity)
 }
 
-/// The distance of the point `(u, v)` from `curve`; `None` for a curve the
-/// check does not measure.
 fn distance(curve: &PlanarCurve, u: f64, v: f64) -> Option<f64> {
     Some(match curve {
         PlanarCurve::Line { start, end } => {
@@ -366,7 +326,6 @@ fn distance(curve: &PlanarCurve, u: f64, v: f64) -> Option<f64> {
     })
 }
 
-/// Points on the edges of a topology: the ends and interior samples.
 struct Samples<'t> {
     edges: HashMap<&'t EdgeId, &'t cadmpeg_ir::topology::Edge>,
     curves: HashMap<&'t CurveId, &'t cadmpeg_ir::geometry::Curve>,
@@ -396,8 +355,6 @@ impl<'t> Samples<'t> {
         }
     }
 
-    /// The ends of `edge` and points inside it; `None` where its curve
-    /// cannot be evaluated.
     fn points(&self, edge: &EdgeId) -> Result<Option<Vec<Point3>>, ResourceLimit> {
         let Some(edge) = self.edges.get(edge) else {
             return Ok(None);
@@ -432,7 +389,6 @@ impl<'t> Samples<'t> {
                 .closed_traversal_range()
                 .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
         }) else {
-            // An open curve that the edge bounds by its ends alone.
             return Ok((!points.is_empty()).then_some(points));
         };
         for sample in 1..=EDGE_SAMPLES {

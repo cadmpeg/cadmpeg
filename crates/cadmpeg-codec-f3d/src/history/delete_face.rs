@@ -15,9 +15,6 @@ use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// One distinct member of a group: its record index, its operands, the face
-/// that they select, and the deleted faces that its recipe leaves as
-/// candidates.
 struct Member {
     record_index: u32,
     operands: Vec<usize>,
@@ -25,9 +22,6 @@ struct Member {
     candidates: Option<BTreeSet<i64>>,
 }
 
-/// Select the deleted faces for the members of each `DeleteFace` group that
-/// the operand rules leave without a face, under a loss. A recipe that names a
-/// kept face contradicts the count of its group, which then stays native.
 pub(super) fn bind_delete_face_groups(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
@@ -90,9 +84,6 @@ pub(super) fn bind_delete_face_groups(
     }
 }
 
-/// One face of `faces` for each of `members`, which are as many. The members
-/// with candidates each take one of them, and the others take what is left in
-/// increasing slot order. `None` where the candidates allow no such assignment.
 fn assign(
     members: &[&Member],
     faces: &BTreeSet<i64>,
@@ -123,7 +114,6 @@ fn assign(
         .collect())
 }
 
-/// The sole operand group of `scope`, where it is a face group.
 fn face_group<'a>(
     scope: &DesignParameterScope,
     operand_groups: &'a [DesignConstructionOperandGroup],
@@ -140,8 +130,6 @@ fn face_group<'a>(
         .then_some(group)
 }
 
-/// The distinct members of `group` in stored order. `None` where a member has
-/// no operand, selects several faces, or has a recipe that names a kept face.
 fn members(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
@@ -191,8 +179,6 @@ fn members(
         .collect()
 }
 
-/// The faces that the operation of `scope` deletes and that no member of
-/// `members` selects yet, in increasing slot order.
 fn remaining_faces(
     scope: &DesignParameterScope,
     members: &[Member],
@@ -229,9 +215,6 @@ fn remaining_faces(
     Some(remaining)
 }
 
-/// Whether an inserted face is a deleted face again: under the same slot, or
-/// under a new slot on the same surface. The healing of a neighbour face can
-/// rebuild it this way.
 fn replaces_a_face(
     turnover: &FaceTurnover,
     preceding: &AsmHistoricalTopology,

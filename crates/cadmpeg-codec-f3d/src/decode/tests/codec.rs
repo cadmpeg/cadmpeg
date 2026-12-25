@@ -124,7 +124,6 @@ fn asm_header_parses_binaryfile4_fields() {
     assert_eq!(h.metadata.scale, Some(50.0));
     assert_eq!(h.metadata.linear, Some(HEADER_LINEAR_TOLERANCE));
     assert_eq!(h.metadata.angular, Some(HEADER_ANGULAR_TOLERANCE));
-    // The record stream begins directly after the tolerance doubles.
     assert_eq!(asm_header::record_stream_start(&bytes), Some(bytes.len()));
 }
 
@@ -137,15 +136,12 @@ fn decodes_binaryfile4_geometry_with_lump_topology() {
 
     assert!(result.report().geometry_transferred());
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    // The ASM-227 `lump` head is emitted as the region record.
     assert_eq!(result.ir().geometry.regions.len(), 1);
     assert_eq!(result.ir().geometry.shells.len(), 1);
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.edges.len(), 3);
     assert_eq!(result.ir().geometry.points.len(), 3);
 
-    // The circle arc's stored [-π, -π/2] range is wrapped into the canonical
-    // [0, τ] domain with its sweep preserved.
     let arc = result
         .ir()
         .geometry
@@ -275,10 +271,6 @@ fn reversed_edge_sense_reverses_its_conic_carrier() {
         .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
         .unwrap();
 
-    // A reversed edge runs `E(t) = C(-t)`; the IR keeps edges forward on
-    // their curve, so the conic carrier is emitted with a negated plane
-    // normal. The stored parameters already live on the reversed
-    // parameterization and transform exactly like a forward edge's.
     let arc = result
         .ir()
         .geometry
@@ -312,8 +304,6 @@ fn delta_state_boundary_is_located_at_an_exact_identifier() {
     assert_eq!(&bytes[off..off + 2], &[0x0d, 0x0b]);
     assert_eq!(&bytes[off + 2..off + 13], b"delta_state");
 
-    // The header flag is part of the partition contract. A history-less
-    // `.smb` with the same solved prefix has no partition boundary.
     let mut smb = bytes;
     smb[39..47].copy_from_slice(&2u64.to_le_bytes());
     smb.truncate(off);
@@ -369,7 +359,6 @@ fn asm_history_preamble_need_not_name_the_head_state() {
     let mut history = f3d_native(result.ir()).asm_histories[0].clone();
     assert!(crate::history::graph_is_coherent(&history));
 
-    // The first preamble field names the state after the head.
     let after_head = history.states()[1].state_id;
     let preamble = history.preamble.as_mut().unwrap();
     preamble.stream_size = after_head;
@@ -396,7 +385,6 @@ fn decode_retains_generated_asm_history_graph() {
     assert_eq!(history.states()[0].next_ref, Some(1));
     assert_eq!(history.states()[1].previous_ref, Some(0));
     assert_eq!(history.states()[1].next_ref, None);
-    // The source image holds the bulletin boards and history records.
     assert!(history.holds_state_headers_only());
     assert!(crate::history::graph_is_coherent(history));
     assert!(result.report().geometry_transferred());
@@ -529,7 +517,6 @@ fn detect_high_on_f3d_zip_low_on_bare_zip() {
         Confidence::High
     );
 
-    // A ZIP whose visible prefix has no f3d markers.
     let mut bare = zip::ZipWriter::new(Cursor::new(Vec::new()));
     bare.start_file(
         "readme.txt",
@@ -543,7 +530,6 @@ fn detect_high_on_f3d_zip_low_on_bare_zip() {
         Confidence::Low
     );
 
-    // A member that only mentions an f3d name.
     let mention = cadmpeg_test_support::zip_fixture::stored_archive(&[(
         "readme.txt",
         b"open part.f3d; see Manifest.json",
@@ -589,7 +575,6 @@ fn inspect_enumerates_and_reads_headers() {
     assert!(smbh.attributes.contains_key("history_partition_offset"));
     assert!(smbh.attributes.contains_key("sha256"));
 
-    // The header identifies the unique history-bearing stream.
     assert!(summary
         .notes
         .iter()
@@ -659,9 +644,6 @@ fn decode_yields_metadata_and_honest_report() {
         cadmpeg_ir::report::loss::LossCategory::Geometry
     )));
 
-    // The fixture's history partition stores zero bytes where the first
-    // `delta_state` header integer belongs, so the history is given up as a
-    // part: its stub joins the unknowns and keeps a retained record.
     let unknowns = result.ir().native_unknowns("f3d").unwrap();
     assert_eq!(unknowns.len(), 3);
     assert_eq!(result.source_fidelity().retained_records().len(), 4);
@@ -686,7 +668,6 @@ fn decode_yields_metadata_and_honest_report() {
         source.attributes.get("product_family").map(String::as_str),
         Some("Autodesk Neutron")
     );
-    // resabs/resnor were carried into tolerances.
     assert!(
         (result.ir().tolerances.linear.get() - EXPECTED_HEADER_LINEAR_TOLERANCE).abs()
             <= f64::EPSILON * EXPECTED_HEADER_LINEAR_TOLERANCE
@@ -845,8 +826,6 @@ fn smbh_header_string_region_starts_at_byte_47() {
     // header, so record_stream_start lands mid-header and framing fails.
     let prefix = smbh_header_prefix();
     assert_eq!(prefix[47], 0x07, "first string tag at offset 47");
-    // The header parses all three strings and both tolerances despite the
-    // overlap, and the record stream begins immediately after the last double.
     let h = asm_header::parse(&prefix).expect("magic present");
     assert_eq!(
         h.metadata.product_family.as_deref(),
@@ -874,14 +853,12 @@ fn sab_framer_indexes_records_from_asmheader() {
     )
     .expect("framing succeeds");
 
-    // asmheader occupies index 0; the topology records follow in order.
     assert_eq!(records[0].index, 0);
     assert_eq!(records[0].head(), "asmheader");
     assert_eq!(records[1].head(), "body");
     assert_eq!(records[4].head(), "face");
     assert_eq!(records[4].name, "face");
     assert_eq!(records[6].name, "plane-surface");
-    // The face's surface reference (chunk[7]) resolves to the plane at index 6.
     assert_eq!(records[4].ref_at(7), Some(6));
     assert!(records.iter().all(|r| r.head() != "delta_state"));
 }

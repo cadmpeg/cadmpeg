@@ -7,13 +7,11 @@ use serde_json::Value;
 
 use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
 
-/// Allowance on a setback that the source states to six decimals, in mm.
 const SETBACK_TOLERANCE: f64 = 1e-5;
 
 const SIDE_LOSS: &str = "f3d/feature.chamfer-reference-face-assumed";
 const ANGLE_LOSS: &str = "f3d/feature.chamfer-angle-reference-assumed";
 
-/// One set with a reference side.
 struct Sided {
     /// The position of the set in the Chamfer.
     set: usize,
@@ -29,9 +27,6 @@ fn vector(value: &Value) -> Vector3 {
     Vector3::new(x, y, z)
 }
 
-/// The setbacks of `set` on the reference side and on the other side. The
-/// reference side is the face whose loop runs with the edge, or the other face
-/// where the set is flipped.
 fn setbacks(ir: &Value, set: &Value, normals: [[f64; 3]; 2]) -> [Vector3; 2] {
     let [term] = rows(&set["edges"]["picks"]["value"]["terms"]) else {
         panic!("one term: {set}")
@@ -44,8 +39,6 @@ fn setbacks(ir: &Value, set: &Value, normals: [[f64; 3]; 2]) -> [Vector3; 2] {
     };
     let along = (vector(end) - vector(start)).unit().expect("a direction");
     let [one, other] = normals.map(|[x, y, z]| Vector3::new(x, y, z).unit().expect("a normal"));
-    // The material is on the left of a coedge seen from outside, and each face
-    // of a convex edge lies behind the other.
     let (with, against) = if one.cross(along).dot(other) < 0.0 {
         (one, other)
     } else {
@@ -140,8 +133,6 @@ fn a_reversed_set_has_its_distance_on_the_other_face() {
     );
 }
 
-/// The faces meet at 45 degrees. The distance times the tangent of the angle
-/// would give a second setback of 1.1547 mm.
 #[test]
 fn a_rotate_angle_is_the_angle_at_the_reference_face_of_an_oblique_edge() {
     assert_sides(

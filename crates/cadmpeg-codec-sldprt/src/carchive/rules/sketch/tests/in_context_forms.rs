@@ -6,7 +6,6 @@ use crate::carchive::rules::sketch::{
 };
 use crate::test_support::carchive::{inline_declaration, put_f64s, put_u32};
 
-/// A compressed body of `payload` bytes: u8 `0`, u32 `A`, u8 `0`, u32 `B` = `A` − 5 and `B` bytes.
 fn compressed_body(payload: usize) -> Vec<u8> {
     let mut bytes = vec![0];
     put_u32(&mut bytes, u32::try_from(payload + 5).expect("a"));
@@ -16,7 +15,6 @@ fn compressed_body(payload: usize) -> Vec<u8> {
     bytes
 }
 
-/// A face's box `values`, u32 `1`, a compressed body, u16 `0`, two u32, u16 `0` and a declaration.
 fn face_box(values: [f64; 4]) -> Vec<u8> {
     let mut bytes = Vec::new();
     put_f64s(&mut bytes, &values);
@@ -61,8 +59,6 @@ fn an_in_context_body_lead_can_hold_an_i32_minus_one() {
     with_reader(&bytes, |r| assert!(!in_context_body_ffs_lead(r, 20)));
 }
 
-/// An in-context cylinder after its context component: twelve zero bytes, i32 `-1`, eleven f64,
-/// seven zero bytes and `end`.
 fn cylinder(end: [u8; 2]) -> Vec<u8> {
     let mut bytes = vec![0; 12];
     bytes.extend([0xff; 4]);
@@ -87,7 +83,6 @@ fn an_in_context_cylinder_ends_after_its_u16_three() {
     with_reader(&bytes, |r| assert_eq!(in_context_cylinder_at(r, 0), None));
 }
 
-/// A context component's version, twelve zero bytes, i32 `-1`, ten zero bytes and a name.
 fn versioned_name(version: u32, zeros: usize) -> Vec<u8> {
     let mut bytes = version.to_le_bytes().to_vec();
     bytes.extend([0; 12]);
@@ -107,7 +102,6 @@ fn a_name_follows_the_version_after_a_context_component() {
         found
     };
     assert_eq!(name(versioned_name(6000, 10)), Some(30));
-    // No version, and a name that does not follow at once.
     assert_eq!(name(versioned_name(1, 10)), None);
     assert_eq!(name(versioned_name(6000, 12)), None);
 }
