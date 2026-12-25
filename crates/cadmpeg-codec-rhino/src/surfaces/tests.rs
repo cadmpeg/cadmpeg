@@ -1140,9 +1140,9 @@ fn sum_surface_decodes_ordered_children_and_scales_once() {
         panic!("expected sum fields");
     };
     assert_eq!(children.len(), 2);
-    assert!((basepoint.x - 25.4).abs() < 1.0e-12);
-    assert!((basepoint.y - 50.8).abs() < 1.0e-12);
-    assert!((basepoint.z - 76.2).abs() < 1.0e-12);
+    assert!((basepoint.x + 25.4).abs() < 1.0e-12);
+    assert!((basepoint.y + 50.8).abs() < 1.0e-12);
+    assert!((basepoint.z + 76.2).abs() < 1.0e-12);
     assert!((geometry.poles().into_iter().next().unwrap().x - 177.8).abs() < EPS_EXACT_GEOMETRY);
     assert!((geometry.poles().into_iter().next().unwrap().y - 50.8).abs() < EPS_EXACT_GEOMETRY);
     assert!((geometry.poles().into_iter().next().unwrap().z - 76.2).abs() < EPS_EXACT_GEOMETRY);

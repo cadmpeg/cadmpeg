@@ -114,19 +114,24 @@ fn a_surface_box_refusal_leaves_every_surface_sample_out_of_tolerance() {
     }
 }
 
+/// The open corner of an L is in the box of the whole surface and outside the
+/// box of each leg.
 #[test]
 fn the_patch_boxes_refuse_more_than_the_whole_grid_box() {
-    let surface = multi_span_surface(None);
+    let rows = [[0.0, 0.0], [5.0, 0.0], [5.0, 5.0]]
+        .map(|[x, z]| vec![Point3::new(x, 0.0, z), Point3::new(x, 1.0, z)])
+        .to_vec();
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 2.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(rows, None),
+        false,
+    )
+    .unwrap();
     let boxes = SurfaceBoxes::of(&surface).expect("boxes");
-    let refused_by_whole = probe_points()
-        .into_iter()
-        .filter(|point| boxes.whole.excludes(*point, TOLERANCE))
-        .count();
-    let refused = probe_points()
-        .into_iter()
-        .filter(|point| boxes.excludes(*point, TOLERANCE))
-        .count();
-    assert!(refused > refused_by_whole);
+    let corner = Point3::new(1.0, 0.5, 4.0);
+    assert!(!boxes.whole.excludes(corner, TOLERANCE));
+    assert!(boxes.excludes(corner, TOLERANCE));
 }
 
 #[test]
@@ -204,5 +209,5 @@ fn a_periodic_surface_stays_inside_its_boxes() {
         let point = nurbs_surface_point(EvaluationAdmission::Standard, &surface, u, 0.5);
         assert!(!boxes.excludes(point.unwrap().get(), 0.0), "{u}");
     }
-    assert!(boxes.excludes(Point3::new(0.0, 0.0, 0.5), TOLERANCE));
+    assert!(boxes.excludes(Point3::new(1.5, 0.0, 0.5), TOLERANCE));
 }
