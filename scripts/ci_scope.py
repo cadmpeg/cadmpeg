@@ -18,6 +18,20 @@ import shutil
 import subprocess
 import tomllib
 
+try:
+    from . import ci_codec_families
+except ImportError:
+    try:
+        import ci_codec_families
+    except ImportError:
+        import importlib.util as _importlib_util
+        _spec = _importlib_util.spec_from_file_location(
+            'ci_codec_families', Path(__file__).with_name('ci_codec_families.py'))
+        if _spec is None or _spec.loader is None:
+            raise ImportError('cannot load ci_codec_families.py')
+        ci_codec_families = _importlib_util.module_from_spec(_spec)
+        _spec.loader.exec_module(ci_codec_families)
+
 
 # These tools are covered by the complete Python suite and static CI checks.
 # New tools remain unclassified until their build inputs have been reviewed.
@@ -449,7 +463,9 @@ def select(root: Path, paths: list[str], *, full: bool = False,
                 if dependent not in corpus_closure:
                     corpus_closure.add(dependent)
                     pending.append(dependent)
-        if len({name for name in corpus_closure if name.startswith('cadmpeg-codec-')}) != 1:
+        families = {family for name in corpus_closure
+                    if (family := ci_codec_families.crate_family(name)) is not None}
+        if len(families) != 1:
             full = True
     if full:
         affected = names.copy()
@@ -473,11 +489,13 @@ def select(root: Path, paths: list[str], *, full: bool = False,
                     inputs.add(dependency)
                     pending.append(dependency)
         gates[output] = bool(changed & inputs)
-    codec_scope = sorted(name.removeprefix('cadmpeg-codec-') for name in affected
-                         if name.startswith('cadmpeg-codec-')) if (
+    codec_scope = sorted({family for name in affected
+                          if (family := ci_codec_families.crate_family(name)) is not None}) if (
         changed and not full and not fuzz
-        and all(name.startswith('cadmpeg-codec-') for name in changed)
-        and all(name.startswith('cadmpeg-codec-') for name in affected & fuzz_inputs)) else []
+        and all(ci_codec_families.crate_family(name) is not None for name in changed)
+        and all(ci_codec_families.crate_family(name) is not None for name in affected & fuzz_inputs)) else []
+    if len(codec_scope) == 1:
+        affected |= {crate for crate in ci_codec_families.family_crates(codec_scope[0]) if crate in names}
     if any(GOLDEN_DOCUMENT.fullmatch(path) for path in paths):
         affected |= {'cadmpeg-test-support'} & names
     return {

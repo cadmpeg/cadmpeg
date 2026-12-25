@@ -13,6 +13,7 @@ import tempfile
 import tomllib
 from unittest.mock import patch
 
+from scripts import ci_codec_families
 from scripts.ci_scope import STATIC_ONLY, parse_name_status, select, lock_dependents
 from scripts.ci_cargo import command, main as cargo_main
 
@@ -778,6 +779,66 @@ class ScopeTests(unittest.TestCase):
     def test_fuzz_follows_the_fuzz_crate_dependencies(self):
         self.assertTrue(select(ROOT, ['crates/cadmpeg-codec-f3d/src/lib.rs'])['fuzz'])
         self.assertFalse(select(ROOT, ['crates/cadmpeg-registry/src/lib.rs'])['fuzz'])
+
+    def test_codec_family_helper_and_facade_share_single_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'Cargo.toml').write_text(
+                '[workspace]\nmembers=["crates/*"]\nexclude=["crates/cadmpeg-fuzz"]\n'
+            )
+            manifests = {
+                'cadmpeg-f3d-native': '[package]\nname="cadmpeg-f3d-native"\n',
+                'cadmpeg-codec-f3d': (
+                    '[package]\nname="cadmpeg-codec-f3d"\n'
+                    '[dependencies]\ncadmpeg-f3d-native={path="../cadmpeg-f3d-native"}\n'
+                ),
+                'cadmpeg-registry': (
+                    '[package]\nname="cadmpeg-registry"\n'
+                    '[dependencies]\ncadmpeg-codec-f3d={path="../cadmpeg-codec-f3d"}\n'
+                ),
+                'cadmpeg': (
+                    '[package]\nname="cadmpeg"\n'
+                    '[dependencies]\ncadmpeg-registry={path="../cadmpeg-registry"}\n'
+                ),
+                'cadmpeg-fuzz': (
+                    '[dependencies]\ncadmpeg-f3d-native={path="../cadmpeg-f3d-native"}\n'
+                ),
+            }
+            for name, text in manifests.items():
+                package = root / 'crates' / name
+                package.mkdir(parents=True)
+                (package / 'Cargo.toml').write_text(text)
+            expected = ['cadmpeg', 'cadmpeg-codec-f3d', 'cadmpeg-f3d-native', 'cadmpeg-registry']
+            with patch.dict(
+                ci_codec_families.CODEC_FAMILIES,
+                {'f3d': ('cadmpeg-codec-f3d', 'cadmpeg-f3d-native')},
+                clear=True,
+            ):
+                for path in (
+                    'crates/cadmpeg-f3d-native/src/lib.rs',
+                    'crates/cadmpeg-codec-f3d/src/lib.rs',
+                ):
+                    with self.subTest(path=path):
+                        scope = select(root, [path])
+                        self.assertEqual(scope['codec_scope'], ['f3d'])
+                        self.assertEqual(scope['packages'], expected)
+                        self.assertEqual(scope['test_shards'], ['codec', 'CLI'])
+                        self.assertTrue(scope['fuzz'])
+
+                # A non-codec fuzz dependent of a helper crate clears `codec_scope`.
+                shared = root / 'crates' / 'shared'
+                shared.mkdir(parents=True)
+                (shared / 'Cargo.toml').write_text(
+                    '[package]\nname="shared"\n'
+                    '[dependencies]\ncadmpeg-f3d-native={path="../cadmpeg-f3d-native"}\n'
+                )
+                (root / 'crates' / 'cadmpeg-fuzz' / 'Cargo.toml').write_text(
+                    '[dependencies]\nshared={path="../shared"}\n'
+                )
+                widened = select(root, ['crates/cadmpeg-f3d-native/src/lib.rs'])
+                self.assertEqual(widened['codec_scope'], [])
+                self.assertEqual(widened['test_shards'], ['workspace'])
+                self.assertTrue(widened['fuzz'])
 
 
 if __name__ == '__main__':
