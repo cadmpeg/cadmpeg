@@ -39,7 +39,8 @@ pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
 /// Whether each member `(use, [k, n])` names a distinct fragment of `ring`
 /// with its curve and direction, and that fragment is piece `k` of the `n`
-/// pieces into which the other curves of the ring cut the curve. Pieces
+/// pieces into which the other curves of the ring cut the curve. An end point
+/// of one curve on another curve cuts that curve. Pieces
 /// follow the curve's parameter direction. The first piece of a circle
 /// holds angle zero, or ends there.
 pub(super) fn ring_holds(
@@ -200,6 +201,11 @@ fn ring_holds_with_seams(
             if !entries[curve_index].meet(other, tolerance, &mut cuts) {
                 return Ok(false);
             }
+            if let (ArrangementCurveKind::Analytic(left), ArrangementCurveKind::Analytic(right)) =
+                (&entries[curve_index], other)
+            {
+                cuts.extend(end_points_on(left, right, tolerance));
+            }
         }
         let Some(mut pieces) = CurvePieces::of(curves[curve_index], &cuts, tolerance) else {
             return Ok(false);
@@ -213,6 +219,25 @@ fn ring_holds_with_seams(
                 return Ok(false);
             };
             pieces = with_seams;
+        }
+        if usize::try_from(*count).ok() != Some(pieces.ranges.len()) {
+            let crossings = cuts.len();
+            for (other_index, other) in entries.iter().enumerate() {
+                if let (
+                    true,
+                    ArrangementCurveKind::Analytic(left),
+                    ArrangementCurveKind::Analytic(right),
+                ) = (other_index != curve_index, &entries[curve_index], other)
+                {
+                    collect_touching_ends(left, right, tolerance, &mut cuts);
+                }
+            }
+            if cuts.len() > crossings {
+                let Some(with_ends) = CurvePieces::of(curves[curve_index], &cuts, tolerance) else {
+                    return Ok(false);
+                };
+                pieces = with_ends;
+            }
         }
         let Some(piece) = pieces.numbered(*ordinal, *count) else {
             return Ok(false);
@@ -464,6 +489,37 @@ fn collect_crossing_cuts(
     ArrangementCurveKind::Analytic(*left).meet(&right, tolerance, cuts);
 }
 
+/// Collect the ends of `right` that lie on `left` within `tolerance`, where no
+/// crossing of the two is found. The end of an arc that touches a line can miss
+/// the line by the rounding of its center and radius.
+fn collect_touching_ends(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    if let PlanarSegment::Arc {
+        start_angle,
+        end_angle,
+        ..
+    } = right
+    {
+        if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+            return;
+        }
+    }
+    let mut crossings = Vec::new();
+    collect_crossing_cuts(left, right, tolerance, &mut crossings);
+    if crossings.is_empty() {
+        let (start, end) = right.ends();
+        cuts.extend(
+            [start, end]
+                .into_iter()
+                .filter(|point| left.distance(*point) <= tolerance),
+        );
+    }
+}
+
 /// The whole line, arc, or circle of `entity`. `None` for any other curve.
 fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
     if matches!(
@@ -476,6 +532,25 @@ fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
         ArrangementCurveKind::Analytic(segment) => Some(segment),
         ArrangementCurveKind::Nurbs { .. } => None,
     }
+}
+
+/// The end points of `other` that lie on `curve` within `tolerance`. A full
+/// circle has no end point.
+fn end_points_on(
+    curve: &PlanarSegment,
+    other: &PlanarSegment,
+    tolerance: f64,
+) -> impl Iterator<Item = Point2> {
+    let closed = matches!(
+        other,
+        PlanarSegment::Arc { start_angle, end_angle, .. }
+            if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE
+    );
+    let (start, end) = other.ends();
+    [start, end]
+        .map(|point| (!closed && curve.distance(point) <= tolerance).then_some(point))
+        .into_iter()
+        .flatten()
 }
 
 fn collect_coincident_cuts(

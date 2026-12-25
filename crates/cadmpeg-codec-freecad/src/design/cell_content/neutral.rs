@@ -96,10 +96,17 @@ pub(crate) fn text(
 /// 1 in `FreeCAD`'s internal unit of a quantity other than a dimensionless
 /// one: a product of millimetres, kilograms, degrees, and seconds.
 fn internal(quantity: Quantity) -> Option<String> {
-    let factors = [
+    let factors = unit_factors(quantity, "deg");
+    (!factors.is_empty()).then(|| format!("1[{}]", factors.join("*")))
+}
+
+/// The factors of the unit of `quantity`, in millimetres, kilograms, the angle
+/// unit `angle`, and seconds, as `FreeCAD` writes a unit.
+pub(crate) fn unit_factors(quantity: Quantity, angle: &str) -> Vec<String> {
+    [
         ("mm", quantity.length),
         ("kg", quantity.mass),
-        ("deg", quantity.angle),
+        (angle, quantity.angle),
         ("s", quantity.time),
     ]
     .into_iter()
@@ -108,8 +115,7 @@ fn internal(quantity: Quantity) -> Option<String> {
         1 => symbol.to_owned(),
         _ => format!("{symbol}^{power}"),
     })
-    .collect::<Vec<_>>();
-    (!factors.is_empty()).then(|| format!("1[{}]", factors.join("*")))
+    .collect()
 }
 
 /// What joins an operand to the operands on its left.

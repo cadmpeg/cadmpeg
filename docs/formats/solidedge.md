@@ -4169,10 +4169,9 @@ curve table of that view. When no unique relation names the view, a
 class-qualified direct reference from the drawing view can select the table,
 and the decoder charges an ownership assumption. If both are absent and
 document counts match, the decoder pairs tables and drawing views in
-object-index order. This route charges `drawing.curve-owner-assumed`. A decoded
-view direction or X direction must equal the corresponding table vector before
-curves attach. Unequal counts or vectors leave the curves unattached and charge
-`drawing.curve-owner-unread`.
+object-index order. This route charges `drawing.curve-owner-assumed`. The view
+takes its direction and X direction from the same table. Unequal counts leave
+the curves unattached and charge `drawing.curve-owner-unread`.
 
 Curves attach also when the view position or scale is unread. The view fields
 charge their own loss codes.

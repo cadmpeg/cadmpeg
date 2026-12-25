@@ -536,11 +536,6 @@ fn legacy_brep_admission_excludes_nonvisible_face_references() {
 #[test]
 fn partitions_face_shells_and_retains_unattached_wire_curves() {
     let faces = [1.into(), 2.into(), 3.into()];
-    let face_adjacency = BTreeMap::from([
-        (1.into(), BTreeSet::from([2.into()])),
-        (2.into(), BTreeSet::from([1.into()])),
-        (3.into(), BTreeSet::new()),
-    ]);
     let face_vertices = BTreeMap::from([
         (1.into(), BTreeSet::from([10, 11])),
         (2.into(), BTreeSet::from([11, 12])),
@@ -551,7 +546,6 @@ fn partitions_face_shells_and_retains_unattached_wire_curves() {
     let shells = split_neutral_component_shells(
         &faces,
         &BTreeSet::from([100, 101]),
-        &face_adjacency,
         &face_vertices,
         &edge_vertices,
     );
@@ -569,7 +563,6 @@ fn partitions_face_shells_and_retains_unattached_wire_curves() {
 #[test]
 fn retains_wire_curve_when_shell_attachment_is_ambiguous() {
     let faces = [1.into(), 2.into()];
-    let face_adjacency = BTreeMap::from([(1.into(), BTreeSet::new()), (2.into(), BTreeSet::new())]);
     let face_vertices = BTreeMap::from([
         (1.into(), BTreeSet::from([10, 11])),
         (2.into(), BTreeSet::from([20, 21])),
@@ -580,7 +573,6 @@ fn retains_wire_curve_when_shell_attachment_is_ambiguous() {
         split_neutral_component_shells(
             &faces,
             &BTreeSet::from([100]),
-            &face_adjacency,
             &face_vertices,
             &edge_vertices,
         ),

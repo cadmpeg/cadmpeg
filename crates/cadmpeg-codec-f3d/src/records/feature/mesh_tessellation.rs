@@ -53,6 +53,3 @@ pub(crate) struct DesignMeshTessellationOperand {
     )]
     pub(crate) body: Option<u32>,
 }
-
-rewrite_native_record!(DesignMeshTessellation, []; {owners, operand_count, operands, quads, refinement, deviations});
-rewrite_native_record!(DesignMeshTessellationOperand, []; {record_index, group, body});

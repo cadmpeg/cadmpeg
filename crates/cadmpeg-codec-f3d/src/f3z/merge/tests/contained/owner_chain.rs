@@ -64,21 +64,26 @@ fn a_complete_present_chain_places_its_instance_and_another_chain_does_not() {
 #[test]
 fn a_superseded_chain_neither_disagrees_with_nor_blocks_another_component_path() {
     let superseded = || chained(12, &[9222], 21.0);
-    let (transform, losses) = place_reference(with_owned(
-        Vec::new(),
-        vec![
-            owned(11, &[9222], translation(20.0, 4.0, 0.0)),
-            superseded(),
-        ],
-    ));
-    assert!((x_of(transform) - 195.0).abs() < 1e-9);
-    assert_eq!(
-        losses,
-        [
-            F3dLossCode::XrefOwnedPose.kind(),
-            F3dLossCode::XrefOwnedPoseNative.kind()
-        ]
-    );
+    // The carrier of the superseded chain has record 12. A present path of the
+    // same record does not hide its loss.
+    for present in [11, 12] {
+        let (transform, losses) = place_reference(with_owned(
+            Vec::new(),
+            vec![
+                owned(present, &[9222], translation(20.0, 4.0, 0.0)),
+                superseded(),
+            ],
+        ));
+        assert!((x_of(transform) - 195.0).abs() < 1e-9, "record {present}");
+        assert_eq!(
+            losses,
+            [
+                F3dLossCode::XrefOwnedPose.kind(),
+                F3dLossCode::XrefOwnedPoseNative.kind()
+            ],
+            "record {present}"
+        );
+    }
 
     let (transform, losses) = place_reference(with_owned(
         vec![

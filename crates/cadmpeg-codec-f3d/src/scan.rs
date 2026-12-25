@@ -65,12 +65,9 @@ fn metadata<'a>(
             budget.retain(160)?;
             kinds.entry(*id).or_default().push(guid);
             if is_timeline {
-                let class = u64_from_index(ordinal)
-                    .checked_add(256)
-                    .filter(|class| *class <= 999);
-                match class {
+                match crate::records::references::row_tag(ordinal) {
                     Some(class) if readable => {
-                        timelines.insert(*id, class.to_string());
+                        timelines.insert(*id, class.into());
                     }
                     _ => unregistered = true,
                 }
