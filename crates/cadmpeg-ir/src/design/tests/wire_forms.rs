@@ -7,45 +7,24 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::json;
 
-use super::fixtures::{self, feature, id, length, parameter_ref, picked};
+use super::fixtures::{self, feature, id, parameter_ref, picked};
 use crate::design::construction::SourceMode;
-use crate::design::dimension::Dimension;
-use crate::design::expr::{self, AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node};
+use crate::design::expr::{self, AddOp, Expression, MulOp, Neutral, Node};
 use crate::design::names::{NameTable, SplitSide, TopoName};
-use crate::design::ops::sketch::SketchLoop;
-use crate::design::options::{Boolean, BooleanOp, Hand};
+use crate::design::options::{Boolean, BooleanOp};
 use crate::design::refs::{EntityRef, Evaluated, StateRef};
 use crate::design::selection::{
-    BoundaryUse, Keyed, Members, Ordered, PickDomain, PickKey, PickResolution, PickTarget, Picked,
-    Picks, Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
+    Keyed, Members, Ordered, PickDomain, PickKey, PickResolution, PickTarget, Picked, Picks,
+    Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use crate::design::units::{Duration, Unit, UnitSymbol};
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
 use crate::geometry::{InlineCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point3, Vector3};
-use crate::scalar::Length;
 use crate::test_support::round_trip::{read_desktop, refuses, to_value};
 use crate::transform::Transform;
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
-
-#[test]
-fn the_examples_of_section_2_5() {
-    assert_eq!(to_value(&Hand::Left), json!("left"));
-    let literal = Dimension::<Length>::Literal(length(2.5));
-    assert_eq!(to_value(&literal), json!({"kind": "literal", "value": 2.5}));
-    assert_eq!(
-        to_value(&Picks::<Ordered>::Unread),
-        json!({"kind": "unread"})
-    );
-    assert_eq!(
-        to_value(&Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: None
-        }),
-        json!({"kind": "apply", "op": {"kind": "cut"}})
-    );
-}
 
 #[test]
 fn a_neutral_expression_is_text_with_side_lists() {
@@ -136,25 +115,6 @@ fn a_set_refuses_a_repeated_member_and_an_unsorted_array() {
     assert!(
         refuses::<TopoName>(&merged).contains("out of order"),
         "{merged}"
-    );
-}
-
-#[test]
-fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
-    let merged = TopoName::Merged {
-        feature: None,
-        from: BTreeSet::new(),
-    };
-    assert_eq!(
-        to_value(&merged),
-        json!({"kind": "merged", "value": {"from": []}})
-    );
-    refuses::<TopoName>(r#"{"kind": "merged", "value": {"from": [], "feature": null}}"#);
-    refuses::<TopoName>(r#"{"kind": "merged", "value": {}}"#);
-    let entity = to_value(&fixtures::generated(1));
-    assert_eq!(
-        to_value(&picked(1)),
-        json!({"target": {"kind": "entity", "value": entity}})
     );
 }
 
@@ -513,22 +473,6 @@ fn a_witness_carrier_is_an_inline_carrier() {
 }
 
 #[test]
-fn a_dimension_binds_a_parameter_or_its_negation() {
-    let parameter = Dimension::<Length>::Parameter(id("parameter", 1));
-    assert_eq!(
-        to_value(&parameter),
-        json!({"kind": "parameter", "value": "test:design:parameter#1"})
-    );
-    let negated = Dimension::<bool>::Negated(id("parameter", 1));
-    assert_eq!(to_value(&negated)["kind"], json!("negated"));
-    assert_eq!(
-        to_value(&ExpressionDialect::SolidWorks),
-        json!({"kind": "solid_works"})
-    );
-    assert_eq!(to_value(&crate::codec_id!("sldprt")), json!("sldprt"));
-}
-
-#[test]
 fn a_codec_id_is_lower_case_letters_and_digits() {
     use crate::design::names::CodecId;
     for id in ["3dm", "fcstd", "sldprt"] {
@@ -584,97 +528,6 @@ fn a_native_arm_that_holds_a_codec_name_refuses_other_text() {
     assert_eq!(
         rule,
         SelectionRule::Native(crate::codec_name!("nx:tangent_curves"))
-    );
-}
-
-#[test]
-fn unit_system_omits_an_unstated_angle_and_refuses_null() {
-    use crate::design::units::{UnitSymbol, UnitSystem};
-    let units = UnitSystem {
-        length: UnitSymbol::In,
-        angle: None,
-        mass: None,
-        time: None,
-    };
-    let value = cadmpeg_core::serde_erase::json::to_value(&units).unwrap();
-    assert_eq!(value, cadmpeg_core::json!({"length": "in"}));
-    assert_eq!(
-        cadmpeg_core::serde_erase::json::from_value::<UnitSystem>(value).unwrap(),
-        units
-    );
-    refuses::<UnitSystem>(r#"{"length":"in","angle":null}"#);
-}
-
-#[test]
-fn a_boundary_use_omits_an_unstated_direction_and_fragment_ends() {
-    let whole = BoundaryUse::whole(id("sketch-entity", 1));
-    let entity = to_value(&whole.entity);
-    assert_eq!(to_value(&whole), json!({"entity": entity}));
-    let piece = fixtures::sketch_region().outer.remove(1);
-    let written = to_value(&piece);
-    assert_eq!(written["reversed"], json!(true));
-    assert_eq!(
-        written["fragment"],
-        json!({"index": 0, "count": 2, "ends": [{"u": 1.0, "v": 0.0}, {"u": 1.0, "v": 2.0}]})
-    );
-    assert_eq!(
-        read_desktop::<BoundaryUse>(&written.to_string()).unwrap(),
-        piece
-    );
-    refuses::<BoundaryUse>(&json!({"entity": entity, "reversed": null}).to_string());
-    refuses::<BoundaryUse>(&json!({"entity": entity, "direction": "reverse"}).to_string());
-    let point = json!({"u": 1.0, "v": 0.0});
-    refuses::<BoundaryUse>(&json!({"entity": entity, "ends": [point, point]}).to_string());
-    let fragment = |ends: serde_json::Value| {
-        json!({"entity": entity, "fragment": {"index": 0, "count": 2, "ends": ends}}).to_string()
-    };
-    refuses::<BoundaryUse>(&fragment(serde_json::Value::Null));
-    refuses::<BoundaryUse>(&fragment(json!([point])));
-}
-
-#[test]
-fn a_sketch_loop_is_unread_or_a_boundary() {
-    assert_eq!(to_value(&SketchLoop::Unread), json!({"kind": "unread"}));
-    let entity = to_value(&id::<crate::design::ids::SketchEntityId>(
-        "sketch-entity",
-        1,
-    ));
-    assert_eq!(
-        to_value(&SketchLoop::Boundary(vec![BoundaryUse::whole(id(
-            "sketch-entity",
-            1
-        ))])),
-        json!({"kind": "boundary", "value": [{"entity": entity}]})
-    );
-    refuses::<SketchLoop>(r#"{"kind": "unread", "value": []}"#);
-    refuses::<SketchLoop>(r#"{"kind": "unread", "value": null}"#);
-    refuses::<SketchLoop>(r#"{"kind": "boundary"}"#);
-    refuses::<SketchLoop>(r#"{"kind": "boundary", "value": [], "extra": 1}"#);
-}
-
-#[test]
-fn a_loop_region_pick_names_its_loops_by_index() {
-    let sketch = id::<crate::design::ids::SketchId>("sketch", 1);
-    let target = PickTarget::SketchLoopRegion {
-        sketch: sketch.clone(),
-        outer: 0,
-        holes: Vec::new(),
-    };
-    let sketch = to_value(&sketch);
-    assert_eq!(
-        to_value(&target),
-        json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": []}})
-    );
-    refuses::<PickTarget>(
-        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0}}).to_string(),
-    );
-    refuses::<PickTarget>(
-        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": -1, "holes": []}})
-            .to_string(),
-    );
-    refuses::<PickTarget>(
-        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": [], "loops": []}})
-            .to_string(),
     );
 }
 

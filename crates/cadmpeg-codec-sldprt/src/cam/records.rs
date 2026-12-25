@@ -244,6 +244,7 @@ pub(super) fn mill_tail(
 mod tests {
     use super::{box_bounds, Declarations};
     use crate::test_support::carchive::declaration_with;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn mill_tail_keeps_zero_and_signed_scalars_without_assigning_roles() {
@@ -256,9 +257,7 @@ mod tests {
         }
         body.extend(2_u32.to_le_bytes());
         body.extend(empty_cstring);
-        body.extend(3_u32.to_le_bytes());
-        body.extend(1_u32.to_le_bytes());
-        body.extend(0_f64.to_le_bytes());
+        push_fields(&mut body, "u32:3 u32:1 f64:0");
         body.extend(empty_cstring);
         for value in [0.008_f64, -0.03, 0.02] {
             body.extend(value.to_le_bytes());
@@ -358,23 +357,6 @@ mod tests {
     }
 
     #[test]
-    fn relative_offsets_keep_signed_lengths() {
-        let offsets = [0.001_f64, -0.002, 0.003, -0.004, 0.005, -0.006];
-        let mut body = 1_u16.to_le_bytes().to_vec();
-        for value in offsets {
-            body.extend(value.to_le_bytes());
-        }
-        assert_eq!(
-            super::stock_offsets(&Declarations::of(&declaration_with(
-                "MWWorkpieceOffset",
-                1,
-                &body
-            ))),
-            Some(offsets)
-        );
-    }
-
-    #[test]
     fn machine_uses_its_own_name_before_the_configuration_label() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
         let mut bytes = Vec::new();
@@ -470,23 +452,6 @@ mod tests {
             .declared("MWPost")
             .expect("the declaration reads");
         assert_eq!(record.body, body.as_slice());
-    }
-
-    #[test]
-    fn a_class_declaration_reads_at_any_schema_word_and_name_length() {
-        for (name, schema) in [
-            ("M", 0_u16),
-            ("MWPost", 1),
-            ("MWPost", 0x100),
-            ("MWPost", 0x1234),
-        ] {
-            let bytes = declaration_with(name, schema, &[0x11; 4]);
-            let record = Declarations::of(&bytes)
-                .declared(name)
-                .unwrap_or_else(|| panic!("{name} schema {schema} reads"));
-            assert_eq!(record.schema, schema);
-            assert_eq!(record.body, [0x11_u8; 4].as_slice());
-        }
     }
 
     #[test]

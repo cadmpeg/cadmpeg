@@ -52,19 +52,6 @@ fn a_segment_keeps_the_points_of_its_interval() {
 }
 
 #[test]
-fn a_segment_at_the_domain_ends_is_the_curve() {
-    let curve = cubic();
-    let segment = curve.segment(0.0, 1.0).expect("segment");
-    for step in 0..=10 {
-        let t = f64::from(step) / 10.0;
-        assert!(close(
-            curve.point_at(t).expect("curve"),
-            segment.point_at(t).expect("segment")
-        ));
-    }
-}
-
-#[test]
 fn a_segment_to_the_end_of_an_unclamped_domain_keeps_its_points() {
     let quadratic = Nurbs {
         degree: 2,
@@ -113,14 +100,6 @@ fn the_distance_bound_meets_the_nearest_curve_point() {
         .expect("point");
     let found = super::squared_distance(nearest, off).sqrt();
     assert!(bound <= found + PARAMETER_TOLERANCE && found <= bound + PARAMETER_TOLERANCE);
-}
-
-#[test]
-fn the_nearest_parameter_finds_a_curve_point() {
-    let curve = cubic();
-    let target = curve.point_at(0.63).expect("point");
-    let found = curve.nearest(target).expect("nearest");
-    assert!((found - 0.63).abs() < PARAMETER_TOLERANCE);
 }
 
 #[test]

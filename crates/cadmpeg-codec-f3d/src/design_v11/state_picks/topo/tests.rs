@@ -61,7 +61,6 @@ fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
             FinitePoint3::new(Point3::new(f64::from(i), 0.0, 0.0)).unwrap(),
             None,
         ));
-        // Overwrite the shared point across chunk boundaries to assert forward-order merge.
         if i == 0 || i == 15 || i == 40 || i == eval_count - 1 {
             records.points.push(Point::new(
                 shared_pid.clone(),

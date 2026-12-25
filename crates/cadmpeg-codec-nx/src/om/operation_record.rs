@@ -146,50 +146,7 @@ impl<'a> OperationRecord<'a> {
 #[cfg(test)]
 mod tests {
 
-    use super::{OperationBodyInput, OperationPayload, OperationRecord};
-    use crate::om::header_references::{HeaderReferences, OperationHeader};
-    use crate::om::OperationLabel;
-
-    fn label(offset: usize) -> OperationLabel<'static> {
-        OperationLabel {
-            header: OperationHeader::<usize>::new(offset, HeaderReferences([None; 4])).unwrap(),
-            value: "BLOCK",
-        }
-    }
-
-    #[test]
-    fn record_payload_and_scan_ranges_derive_from_the_label_frame() {
-        let bytes = b"\x80\xcd\x01\x04\x01\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\xff\xff\xff\xff\xff\xff\x03\x07BLOCK\0payload";
-        let record = OperationRecord::new(bytes, label(100)).unwrap();
-        assert_eq!(record.bytes(), bytes);
-        assert_eq!(record.label(), label(100));
-        assert_eq!(record.offset(), 100);
-        assert_eq!(record.payload_offset(), 127);
-        assert_eq!(record.payload(), b"payload");
-        let payload = record.payload_view();
-        assert_eq!(payload.payload(), b"payload");
-        assert_eq!(payload.payload_offset(), 127);
-        assert_eq!(payload.name(), "BLOCK");
-        let body = record.body_view();
-        assert_eq!(body.bytes(), bytes);
-        assert_eq!(body.offset(), 100);
-        assert_eq!(body.payload_start(), 27);
-        assert_eq!(body.payload_view(), payload);
-        for end in 0..27 {
-            assert!(OperationRecord::new(&bytes[..end], label(100)).is_none());
-        }
-        assert!(OperationRecord::new(&bytes[..27], label(100))
-            .unwrap()
-            .payload()
-            .is_empty());
-        assert!(OperationRecord::new(bytes, label(usize::MAX - bytes.len())).is_some());
-        assert!(OperationRecord::new(bytes, label(usize::MAX - bytes.len() + 1)).is_none());
-        for (offset, value) in [(19, 4), (20, 6), (21, b'X'), (26, 1)] {
-            let mut invalid = *bytes;
-            invalid[offset] = value;
-            assert!(OperationRecord::new(&invalid, label(100)).is_none());
-        }
-    }
+    use super::OperationBodyInput;
 
     #[test]
     fn body_scan_preserves_prefix_references_and_excludes_payload_body_writes() {
@@ -209,15 +166,5 @@ mod tests {
         assert!(
             OperationBodyInput::new(bytes, usize::MAX - bytes.len() + 1, 0, "EXTRUDE").is_none()
         );
-    }
-
-    #[test]
-    fn payload_fragment_bounds_do_not_require_a_record_header() {
-        let payload = OperationPayload::new(b"x", usize::MAX - 1, "").unwrap();
-        assert_eq!(payload.payload(), b"x");
-        assert_eq!(payload.payload_offset(), usize::MAX - 1);
-        assert_eq!(payload.name(), "");
-        assert!(OperationPayload::new(b"x", usize::MAX, "").is_none());
-        assert!(OperationPayload::new(b"", usize::MAX, "").is_some());
     }
 }

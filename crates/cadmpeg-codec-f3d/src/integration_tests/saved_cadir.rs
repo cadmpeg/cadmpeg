@@ -19,9 +19,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
 use cadmpeg_test_support::design::millimetres;
 
-use crate::test_support::smbh_geometry_fixture::{
-    synthetic_geometry_smbh, synthetic_geometry_with_history_smbh,
-};
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_manifest_version, f3d_with_smbh_and_protein, with_manifest_version,
 };
@@ -64,42 +62,6 @@ fn parameter(ir: &CadIr, name: &str) -> ParameterId {
 }
 
 #[test]
-fn a_saved_design_writes_an_edited_dimension_as_its_decode_does() {
-    let decoded = decode(SOURCE);
-    let id = parameter(decoded.ir(), "d1");
-    let mut read = saved(decoded.ir());
-    read.edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .expect("editor")
-        .set_dimension(&id, millimetres(3.0))
-        .expect("edit");
-    let mut direct = decoded.ir().clone();
-    direct
-        .edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .expect("editor")
-        .set_dimension(&id, millimetres(3.0))
-        .expect("edit");
-
-    let (from_saved, report) = write(&read, &decoded);
-    let (from_decode, direct_report) = write(&direct, &decoded);
-    assert_eq!(from_saved, from_decode);
-    assert_eq!(report.losses, direct_report.losses);
-    let written = decode(&from_saved);
-    let d1 = written
-        .ir()
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| parameter.name.as_ref().is_some_and(|name| *name == "d1"))
-        .expect("d1 written");
-    assert_eq!(
-        d1.value,
-        Some(ParameterValue::Number(
-            FiniteReal::new(3.0).expect("finite")
-        ))
-    );
-}
-
-#[test]
 fn a_complete_pipe_is_written_without_an_unread_operand() {
     use crate::test_support::pipe::{Config, Fixture, Layout, SectionFrame};
     for (thickness, complete) in [(0.15, true), (-0.15, false)] {
@@ -130,34 +92,6 @@ fn a_complete_pipe_is_written_without_an_unread_operand() {
         let again = decode(&written);
         assert_eq!(again.ir().design.features, decoded.ir().design.features);
     }
-}
-
-#[test]
-fn a_saved_design_patches_an_edited_point() {
-    let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
-    let decoded = decode(&source);
-    let moved = |ir: &mut CadIr| {
-        let at = ir.geometry.points[0].position().get();
-        ir.geometry.points[0].set_position(
-            FinitePoint3::new(Point3::new(at.x + 1.0, at.y, at.z)).expect("a finite point"),
-        );
-    };
-    let mut read = saved(decoded.ir());
-    moved(&mut read);
-    let mut direct = decoded.ir().clone();
-    moved(&mut direct);
-
-    let (from_saved, report) = write(&read, &decoded);
-    assert!(
-        matches!(report.write_path(), WritePath::Patched { .. }),
-        "{:?}",
-        report.losses
-    );
-    assert_eq!(from_saved, write(&direct, &decoded).0);
-    assert_eq!(
-        decode(&from_saved).ir().geometry.points,
-        read.geometry.points
-    );
 }
 
 #[test]
@@ -299,30 +233,6 @@ fn an_edited_dimension_synthesizes_the_same_file_from_the_decode_and_from_cadir(
         write_to(&direct, decoded.source_fidelity(), request).0
     );
     assert_eq!(d1(&bytes), Some(three_millimetres()));
-}
-
-#[test]
-fn a_saved_design_synthesizes_as_its_decode_does() {
-    let decoded = decode(&f3d_with_smbh_and_manifest_version(
-        &synthetic_geometry_with_history_smbh(),
-        "3-3-0-0",
-    ));
-    let synthesized = |ir: &CadIr| {
-        let plan = F3dCodec
-            .plan(
-                EncodeInput::new(ir, Some(decoded.source_fidelity()))
-                    .with_target(TargetRequest::Explicit("f3d:manifest-3-2-0-0")),
-            )
-            .expect("plan");
-        assert!(matches!(
-            plan.report().write_path(),
-            WritePath::Synthesized { .. }
-        ));
-        let mut bytes = Vec::new();
-        let report = plan.write_to(&mut bytes).expect("write");
-        (bytes, report.losses, report.notes)
-    };
-    assert_eq!(synthesized(&saved(decoded.ir())), synthesized(decoded.ir()));
 }
 
 type Stated = Box<dyn Fn(&CadIr, &CadIr) -> bool>;

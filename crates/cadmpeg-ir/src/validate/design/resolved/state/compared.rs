@@ -64,7 +64,6 @@ impl<'a> State<'a> {
             .map(|(id, _)| id)
     }
 
-    /// The record id of index `id`.
     fn record_name(&self, id: u32) -> Option<&'a str> {
         self.graph.record_name(id)
     }

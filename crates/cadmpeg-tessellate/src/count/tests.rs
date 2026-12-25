@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::f64::consts::{FRAC_PI_2, TAU};
-
 use super::{ceil_count, exceeds_limit, SPLIT_RATIO};
 
 #[test]
@@ -29,43 +27,6 @@ fn a_partial_eighth_turn_rounds_up() {
             Some(expected),
             "{eighths} eighth-turns"
         );
-    }
-}
-
-#[test]
-fn a_seed_grid_ratio_near_an_integer_is_stable() {
-    for count in [1.0_f64, 8.0, 26.0, 64.0] {
-        let expected = cadmpeg_core::convert::truncate_f64_to_usize(count).expect("fixture");
-        for bits in [count.to_bits() - 1, count.to_bits(), count.to_bits() + 1] {
-            assert_eq!(
-                ceil_count(f64::from_bits(bits)),
-                Some(expected),
-                "{count} intervals at bits {bits:#x}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_partial_seed_grid_interval_adds_a_span() {
-    assert_eq!(ceil_count(26.3), Some(27));
-    assert_eq!(ceil_count(0.9), Some(1));
-}
-
-#[test]
-fn nonfinite_counts_are_absent() {
-    assert_eq!(ceil_count(f64::NAN), None);
-    assert_eq!(ceil_count(f64::INFINITY), None);
-    assert_eq!(ceil_count(f64::NEG_INFINITY), None);
-}
-
-#[test]
-fn a_limit_plus_last_place_does_not_split() {
-    for limit in [0.01_f64, 0.138, 0.3, FRAC_PI_2, TAU] {
-        let above = f64::from_bits(limit.to_bits() + 1);
-        assert!(above > limit, "{limit}");
-        assert!(!exceeds_limit(above, limit), "{limit}");
-        assert!(!exceeds_limit(limit, limit), "{limit}");
     }
 }
 

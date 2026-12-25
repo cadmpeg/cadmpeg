@@ -77,11 +77,6 @@ fn typed_from_bare_display(parameter: &crate::design_read::parameters::Parameter
 #[cfg(test)]
 mod tests;
 
-/// Return whether two retained records encode the same semantic dimension.
-///
-/// Record identity and byte locations are intentionally excluded. `SolidWorks`
-/// can retain multiple GUID records for one owner-qualified dimension. Every
-/// editable semantic field must agree before those records are aliases.
 fn equivalent_dimensions(left: &PmiDimension, right: &PmiDimension) -> bool {
     left.cad_text == right.cad_text
         && left.item_count == right.item_count
@@ -213,10 +208,6 @@ pub(crate) fn enrich_history_parameters_with_nodes(
     }
 }
 
-/// Writes the PMI dimension records of block `block_id` from the parameters
-/// that bind them; a record of a parameter that is not `edited` keeps its
-/// stored bytes. Returns one loss per edited record that keeps its stored
-/// value or display text because the record cannot state the edit.
 pub(crate) fn patch_payload(
     ir: &cadmpeg_ir::CadIr,
     parameters: &[crate::design_read::parameters::Parameter],
@@ -585,16 +576,10 @@ const PMI_PARSE_WORK_PER_PAYLOAD_BYTE: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shape {
-    /// Nothing is read: strings stay unvalidated and every value is opaque
-    /// except plain scalars.
     Skip,
-    /// Scalars and strings are kept; containers are validated and opaque.
     Scalar,
-    /// The candidate map: keeps `cadText`, `dimText` and `dimItems`.
     Record,
-    /// `dimItems`: keeps its length and its first element as an item map.
     Items,
-    /// The first `DimSemData` item: keeps the fields the record states.
     Item,
 }
 
@@ -628,9 +613,7 @@ impl Parse<'_> {
 #[derive(Debug)]
 struct SpannedValue<'a> {
     kind: ValueKind<'a>,
-    /// Absolute offset of this value's marker byte.
     start: usize,
-    /// Absolute offset of the writable scalar payload (kind-dependent).
     data_offset: usize,
 }
 
@@ -640,7 +623,6 @@ enum ValueKind<'a> {
     Int(i64),
     Float(f64),
     String(&'a str),
-    /// The length of `dimItems` and its first element.
     Array {
         len: usize,
         first: Option<Box<SpannedValue<'a>>>,
@@ -649,12 +631,6 @@ enum ValueKind<'a> {
     Opaque,
 }
 
-/// Extract semantic dimensions from `PMISemanticDataDB` sections.
-///
-/// A GUID-prefixed `MessagePack` map that does not parse gives up its
-/// dimension record instead of shrinking the document silently. Each section spends at most
-/// [`PMI_PARSE_WORK_PER_PAYLOAD_BYTE`] per payload byte; candidates left when
-/// it runs out emit one [`SldprtLossCode::PmiSemanticParseCapped`].
 pub(crate) fn dimensions(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -796,7 +772,6 @@ fn parse_capped_loss(parent: &str, payload_len: usize, offset: usize, skipped: u
 
 enum PmiParseError {
     Malformed(String),
-    /// The section work budget ran out inside this candidate.
     Capped,
     Resource(CodecError),
 }
@@ -932,10 +907,6 @@ fn extract_dimension(
     }))
 }
 
-/// True when a short window after `offset` still encodes the PMI map keys.
-///
-/// Used only to decide whether a failed parse is an attributed PMI loss or an
-/// unrelated GUID/map collision. It is not the field locator.
 fn looks_like_pmi_map(payload: &[u8], offset: usize) -> bool {
     let Some(end) = offset.checked_add(1024) else {
         return false;
@@ -958,7 +929,6 @@ fn contains_fixstr_key(window: &[u8], key: &str) -> bool {
     memchr::memmem::find(window, &encoded).is_some()
 }
 
-/// Locate GUID-prefixed `MessagePack` maps. Key order and map length do not matter.
 fn candidate_maps(payload: &[u8]) -> impl Iterator<Item = (&str, usize)> {
     let scan = if payload.len() > 36 {
         &payload[23..payload.len() - 13]
@@ -1269,8 +1239,6 @@ fn parse_array<'a>(
     start: usize,
     parse: Parse<'_>,
 ) -> Result<Option<SpannedValue<'a>>, CodecError> {
-    // Every element encodes as at least one marker byte, so a length exceeding
-    // the unread input cannot be satisfied and is rejected before allocating.
     let Some(remaining) = bytes.len().checked_sub(*cursor) else {
         return Ok(None);
     };

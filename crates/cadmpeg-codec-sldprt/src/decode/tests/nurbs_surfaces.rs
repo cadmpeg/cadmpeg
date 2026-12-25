@@ -100,11 +100,8 @@ fn faces_decode_nested_offset_surface_with_hidden_support() {
 }
 
 struct DecodedBlend {
-    /// The fit tolerance of the cache.
     fit_tolerance: Option<f64>,
-    /// The loss that reports a blend without a cache.
     unsolved: Option<String>,
-    /// The loss that reports a kept cache that misses its face.
     approximate: Option<String>,
 }
 

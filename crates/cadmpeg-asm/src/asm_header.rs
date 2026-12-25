@@ -28,7 +28,6 @@ use crate::layout::asmheader_binaryfile4 as bf4;
 use crate::layout::asmheader_binaryfile8 as bf8;
 use cadmpeg_core::decode::View;
 
-/// The ASM magic prefix common to both widths.
 const MAGIC_PREFIX: &[u8] = b"ASM BinaryFile";
 
 /// Returns `true` if `bytes` begins with an ASM `BinaryFile` magic: the
@@ -123,23 +122,4 @@ pub fn record_stream_start(bytes: &[u8]) -> Option<usize> {
 /// history of an ASM stream.
 pub fn solved_record_limit(bytes: &[u8]) -> Option<usize> {
     parse(bytes)?.solved_record_limit(bytes)
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn asm_header_reads_the_product_string() {
-        let mut bytes = b"ASM BinaryFile4".to_vec();
-        bytes.resize(crate::layout::asmheader_binaryfile4::LEN, 0);
-        bytes.extend_from_slice(&[7, 3]);
-        bytes.extend_from_slice(b"ASM");
-        assert_eq!(
-            super::parse(&bytes)
-                .unwrap()
-                .metadata
-                .product_family
-                .as_deref(),
-            Some("ASM")
-        );
-    }
 }

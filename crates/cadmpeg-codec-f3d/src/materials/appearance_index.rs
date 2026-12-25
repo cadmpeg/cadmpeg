@@ -10,13 +10,9 @@ use crate::records::references::{DesignMaterialAssignment, DesignVisualToken};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Selection<'a> {
-    /// No appearance matches.
     Absent,
-    /// One appearance matches.
     One(&'a Appearance),
-    /// One of several that match. That the design means it is assumed.
     Assumed(&'a Appearance),
-    /// Several that differ match.
     Several,
 }
 

@@ -265,14 +265,11 @@ fn counts_for_ir(token: NativeToken, ir: &CadIr) -> BTreeMap<String, usize> {
 struct Synthesis {
     bytes: Vec<u8>,
     counts: BTreeMap<String, usize>,
-    /// The entities the file holds, each with the neutral records it states.
     entities: Vec<Entity>,
     /// The colour and blank status the Directory entry of each entity that
     /// carries a body or a face, or of a Type 314 that states a source
     /// colour number, states, by entity index.
     presented: BTreeMap<usize, dispositions::Presented>,
-    /// The document body that each sheet body the writer splits from it
-    /// restates, by the id of the sheet body.
     split_bodies: BTreeMap<BodyId, BodyId>,
     losses: Vec<LossNote>,
 }
@@ -291,14 +288,11 @@ struct Presentation {
     /// written as, when the colour is a source colour definition.
     color_definition: Option<ColorDefinition>,
     visible: Option<bool>,
-    /// The body whose colour and blank status the entry states.
     body: Option<BodyId>,
-    /// The face whose colour the entry states.
     face: Option<FaceId>,
 }
 
 struct ColorDefinition {
-    /// The name the written Type 314 states.
     name: Option<String>,
     /// The appearance of the source Type 314, when the written Type 314
     /// states its colour and its name.
@@ -309,9 +303,7 @@ struct ColorDefinition {
 }
 
 struct SourceColor {
-    /// The red, green, and blue percentages the source record states.
     percents: [f64; 3],
-    /// The standard Directory colour number the source record states.
     number: Option<i64>,
 }
 
@@ -322,7 +314,6 @@ enum DirectoryColor {
     Definition(usize),
 }
 
-/// The Directory label, name and colour of an entity, without its owner.
 fn named_presentation(
     name: Option<&str>,
     (color, color_definition): (DirectoryColor, Option<ColorDefinition>),
@@ -1254,11 +1245,6 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
     Ok(())
 }
 
-/// Each cone, sphere or torus support that differs from its
-/// [unsigned](SolvedSurfaceGeometry::unsigned) form. Types 194, 196 and 198
-/// state positive radii, a semi-angle between 0 and 90 degrees and the
-/// standard torus frame only, so the writer restates these supports as
-/// rational B-spline surfaces in their stated parameters.
 fn signed_supports(ir: &CadIr) -> BTreeSet<&str> {
     ir.geometry
         .surfaces
@@ -1513,12 +1499,8 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     shell_face_counts.values().any(|count| *count > 1)
 }
 
-/// How many carriers the text of one failure names.
 const NAMED_CARRIERS: usize = 3;
 
-/// Charges for the constructions that are written as their solved carriers. A
-/// failure names every carrier that has no geometry the writer encodes, and in
-/// place of a curve that native surfaces restate, those surfaces.
 fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote>, Unwritten> {
     let ir = index.ir;
     let mut unsolved = BTreeSet::<&str>::new();
@@ -1623,9 +1605,6 @@ fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote
     ))])
 }
 
-/// The failure of a document whose construction carriers `surfaces` and
-/// `curves` have no geometry the writer encodes. A curve that a surface of
-/// `native` restates fails with that surface.
 fn unsolved_carriers(
     ir: &CadIr,
     surfaces: BTreeSet<&str>,
@@ -1766,8 +1745,6 @@ fn validate_brep_topology<'a>(
     let mut edge_bodies = BTreeMap::<String, (String, BodyKind)>::new();
     let mut edge_coedges = BTreeMap::<String, Vec<String>>::new();
     let mut refused_faces = Vec::<Unwritten>::new();
-    // A record used twice is a fault only while both of its users stay, so
-    // the check ends there.
     let used_twice = std::cell::Cell::new(false);
 
     for body in &bodies {
@@ -4258,9 +4235,7 @@ impl WrittenBoundary<'_> {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum StoredEdgeForm {
-    /// Only through the constituents of its Type 102 composite.
     Constituents,
-    /// As one entity.
     Whole,
 }
 
@@ -4706,7 +4681,6 @@ fn oriented_curve_entity(
         curve_entity(ctx, solved, Some(span), version)?
     } else {
         let (reversed, range) = match solved {
-            // A line entity states its ends and no parameter.
             SolvedCurveGeometry::Line(_) => (Cow::Borrowed(solved), span.range),
             SolvedCurveGeometry::Nurbs(nurbs) => {
                 let (reversed, range) = reverse_nurbs(nurbs, span.range)?;
@@ -5060,8 +5034,6 @@ fn same_range(left: [f64; 2], right: [f64; 2]) -> bool {
     })
 }
 
-/// The ISOP flag of a pcurve use: the stated flag, else whether the pcurve is
-/// a parameter-space line or NURBS of constant u or constant v.
 fn isoparametric_flag(pcurve_use: &PcurveUse, index: &TopologyIndex<'_>) -> i32 {
     i32::from(pcurve_use.isoparametric.unwrap_or_else(|| {
         index
@@ -5158,9 +5130,7 @@ fn validate_brep_pcurve_uses(
 
 #[derive(Clone, Copy)]
 struct UseDirection {
-    /// The coedge's traversal.
     traversal: Sense,
-    /// The direction in which the owning entity writes the uses.
     written: Sense,
 }
 
@@ -5192,8 +5162,6 @@ struct PcurveOrientationContext<'a, 'c> {
     direction: UseDirection,
     tolerance: f64,
     owner: &'a str,
-    /// The coedge whose uses the context orients, or `None` for the uses at
-    /// a pole vertex.
     coedge: Option<&'a Coedge>,
 }
 
@@ -5228,11 +5196,6 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         }
     }
 
-    /// The direction of the one use of a coedge's chain relative to the
-    /// natural direction of its edge, where both ends of the chain meet both
-    /// ends of the edge, by a point [`CLOSED_CHAIN_STEP`] inside the chain.
-    /// `None` for the uses at a pole, a chain of another number of uses, a
-    /// point that cannot be evaluated, or a point as near both ends.
     fn closed_chain_direction(&self, uses: &[PcurveUse]) -> Result<Option<Sense>, CodecError> {
         let ([pcurve_use], Some(coedge)) = (uses, self.coedge) else {
             return Ok(None);
@@ -5428,9 +5391,7 @@ impl<'a> PcurveOrientationContext<'a, '_> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CarrierEntity {
-    /// The stored entity of the carrier.
     Stored,
-    /// A reversed copy of the carrier, written for the use.
     ReversedCopy,
 }
 
@@ -6116,9 +6077,7 @@ fn extrusion_surface_entities(
 /// writer states it as `TAU`. Every other sweep is written as declared. A sweep
 /// outside `(0, TAU + ANGULAR_TOLERANCE]` is not a Type 120 revolution.
 enum RevolutionSweep {
-    /// `0 < sweep < TAU`. The writer states this sweep unchanged.
     Partial(f64),
-    /// `TAU <= sweep <= TAU + ANGULAR_TOLERANCE`. The writer states `TAU`.
     Full,
 }
 
@@ -7380,9 +7339,6 @@ fn append_unowned_curves(
     Ok(ignored_curves)
 }
 
-/// The largest distance between the unit direction of a written line and the
-/// unit direction that its two written points state: the rounding of its
-/// step.
 const UNBOUNDED_LINE_DIRECTION: f64 = 8.0 * f64::EPSILON;
 
 fn source_sequence(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Option<u32> {
@@ -8364,7 +8320,6 @@ struct Entity {
     status: EntityStatus,
     parameter_body: Vec<u8>,
     transform: Option<Placement>,
-    /// The ids of the neutral records this entity states.
     restates: Vec<String>,
     /// What the planarity and closure claims of a Type 126 or Type 128
     /// entity rest on, until [`state_spline_claims`] states them.

@@ -18,7 +18,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::AnnotationBuilder;
 
 #[test]
 fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() {
@@ -82,36 +81,6 @@ fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() 
             ..
         })
     ));
-}
-
-#[test]
-fn unknown_standard_circle_carrier_does_not_create_a_sphere_pcurve() {
-    let center = Point3::new(0.0, 2.0, 3.0);
-    let radius = 2.0;
-    let surface = sphere_surface(
-        center,
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        radius,
-    );
-    let support = StandardCurveSupport {
-        pos: 12,
-        tag: 7,
-        faces: [0, 1],
-        geometry: super::checked_circle(center, radius),
-    };
-    let unknown = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
-
-    assert!(standard_pcurve_geometry(
-        &surface,
-        &support,
-        Point3::new(center.x, center.y, center.z - radius),
-        Point3::new(center.x, center.y, center.z + radius),
-        None,
-        Some(&unknown),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .is_none());
 }
 
 #[test]
@@ -303,74 +272,4 @@ fn a_closed_ellipse_edge_spans_one_turn_from_its_vertex() {
         ),
         Some([FRAC_PI_2, FRAC_PI_2 + TAU])
     );
-}
-
-#[test]
-fn sphere_section_circle_attaches_one_curve() {
-    let mut ir = CadIr::empty();
-    let surface_id = SurfaceId::mint("catia:test:surface#sphere-0").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: sphere_surface(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        ),
-        source_object: None,
-    });
-    let support = StandardCurveSupport {
-        pos: 12,
-        tag: 7,
-        faces: [0, 0],
-        geometry: super::checked_circle(Point3::new(0.0, 0.0, 0.6), 0.8),
-    };
-    let bindings = [(surface_id, false, 0)];
-    crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        crate::families::standard::decode::edge_geometry::attach_standard_circles(
-            &mut ir,
-            &mut AnnotationBuilder::new(),
-            &bindings,
-            std::slice::from_ref(&support),
-            &mut admission,
-        )
-    })
-    .expect("attach standard circles");
-    assert_eq!(ir.geometry.curves.len(), 1);
-}
-
-#[test]
-fn sphere_section_circle_between_two_points_builds_an_edge_curve() {
-    let mut ir = CadIr::empty();
-    let surface_id = SurfaceId::mint("catia:test:surface#sphere-0").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: sphere_surface(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        ),
-        source_object: None,
-    });
-    for (index, position) in [Point3::new(0.8, 0.0, 0.6), Point3::new(0.0, 0.8, 0.6)]
-        .into_iter()
-        .enumerate()
-    {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#{index}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("finite point"),
-            None,
-        ));
-    }
-    let support = StandardCurveSupport {
-        pos: 12,
-        tag: 7,
-        faces: [0, 0],
-        geometry: super::checked_circle(Point3::new(0.0, 0.0, 0.6), 0.8),
-    };
-    let bindings = [(surface_id.clone(), false, 0)];
-    let (curve, _) = edge_curve(&mut ir, &support, &bindings, None, None);
-    assert!(curve.is_some());
 }

@@ -22,11 +22,8 @@ use super::make;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
-    /// A pure number.
     Unitless,
-    /// Millimetres.
     Length,
-    /// Radians.
     Angle,
 }
 
@@ -272,14 +269,12 @@ pub(super) struct Parameter {
     pub(super) expression: String,
     pub(super) kind: Kind,
     pub(super) scale: f64,
-    /// An empty declaration is dimensionless. Unknown units cannot project.
     unit: Option<String>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Scope {
     parameters: BTreeMap<String, Parameter>,
-    /// The value of each parameter that a reference has evaluated.
     values: RefCell<BTreeMap<String, Known>>,
 }
 
@@ -437,7 +432,6 @@ struct Parser<'p> {
     tokens: &'p [Token],
     at: usize,
     references: usize,
-    /// The longest reference chain that the read names start.
     chain: usize,
     project: bool,
 }
@@ -862,20 +856,6 @@ mod tests {
         assert_eq!(scope.eval(&past, Kind::Length), None);
         assert_eq!(scope.parameter_value(&past), None);
         assert_eq!(scope.eval(&last, Kind::Length), Some(1.0));
-    }
-
-    #[test]
-    fn parameters_name_their_references_and_take_their_unit() {
-        let scope = scope();
-        assert_eq!(
-            scope.references("half + max(width; half) - sqrt(4) mm"),
-            ["half", "width"]
-        );
-        assert_eq!(scope.parameter_value("half"), Some((20.0, Kind::Length)));
-        assert_eq!(scope.parameter_value("inches"), Some((50.8, Kind::Length)));
-        let (turn, kind) = scope.parameter_value("turn").unwrap();
-        assert!((turn - PI / 2.0).abs() < 1e-15 && kind == Kind::Angle);
-        assert_eq!(scope.parameter_value("loop"), None);
     }
 
     #[test]

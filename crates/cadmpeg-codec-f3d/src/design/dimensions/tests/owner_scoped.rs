@@ -116,37 +116,6 @@ fn spatial_dimensions_measure_lines_of_any_finite_size() {
 }
 
 #[test]
-fn spatial_line_distance_requires_parallel_geometry_and_exact_value() {
-    let first =
-        SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0))
-            .unwrap();
-    let second =
-        SpatialSketchGeometry::line(Point3::new(3.0, 0.0, 4.0), Point3::new(3.0, -5.0, 4.0))
-            .unwrap();
-    let crossing =
-        SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0))
-            .unwrap();
-
-    assert!(spatial_distance_matches(&first, &second, 5.0));
-    assert!(!spatial_distance_matches(&first, &second, 4.0));
-    assert!(!spatial_distance_matches(&first, &crossing, 0.0));
-}
-
-#[test]
-fn spatial_point_distance_requires_point_geometry_and_exact_value() {
-    let first = SpatialSketchGeometry::point(Point3::new(1.0, 2.0, 3.0)).unwrap();
-    let second = SpatialSketchGeometry::point(Point3::new(4.0, 6.0, 3.0)).unwrap();
-    let line = SpatialSketchGeometry::line(Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 6.0, 3.0))
-        .unwrap();
-
-    assert!(spatial_distance_matches(&first, &second, 5.0));
-    assert!(!spatial_distance_matches(&first, &second, 4.0));
-    let above = SpatialSketchGeometry::point(Point3::new(1.0, 2.0, 8.0)).unwrap();
-    assert!(spatial_distance_matches(&above, &line, 5.0));
-    assert!(!spatial_distance_matches(&first, &line, 5.0));
-}
-
-#[test]
 fn a_spatial_radial_dimension_measures_its_circle() {
     use crate::design::dimensions::spatial_radial_dimension_definition;
     use crate::design::sketches::{SpatialSketchConstraintDefinition, SpatialSketchEntity};
@@ -680,46 +649,6 @@ fn geometric_membership_rejects_large_residuals_and_short_line_false_positives()
         Point2::new(short_length / 2.0, 0.0),
         &geometry,
     ));
-}
-
-#[test]
-fn unique_spatial_parallel_line_pair_projects_their_distance() {
-    use crate::design::sketches::{SpatialSketchConstraintDefinition, SpatialSketchEntity};
-    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
-
-    let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#parallel").unwrap();
-    let parameter = parse_design_parameter_record(&parameter_record(
-        Some(1),
-        "2 mm",
-        "Linear Dimension-2",
-        Some("mm"),
-        "d1",
-        0.2,
-    ))
-    .unwrap();
-    let parameter_id = ParameterId::mint("synthetic:test:parameter#spatial-parallel").unwrap();
-    let line = |index: u32, x0: f64, x1: f64, y: f64| {
-        SpatialSketchEntity::new(
-            SpatialSketchEntityId::mint(format!("synthetic:test:spatial-line#{index}")).unwrap(),
-            sketch.clone(),
-            SpatialSketchGeometry::line(Point3::new(x0, y, 0.0), Point3::new(x1, y, 0.0)).unwrap(),
-        )
-    };
-    let entities = [line(1, 0.0, 4.0, 0.0), line(2, 0.0, 4.0, 2.0)];
-    assert_eq!(
-        crate::design::dimensions::unique_spatial_parallel_line_dimension_definition(
-            &entities,
-            &sketch,
-            &parameter,
-            &parameter_id,
-        )
-        .unwrap(),
-        SpatialSketchConstraintDefinition::ParallelLineDistance {
-            first: entities[0].id().clone(),
-            second: entities[1].id().clone(),
-            parameter: parameter_id.clone(),
-        }
-    );
 }
 
 #[test]

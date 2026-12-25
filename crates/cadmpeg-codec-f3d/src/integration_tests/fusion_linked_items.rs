@@ -10,8 +10,6 @@ use serde_json::Value;
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{operation, resolved_bodies, rows, wire};
 
-/// The last `count` members of the one timeline, which are the features named
-/// `name`.
 fn last_features<'a>(ir: &'a Value, name: &str, count: usize) -> Vec<&'a Value> {
     let [timeline] = rows(&ir["design"]["containers"]) else {
         panic!("one timeline");
@@ -32,7 +30,6 @@ fn last_features<'a>(ir: &'a Value, name: &str, count: usize) -> Vec<&'a Value> 
     features
 }
 
-/// The names of the parameters that `feature` owns.
 fn parameters<'a>(ir: &'a Value, feature: &Value) -> BTreeSet<&'a str> {
     rows(&ir["design"]["parameters"])
         .iter()
@@ -41,7 +38,6 @@ fn parameters<'a>(ir: &'a Value, feature: &Value) -> BTreeSet<&'a str> {
         .collect()
 }
 
-/// The one body that the scope of `feature` changes.
 fn changed_body(result: &DecodeResult, feature: &Value) -> String {
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
     let scope = native
@@ -55,7 +51,6 @@ fn changed_body(result: &DecodeResult, feature: &Value) -> String {
     body.as_str().to_owned()
 }
 
-/// The ids of the faces of `body` in the current model.
 fn faces_of(ir: &Value, body: &str) -> BTreeSet<String> {
     let owner = |list: &str, id: &Value, field: &str| {
         rows(&ir["geometry"][list])
@@ -74,10 +69,6 @@ fn faces_of(ir: &Value, body: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Checks that `features` belong to different components, that the state after
-/// each of them but the last lacks faces of the body that the next one
-/// changes and no face of another body, and that no change of a body lacks a
-/// feature. Every one of them adds faces to its body.
 fn assert_split(result: &DecodeResult, ir: &Value, features: &[&Value]) {
     let components = features
         .iter()
@@ -109,8 +100,6 @@ fn assert_split(result: &DecodeResult, ir: &Value, features: &[&Value]) {
 
 #[test]
 fn a_cut_through_three_components_is_one_feature_for_each_component() {
-    // Fusion: one timeline item Extrude2, and an Extrude2 with parameters of
-    // its own in each of A, B and C. B is turned by 90 degrees.
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/extrude_cut_three_components.f3d"
     ));
@@ -133,8 +122,6 @@ fn a_cut_through_three_components_is_one_feature_for_each_component() {
 
 #[test]
 fn a_fillet_on_edges_of_two_components_is_one_feature_for_each_component() {
-    // Fusion: one timeline item Fillet1, and a Fillet1 with a radius of its
-    // own in A (d6) and in the turned B (d8).
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/fillet_two_components.f3d"
     ));

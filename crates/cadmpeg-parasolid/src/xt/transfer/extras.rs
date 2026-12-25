@@ -159,9 +159,6 @@ pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
             vertices.push(xmt);
             at = *next;
         }
-        // A shell-owned free vertex lies in the enclosing body's vertex list,
-        // so `next` can continue into other shells and into the body's edge
-        // vertices.
         if vertices
             .first()
             .and_then(|head| vertex_nodes.get(head))

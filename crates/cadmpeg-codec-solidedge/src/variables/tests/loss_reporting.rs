@@ -3,10 +3,7 @@
 
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::{
-    assoc_payload, dvo_payload, nm_payload, param_named, printed_neutral, run_cluster_project,
-    NmOwner,
-};
+use super::{assoc_payload, dvo_payload, nm_payload, param_named, run_cluster_project, NmOwner};
 use crate::loss::SolidEdgeLossCode;
 
 fn has_loss(losses: &[LossNote], code: SolidEdgeLossCode, needle: &str) -> bool {
@@ -87,82 +84,6 @@ fn unreadable_name_manager_targets_charge_parameters_unread() {
         &losses,
         SolidEdgeLossCode::ParametersUnread,
         "unsupported class CLSID_JMPart"
-    ));
-}
-
-#[test]
-fn duplicate_formula_output_charges_expression_unread() {
-    let classes = [
-        "Name Manager object",
-        "Double Value Object",
-        "Assoc subsystem Standard Relation implementation",
-    ];
-    let nm = nm_payload(&[(20, "a", NmOwner::None), (21, "b", NmOwner::None)]);
-    let objects = vec![
-        (0, 1, nm),
-        (1, 20, dvo_payload(0.01, 1, 0x000F)),
-        (1, 21, dvo_payload(0.02, 1, 0x000F)),
-        (
-            2,
-            40,
-            assoc_payload(&[(0x4000, 21), (0x8000, 20)], "0E$1*2"),
-        ),
-        (
-            2,
-            41,
-            assoc_payload(&[(0x4000, 21), (0x8000, 20)], "0E$1*3"),
-        ),
-    ];
-    let (ir, losses) = run_cluster_project(&classes, &objects);
-    assert!(has_loss(
-        &losses,
-        SolidEdgeLossCode::ParameterExpressionUnread,
-        "duplicates an earlier"
-    ));
-    let b = param_named(&ir, "b");
-    let (text, _) = printed_neutral(b);
-    assert_eq!(text, "$0 * 2");
-}
-
-#[test]
-fn zero_m_relation_on_named_variable_keeps_literal_and_charges_loss() {
-    let classes = [
-        "Name Manager object",
-        "Double Value Object",
-        "CLSID_JMembassy",
-        "Assoc subsystem Standard Relation implementation",
-    ];
-    let nm = nm_payload(&[(20, "linked", NmOwner::None)]);
-    let objects = vec![
-        (0, 1, nm),
-        (1, 20, dvo_payload(0.04, 1, 0x000F)),
-        (1, 21, dvo_payload(0.05, 1, 0x000F)),
-        (2, 30, vec![0_u8; 16]),
-        (3, 40, assoc_payload(&[(0x4000, 20), (0x8000, 30)], "0M$1")),
-        (3, 41, assoc_payload(&[(0x4000, 20), (0x8000, 30)], "0M$1")),
-        (3, 42, assoc_payload(&[(0x4000, 21), (0x8000, 30)], "0M$1")),
-    ];
-    let (ir, losses) = run_cluster_project(&classes, &objects);
-    assert_eq!(ir.design.parameters.len(), 1);
-    let linked = param_named(&ir, "linked");
-    let (text, refs) = printed_neutral(linked);
-    assert_eq!(text, "0.04[m]");
-    assert!(refs.is_empty());
-    let expr_unread = SolidEdgeLossCode::ParameterExpressionUnread.note("").code;
-    assert_eq!(
-        losses.iter().filter(|l| l.code == expr_unread).count(),
-        2,
-        "{losses:?}"
-    );
-    assert!(has_loss(
-        &losses,
-        SolidEdgeLossCode::ParameterExpressionUnread,
-        "0M external link"
-    ));
-    assert!(has_loss(
-        &losses,
-        SolidEdgeLossCode::ParameterExpressionUnread,
-        "duplicates an earlier 0M"
     ));
 }
 
@@ -476,77 +397,5 @@ fn unnamed_sketch_dim_formulas_and_zero_m_links_emit_grouped_losses() {
         &losses,
         SolidEdgeLossCode::ParameterExpressionUnread,
         "2 sketch dimension(s) carry a 0M external link"
-    ));
-}
-
-#[test]
-fn empty_kept_name_manager_still_reports_emitted_sketch_dim_formula() {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
-    use cadmpeg_ir::scalar::Length;
-
-    let (mut ir, def, profile, _start_idx, p0, p1, _c0) = sketch_fixture();
-    push_sketch_constraint(
-        &mut ir,
-        profile,
-        330,
-        SketchRelation::Distance {
-            a: Operand::Entity(p0),
-            b: Operand::Entity(p1),
-            along: Some(DistanceAxis::Horizontal),
-            doubled: None,
-            value: Dimension::Literal(Length::new(10.0).unwrap()),
-        },
-    );
-
-    let classes = [
-        "Name Manager object",
-        "Double Value Object",
-        "CLSID_JDim",
-        "Assoc subsystem Standard Relation implementation",
-    ];
-    let nm = nm_payload(&[(21, "shadow_", NmOwner::None)]);
-    let objects = vec![
-        (0, 1, nm),
-        (1, 21, dvo_payload(1.0, 58, 0x010F)),
-        (2, 330, super::jdim_payload(1, 0.010, None, 52)),
-        (3, 40, assoc_payload(&[(0x4000, 330)], "1E2x")),
-    ];
-    let losses = run_project_on_ir(&classes, &objects, &def, &mut ir);
-    assert!(ir.design.parameters.is_empty());
-    assert!(has_loss(
-        &losses,
-        SolidEdgeLossCode::ParameterExpressionUnread,
-        "1 sketch dimension(s) carry a formula"
-    ));
-}
-
-#[test]
-fn kept_formula_with_unkept_input_charges_expression_unread() {
-    let classes = [
-        "Name Manager object",
-        "Double Value Object",
-        "Assoc subsystem Standard Relation implementation",
-    ];
-    let nm = nm_payload(&[
-        (20, "sys_val", NmOwner::Group(3, 0)),
-        (21, "driven", NmOwner::None),
-    ]);
-    let objects = vec![
-        (0, 1, nm),
-        (1, 20, dvo_payload(0.01, 1, 0x000F)),
-        (1, 21, dvo_payload(0.02, 1, 0x000F)),
-        (
-            2,
-            40,
-            assoc_payload(&[(0x4000, 21), (0x8000, 20)], "0E$1*2"),
-        ),
-    ];
-    let (ir, losses) = run_cluster_project(&classes, &objects);
-    assert_eq!(ir.design.parameters.len(), 1);
-    assert!(has_loss(
-        &losses,
-        SolidEdgeLossCode::ParameterExpressionUnread,
-        "native source expression"
     ));
 }

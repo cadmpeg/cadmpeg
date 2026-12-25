@@ -69,22 +69,15 @@ const SHORTEST_EXTENDED_CLASS_AND_COPY: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignThreadForm {
-    /// Standard prefix, construction marker, and trailer layout.
     Standard,
-    /// Compact construction with an optional reference to its owning Hole scope.
     Compact(Option<Located<NonZeroU32>>),
-    /// Standard prefix with the legacy construction marker and a counted face-group trailer.
     StandardLegacy,
-    /// Compact prefix with the legacy construction marker and a counted face-group trailer.
     CompactLegacy,
-    /// Standard prefix with the compact construction marker and a counted face-group trailer.
     StandardCompact,
-    /// Extended standard prefix with offset and length owner references.
     StandardExtended,
     StandardOwnersLeading,
     CompactOwnersLeading,
     CompactOwnersTrailing,
-    /// Compact Hole companion with two owners before its face-selection pairs.
     CompactExtended(Located<NonZeroU32>),
 }
 
@@ -464,20 +457,16 @@ impl DesignThreadNominalSize {
     }
 }
 
-/// Thread profile angle between the flanks, in degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignThreadAngle(f64);
 
 impl DesignThreadAngle {
-    /// The 60-degree profile angle.
     pub(crate) const SIXTY: Self = Self(60.0);
 
-    /// Admit a finite angle strictly between zero and 180 degrees.
     pub(crate) fn new(degrees: f64) -> Option<Self> {
         (degrees.is_finite() && degrees > 0.0 && degrees < 180.0).then_some(Self(degrees))
     }
 
-    /// The angle in degrees.
     pub(crate) fn degrees(self) -> f64 {
         self.0
     }

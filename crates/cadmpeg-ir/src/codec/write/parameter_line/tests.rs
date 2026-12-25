@@ -21,8 +21,6 @@ const X: Vector3 = Vector3 {
     z: 0.0,
 };
 
-/// The circle at the height 3 of a cylinder of radius 2, from the quarter to
-/// the half turn.
 fn quarter() -> ParameterLine {
     ParameterLine::new(
         [FRAC_PI_2, PI],

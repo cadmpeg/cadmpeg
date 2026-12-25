@@ -35,18 +35,11 @@ use crate::report::check::Finding;
 
 #[derive(Clone, Copy)]
 pub(super) struct Site<'s, 'a> {
-    /// The record findings name: the feature, or the configuration or
-    /// arrangement whose override states the definition.
     entity: &'s str,
-    /// The feature whose definition holds the operation.
     feature: &'s str,
-    /// The scope the feature belongs to, where its containers reach one.
     scope: Option<&'a str>,
-    /// Whether the definition that holds the operation states `assembly`.
     assembly: bool,
-    /// The design records, which give a bound dimension its cached values.
     index: Option<&'s DesignRecords<'a>>,
-    /// The definition that holds the operation.
     definition: Option<&'a FeatureDefinition>,
 }
 

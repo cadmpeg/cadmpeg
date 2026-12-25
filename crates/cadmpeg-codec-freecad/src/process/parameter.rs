@@ -57,10 +57,7 @@ const STRUCTURE: [&str; 11] = [
 
 #[derive(Clone)]
 pub(super) enum Owner {
-    /// One record owns them all. The prefix tells apart the properties of two
-    /// objects of one record.
     Record { owner: ProcessOwner, prefix: String },
-    /// A job is a setup and the program that outputs it.
     Job { setup: SetupId, program: ProgramId },
 }
 
@@ -99,7 +96,6 @@ struct Stored {
     kind: ValueKind,
     value: ParameterValue,
     literal: Node<ParamRef>,
-    /// The unit in which `FreeCAD` takes a plain number for the value.
     unit: Unit,
 }
 
@@ -193,7 +189,6 @@ impl Stored {
 }
 
 enum Target<'a> {
-    /// A property of a CAM object, or its component.
     Process(&'a ObjectRecord, String),
     Design(ParameterId, Option<ValueKind>),
 }
@@ -207,18 +202,12 @@ type DesignValue = (ParameterId, Option<ValueKind>);
 
 pub(super) struct Parameters<'a> {
     pub(super) graph: Graph<'a>,
-    /// The design parameters, by the key of the object that holds them and
-    /// the name a path gives them. A name that two parameters share names
-    /// neither.
     design: HashMap<(String, String), Option<DesignValue>>,
     owners: HashMap<&'a str, Owner>,
     expressions: HashMap<&'a str, BTreeMap<String, &'a str>>,
-    /// The values that an expression of a CAM object names.
     referenced: HashSet<(&'a str, String)>,
     minted: BTreeMap<ProcessParameterId, ProcessParameter>,
-    /// The values whose field binds the one parameter that drives them.
     bound: HashSet<(&'a str, String)>,
-    /// The objects whose expressions [`Fields::expressions`] has read.
     read: HashSet<&'a str>,
     pub(super) losses: Vec<LossNote>,
 }
@@ -243,8 +232,6 @@ impl<'a> Parameters<'a> {
             {
                 names.insert(address.to_owned());
             }
-            // The feature that lists a pattern stage owns the parameters of
-            // the stage. A path names them by the stage's object.
             let stage = parameter.name.as_ref().and_then(|name| {
                 let (stage, property) = name.as_str().split_once('.')?;
                 let object = id_key(graph.names.named(stage)?.id());

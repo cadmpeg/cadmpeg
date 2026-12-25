@@ -110,11 +110,9 @@ struct Place {
 #[derive(Default)]
 struct Found {
     targets: Vec<InstanceTarget<PmiTarget>>,
-    /// The items and the aspects found, each with the location that it has.
     items: BTreeSet<(u64, Option<u64>)>,
     visited: BTreeSet<(u64, Option<u64>)>,
     unresolved: Vec<u64>,
-    /// Whether a datum that only datum targets establish has no items.
     without_targets: bool,
 }
 

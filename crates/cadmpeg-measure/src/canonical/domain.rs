@@ -319,11 +319,6 @@ impl<'ir> Carrier<'ir> {
                 ))
             }
             ProceduralSurfaceDefinition::Extrusion(extrusion) => {
-                // The interval, record bounds or reversal of the construction
-                // map `u` onto the directrix. The moved directrix states its
-                // spline in `u`, and the evaluator has no point outside the
-                // stated `u` interval. A solved cache with its fit tolerance
-                // stays the carrier: it states its own period and tolerance.
                 let procedural = procedural?;
                 let cached = matches!(
                     &surface.geometry,

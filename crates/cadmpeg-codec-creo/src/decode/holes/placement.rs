@@ -14,11 +14,6 @@ const EPS_AXIS_COMPONENT: f64 = 1.0e-9;
 const EPS_CENTER_AGREEMENT: f64 = 1.0e-9;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 
-/// Signed offsets of an extrusion's bottom and top from its section plane, along the
-/// section normal.
-///
-/// The interval is not degenerate (`lower < upper`), and has a finite length
-/// `upper - lower`, so both offsets are finite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::decode) struct ExtrusionSpan {
     lower: f64,

@@ -53,7 +53,6 @@ fn two_turns_of_one_circle_are_different_ranges() {
         )
         .expect("circle"),
     );
-    // Both turns start and end at the same point.
     let points = Some(on_axis([1.0, 1.0]));
     assert_eq!(
         agreed_on(&circle, &[([0.0, TAU], points), ([TAU, 2.0 * TAU], points)]),

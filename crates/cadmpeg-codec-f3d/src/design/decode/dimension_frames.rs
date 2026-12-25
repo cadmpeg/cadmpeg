@@ -278,7 +278,6 @@ pub(crate) fn decode_dimension_recipe_records(
 pub(super) struct AdjacentRecipes {
     pub(super) first_record_index: u32,
     pub(super) count: u32,
-    /// Length of the two reference runs that list the records.
     len: usize,
 }
 
@@ -571,12 +570,10 @@ fn decode_grouped_recipe_references(
     }
 }
 
-/// Whether `prefix` is a paired recipe prefix whose operands read.
 pub(in crate::design) fn is_paired_recipe_reference_frame(prefix: &[u8]) -> bool {
     recipe_prefix_form(prefix) == Some(2) && !decode_paired_recipe_references(prefix, 0).is_empty()
 }
 
-/// Whether `prefix` is a grouped recipe prefix whose operands read.
 pub(crate) fn is_grouped_recipe_reference_frame(prefix: &[u8]) -> bool {
     recipe_prefix_form(prefix)
         .filter(|groups| *groups >= 4)
@@ -589,7 +586,6 @@ pub(crate) fn is_standard_recipe_reference_frame(prefix: &[u8]) -> bool {
     recipe_prefix_form(prefix) == Some(STANDARD_PREFIX_FORM)
 }
 
-/// The form word of a recipe prefix that no other recipe record precedes.
 fn recipe_prefix_form(prefix: &[u8]) -> Option<u32> {
     let headed = prefix
         .get(..10)
@@ -832,7 +828,6 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
 pub(crate) struct RecipeTags<'a> {
     by_reference: crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
     discriminated: HashSet<&'a str>,
-    /// The tags of the bodies outside the current model, if any.
     past: Option<Box<RecipeTags<'a>>>,
 }
 
@@ -886,16 +881,10 @@ impl<'a> RecipeTags<'a> {
         self.by_reference.get(&id).into_iter().flatten().copied()
     }
 
-    /// The tags of the current bodies, then those of the bodies outside the
-    /// current model.
     pub(crate) fn current_then_past(&self) -> impl Iterator<Item = &Self> {
         std::iter::once(self).chain(self.past.as_deref())
     }
 
-    /// The active faces that the recipe of `owner` with the Design reference
-    /// `id` and the bound prefix `names` joins by that reference alone. The
-    /// attributes with a nonzero discriminator supply faces only where no
-    /// other attribute does, and then the faces that `names` select.
     pub(crate) fn recipe_faces(
         &self,
         id: i64,
@@ -905,7 +894,6 @@ impl<'a> RecipeTags<'a> {
         self.recipe_faces_where(id, names, owner, |_| true)
     }
 
-    /// [`Self::recipe_faces`] of the tags that `admits` holds for.
     pub(crate) fn recipe_faces_where(
         &self,
         id: i64,
@@ -936,10 +924,6 @@ impl<'a> RecipeTags<'a> {
         faces
     }
 
-    /// The tags that answer the recipe operand `owner` with the prefix `names`
-    /// and the recipe reference `recipe`: those of the current bodies, or
-    /// those of the bodies outside the current model where only they answer.
-    /// The names answer before the recipe reference alone does.
     pub(crate) fn answering<'t>(
         &'t self,
         owner: &str,
@@ -1173,8 +1157,6 @@ pub(super) fn contiguous_i32_program(bytes: &[u8], start: usize, end: usize) -> 
     Some(program)
 }
 
-/// Decode paired typed sketch loci nested immediately after dimensional
-/// parameter-companion prefixes.
 pub(crate) fn decode_dimension_locus_pairs(
     inputs: &DimensionDecodeInputs<'_>,
 ) -> Result<Vec<DesignDimensionLocusPair>, CodecError> {
@@ -1475,8 +1457,6 @@ fn parse_dimension_locus_pair(
     .ok()
 }
 
-/// Decode dimension frames whose ordered operand run contains a null record
-/// reference followed by one typed sketch-geometry reference.
 pub(crate) fn decode_dimension_null_locus_pairs(
     inputs: &DimensionDecodeInputs<'_>,
     pairs: &[DesignDimensionLocusPair],
@@ -2188,8 +2168,6 @@ fn parse_dimension_presentation_frame(
     })
 }
 
-/// Decode counted typed sketch loci nested immediately after dimensional
-/// parameter-companion prefixes.
 pub(crate) fn decode_dimension_locus_groups(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -2260,9 +2238,7 @@ fn find_dimension_locus_groups(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MemberOf {
-    /// One scope record index lists the record.
     One(u32),
-    /// Two or more distinct scope record indices list the record.
     Several,
 }
 
@@ -2276,18 +2252,12 @@ fn companion_interval_passes(parameter: &DesignParameter) -> bool {
 }
 
 pub(crate) struct CompanionBounds<'a> {
-    /// Scope record index of the first owner with each (stream, record index).
     owner_scopes: HashMap<(&'a str, u32), u32>,
-    /// Sorted offsets of owner and parameter records, and of the scope records
-    /// that are not in `passed_scopes`.
     record_offsets: HashMap<&'a str, Vec<usize>>,
-    /// Sorted offsets of the parameters that a companion interval passes.
     passed_parameters: HashMap<&'a str, Vec<usize>>,
     /// Sorted offsets of the Position scopes without ordered references, which
     /// every interval passes (f3d-open-items.md DR-4471).
     passed_scopes: HashMap<&'a str, Vec<usize>>,
-    /// Record headers that a scope lists as a reference member, sorted by
-    /// offset.
     member_headers: HashMap<&'a str, Vec<(usize, MemberOf)>>,
 }
 
@@ -2418,10 +2388,6 @@ impl<'a> CompanionBounds<'a> {
             })
     }
 
-    /// The byte interval `companion` owns: from its payload to the next owner,
-    /// parameter, or scope record, or to the next reference member of a scope
-    /// other than the companion's owning scope. The interval passes the
-    /// parameters of `passed_parameters` and the scopes of `passed_scopes`.
     pub(super) fn interval(
         &self,
         companion: &DesignParameterCompanion,

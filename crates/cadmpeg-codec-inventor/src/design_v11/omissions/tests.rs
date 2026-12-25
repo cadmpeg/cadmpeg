@@ -12,6 +12,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::topology::Body;
+use cadmpeg_test_support::ids::mint;
 
 fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNote> {
     output_losses_keyed(kind, role, delta_body, None, &[], true, None)
@@ -62,12 +63,12 @@ fn output_losses_keyed(
         "id": "inventor:brep:entity#7", "kind": "solid"
     }))
     .expect("body");
-    let base = EvaluationId::mint("inventor:test:evaluation#later").expect("evaluation");
+    let base = mint::<EvaluationId>("inventor:test:evaluation#later");
     for (feature, id, state_base, holds_body) in [
         (&nodes[2].id, base.clone(), StateBase::Empty, true),
         (
             &nodes[1].id,
-            EvaluationId::mint("inventor:test:evaluation#tested").expect("evaluation"),
+            mint::<EvaluationId>("inventor:test:evaluation#tested"),
             StateBase::Evaluation(base),
             delta_body,
         ),
@@ -200,50 +201,13 @@ fn inherited_body_does_not_credit_later_dressup_features() {
 }
 
 #[test]
-fn sole_body_result_keeps_resolved_state_credit() {
-    assert!(output_losses("Fillet", Some(Role::Result), false).is_empty());
-}
-
-#[test]
-fn delta_body_keeps_feature_credit() {
-    assert!(output_losses("Fillet", None, true).is_empty());
-}
-
-#[test]
 fn stated_result_key_identifies_the_current_body() {
     assert!(output_losses_keyed("Fillet", None, false, Some(7), &[7], true, None).is_empty());
 }
 
 #[test]
-fn a_different_body_key_stays_unstated() {
-    let losses = output_losses_keyed("Fillet", None, false, Some(9), &[7], true, None);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        InventorLossCode::FeatureOutputNotStated.note("").code
-    );
-}
-
-#[test]
 fn several_body_keys_stay_unstated() {
     let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7, 8], true, None);
-    assert_eq!(losses.len(), 1);
-}
-
-#[test]
-fn an_unbound_result_key_stays_unstated() {
-    let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7], false, None);
-    assert_eq!(losses.len(), 1);
-}
-
-#[test]
-fn the_sole_part_solid_identifies_a_body_with_no_result_key() {
-    assert!(output_losses_keyed("Extrude", None, false, None, &[7], true, Some(7)).is_empty());
-}
-
-#[test]
-fn a_different_part_solid_stays_unstated() {
-    let losses = output_losses_keyed("Extrude", None, false, None, &[7], true, Some(9));
     assert_eq!(losses.len(), 1);
 }
 

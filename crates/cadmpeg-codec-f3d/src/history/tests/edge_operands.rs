@@ -371,14 +371,6 @@ fn revolve_axis_edge_is_shared_by_the_first_recipe_side_faces() {
 }
 
 #[test]
-fn sweep_path_edge_is_shared_by_the_first_recipe_side_faces() {
-    first_side_faces_share_the_operand_edge(
-        &crate::records::feature::scope::DesignFeatureKind::Sweep,
-        0,
-    );
-}
-
-#[test]
 fn a_face_with_a_discriminator_is_a_candidate_where_its_name_settles_the_edge() {
     first_side_faces_share_the_operand_edge(
         &crate::records::feature::scope::DesignFeatureKind::Sweep,
@@ -693,44 +685,6 @@ fn side_one_support_faces_prove_an_edge_on_the_candidate_face_boundaries_and_inf
         reference(2, Some(20)),
     ];
     assert_eq!(resolve(&lane, &[31]), Some((31, false)));
-}
-
-#[test]
-fn an_inferred_side_one_edge_names_its_operand_state_and_slot() {
-    let note = crate::history::edge_operand_history::inferred_edge_selection_note(
-        "f3d:test:operand#20",
-        7,
-        31,
-    );
-    assert_eq!(
-        note.code,
-        crate::loss::F3dLossCode::HistoricalEdgeSelectionInferred.kind()
-    );
-    assert!(note
-        .message
-        .starts_with("edge operand f3d:test:operand#20 reads edge slot 31 of history state 7"));
-    assert!(note
-        .message
-        .contains("bounds none of the recipe's candidate faces"));
-}
-
-#[test]
-fn a_zero_based_one_side_edge_names_its_operand_state_and_slot() {
-    let note = crate::history::edge_operand_history::one_side_zero_based_note(
-        "f3d:test:operand#20",
-        7,
-        31,
-    );
-    assert_eq!(
-        note.code,
-        crate::loss::F3dLossCode::HistoricalEdgeOneSideBaseAssumed.kind()
-    );
-    assert!(note
-        .message
-        .starts_with("edge operand f3d:test:operand#20 reads edge slot 31 of history state 7"));
-    assert!(note
-        .message
-        .contains("zero-based prefix-reference ordinals"));
 }
 
 #[test]

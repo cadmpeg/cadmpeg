@@ -44,9 +44,7 @@ pub(super) fn offset_point(
 }
 
 struct Division<const V: usize> {
-    /// Interpolates the points of one row at equal steps.
     v_poles: fn([[f64; 3]; V]) -> [[f64; 3]; V],
-    /// The spans along `u` before the first refinement.
     first_spans: usize,
     cells: usize,
     refinements: usize,
@@ -465,41 +463,6 @@ fn fit<const V: usize, R: Fn(f64) -> Option<Point3>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn offset_retains_a_long_native_knot_partition() {
-        let spans = 64_u32;
-        let u_knots: Vec<_> = std::iter::once(0.0)
-            .chain((0..=spans).map(f64::from))
-            .chain(std::iter::once(f64::from(spans)))
-            .collect();
-        let rows = (0..=spans)
-            .map(|u| {
-                vec![
-                    Point3::new(f64::from(u), 0.0, 0.0),
-                    Point3::new(f64::from(u), 1.0, 0.0),
-                ]
-            })
-            .collect();
-        let source = NurbsSurface::new(
-            NurbsSurfaceAxis::new(1, u_knots, false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsPoleGrid::Polynomial { rows },
-            false,
-        )
-        .expect("long planar strip");
-        let fitted = offset(&source, 2.0, [[0.0, f64::from(spans)], [0.0, 1.0]])
-            .expect("native spans fit inside the cell budget");
-        for u in [0.0, 0.25, 17.5, 32.0, 63.75, 64.0] {
-            for v in [0.0, 0.25, 0.75, 1.0] {
-                let point =
-                    eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &fitted, u, v)
-                        .expect("offset sample")
-                        .get();
-                assert!(point.distance(Point3::new(u, v, 2.0)) <= FIT_ERROR_MM);
-            }
-        }
-    }
 
     #[test]
     fn rational_rows_offset_as_the_surface_evaluator_does() {

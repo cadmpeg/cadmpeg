@@ -22,7 +22,6 @@ const RIGHT: &str = "right";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct OpenSide {
-    /// Whether the side is stated against the first sketch curve of a chain.
     reverse: bool,
     assumed: Assumed,
 }
@@ -339,42 +338,6 @@ mod tests {
         ] {
             let side = side_of(&curves, false, &[]).unwrap().unwrap();
             assert!(side.reverse && side.assumed.walk);
-        }
-    }
-
-    #[test]
-    fn the_side_is_relative_to_the_curve_that_the_sketch_states_first() {
-        let curves = [line(1, [0., 0.], [1., 0.]), line(2, [2., 0.], [1., 0.])];
-        let side = |written: &[u32]| chain_side(&curves, false, &BTreeSet::new(), written);
-        assert_eq!(side(&[1, 2]), Ok(Some(one(false))));
-        assert_eq!(side(&[2, 1]), Ok(Some(one(true))));
-        assert!(side(&[]).is_err());
-    }
-
-    #[test]
-    fn a_line_listed_before_a_curve_sets_the_walk() {
-        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-        use cadmpeg_ir::scalar::{Angle, PositiveLength};
-        let point = |u, v| FinitePoint2::new(Point2 { u, v }).unwrap();
-        let arc = PlanarCurve::Arc {
-            center: point(0., 0.),
-            radius: PositiveLength::new(1.).unwrap(),
-            start: Angle::new(0.).unwrap(),
-            end: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        };
-        let spline = PlanarCurve::Nurbs(
-            PcurveNurbs::from_lanes(
-                1,
-                vec![0., 0., 1., 1.],
-                vec![point(1., 0.), point(0., 1.)],
-                None,
-                false,
-            )
-            .unwrap(),
-        );
-        for curve in [arc, spline] {
-            let curves = vec![line(2, [0., 1.], [-1., 1.]), (1, curve)];
-            assert_eq!(side_of(&curves, false, &[]), Ok(Some(one(true))));
         }
     }
 

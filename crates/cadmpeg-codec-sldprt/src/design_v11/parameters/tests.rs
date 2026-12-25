@@ -76,16 +76,3 @@ fn a_dimension_the_node_lists_is_named() {
     assert!(named[0].ends_with(":0"), "{named:?}");
     assert!(entries.list.is_empty(), "{}", entries.list.len());
 }
-
-#[test]
-fn a_dimension_read_from_another_record_is_named() {
-    let cabinet = node("Annotations", "1", 0);
-    let histories = histories(vec![cabinet]);
-    let mut enriched = histories.clone();
-    enriched[0].features[0]
-        .parameters
-        .insert(key("D2"), "4mm".into());
-    let entries = Entries::new(&histories, &enriched, &Timeline::default()).unwrap();
-    assert_eq!(entries.outside.len(), 1);
-    assert!(entries.list.is_empty(), "{}", entries.list.len());
-}

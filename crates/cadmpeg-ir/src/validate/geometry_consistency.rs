@@ -121,8 +121,6 @@ impl<P: EvaluationWork> PassEvaluator<'_, '_, P> {
     }
 }
 
-/// The worse of two endpoint mismatches. A mismatch that is NaN states no
-/// comparison, and is the measure: `f64::max` would drop it.
 fn worse_mismatch(first: f64, second: f64) -> f64 {
     if first.is_nan() || second.is_nan() {
         f64::NAN
@@ -164,8 +162,6 @@ fn surface_cache_fit(index: &crate::index::ModelIndex<'_>, surface: &str) -> Opt
         .map(FitTolerance::get)
 }
 
-/// A surface curve states its fit tolerance as a scalar or as an ASM
-/// cache-first tail. Both at once are two homes for one fact.
 pub(super) fn check_surface_curve_fit_home(ir: &CadIr, findings: &mut Vec<Finding>) {
     for procedural in &ir.geometry.procedural_curves {
         let crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
@@ -467,13 +463,7 @@ pub(super) fn check_procedural_support_consistency(
 
 #[derive(Clone, Copy)]
 struct SideAllowance {
-    /// The decoder's bound: the binding allowance of the solved cache,
-    /// widened per side by the support surface's.
     binding: f64,
-    /// Where validation compares, the fit tolerance of the cache that the
-    /// contract's endpoints and the construction witness are each evaluated
-    /// through. Validation takes the larger of part 10's coincidence
-    /// allowance and the decoder's bound.
     fits: Option<[Option<f64>; 2]>,
 }
 
@@ -813,8 +803,6 @@ pub(super) fn vertexless_edge_on_open_carrier(
     )
 }
 
-/// A vertex at one end of a comparison: its distance from the position part
-/// 10 compares it with, and the allowance there.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ComparedEnd<'ir> {
     pub(crate) vertex: &'ir str,
@@ -825,13 +813,9 @@ pub(crate) struct ComparedEnd<'ir> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ComparedCarrier<'ir> {
     Curve(&'ir crate::geometry::Curve),
-    /// The geometry of the surface of the id.
     Surface(&'ir str, &'ir SurfaceGeometry),
 }
 
-/// One comparison of part 10 between the two vertices of an edge and the
-/// positions a carrier gives them: an edge's curve ends, a coedge's use-curve
-/// ends, or a coedge's pcurve image on its face's surface.
 #[derive(Debug)]
 pub(crate) struct VertexComparison<'ir> {
     pub(crate) subject: &'ir str,
@@ -946,8 +930,6 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
         self.fits.get(curve.id.as_str()).copied().flatten()
     }
 
-    /// `curve` at `parameters` against the positions of `vertices`, with the
-    /// allowance of part 10 for an end of `edge`.
     fn measure(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1114,11 +1096,6 @@ pub fn edge_curve_misses(
     Ok(misses)
 }
 
-/// An edge's curve evaluated at its parameter range must land on the edge's
-/// start and end vertex positions within the topology tolerances or the
-/// evaluated curve cache's fit tolerance. An edge with no range on an open
-/// bounded curve must not have its start vertex at the curve's end and its end
-/// vertex at the curve's start.
 pub(super) fn check_edge_endpoint_consistency(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
@@ -1646,14 +1623,6 @@ fn compare_images<'ir>(
     Ok(())
 }
 
-/// Candidate pcurve intervals for an edge. Native pcurves can parameterize the
-/// same edge with the opposite sign, and a stored use interval can wrap a
-/// periodic pcurve's seam, so no single interval is authoritative. The stored
-/// range and the edge interval (in either sign) are candidates; the check takes
-/// the closest image. An untrimmed carrier domain is not an edge interval: the
-/// STEP edge may select any sub-interval of that carrier through its vertices.
-/// Such an interval is recovered independently from the shared 3D curve by
-/// `edge_pcurve_parameter_ranges`.
 fn pcurve_parameter_ranges(
     ctx: &DecodeContext<'_>,
     pcurve: &crate::geometry::pcurve::Pcurve,
@@ -1685,16 +1654,6 @@ struct SurfacePcurveContext<'index, 'model, P> {
     geometry: &'index SurfaceGeometry,
 }
 
-/// Recover an edge interval from its mapped pcurve when the STEP topology does
-/// not carry a usable parameter range. A declared range remains a candidate,
-/// but malformed exports can retain a stale range while the carrier still
-/// reaches the edge vertices on another interval. The 3D and surface-space
-/// carriers can use different native parameterizations, so solve the mapped
-/// pcurve at each vertex instead of copying a parameter from one carrier to
-/// the other. `tolerance` is the topology allowance used for this inverse;
-/// carrier fit tolerances are applied only after recovery. A direct conic
-/// solve remains as a fallback for surfaces without a usable mapped inverse.
-/// Several seeds preserve the correct branch for periodic carriers.
 fn edge_pcurve_parameter_ranges(
     ctx: &DecodeContext<'_>,
     context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,

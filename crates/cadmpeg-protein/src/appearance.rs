@@ -225,15 +225,9 @@ pub fn mark_mappings_inferred(
 }
 
 enum TextureAssetResult {
-    /// The record describes another asset type.
     NotTexture,
-    /// Every stated distance has a length unit.
     Usable(Box<TextureAsset>),
-    /// The source states distance units with no length conversion.
-    UnknownDistanceUnit {
-        /// Number of stated distance properties with unknown units.
-        count: usize,
-    },
+    UnknownDistanceUnit { count: usize },
 }
 
 fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecError> {

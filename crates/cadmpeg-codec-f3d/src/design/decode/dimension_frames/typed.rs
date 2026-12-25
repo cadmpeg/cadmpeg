@@ -54,15 +54,11 @@ fn is_source_kind_instance(source_kind: &str, kind: &str) -> bool {
 }
 
 struct StreamContext<'a> {
-    /// Type GUID of each registered record.
     record_types: crate::design::decode::meta::StreamTypes<'a>,
-    /// Type GUID of each class tag.
     class_types: HashMap<u32, &'a str>,
     null_locus: NullLocus,
     geometry_indices: &'a HashSet<u32>,
     sketch_entities: &'a HashSet<u32>,
-    /// Companion record and dimension parameter of each owner whose
-    /// parameter is a dimension.
     governed_owners: HashMap<u32, (u32, &'a DesignParameter)>,
 }
 

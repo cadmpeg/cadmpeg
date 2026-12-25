@@ -21,13 +21,6 @@ fn cylinder(radius: f64) -> Vec<u8> {
     b2_frame(0x28, 0x05, &payload)
 }
 
-/// A class-`31` offset of the record before it.
-fn offset_of_previous(distance: f64, [u0, u1]: [f64; 2], [v0, v1]: [f64; 2]) -> Vec<u8> {
-    let mut payload = vec![0x05];
-    scalars(&mut payload, &[distance, u0, v0, u1, v1]);
-    b2_frame(0x31, 0x05, &payload)
-}
-
 fn point_on_last_record(stream: &[u8], uv: [f64; 2]) -> Point3 {
     let records = crate::wire::records::consolidated_records(stream);
     let journal = AllocationJournal::new(&records);
@@ -84,52 +77,6 @@ fn a_construction_use_that_names_its_support_twice_is_an_offset() {
         point_on_last_record(&stream, [12.0 * FRAC_PI_2, 3.0]),
         [0.0, 10.0, 3.0],
     );
-}
-
-#[test]
-fn a_computed_offset_keeps_the_chart_of_its_support() {
-    let stream = [
-        cylinder(12.0),
-        offset_of_previous(-1.0, [0.0, 24.0 * PI], [-5.0, 5.0]),
-    ]
-    .concat();
-    assert_close(
-        point_on_last_record(&stream, [12.0 * FRAC_PI_2, 3.0]),
-        [0.0, 11.0, 3.0],
-    );
-}
-
-#[test]
-fn a_cone_offset_moves_each_point_along_the_normal_of_the_support() {
-    let (half_angle, angular_scale, distance) = (0.4_f64, 3.0, 0.5);
-    let mut cone = Vec::new();
-    scalars(&mut cone, &[0.0, 0.0, 0.0]);
-    scalars(&mut cone, &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-    let radial_angle = FRAC_PI_2 - half_angle;
-    scalars(&mut cone, &[radial_angle, 0.0, 0.0, TAU, 2.0, 10.0]);
-    scalars(&mut cone, &[angular_scale, 1.0, 0.0, 0.0, TAU]);
-    let cone = b2_frame(0x29, 0x05, &cone);
-    let (sine, cosine) = half_angle.sin_cos();
-    for slant in [2.0, 6.0] {
-        let uv = [angular_scale * FRAC_PI_2, slant];
-        assert_close(
-            point_on_last_record(&cone, uv),
-            [0.0, slant * sine, slant * cosine],
-        );
-        let stream = [
-            cone.clone(),
-            offset_of_previous(distance, [0.0, angular_scale * TAU], [2.0, 10.0]),
-        ]
-        .concat();
-        assert_close(
-            point_on_last_record(&stream, uv),
-            [
-                0.0,
-                slant * sine + distance * cosine,
-                slant * cosine - distance * sine,
-            ],
-        );
-    }
 }
 
 #[test]

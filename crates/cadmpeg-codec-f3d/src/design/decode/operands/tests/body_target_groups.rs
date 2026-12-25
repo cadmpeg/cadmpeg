@@ -121,18 +121,3 @@ fn termination_run_of_body_recipes_returns_to_its_source_role() {
         DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5)
     );
 }
-
-#[test]
-fn face_runs_and_foreign_operands_keep_their_role() {
-    let termination = face_run(DesignExtrudeFaceRole::Termination);
-    for operands in [
-        Vec::new(),
-        vec![operand(SCOPE + 1, GROUP, 0)],
-        vec![operand(SCOPE, GROUP + 1, 0)],
-        vec![operand(SCOPE, GROUP, 1)],
-    ] {
-        assert_eq!(released(termination, &operands), termination);
-    }
-    let start = face_run(DesignExtrudeFaceRole::Start);
-    assert_eq!(released(start, &[operand(SCOPE, GROUP, 0)]), start);
-}

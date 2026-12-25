@@ -88,8 +88,6 @@ impl FreeEdge {
         self.edge.param_range()
     }
 
-    /// Adds the records to the model, and their Directory entry to
-    /// `sequences`.
     pub(super) fn push(self, ir: &mut CadIr, sequences: &mut SourceSequences) -> EdgeId {
         for (point, vertex) in std::iter::once(self.start).chain(self.end) {
             sequences.record_point(&point.id, &self.stem);
@@ -103,6 +101,3 @@ impl FreeEdge {
         id
     }
 }
-
-#[cfg(test)]
-mod tests;

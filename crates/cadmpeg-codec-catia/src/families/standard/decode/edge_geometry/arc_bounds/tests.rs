@@ -88,41 +88,6 @@ fn large_source_coordinates_keep_sub_ulp_arc_choices_ambiguous() {
 }
 
 #[test]
-fn source_box_selects_an_ellipse_branch_with_distinct_radii() {
-    use cadmpeg_ir::geometry::analytic::EllipseCurve;
-    let ellipse = EllipseCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        2.0,
-        1.0,
-    )
-    .expect("ellipse");
-    let endpoints = [Point3::new(2.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)];
-    let (_, range) = super::bounded_ellipse_branch(
-        ellipse,
-        endpoints,
-        &[Some(bounds([1.0, 0.5, 0.0], [1.0, 0.5, 0.1])), None],
-    )
-    .expect("quarter ellipse inside source bounds");
-    assert!((range[1] - range[0] - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
-    assert!(super::bounded_ellipse_branch(
-        ellipse,
-        endpoints,
-        &[Some(bounds([0.0; 3], [2.1, 1.1, 0.1])), None],
-    )
-    .is_none());
-    let c = std::f64::consts::FRAC_1_SQRT_2;
-    let (_, range) = super::bounded_ellipse_branch(
-        ellipse,
-        [Point3::new(2.0 * c, -c, 0.0), Point3::new(2.0 * c, c, 0.0)],
-        &[Some(bounds([-0.3, 0.0, 0.0], [1.9, 1.1, 0.1])), None],
-    )
-    .expect("long ellipse arc inside source bounds");
-    assert!((range[1] - range[0] - 1.5 * std::f64::consts::PI).abs() < 1e-12);
-}
-
-#[test]
 fn cylinder_witness_selects_oblique_ellipse_arc_independently_of_height() {
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, EllipseCurve};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};

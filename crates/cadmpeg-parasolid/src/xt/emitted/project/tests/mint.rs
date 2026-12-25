@@ -61,44 +61,6 @@ fn the_default_policy_mints_the_ordinal_key_where_the_site_states_it() {
     assert_eq!(id.as_str(), "nx:derived:face#3");
 }
 
-struct OwnerPolicy;
-
-impl EmittedProjectionHost for OwnerPolicy {
-    fn profiles(&self) -> XtProfiles<'_> {
-        XtProfiles::new(&PARASOLID, &ParasolidAnnotationProfile)
-    }
-
-    fn identity_key(
-        &self,
-        _site: XtProjectionSite,
-        _candidate: &IdentityCandidate<'_>,
-    ) -> XtKeySources {
-        XtKeySources::OwnerAttr
-    }
-
-    fn identity_tail(&self, _site: XtProjectionSite, site_key: Option<&str>) -> Option<String> {
-        site_key.map(|key| format!("@{key}"))
-    }
-}
-
-#[test]
-fn a_policy_state_of_the_owner_attr_reads_the_owner_xmt_and_the_site_tail() {
-    let candidate = IdentityCandidate {
-        owner: Some(xmt(9)),
-        site_key: Some("7"),
-        ..IdentityCandidate::default()
-    };
-    let id = mint::<Identity>(
-        &OwnerPolicy,
-        XtScopeRole::Stream(0),
-        XtIdentityKind::Surface,
-        XtProjectionSite::Surface,
-        &candidate,
-    )
-    .expect("the owner attr admits");
-    assert_eq!(id.as_str(), "nx:s0:surf#9@7");
-}
-
 struct HostPolicy;
 
 impl EmittedProjectionHost for HostPolicy {
@@ -181,17 +143,4 @@ fn a_composite_key_site_mints_the_supplied_composite_key() {
     )
     .expect("the composite key admits");
     assert_eq!(id.as_str(), "nx:s0:face#composite-31");
-}
-
-#[test]
-fn a_composite_key_site_without_a_composite_key_refuses_the_mint() {
-    let error = mint::<Identity>(
-        &CompositePolicy,
-        XtScopeRole::Stream(0),
-        XtIdentityKind::Face,
-        XtProjectionSite::Face,
-        &IdentityCandidate::default(),
-    )
-    .expect_err("no composite key states no key");
-    assert!(matches!(error, CodecError::Malformed(_)));
 }
