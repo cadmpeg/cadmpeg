@@ -2,7 +2,7 @@
 //! Revolutions in the v11 design layer (§6.3).
 
 use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionInput, InputReference, Relation, Subject,
+    AxisValue, Construction, ConstructionInput, InputReference,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -14,7 +14,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, NonZeroAngle};
 use cadmpeg_ir::Exactness;
 
-use super::body::{input, output, Source};
+use super::body::{output, Source};
 use super::extrude::{body_form, plane, profile, profile_place, targets};
 use super::read::Read;
 use crate::loss::F3dLossCode;
@@ -32,10 +32,7 @@ pub(super) fn revolve(
 ) -> FeatureOperation {
     let mut profile = profile(source);
     let axis = source.group(DesignOperandRole::ROLE_0X21);
-    let mut line = input(
-        source.members(axis, "the axis selection"),
-        Some((Subject::Whole, Relation::Coincident)),
-    );
+    let mut line = ConstructionInput::coincident(source.members(axis, "the axis selection"));
     let selected = source.scope.swept_selection.as_ref();
     let axis = selected.and_then(|selected| selected.axis.clone());
     let sense = selected.and_then(|selected| selected.axis_sense);
@@ -190,10 +187,7 @@ fn span(
             }
         },
     };
-    Span::Between {
-        start: Box::new(start),
-        end: Box::new(end),
-    }
+    Span::between(start, end)
 }
 
 /// Charge the work plane that the sole member of `group` names.

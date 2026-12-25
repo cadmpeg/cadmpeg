@@ -5,6 +5,7 @@ use super::*;
 mod absent_curves;
 mod compact_binding;
 mod compact_exterior;
+mod kind_zero_rings;
 mod lengthened_lines;
 mod lost_member_binding;
 mod own_rings;

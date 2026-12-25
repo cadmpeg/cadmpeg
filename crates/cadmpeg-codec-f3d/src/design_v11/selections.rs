@@ -9,15 +9,7 @@ use cadmpeg_ir::design::selection::{
 pub(super) type Projected<T> = Result<T, &'static str>;
 
 pub(super) fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(target)
 }
 
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Projected<Selection<O>> {

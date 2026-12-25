@@ -843,7 +843,7 @@ fn guid_ascii_round_trips_in_mixed_endian_order() {
         ]
     );
     assert_eq!(
-        super::monikers::format_guid(&binary),
+        cadmpeg_core::text::stored_guid_text(binary),
         "23f3dcc5-ff10-49ee-b6c8-7c961d9168ed"
     );
     assert!(super::monikers::parse_guid_ascii(b"not-a-guid").is_none());

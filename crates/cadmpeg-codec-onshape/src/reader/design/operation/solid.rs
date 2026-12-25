@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::Thicken;
 use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
 use cadmpeg_ir::design::options::Thickness;
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::reference::ReferenceRule;
@@ -219,7 +220,7 @@ fn mirror_plane_picks(
         .iter()
         .any(|candidate| candidate.id == feature_id)
     {
-        picks::pick(cadmpeg_ir::design::selection::PickTarget::Feature(
+        Picked::new(cadmpeg_ir::design::selection::PickTarget::Feature(
             cadmpeg_ir::design::ids::FeatureId::mint(feature_id)
                 .map_err(|_| "invalid mirror plane feature")?,
         ))

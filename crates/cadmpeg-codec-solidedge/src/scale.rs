@@ -101,18 +101,13 @@ pub(crate) fn project(
         }
         let picks = if let Some(key) = key {
             Members::new(vec![Picked {
-                target: PickTarget::Native { within: None },
-                context: None,
                 native: Some(cadmpeg_ir::design::names::NativeName {
                     codec: cadmpeg_ir::codec_id!("solidedge"),
                     value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(
                         key,
                     )]),
                 }),
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
+                ..Picked::new(PickTarget::Native { within: None })
             }])
             .map_or(Picks::Unread, Picks::Named)
         } else {

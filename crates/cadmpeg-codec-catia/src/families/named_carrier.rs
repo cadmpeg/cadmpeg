@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
@@ -97,7 +98,7 @@ pub(crate) fn named_carriers(
     if let Some(bytes) = data.get(segment.range()) {
         for at in memchr::memchr2_iter(0xe5, 0xb5, bytes) {
             if let Some((name, carrier)) = framed_carrier(bytes, at, names) {
-                admit(&mut found, name, carrier);
+                insert_consistent(&mut found, name, carrier);
             }
         }
     }
@@ -108,20 +109,13 @@ pub(crate) fn named_carriers(
         .collect();
     if !unframed.is_empty() {
         for (name, carrier) in consolidated_carriers(data, segment, &unframed) {
-            admit(&mut found, name, carrier);
+            insert_consistent(&mut found, name, carrier);
         }
     }
     found
         .into_iter()
         .filter_map(|(name, carrier)| Some((name, carrier?)))
         .collect()
-}
-
-fn admit(found: &mut HashMap<u32, Option<NamedCarrier>>, name: u32, carrier: NamedCarrier) {
-    found
-        .entry(name)
-        .and_modify(|stored| *stored = stored.filter(|stored| *stored == carrier))
-        .or_insert(Some(carrier));
 }
 
 /// The carrier of the E5 or B5 record at `at` when `names` holds its identity.
