@@ -3,15 +3,10 @@
 
 use super::*;
 use crate::design::profile_select::tests::after_state_picks::rectangle_cap;
-use crate::design::profile_select::{
-    bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
-};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
-    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
-};
+use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::loss::LossNote;
@@ -47,42 +42,12 @@ fn scope(ring: &[Member]) -> DesignParameterScope {
             })
         })
         .collect::<Vec<_>>();
-    let regions = [0, 1].map(|region| {
+    typed_region_scope(&[0, 1].map(|region| {
         json!({
             "region_ordinal": region, "hole": false, "member_count_offset": 340,
             "members": members.clone(),
         })
-    });
-    let operand: DesignSketchProfileOperand = json::from_value(json!({
-        "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
-        "class_tag": "343", "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
-        "asset_id_offset": 20, "entity_id": "Sketch_42", "entity_suffix": 42,
-        "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
-        "region_selection": {
-            "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
-            "regions": regions.to_vec(),
-            "companion_class_tag": "260", "companion_byte_offset": 700,
-        }
     }))
-    .unwrap();
-    let mut scope = DesignParameterScope::empty(
-        "stream:scope#7",
-        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
-            extrude_profile: Some(operand),
-            ..Default::default()
-        })),
-        7,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 124;
-            draft.paired_byte_offset = 124;
-            draft.history_state_id = Some(2);
-            draft.previous_history_state_id = Some(1);
-            draft.previous_history_state_id_offset = Some(78);
-        })
-        .unwrap();
-    scope
 }
 
 pub(super) struct Bound {
@@ -97,92 +62,17 @@ pub(super) fn bind(
     ring: &[Member],
     cap: bool,
 ) -> Bound {
-    let placements = [placement()];
-    let sketch_id = neutral_sketch_id(&placements[0]);
-    let curves = (1..)
-        .zip(shapes)
-        .map(|(record, (id, _))| stream_sketch_curve(record, *id, 0))
-        .collect::<Vec<_>>();
-    let entities = shapes
-        .iter()
-        .map(|(id, geometry)| {
-            SketchEntity::new(
-                neutral_sketch_curve_id(&sketch_id, *id, 0),
-                sketch_id.clone(),
-                geometry.clone(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let sketches = [Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        visible: None,
-        native_ref: None,
-        frame: crate::design::test_support::sketch_frame(),
-        origin: None,
-        profiles: vec![profile
-            .iter()
-            .map(|id| SketchEntityUse {
-                entity: neutral_sketch_curve_id(&sketch_id, *id, 0),
-                reversed: false,
-            })
-            .collect()],
-    }];
     let mut topology = AsmHistoricalTopology::default();
     if cap {
         rectangle_cap(&mut topology, 100, 0.0, 2.0);
     }
     let mut state = crate::test_support::history::linked_state(2, None);
     state.1 = Some(topology);
-    let histories = [crate::test_support::history::history(
-        "stream:history".into(),
-        0,
-        None,
-        false,
-        vec![state],
-    )];
-    let scope = scope(ring);
-    let mut extrusion = crate::test_support::extrusion::new_body(
-        &scope,
-        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)),
-    );
-    let work = ProfileGeometryWork::new();
-    let losses = crate::test_support::with_decode_context(|ctx| {
-        bind_extrude_profile_selections(
-            std::slice::from_mut(&mut extrusion),
-            &ExtrudeBindInputs {
-                groups: &[],
-                members: &[],
-                sketches: &sketches,
-                curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &placements,
-                    curve_identities: &curves,
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
-                },
-                resolution: ExtrudeProfileResolution {
-                    entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_entities: &[],
-                    histories: &histories,
-                    scope_histories: &HashMap::new(),
-                    linear_tolerance: 1.0e-7,
-                    angular_tolerance: 1.0e-9,
-                    profile_work: &work,
-                    ctx,
-                },
-            },
-        )
-    })
-    .unwrap();
+    let (profile, inferred, losses) =
+        bind_typed_region(shapes, profile, vec![state], &scope(ring), None, 1.0e-7);
     Bound {
-        profile: extrusion.profile,
-        inferred: extrusion.inferred,
+        profile,
+        inferred,
         losses,
     }
 }

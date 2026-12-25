@@ -39,43 +39,16 @@ use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 
 fn body_recipe(record: u32, ordinal: u32, body_slot: Option<i64>) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
-        id: format!("{STREAM}:design-body-recipe-operand#{record}"),
-        scope_record_index: SCOPE,
         owner: DesignOperandOwner::ScopeReference {
             scope_reference_ordinal: ordinal,
         },
-        record_index: record,
-        byte_offset: 0,
-        class_tag: "312".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        asset_id_offset: 56,
-        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        context_id_offset: 132,
-        selector_tail: None,
         references: vec![DesignBodyRecipeReference {
-            design_reference: 301,
-            design_reference_offset: 25,
-            form: 33,
-            form_offset: 33,
-            candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
             preceding_body_slots: body_slot.into_iter().collect(),
+            ..crate::design::test_support::body_recipe_reference(301, 33)
         }],
-        nested_record_index: u64::from(record + 3),
-        nested_record_index_offset: 38,
-        recipe_id: format!("{STREAM}:recipe#{record}"),
-        resolved_face_slot: None,
         resolved_body_state_id: Some(1),
         resolved_body_slot: body_slot,
-        resolved_body_face_slots: Vec::new(),
-        next_record_index: record + 4,
-        next_byte_offset: 300,
+        ..crate::design::test_support::body_recipe_operand_draft(STREAM, SCOPE, record)
     })
     .unwrap()
 }

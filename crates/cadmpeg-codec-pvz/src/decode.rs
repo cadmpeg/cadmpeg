@@ -15,7 +15,7 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, StreamHandle};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, EntityRewrite, SourceMeta, Topology};
+use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::report::decode::DecodeTransfer;
@@ -310,7 +310,8 @@ fn exact_geometry(
     })?;
     match emitted {
         Ok(bodies) => {
-            ir.geometry.extend_rewritten(geometry, &mut Unchanged)?;
+            // The identities are scoped by geometry member.
+            ir.geometry.append(geometry);
             annotations.append(builder.build())?;
             losses.extend(notes);
             Ok(bodies)
@@ -331,19 +332,6 @@ fn exact_geometry(
             )?);
             Ok(Vec::new())
         }
-    }
-}
-
-struct Unchanged;
-
-impl EntityRewrite for Unchanged {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, CodecError> {
-        Ok(entity)
     }
 }
 

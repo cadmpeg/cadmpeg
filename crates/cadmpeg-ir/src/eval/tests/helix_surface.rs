@@ -172,6 +172,44 @@ fn linear_helix_surface_has_its_point_and_partials() {
 }
 
 #[test]
+fn settled_circular_helix_surface_has_its_point_and_partials() {
+    let turn = 3.0 / std::f64::consts::TAU;
+    let half_root = 3.0_f64.sqrt() / 2.0;
+    let u = std::f64::consts::FRAC_PI_3;
+    let circle = HelixSurfaceProfile::Circle(
+        HelixCircleProfile::try_new(0.0, 0.5).expect("admitted circle"),
+    );
+    // handedness, point, du, dv
+    for (handedness, expected, du, dv) in [
+        (
+            1.0,
+            Point3::new(1.0, -0.25, 3.75 + 0.5 * half_root),
+            Vector3::new(0.0, 0.5 * half_root, 0.25),
+            Vector3::new(-1.75, 0.0, turn),
+        ),
+        (
+            -1.0,
+            Point3::new(1.0, -3.75, 3.75 + 0.5 * half_root),
+            Vector3::new(0.0, -0.5 * half_root, 0.25),
+            Vector3::new(-1.75, 0.0, turn),
+        ),
+    ] {
+        let (ir, surface, offset) = model(construction(handedness, 0.0, circle), None);
+        let index = ModelIndex::build(&ir);
+        assert!(point(&index, &surface, u, T).distance(expected) <= EPS_EXACT);
+        let partials =
+            model_surface_partials_by_id(EvaluationAdmission::Standard, &index, &surface, u, T)
+                .expect("circular helix surface partials");
+        assert_vector(partials.du.get(), du, EPS_EXACT);
+        assert_vector(partials.dv.get(), dv, EPS_EXACT);
+        for surface in [&surface, &offset] {
+            assert_partials_match_differences(&index, surface, u, T);
+            assert_partials_match_differences(&index, surface, 2.5, 4.0);
+        }
+    }
+}
+
+#[test]
 fn helix_surfaces_without_a_chart_have_no_value() {
     let circle = HelixSurfaceProfile::Circle(
         HelixCircleProfile::try_new(std::f64::consts::PI, 0.5).expect("admitted circle"),

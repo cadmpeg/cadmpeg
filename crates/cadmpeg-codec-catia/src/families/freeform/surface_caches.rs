@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit, WorkBudget};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::document::CadIr;
@@ -31,7 +32,7 @@ use super::owned_patch::surface_fit;
 use super::standard_carriers::rolling_ball_form;
 use crate::edge_sections::support::Support;
 use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL;
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::places::first_by_id;
 
 const EDGE_STEPS: u32 = 8;
@@ -138,7 +139,7 @@ pub(crate) fn complete(
                     "{} face(s) use a construction that has no NURBS cache within \
                      {LARGEST_FIT_MM} mm; the construction states the surface: {}.",
                     left.len(),
-                    identity_statement(&left)
+                    NamedCount::of(&left)
                 ))
                 .with_count(u64_from_index(left.len())),
         );

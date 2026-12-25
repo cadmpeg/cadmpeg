@@ -2,6 +2,7 @@
 //! `IronCAD` scene decode.
 
 use cadmpeg_asm::brep::annotations::annotate;
+use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
@@ -468,7 +469,7 @@ fn acis_body<'a>(
     let carrier = format!("{BREP_DATA}/record {ordinal}");
     if !record.follows_node {
         losses.push(feature_shape(&carrier));
-        return retain(ctx, record, ordinal, bodies);
+        return retain(ctx, record, ordinal, ArenaClass::Design, bodies);
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
     let mut cause = Cause::Undecoded;
@@ -511,7 +512,7 @@ fn acis_body<'a>(
         );
     }
     if retained {
-        retain(ctx, record, ordinal, bodies)?;
+        retain(ctx, record, ordinal, ArenaClass::Model, bodies)?;
     }
     Ok(())
 }
@@ -526,7 +527,7 @@ fn parasolid_body<'a>(
     let carrier = format!("{BREP_DATA}/record {ordinal}");
     if !record.follows_node {
         losses.push(feature_shape(&carrier));
-        return retain(ctx, record, ordinal, bodies);
+        return retain(ctx, record, ordinal, ArenaClass::Design, bodies);
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
     let part = kernel_part(record, ordinal);
@@ -562,7 +563,9 @@ fn settle(
             || match body {
                 PendingBody::Acis { brep, retained } => match namespace {
                     Some(namespace) => {
-                        acis::qualify(ctx, *brep, namespace).map(|brep| PendingBody::Acis {
+                        let brep =
+                            Qualifier::new(acis::ID_FORMAT, namespace).qualify(ctx, *brep)?;
+                        Ok(PendingBody::Acis {
                             brep: Box::new(brep),
                             retained,
                         })
@@ -1087,24 +1090,25 @@ fn unit_losses(scene: units::SceneUnits, losses: &mut Vec<LossNote>) -> Option<U
     scene.units
 }
 
+/// Retains the kernel bytes of `record` as a native record that holds content
+/// of `class` undecoded.
 fn retain(
     ctx: &DecodeContext<'_>,
     record: &KernelRecord<'_>,
     ordinal: usize,
+    class: ArenaClass,
     bodies: &mut Bodies<'_>,
 ) -> Result<(), CodecError> {
-    let bytes = record.bytes.window();
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
-        "IronCAD kernel record",
-    )?;
-    bodies.retained.push(UnknownRecord::retained(
-        UnknownId::mint(format!("ironcad:source:kernel-record#{ordinal}"))
-            .map_err(CodecError::malformed)?,
-        cadmpeg_core::decode::u64_from_index(record.bytes.start()),
-        bytes.to_vec(),
-        Vec::new(),
-    ));
+    bodies.retained.push(
+        UnknownRecord::retained(
+            UnknownId::mint(format!("ironcad:source:kernel-record#{ordinal}"))
+                .map_err(CodecError::malformed)?,
+            cadmpeg_core::decode::u64_from_index(record.bytes.start()),
+            ctx.retained_copy(record.bytes.window(), "IronCAD kernel record")?,
+            Vec::new(),
+        )
+        .with_untyped([class]),
+    );
     Ok(())
 }
 

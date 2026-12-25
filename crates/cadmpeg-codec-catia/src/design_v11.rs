@@ -7,6 +7,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -23,7 +24,7 @@ use crate::container::scene_tree::Symbol;
 use crate::decode::ModelingGraphScope;
 use crate::families::stored_elements::StoredElement;
 use crate::formula::record::{Parameter, Program, Table};
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::naming_report::NamingReports;
 use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
@@ -314,7 +315,7 @@ fn stored_losses(ir: &CadIr, by_count: &[FeatureId]) -> Vec<LossNote> {
         code.note(format!(
             "{} {statement}: {}",
             features.len(),
-            identity_statement(&features),
+            NamedCount::of(&features),
         ))
     })
     .collect()

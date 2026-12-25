@@ -1636,6 +1636,24 @@ pub(crate) mod connector_geometry_row_header {
     pub(crate) const CELL_LIST_VALUE: [u8; 1] = [0x01];
 }
 
+/// Byte offsets for the `sketch_constraint_type_name` record.
+///
+/// Spec §7.3. Record length 18 B.
+///
+/// ```text
+/// The record is the name of a stored identity (section 7.3.4).
+/// ```
+pub(crate) mod sketch_constraint_type_name {
+    /// Record length in bytes. Spec §7.3.
+    pub(crate) const LEN: usize = 18;
+    /// Stated value of `prefix` (`bytes[14]`). Spec §7.3.
+    pub(crate) const PREFIX_VALUE: [u8; 14] = [
+        0x02, 0x10, 0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa9,
+    ];
+    /// Offset of `number` (`u32`, big-endian). Spec §7.3.
+    pub(crate) const NUMBER: usize = 14;
+}
+
 /// Byte offsets for the `stored_identity_header` record.
 ///
 /// Spec §7.3.4. Record length 24 B.

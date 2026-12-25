@@ -731,9 +731,8 @@ impl Writer<'_, '_> {
             return false;
         };
         let turn = crate::joint::alignment(axis);
-        let steps = [meeting.first, meeting.second]
-            .map(|step| Transform::affine(crate::schema::xform::compose(&step, &turn)));
-        let [Some(first), Some(second)] = steps else {
+        let steps = [meeting.first, meeting.second].map(|step| step.compose(turn));
+        let [Ok(first), Ok(second)] = steps else {
             return false;
         };
         let mut sides = Vec::new();

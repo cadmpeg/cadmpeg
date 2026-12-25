@@ -24,7 +24,15 @@ fn findings(ir: &mut CadIr) -> Vec<Finding> {
 fn cage_findings(findings: &[Finding]) -> Vec<&str> {
     findings
         .iter()
-        .filter(|finding| finding.message.contains("subdivision cage"))
+        .filter(|finding| {
+            matches!(
+                finding.rule.as_str(),
+                "topology.cage-must-belong-exactly-one"
+                    | "topology.cage-shell-holds-other-members"
+                    | "topology.cage-shell-holds-faces"
+                    | "topology.cage-shell-not-only-shell-body"
+            )
+        })
         .map(|finding| finding.message.as_str())
         .collect()
 }

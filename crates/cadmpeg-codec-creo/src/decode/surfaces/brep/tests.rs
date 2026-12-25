@@ -1471,12 +1471,9 @@ fn assert_sampled_curve_transfer_withdraws_losses(
     for (id, (_, geometry)) in [10, 11].into_iter().zip(surfaces) {
         ir.geometry.surfaces.push(surface(id, geometry));
     }
-    let mut losses = vec![
-        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
-            .note("Curve 7 chart on face 10 has samples outside its analytic candidate; its sampled path remains native".to_string()),
-        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
-            .note("Curve 7 chart on face 11 has samples outside its analytic candidate; its sampled path remains native".to_string()),
-    ];
+    let mut losses = [10, 11]
+        .map(|face| crate::decode::analytic::pcurves::sampled_path_loss(7, face))
+        .to_vec();
     crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,

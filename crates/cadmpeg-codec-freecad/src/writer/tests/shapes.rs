@@ -96,7 +96,8 @@ fn a_suppressed_component_is_omitted() {
     face.loops = cadmpeg_ir::topology::FaceLoops::PartialUnspecified {
         loops: face.loops.stated().cloned().collect(),
     };
-    let written = crate::writer::synthesis::plan_every_body(EncodeInput::new(&ir, None))
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let written = crate::writer::synthesis::plan_every_body(&ctx, EncodeInput::new(&ir, None))
         .expect("no body that is written lacks a face");
     assert!(written
         .losses

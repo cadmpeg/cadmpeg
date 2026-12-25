@@ -1116,9 +1116,47 @@ fn a_plain_transmit_supplies_body_role_name_and_display_state_without_delta_loss
     );
 }
 
+#[track_caller]
+fn assert_partition_admitted_over_transmit(
+    result: &cadmpeg_ir::DecodeResult,
+    extra_needle: Option<&str>,
+) {
+    use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let unread: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == PartitionOtherUnread.note("").code)
+        .collect();
+    assert_eq!(unread.len(), 1);
+    assert!(
+        unread[0].message.contains("STREAM0.X_B"),
+        "{}",
+        unread[0].message
+    );
+    assert!(
+        !unread[0].message.contains("STREAM0.P_B"),
+        "{}",
+        unread[0].message
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == PrimaryStateAssumed.note("").code
+                && extra_needle.is_none_or(|needle| loss.message.contains(needle))
+                && loss.message.contains("STREAM0.P_B")
+                && loss.message.contains("STREAM0.X_B")
+                && loss
+                    .message
+                    .contains("assumed to hold the current body state")
+        }),
+        "{:?}",
+        result.report().losses
+    );
+}
+
 #[test]
 fn partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
-    use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
     let transmit = plain_transmit(&test_support::sphere_partition());
     let orders = [
         vec![
@@ -1132,36 +1170,7 @@ fn partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
     ];
     for streams in orders {
         let result = test_support::decode(test_support::document(&streams));
-        assert_eq!(result.ir().geometry.bodies.len(), 1);
-        let unread: Vec<_> = result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == PartitionOtherUnread.note("").code)
-            .collect();
-        assert_eq!(unread.len(), 1);
-        assert!(
-            unread[0].message.contains("STREAM0.X_B"),
-            "{}",
-            unread[0].message
-        );
-        assert!(
-            !unread[0].message.contains("STREAM0.P_B"),
-            "{}",
-            unread[0].message
-        );
-        assert!(
-            result.report().losses.iter().any(|loss| {
-                loss.code == PrimaryStateAssumed.note("").code
-                    && loss.message.contains("STREAM0.P_B")
-                    && loss.message.contains("STREAM0.X_B")
-                    && loss
-                        .message
-                        .contains("assumed to hold the current body state")
-            }),
-            "{:?}",
-            result.report().losses
-        );
+        assert_partition_admitted_over_transmit(&result, None);
     }
 }
 

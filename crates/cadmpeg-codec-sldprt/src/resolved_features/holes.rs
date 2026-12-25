@@ -4,7 +4,7 @@ use super::compact_reference_planes::{
     CompactReferencePlaneIndex, PlaneBinding, PlaneSource, PrincipalPlacement, SourceRoute,
 };
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxisSource};
-use super::datums::PARALLEL_NORMAL_SINE;
+use super::datums::{parallel_plane_offset, PARALLEL_NORMAL_SINE};
 use super::hole_profile::{
     display_length, drawn_hole, is_hole_profile_construction, DrawnHole, HoleHead, HoleProfile,
     HoleTip, ProfileSizes, Shown,
@@ -19,10 +19,9 @@ use crate::design_read::nodes::Node;
 use crate::records::FeatureInputLane;
 use crate::sole::{sole, unanimous};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::FinitePoint2;
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -1550,12 +1549,6 @@ pub(crate) fn coplanar_plane_frames(
     reference: (Point3, Vector3, Vector3),
     candidate: (Point3, Vector3, Vector3),
 ) -> bool {
-    let (Some(reference_normal), Some(candidate_normal)) = (
-        UnitVector3::normalized(reference.1),
-        UnitVector3::normalized(candidate.1),
-    ) else {
-        return false;
-    };
     let scale = reference
         .0
         .x
@@ -1566,12 +1559,12 @@ pub(crate) fn coplanar_plane_frames(
         .max(candidate.0.y.abs())
         .max(candidate.0.z.abs())
         .max(1.0);
-    parallel::planes(
-        (reference.0, reference_normal),
-        (candidate.0, candidate_normal),
+    parallel_plane_offset(
+        (reference.0, reference.1),
+        (candidate.0, candidate.1),
         PARALLEL_NORMAL_SINE,
     )
-    .is_some_and(|(_, distance)| distance.abs() <= EPS_HOLE_POSITION * scale)
+    .is_some_and(|(distance, _)| distance.abs() <= EPS_HOLE_POSITION * scale)
 }
 
 pub(super) struct SketchFeatureFrames {

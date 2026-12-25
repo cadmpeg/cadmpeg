@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::framed_string::text_at;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, Value};
 use cadmpeg_ir::design::expr::{
@@ -51,7 +51,7 @@ use self::line::{Line, Parsed, Segment};
 use self::stored::Stored;
 use crate::container::{configuration_index, ContainerScan};
 use crate::equation;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
 const MANAGER: &[u8] = b"\xff\xff\x01\x00\x0a\x00moRelMgr_c";

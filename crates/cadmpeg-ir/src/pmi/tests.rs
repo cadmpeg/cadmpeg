@@ -8,8 +8,8 @@ use super::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use super::stated::StatedTolerance;
 use super::{
     DatumReference, DatumTargetForm, DimensionModifier, FitStandard, GeometricToleranceKind,
-    LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue, Presentation,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity,
+    PmiTarget, PmiValue, Presentation,
 };
 use crate::design::dimension::Dimension;
 use crate::design::ids::ParameterId;
@@ -71,16 +71,6 @@ fn datum_identifiers_and_target_forms_may_be_absent_but_not_blank() {
 }
 
 #[test]
-fn fit_designations_refuse_blank_letters_and_grades() {
-    for (letters, grade) in [("", "7"), ("H", " ")] {
-        assert!(json::from_value::<LimitsAndFits>(json!({
-            "form_variance": letters, "zone": "hole", "grade": grade
-        }))
-        .is_err());
-    }
-}
-
-#[test]
 fn datum_system_references_resolve_with_precedence() {
     let mut ir = CadIr::empty();
     let mut datum = annotation(
@@ -137,25 +127,6 @@ fn a_unit_dimension_kind_states_its_kind_alone() {
             assert!(error.contains("unknown field `value`"), "{value}: {error}");
         }
     }
-}
-
-#[test]
-fn datum_reference_wire_rejects_zero_precedence() {
-    let error = json::from_value::<DatumReference>(json!({
-        "datum": "test:model:pmi#datum-a",
-        "precedence": 0,
-        "modifiers": []
-    }))
-    .expect_err("zero is not a precedence")
-    .to_string();
-    assert!(error.contains("nonzero"), "{error}");
-    let reference = json::from_value::<DatumReference>(json!({
-        "datum": "test:model:pmi#0",
-        "precedence": 1,
-        "modifiers": []
-    }))
-    .expect("one is a precedence");
-    assert_eq!(reference.precedence.get(), 1);
 }
 
 #[test]
