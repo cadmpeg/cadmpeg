@@ -439,6 +439,8 @@ Additional wire memberships remain in the native shape record with
 `fcstd/topology.wire-ownership-retained`.
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
+A face with no surface and no triangulation has no carrier. The decoder does not state it: its shell
+is `unstated: members` (CADIR §5.6), with `fcstd/topology.face-surface-unstated`.
 A face whose every boundary wire uses one seam edge forward and reversed, where the edge's two
 parameter-space curves on the face surface are equal records, encloses no (u, v) area. The
 reader keeps that face with its loop and coedges as stored, with

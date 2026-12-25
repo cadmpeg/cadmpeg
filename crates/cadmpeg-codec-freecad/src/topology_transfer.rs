@@ -38,7 +38,7 @@ use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
-    ShellMember, Vertex,
+    ShellMember, Unstated, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
@@ -846,37 +846,40 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
             let components = self.face_components(&face_uses, transform)?;
             let mut shell_ids = Vec::new();
+            let mut states_member = false;
             for (component_index, component) in components.iter().enumerate() {
                 let component_id = if component_index == 0 {
                     shell_id.clone()
                 } else {
                     self.shell_component_id(&key, component_index)?
                 };
-                let mut faces = Vec::new();
                 let mut wire_edges = Vec::new();
+                let mut unstated = None;
                 let coedge_start = ir.geometry.coedges.len();
                 for &face_index in component {
-                    if let Some(face) = self.append_face(
+                    let face = self.append_face(
                         ir,
                         &component_id,
                         face_uses[face_index],
                         transform,
                         reversed,
                         &mut wire_edges,
-                    )? {
-                        faces.push(face);
+                    )?;
+                    match face {
+                        Some(_) => states_member = true,
+                        None => unstated = Some(Unstated::Members),
                     }
                 }
                 retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
-                if faces.is_empty() && wire_edges.is_empty() {
-                    return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
-                }
-                ir.geometry.shells.push(Shell::with_members(
+                states_member |= !wire_edges.is_empty();
+                let mut shell = Shell::with_members(
                     component_id.clone(),
                     region.clone(),
                     wire_edges,
                     Vec::new(),
-                ));
+                );
+                shell.unstated = unstated;
+                ir.geometry.shells.push(shell);
                 self.bind_topology(
                     TextShapeKind::Shell,
                     shape_index,
@@ -884,6 +887,9 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     component_id.as_str(),
                 )?;
                 shell_ids.push(component_id);
+            }
+            if !states_member {
+                return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
             }
             return Ok(shell_ids);
         }
@@ -1118,6 +1124,10 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
             id
         } else {
+            self.losses.push(FreecadLossCode::TopologyFaceSurfaceUnstated.note(format!(
+                "payload {} face shape {} states no surface and no triangulation: the face is not stated",
+                self.payload.id, face_use.shape,
+            )));
             return Ok(None);
         };
         if let Some((index, _, mesh, _)) = located_triangulation {
