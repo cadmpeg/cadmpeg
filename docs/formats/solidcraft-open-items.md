@@ -106,10 +106,10 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** Specification of the stored split-piece side encoding and tie-breaking rule when a piece witness lies near the splitting plane.
 
-### SC-4065B. Reduced cached blend, sweep, and intersection-edge carriers
+### SC-4065B. Reduced cached procedural faces and intersection-edge carriers
 
-**Question.** Which field conventions map `SCBREP05` blend and sweep procedural surface definitions and surface-intersection edge definitions to neutral carriers without falling back to their cached nets or leader curves?
+**Question.** Which field conventions map `SCBREP05` blend, sweep, and placed revolution surface definitions and surface-intersection edge definitions to neutral carriers without falling back to their cached nets or leader curves?
 
-**Known.** In the model cache (`solidcraft.md` §2.4), `blend` and `sweep` faces emit their NURBS net as the neutral carrier and report `solidcraft/geometry.blend-reduced` or `solidcraft/geometry.sweep-reduced`. Surface-intersection edges emit their leader curve as carrier and report `solidcraft/geometry.curve-approximated`. The procedural definitions stay in the retained cache.
+**Known.** In the model cache (`solidcraft.md` §2.4), `blend`, `sweep`, `ball_patch`, and `placed_revolution` faces emit their NURBS net as the neutral carrier and report `solidcraft/geometry.blend-reduced`, `solidcraft/geometry.sweep-reduced`, `solidcraft/geometry.ball-patch-reduced`, or `solidcraft/geometry.revolution-reduced`. Surface-intersection edges emit their leader curve as carrier and report `solidcraft/geometry.curve-approximated`. The procedural definitions stay in the retained cache.
 
-**Need.** The exact parameterization and field mapping for `SCBREP05` blend, sweep, and surface-intersection records against neutral procedural types.
+**Need.** The exact parameterization and field mapping for `SCBREP05` blend, sweep, placed revolution, and surface-intersection records against neutral procedural types.

@@ -68,6 +68,11 @@ pub(crate) enum SolidcraftLossCode {
     BlendReduced,
     /// A sweep face keeps its net as its carrier; its definition stays in the cache.
     SweepReduced,
+    /// A ball patch face keeps its net as its carrier; its sphere stays in the cache.
+    BallPatchReduced,
+    /// A placed revolution face keeps its net as its carrier; its definition
+    /// stays in the cache.
+    RevolutionReduced,
     /// A face that two shells use is written in the first shell only.
     FaceShared,
     /// A sketch curve has no neutral sketch entity.
@@ -154,6 +159,8 @@ impl SolidcraftLossCode {
         Self::PcurveOmitted,
         Self::BlendReduced,
         Self::SweepReduced,
+        Self::BallPatchReduced,
+        Self::RevolutionReduced,
         Self::FaceShared,
         Self::SketchCurveUntyped,
         Self::SketchPlaneUnresolved,
@@ -209,6 +216,8 @@ impl SolidcraftLossCode {
             Self::PcurveOmitted => "geometry.pcurve-omitted",
             Self::BlendReduced => "geometry.blend-reduced",
             Self::SweepReduced => "geometry.sweep-reduced",
+            Self::BallPatchReduced => "geometry.ball-patch-reduced",
+            Self::RevolutionReduced => "geometry.revolution-reduced",
             Self::FaceShared => "topology.face-shared",
             Self::SketchCurveUntyped => "history.sketch-curve-untyped",
             Self::SketchPlaneUnresolved => "history.sketch-plane-unresolved",
@@ -249,6 +258,8 @@ impl SolidcraftLossCode {
             | Self::PcurveOmitted
             | Self::BlendReduced
             | Self::SweepReduced
+            | Self::BallPatchReduced
+            | Self::RevolutionReduced
             | Self::SplitSideInferred
             | Self::WriterSpreadsheetLayoutOmitted
             | Self::WriterPresentationFeatureOmitted
@@ -342,9 +353,11 @@ impl SolidcraftLossCode {
             | Self::BodyUndecoded
             | Self::CurveUntyped
             | Self::SurfaceUntyped => LossTaxonomy::GeometryNotTransferred,
-            Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
-                LossTaxonomy::ProceduralReduced
-            }
+            Self::CurveApproximated
+            | Self::BlendReduced
+            | Self::SweepReduced
+            | Self::BallPatchReduced
+            | Self::RevolutionReduced => LossTaxonomy::ProceduralReduced,
             Self::LookOpacityUnread
             | Self::WriterSketchTextOmitted
             | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
@@ -424,6 +437,8 @@ mod tests {
                 "geometry.pcurve-omitted",
                 "geometry.blend-reduced",
                 "geometry.sweep-reduced",
+                "geometry.ball-patch-reduced",
+                "geometry.revolution-reduced",
                 "topology.face-shared",
                 "history.sketch-curve-untyped",
                 "history.sketch-plane-unresolved",

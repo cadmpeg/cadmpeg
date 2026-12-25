@@ -35,6 +35,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
+use crate::loss::SolidcraftLossCode;
 
 /// A 3-vector.
 pub(super) type V3 = [f64; 3];
@@ -409,7 +410,7 @@ pub(super) struct SurfaceCarrier {
     /// Whether the carrier's normal is the face's natural normal.
     pub(super) agrees: bool,
     /// The procedural definition that the carrier drops.
-    pub(super) reduced: Option<crate::loss::SolidcraftLossCode>,
+    pub(super) reduced: Option<SolidcraftLossCode>,
 }
 
 fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
@@ -571,6 +572,17 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
         agrees: true,
         reduced: None,
     };
+    // The net is the carrier of a surface with a procedural definition.
+    let reduced = |code| {
+        let form = face
+            .nurbs
+            .as_ref()
+            .ok_or("the surface has no neutral form and the face carries no NURBS form")?;
+        Ok(SurfaceCarrier {
+            reduced: Some(code),
+            ..analytic(nurbs_surface(form)?)
+        })
+    };
     let mut carrier = match &face.surface {
         Surface::Plane {
             origin,
@@ -632,23 +644,10 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
             }
             return Ok(carrier);
         }
-        Surface::BallPatch { .. }
-        | Surface::Blend { .. }
-        | Surface::Sweep { .. }
-        | Surface::PlacedRevolution { .. } => {
-            let form = face
-                .nurbs
-                .as_ref()
-                .ok_or("the surface has no neutral form and the face carries no NURBS form")?;
-            return Ok(SurfaceCarrier {
-                reduced: match face.surface {
-                    Surface::Blend { .. } => Some(crate::loss::SolidcraftLossCode::BlendReduced),
-                    Surface::Sweep { .. } => Some(crate::loss::SolidcraftLossCode::SweepReduced),
-                    _ => None,
-                },
-                ..analytic(nurbs_surface(form)?)
-            });
-        }
+        Surface::BallPatch { .. } => return reduced(SolidcraftLossCode::BallPatchReduced),
+        Surface::Blend { .. } => return reduced(SolidcraftLossCode::BlendReduced),
+        Surface::Sweep { .. } => return reduced(SolidcraftLossCode::SweepReduced),
+        Surface::PlacedRevolution { .. } => return reduced(SolidcraftLossCode::RevolutionReduced),
     };
     if let Some(form) = &face.nurbs {
         carrier.transfer = Transfer::Omit;
@@ -716,15 +715,26 @@ mod tests {
         for (surface, expected) in [
             (
                 cadmpeg_core::json!({"kind": "blend", "definition": {"offset": {"distance": 2.0, "bound": 0.01, "base": {}, "map": {}}}}),
-                crate::loss::SolidcraftLossCode::BlendReduced,
+                SolidcraftLossCode::BlendReduced,
             ),
             (
                 cadmpeg_core::json!({"kind": "blend", "definition": {"blend_offset": {"distance": 2.0, "net_bound": 0.01, "blend": {}}}}),
-                crate::loss::SolidcraftLossCode::BlendReduced,
+                SolidcraftLossCode::BlendReduced,
             ),
             (
                 cadmpeg_core::json!({"kind": "sweep", "definition": {}}),
-                crate::loss::SolidcraftLossCode::SweepReduced,
+                SolidcraftLossCode::SweepReduced,
+            ),
+            (
+                cadmpeg_core::json!({"kind": "ball_patch", "center": [0.0, 0.0, 0.0], "radius": 2.0}),
+                SolidcraftLossCode::BallPatchReduced,
+            ),
+            (
+                cadmpeg_core::json!({"kind": "placed_revolution", "profile": {},
+                    "origin": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0],
+                    "matrix": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]], "forward": true}),
+                SolidcraftLossCode::RevolutionReduced,
             ),
         ] {
             let face: Face = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
