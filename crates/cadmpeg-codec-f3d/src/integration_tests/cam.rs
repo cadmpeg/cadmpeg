@@ -424,7 +424,8 @@ fn cam_tool_document_preserves_xml_bytes() {
         xml,
     ));
     let namespace = decoded.ir().native.namespace_any("f3d").unwrap();
-    let records: Vec<serde_json::Value> = namespace.arena_as("cam_tool_documents").unwrap();
+    let records: Vec<serde_json::Value> =
+        crate::native::arena_json_values(namespace, "cam_tool_documents").unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(
         records[0]["bytes"],
@@ -489,12 +490,10 @@ fn cam_member_documents_keep_occurrence_identities() {
         ],
     );
     let decoded = crate::test_support::native_fixture::decode_full(&archive);
-    let records: Vec<crate::records::cam::CamToolDocument> = decoded
-        .ir()
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as("cam_tool_documents")
+    let records: Vec<crate::records::cam::CamToolDocument> =
+        crate::native::load_cam_tool_documents_raw(
+            decoded.ir().native.namespace_any("f3d").unwrap(),
+        )
         .unwrap();
     assert_eq!(records.len(), 2);
     assert_ne!(records[0].id, records[1].id);

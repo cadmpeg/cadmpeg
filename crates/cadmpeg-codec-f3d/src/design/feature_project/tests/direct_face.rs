@@ -43,7 +43,8 @@ fn move_scope(
     use crate::records::feature::direct_face::{
         DesignMoveOperation, DesignMovePrefix, DesignMoveReference,
     };
-    let mut scope = DesignParameterScope::empty("f3d:test:scope#12", DesignFeatureKind::Move, 12);
+    let mut scope =
+        DesignParameterScope::try_empty("f3d:test:scope#12", DesignFeatureKind::Move, 12).unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_count_offset = 50;

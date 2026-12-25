@@ -140,12 +140,8 @@ fn operation_pose_updates_every_instance_of_one_definition() {
     assert!(losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::OperationPoseApplied.kind()));
-    let refs = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as::<XrefReference>("xref_references")
-        .unwrap();
+    let refs =
+        crate::native::load_xref_references_raw(ir.native.namespace_any("f3d").unwrap()).unwrap();
     assert!(reference_matches(&refs[0]));
     assert!(refs[0].current_pose.is_none());
     assert!(refs[0].operation_pose.is_some());
@@ -371,12 +367,8 @@ fn operation_pose_does_not_claim_a_solved_world_pose() {
     let (mut ir, poses) = model();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut Vec::new()).unwrap();
-    let mut refs = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as::<XrefReference>("xref_references")
-        .unwrap();
+    let mut refs =
+        crate::native::load_xref_references_raw(ir.native.namespace_any("f3d").unwrap()).unwrap();
     let definition = refs[0].operation_pose.clone().unwrap();
     assert!(refs[0].current_pose.is_none());
     assert!(reference_matches(&refs[0]));
@@ -400,12 +392,8 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
     let pose = poses.values().next().unwrap().clone();
     poses.insert(key.clone(), pose);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut refs = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as::<XrefReference>("xref_references")
-        .unwrap();
+    let mut refs =
+        crate::native::load_xref_references_raw(ir.native.namespace_any("f3d").unwrap()).unwrap();
     let mut reference = refs[0].clone();
     reference.id = key;
     refs.push(reference);

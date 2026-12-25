@@ -475,11 +475,12 @@ fn scope(
     record: u32,
     (previous, state): (i64, i64),
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         kind,
         record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 100;
@@ -553,7 +554,8 @@ fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::R
                         offset: 0,
                     })
                     .collect(),
-            ),
+            )
+            .unwrap(),
             crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
             std::num::NonZeroU64::new(1).unwrap(),
             0,

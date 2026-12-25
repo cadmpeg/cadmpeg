@@ -26,7 +26,7 @@ use crate::test_support::extrusion::{group, profile_group};
 use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
 
 fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#12",
         DesignScopePayload::Revolve(Some(DesignRevolveConstruction {
             operation,
@@ -41,6 +41,7 @@ fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParam
         })),
         12,
     )
+    .unwrap()
 }
 
 fn axis_value(y: f64) -> AxisValue {
@@ -326,7 +327,9 @@ fn a_negative_angle_reverses_an_assumed_side() {
     };
     let mut stored = *stored;
     stored.reversed = true;
-    scope = DesignParameterScope::empty(&scope.id, DesignScopePayload::Revolve(Some(stored)), 12);
+    scope =
+        DesignParameterScope::try_empty(&scope.id, DesignScopePayload::Revolve(Some(stored)), 12)
+            .unwrap();
     let sense = Some(DesignAxisSense::NamedCurves);
     let directed = |u| directed(&scope, drawn(&[u], &[1]), None);
     assert_eq!(directed(2.0), (Some(axis_value(1.0)), sense));

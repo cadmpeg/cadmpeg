@@ -405,7 +405,7 @@ impl DesignTimelineFrame {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_items(byte_offset: u64, items: Vec<Located<u64>>) -> Self {
+    pub(crate) fn test_items(byte_offset: u64, items: Vec<Located<u64>>) -> Result<Self, String> {
         let items = items
             .into_iter()
             .enumerate()
@@ -421,7 +421,6 @@ impl DesignTimelineFrame {
             byte_offset + 30,
             items,
         )
-        .unwrap()
     }
 }
 

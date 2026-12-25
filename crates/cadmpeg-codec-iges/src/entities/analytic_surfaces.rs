@@ -671,12 +671,16 @@ pub(super) fn project(
                     continue;
                 };
                 let (major_radius, minor_radius) = (major_radius * factor, minor_radius * factor);
-                if minor_radius <= 0.0 || minor_radius >= major_radius {
+                if major_radius <= 0.0
+                    || minor_radius <= 0.0
+                    || !major_radius.is_finite()
+                    || !minor_radius.is_finite()
+                {
                     push_entity_loss(
                         &mut losses,
                         entry,
                         Cause::Unreadable,
-                        format_args!("torus radii do not satisfy 0 < minor < major"),
+                        format_args!("torus radii are not positive and finite"),
                     );
                     continue;
                 }

@@ -17,7 +17,8 @@ const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#0";
 
 fn plain_one_sided_scope(operation_offset: u64) -> DesignParameterScope {
     let first_side = operation_offset + 49;
-    let mut scope = DesignParameterScope::empty(SCOPE_ID, DesignFeatureKind::Extrude, 3970);
+    let mut scope =
+        DesignParameterScope::try_empty(SCOPE_ID, DesignFeatureKind::Extrude, 3970).unwrap();
     scope.class_tag = "375".to_owned().try_into().unwrap();
     scope.paired_class_tag = "260".to_owned().try_into().unwrap();
     scope

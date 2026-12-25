@@ -102,7 +102,10 @@ impl AsmHistory {
     }
 
     #[cfg(test)]
-    pub(crate) fn retain_state_headers(&mut self) {
+    pub(crate) fn retain_state_headers(
+        &mut self,
+        map_change: impl Fn(AsmEntityChangeKind) -> cadmpeg_asm::history::EntityChange,
+    ) {
         self.snapshot_edges = self.snapshot_records().collect();
         self.changes = self
             .states
@@ -116,7 +119,7 @@ impl AsmHistory {
                     .bulletin_boards
                     .iter()
                     .flat_map(|board| &board.changes)
-                    .map(|change| crate::history::entity_change(change.kind))
+                    .map(|change| map_change(change.kind))
                     .collect(),
                 records: Vec::new(),
             })
@@ -2519,13 +2522,15 @@ mod tests {
             r#""edge","entity_references":[7,-1]"#,
             r#""opaque_history_payload","framing_error":"invalid frame""#,
         ] {
-            crate::test_support::assert_wire_preserved::<super::AsmHistoryRecord>(&wire(fields));
+            crate::bytes::test_support::assert_wire_preserved::<super::AsmHistoryRecord>(&wire(
+                fields,
+            ));
         }
         for fields in [
             r#""edge","framing_error":"invalid frame""#,
             r#""opaque_history_payload","framing_error":"invalid frame","entity_references":[7]"#,
         ] {
-            crate::test_support::assert_wire_refused::<super::AsmHistoryRecord>(
+            crate::bytes::test_support::assert_wire_refused::<super::AsmHistoryRecord>(
                 &wire(fields),
                 &["framing_error"],
             );
@@ -2818,3 +2823,5 @@ pub(crate) mod keyed_rows;
 pub(crate) mod states;
 pub(crate) mod surface_rows;
 pub(crate) mod tail;
+#[cfg(test)]
+pub(crate) mod test_support;

@@ -200,11 +200,12 @@ fn copied_from(
     .unwrap();
     let id = PASTE.replace(DESIGN, stream);
     let records = Records {
-        design_parameter_scopes: vec![DesignParameterScope::empty(
+        design_parameter_scopes: vec![DesignParameterScope::try_empty(
             &id,
             DesignScopePayload::CopyPasteBodies(Some(copies)),
             10,
-        )],
+        )
+        .unwrap()],
         design_body_bindings: bindings,
         ..Records::default()
     };

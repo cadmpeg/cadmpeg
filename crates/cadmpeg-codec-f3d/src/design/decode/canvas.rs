@@ -348,7 +348,7 @@ pub(crate) mod tests {
             bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
         }
         reference(&mut bytes, 305, 10);
-        let scope = json::from_value(cadmpeg_core::json!({
+        let scope = crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:scope#30",
             "byte_offset": 284,
             "class_tag": "303",
@@ -438,7 +438,7 @@ pub(crate) mod tests {
             bytes[label..label + 6].copy_from_slice(&modern[213..219]);
             bytes[asset + 21..scope_at].copy_from_slice(&modern[270..284]);
             reference(&mut bytes, scope_at + 21, 10);
-            let mut scope_wire = json::to_value(&scope).unwrap();
+            let mut scope_wire = crate::native::parameter_scope_to_json_value(&scope).unwrap();
             for (field, value) in scope_wire.as_object_mut().unwrap() {
                 if field.ends_with("_offset") && value.is_u64() {
                     *value = cadmpeg_core::json!(
@@ -452,7 +452,7 @@ pub(crate) mod tests {
                     }
                 }
             }
-            let scope = json::from_value(scope_wire).unwrap();
+            let scope = crate::native::parameter_scope_from_json_value(scope_wire).unwrap();
             let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
             assert_eq!(image.asset_name(), "a.png");
             assert!(image.geometry().prologue.visible());
