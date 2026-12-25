@@ -6,7 +6,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use super::{indexed_header, occurrence_reference, typed_local_reference};
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(crate) const ROLE: &str = "b2231f72-46dc-40fa-b8e8-10cd208d7df8";
 pub(crate) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
@@ -40,7 +40,7 @@ fn compact_placement(ordinal: u32, matrix: Option<[[f64; 4]; 4]>) -> Vec<u8> {
         "11111111-2222-3333-4444-555555555555",
         "66666666-7777-8888-9999-aaaaaaaaaaaa",
     ] {
-        bytes.extend(crate::bytes::lp_utf16_bytes(guid).unwrap());
+        bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(guid).unwrap());
     }
     bytes.push(0);
     legacy_target(&mut bytes);
@@ -49,7 +49,7 @@ fn compact_placement(ordinal: u32, matrix: Option<[[f64; 4]; 4]>) -> Vec<u8> {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend(crate::bytes::lp_utf16_bytes(ROLE).unwrap());
+    bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(ROLE).unwrap());
     bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     bytes
 }
@@ -100,7 +100,7 @@ pub(crate) fn shifted_matrix_carrier() -> Vec<u8> {
     for value in TRANSFORM.into_iter().flatten() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend(crate::bytes::lp_utf16_bytes(ROLE).unwrap());
+    bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(ROLE).unwrap());
     bytes.extend_from_slice(&[0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     bytes
 }
@@ -108,7 +108,7 @@ pub(crate) fn shifted_matrix_carrier() -> Vec<u8> {
 pub(crate) fn generic_carrier() -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"298", 10);
-    bytes.extend(crate::bytes::lp_utf16_bytes(ROLE).unwrap());
+    bytes.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(ROLE).unwrap());
     bytes.extend_from_slice(&[0, 0]);
     for value in TRANSFORM.into_iter().flatten() {
         bytes.extend_from_slice(&value.to_le_bytes());
@@ -161,7 +161,7 @@ pub(crate) fn fixture(
     } else {
         prologue.extend_from_slice(&[1, 1]);
     }
-    prologue.extend(crate::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
+    prologue.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
     let mut reference = Vec::new();
     reference.push(1);
     reference.extend_from_slice(&20_u32.to_le_bytes());
@@ -180,7 +180,7 @@ pub(crate) fn push_scope(
 ) -> (DesignParameterScope, usize) {
     push_scope_with(
         bytes,
-        crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::ComponentInsert,
         class_tag,
         prologue,
         &[(20, reference.to_vec())],
@@ -190,7 +190,7 @@ pub(crate) fn push_scope(
 
 pub(crate) fn push_scope_with(
     bytes: &mut Vec<u8>,
-    kind: crate::records::feature::scope::DesignFeatureKind,
+    kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     class_tag: [u8; 3],
     prologue: &[u8],
     references: &[(u32, Vec<u8>)],
@@ -216,11 +216,11 @@ pub(crate) fn push_scope_with(
     bytes.resize(ordinal_at + tail, 0);
     let frame_length = bytes.len() - scope_at;
     indexed_header(bytes, *b"260", 30);
-    let scope =
-        DesignParameterScope::try_new(crate::records::feature::scope::DesignParameterScopeDraft {
+    let scope = DesignParameterScope::try_new(
+        cadmpeg_f3d_native::records::feature::scope::DesignParameterScopeDraft {
             id: "f3d:Design/BulkStream.dat:design-parameter-scope#30".into(),
             byte_offset: u64_from_index(scope_at),
-            class_tag: crate::records::references::DesignClassTag::try_from(
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 String::from_utf8(class_tag.to_vec()).unwrap(),
             )
             .unwrap(),
@@ -234,7 +234,7 @@ pub(crate) fn push_scope_with(
             previous_history_state_id: None,
             previous_history_state_id_offset: None,
             reference_count_offset: u64_from_index(reference_count_at),
-            reference_members: crate::records::identity::ReferenceRun::from_columns(
+            reference_members: cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
                 references.iter().map(|(target, _)| *target).collect(),
                 reference_offsets,
                 "reference_members",
@@ -243,13 +243,14 @@ pub(crate) fn push_scope_with(
             payload: kind.try_into().unwrap(),
             unclosed_construction_operand_groups: Vec::new(),
             deleted_members: None,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "260".to_owned(),
             )
             .unwrap(),
             paired_byte_offset: u64_from_index(scope_at + frame_length),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     (scope, scope_at)
 }
 
@@ -257,8 +258,8 @@ pub(crate) fn tail_form(
     bytes: &[u8],
     scope: &DesignParameterScope,
 ) -> Option<(
-    crate::records::feature::assembly_features::DesignComponentInsertConstruction,
-    &'static crate::records::feature::assembly_features::InsertTailForm,
+    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction,
+    &'static cadmpeg_f3d_native::records::feature::assembly_features::InsertTailForm,
 )> {
     crate::design::decode::scopes::component_constructions::tail_form_component_insert_construction(
         bytes,
@@ -271,7 +272,9 @@ pub(crate) fn tail_form(
 pub(crate) fn exact(
     bytes: &[u8],
     scope: &DesignParameterScope,
-) -> Option<crate::records::feature::assembly_features::DesignComponentInsertConstruction> {
+) -> Option<
+    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction,
+> {
     crate::design::decode::scopes::component_constructions::exact_component_insert_construction(
         bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(bytes),
@@ -299,7 +302,7 @@ pub(crate) fn typed_fixture(
     carrier_matrix: Option<[[f64; 4]; 4]>,
     relation_scope: u32,
 ) -> (Vec<u8>, DesignParameterScope) {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
     };
     let mut bytes =
@@ -330,7 +333,7 @@ pub(crate) fn typed_fixture(
     } else {
         prologue.extend_from_slice(&[1, 1]);
     }
-    prologue.extend(crate::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
+    prologue.extend(cadmpeg_f3d_native::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
     let mut reference = Vec::new();
     typed_reference(&mut reference, 20, DERIVED_INSTANCE_RELATION_TYPE_GUID);
     let (scope, _) = push_scope(&mut bytes, *b"289", &prologue, &reference, 196);

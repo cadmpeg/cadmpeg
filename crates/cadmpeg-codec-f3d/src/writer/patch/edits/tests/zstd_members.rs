@@ -12,9 +12,9 @@ use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 use zip::CompressionMethod;
 
-use crate::records::recipes::CreationTimestamp;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::recipes::CreationTimestamp;
 
 fn every_member_as_zstandard(archive: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();

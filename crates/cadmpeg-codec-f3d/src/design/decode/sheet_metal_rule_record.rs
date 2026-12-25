@@ -2,12 +2,12 @@
 //! Read the values of a sheet-metal rule record.
 
 use super::scopes::shared_frames::zeros;
-use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::layout::sheet_metal_bend_allowance as allowance_layout;
 use crate::layout::sheet_metal_rule_prefix as rule_layout;
-use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::{DesignRuleReliefs, SETTINGS_GUID};
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{DesignRuleReliefs, SETTINGS_GUID};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 
 const ALLOWANCE_GUID: &str = "B4439D38-AFFE-464E-A4CB-CD6620BEBB78";

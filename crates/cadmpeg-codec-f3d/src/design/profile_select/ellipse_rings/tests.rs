@@ -4,10 +4,10 @@ use super::*;
 use crate::design::geometry::{closed_sketch_profiles, ProfileGeometryWork};
 use crate::design::profile_select::{region_members, ExtrudeProfileResolution};
 use crate::design::trimmed_regions::TrimmedRegions;
-use crate::records::topology::sketch_profile::{
+use crate::test_support::stream_sketch_curve;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignRegionIncidence, DesignSketchProfileRegionMember,
 };
-use crate::test_support::stream_sketch_curve;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
@@ -71,7 +71,7 @@ impl Fixture {
             .into_iter()
             .zip(1u64..)
             .map(|(geometry, primary)| {
-                let curve = crate::ids::neutral_sketch_curve_id(&id, primary, 0);
+                let curve = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&id, primary, 0);
                 SketchEntity::new(curve, id.clone(), geometry)
             })
             .collect::<Vec<_>>();

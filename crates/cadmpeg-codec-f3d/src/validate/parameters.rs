@@ -49,7 +49,8 @@ pub(super) fn validate_parameter_owners(ctx: &Ctx<'_, '_>, findings: &mut Vec<Fi
             && matches!(owner.frame_length(), 103 | 104)
             && owner.local_ordinal() <= 1
             && ctx.scopes_by_index.get(&scope_key).is_some_and(|scope| {
-                scope.kind() == crate::records::feature::scope::DesignFeatureKind::Thread
+                scope.kind()
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread
                     && scope.names_owner(owner)
             });
         let linked = text_link
@@ -118,7 +119,7 @@ pub(super) fn validate_parameter_companions(ctx: &Ctx<'_, '_>, findings: &mut Ve
             && payload
                 .map_or(
                     &[][..],
-                    crate::records::parameters::DesignCompanionPayload::owned_recipe_ids,
+                    cadmpeg_f3d_native::records::parameters::DesignCompanionPayload::owned_recipe_ids,
                 )
                 .iter()
                 .map(String::as_str)

@@ -238,7 +238,7 @@ fn listed(record: &[u8], viewports: &[[i32; 4]], names: &[&str]) -> Vec<u8> {
     out.extend_from_slice(&record[settings::UNIT_SYSTEM..names_at]);
     out.extend_from_slice(&u32::try_from(names.len()).unwrap().to_le_bytes());
     for name in names {
-        out.extend_from_slice(&crate::bytes::lp_utf16_bytes(name).unwrap());
+        out.extend_from_slice(&cadmpeg_f3d_native::bytes::lp_utf16_bytes(name).unwrap());
     }
     out.extend_from_slice(&record[names_at + 4..]);
     out

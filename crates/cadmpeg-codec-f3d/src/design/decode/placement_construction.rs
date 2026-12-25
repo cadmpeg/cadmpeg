@@ -4,13 +4,13 @@
 use crate::container::ContainerScan;
 use crate::layout::placement_indexed_prefix as long;
 use crate::metastream::primary_record_frames;
-use crate::records::identity::Located;
-use crate::records::placement_construction::{
-    DesignPlacementConstruction, PlacementConstructionWire,
-};
-use crate::records::references::DesignClassTag;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::placement_construction::{
+    DesignPlacementConstruction, PlacementConstructionWire,
+};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 pub(crate) mod coils;
 pub(crate) mod cylinders;
@@ -24,7 +24,7 @@ const BASE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 
 pub(crate) fn checked_solved_frame(
     placement: &DesignPlacementConstruction,
-) -> Option<Located<crate::records::sketch_placement::SketchPlacementMatrix>> {
+) -> Option<Located<cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix>> {
     if placement.fields.z_flip.value != 0
         || placement
             .fields
@@ -47,7 +47,7 @@ pub(crate) fn checked_solved_frame(
     let (matrix, offset) = match (&placement.fields.matrix, &placement.fields.identity) {
         (Some(matrix), _) => (matrix.value, matrix.offset),
         (None, Some(identity)) if identity.value => (
-            crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+            cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             identity.offset,
         ),
         _ => return None,
@@ -84,7 +84,7 @@ pub(crate) fn decode_frame(
     mut frame: View<'_>,
     version: u32,
 ) -> Result<Option<DesignPlacementConstruction>, CodecError> {
-    if !crate::records::placement_construction::supported_version(version) {
+    if !cadmpeg_f3d_native::records::placement_construction::supported_version(version) {
         return Ok(None);
     }
     let byte_offset = u64_from_index(frame.start());

@@ -6,8 +6,10 @@ use crate::layout::{
     path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
     path_pattern_start as start_layout,
 };
-use crate::records::feature::patterns::{PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::patterns::{
+    PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,
+};
 use cadmpeg_ir::report::check::{Check, Finding};
 
 const MARKED_REFERENCE_LEN: usize = 11;
@@ -106,7 +108,8 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             _ => false,
         };
         let members = scope.reference_members();
-        let valid = scope.kind() == crate::records::feature::scope::DesignFeatureKind::PathPattern
+        let valid = scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
             && settings_valid
             && start_valid
             && settings

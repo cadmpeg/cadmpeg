@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 

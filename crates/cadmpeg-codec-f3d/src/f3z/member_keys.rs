@@ -21,10 +21,10 @@ use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
 use cadmpeg_ir::SourceFidelity;
 
 use super::merge::InstanceScopes;
-use crate::ids::{
+use cadmpeg_f3d_native::ids::{
     member_definition_id, member_definition_key, member_key, MEMBER_DEFINITION_SCOPE, SCHEME_PREFIX,
 };
-use crate::records::feature::scope_joint::ScopeJoint;
+use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
 
 pub(super) struct MemberKeys {
     keys: HashMap<String, String, FastBuildHasher>,

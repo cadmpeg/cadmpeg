@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::bind_delete_face_groups;
 use crate::history::fallback_face::Withdrawals;
-use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::HashMap;
 
 const ROLE_0X10: u64 = 0x10_0000_0000;

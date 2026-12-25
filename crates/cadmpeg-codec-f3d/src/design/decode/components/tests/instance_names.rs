@@ -2,9 +2,9 @@
 //! Fixed local occurrence frames with a nonempty instance name.
 
 use super::{common, empty_attribute_frame, exact_component_occurrence, COMPONENT, OCCURRENCE};
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const NAME: &str = "Bracket:Left";

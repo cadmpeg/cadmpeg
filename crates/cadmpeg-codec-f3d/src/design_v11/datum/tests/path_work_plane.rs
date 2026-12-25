@@ -5,12 +5,14 @@ use super::*;
 fn a_path_work_plane_without_extra_offset_resolves_sketch_curve_selections() {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::feature::path_features::pipe::SELECTION_BASE;
-    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneSketchCurveInput};
-    use crate::records::placement_construction::PlacementReference;
-    use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::SELECTION_BASE;
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneSketchCurveInput,
+    };
+    use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
+    use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     use cadmpeg_ir::design::construction::InputRole;
@@ -91,7 +93,9 @@ fn a_path_work_plane_without_extra_offset_resolves_sketch_curve_selections() {
         }
         scope.work_plane_frame_mut().unwrap().input_selections = Some(inputs);
         let list = (
-            crate::ids::native_stream(&scope.id).unwrap().to_owned(),
+            cadmpeg_f3d_native::ids::native_stream(&scope.id)
+                .unwrap()
+                .to_owned(),
             scope.record_index,
         );
         let mut document = Document::new([scope]);
@@ -118,7 +122,9 @@ fn a_path_work_plane_without_extra_offset_resolves_sketch_curve_selections() {
                     version: 1,
                     version_offset: 0,
                     module: "Fusion".into(),
-                    entities: crate::records::identity::ReferenceRun::unlocated(entities),
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        entities,
+                    ),
                 },
             )
             .unwrap(),

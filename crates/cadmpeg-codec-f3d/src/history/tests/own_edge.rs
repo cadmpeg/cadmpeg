@@ -2,12 +2,12 @@
 //! Edges that edge recipes name by a reference of their own.
 
 use super::one_side_recipes::{bind_recipe, Names};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 const FACES: [i64; 2] = [10, 20];
 const FREE: [i64; 2] = [30, 32];

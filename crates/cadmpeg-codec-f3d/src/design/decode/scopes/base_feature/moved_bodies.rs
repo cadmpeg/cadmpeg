@@ -4,10 +4,10 @@
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::{TimelineBodyOwner, GUID_CODE_UNITS, NULL_GUID};
-use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
-use crate::records::feature::base_feature::DesignMovedBody;
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
+use cadmpeg_f3d_native::records::feature::base_feature::DesignMovedBody;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const LEADING_ZEROS: usize = 12;
 const KEY_ZEROS: usize = 24;

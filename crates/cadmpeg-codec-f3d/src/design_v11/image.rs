@@ -22,11 +22,11 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use crate::design::features::{composed_name_loss, stored_name};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::canvas::DesignCanvasImage;
-use crate::records::decal::{DesignDecalImage, DesignDecalPlacement};
-use crate::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::canvas::DesignCanvasImage;
+use cadmpeg_f3d_native::records::decal::{DesignDecalImage, DesignDecalPlacement};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
 pub(super) fn names(
     features: &mut [crate::design::features::Feature<'_>],

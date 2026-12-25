@@ -17,14 +17,14 @@ use crate::design::profile_select::{
 };
 use crate::design::sketches::{Sketch, SketchEntity, SketchFrame, SketchGeometry};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{
+use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
-use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
 const REGION_TOLERANCE: f64 = 1.0e-7;
@@ -499,7 +499,8 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
         ])
     );
     let mut other_sketch = second;
-    other_sketch.entity_id = crate::records::identity::DesignEntityId::from_parts("0", 99);
+    other_sketch.entity_id =
+        cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts("0", 99);
     assert!(
         !crate::design::decode::operands::sketch_profiles::composable_sketch_profiles(&[
             first.clone(),
@@ -913,7 +914,7 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
     };
     let entity = |primary: u64, secondary: u64, geom: SketchGeometry| {
         SketchEntity::new(
-            crate::ids::neutral_sketch_curve_id(&sketch_id, primary, secondary),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, primary, secondary),
             sketch_id.clone(),
             geom,
         )
@@ -984,8 +985,8 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
     let SketchProfileRegion::Trimmed { outer_boundary, .. } = &regions[0] else {
         panic!("expected trimmed region");
     };
-    let expected_split = crate::ids::neutral_sketch_curve_id(&sketch_id, 10, 102);
-    let left_split = crate::ids::neutral_sketch_curve_id(&sketch_id, 10, 101);
+    let expected_split = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, 10, 102);
+    let left_split = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch_id, 10, 101);
     assert!(outer_boundary.iter().any(|u| u.entity == expected_split));
     assert!(!outer_boundary.iter().any(|u| u.entity == left_split));
 

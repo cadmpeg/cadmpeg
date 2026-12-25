@@ -3,12 +3,14 @@
 //! at another one.
 
 use crate::design::components::paths::LocalOccurrencePaths;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly::{DesignAssemblyAlignmentForm, DesignAssemblyOperandPath};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_joint::OperandContainer;
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly::{
+    DesignAssemblyAlignmentForm, DesignAssemblyOperandPath,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_joint::OperandContainer;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(crate) fn reference(scope: &DesignParameterScope) -> Option<&Located<u32>> {
