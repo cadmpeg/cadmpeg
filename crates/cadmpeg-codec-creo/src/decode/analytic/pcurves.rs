@@ -1593,6 +1593,19 @@ pub(super) fn cap_ruling_zero_stations(
     stations
 }
 
+/// The loss of the chart of `curve_id` on `face_id` that leaves its analytic
+/// candidate. It is about the curve, so that a later carrier withdraws it.
+pub(in crate::decode) fn sampled_path_loss(
+    curve_id: u32,
+    face_id: u32,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
+        .note(format!(
+            "Curve {curve_id} chart on face {face_id} has samples outside its analytic candidate; its sampled path remains native"
+        ))
+        .about(curve_id)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SampledCarrierMatch {
     Agrees,
@@ -1908,9 +1921,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                     continue;
                 }
             }
-            losses.push(crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.note(format!(
-                "Curve {curve_id} chart on face {face_id} has samples outside its analytic candidate; its sampled path remains native"
-            )));
+            losses.push(sampled_path_loss(curve_id, face_id));
         }
     }
     let mut cap_ruling_ids = BTreeSet::new();

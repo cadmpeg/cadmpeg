@@ -351,7 +351,6 @@ fn blend_boundary_decode(
         ir,
         annotations: cadmpeg_ir::Annotations::default(),
         unknowns: Vec::new(),
-        untyped: Vec::new(),
         remainder: Vec::new(),
         projection_issues: Vec::new(),
         losses: XtLossFacts::default(),

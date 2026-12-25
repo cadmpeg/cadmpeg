@@ -497,12 +497,7 @@ fn unheld_records(
         .filter(|(_, definition)| matches!(definition.storage, Storage::File { .. }))
         .filter_map(|(id, _)| Some((id.as_str().split_once('#')?.1, *id)))
         .collect();
-    let scoped = |id: &str| {
-        let scope = id.split(':').nth(1).unwrap_or_default();
-        scope
-            .split_once('@')
-            .map(|(key, _)| of(files.get(key).copied()))
-    };
+    let scoped = |id: &str| crate::ids::component::key(id).map(|key| of(files.get(key).copied()));
     let mut others = Vec::new();
     let mut unowned = Vec::new();
     let mut sort = |home: &'static str,

@@ -1121,8 +1121,10 @@ mod joints;
 mod looks;
 mod occurrences;
 mod parameters;
+mod repeated_ids;
 mod replay;
 mod suppressed_body;
+mod unread_content;
 
 #[test]
 fn a_sweep_carries_its_orientation_twist_and_scale_and_keeps_rails_native() {

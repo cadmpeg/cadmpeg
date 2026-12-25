@@ -303,21 +303,7 @@ fn millimeters(value: f64) -> Expression {
     }))
 }
 
-fn parameter_named<'a>(
-    ir: &'a CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap_or_else(|| panic!("parameter {name}"))
-}
+use cadmpeg_test_support::design::parameter_named;
 
 fn multi_config_ir() -> CadIr {
     let mut ir = rectangle_ir();

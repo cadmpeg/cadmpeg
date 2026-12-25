@@ -289,13 +289,18 @@ fn absent_runs(stored: &Loop, held: &HeldCurves<'_>, tracked: &[TrackedCurve]) -
     (taken == links.len()).then_some(runs)
 }
 
+/// When the results hold different curves, those with a curve that another
+/// loop of the stored profile names drop out: that curve was in the Sketch
+/// with the absent ones when the selection was stored, so it did not take
+/// their place. The flag states whether results dropped out.
 fn chains(
     run: &Run,
     stored: &Loop,
+    named: &HashSet<u64>,
     held: &HeldCurves<'_>,
     tracked: &[TrackedCurve],
     work: &ProfileGeometryWork,
-) -> Option<Vec<Vec<Entry>>> {
+) -> Option<(Vec<Vec<Entry>>, bool)> {
     let taken = stored
         .entries
         .iter()
@@ -346,11 +351,16 @@ fn chains(
             .map(|entry| (entry.primary_id, entry.secondary_id))
             .collect::<BTreeSet<_>>()
     };
-    let first = names(found.first()?);
-    found
-        .iter()
-        .all(|path| names(path) == first)
-        .then_some(found)
+    let same = |found: &[Vec<Entry>]| {
+        let first = names(found.first()?);
+        found.iter().all(|path| names(path) == first).then_some(())
+    };
+    if same(&found).is_some() {
+        return Some((found, false));
+    }
+    found.retain(|path| !path.iter().any(|entry| named.contains(&entry.primary_id)));
+    same(&found)?;
+    Some((found, true))
 }
 
 struct CurrentLoop {
@@ -360,8 +370,11 @@ struct CurrentLoop {
 }
 
 impl CurrentLoop {
+    /// `named` holds the primary identities that the other loops of the
+    /// stored profile name.
     fn of(
         stored: &Loop,
+        named: &HashSet<u64>,
         held: &HeldCurves<'_>,
         tracked: &[TrackedCurve],
         work: &ProfileGeometryWork,
@@ -384,8 +397,9 @@ impl CurrentLoop {
         let mut settled = matches!(absent.as_slice(), [run] if run.before != run.after);
         let mut runs = Vec::new();
         for run in &absent {
-            let chains = chains(run, stored, held, tracked, work)?;
-            settled &= chains.len() == 1
+            let (chains, dropped) = chains(run, stored, named, held, tracked, work)?;
+            settled &= !dropped
+                && chains.len() == 1
                 && chains
                     .iter()
                     .flatten()
@@ -643,6 +657,19 @@ fn read_current_profile(
     let mut lacking = absent.identities.clone();
     let mut current = BTreeSet::new();
     let mut settled = stored.counted && stored.regions.len() == 1;
+    // Each stored loop with the primary identities that it names.
+    let stored_ids = stored
+        .regions
+        .iter()
+        .flat_map(|region| std::iter::once(&region.first).chain(&region.further))
+        .flatten()
+        .flat_map(|stored| {
+            stored
+                .entries
+                .iter()
+                .map(move |entry| (stored, entry.primary_id))
+        })
+        .collect::<Vec<_>>();
     for region in &stored.regions {
         let parts = if region.further.is_empty() {
             std::slice::from_ref(&region.first)
@@ -654,7 +681,18 @@ fn read_current_profile(
             let Some(loops) = part
                 .iter()
                 .map(|stored| {
-                    CurrentLoop::of(stored, &held, &absent.tracked, resolution.profile_work)
+                    let named = stored_ids
+                        .iter()
+                        .filter(|(at, _)| !std::ptr::eq(*at, stored))
+                        .map(|(_, primary)| *primary)
+                        .collect::<HashSet<_>>();
+                    CurrentLoop::of(
+                        stored,
+                        &named,
+                        &held,
+                        &absent.tracked,
+                        resolution.profile_work,
+                    )
                 })
                 .collect::<Option<Vec<_>>>()
             else {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
@@ -20,15 +20,7 @@ fn surface(geometry: SolvedSurfaceGeometry) -> Surface {
 }
 
 fn cylinder() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            10.0,
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::z_cylinder(10.0)
 }
 
 fn sources<'a>(carrier: &'a Carrier<'_>, body: Option<&'a str>) -> Sources<'a> {
@@ -46,12 +38,7 @@ fn scalar(quantity: &Quantity<Scalar>) -> (f64, Method) {
 }
 
 fn translated(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    cadmpeg_test_support::model::translate(x, 0.0, 0.0)
 }
 
 #[test]

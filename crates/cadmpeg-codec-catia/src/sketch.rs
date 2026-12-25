@@ -2,7 +2,6 @@
 //! Transfer of source-closed CATIA sketch relations.
 
 pub(crate) mod constraints;
-pub(crate) mod contours;
 pub(crate) mod frame;
 pub(crate) mod geometry;
 pub(crate) mod outer_sheet;

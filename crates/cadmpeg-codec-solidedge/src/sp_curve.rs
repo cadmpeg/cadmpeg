@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsCurve};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -460,13 +460,9 @@ fn sample_polyline(
         "sample tolerant edge carrier",
     )?;
     let last = refined_points.len() - 1;
-    let knot_count = refined_points.len() + 2;
-    let mut knot_values = Vec::with_capacity(knot_count);
-    knot_values.push(refined_parameters[0]);
-    knot_values.extend_from_slice(&refined_parameters);
-    knot_values.push(refined_parameters[last]);
+    let knots = linear_knots(refined_parameters);
     let closed = refined_points[0] == refined_points[last];
-    let Ok(curve) = NurbsCurve::from_lanes(1, knot_values, refined_points, None, closed) else {
+    let Ok(curve) = NurbsCurve::from_lanes(1, knots, refined_points, None, closed) else {
         return Ok(None);
     };
     Ok(Some(Sampled {
@@ -482,10 +478,9 @@ mod tests {
     use super::{ir_parameters, nearest_station, polyline, FIT_TOLERANCE_MM, MAX_SAMPLE_POINTS};
     const TARGET_MM: f64 = 5.0e-6;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::math::{Point2, Point3};
     use cadmpeg_ir::units::FinitePoint2;
 
     const EPS_POINT: f64 = 1.0e-9;
@@ -514,26 +509,11 @@ mod tests {
     }
 
     fn plane() -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 5.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        )
+        cadmpeg_test_support::model::xy_plane_at(Point3::new(0.0, 0.0, 5.0))
     }
 
     fn cylinder() -> SolvedSurfaceGeometry {
-        SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                10.0,
-            )
-            .expect("cylinder"),
-        )
+        cadmpeg_test_support::model::z_cylinder(10.0)
     }
 
     fn map(surface: &SolvedSurfaceGeometry, mut pcurve: PcurveNurbs) -> PcurveNurbs {

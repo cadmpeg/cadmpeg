@@ -75,12 +75,7 @@ fn occurrence_id(name: &str) -> OccurrenceId {
 }
 
 fn shifted(x: f64) -> Transform {
-    Transform::affine([
-        [0.0, -1.0, 0.0, x],
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    cadmpeg_test_support::model::quarter_turn_z(x, 0.0, 0.0)
 }
 
 fn cube() -> (CadIr, ProductDefinition) {

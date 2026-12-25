@@ -10,7 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::operation::{Operands, Stated};
 use super::parameters::Parameters;
 use crate::loss::NxLossCode;
-use crate::native::operation::{Definition, History, Operation};
+use crate::native::operation::{Definition, History, Operation, SketchEntityContent};
 
 #[derive(Default)]
 struct Labels<'a>(BTreeMap<&'a str, usize>);
@@ -55,7 +55,11 @@ impl<'a> Unread<'a> {
             _ => {}
         }
         if let Definition::Sketch(sketch) = &operation.definition {
-            self.sketch_entities += sketch.entities.len();
+            self.sketch_entities += sketch
+                .entities
+                .iter()
+                .filter(|entity| matches!(entity.content, SketchEntityContent::Native(_)))
+                .count();
         }
     }
 

@@ -209,22 +209,10 @@ fn encode_writes_open_shells_before_iges_5_3_as_unjoined_trimmed_surfaces() {
 
 #[test]
 fn encode_drops_only_the_open_shell_faces_before_iges_5_3_beside_a_solid() {
-    struct Unchanged;
-    impl cadmpeg_ir::document::EntityRewrite for Unchanged {
-        type Error = std::convert::Infallible;
-        fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-            &mut self,
-            entity: T,
-        ) -> Result<T, Self::Error> {
-            Ok(entity)
-        }
-    }
     let mut ir = decode(explicit_non_manifold_open_shell_file()).ir().clone();
     let cube = cadmpeg_ir::examples::unit_cube().unwrap();
     let cube_body = cube.geometry.bodies[0].id.to_string();
-    ir.geometry
-        .extend_rewritten(cube.geometry, &mut Unchanged)
-        .unwrap();
+    ir.geometry.append(cube.geometry);
     ir.finalize();
     let plan = plan_at(IgesVersion::V5_1, &ir, None).unwrap();
     assert_charged(&plan, "iges/writer.face-omitted");

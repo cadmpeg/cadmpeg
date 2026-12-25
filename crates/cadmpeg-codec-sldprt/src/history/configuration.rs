@@ -18,6 +18,7 @@ use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReferenc
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -161,7 +162,7 @@ pub(crate) struct ConfigurationProjection {
     pub(crate) observed: ConfigurationSamples,
     pub(crate) datums: Vec<(ConfigurationId, Datums)>,
     pub(crate) nodes: HashMap<ConfigurationId, Vec<Node>>,
-    pub(crate) unmatched: crate::loss::NamedCount,
+    pub(crate) unmatched: NamedCount,
 }
 
 pub(crate) fn project_configuration_design_states(
@@ -268,7 +269,7 @@ fn project_configuration_design_states_within(
                 {
                     observed.insert((*id).clone());
                 } else {
-                    result.unmatched.push(&format!("{owner}/{name}"));
+                    result.unmatched.push(format!("{owner}/{name}"));
                 }
             }
         }

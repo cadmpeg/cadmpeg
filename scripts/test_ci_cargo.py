@@ -7,13 +7,14 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import ci_cargo
+from scripts import ci_cargo, ci_codec_families, ci_rustc_lock
 from scripts.ci_cargo import command, low_ram_rustc_wrapper, package_name, plan, run, test_binaries
-from scripts.ci_rustc_lock import WORKSPACE, crate_name, peak_gib, slots
+from scripts.ci_rustc_lock import WORKSPACE, crate_name, evaluate_warnings, is_clippy_driver, peak_gib, slots
 
 # Answers `--list` like a libtest binary and runs the tests its arguments
 # select: `passes` passes, `fails` fails, `hangs` never finishes, and `slow`
@@ -94,20 +95,225 @@ class CommandTests(unittest.TestCase):
             env = dict(os.environ, CI_RUSTC_LOCK_FILE=f"{tmp}/budget", CI_RUSTC_MEMORY_GIB="12",
                        CI_RUSTC_LOG=f"{tmp}/units.tsv")
             env.pop("CARGO_MANIFEST_DIR", None)
-            # Each stand-in rustc records when it ran; the two largest claims
-            # cannot share a 12 GiB budget, a 0.5 GiB dependency fits beside one.
+            # `cadmpeg_codec_f3d` takes 47 of 48 slots (11.75 GiB), `cadmpeg_ir`
+            # takes 42 slots (10.50 GiB), and `serde` takes 2 slots (0.50 GiB).
+            # Stage launch order so `f3d` acquires first, `ir` queues on byte 0
+            # behind `f3d`, and `serde` launches once `ir` holds slots (byte 0
+            # free), deterministically proving `f3d`/`ir` do not overlap while
+            # `serde` shares `ir`'s remaining 6 slots.
             script = "import sys, time; open(sys.argv[-1], 'w').write(f'{time.time()} '); time.sleep(0.6); open(sys.argv[-1], 'a').write(f'{time.time()}')"
-            runs = [(name, Path(tmp) / name) for name in ("cadmpeg_codec_f3d", "cadmpeg_ir", "serde")]
-            procs = [subprocess.Popen([sys.executable, str(low_ram_rustc_wrapper()), sys.executable, "-c", script,
-                                       "--crate-name", name, *(["--test"] if name != "serde" else []), str(out)],
-                                      env=env)
-                     for name, out in runs]
-            self.assertEqual([proc.wait() for proc in procs], [0, 0, 0])
-            spans = {name: tuple(map(float, out.read_text().split())) for name, out in runs}
+
+            def spawn(name: str, *flags: str) -> tuple[str, Path, subprocess.Popen]:
+                out = Path(tmp) / name
+                proc = subprocess.Popen(
+                    [sys.executable, str(low_ram_rustc_wrapper()), sys.executable, "-c", script,
+                     "--crate-name", name, *flags, str(out)],
+                    env=env,
+                )
+                return (name, out, proc)
+
+            def wait_for_file(path: Path) -> None:
+                deadline = time.monotonic() + 5.0
+                while not path.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(path.exists(), f"timed out waiting for {path.name} to start")
+
+            f3d = spawn("cadmpeg_codec_f3d", "--test")
+            wait_for_file(f3d[1])
+            ir = spawn("cadmpeg_ir", "--test")
+            wait_for_file(ir[1])
+            serde = spawn("serde")
+            runs = [f3d, ir, serde]
+            self.assertEqual([proc.wait() for _, _, proc in runs], [0, 0, 0])
+            spans = {name: tuple(map(float, out.read_text().split())) for name, out, _ in runs}
             overlap = lambda a, b: spans[a][0] < spans[b][1] and spans[b][0] < spans[a][1]
             self.assertFalse(overlap("cadmpeg_codec_f3d", "cadmpeg_ir"))
-            self.assertTrue(overlap("serde", "cadmpeg_codec_f3d") or overlap("serde", "cadmpeg_ir"))
-            self.assertEqual(len(Path(f"{tmp}/units.tsv").read_text().splitlines()), 3)
+            self.assertTrue(overlap("serde", "cadmpeg_ir"))
+            rows = [ci_rustc_lock.parse_telemetry_row(line)
+                    for line in Path(f"{tmp}/units.tsv").read_text().splitlines()]
+            self.assertEqual(len(rows), 6)
+            self.assertTrue(all(row is not None for row in rows))
+            self.assertEqual(sum(1 for row in rows if row and row["event"] == "start"), 3)
+            self.assertEqual(sum(1 for row in rows if row and row["event"] == "finish"), 3)
+
+    def test_peak_gib_treats_cadmpeg_crates_in_external_temp_dir_as_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                peak_gib(["--crate-name", "cadmpeg_unlisted_crate"], tmp),
+                ci_rustc_lock.WORKSPACE_LIB_GIB,
+            )
+            self.assertEqual(
+                peak_gib(["--crate-name", "cadmpeg_unlisted_crate", "--test"], tmp),
+                ci_rustc_lock.WORKSPACE_TEST_GIB,
+            )
+            self.assertEqual(
+                peak_gib(["--crate-name", "cadmpeg_codec_f3d", "--test"], tmp),
+                11.75,
+            )
+            self.assertEqual(
+                peak_gib(["--crate-name", "serde"], tmp),
+                ci_rustc_lock.DEPENDENCY_GIB,
+            )
+
+    def test_clippy_driver_uses_three_tuple_fallback(self):
+        self.assertTrue(is_clippy_driver("/usr/bin/clippy-driver"))
+        self.assertTrue(is_clippy_driver("C:/rust/bin/clippy-driver.exe"))
+        self.assertFalse(is_clippy_driver("/usr/bin/rustc"))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                peak_gib(["--crate-name", "cadmpeg_codec_f3d", "--test"], tmp, clippy=True),
+                11.75,
+            )
+            self.assertEqual(
+                peak_gib(["--crate-name", "cadmpeg_ir"], tmp, clippy=True),
+                7.50,
+            )
+            self.assertEqual(
+                peak_gib(["--crate-name", "cadmpeg_parasolid", "--test"], tmp, clippy=True),
+                2.00,
+            )
+
+    def test_measure_only_mode_writes_telemetry_without_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "measure.tsv"
+            env = {
+                k: v for k, v in os.environ.items()
+                if k not in ("CI_RUSTC_LOCK_FILE", "CI_RUSTC_MEMORY_GIB", "CI_RUSTC_EMPTY_HARNESS")
+            }
+            env["CI_RUSTC_LOG"] = str(log_path)
+            proc = subprocess.run(
+                [sys.executable, str(low_ram_rustc_wrapper()), sys.executable, "-c", "pass",
+                 "--crate-name", "cadmpeg_parasolid", "--test"],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(proc.stdout, "")
+            self.assertEqual(proc.stderr, "")
+            rows = [ci_rustc_lock.parse_telemetry_row(line)
+                    for line in log_path.read_text().splitlines()]
+            self.assertEqual([r["event"] for r in rows if r], ["start", "finish"])
+            for row in rows:
+                assert row is not None
+                self.assertEqual(row["crate"], "cadmpeg_parasolid")
+                self.assertEqual(row["kind"], "test")
+                self.assertEqual(row["requested_gib"], "2.00")
+                self.assertEqual(row["granted_slots"], "0")
+                self.assertEqual(row["empty_harness"], "false")
+
+    def test_live_tailer_flushes_start_and_finish_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "live.tsv"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                tailer = ci_cargo.TelemetryTailer(
+                    log_path, poll_interval_s=0.05, sample_interval_s=0.0,
+                )
+                tailer.start()
+                ci_rustc_lock.append_telemetry(log_path, {
+                    "event": "start", "crate": "cadmpeg_ir", "kind": "lib",
+                    "requested_gib": "7.50", "granted_slots": 30,
+                    "empty_harness": "false", "wait_s": "0.0",
+                    "runner_ram_gib": "15", "shard": "workspace",
+                })
+                deadline = time.monotonic() + 2.0
+                while "start\tcadmpeg_ir" not in buf.getvalue() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertIn("[telemetry] start\tcadmpeg_ir\tlib\t7.50\t30", buf.getvalue())
+                ci_rustc_lock.append_telemetry(log_path, {
+                    "event": "finish", "crate": "cadmpeg_ir", "kind": "lib",
+                    "requested_gib": "7.50", "granted_slots": 30,
+                    "ru_maxrss_gib": "7.20", "exit_status": 0,
+                    "empty_harness": "false", "wait_s": "0.0", "run_s": "4.2",
+                    "runner_ram_gib": "15", "shard": "workspace",
+                })
+                tailer.stop()
+            self.assertIn("[telemetry] finish\tcadmpeg_ir\tlib\t7.50\t30\t7.20\t0", buf.getvalue())
+
+    def test_windows_guards_and_linux_only_warnings(self):
+        self.assertIsNone(ci_rustc_lock.sample_memory(platform="win32"))
+        self.assertIsNone(ci_rustc_lock.sample_total_ram_gib(platform="win32"))
+        with patch.object(sys, "platform", "win32"):
+            fake_proc = subprocess.Popen([sys.executable, "-c", "pass"])
+            done, peak = ci_cargo._poll_or_wait(fake_proc, block=True)
+            self.assertTrue(done)
+            self.assertEqual(peak, 0.0)
+            self.assertEqual(fake_proc.returncode, 0)
+        high_row = {
+            "event": "finish", "crate": "cadmpeg_codec_f3d", "kind": "test",
+            "requested_gib": "11.75", "ru_maxrss_gib": "12.00",
+            "empty_harness": "false", "runner_ram_gib": "15",
+        }
+        self.assertTrue(evaluate_warnings(high_row, platform="linux", ram_gib=15))
+        self.assertEqual(evaluate_warnings(high_row, platform="darwin", ram_gib=7), [])
+        self.assertEqual(evaluate_warnings(high_row, platform="win32", ram_gib=15), [])
+        drift_row = {
+            "event": "finish", "crate": "cadmpeg_codec_catia", "kind": "test",
+            "requested_gib": "4.00", "ru_maxrss_gib": "4.80",
+            "empty_harness": "false", "runner_ram_gib": "15",
+        }
+        self.assertTrue(any("reserved" in w for w in evaluate_warnings(drift_row, platform="linux", ram_gib=15)))
+
+    def test_clippy_all_targets_wraps_compiler_and_skips_windows_lock(self):
+        env = {
+            "CI_PACKAGES": '["cadmpeg-ir"]',
+            "CI_FULL": "false",
+            "CI_CODEC_FEATURES": "[]",
+            "CI_RUNNER_RAM_GIB": "15",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            env["RUNNER_TEMP"] = tmp
+            env.pop("CI_RUSTC_LOG", None)
+            with patch.dict(os.environ, env, clear=False), \
+                    patch("sys.argv", ["ci_cargo.py", "clippy", "--all-targets"]), \
+                    patch.object(sys, "platform", "linux"), \
+                    patch("scripts.ci_cargo.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as mock_run:
+                os.environ.pop("CI_RUSTC_LOG", None)
+                self.assertEqual(ci_cargo.main(), 0)
+            child_env = mock_run.call_args.kwargs["env"]
+            self.assertEqual(child_env["RUSTC_WRAPPER"], str(low_ram_rustc_wrapper()))
+            self.assertEqual(child_env["CI_TEST_SHARD"], "clippy")
+            lock_dir = Path(child_env["CI_RUSTC_LOCK_FILE"]).parent
+            log_path = Path(child_env["CI_RUSTC_LOG"])
+            self.assertFalse(lock_dir.exists())
+            self.assertFalse(log_path.resolve().is_relative_to(lock_dir.resolve()))
+
+            win_env = {**env, "CI_FULL": "true", "CARGO_BUILD_JOBS": "4"}
+            with patch.dict(os.environ, win_env, clear=False), \
+                    patch("sys.argv", ["ci_cargo.py", "clippy", "--all-targets"]), \
+                    patch.object(sys, "platform", "win32"), \
+                    patch("scripts.ci_cargo.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as win_run:
+                os.environ.pop("CI_RUSTC_LOG", None)
+                self.assertEqual(ci_cargo.main(), 0)
+            win_child_env = win_run.call_args.kwargs["env"]
+            self.assertNotIn("CI_RUSTC_LOCK_FILE", win_child_env)
+            self.assertEqual(win_child_env["CARGO_BUILD_JOBS"], "2")
+
+    def test_report_memory_budget_counts_finishes_and_flags_unfinished_starts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "compile.tsv"
+            ci_rustc_lock.append_telemetry(log_path, {
+                "event": "start", "crate": "cadmpeg_ir", "kind": "test",
+                "requested_gib": "10.50", "granted_slots": 42,
+                "empty_harness": "false", "wait_s": "2.5",
+                "runner_ram_gib": "15", "shard": "workspace",
+            })
+            ci_rustc_lock.append_telemetry(log_path, {
+                "event": "finish", "crate": "cadmpeg_ir", "kind": "test",
+                "requested_gib": "10.50", "granted_slots": 42,
+                "ru_maxrss_gib": "10.20", "exit_status": 0,
+                "empty_harness": "false", "wait_s": "2.5", "run_s": "12.0",
+                "runner_ram_gib": "15", "shard": "workspace",
+            })
+            ci_rustc_lock.append_telemetry(log_path, {
+                "event": "start", "crate": "cadmpeg_codec_f3d", "kind": "test",
+                "requested_gib": "11.75", "granted_slots": 47,
+                "empty_harness": "false", "wait_s": "1.0",
+                "runner_ram_gib": "15", "shard": "workspace",
+            })
+            buf = io.StringIO()
+            with patch.object(sys, "platform", "linux"), contextlib.redirect_stdout(buf):
+                ci_cargo.report_memory_budget(log_path, ram_gib=15)
+            output = buf.getvalue()
+            self.assertIn("rustc memory budget: 1 units, 2 s waiting in total, 1 without finish row", output)
 
 
 class ShardTests(unittest.TestCase):
@@ -152,6 +358,48 @@ class ShardTests(unittest.TestCase):
             self.assertEqual(compiled_source('cadmpeg_codec_f3d', '--test'), os.devnull)
             self.assertEqual(compiled_source('cadmpeg_codec_f3d'), 'src/lib.rs')
             self.assertEqual(compiled_source('cadmpeg_registry', '--test'), 'src/lib.rs')
+
+    def test_codec_family_stubs_comma_separated_harnesses_and_runs_family_lib_tests(self):
+        with patch.dict(
+            ci_codec_families.CODEC_FAMILIES,
+            {'f3d': ('cadmpeg-codec-f3d', 'cadmpeg-f3d-native')},
+            clear=True,
+        ):
+            cli, cli_env = self.build('CLI')
+            self.assertEqual(cli_env['CI_RUSTC_EMPTY_HARNESS'], 'cadmpeg_codec_f3d,cadmpeg_f3d_native')
+            self.assertIn('-p', cli)
+            codec, codec_env = self.build('codec')
+            self.assertNotIn('CI_RUSTC_EMPTY_HARNESS', codec_env)
+            self.assertEqual(
+                codec,
+                ['cargo', 'test', '-q', '-p', 'cadmpeg', '-p', 'cadmpeg-codec-f3d',
+                 '-p', 'cadmpeg-f3d-native', '--no-default-features', '--features',
+                 'cadmpeg/f3d', '--no-run', '--lib'],
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, CI_RUSTC_LOCK_FILE=f'{tmp}/budget', CI_RUSTC_MEMORY_GIB='12',
+                       CI_RUSTC_EMPTY_HARNESS='cadmpeg_codec_f3d, cadmpeg_f3d_native,')
+
+            def compiled_source(driver: str, crate: str, *flags: str) -> str:
+                echo = [sys.executable, '-c', 'import sys; print(sys.argv[3])']
+                if driver == 'clippy-driver':
+                    clippy_shim = Path(tmp) / 'clippy-driver'
+                    clippy_shim.write_text(f'#!{sys.executable}\nimport sys; print(sys.argv[3])\n')
+                    clippy_shim.chmod(0o755)
+                    target_driver = [str(clippy_shim)]
+                else:
+                    target_driver = echo
+                return subprocess.run(
+                    [sys.executable, str(low_ram_rustc_wrapper()), *target_driver,
+                     '--crate-name', crate, 'src/lib.rs', *flags],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout.strip()
+
+            self.assertEqual(compiled_source('rustc', 'cadmpeg_codec_f3d', '--test'), os.devnull)
+            self.assertEqual(compiled_source('rustc', 'cadmpeg_f3d_native', '--test'), os.devnull)
+            self.assertEqual(compiled_source('rustc', 'cadmpeg_f3d_native'), 'src/lib.rs')
+            self.assertEqual(compiled_source('clippy-driver', 'cadmpeg_f3d_native', '--test'), 'src/lib.rs')
+            self.assertEqual(compiled_source('rustc', 'cadmpeg_registry', '--test'), 'src/lib.rs')
 
 
 class TestBinaryTests(unittest.TestCase):
@@ -198,6 +446,18 @@ class RunTests(unittest.TestCase):
         })
         self.assertEqual(status, 0)
         self.assertEqual([(binary.name, binary.tests) for binary in planned], [('big', 3), ('small', 1)])
+
+    def test_freecad_binary_starts_before_binaries_with_more_tests(self):
+        status, _, planned = self.plan_and_run({
+            'big': ['a::one', 'a::two', 'b::three'],
+            'cadmpeg-codec-freecad': ['a::one'],
+            'small': ['a::one'],
+        })
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            [(binary.name, binary.tests) for binary in planned],
+            [('cadmpeg-codec-freecad', 1), ('big', 3), ('small', 1)],
+        )
 
     def test_a_build_without_a_test_fails_the_run(self):
         status, output, _ = self.plan_and_run({'crate': []})
