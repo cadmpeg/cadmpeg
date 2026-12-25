@@ -246,9 +246,6 @@ fn head_end_len(r: &Reader<'_>) -> Option<usize> {
     r.zeros(head, rest).then_some(lead + FILLET_END_HEAD + rest)
 }
 
-/// The little-endian bytes of the f64 `1`.
-const F64_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0x3f];
-
 /// The zero bytes that an `edgeRadiusObject_c` writes after its edge, before its byte `1`, in a file whose `swVersion`
 /// is below [`NAMED_STRING_VERSION`]. A later file writes 66.
 const RADIUS_ZEROS_BEFORE_10000: usize = 62;
@@ -1204,6 +1201,7 @@ use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
 };
 use super::favhandle::view_frames_end;
+use super::frame::{frame, frame_end};
 use super::refs::{pmark_guid_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::layout::bend_block_trailer as bend_trailer;
@@ -2433,16 +2431,9 @@ pub(crate) fn oldgeo(reader: &mut Reader<'_>) -> Res<bool> {
     if between.len() >= 12 && zeros < between.len() - 12 {
         return Ok(false);
     }
-    let mut pos = found + 32 + 48;
-    let fl = reader.byte(pos)?;
-    if fl > 1 {
+    let Some(pos) = frame_end(reader, found + 32 + 48) else {
         return Ok(false);
-    }
-    pos += 1 + 8 * if fl != 0 { 12 } else { 3 };
-    if reader.pf64(pos)? != 1.0 {
-        return Ok(false);
-    }
-    pos += 8;
+    };
     let mut zeros_ = 0;
     while reader.byte(pos + zeros_)? == 0 && zeros_ < 64 {
         zeros_ += 1;
@@ -2509,13 +2500,7 @@ pub(crate) fn nonefolder(r: &mut Reader<'_>, c: &str) -> Res<V> {
     }
     if c == "moDetailFolder_c" && z0 >= 24 && r.byte(r.p + z0)? == 1 && !objat(r, r.p) {
         r.skip(z0);
-        let fl = r.u8()?;
-        for _ in 0..if fl != 0 { 12 } else { 3 } {
-            r.f64()?;
-        }
-        if r.f64()? != 1.0 {
-            return Err(bad("detail folder view scale"));
-        }
+        frame(r, "detail folder view")?;
         let mut z = 0;
         while r.p + z < r.len() && r.byte(r.p + z)? == 0 && z < 200 {
             z += 1;
@@ -3838,20 +3823,17 @@ const SWEEP_GUIDE_SHORT_MARK: [u8; 5] = [1, 1, 1, 1, 1];
 const SWEEP_GUIDE_LEAD: usize = 12;
 const SWEEP_GUIDE_REACH: usize = 256;
 
+/// The bytes of an ink markup view after its transform.
+const INK_VIEW_FIELDS: usize = 93;
+
 pub(crate) fn inkview(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moInkMarkupView_c")?;
     if r.p >= 4 && r.eq(r.p - 4, &FFFEFF) {
         let k = r.byte(r.p - 1)?;
         r.skip(2 * usize::from(k));
     }
-    let fl = r.u8()?;
-    if fl > 1 {
-        return Err(bad("ink view flag"));
-    }
-    for _ in 0..if fl != 0 { 12 } else { 3 } {
-        r.f64()?;
-    }
-    r.skip(101);
+    frame(r, "ink view")?;
+    r.skip(INK_VIEW_FIELDS);
     if isclass(r, r.p, &["moDetailFolder_c"])? {
         r.ptr(None)?;
         r.skip(104);
@@ -6800,8 +6782,29 @@ fn empty_list_at(r: &Reader<'_>, at: usize) -> bool {
 /// `moSolidToSheetMetal_c`, `moCosmeticThread_c`: the feature, then a block
 /// that ends at the next named object.
 pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
+    if r.last_class()
+        .is_some_and(|class| &*class == "moSketchPattern_c")
+    {
+        let snapshot = r.snapshot();
+        if let Ok(value) = framedfeature_body(r, true) {
+            return Ok(value);
+        }
+        r.restore(snapshot);
+    }
+    framedfeature_body(r, false)
+}
+
+fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
-    let mut n = feature(r, &class)?;
+    let mut n = if seed_header {
+        let (count, _) = pattern::seed_head(r, &class)?;
+        r.layout_assumptions.push(
+            "sketch-driven pattern: assume the common feature-pattern seed-list header".to_owned(),
+        );
+        count
+    } else {
+        feature(r, &class)?
+    };
     let mut parts = Vec::new();
     if let Some(q) = FRAMED_IDENTITY_OWNERS
         .contains(&class.as_str())

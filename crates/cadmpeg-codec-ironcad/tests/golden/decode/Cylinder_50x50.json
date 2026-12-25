@@ -1418,12 +1418,13 @@
         "offset": 60,
         "stream": "",
         "untyped": [
-          "model"
+          "design"
         ]
       }
     },
     "unrepresented": [
-      "model"
+      "model",
+      "design"
     ]
   }
 }

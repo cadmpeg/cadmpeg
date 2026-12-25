@@ -187,7 +187,10 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": []
+        "untyped": [
+          "model",
+          "design"
+        ]
       },
       "solidcraft:native:source-image#0": {
         "bytes": {
@@ -199,6 +202,9 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model",
+      "design"
+    ]
   }
 }

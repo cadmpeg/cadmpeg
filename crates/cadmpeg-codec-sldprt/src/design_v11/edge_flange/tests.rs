@@ -226,15 +226,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     );
     let rules = [rule];
     let solid = cube_with_bend(2.0, 3.5);
-    let brep = Brep {
-        surfaces: &solid.geometry.surfaces,
-        faces: &solid.geometry.faces,
-        loops: &solid.geometry.loops,
-        coedges: &solid.geometry.coedges,
-        edges: &solid.geometry.edges,
-        vertices: &solid.geometry.vertices,
-        points: &solid.geometry.points,
-    };
+    let brep = TopologyRecords::new(&solid.geometry);
     let inputs = Inputs {
         edge_flanges: &flanges,
         rules: &rules,

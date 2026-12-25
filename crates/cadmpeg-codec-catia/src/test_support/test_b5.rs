@@ -14,6 +14,11 @@ pub(crate) fn unit(direction: [f64; 3]) -> cadmpeg_ir::units::UnitVector3 {
         .expect("unit fixture direction")
 }
 
+pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> cadmpeg_ir::units::OrthonormalFrame3 {
+    cadmpeg_ir::units::OrthonormalFrame3::from_units(unit(axis), unit(reference))
+        .expect("perpendicular fixture directions")
+}
+
 /// Admit a fixture plane frame the way the `b5 03 27` record admits it: the
 /// normal of `direction_u × direction_v` and the first direction.
 pub(crate) fn plane_frame(
@@ -25,6 +30,10 @@ pub(crate) fn plane_frame(
         unit(direction_v),
     )
     .expect("perpendicular fixture plane directions")
+}
+
+pub(crate) fn positive_length(value: f64) -> cadmpeg_ir::scalar::PositiveLength {
+    cadmpeg_ir::scalar::PositiveLength::new(value).expect("positive fixture length")
 }
 
 pub(crate) fn positive(value: f64) -> cadmpeg_ir::scalar::PositiveReal {

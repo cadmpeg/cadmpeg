@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::application::artifact_store::{FileDestination, OptionalFileDestination};
 use anyhow::{bail, Context, Result};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::source_fidelity::arena_class_name;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
@@ -231,11 +232,9 @@ fn extract(
             .collect();
         streams.sort_unstable();
         streams.dedup();
-        let shown: Vec<&str> = streams.iter().take(SHOWN).copied().collect();
         bail!(
-            "no retained record has stream {stream:?}; retained streams: {}{}",
-            shown.join(", "),
-            if streams.len() > SHOWN { ", …" } else { "" }
+            "no retained record has stream {stream:?}; retained streams: {}",
+            NamedCount::showing(SHOWN).with(&streams)
         );
     }
     let mut matched = Vec::new();

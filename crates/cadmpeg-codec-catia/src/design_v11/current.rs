@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
@@ -17,6 +18,7 @@ use cadmpeg_ir::CadIr;
 use super::classes;
 use super::history::member_feature_id;
 use super::producers::Producer;
+use super::StaleRecords;
 use crate::ids::neutral_history_id;
 use crate::native::feature_tree::{
     part_root, CatiaFeatureContainer, CatiaFeatureMember, CatiaSegmentValue,
@@ -86,29 +88,31 @@ pub(super) fn assign(
     ir: &mut CadIr,
     token: cadmpeg_ir::native::NativeToken,
     origins: Origins<'_>,
+    stale: &StaleRecords,
 ) -> Assigned {
-    state(ir, token, origins).unwrap_or_default()
+    state(ir, token, origins, stale).unwrap_or_default()
 }
 
 fn state(
     ir: &mut CadIr,
     token: cadmpeg_ir::native::NativeToken,
     origins: Origins<'_>,
+    stale: &StaleRecords,
 ) -> Option<Assigned> {
-    if ir.design.scopes.is_empty() {
-        return None;
-    }
     let namespace = ir.native.own(token)?;
     let containers = namespace
         .arena_as::<CatiaFeatureContainer>("feature_containers")
         .ok()?;
     let root = part_root(containers.iter())?;
     let graph_offset = graph_offset(&root.id)?;
-    let main_entity = root.entity_field("MainTool")?;
     let in_graph = containers
         .iter()
         .filter(|container| container.object_graph == root.object_graph)
         .collect::<Vec<_>>();
+    if ir.design.scopes.is_empty() {
+        return None;
+    }
+    let main_entity = root.entity_field("MainTool")?;
     let by_entity = in_graph
         .iter()
         .map(|container| (container.entity_id, *container))
@@ -168,21 +172,24 @@ fn state(
         let Some(at) = current_position(container, results.get(&body).copied()) else {
             continue;
         };
+        let status = state_status(&stated, stale, &at);
         let native_ref = body_native_ref(graph_offset, entity_of(body.as_str()), &design_objects);
         current.push(CurrentState {
             at,
             bodies: members,
             poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
+            status,
             native_ref,
         });
     }
     for (feature, members) in joins.features {
+        let at = Position::After(Member::Feature(feature.clone()));
+        let status = state_status(&stated, stale, &at);
         current.push(CurrentState {
-            at: Position::After(Member::Feature(feature.clone())),
+            at,
             bodies: members,
             poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
+            status,
             native_ref: body_native_ref(graph_offset, entity_of(feature.as_str()), &design_objects),
         });
     }
@@ -649,12 +656,83 @@ pub(super) fn unstated_positions(ir: &CadIr) -> Vec<Position> {
         .collect()
 }
 
-pub(super) fn without_bodies(at: Position) -> CurrentState {
+/// Whether `feature` is stale and not suppressed.
+pub(super) fn is_stale_feature(feature: &Feature, stale: &StaleRecords) -> bool {
+    feature.suppressed != Some(Dimension::Literal(true))
+        && feature
+            .native_ref
+            .as_ref()
+            .is_some_and(|nat| stale.solid_features.contains(nat.as_str()))
+}
+
+/// Whether `container` lists a feature matching `is_stale`.
+pub(super) fn has_stale_feature(
+    container: &Container,
+    is_stale: impl Fn(&FeatureId) -> bool,
+) -> bool {
+    !matches!(container, Container::Unstated { .. })
+        && any_feature_stale(container.members(), is_stale)
+}
+
+fn any_feature_stale<'a>(
+    members: impl IntoIterator<Item = &'a Member>,
+    is_stale: impl Fn(&FeatureId) -> bool,
+) -> bool {
+    members
+        .into_iter()
+        .any(|member| matches!(member, Member::Feature(id) if is_stale(id)))
+}
+
+/// The update status of the current state at `at`.
+pub(super) fn status_of_position(
+    ir: &CadIr,
+    stale: &StaleRecords,
+    at: &Position,
+) -> EvaluationStatus {
+    state_status(&Stated::new(ir), stale, at)
+}
+
+fn state_status(stated: &Stated<'_>, stale: &StaleRecords, at: &Position) -> EvaluationStatus {
+    let feature_stale = |id: &FeatureId| {
+        stated
+            .features
+            .get(id)
+            .is_some_and(|feature| is_stale_feature(feature, stale))
+    };
+    let is_stale = match at {
+        Position::Start(id) => stale.containers.contains(id),
+        Position::After(Member::Container(id)) => {
+            stale.containers.contains(id)
+                || stated
+                    .containers
+                    .get(id)
+                    .is_some_and(|container| has_stale_feature(container, feature_stale))
+        }
+        Position::After(Member::Feature(feature)) => match stated.holder(feature) {
+            Some((container, members)) => {
+                let end = members
+                    .iter()
+                    .position(|member| matches!(member, Member::Feature(id) if id == feature))
+                    .map_or(members.len(), |idx| idx + 1);
+                stale.containers.contains(container)
+                    || any_feature_stale(&members[..end], feature_stale)
+            }
+            None => feature_stale(feature),
+        },
+    };
+    if is_stale {
+        EvaluationStatus::Stale
+    } else {
+        EvaluationStatus::Current
+    }
+}
+
+pub(super) fn without_bodies(at: Position, status: EvaluationStatus) -> CurrentState {
     CurrentState {
         at,
         bodies: Vec::new(),
         poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
+        status,
         native_ref: None,
     }
 }
@@ -677,6 +755,11 @@ fn rollback_limit(
         }),
         Some(Rollback::Before(Member::Container(_))) => None,
     }
+}
+
+/// Whether `class` is a body-producing feature other than a stored `Solid`.
+pub(super) fn is_solid_feature(class: &str) -> bool {
+    produces_body(class) && class != classes::STORED_SOLID
 }
 
 fn produces_body(class: &str) -> bool {
@@ -704,7 +787,7 @@ fn member_class<'a>(
         })
 }
 
-fn container_id(native_id: &str) -> Option<ContainerId> {
+pub(super) fn container_id(native_id: &str) -> Option<ContainerId> {
     neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
         .ok()
         .map(ContainerId::from)
@@ -814,6 +897,7 @@ mod tests {
                 owners: &[Some(owner)],
                 producers: &[],
             },
+            &super::StaleRecords::default(),
         );
     }
 
@@ -1168,6 +1252,7 @@ mod tests {
                     owner: Some(10),
                 })],
             },
+            &super::StaleRecords::default(),
         );
         assert_eq!(assigned.by_count, Vec::new());
         assert_eq!(stored_bodies(&ir, 10), Some(1));
@@ -1189,6 +1274,7 @@ mod tests {
                         owner: Some(11),
                     })],
                 },
+                &super::StaleRecords::default(),
             );
             assert_eq!(assigned.by_count, Vec::new());
             assert_eq!(stored_bodies(&ir, 10), named, "{class}");
@@ -1208,6 +1294,7 @@ mod tests {
                     owner: Some(10),
                 })],
             },
+            &super::StaleRecords::default(),
         );
         assert_eq!(assigned.by_count, Vec::new());
         assert_eq!(stored_bodies(&ir, 10), None);
@@ -1236,6 +1323,7 @@ mod tests {
                         owner: None,
                     })],
                 },
+                &super::StaleRecords::default(),
             );
             assert_eq!(stored_bodies(&ir, 11), Some(1), "{class}");
             assert_eq!(stored_bodies(&ir, 12), None, "{class}");
@@ -1256,6 +1344,7 @@ mod tests {
             &mut ir,
             cadmpeg_ir::codec::Codec::native_token(&crate::CatiaCodec),
             super::Origins::default(),
+            &super::StaleRecords::default(),
         );
         assert_eq!(assigned.by_count, [feature_id_of(10)]);
         assert_eq!(stored_bodies(&ir, 10), Some(1));
@@ -1265,6 +1354,7 @@ mod tests {
             &mut ir,
             cadmpeg_ir::codec::Codec::native_token(&crate::CatiaCodec),
             super::Origins::default(),
+            &super::StaleRecords::default(),
         );
         assert_eq!(assigned.by_count, Vec::new());
         assert_eq!(stored_bodies(&ir, 10), None);

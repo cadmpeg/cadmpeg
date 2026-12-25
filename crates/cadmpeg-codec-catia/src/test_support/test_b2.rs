@@ -95,31 +95,6 @@ pub(crate) fn planar_two_edge_sheet(owner_token: u8) -> Vec<u8> {
     standard_catpart_from_streams(&bytes, &[])
 }
 
-pub(crate) fn b2_parameter_point_stream() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for (prefix, control, values) in [
-        (0x05, 0x12, vec![2.0f64, 3.0]),
-        (0x09, 0x01, vec![11.0, 4.0, 5.0]),
-        (0x0d, 0x08, vec![-1.0, 2.0, 3.0, 0.6, 0.8]),
-        (0x11, 0x02, vec![12.0, 6.0, 7.0]),
-    ] {
-        let length = 2 + 8 * values.len();
-        bytes.extend_from_slice(&[
-            0xb2,
-            0x03,
-            0x18,
-            u8::try_from(length).unwrap(),
-            0x05,
-            prefix,
-        ]);
-        bytes.push(control);
-        for value in values {
-            bytes.extend_from_slice(&le_f64(value));
-        }
-    }
-    bytes
-}
-
 pub(crate) fn b2_reference_list_stream() -> Vec<u8> {
     let mut record = vec![0xb2, 0x03, 0x37, 0x22, 0x05];
     for value in 0u8..26 {

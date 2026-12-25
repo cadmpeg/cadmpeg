@@ -3,7 +3,6 @@
 //! endpoint and deviation sampling, degree-one caches, and the ruled-line
 //! inverse.
 
-use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_isocurve};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{RestrictionError, RANGE_ROUNDING};
@@ -206,13 +205,7 @@ fn nurbs_curve_sample_parameters(
             continue;
         }
         for index in 0..=super::super::NURBS_CACHE_SAMPLES_PER_SPAN {
-            let (Some(position), Some(span_count)) = (
-                f64_from_index(index),
-                f64_from_index(super::super::NURBS_CACHE_SAMPLES_PER_SPAN),
-            ) else {
-                return None;
-            };
-            let fraction = position / span_count;
+            let fraction = f64::from(index) / f64::from(super::super::NURBS_CACHE_SAMPLES_PER_SPAN);
             let parameter = cadmpeg_ir::math::interpolate(start, end, fraction)?;
             parameters.push(parameter.get());
         }

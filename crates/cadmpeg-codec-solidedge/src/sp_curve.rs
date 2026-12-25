@@ -3,11 +3,12 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsCurve};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::minimum::{sampled, Minimum};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::units::FinitePoint3;
@@ -242,12 +243,12 @@ pub(crate) fn sample_on_chart_blend(
             for ((departure, uv), vertex) in departures.iter_mut().zip(stated).zip(vertices) {
                 let v = if reversed { 1.0 - uv.v } else { uv.v };
                 let reach = SPINE_PARAMETER_DEPARTURE * (uv.u - base).abs();
-                let (u, distance) = nearest_station(uv.u, reach, |u| {
+                let nearest = nearest_station(uv.u, reach, |u| {
                     Ok(surface_point(Point2::new(u, v))?
                         .map_or(f64::INFINITY, |point| point.distance(vertex)))
                 })?;
-                *departure = u - uv.u;
-                miss = miss.max(distance);
+                *departure = nearest.parameter - uv.u;
+                miss = miss.max(nearest.value);
             }
             if miss.is_finite() && best.is_none_or(|(known, _, _)| miss < known) {
                 best = Some((miss, departures, reversed));
@@ -263,43 +264,30 @@ pub(crate) fn sample_on_chart_blend(
     sample_polyline(ctx, &pcurve, range, target, true, surface_point)
 }
 
+/// The least `distance` within `reach` of `centre`, which is preferred among
+/// equals.
 fn nearest_station(
     centre: f64,
     reach: f64,
     distance: impl Fn(f64) -> Result<f64, CodecError>,
-) -> Result<(f64, f64), CodecError> {
-    let mut best = (centre, distance(centre)?);
+) -> Result<Minimum, CodecError> {
+    let centre = Minimum {
+        parameter: centre,
+        value: distance(centre)?,
+    };
     if reach.is_nan() || reach <= 0.0 {
-        return Ok(best);
+        return Ok(centre);
     }
-    let step = 2.0 * reach / f64::from(STATION_SEEDS);
-    for seed in 0..=STATION_SEEDS {
-        let at = centre - reach + step * f64::from(seed);
-        let found = distance(at)?;
-        if found < best.1 {
-            best = (at, found);
-        }
-    }
-    let [mut low, mut high] = [
-        (best.0 - step).max(centre - reach),
-        (best.0 + step).min(centre + reach),
-    ];
-    for _ in 0..STATION_REDUCTIONS {
-        let third = (high - low) / 3.0;
-        let [left, right] = [low + third, high - third];
-        let [at_left, at_right] = [distance(left)?, distance(right)?];
-        for found in [(left, at_left), (right, at_right)] {
-            if found.1 < best.1 {
-                best = found;
-            }
-        }
-        if at_left <= at_right {
-            high = right;
-        } else {
-            low = left;
-        }
-    }
-    Ok(best)
+    let least = sampled(
+        [centre.parameter - reach, centre.parameter + reach],
+        STATION_SEEDS,
+        STATION_REDUCTIONS,
+        f64::NEG_INFINITY,
+        distance,
+    )?;
+    Ok(least
+        .filter(|least| least.value < centre.value)
+        .unwrap_or(centre))
 }
 
 fn departed_lane(
@@ -472,13 +460,9 @@ fn sample_polyline(
         "sample tolerant edge carrier",
     )?;
     let last = refined_points.len() - 1;
-    let knot_count = refined_points.len() + 2;
-    let mut knot_values = Vec::with_capacity(knot_count);
-    knot_values.push(refined_parameters[0]);
-    knot_values.extend_from_slice(&refined_parameters);
-    knot_values.push(refined_parameters[last]);
+    let knots = linear_knots(refined_parameters);
     let closed = refined_points[0] == refined_points[last];
-    let Ok(curve) = NurbsCurve::from_lanes(1, knot_values, refined_points, None, closed) else {
+    let Ok(curve) = NurbsCurve::from_lanes(1, knots, refined_points, None, closed) else {
         return Ok(None);
     };
     Ok(Some(Sampled {
@@ -505,10 +489,9 @@ mod tests {
     #[test]
     fn a_station_search_stays_within_its_reach() {
         for (least, expected) in [(1.032, 1.03), (0.968, 0.97), (1.011, 1.011)] {
-            let (station, distance) =
-                nearest_station(1.0, 0.03, |at| Ok((at - least).abs())).unwrap();
-            assert!((station - expected).abs() < EPS_POINT);
-            assert!((distance - (least - expected).abs()).abs() < EPS_POINT);
+            let nearest = nearest_station(1.0, 0.03, |at| Ok((at - least).abs())).unwrap();
+            assert!((nearest.parameter - expected).abs() < EPS_POINT);
+            assert!((nearest.value - (least - expected).abs()).abs() < EPS_POINT);
         }
     }
 

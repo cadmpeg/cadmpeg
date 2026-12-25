@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display names and display values of synthetic records.
 
-use super::{display_name, BlockDisplay};
+use super::{display_name, BlockDisplay, Subject};
 use crate::native::CatiaNative;
 use crate::test_support::test_feature_tree::{
     compact, display_value, displayed_part, stream_with_catalog_values, stream_with_value_block,
@@ -80,6 +80,74 @@ fn a_block_with_another_number_of_groups_names_no_entity() {
     let displays = BlockDisplay::all(&native);
     assert!(!displays[0].is_read());
     assert_eq!(displays[0].records().count(), 0);
+}
+
+#[test]
+fn an_unchanged_color_follows_the_class_the_mark_and_the_attribute_set() {
+    const WHITE: Option<[u8; 3]> = Some([0xff; 3]);
+    const GRAY: Option<[u8; 3]> = Some([0x8c; 3]);
+    const YELLOW: Option<[u8; 3]> = Some([0xff, 0xff, 0]);
+    for (class, marks, set, color) in [
+        ("PRTSketch", 0, "VPLine", WHITE),
+        ("Sketch", 0, "VPLine", WHITE),
+        ("2DLine", 0, "VPLine", WHITE),
+        ("2DLine", 1, "VPLine", WHITE),
+        ("2DLine", 2, "VPLine", GRAY),
+        ("2DLine", 3, "VPLine", GRAY),
+        ("Circle", 0, "VPLine", WHITE),
+        ("Circle", 2, "VPLine", GRAY),
+        ("2DPoint", 0, "VPPoint", GRAY),
+        ("2DPoint", 2, "VPPoint", GRAY),
+        ("2DPoint", 0x4a, "VPPoint", YELLOW),
+        ("2DCstPoint", 0, "VPPoint", WHITE),
+        ("R7Imported3DGeometry", 0, "VPLine", YELLOW),
+        ("R7Imported3DGeometry", 2, "VPPoint", YELLOW),
+        ("GSMAxisExplicit", 0, "VPLine", Some([0, 0xff, 0])),
+        ("HybridBody", 0, "VPEdge", Some([0; 3])),
+        ("HybridBody", 0, "VPMesh", None),
+        ("GSMLine", 0, "VPLine", None),
+    ] {
+        assert_eq!(
+            Subject { class, marks }.color(set),
+            color,
+            "{class} {marks} {set}"
+        );
+    }
+    for (class, marks, set, rgb, expected) in [
+        ("2DPoint", 0, "VPPoint", [0; 3], true),
+        ("2DLine", 0, "VPLine", [0; 3], true),
+        ("2DCircle", 0, "VPLine", [0; 3], true),
+        ("2DPolyline", 0, "VPLine", [0; 3], true),
+        ("2DLine", 2, "VPLine", [0; 3], false),
+        ("2DLine", 1, "VPLine", [0; 3], false),
+        ("2DPoint", 0x4a, "VPPoint", [0; 3], false),
+        ("2DPoint", 0x4a, "VPPoint", [0xff, 0xff, 0], true),
+        ("GSMLine", 0, "VPLine", [0; 3], false),
+    ] {
+        assert_eq!(
+            Subject { class, marks }.unchanged_color(set, rgb),
+            expected,
+            "{class} {marks} {set} {rgb:?}"
+        );
+    }
+    let line = |marks| Subject {
+        class: "2DLine",
+        marks,
+    };
+    assert!(line(0).plain(&[0x19, 0, 0, 0, 1, 1]));
+    assert!(line(0).plain(&[0x19, 0, 0, 0, 1, 2]));
+    assert!(!line(0).plain(&[0x19, 0xff, 0xff, 0xff, 1, 1]));
+    assert!(!line(2).plain(&[0x19, 0, 0, 0, 1, 1]));
+    assert!(Subject {
+        class: "2DPoint",
+        marks: 0x4a
+    }
+    .plain(&[0x3d, 0xff, 0xff, 0, 8, 3, 1, 0]));
+    assert!(Subject {
+        class: "2DPoint",
+        marks: 0x4a
+    }
+    .plain(&[0x05, 0xff, 0xff, 0, 8]));
 }
 
 const ELEMENT_CATALOG: [&str; 7] = [

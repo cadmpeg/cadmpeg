@@ -298,6 +298,13 @@
                       "z": 1.0
                     }
                   },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+                    }
+                  },
                   "fcstd:Visibility": {
                     "kind": "bool",
                     "value": {
@@ -475,6 +482,13 @@
                       "x": 1.0,
                       "y": 1.0,
                       "z": 1.0
+                    }
+                  },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
                     }
                   },
                   "fcstd:Visibility": {
@@ -17880,7 +17894,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Clone001: Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Clone001: Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -17892,7 +17906,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Clone002: Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Clone002: Proxy are not stated in the design operation.",
         "severity": "warning"
       }
     ],

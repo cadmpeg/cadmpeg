@@ -345,8 +345,7 @@ impl DesignDecalAsset {
 }
 
 /// Exact image and target binding owned by one Design `Decal` scope.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignDecalImageWire")]
 pub(crate) struct DesignDecalImage {
     /// Globally unique native binding identity.
@@ -361,27 +360,6 @@ pub(crate) struct DesignDecalImage {
     pub(crate) target_group_record_index: u32,
     /// Consecutive asset and image-name records.
     pub(crate) asset: DesignDecalAsset,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static DECAL_IMAGE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignDecalImage {
-    fn clone(&self) -> Self {
-        DECAL_IMAGE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            scope: self.scope,
-            layout: self.layout,
-            scope_code: self.scope_code,
-            placement: self.placement.clone(),
-            target_group_record_index: self.target_group_record_index,
-            asset: self.asset.clone(),
-        }
-    }
 }
 
 impl DesignDecalImage {

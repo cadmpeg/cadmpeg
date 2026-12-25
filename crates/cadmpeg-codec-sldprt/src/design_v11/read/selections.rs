@@ -259,19 +259,41 @@ impl Read<'_> {
         let exact = self.objects.witnessed.exact_profiles;
         let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
         let lane = self.lane(|lane| walked(lane).is_some())?;
-        let chain = walked(lane)?.chain.as_ref()?;
-        let curves = chain.iter().map(|identifier| {
-            let mut named = lane.sketch_entities.iter().filter(|marker| {
-                marker.feature_ref.as_deref() == Some(sketch.id.as_str())
-                    && crate::resolved_features::sketch_lists::chain_identifier(
-                        &lane.native_payload,
-                        marker.offset(),
-                    ) == Some(*identifier)
-            });
-            named.next().filter(|_| named.next().is_none())
+        chain_curves(lane, walked(lane)?.chain.as_ref()?, sketch)
+    }
+
+    /// The guide curves of the loft `record`, each where it is one contour of a
+    /// sketch, by the record of that sketch and the records of its curves in the
+    /// order of the contour.
+    pub(in crate::design_v11) fn guide_contours(
+        &self,
+        record: &records::Feature,
+    ) -> Vec<Option<(&records::Feature, Vec<&str>)>> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let walked = |lane: &FeatureInputLane| exact.guides(&lane.id, &record.name);
+        let lane = self.lane(|lane| walked(lane).is_some());
+        let Some((lane, guides)) = lane.and_then(|lane| Some((lane, walked(lane)?))) else {
+            return Vec::new();
+        };
+        let guides = guides.iter().map(|guide| {
+            let guide = guide.as_ref()?;
+            let sketch = self.record_of_source(guide.sketch)?;
+            Some((sketch, chain_curves(lane, &guide.curves, sketch)?))
         });
-        curves
-            .map(|marker| marker.map(crate::records::SketchInputEntity::id))
+        guides.collect()
+    }
+
+    /// The point and curve records of the sketch `record` that its lane holds, in
+    /// stream order.
+    pub(in crate::design_v11) fn sketch_records(&self, record: &records::Feature) -> Vec<&str> {
+        let own = |marker: &&records::SketchInputEntity| {
+            marker.feature_ref.as_deref() == Some(record.id.as_str())
+        };
+        let lane = self.lane(|lane| lane.sketch_entities.iter().any(|marker| own(&marker)));
+        let markers = lane.into_iter().flat_map(|lane| &lane.sketch_entities);
+        markers
+            .filter(own)
+            .map(records::SketchInputEntity::id)
             .collect()
     }
 
@@ -403,6 +425,17 @@ impl Read<'_> {
         let exact = self.objects.witnessed.exact_profiles;
         let faces = exact.entities_in(&lane.id, &span)?;
         faces.iter().all(|face| face.names_face()).then_some(faces)
+    }
+
+    /// The faces that the object of the face deletion `record` names. The edges
+    /// around them can follow.
+    pub(in crate::design_v11) fn deleted_faces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.first_faces(&lane.id, &span)
     }
 
     pub(in crate::design_v11) fn surface_edges(
@@ -1014,6 +1047,29 @@ fn meeting_faces(
         .filter(|(_, reference)| reference.as_slice() == vertex);
     let (end, _) = named.next().filter(|_| named.next().is_none())?;
     Some([first.clone(), second.clone(), end.clone()])
+}
+
+/// The curve records of `sketch` in `lane` that the chain identifiers `chain`
+/// name, in the order of the chain. `None` where an identifier names no curve or
+/// several.
+fn chain_curves<'l>(
+    lane: &'l FeatureInputLane,
+    chain: &[u32],
+    sketch: &records::Feature,
+) -> Option<Vec<&'l str>> {
+    let curves = chain.iter().map(|identifier| {
+        let mut named = lane.sketch_entities.iter().filter(|marker| {
+            marker.feature_ref.as_deref() == Some(sketch.id.as_str())
+                && crate::resolved_features::sketch_lists::chain_identifier(
+                    &lane.native_payload,
+                    marker.offset(),
+                ) == Some(*identifier)
+        });
+        named.next().filter(|_| named.next().is_none())
+    });
+    curves
+        .map(|marker| marker.map(crate::records::SketchInputEntity::id))
+        .collect()
 }
 
 #[cfg(test)]
