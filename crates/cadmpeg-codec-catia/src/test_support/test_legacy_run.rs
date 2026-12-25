@@ -11,8 +11,6 @@ pub(crate) fn parse_runs(data: &[u8]) -> Vec<LegacyEntityRun> {
         .collect()
 }
 
-/// The type token `E5 <length> <identity>` of the class that the entity
-/// `number` of `document` defines.
 pub(crate) fn class_link(document: &[u8; 16], number: u32) -> Vec<u8> {
     let mut identity = vec![0x11, 0x03];
     identity.extend(document);
@@ -188,7 +186,6 @@ impl Run {
         self
     }
 
-    /// `FE <selector> <type>` and the byte that later versions store.
     pub(crate) fn descriptor(&mut self, kind: u8) -> &mut Self {
         self.bytes.extend([0xfe, 0x84, kind]);
         if self.version >= 13 {

@@ -111,7 +111,6 @@ fn edge_parameters(geometry: &CurveGeometry, points: [[f64; 3]; 2]) -> Option<[f
         .map(FiniteReal::raw_array)
 }
 
-/// The line through (1, 2, 3) along +x.
 fn unit_x_line() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(

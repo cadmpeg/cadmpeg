@@ -519,8 +519,6 @@ fn a_legacy_side_face_can_join_several_curves_of_one_section() {
     .is_none());
 }
 
-/// A source of history-state models that answers every request with one
-/// fixed outcome and records the source indices it was asked for.
 struct FixedStates {
     outcome: fn(&CadIr) -> StateModel,
     model: CadIr,
@@ -867,7 +865,6 @@ fn rectangle_plane() -> (Point3, cadmpeg_ir::math::Vector3) {
     )
 }
 
-/// A counterclockwise arc about the z axis as the path span `name`.
 fn path_arc(name: i64, center: Point3, from: Point3, quarter: bool) -> PathSpan {
     let radius = from.vector_from(center).norm();
     let (x, y) = (from.x - center.x, from.y - center.y);
@@ -1124,9 +1121,6 @@ fn the_section_follows_the_path_frame_over_the_spans_before_each_span() {
     assert!(!in_plane(away, &path));
 }
 
-/// The model with each sweep naming attribute in the legacy class chain of a
-/// schema-40 carrier: five common fields, the schema, one source name with
-/// name value -1, and the same tail.
 fn legacy_sweep_model(faces: &[TaggedFace]) -> CadIr {
     let mut model = tagged_model(faces);
     for attribute in &mut model.model.attributes {
@@ -1364,7 +1358,6 @@ fn a_result_body_of_the_loft_faces_alone_is_not_a_join() {
     ));
 }
 
-/// A state model read for a test history state.
 type StateRead = fn(&CadIr) -> StateModel;
 
 #[test]
@@ -1453,7 +1446,6 @@ fn a_joined_legacy_loft_admits_split_caps_and_one_unnamed_curve_per_section() {
     .is_none());
 }
 
-/// `model()` with its last face moved into a second solid body.
 fn two_bodies() -> CadIr {
     let mut model = model();
     let mut geometry = json::to_value(&model.geometry).expect("topology");

@@ -82,15 +82,10 @@ const ANONYMOUS: u32 = 0x4000_8000;
 const OPENNURBS4: Uuid = Uuid::from_canonical([
     0x17, 0xb3, 0xec, 0xda, 0x17, 0xba, 0x4e, 0x45, 0x9e, 0x67, 0xa2, 0xb8, 0xd9, 0xbe, 0x52, 0x0d,
 ]);
-/// Codec-owned UV channel kind.
 pub(crate) const CHANNEL_UV: &str = "rhino:uv";
-/// Codec-owned color channel kind.
 pub(crate) const CHANNEL_COLOR: &str = "rhino:color";
-/// Codec-owned surface-parameter channel kind.
 pub(crate) const CHANNEL_SURFACE_PARAMETERS: &str = "rhino:surface-parameters";
-/// Codec-owned curvature channel kind.
 pub(crate) const CHANNEL_CURVATURE: &str = "rhino:curvature";
-/// The most vertices, and the most faces, one mesh declares.
 // resource-cap: MAX_MESH_COUNT = 2
 pub(crate) const MAX_MESH_COUNT: usize = 1 << 24;
 // resource-cap: MAX_MESH_NGONS = 2
@@ -179,7 +174,6 @@ impl MeshId {
 #[derive(Default)]
 struct MeshChannels {
     vertices: Vec<[FiniteBinary32; 3]>,
-    /// The normal lane, absent when the archive carries no normal channel.
     normals: Option<Vec<FiniteVector3>>,
     channels: Vec<TessellationChannel>,
     warnings: Diagnostics,
@@ -1072,7 +1066,6 @@ pub(crate) fn fuzz_buffer(data: &[u8]) {
     );
 }
 
-/// Inflates one anonymous zlib mesh buffer to exactly `expected` bytes.
 fn inflate<'a>(
     expand: MeshExpand<'a>,
     source: View<'_>,

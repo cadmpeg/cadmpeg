@@ -778,8 +778,6 @@ fn a_degree_factor_of_nine_digits_reports_no_correction() {
     }
 }
 
-/// The exponents of a unit repeat its kind; exponents that differ from it, or
-/// that one of two units contradicts, are data of their own.
 #[test]
 fn exponents_that_repeat_the_kind_of_their_units_are_read() {
     use crate::test_support::retains_record_number;
@@ -813,7 +811,6 @@ fn exponents_that_repeat_the_kind_of_their_units_are_read() {
     assert!(retained(&shared)[0]);
 }
 
-/// A unit named DEGREE that states `π/180` needs no correction.
 #[test]
 fn a_degree_unit_with_the_exact_factor_reports_no_correction() {
     let result = quarter_circle_trim(" DEGREE ", "0.0174532925199433");

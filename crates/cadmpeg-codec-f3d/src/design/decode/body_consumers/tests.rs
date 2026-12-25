@@ -160,7 +160,6 @@ fn extrude_source(version: u32, runs: &Runs, target_hidden: bool) -> (Vec<u8>, M
     (bytes, meta)
 }
 
-/// Append one whole-body selection record for each `(record, node, scope)`.
 fn select(bytes: &mut Vec<u8>, meta: &mut MetaStream, selections: &[(u32, u64, u64)]) {
     let (named, named_meta) = source(EXTRUDE_TYPE_GUID, true, true, false);
     let selection = &named[..usize::try_from(named_meta.records[1].bulk_offset).unwrap()];
@@ -329,8 +328,6 @@ fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() 
     );
 }
 
-/// The Combine 40 is a timeline item whose consumed run omits its target, node
-/// 31. The scope 41 selects that node too, and no timeline lists it.
 #[test]
 fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
     let runs = Runs {
@@ -342,7 +339,6 @@ fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
     for (scope, linked, target) in [
         (COMBINE_TYPE_GUID, true, &[41][..]),
         (COMBINE_TYPE_GUID, false, &[40, 41]),
-        // A linked scope of another kind is a part of the item.
         (REMOVE_BODY_TYPE_GUID, true, &[40, 41]),
     ] {
         let (mut bytes, mut meta) = extrude_source(1, &runs, true);
@@ -442,8 +438,6 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
     assert_eq!(consumption(&bytes, &meta), by(&[41], &[41]));
 }
 
-/// Append a body map that pairs `entity` with a BREP blob. The map ends the
-/// stream, and its type ends the type table.
 fn append_body_map(bytes: &mut Vec<u8>, meta: &mut MetaStream, entity: u64) {
     use crate::design::body;
     const MAP: u32 = 90;
@@ -508,8 +502,6 @@ fn a_stitch_without_a_result_body_leaves_its_input_to_a_later_item() {
     }
 }
 
-/// A scope of a component: its record, type, consumed run, and the item that
-/// creates the component.
 type ComponentScope = (u32, &'static str, &'static [u64], u32);
 
 type Case = (
@@ -659,7 +651,6 @@ fn a_scope_of_a_component_consumes_at_the_item_that_creates_the_component() {
     }
 }
 
-/// Appends a linked-scope table that links the scopes `linked` to `item`.
 fn link(bytes: &mut Vec<u8>, meta: &mut MetaStream, item: u64, linked: &[u64]) {
     const TABLE: &str = "12D00AC0-B828-48C8-9740-80C4D992DB65";
     const CONTEXT: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
@@ -720,8 +711,6 @@ fn an_assumed_end_names_the_item_of_each_scope() {
     );
 }
 
-/// A `RemoveBody` scope that a timeline record lists is an item of its own,
-/// and a scope that two items name belongs to neither.
 #[test]
 fn a_listed_removal_scope_and_one_with_two_owners_belong_to_no_other_item() {
     const REMOVAL: u64 = 40;

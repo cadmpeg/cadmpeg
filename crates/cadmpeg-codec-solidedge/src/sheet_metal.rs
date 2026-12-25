@@ -87,11 +87,8 @@ fn rule_id() -> SheetMetalRuleId {
 /// The variable identified by a record's `key` field (§15.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TableKey {
-    /// Physical-property record in group 2 (ids 1..=3).
     Physical(usize),
-    /// Sheet-metal rule record in group 0 (ids 4..=13).
     SheetMetal(usize),
-    /// Unrelated variable record in group 0 (id 1 or ids 14..=255).
     Other,
 }
 

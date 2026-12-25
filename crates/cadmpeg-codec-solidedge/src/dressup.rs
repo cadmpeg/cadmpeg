@@ -118,21 +118,15 @@ const CHAMFER_TWO_DISTANCES: f64 = 43.0;
 
 #[derive(Default)]
 struct ThreadNotes {
-    /// The feature is tapped or threaded and its thread is not stated.
     unread: bool,
-    /// The feature stores a thread designation with no standard name.
     standard_absent: bool,
-    /// The feature states its stored thread depth as a blind length.
     depth_assumed: bool,
 }
 
 struct Read {
     operation: FeatureOperation,
-    /// The operation states an unread selection.
     selection_unread: bool,
     thread: ThreadNotes,
-    /// The sets of the round that state the value of a `Double Value Object` as
-    /// their radius.
     radii_assumed: usize,
 }
 

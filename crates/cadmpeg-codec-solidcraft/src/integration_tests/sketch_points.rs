@@ -34,7 +34,6 @@ fn count(ir: &CadIr, wanted: impl Fn(&PlanarCurve) -> bool) -> usize {
         .count()
 }
 
-/// Checks `ir`: a 3-4-5 infinite line through (1, 1) that a segment starts on.
 fn check_infinite_line(ir: &CadIr) {
     let validation = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{:?}", validation.findings);
@@ -52,7 +51,6 @@ fn check_infinite_line(ir: &CadIr) {
     let through = through.get();
     assert!(((through.u - 1.0) * dv - (through.v - 1.0) * du).abs() < 1.0e-12);
     assert_eq!(line.construction, Some(true));
-    // The ends of the segment. The other point of the line has no use.
     assert_eq!(count(ir, |curve| matches!(curve, PlanarCurve::Point(_))), 2);
     assert_eq!(
         count(ir, |curve| matches!(curve, PlanarCurve::Line { .. })),

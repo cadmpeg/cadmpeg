@@ -344,8 +344,6 @@ fn only_the_stored_distance_itself_binds_its_parameter() {
 
 #[test]
 fn a_mapped_name_tells_the_faces_of_an_extrusion_from_other_faces() {
-    // Mapped names of end faces: the extruded face, the same face in a Body,
-    // and the face of the face maker.
     for name in [
         "Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face6",
         "P01a.;#14:1;:G0;XTR;:H735:8,F;:H736,F.Face6",
@@ -361,7 +359,6 @@ fn a_mapped_name_tells_the_faces_of_an_extrusion_from_other_faces() {
     }
     for name in [
         "Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face5",
-        // A face of a taper, of cuts, and of revolutions.
         ";#d:1;:L#25;PSM;:H61e:a,F.Face6",
         ";#14:1;:G0;XTR;:Hdf7:8,F;:M;CUT;:Hdf9:7,F.Face6",
         ";#6:1;:G;XTR;:Hdf7:7,F;:M;CUT;:Hdf9:7,F.Face6",

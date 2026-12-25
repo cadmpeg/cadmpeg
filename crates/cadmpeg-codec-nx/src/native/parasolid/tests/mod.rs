@@ -319,8 +319,6 @@ fn structured_value_uses_require_one_same_stream_family() {
     );
 }
 
-/// A partition without a terminator: one definition with fourteen owner flags
-/// and three fields, a node that is no attribute record, and the field names.
 fn cut_partition_with_field_names(names: &[u32]) -> Vec<u8> {
     let mut definition = encoded_xmt(1);
     definition.extend(encoded_xmt(10));

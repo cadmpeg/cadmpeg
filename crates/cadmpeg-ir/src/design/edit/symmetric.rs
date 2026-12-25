@@ -356,14 +356,11 @@ fn leaf_plane(mut sg: &SolvedSurfaceGeometry) -> Option<(&PlaneSurface, Option<T
     }
 }
 
-/// The place of a scope in the design and of a current state in the scope.
 type CurrentPlace = (usize, usize);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum StateSource {
-    /// A current state, or the empty state.
     Root(Option<CurrentPlace>),
-    /// The evaluation at this place in the design.
     Eval(usize),
 }
 
@@ -708,7 +705,6 @@ struct SymmetricQuery<'a> {
 struct ChainedQuery<'a> {
     req_idx: usize,
     query: SymmetricQuery<'a>,
-    /// The state that the chain starts from.
     root: Option<CurrentPlace>,
     direction: ChainDirection,
     origin_axis: Option<(FinitePoint3, UnitVector3)>,
@@ -723,12 +719,8 @@ enum StateSourceLookup {
 struct StateSources<'a> {
     ir: &'a CadIr,
     limits: &'a ResourceLimits,
-    /// The timeline of each scope.
     timelines: Vec<ScopeTimeline<'a>>,
-    /// The scope and the place in its timeline of each feature. `None` for a
-    /// feature with more than one place.
     places: FastMap<&'a str, Option<(usize, usize)>>,
-    /// The evaluation of each state. `None` for a state with more than one.
     evaluations: FastMap<(&'a str, Option<&'a str>, &'a Position), Option<usize>>,
     chains: StateChains<'a, CurrentPlace>,
 }
@@ -1268,9 +1260,7 @@ fn resolve_batch<'a>(
 }
 
 enum SymmetricSpan<'a> {
-    /// It states its measure.
     Stated(SymmetricMeasure),
-    /// It states an amount without a measure and without a limit.
     Unmeasured {
         extrude: &'a Extrude,
         amount: &'a Dimension<crate::scalar::Length>,

@@ -344,8 +344,6 @@ fn picks_curve(pick: &Picked) -> bool {
     }
 }
 
-/// A pick's witness body is closed over its own references, and the rules of
-/// one topology hold on it (part 10, Coincidence).
 fn check_witness_body(
     ctx: &DecodeContext<'_>,
     document: NativeView<'_>,
@@ -817,9 +815,7 @@ fn state_scope<'a>(index: &DesignIndex<'a>, site: Site<'_>) -> Option<&'a str> {
 }
 
 pub(super) enum Stored<'a> {
-    /// The extents of current states.
     Extents(Vec<Arc<Extent<'a>>>),
-    /// A stored evaluation, by id.
     Evaluation(&'a str),
 }
 

@@ -229,10 +229,8 @@ struct WorkerQueue<'q, 'a> {
 
 pub(super) struct Checks<'s, 'c, 'd, 'a> {
     rules: &'s StateRules<'c, 'd>,
-    /// The workers' queue; none when the rules run on the calling thread.
     queue: Option<WorkerQueue<'s, 'a>>,
     sent: usize,
-    /// The findings of each record, by its index.
     found: &'s mut [Vec<Finding>],
 }
 

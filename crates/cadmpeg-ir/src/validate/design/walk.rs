@@ -134,17 +134,11 @@ pub(super) struct SelectionView<'a> {
 }
 
 pub(super) enum PicksView<'a> {
-    /// The decoder did not read the members.
     Unread,
-    /// A list of picks.
     Named(&'a [Picked]),
-    /// A rule.
     Rule {
-        /// The united terms.
         terms: Vec<TermView<'a>>,
-        /// The removed terms.
         excluded: Vec<TermView<'a>>,
-        /// The rule's cached result.
         resolved: Option<&'a [Picked]>,
     },
 }

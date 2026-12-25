@@ -164,24 +164,14 @@ const fn binary_mark(op: BinaryOp) -> &'static str {
 }
 
 enum Step<'a, N> {
-    /// Prints a node where its context binds at the precedence, in
-    /// parentheses if it binds looser.
     Show(&'a N, u8),
-    /// Prints a node.
     Raw(&'a N),
-    /// Writes fixed text.
     Text(&'static str),
-    /// Writes an operator between spaces.
     Mark(&'static str),
-    /// Prints the remaining operations of a left-associative chain whose
-    /// operators bind at `at`, the next one last.
     Chain {
         at: u8,
         operations: Vec<(&'static str, &'a N)>,
     },
-    /// Writes `if(` and the cases of a ladder from its first, then its
-    /// `otherwise`, each later case as an `if` nested in the last argument
-    /// of the one before, as the text spells it.
     Ladder(&'a [(N, N)], &'a N),
 }
 

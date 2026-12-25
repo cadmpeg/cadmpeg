@@ -65,7 +65,6 @@ fn a_pixel_offset_that_does_not_follow_the_colour_table_is_refused() {
     );
 }
 
-/// The corpus box scene.
 fn scene() -> Vec<u8> {
     corpus("Box_50x40x25.ics")
 }

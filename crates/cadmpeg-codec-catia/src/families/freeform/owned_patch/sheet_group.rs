@@ -1157,9 +1157,6 @@ fn selected_groups_by_identity_tokens(
     })
 }
 
-/// The older bodies that stand behind the groups at `groups` in `records`, with
-/// the groups of each. Such a group has the shell list `[0]`, and the three
-/// records after it form the body.
 fn legacy_bodies(
     bytes: &[u8],
     extents: &[SourceExtent],

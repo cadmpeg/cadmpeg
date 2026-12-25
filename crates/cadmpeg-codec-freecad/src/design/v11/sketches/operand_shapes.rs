@@ -8,18 +8,14 @@ use cadmpeg_ir::design::selection::PrincipalEntity;
 
 use super::View;
 
-/// The class of an operand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Point,
     Line,
-    /// A circle or a circular arc.
     Circular,
     Other,
 }
 
-/// Whether the operands of `relation` have the shapes that its meaning needs.
-/// An operand whose curve is not read does not refuse the relation.
 pub(super) fn fit(view: &View<'_>, relation: &SketchRelation<Planar>) -> bool {
     let shape = |operand: &Operand<Planar>| shape(view, operand);
     let all = |operands: &[&Operand<Planar>], admitted: &[Shape]| {
@@ -57,7 +53,6 @@ fn is_circular(curve: &PlanarCurve) -> bool {
     matches!(curve, PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
 }
 
-/// The class of `operand`, where its curve is read.
 fn shape(view: &View<'_>, operand: &Operand<Planar>) -> Option<Shape> {
     match operand {
         Operand::Frame(PrincipalEntity::Origin) => Some(Shape::Point),

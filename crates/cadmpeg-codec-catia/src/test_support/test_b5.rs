@@ -27,7 +27,6 @@ pub(crate) fn plane_frame(
     .expect("perpendicular fixture plane directions")
 }
 
-/// Admit a positive fixture scalar.
 pub(crate) fn positive(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
     cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive fixture scalar")
 }
@@ -67,7 +66,6 @@ pub(crate) fn coordinates(point: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
     point.get().into()
 }
 
-/// Admit a finite fixture pair.
 pub(crate) fn finite_pair(values: [f64; 2]) -> [cadmpeg_ir::scalar::FiniteReal; 2] {
     values.map(finite)
 }
@@ -82,12 +80,10 @@ pub(crate) fn finite_vector<const N: usize>(
     cadmpeg_ir::units::FiniteVector::new(values).expect("finite fixture coordinates")
 }
 
-/// Admit a fixture direction whose squared length is one to `1e-12`.
 pub(crate) fn exact_unit(direction: [f64; 3]) -> crate::checked::ExactUnitVector3 {
     crate::checked::ExactUnitVector3::new(direction).expect("exact unit fixture direction")
 }
 
-/// Admit a nonnegative fixture length.
 pub(crate) fn nonnegative_length(value: f64) -> cadmpeg_ir::scalar::NonNegativeLength {
     cadmpeg_ir::scalar::NonNegativeLength::new(value).expect("nonnegative fixture length")
 }

@@ -19,16 +19,10 @@ pub(crate) fn direction(value: [f64; 3]) -> Option<UnitVector3> {
     UnitVector3::normalized(Vector3::from(value))
 }
 
-/// The frame of two stored directions, absent when either direction is
-/// degenerate or the two are not perpendicular.
 pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> Option<OrthonormalFrame3> {
     OrthonormalFrame3::from_units(direction(axis)?, direction(reference)?)
 }
 
-/// The curve of an `ellipse`: a circle when the magnitude of `ratio` is one.
-///
-/// The length of `major` is the major radius and the magnitude of `ratio` is
-/// the minor radius over the major one.
 pub(crate) fn ellipse(
     center: [f64; 3],
     axis: [f64; 3],

@@ -349,7 +349,6 @@ fn a_part_with_no_base_flange_states_no_wall_loss() {
     assert_eq!(wall_losses(&decoded), 0);
 }
 
-/// Whether the parameter `id` of `ir` is a length.
 fn is_length(ir: &cadmpeg_ir::document::CadIr, id: &cadmpeg_ir::design::ids::ParameterId) -> bool {
     ir.design.parameters.iter().any(|p| {
         &p.id == id

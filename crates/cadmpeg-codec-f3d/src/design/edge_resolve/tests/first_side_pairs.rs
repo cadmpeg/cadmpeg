@@ -76,7 +76,6 @@ fn members() -> Vec<DesignEdgeOperand> {
     ]
 }
 
-/// Binds a group whose members are `operands`, in order, under `selection`.
 fn bind_state_group(
     group_record_index: u32,
     operands: &[DesignEdgeOperand],

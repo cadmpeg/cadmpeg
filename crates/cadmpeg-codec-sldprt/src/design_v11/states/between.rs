@@ -84,7 +84,6 @@ pub(in crate::design_v11) struct Between {
     pub(in crate::design_v11) annotations: Annotations,
     pub(in crate::design_v11) resolved: Vec<Resolved>,
     pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
-    /// The stored states beside each break corner.
     corner_solids: Vec<CornerSolid>,
     pub(in crate::design_v11) corners_unproven: BTreeMap<FeatureId, &'static str>,
     pub(in crate::design_v11) regions: Vec<Regions>,
@@ -97,10 +96,7 @@ struct CornerSolid {
 }
 
 enum CornerSide {
-    /// The state that the feature reads, and the paths of the `resolved`
-    /// fields that are derived in it.
     Before(JoinedCorners, Evaluated, Vec<FieldName>),
-    /// The surfaces of the state that the feature leaves.
     After(Vec<Carrier>),
 }
 
@@ -113,7 +109,6 @@ pub(in crate::design_v11) struct HoleStartCarriers {
 pub(in crate::design_v11) struct Regions {
     pub(in crate::design_v11) feature: FeatureId,
     pub(in crate::design_v11) picks: cadmpeg_ir::design::selection::OrderedSelection,
-    /// The state the caps are read in.
     at: Evaluated,
 }
 
@@ -122,7 +117,6 @@ pub(in crate::design_v11) use caps::Caps;
 pub(in crate::design_v11) struct Resolved {
     pub(in crate::design_v11) feature: FeatureId,
     pub(in crate::design_v11) operation: FeatureOperation,
-    /// The state the picks resolve in.
     at: Evaluated,
     derived: Vec<FieldName>,
 }
@@ -757,15 +751,12 @@ struct Output<'a> {
 
 struct Reader<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
-    /// The threads that read the states between features.
     workers: usize,
     names: &'a Names<'a>,
     definition: &'a ProductDefinitionId,
-    /// The timeline.
     features: &'a [Feature],
     solves: &'a ReplaySolves,
     caps: Option<&'a Caps<'a>>,
-    /// The operation that each break corner states from its records.
     corner_breaks: &'a BTreeMap<FeatureId, FeatureOperation>,
 }
 
@@ -1305,7 +1296,6 @@ fn evaluation_id(configuration: Option<&ConfigurationId>, feature: &FeatureId) -
 
 struct Read {
     held: HeldState,
-    /// The stored lists of the faces of `held`.
     faces: Vec<NativeIdentity<FaceId>>,
     annotations: Annotations,
     losses: Vec<LossNote>,
@@ -1313,8 +1303,6 @@ struct Read {
 
 type ReadResult = Result<Result<Read, String>, CodecError>;
 
-/// Runs `read`, the read of one stored state, under the limits of `ctx`, and gives its charges back:
-/// the records it reads leave with it, but for the delta that the replay loop keeps and admits.
 fn read_uncharged(
     ctx: &DecodeContext<'_>,
     read: impl FnOnce(&DecodeContext<'_>) -> Result<ReadResult, TransmitError>,
@@ -1399,18 +1387,12 @@ struct Ahead<'q, 'a, 'r> {
     queue: &'q Queue,
     scout: Option<Replay<'a, 'r>>,
     deltas: &'a [Delta<'r>],
-    /// The index of the next delta the scout applies.
     next: usize,
-    /// First replay step error encountered by the scout, and the delta index at which it occurred.
     step_error: Option<(usize, ReplayError)>,
-    /// The marks the loop has yet to reach.
     pending: BTreeSet<u32>,
     changed: bool,
-    /// The states queued or actively decoding that the workers may hold.
     capacity: usize,
-    /// The maximum states written and not yet taken (queued, decoding, or done).
     done_cap: usize,
-    /// The delta indices of the states written and not yet taken.
     issued: BTreeSet<usize>,
 }
 
@@ -1566,7 +1548,6 @@ impl Ahead<'_, '_, '_> {
         };
         self.issue(ctx);
         let (result, trace) = outcome?;
-        // The budget at which the worker was refused can be older than that of `ctx`.
         let refused = matches!(result, Err(CodecError::ResourceLimit(_)));
         (!refused && ctx.accept_trace(&trace)).then_some(result)
     }
@@ -1634,9 +1615,7 @@ struct Queue {
 struct Shared {
     jobs: VecDeque<Job>,
     done: BTreeMap<usize, (Outcome, usize)>,
-    /// The loop has ended; the workers stop.
     closed: bool,
-    /// A worker stopped on a panic; the loop reads its states itself.
     failed: bool,
 }
 

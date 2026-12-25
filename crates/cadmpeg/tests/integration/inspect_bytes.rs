@@ -537,7 +537,6 @@ fn cmp_exits_one_when_only_lengths_differ() {
         );
 }
 
-/// Builds a ZIP with a bracketed Fusion-style name and a deflated member.
 fn extract_fixture(dir: &Path) -> PathBuf {
     let path = dir.join("model.f3d");
     let file = fs::File::create(&path).unwrap();

@@ -17,7 +17,6 @@ const SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 const BODY_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const POINT_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 const RESULT: u32 = 1590;
-/// The Design entity that the browser node at [`RESULT`] shows.
 const RESULT_BODY: u32 = 1595;
 const GAP_OWNER: u32 = 1540;
 const OFFSET_OWNERS: [u32; 2] = [1550, 1555];
@@ -25,41 +24,30 @@ const POINTS: [u32; 2] = [1560, 1565];
 const SIZE_OWNER: u32 = 1570;
 const RELIEF: u32 = 1575;
 
-/// The first and the second group of either scope.
 pub(crate) const GROUPS: [u32; 2] = [1520, 1530];
-/// The one member of each group.
 pub(crate) const MEMBERS: [u32; 2] = [1525, 1535];
-/// The record that selects the vertex or the edge of each point of a rip.
 pub(crate) const PICKS: [u32; 2] = [1561, 1566];
 
-/// What a `Rip` scope stores. Lengths are in millimetres.
 #[derive(Clone, Copy)]
 pub(crate) struct RipFrame {
     pub(crate) mode: u32,
     pub(crate) gap: Option<f64>,
-    /// The position of each point and its offset along an edge.
     pub(crate) points: Option<[([f64; 3], Option<f64>); 2]>,
     pub(crate) results: u32,
 }
 
-/// What a `Corner Closure` scope stores. Lengths are in millimetres.
 #[derive(Clone, Copy)]
 pub(crate) struct CornerFrame {
     pub(crate) bend_transition: u32,
     pub(crate) closure_type: u32,
     pub(crate) gap: Option<f64>,
-    /// The shape word and the size of its own corner relief.
     pub(crate) relief: Option<(u32, Option<f64>)>,
-    /// The type version of the record of that relief.
     pub(crate) relief_version: u32,
-    /// Whether the prefix has the zero word of an extension.
     pub(crate) extended: bool,
-    /// The number of edge groups that the frame counts.
     pub(crate) edges: u32,
 }
 
 impl CornerFrame {
-    /// A closure with the gap and the relief of its rule.
     pub(crate) const PLAIN: Self = Self {
         bend_transition: 0,
         closure_type: 1,
@@ -91,11 +79,9 @@ fn length(source_kind: &'static str, millimetres: f64) -> Parameter {
     }
 }
 
-/// Append the browser node of the result body, which the scope creates.
 fn append_result(records: &mut RecordArchive) {
     let mut node = vec![0; 10];
     lp_utf16(&mut node, "11111111-2222-8333-A444-000000001590");
-    // Not hidden, and one body.
     node.extend_from_slice(&[0, 1]);
     push_reference_u64(&mut node, u64::from(RESULT_BODY));
     push_reference_u64(&mut node, u64::from(SCOPE));
@@ -104,7 +90,6 @@ fn append_result(records: &mut RecordArchive) {
     records.append(class, RESULT, &node, &[]);
 }
 
-/// The body of the point-data record at `position`, picked by `pick`.
 fn point_body(position: [f64; 3], pick: u32, offset_owner: Option<u32>) -> Vec<u8> {
     let mut body = vec![0; 30];
     nullable(&mut body, offset_owner);
@@ -121,7 +106,6 @@ fn point_body(position: [f64; 3], pick: u32, offset_owner: Option<u32>) -> Vec<u
     body
 }
 
-/// An archive whose one timeline item is a `Rip` with `frame`.
 pub(crate) fn f3d_with_rip(smbh: &[u8], frame: RipFrame) -> Vec<u8> {
     let mut records = RecordArchive::new();
     let offsets = frame
@@ -179,7 +163,6 @@ pub(crate) fn f3d_with_rip(smbh: &[u8], frame: RipFrame) -> Vec<u8> {
     records.finish(smbh, SCOPE)
 }
 
-/// An archive whose one timeline item is a `Corner Closure` with `frame`.
 pub(crate) fn f3d_with_corner_closure(smbh: &[u8], frame: CornerFrame) -> Vec<u8> {
     let mut records = RecordArchive::new();
     let gap_owner = frame.gap.map(|_| GAP_OWNER);

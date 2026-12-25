@@ -17,7 +17,6 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 const ASSET: &str = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const CONTEXT: &str = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
 impl Document {
-    /// Give the feature `scope` an operand that names the body `slot`.
     fn take_body(&mut self, scope: u32, slot: i64) {
         let owner = DesignOperandOwner::Group {
             group_record_index: scope + 3999,
@@ -132,7 +131,6 @@ fn a_feature_moves_those_that_produce_its_body() {
         assert_eq!(document.owner(17), Some(updated), "{kind:?}");
     }
 }
-/// Make `scope` a Combine of one tool.
 fn combine(document: &mut Document, scope: u32, form: DesignCombineForm, creator: Option<u32>) {
     let node = |creating_scope_record_index| DesignCombineBodyNode {
         record_index: 901,
@@ -163,8 +161,6 @@ fn combine(document: &mut Document, scope: u32, form: DesignCombineForm, creator
         });
     }
 }
-/// A Chamfer 15 that makes the body 3, a Chamfer 17 that changes it, and a
-/// feature 20 of `kind` after a state that does not change it.
 fn changed_body(kind: DesignFeatureKind, result: &[(i64, i64)], input: &[(i64, i64)]) -> Document {
     let mut document = Document::new([
         (15, DesignFeatureKind::Chamfer),
@@ -199,8 +195,6 @@ fn the_one_body_that_a_feature_changes_moves_the_feature_before_it() {
         assert_eq!(document.owner(17), Some(owner), "{kind:?}");
     }
 }
-/// A sketch 15 that the extrusion 20 consumes, and the extrusion 25. The
-/// stored-frame group holds the bodies of both extrusions.
 fn sketch_of_an_unbound_component() -> (Document, SketchId, ProductDefinitionId) {
     let mut document = Document::new([
         (15, DesignFeatureKind::Sketch),
@@ -219,10 +213,6 @@ fn sketch_of_an_unbound_component() -> (Document, SketchId, ProductDefinitionId)
     document.result(25, 1);
     (document, sketch, group)
 }
-/// A feature that names the component definition record of a stored-frame group
-/// takes the group without an output body, and not with one outside the group.
-/// The sketch that it shares with a feature of the group takes the group in both
-/// cases, and keeps the owner of a collection that lists it.
 #[test]
 fn the_features_of_one_unbound_component_share_its_stored_frame_group() {
     for (foreign, listed) in [(false, false), (true, false), (false, true)] {

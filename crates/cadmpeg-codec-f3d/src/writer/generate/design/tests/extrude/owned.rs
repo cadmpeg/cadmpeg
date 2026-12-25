@@ -51,7 +51,6 @@ fn owned_profile() -> CadIr {
     ir
 }
 
-/// Move the feature `name` from the timeline to a root group beside it.
 fn group(ir: &mut CadIr, name: &str) -> ContainerId {
     let member = Member::Feature(feature_id(name));
     timeline(ir).retain(|candidate| *candidate != member);

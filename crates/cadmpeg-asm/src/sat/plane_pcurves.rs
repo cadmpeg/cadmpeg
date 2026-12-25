@@ -122,8 +122,6 @@ fn face_bound_pcurves(records: &[Record]) -> (BTreeSet<usize>, BTreeSet<usize>) 
     (on_plane.pcurves, elsewhere.pcurves)
 }
 
-/// The record and token index of the BS2 marker of the inline or referenced
-/// `exp_par_cur` construction of pcurve record `index`.
 fn exp_par_cur_block(
     records: &[Record],
     definitions: &[(usize, usize)],

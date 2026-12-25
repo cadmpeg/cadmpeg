@@ -838,12 +838,8 @@ impl<'a> Probe<'_, 'a> {
 }
 
 enum Shared<'a> {
-    /// They do; the sheet body.
     Sheet(&'a str),
-    /// They do not.
     No,
-    /// The state does not say: a face's body is not held, or the body is of
-    /// general kind.
     Unknown,
 }
 

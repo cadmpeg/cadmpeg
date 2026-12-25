@@ -1737,9 +1737,7 @@ impl LinkedLoci<'_> {
 struct LinkedMarker<'a, 'loci> {
     marker_id: &'a str,
     links: std::vec::IntoIter<&'a str>,
-    /// The order in which the walk entered the marker.
     place: usize,
-    /// The lowest place of the markers that it is known to reach.
     lowest: usize,
     loci: LinkedLoci<'loci>,
 }

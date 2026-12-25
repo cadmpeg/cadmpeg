@@ -228,15 +228,12 @@ fn one_uncertain_shell_around_every_cavity_is_the_outer_shell() {
         ]]))
     );
     for shells in [
-        // No box, a cavity outside the box, and a cavity that crosses it.
         vec![cavity(1.0, 2.0), uncertain(None)],
         vec![cavity(11.0, 12.0), uncertain(around)],
         vec![cavity(9.0, 12.0), uncertain(around)],
-        // Another shell can be the outer one.
         vec![solid(1.0, 2.0), uncertain(around)],
         vec![solid(-1.0, 20.0), uncertain(around), cavity(4.0, 6.0)],
         vec![uncertain(around), uncertain(around), cavity(4.0, 6.0)],
-        // No cavity states that the shell is a solid.
         vec![uncertain(around)],
     ] {
         let reason = decided(shells).expect_err("the uncertain shell has no certain role");

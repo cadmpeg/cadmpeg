@@ -15,17 +15,13 @@ use super::PropertyRecord;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReadCurve {
     Vertex(FinitePoint3),
-    /// The ends are distinct.
     Line {
         start: FinitePoint3,
         end: FinitePoint3,
     },
-    /// An arc about the z axis from the first angle to the second, which
-    /// differ.
     Circle {
         radius: PositiveLength,
         angles: [Angle; 2],
-        /// The properties that store the angles.
         names: [&'static str; 2],
     },
     Ellipse {
@@ -34,7 +30,6 @@ pub(crate) enum ReadCurve {
     },
     Polyline {
         points: Vec<FinitePoint3>,
-        /// `Close`, where it is stored.
         closed: Option<bool>,
     },
     RegularPolygon {
@@ -117,10 +112,8 @@ pub(super) enum ReadRise {
     Helix {
         pitch: PositiveLength,
         height: PositiveLength,
-        /// The cone angle, where it is stored.
         angle: Option<Angle>,
         left_handed: bool,
-        /// `Style` is 1. `None` where it is not stored.
         corrected: Option<bool>,
     },
     Spiral {

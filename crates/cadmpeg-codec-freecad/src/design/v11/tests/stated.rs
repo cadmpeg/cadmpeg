@@ -1159,8 +1159,6 @@ fn copies_imports_and_binders_are_typed() {
     assert_eq!(feature(&ir, "Binder").unstated, None);
 }
 
-/// A document whose only current state is that of an empty Body, so that no
-/// state holds an object outside it.
 fn beside_a_body(objects: &[(&str, &str, &str)]) -> CadIr {
     let group = link_list_property("Group", &[]);
     let body = ("Body", "PartDesign::Body", group.as_str());

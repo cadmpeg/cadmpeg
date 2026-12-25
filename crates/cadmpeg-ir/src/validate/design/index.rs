@@ -26,9 +26,7 @@ use super::{Held, Holder};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum StateAt<'a> {
-    /// The state entering a feature of an ordered container.
     Entering(&'a str),
-    /// The state at a position.
     Position(&'a Position),
 }
 
@@ -49,18 +47,13 @@ impl<'a> StateKey<'a> {
 
 pub(in crate::validate) struct DesignIndex<'a> {
     pub(super) records: Arc<DesignRecords<'a>>,
-    /// The container holding each member, and the member's index in an
-    /// ordered container's list.
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
     by_scope: OnceCell<HashMap<&'a str, Vec<&'a str>>>,
     pub(super) sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
     pub(super) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
     pub(super) publications: BTreeSet<&'a str>,
-    /// The features each feature's references name.
     dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    /// Memoized [`Self::state_features`] results, keyed by state.
     state_cache: RefCell<HashMap<StateKey<'a>, Option<Rc<HashSet<&'a str>>>>>,
-    /// Memoized [`Self::current_features`] results, keyed by scope id.
     current_cache: RefCell<HashMap<&'a str, Option<Rc<HashSet<&'a str>>>>>,
 }
 
@@ -405,10 +398,6 @@ impl<'a> DesignIndex<'a> {
         }
     }
 
-    /// Adds every feature of a container's tree, up to each ordered
-    /// container's rollback position: every member where it is unstated,
-    /// which reads every member as before it (part 10). `None` where a
-    /// container of the tree states no order.
     fn add_subtree(&self, container: &'a Container, found: &mut HashSet<&'a str>) -> Option<()> {
         let mut stack = vec![container];
         let mut seen = HashSet::new();

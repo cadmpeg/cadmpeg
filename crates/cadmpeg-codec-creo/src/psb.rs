@@ -44,19 +44,15 @@ pub(crate) fn complete_compact(view: &mut View<'_>) -> Option<u32> {
     Some(value)
 }
 
-/// Read `bytes`, and nothing else.
 pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
 }
 
-/// The count and the class that a stored array states.
 pub(crate) struct ArrayHeader {
     pub(crate) count: usize,
     pub(crate) class: u32,
 }
 
-/// Read an array header `f8 <count> f7 <class> fb`. `integer` reads the compact
-/// integers that the array permits, and the count is at most the unread bytes.
 pub(crate) fn array_header(
     view: &mut View<'_>,
     integer: fn(&mut View<'_>) -> Option<u32>,
@@ -89,7 +85,6 @@ pub(crate) fn annotation_array(view: &mut View<'_>) -> Option<(ArrayHeader, usiz
     Some((header, nulls))
 }
 
-/// The offset of `needle`, when `region` holds it exactly once.
 pub(crate) fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
     let first = cadmpeg_core::bytes::find(region, needle)?;
     cadmpeg_core::bytes::find_from(region, needle, first + 1)
@@ -97,10 +92,6 @@ pub(crate) fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
         .then_some(first)
 }
 
-/// One structurally framed PSB token.
-///
-/// `offset` and `length` refer to the input slice. Unknown bytes remain
-/// explicit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Token {
     pub(crate) offset: usize,
@@ -120,13 +111,9 @@ pub(crate) enum TokenKind {
     /// An 8-byte world-coordinate token whose leading byte is `0x46`
     /// (positive) or `0x2d` (negative).
     WorldCoordinate,
-    /// A named-record header: `e0 <type> <name>\0`.
     NamedRecord,
-    /// An entity reference: `f7 <id>`, where `<id>` is a reference-id token.
     EntityReference,
-    /// An array opener: `f8 <count>`.
     ArrayOpen,
-    /// A count-bounded scalar body header: `f9 <ndim> <count>`.
     ScalarBody,
     /// An array close byte, `0xfb`.
     ArrayClose,
@@ -140,19 +127,10 @@ pub(crate) enum TokenKind {
     /// `0xf1`, `0xf2`, `0xf3`, `0xf5`, or `0xf6`. The wrapped byte is the raw
     /// marker value.
     OtherStructural(u8),
-    /// A byte that does not match any recognized structural or numeric
-    /// prefix. The wrapped byte is the raw value.
     Unknown(u8),
-    /// A structural token whose prefix was recognized but whose required
-    /// trailing bytes were not available before end-of-buffer. The wrapped
-    /// byte is the token's prefix byte.
     Truncated(u8),
 }
 
-/// Tokenize byte-self-delimiting PSB forms.
-///
-/// Numeric forms that depend on a parent grammar remain compact or unknown
-/// tokens.
 pub(crate) fn tokens(data: &[u8]) -> impl Iterator<Item = Token> + '_ {
     let mut offset = 0;
     std::iter::from_fn(move || {
@@ -162,7 +140,6 @@ pub(crate) fn tokens(data: &[u8]) -> impl Iterator<Item = Token> + '_ {
     })
 }
 
-/// Decode one byte-self-delimiting PSB token at `offset`.
 pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
     let &head = data.get(offset)?;
     let (length, kind) = match head {
@@ -276,9 +253,6 @@ pub(crate) fn compact_int(data: &[u8], offset: usize) -> (u32, usize) {
     }
 }
 
-/// Decode a canonical PSB entity-reference identifier. Unlike
-/// [`compact_int`], typed reference lanes reject control bytes and reject a
-/// two-byte representation for values that fit in one byte.
 pub(crate) fn reference_id(data: &[u8], offset: usize) -> Result<(u32, usize), &'static str> {
     let Some(&head) = data.get(offset) else {
         return Err("reference id is truncated");
@@ -350,18 +324,6 @@ pub(crate) fn short_form_float(data: &[u8], offset: usize) -> Option<(f64, usize
     Some((scalar::be_f64(ieee), offset + 3))
 }
 
-/// A forward-only byte cursor over a PSB body.
-///
-/// The cursor owns a borrowed slice and a read position. Typed takes delegate
-/// to the module's free decoders ([`compact_int`], [`short_form_float`],
-/// [`reference_id`]) and to any caller-supplied decoder of the same
-/// `fn(&[u8], usize) -> Option<(T, usize)>` shape, advancing the position only
-/// when the decode succeeds. A failed take leaves the position unchanged: the
-/// wrapped decoders are pure and report their consumed extent through the
-/// returned offset, so the cursor never advances partially. This lets a
-/// best-effort walker thread a single `Cursor` instead of hand-carrying a
-/// `(value, next)` tuple through every field, while preserving the exact
-/// truncation behavior (`break`/`continue` on a `None` take).
 pub(crate) struct Cursor<'a> {
     data: &'a [u8],
     pos: usize,

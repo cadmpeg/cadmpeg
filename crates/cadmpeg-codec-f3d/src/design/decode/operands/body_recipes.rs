@@ -307,11 +307,6 @@ impl BodyRecipeFrame {
     }
 }
 
-/// Select the sole body recipe in the structural interval after the `N+3`
-/// header and before the enclosing `N+4` header. The bounded Design stream,
-/// rather than an arbitrary byte distance, limits the interval. A stream with
-/// no `N+4` header after the prologue admits the first body recipe that
-/// `body_recipe_operand_end_with_index` closes.
 #[cfg(test)]
 pub(super) fn unique_body_recipe<'a>(
     bytes: &[u8],
@@ -366,12 +361,6 @@ pub(super) fn unique_body_recipe_with_index<'a>(
     Some(recipe)
 }
 
-/// Offset past the four consecutively indexed records that open a body-recipe
-/// operand, or `None` when the records after `start` do not carry
-/// `record_index` through `record_index + 3` in order.
-///
-/// The prologue depends only on the operand header, so a caller weighing many
-/// candidate recipes against one header resolves it once.
 #[cfg(test)]
 pub(super) fn body_recipe_prologue_end(
     bytes: &[u8],
@@ -400,14 +389,6 @@ pub(super) fn body_recipe_prologue_end_with_index(
     Some(search)
 }
 
-/// Record index and offset of the indexed header that closes a body-recipe
-/// operand whose recipe sits at `recipe_at`. The recipe must follow the
-/// prologue that ends at `prologue_end`.
-///
-/// The header is record `record_index + 4` when the stream stores that record
-/// after the prologue. Otherwise the header at the recipe's fixed end closes
-/// the operand: the recipe is the entry table of the last prologue record, or
-/// the only indexed record after the prologue.
 #[cfg(test)]
 pub(super) fn body_recipe_operand_end(
     bytes: &[u8],
@@ -662,8 +643,6 @@ pub(crate) fn bind_body_recipe_operand_candidates(
             .and_then(|recipe| recipe.design.as_ref()?.selector)
             .map(|selector| i64::from(selector.value));
         let operand_id = operand.id.clone();
-        // The tags of the bodies outside the current model answer an operand
-        // that no tag of a current body answers.
         for tags in tags.current_then_past() {
             let mut answered = false;
             for reference in operand.reference_bindings_mut() {

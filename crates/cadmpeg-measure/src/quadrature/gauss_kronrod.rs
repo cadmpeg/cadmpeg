@@ -48,8 +48,6 @@ pub(crate) const NODES: usize = 15;
 
 pub(crate) const NODES_GK7: usize = 7;
 
-/// Positive abscissae of the 7-point Gauss–Kronrod rule extending 3-point
-/// Gauss–Legendre (`XGK7[1] = sqrt(3/5)` and `0.0`), ordered outward in.
 const XGK7: [f64; 4] = [
     0.960_491_268_708_020_3,
     0.774_596_669_241_483_4,

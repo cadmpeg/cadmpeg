@@ -29,7 +29,6 @@ const EPS_PARAMETER_SCALE: f64 = 1.0e-12;
 const EPS_AREA: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
-/// The ends of `geometry` in the direction of its use.
 fn oriented_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SectionGeometry,
@@ -42,8 +41,6 @@ fn oriented_endpoints(
     Ok(ends)
 }
 
-/// Whether the last use of a profile ends where the first starts. `None` where
-/// a use does not end at the start of the next.
 fn uses_close(uses: impl Iterator<Item = [[f64; 2]; 2]> + Clone) -> Option<bool> {
     let scale = uses
         .clone()
@@ -65,8 +62,6 @@ fn uses_close(uses: impl Iterator<Item = [[f64; 2]; 2]> + Clone) -> Option<bool>
     Some(meets(previous?, first?))
 }
 
-/// The start and the end of `geometry`, both at the angle zero of a circle.
-/// `None` for a spline with a weight that is not positive.
 fn sketch_geometry_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SectionGeometry,
@@ -472,7 +467,6 @@ impl ProfileEntity {
         self.reversed
     }
 
-    /// The arc of the entity, or the line between its ends.
     fn piece(&self) -> ProfilePiece {
         profile_arc(self).map_or_else(
             || ProfilePiece::Line([self.start(), self.end()]),
@@ -925,9 +919,7 @@ const MAX_NURBS_PROFILE_POINTS: usize = 262_145;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProfileSamplingStop {
-    /// The curve does not evaluate to a finite polyline.
     Unresolved,
-    /// Sampling reached a local cap.
     Capped { bound: &'static str, value: usize },
 }
 
@@ -1249,7 +1241,6 @@ pub(in super::super) fn profile_segments_intersect(
     })
 }
 
-/// An axis-aligned box. An empty box has inverted, infinite corners.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PieceBounds {
     min: [f64; 2],
@@ -1302,7 +1293,6 @@ enum ProfilePiece {
 }
 
 impl ProfilePiece {
-    /// The piece as a planar segment. `None` for an arc without a radius.
     fn segment(self) -> Option<PlanarSegment> {
         Some(match self {
             Self::Line([start, end]) => PlanarSegment::Line {
@@ -1318,7 +1308,6 @@ impl ProfilePiece {
         })
     }
 
-    /// Bounds of the piece; an arc is bounded by its whole circle.
     fn bounds(self) -> PieceBounds {
         let mut bounds = PieceBounds::EMPTY;
         match self {
@@ -1350,8 +1339,6 @@ impl ProfilePiece {
     }
 }
 
-/// The boundary of one profile, with its bounds widened by the profile
-/// tolerance. The profile contains no point outside them.
 struct ContainmentShape {
     segments: Vec<PlanarSegment>,
     bounds: PieceBounds,

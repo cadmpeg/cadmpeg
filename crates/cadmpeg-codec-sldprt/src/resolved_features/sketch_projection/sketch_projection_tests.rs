@@ -279,7 +279,6 @@ fn an_unprojectable_edge_used_twice_in_a_face_is_charged_once() {
         .starts_with("record sldprt:model:sketch-entity#0:0:0:1 given up: "));
 }
 
-/// The sketch on the plane through `origin` with direction `normal`.
 fn sketch_on(origin: [f64; 3], normal: [f64; 3]) -> Sketch {
     Sketch {
         id: mint::<SketchId>("synthetic:test:id#plane-sketch"),

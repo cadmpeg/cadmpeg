@@ -31,9 +31,7 @@ struct Outline {
 pub(super) struct Outlines {
     points: MeshIndex<'static>,
     faces: HashMap<FaceId, Outline>,
-    /// Points that hold a topological vertex.
     corners: HashSet<u32>,
-    /// The neighbors of each point along the displayed edges.
     neighbors: HashMap<u32, Vec<u32>>,
     budget: WorkBudget,
 }

@@ -704,11 +704,7 @@ struct Sampled<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) enum CapPlane {
-    /// The plane at this height.
     At(f64),
-    /// The plane of the inserted faces that lie farthest from the sketch and no
-    /// farther than `reach`. Where every face lies beyond `reach`, the heights
-    /// are not those of the travel, and the plane is that of the farthest.
     Farthest { reach: Option<f64> },
 }
 
@@ -940,9 +936,6 @@ struct CapEval {
     ambiguous: bool,
 }
 
-/// Resolve an unreadable stored pick from unambiguous caps on undrafted
-/// travel boundaries, optionally falling back to any parallel planar face when
-/// no offset-matched cap resolves.
 pub(super) fn after_state_selection_with_fallback(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
@@ -1137,9 +1130,6 @@ pub(super) fn after_state_selection_with_fallback(
     Ok(result)
 }
 
-/// The material a transition leaves on one plane parallel to the sketch:
-/// the faces on it before the transition that it deleted or changed, and
-/// the faces on it after the transition that it inserted or changed.
 struct PlaneSides {
     offset: f64,
     before: Vec<Cap>,
@@ -1169,10 +1159,6 @@ impl PlaneSides {
     }
 }
 
-/// The planes parallel to the sketch that the transition from `before` to
-/// `after` changed. A plane on which any changed face has no proven cap is
-/// left out. `None` when a changed face has no surface binding or several,
-/// or its surface several plane rows.
 fn changed_planes(
     sketch: &crate::design::sketches::Sketch,
     topologies: (&AsmHistoricalTopology, &AsmHistoricalTopology),
@@ -1237,15 +1223,6 @@ fn changed_planes_with_gaps(
     Some((planes, incomplete))
 }
 
-/// The regions bounded only by the curves of the stored profiles `current`
-/// names that the transition from `previous_state_id` to `state_id` cut out
-/// of the planes parallel to the sketch it changed.
-///
-/// A region is cut when a changed plane held its interior before the
-/// transition and does not after it, and kept when a changed plane holds it
-/// on both sides. `None` when a candidate region has no such evidence or
-/// conflicting evidence, when the cut regions do not use every profile
-/// curve, or when they are the regions `current` already covers.
 pub(super) fn removed_profile_selection(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
@@ -1255,14 +1232,6 @@ pub(super) fn removed_profile_selection(
     removed_regions(sketch, resolution, state_ids, current, false)
 }
 
-/// The regions a Cut removed from the changed planes, whatever curves bound
-/// them, in place of a stored profile `current` read as whole profile loops,
-/// with or without holes. At least one
-/// taken region must use a curve outside those loops, and the taken regions
-/// must not be the regions `current` covers. Regions no changed plane holds on
-/// either side are not evidence and stay unselected. `None` when a region
-/// gains material, when one is both removed and kept, or when no region is
-/// removed. The caller runs it only for a Cut.
 pub(super) fn removed_regions_beyond_profile(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
@@ -1464,27 +1433,11 @@ fn trimmed_selection(
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Agreement {
-    /// Every outline piece and cap piece covers the other on its carrier.
     Exact,
-    /// The lines and arcs agree exactly; a curve of another kind agrees with
-    /// the cap at sample points only.
     Sampled,
-    /// The outline and the cap differ.
     No,
 }
 
-/// Whether the outline of the union of the `chosen` regions and the cap's
-/// boundary cover each other.
-///
-/// Each boundary use of a chosen region counts once, and once more as a
-/// hole of that region for each region nested directly in it. A use counted
-/// an even number of times separates two chosen regions; the rest form the
-/// outline. Every outline line or arc must lie on cap pieces of the same
-/// carrier over its whole interval. When the outline holds only lines and
-/// arcs, every cap piece must lie on outline pieces, and the agreement is
-/// exact. A use on any other curve is sampled: its ends must lie on the cap
-/// boundary, and each cap edge the lines and arcs leave uncovered must run
-/// along the samples at the points it was measured or proven at.
 fn outlines_agree(
     cap: &Cap,
     sampled: &[Sampled<'_>],
@@ -1920,12 +1873,8 @@ fn far_caps(
 }
 
 enum ParallelPlane {
-    /// A point of the face's plane, which is parallel to the normal's plane.
     At(Point3),
-    /// The face's surface has no plane row, or its plane is not parallel.
     Elsewhere,
-    /// The face has no surface binding or several, or its surface several
-    /// plane rows.
     Unreadable,
 }
 
@@ -1946,9 +1895,6 @@ fn parallel_plane(
     }
 }
 
-/// The pieces of `caps` on the outline of their union: the union holds one
-/// side of the piece's middle and not the other. `None` when a piece has no
-/// sides.
 fn union_outline(caps: &[Cap], tolerance: f64) -> Option<Vec<&Piece>> {
     let in_union = |point: Point2| caps.iter().any(|cap| cap.contains(point));
     let offset = SIDE_OFFSET * tolerance;
@@ -1987,9 +1933,6 @@ pub(super) fn face_cap(
     face_cap_reading(frame, index, face, tolerance).filter(|cap| !cap.assumed())
 }
 
-/// Every loop of `face` as a frame polyline drawn from its pieces, an edge
-/// without a proven carrier read from its ends and interior sample.
-/// `None` when a loop does not close or an edge has no readable carrier.
 fn face_cap_reading(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
@@ -2025,9 +1968,6 @@ fn face_cap_reading(
     (area > tolerance * tolerance).then(|| Cap::new(loops, pieces, corners, area, measured))
 }
 
-/// Each loop of `face` as its edges in loop order, each with the positions
-/// it runs from and to. `None` when a loop does not close or a row is
-/// missing.
 pub(super) fn oriented_loops(
     index: &HistoricalTopologyIndex<'_>,
     face: i64,
@@ -2092,15 +2032,6 @@ fn oriented_steps(
         .collect()
 }
 
-/// The piece of the cap `face`'s `edge` between its two ends, with the
-/// measured points it was read from when no carrier proves it.
-///
-/// A proven piece is a line when the edge's curve axis runs along its chord
-/// through both ends, or a circle where the cap meets a cylinder about an
-/// axis parallel to the cap normal. Without either proof, the edge is read
-/// from its ends and interior sample: the chord when the sample lies on it,
-/// otherwise the arc through the ends and the sample. `None` when the rows
-/// contradict the reading, or a closed edge has no cylinder.
 fn edge_piece(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
@@ -2191,11 +2122,6 @@ fn edge_piece(
     Some((arc_through(center, radius, start, middle, end), None))
 }
 
-/// The best reading of an edge with no proven carrier: the chord when the
-/// interior sample lies on it or is missing, otherwise the circular arc
-/// through the ends and the sample. `None` for a closed edge, three points
-/// on no circle, or a curve axis that contradicts the reading: a line's axis
-/// runs along it, and a circular arc's is normal to the cap.
 fn sampled_piece(
     start: Point2,
     end: Point2,
@@ -2637,8 +2563,6 @@ fn scanline_midpoints(rings: &[&[Point2]]) -> Vec<Point2> {
     out
 }
 
-/// The indices of the regions whose points `current` covers, in order;
-/// `None` when that cannot be decided.
 fn covered_regions(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],

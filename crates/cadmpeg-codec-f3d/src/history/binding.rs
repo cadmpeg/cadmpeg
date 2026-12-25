@@ -2105,16 +2105,13 @@ struct ParallelBindEnv<'a> {
 }
 
 enum Planned<'a> {
-    /// Every step has a plan, and the plans together fit the work left.
     Fits {
         plans: Vec<ParallelStepPlan<'a>>,
         initial_versions: cadmpeg_asm::history::SlotVersions,
         stats: Statistics,
         total_work: usize,
     },
-    /// The plans cost more than the work left.
     OverBudget,
-    /// A step has no plan.
     Unplanned,
 }
 
@@ -2430,7 +2427,6 @@ type StepFork = cadmpeg_core::decode::Forked<Option<ParallelStepOutput>>;
 struct Fold<'s> {
     states: &'s [AsmDeltaState],
     current: IndexedTopology,
-    /// Per slot, the revision each step gives it, by step.
     edits: FastMap<i64, Vec<(usize, Option<i64>)>>,
     jobs: Vec<TransitionJob>,
     step_base: usize,

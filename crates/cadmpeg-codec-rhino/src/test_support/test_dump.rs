@@ -1052,12 +1052,10 @@ fn polyedge_class_wire() -> [u8; 16] {
     crate::polyedge::CURVE_CLASS.to_wire()
 }
 
-/// Append a little-endian `i32`.
 pub(crate) fn push_i32(bytes: &mut Vec<u8>, value: i32) {
     bytes.extend(value.to_le_bytes());
 }
 
-/// Append a little-endian `f64`.
 pub(crate) fn push_f64(bytes: &mut Vec<u8>, value: f64) {
     bytes.extend(value.to_le_bytes());
 }

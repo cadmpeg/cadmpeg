@@ -244,14 +244,12 @@ fn suffixes_that_no_pair_names_are_the_other_bodies_that_the_state_adds() {
             &["a", "b", "c"][..],
             "the body entity suffixes 7, 8, 9, and no record states which body",
         ),
-        // A pair names one of the bodies, and its suffix keeps its place.
         (
             &[7, 8, 9][..],
             &[(8, "a")][..],
             &["b", "a", "c"][..],
             "the body entity suffixes 7, 9, and no record states which body",
         ),
-        // One suffix is left for the one other body.
         (
             &[7, 8, 9][..],
             &[(7, "c"), (8, "a")][..],
@@ -284,16 +282,11 @@ fn suffixes_that_no_pair_names_are_the_other_bodies_that_the_state_adds() {
 #[test]
 fn suffixes_that_no_pair_names_stay_native_where_the_state_adds_another_count() {
     for (suffixes, after, pairs) in [
-        // Fewer bodies than suffixes, then more.
         (&[7, 8][..], &["x", "a"][..], &[][..]),
         (&[7, 8][..], &["x", "a", "b", "c"][..], &[][..]),
-        // One other body for two suffixes without a pair.
         (&[7, 8, 9][..], &["x", "a", "b"][..], &[(7, "a")][..]),
-        // The state before the feature holds the body that a pair names.
         (&[7, 8][..], &["x", "a"][..], &[(7, "x")][..]),
-        // One suffix twice does not select two bodies.
         (&[7, 7][..], &["x", "a", "b"][..], &[][..]),
-        // The pairs of a suffix select two bodies.
         (&[7, 8][..], &["x", "a", "b"][..], &[(7, "a"), (7, "b")][..]),
     ] {
         let (mut ir, scope) = document(base(suffixes), &[("before", &["x"]), ("base", after)]);

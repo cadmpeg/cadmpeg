@@ -105,7 +105,6 @@ fn entered_angle_is_the_half_turn_less_the_turn() {
     assert!((angle.get() - 2.0 * std::f64::consts::FRAC_PI_3).abs() <= EPS_VALUE);
 }
 
-/// The setbacks of the width of a flange, in millimetres.
 fn setbacks(result: &DecodeResult) -> (f64, f64) {
     let Some(FlangeWidth::FromEnds {
         first: Some(Dimension::Literal(first)),

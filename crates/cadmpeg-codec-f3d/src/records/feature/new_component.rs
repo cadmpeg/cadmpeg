@@ -61,7 +61,6 @@ struct Wire {
 }
 
 impl DesignNewComponent {
-    /// This group, when its identity and its links are valid.
     pub(crate) fn admit(self) -> Result<Self, String> {
         NativeRecordId::try_f3d_new(self.id.clone(), "design-new-component", self.byte_offset)?;
         let links = [

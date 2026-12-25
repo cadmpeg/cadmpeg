@@ -33,17 +33,11 @@ const CONSTRUCTION_FORM: u16 = 17;
 const PROXY_FORM: u16 = 18;
 
 struct Parts {
-    /// Bytes of the first surface after its function name.
     surface_slots: usize,
-    /// Whether the first surface names a depth dimension.
     depth: bool,
-    /// Bytes of the curve after its function name.
     curve_slots: usize,
-    /// The counted name that the first face set proxy holds.
     face_set_name: &'static str,
-    /// The feature that the second face set proxy names.
     second_faces_of: u32,
-    /// The feature that the path proxy names.
     path_of: u32,
 }
 

@@ -474,7 +474,6 @@ fn a_thin_pad_has_a_wall_about_its_profile() {
     }
 }
 
-/// A profile that lists an edge of a sketch curve sweeps that curve.
 #[test]
 fn a_pad_sweeps_a_selected_sketch_curve() {
     let mut operands = pad_operands(limit(10, 12.5, 0));
@@ -502,8 +501,6 @@ fn a_pad_sweeps_a_selected_sketch_curve() {
     assert_eq!(target["value"], ir.design.sketch_entities[0].id.as_str());
 }
 
-/// A sketch that the body lists after its first user is a member right
-/// before that user. The in-work position follows the stored list.
 #[test]
 fn a_sketch_listed_after_its_user_moves_before_it() {
     let mut records = vec![
@@ -549,8 +546,6 @@ fn a_sketch_of_another_body_is_picked_after_its_feature() {
     assert_eq!(picks(&other["profile"]), at("pinned", &["sketch 8"]));
 }
 
-/// A shaft turns its sketch about the sketch axis that `Axis` selects. A
-/// partial turn has an assumed sense, and a full turn has none.
 #[test]
 fn a_shaft_turns_about_an_axis_of_its_sketch() {
     for (degrees, assumed) in [(360.0, false), (90.0, true)] {
@@ -695,8 +690,6 @@ fn a_shaft_turns_about_a_selected_sketch_line() {
     }
 }
 
-/// A variable ribbon has a radius at each point that it lists. Without a list
-/// it has the radius of the constant ribbon before it.
 #[test]
 fn a_variable_ribbon_states_a_radius_at_each_point() {
     let point = |entity_id, x| {
@@ -849,7 +842,6 @@ fn a_hole_states_its_points_its_depth_and_its_recess() {
     ));
 }
 
-/// The `Mode` of a countersink names the two values that are current.
 #[test]
 fn a_countersink_states_the_values_of_its_mode() {
     for (mode, stated) in [
@@ -961,8 +953,6 @@ fn a_thread_states_its_size_and_its_length() {
     }
 }
 
-/// `ThreadType` 1 is a threaded hole. Another hole can store the same values
-/// and has no thread.
 #[test]
 fn a_threaded_hole_states_its_thread() {
     for threaded in [1, 0] {
@@ -1117,7 +1107,6 @@ fn a_rectangular_pattern_has_a_run_for_each_line() {
     ));
 }
 
-/// The kind of each end of the span of the feature under test.
 fn ends(result: &EditableDecodeResult) -> [String; 2] {
     let span = operation(result.ir(), USER)["span"].clone();
     ["start", "end"].map(|end| span[end]["kind"].as_str().expect("an end").to_owned())
@@ -1140,8 +1129,6 @@ fn a_pad_keeps_the_one_limit_that_it_stores() {
     }
 }
 
-/// The number of edges and the presence of a size for each set of a blend
-/// `class` with `ribbons`.
 fn blend_sets(
     class: &'static str,
     ribbons: Vec<NamedEntity>,
@@ -1444,8 +1431,6 @@ fn a_boundary_between_two_vertices_is_charged() {
     ));
 }
 
-/// Features that share an operand record read its list again, up to a limit;
-/// a later feature that reads no shared list keeps its operands.
 #[test]
 fn a_list_that_too_many_features_share_leaves_them_without_operands() {
     const FIRST: u8 = USER;

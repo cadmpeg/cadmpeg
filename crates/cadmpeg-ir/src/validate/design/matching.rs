@@ -69,11 +69,8 @@ pub(super) struct StateTopology<'a> {
     pub(super) subds: HashMap<&'a str, &'a SubdSurface, FastBuildHasher>,
     pub(super) edge_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     pub(super) vertex_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    /// The edges that each vertex ends.
     vertex_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    /// The shells that list each wire edge.
     wire_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
-    /// The shells that list each free vertex.
     free_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
     pub(super) edge_loops: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
     pub(super) loop_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,

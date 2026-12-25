@@ -43,10 +43,6 @@ impl Transform2d {
         ]
     }
 
-    /// The map that applies `inner` and then `self`, and whether it is exact.
-    /// A rotation between two scales shears the image unless it is a whole
-    /// number of quarter turns or the outer scale has one size. The result
-    /// then keeps the image of the first axis and the area.
     fn after(&self, inner: &Self) -> (Self, bool) {
         if *self == Self::IDENTITY {
             return (*inner, true);
@@ -70,7 +66,6 @@ impl Transform2d {
                 true,
             )
         } else if outer[0] == -outer[1] {
-            // A reflection turns the inner rotation around.
             (
                 self.rotation - inner.rotation,
                 [outer[0] * scale[0], outer[1] * scale[1]],
@@ -105,7 +100,6 @@ impl Transform2d {
     }
 }
 
-/// An image texture that drives one surface input.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Texture {
     pub(crate) node: String,
@@ -114,10 +108,7 @@ pub(crate) struct Texture {
     pub(crate) channel: Option<char>,
     pub(crate) coordinates: Option<String>,
     pub(crate) transform: Transform2d,
-    /// Whether `transform` and `coordinates` state all that the coordinate
-    /// network does.
     pub(crate) mapped: bool,
-    /// Whether the image repeats along `u` and along `v`.
     pub(crate) repeat: [bool; 2],
 }
 
@@ -277,9 +268,6 @@ pub(crate) fn connected(
     None
 }
 
-/// The connected input of a node that adds or multiplies two vectors, with
-/// the value of the other input, or `unauthored` where the node does not state
-/// that input.
 fn operand(
     stage: &Stage<'_>,
     node: &Prim<'_>,
@@ -297,8 +285,6 @@ fn operand(
     Some((connected, reals(stage, node, stated, issues)?))
 }
 
-/// The transform of a node of a coordinate network and the input that it
-/// transforms, or `None` for another node.
 fn transform(
     stage: &Stage<'_>,
     node: &Prim<'_>,
@@ -340,8 +326,6 @@ fn transform(
     Some((transform, input))
 }
 
-/// Reads the coordinate network of input `name` of image node `node` into
-/// `texture`: transform nodes, then a primvar reader.
 fn coordinates(
     stage: &Stage<'_>,
     node: &Prim<'_>,

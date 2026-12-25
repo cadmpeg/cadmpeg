@@ -115,13 +115,10 @@ fn empty_cache(
 struct MeasureView {
     direction: cadmpeg_ir::units::NonzeroVector<3>,
     x_direction: cadmpeg_ir::units::NonzeroVector<3>,
-    /// The turn of the view on the sheet, in degrees, counterclockwise.
     rotation: Option<f64>,
 }
 
 impl MeasureView {
-    /// `vector` of the saved frame, whose y axis points down, along the axes
-    /// of the sheet.
     fn on_sheet(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
         let rotation = self.rotation?;
         if rotation == 0.0 {
@@ -132,17 +129,13 @@ impl MeasureView {
     }
 }
 
-/// An element that a dimension measures, from its saved shape.
 enum Saved<'a> {
     Vertex([f64; 2]),
-    /// The ends of the straight edge of a distance.
     Line([[f64; 2]; 2]),
-    /// Another edge, or an edge of another dimension.
     Edge(&'a TextCurve, [FiniteReal; 2]),
 }
 
 impl Saved<'_> {
-    /// Whether the reference `selector` names an element of this kind.
     fn is_named_by(&self, selector: &str) -> bool {
         let family = match self {
             Self::Vertex(_) => "Vertex",
@@ -153,7 +146,6 @@ impl Saved<'_> {
             .is_some_and(|index| index.parse::<usize>().is_ok())
     }
 
-    /// Whether `projection` has this element.
     fn is_in(&self, projection: &Projection) -> bool {
         match self {
             Self::Vertex(point) => projection.has_point(*point),
@@ -163,22 +155,16 @@ impl Saved<'_> {
     }
 }
 
-/// The point of the view plane where `location` places `point`.
 fn placed(location: &Transform, point: Point3) -> Option<[f64; 2]> {
     let point = location.apply_point(point)?.get();
     (point.z == 0.0).then_some([point.x, point.y])
 }
 
-/// What a distance between two elements measures.
 struct Connection {
     points: [[f64; 2]; 2],
-    /// Whether no other two points of the elements are as near.
     only: bool,
 }
 
-/// The points that a distance between `first` and `second` measures: two
-/// vertices, a vertex and its foot on the unbounded line of an edge, or the
-/// nearest points of two edges.
 fn connection(first: &Saved<'_>, second: &Saved<'_>) -> Option<Connection> {
     let pairs = match (first, second) {
         (Saved::Vertex(first), Saved::Vertex(second)) => vec![[*first, *second]],
@@ -229,7 +215,6 @@ fn between(from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
     [to[0] - from[0], to[1] - from[1]]
 }
 
-/// The point of `segment`, or of its unbounded line, that is nearest `point`.
 fn foot(point: [f64; 2], segment: [[f64; 2]; 2], bounded: bool) -> Option<[f64; 2]> {
     let [start, end] = segment;
     let along = between(start, end);
@@ -246,7 +231,6 @@ fn foot(point: [f64; 2], segment: [[f64; 2]; 2], bounded: bool) -> Option<[f64; 
     })
 }
 
-/// Whether the ends of `segment` are on different sides of the line of `by`.
 fn separates(by: [[f64; 2]; 2], segment: [[f64; 2]; 2]) -> bool {
     let along = between(by[0], by[1]);
     let [first, second] = segment.map(|point| {
@@ -550,7 +534,6 @@ fn exact_reference(
         }
         _ => None,
     };
-    // A measurement that states nothing is a loss.
     Ok(measured.filter(|measured| measured.value.is_some() || !measured.anchors.is_empty()))
 }
 

@@ -132,12 +132,8 @@ pub(in super::super) fn feature_entity_dependencies(
         .collect()
 }
 
-/// The order of an entry among all tables: the offsets of its table and of the
-/// entry, then the indices of both.
 pub(super) type EntryPosition = (usize, usize, usize, usize);
 
-/// The feature of each class-200 entry that states `entity_id` at a position
-/// that `precedes` the use of the entity.
 pub(super) fn preceding_producers<'a>(
     tables: &'a [crate::feature::entity::FeatureEntityTable],
     entity_id: u32,

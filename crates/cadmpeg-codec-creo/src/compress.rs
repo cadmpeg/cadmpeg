@@ -8,8 +8,6 @@ use cadmpeg_core::CodecError;
 const BLOCK_MODE: u8 = 0x80;
 const CLEAR: u16 = 256;
 
-/// Expands one stream. `expected_length` is the length that the container
-/// declares for the expansion, or `None` where it declares none.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     data: &[u8],

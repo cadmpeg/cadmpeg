@@ -65,9 +65,6 @@ fn each_deltas_mark_is_a_stored_state_charged_by_name() {
     );
 }
 
-/// A mark whose state is the current partition or holds no topology is not
-/// charged. A redundant mark of one Deltas stream leaves the mark with the
-/// same node index in another stream charged.
 #[test]
 fn a_redundant_mark_is_not_charged() {
     let marks = [

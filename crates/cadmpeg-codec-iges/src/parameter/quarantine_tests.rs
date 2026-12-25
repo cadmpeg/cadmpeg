@@ -297,8 +297,6 @@ fn a_non_ascii_literal_retains_its_framed_record() {
     );
 }
 
-/// Two points whose Directory Entries D1 and D3 both declare Parameter Data
-/// from card P1: D1 one card, and D3 `second_count` cards.
 fn ranges_from_one_card(second_count: u32) -> Vec<u8> {
     let mut bytes = owned_test_file(&[
         OwnedTestEntity::new(116, 0, "FIRST", "00000000", "116,1,2,3,0;"),

@@ -37,11 +37,8 @@ pub(super) struct Timeline {
 }
 
 enum Step<'a> {
-    /// Visit a node and the nodes under it.
     Enter(&'a records::Feature),
-    /// Emit a node after the nodes under it.
     Emit(&'a records::Feature, bool),
-    /// Close the folder whose first member is at `first`.
     CloseFolder {
         first: usize,
         feature: &'a records::Feature,

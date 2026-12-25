@@ -108,7 +108,6 @@ fn scale(segments: &[Segment]) -> f64 {
             .fold(1.0, f64::max)
 }
 
-/// The segments as one closed chain, in which the end of each one meets the start of the next.
 fn chain(segments: &[Segment]) -> Mapping<Vec<Link>> {
     let mut joints = PointGrid::<Point, 2>::new(scale(segments));
     let ends: Vec<_> = segments
@@ -357,9 +356,7 @@ fn disk_tolerance([x, y]: Point, radius: f64) -> f64 {
 
 #[derive(Debug)]
 enum Shape {
-    /// A closed line boundary.
     Polygon(Ring),
-    /// One full circle and the disk it bounds.
     Disk { center: Point, radius: f64 },
 }
 
@@ -434,13 +431,9 @@ impl Affine {
 
 struct Face {
     id: String,
-    /// Travel to the plane; absent when the plane is parallel to the travel.
     time: Option<Affine>,
-    /// Signed offset of a parallel plane across the profile.
     parallel_side: [f64; 2],
-    /// The face's footprint in the profile frame, for a plane met by the travel.
     outline: Option<Outline>,
-    /// Footprint bounds `[min u, max u, min v, max v]`.
     bounds: [f64; 4],
 }
 
@@ -461,7 +454,6 @@ impl Frame {
 struct Profile {
     frame: Frame,
     shape: Shape,
-    /// The profile corners and their stored ends in world coordinates, in chain order.
     corners: Vec<[f64; 3]>,
     ends: Vec<[f64; 3]>,
     normal: [f64; 3],

@@ -309,8 +309,6 @@ fn a_fold_that_differs_from_the_unfolded_wall_stays_native() {
     }
 }
 
-/// The pocket stores the flat sheet without its cut here, and the refolded shape
-/// still has it.
 #[test]
 fn a_fold_whose_shape_is_not_its_sheet_folded_back_stays_native() {
     let bytes = recipe("0.21.2-S12a");
@@ -330,8 +328,6 @@ fn a_fold_whose_shape_is_not_its_sheet_folded_back_stays_native() {
     );
 }
 
-/// The line is 7 mm before the bend of the wall, so it folds back no bend, and
-/// the stored shape has no bend at it.
 #[test]
 fn a_fold_with_its_line_off_the_bend_stays_native() {
     let bytes = changed(

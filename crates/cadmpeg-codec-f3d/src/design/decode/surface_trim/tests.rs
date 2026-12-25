@@ -117,8 +117,6 @@ fn surface_trim_rejects_cell_ordinal_outside_partition() {
     assert!(decode(&bytes, &scope).is_none());
 }
 
-/// The header of the scope at record 800, a run of the piece lists `lists`, and
-/// the reference to its tool group.
 fn scope_with_lists(property_flag: u8, lists: &[u32]) -> (Vec<u8>, DesignParameterScope) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"344", 800);

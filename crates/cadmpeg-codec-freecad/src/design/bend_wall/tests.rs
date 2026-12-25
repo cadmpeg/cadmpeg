@@ -118,7 +118,6 @@ fn read_feature(name: &str, operation: ReadOperation) -> ReadFeature {
     }
 }
 
-/// A spreadsheet stands for each member that leaves the Body as it is.
 #[test]
 fn a_member_starts_from_the_last_member_that_can_change_the_body() {
     let features = [

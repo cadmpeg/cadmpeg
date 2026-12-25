@@ -313,7 +313,6 @@ fn version_four_coils_bind_the_placement_after_their_support_selection() {
     }
 }
 
-/// The losses of [`bind`] for `scope` in a design whose stream holds `stream`.
 fn bind_losses(
     stream: &[u8],
     scope: &mut DesignParameterScope,
@@ -336,7 +335,6 @@ fn bind_losses(
     .unwrap()
 }
 
-/// [`version_four_placement`] with the given inferred-axis bytes.
 fn inferred(x: u8, z: u8) -> DesignPlacementConstruction {
     let mut placement = version_four_placement();
     placement.fields.inferred_x_axis.value = x;
@@ -372,8 +370,6 @@ fn a_version_four_frame_with_an_inferred_axis_places_the_coil_and_is_charged() {
     }
 }
 
-/// A Coil that keeps its own matrix takes no frame of the placements that its
-/// references list.
 #[test]
 fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
     let (bytes, scope, header, _) = fixture();
@@ -392,7 +388,6 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
     let used = vec![100, 41, 300, 301, 302, 303, 304, 305];
     let both = vec![100, 41, 300, 101, 302, 303, 304, 305];
     let elsewhere = vec![100, 300, 301, 302, 41, 303, 304, 305];
-    // The frame of the placement at ordinal 1 is used beside a listed one.
     let beside = vec![100, 101, 300, 301, 41, 303, 304, 305];
     for (references, placements, placed, charged) in [
         (used.clone(), vec![inferred(1, 0)], true, true),

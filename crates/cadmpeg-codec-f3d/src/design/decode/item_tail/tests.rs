@@ -13,7 +13,6 @@ enum Slot {
     Null,
     Names(u64),
     Omitted,
-    /// Omitted together with the second evaluation epoch.
     OmittedWithEpoch,
 }
 
@@ -110,8 +109,6 @@ fn a_tail_that_fits_two_slot_forms_states_nothing() {
     assert_eq!(read_with(&omitted, &[shifted]), None);
 }
 
-/// [`context_record`] with the kind `kind` and the history-state identities
-/// `states` before the kind and in the tail.
 fn item_record(states: [u32; 2], kind: &str, label: &str, linked: &[u64]) -> Vec<u8> {
     let mut bytes = vec![0; 19];
     bytes.extend_from_slice(&states[0].to_le_bytes());

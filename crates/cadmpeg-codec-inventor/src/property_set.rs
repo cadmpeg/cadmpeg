@@ -492,7 +492,6 @@ mod tests {
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
 
-    /// Two packed names, a code page of 1252, and two integer properties.
     fn packed_summary_section() -> Vec<u8> {
         let mut bytes = vec![0; 4];
         bytes.extend_from_slice(&4_u32.to_le_bytes());

@@ -198,7 +198,6 @@ pub(in crate::families) struct E5RollingBallJet {
         >,
     >,
     pub(in crate::families) sense: Sign,
-    /// Section parameter at the second limiting point.
     radius: PositiveReal,
     pub(in crate::families) assumed_limits: bool,
 }
@@ -239,12 +238,9 @@ impl E5RollingBallJet {
 /// surfaces and the pcurves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::families) struct E5SurfaceWrapper {
-    /// Offset of the framed record.
     pos: usize,
     pub(in crate::families) record_id: u32,
-    /// Five references in serialized order.
     references: [u32; 5],
-    /// Tail kind word.
     kind: u16,
 }
 
@@ -563,8 +559,6 @@ fn parse_e5_rolling_ball_jet(
                     .and_then(|size| size.checked_add(88))?)
         .then_some((view, station_count))
     })()?;
-    // Knots, multiplicities, three channel lanes, and stations each contain one
-    // item per declared station.
     let station_count_u64 = u64_from_index(station_count);
     let mut knots = Vec::new();
     let mut multiplicities = Vec::new();
@@ -1221,7 +1215,6 @@ fn e5_cone(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveAngle)> 
     Some((geometry, half_angle))
 }
 
-/// Whether `axis · (frame_u × frame_v)` is negative, for orthogonal unit rows.
 fn left_handed_frame(
     frame_u: [FiniteReal; 3],
     frame_v: [FiniteReal; 3],

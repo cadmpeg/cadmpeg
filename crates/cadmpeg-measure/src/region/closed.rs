@@ -268,9 +268,7 @@ fn cut_level(oriented: &[Oriented]) -> f64 {
 #[derive(Clone, Copy)]
 struct Cut {
     level: f64,
-    /// `−1` when the declared normal reverses the loops.
     sign: f64,
-    /// The number of loops of the face.
     loops: usize,
 }
 

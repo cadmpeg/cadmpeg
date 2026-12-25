@@ -217,8 +217,6 @@ fn the_first_distance_is_slot_two_on_the_support_face_and_the_second_is_slot_thr
     }
 }
 
-/// Adds a second joined edge item whose edge holds exactly one matched owner
-/// of the support selector among its two faces.
 fn with_second_edge(inventory: &mut FeatureInventory, faces: [i64; 2]) {
     inventory.properties.push(test_property(
         7,
@@ -270,8 +268,6 @@ fn an_edge_without_the_support_face_keeps_the_whole_chamfer_native() {
     ));
 }
 
-/// Projects the fixture through the whole feature projection, with the
-/// lengths of slots 2 and 3 as parameters.
 fn whole_projection(inventory: FeatureInventory) -> crate::feature::FeatureProjection {
     use crate::feature::tests::{neutral_parameter, raw_parameter};
     let raw = vec![raw_parameter(49), raw_parameter(50)];

@@ -72,14 +72,12 @@ const CONNECTED_EDGES_NAME: &[u8] = b"JMConnectedEdgeSeqBindFunc\0";
 struct Swept {
     operation: FeatureOperation,
     losses: Vec<LossNote>,
-    /// Whether a stored operand is not in the operation.
     incomplete: bool,
 }
 
 struct Trace {
     selection: OrderedSelection,
     losses: Vec<LossNote>,
-    /// Whether each stored edge of the curve is read.
     stated: bool,
 }
 

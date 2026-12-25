@@ -343,7 +343,6 @@ fn the_faces_at_its_ends_tell_an_edge_from_the_others_between_its_faces() {
     assert_eq!(edge(&[2, 4]), None);
 }
 
-/// A fillet that selects edge 4 of the cube and the edges of its top.
 #[test]
 fn an_edge_that_a_fillet_selects_beside_a_face_resolves() {
     let named = |locals: &[u32]| picks(locals)["picks"]["value"].clone();
@@ -381,8 +380,6 @@ fn an_edge_that_a_fillet_selects_beside_a_face_resolves() {
     assert_eq!(derived, [FieldName::try_from(path.to_owned()).unwrap()]);
 }
 
-/// A fillet of edge 4 of the cube, from corner 4 at the left to corner 5 at
-/// the right, whose radii start at the vertex that `start` picks.
 fn variable_fillet(start: &Value) -> FeatureOperation {
     let station = |fraction: f64, radius: f64| {
         json!({

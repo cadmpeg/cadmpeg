@@ -362,7 +362,6 @@ const fn subject_admitted(kind: Kind, subject: Subject) -> bool {
     }
 }
 
-/// The values each relation takes (part 10 "Values by relation").
 fn value_admitted(
     kind: Kind,
     subject: Subject,
@@ -501,12 +500,8 @@ fn check_ratio_spelling(
 }
 
 enum StatedCurve {
-    /// A line with no ends: a datum axis, a principal axis, or an
-    /// `InfiniteLine` sketch entity.
     Endless,
-    /// A sketch entity stated as a bounded line, a circle, or a circular arc.
     Conic,
-    /// Any other pick, or one whose curve is not stated.
     Other,
 }
 
@@ -575,11 +570,8 @@ const fn pick_count_admitted(relation: &Relation, count: usize) -> bool {
 }
 
 pub(super) enum DatumFeature<'a> {
-    /// A typed datum.
     Datum(&'a DatumElement),
-    /// A typed operation other than a datum.
     Other,
-    /// An unresolved or native operation, or no such feature.
     Unstated,
 }
 
@@ -887,9 +879,6 @@ fn principal_restatement(datum: &Datum) -> Option<(PrincipalEntity, Option<&str>
     }
 }
 
-/// The resolved values of a construction are the values of its kind:
-/// a plane's x axis perpendicular to its normal, a frame orthonormal and
-/// right-handed, an arc's ends on its circle.
 fn check_values(
     construction: ConstructionView<'_>,
     tolerances: &Tolerances,

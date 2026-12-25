@@ -11,24 +11,13 @@ use crate::StepSchema;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ring {
-    /// After the coedge that arrives at its vertex, among the real edges.
     Beside,
-    /// The same place, but with its two ends at different vertices.
     BetweenVertices,
-    /// The collapsed edge and a second coedge of it are the whole ring.
     Alone,
-    /// As [`Ring::Alone`], with a pcurve on each coedge.
     AloneWithPcurves,
-    /// After a closed edge on a circle through its vertex, the two the
-    /// whole ring.
     AfterAClosedCircle,
-    /// As [`Ring::Beside`], with no 3D curve and a pcurve that stays at the
-    /// vertex.
     CurvelessOnItsVertex,
-    /// As [`Ring::Beside`], with no 3D curve and a pcurve that runs a unit
-    /// length along the face.
     CurvelessWithLength,
-    /// As [`Ring::Beside`], with no 3D curve and no pcurve.
     CurvelessBare,
 }
 
@@ -375,15 +364,9 @@ fn writer_leaves_a_collapsed_edge_out_beside_a_closed_circle() {
 
 #[derive(Clone, Copy, PartialEq)]
 enum SeamRing {
-    /// The ring replaces the face's only loop.
     Alone,
-    /// The ring is a second loop of the face.
     BesideALoop,
-    /// As [`SeamRing::BesideALoop`], with the first loop's edges left without
-    /// carriers, so that loop is not written.
     BesideAnUnwritableLoop,
-    /// As [`SeamRing::BesideALoop`], with a pole pcurve that runs a unit
-    /// length along the face: the pole edge has length and is no pole.
     BesideALoopWithALongPole,
 }
 

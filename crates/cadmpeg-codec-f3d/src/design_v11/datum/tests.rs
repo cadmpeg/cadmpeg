@@ -168,21 +168,12 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
     }
     #[derive(Clone, Copy, PartialEq)]
     enum Stored {
-        /// The origin plane turned by the signed `RotateAngle` about the axis.
         Turned,
-        /// That plane turned by the negated value.
         Negated,
-        /// The turned plane with the opposite normal.
         Reversed,
-        /// The turned plane moved off the design origin along its normal.
         Moved,
-        /// The origin plane turned by the value plus this many radians.
         Tilted(f64),
-        /// The turned plane turned again by this many radians about the
-        /// origin plane's normal, so that it meets the origin plane at the
-        /// value but does not hold the axis.
         Swung(f64),
-        /// The fixture placement's frame.
         Fixture,
     }
     #[derive(Clone, Copy, PartialEq)]

@@ -201,7 +201,6 @@ fn a_round_with_edges_the_geometry_lacks_picks_each_edge_it_can() {
     assert!(edges.native.is_some());
 }
 
-/// A helix of two turns: the side it turns to as it advances along its axis.
 #[test]
 fn a_helix_states_its_rise_and_its_hand() {
     use cadmpeg_ir::design::ops::surface::CurveDefinition;

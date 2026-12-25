@@ -370,11 +370,8 @@ struct Stating<'a> {
     object: &'a str,
     anchor: Anchor,
     context: &'a Context<'a>,
-    /// A pick names an object that the state it is anchored in does not hold.
     named_only: Cell<bool>,
-    /// A draft takes its pull direction from a selected line.
     assumed_pull: Cell<bool>,
-    /// An axis is on no line that its selection can name.
     unread_line: Cell<bool>,
 }
 

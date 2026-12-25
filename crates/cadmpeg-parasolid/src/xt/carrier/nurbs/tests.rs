@@ -33,8 +33,6 @@ fn assert_same_points3(actual: &[Point3], expected: &[Point3]) {
     }
 }
 
-/// The carriers that `decode` reads from the scanned lanes of `bytes`, with its
-/// refusals.
 fn scanned<T>(
     bytes: &[u8],
     decode: impl FnOnce(&Graph, &super::Lanes<'_>, &mut Vec<CarrierRefusal>) -> Vec<T>,

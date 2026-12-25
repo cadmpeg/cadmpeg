@@ -18,10 +18,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 const HOLDER: &str = "the component that holds the profile selection";
 const OPERAND_HOLDER: &str = "the component that holds a selection of the feature";
 
-/// Where the component that holds the sketch of `profile` does not stand as it
-/// stood at the pick, state that component in each pick and the stored placement
-/// as a native option. The option replaces the present placement, so the picks
-/// state no component without it.
 pub(super) fn state(
     profile: &mut OrderedSelection,
     native_options: &mut NativeOptions,
@@ -55,9 +51,6 @@ pub(super) fn state(
     }
 }
 
-/// As [`state`] for the profile and the axis of a Revolve, whose one option
-/// places both. The value of the axis stays in the component that the picks of
-/// the axis state.
 pub(in crate::design_v11) fn state_revolve(
     profile: &mut OrderedSelection,
     axis: &mut ConstructionInput,
@@ -125,8 +118,6 @@ pub(in crate::design_v11) fn state_revolve(
     }
 }
 
-/// Charge the operands of a feature other than a Revolve that lie in another
-/// component, where that component does not stand as it stood at the pick.
 pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
     let stored = source.scope.operand_places.as_slice();
     if document_prefix(&source.scope.id).is_empty()
@@ -149,8 +140,6 @@ fn named(selection: &OrderedSelection) -> &[Picked] {
     }
 }
 
-/// Where the component of `reach` does not stand as it stood at the pick, keep
-/// the stored placement as a native option, and give the context of its picks.
 fn place(
     reach: &ProfileReach,
     holder: &'static str,
@@ -178,7 +167,6 @@ fn place(
     Some(reach.context.clone())
 }
 
-/// State `context` in each pick of `selection`.
 fn reached(selection: &mut OrderedSelection, context: &PickContext) {
     let picks = named(selection).iter().map(|pick| Picked {
         context: Some(context.clone()),

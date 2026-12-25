@@ -58,7 +58,6 @@ struct Link {
 enum Meaning {
     Semantic(PmiId),
     Targets(Vec<InstanceTarget<PmiTarget>>),
-    /// A definition that the document states no annotation or target for.
     Unstated,
 }
 
@@ -71,7 +70,6 @@ struct Plane {
 struct Carrier {
     id: u64,
     text: Option<(String, Option<String>)>,
-    /// The point of the text that lies at the placement.
     anchor: Option<TextAnchor>,
     placement: Option<Located>,
 }
@@ -79,9 +77,7 @@ struct Carrier {
 #[derive(Clone, Copy, PartialEq)]
 struct Located {
     transform: Transform,
-    /// Whether the placement is two-dimensional, in the plane z = 0.
     flat: bool,
-    /// Whether a two-dimensional placement states its x axis.
     turned: bool,
 }
 
@@ -100,7 +96,6 @@ impl Unit {
 struct Drawn {
     curves: Vec<CurveId>,
     leaders: Vec<(u64, Vec<CurveId>)>,
-    /// The occurrences that draw something else also.
     partly: BTreeSet<u64>,
 }
 
@@ -108,7 +103,6 @@ struct TessellatedWalk<'a> {
     unit: u64,
     name: Option<&'a str>,
     curves: Vec<CurveId>,
-    /// Each item reached, and whether the presentation holds all that it draws.
     visited: BTreeMap<u64, bool>,
 }
 
