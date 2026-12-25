@@ -24,6 +24,24 @@ const LOFT_MEMBERS: &[&str] = &[
 /// The u32 `1` and u16 `1` before a loft cut's units.
 const LOFT_CUT_UNITS_LEAD: [u8; 6] = [1, 0, 0, 0, 1, 0];
 
+/// The bytes that end a solid loft, after the word that states whether it merges its result. Its
+/// 201-byte options block ends with four zero bytes more.
+const LOFT_ENDS: [&[u8]; 2] = [&[1; 5], &[1, 1, 1, 1, 1, 0, 0, 0, 0]];
+
+/// Keep the merge word of the solid loft (`moBlend_c`) that ends at the read position.
+pub(crate) fn note_merge(r: &mut Reader<'_>) {
+    let name = r.open.last().and_then(|(_, at)| r.names.get(at).cloned());
+    let mut ends = LOFT_ENDS.iter().filter_map(|end| {
+        let at = r.p.checked_sub(end.len())?;
+        r.eq(at, end).then_some(at)
+    });
+    let end = ends.next();
+    let word = end.and_then(|end| r.pu32(end.checked_sub(size_of::<u32>())?).ok());
+    if let (Some(name), Some(word)) = (name, word) {
+        r.loft_merges.push((name, word));
+    }
+}
+
 /// `moBlend_c`, `moBlendCut_c`: a loft or a loft cut: a feature, a body head,
 /// the profile ids, a closing id, the option words (a loft cut's units), a
 /// mark record, the profile curves, the wire contact pairs and a block that
@@ -121,4 +139,30 @@ pub(super) fn body_list_head_at(r: &Reader<'_>, at: usize) -> bool {
 pub(super) fn head_bodies(r: &mut Reader<'_>) -> Res<V> {
     r.skip(4);
     bodies_with_selectors(r).map(V::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn the_merge_word_of_a_loft_stands_before_five_bytes_of_one() {
+        let merge = |bytes: &[u8]| {
+            read_with(bytes, None, |reader| {
+                reader.open.push(("moBlend_c".into(), 0));
+                reader.names.insert(0, "Loft1".to_owned());
+                reader.p = bytes.len();
+                super::note_merge(reader);
+                reader.loft_merges.clone()
+            })
+        };
+        let ends =
+            |word: u8, last: u8| [&[1, 0, 0, 0, word, 0, 0, 0][..], &[1, 1, 1, 1, last]].concat();
+        assert_eq!(merge(&ends(0, 1)), [("Loft1".to_owned(), 0)]);
+        assert_eq!(merge(&ends(2, 1)), [("Loft1".to_owned(), 2)]);
+        let block = [&ends(1, 1)[..], &[0; 4]].concat();
+        assert_eq!(merge(&block), [("Loft1".to_owned(), 1)]);
+        assert_eq!(merge(&ends(1, 0)), []);
+        assert_eq!(merge(&[1; 5]), []);
+    }
 }

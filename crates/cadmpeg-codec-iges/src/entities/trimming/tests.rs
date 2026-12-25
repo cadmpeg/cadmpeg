@@ -625,7 +625,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
         )),
         source_object: None,
     });
-    let candidates = vec![
+    let candidates = [
         Edge {
             id: EdgeId::mint("test:model:edge#wrong-occurrence").expect("identity grammar"),
             carrier: cadmpeg_ir::topology::EdgeCarrier::new(
@@ -717,8 +717,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             ctx,
             &candidates[0],
             &index,
-            Point3::new(10.0, 0.0, 0.0),
-            Point3::new(11.0, 0.0, 0.0),
+            [Point3::new(10.0, 0.0, 0.0), Point3::new(11.0, 0.0, 0.0)],
             EPS_BOUNDARY_ENDPOINT_MATCH,
         )
     )
@@ -728,8 +727,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             ctx,
             &candidates[1],
             &index,
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
             EPS_BOUNDARY_ENDPOINT_MATCH,
         ))
         .unwrap()
@@ -752,12 +750,13 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     assert_eq!(end, Point3::new(2.0, 0.0, 0.0));
     assert_eq!(pcurve_direction, super::PcurveDirection::Traversal);
 
-    let mut ambiguous_candidates = candidates.clone();
-    ambiguous_candidates.push(Edge {
-        id: EdgeId::mint("test:model:edge#duplicate-occurrence").expect("identity grammar"),
+    // A second edge with the range of the match gives the same answer, and one
+    // with another range that fits gives a second answer.
+    let duplicate = |name: &str, range| Edge {
+        id: EdgeId::mint(format!("test:model:edge#{name}")).expect("identity grammar"),
         carrier: cadmpeg_ir::topology::EdgeCarrier::new(
             Some(CurveId::mint("test:model:curve#curve").expect("identity grammar")),
-            Some([0.0, 2.0]),
+            Some(range),
         )
         .unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
@@ -765,14 +764,10 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
         )),
         tolerance: None,
-    });
-    assert!(matches!(
+    };
+    let select = |duplicate: &Edge| {
         super::select_boundary_edge(
-            &[
-                &ambiguous_candidates[0],
-                &ambiguous_candidates[1],
-                &ambiguous_candidates[2]
-            ],
+            &[&candidates[0], &candidates[1], duplicate],
             &index,
             super::BoundaryMatch {
                 surface_id: &surface_id,
@@ -782,7 +777,18 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
                 parameter_curves_authoritative: false,
             },
             &ctx,
-        ),
+        )
+        .map(|(selected, ..)| selected.id.clone())
+    };
+    assert_eq!(
+        select(&duplicate("same-range", [0.0, 2.0])).expect("one range"),
+        candidates[1].id
+    );
+    assert!(matches!(
+        select(&duplicate(
+            "other-range",
+            [0.0, 2.0 + 0.5 * EPS_BOUNDARY_ENDPOINT_MATCH]
+        )),
         Err(super::BoundaryEdgeSelectionError::Ambiguous)
     ));
 }
@@ -1576,6 +1582,8 @@ fn boundary_clustering_chain_uses_no_call_stack_depth() {
 }
 
 mod parameter_mapping;
+
+mod parameter_preference;
 
 mod pcurve_admission;
 

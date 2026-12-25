@@ -245,13 +245,13 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
 
     let source = &ir.geometry.curves[0];
     assert_eq!(
-        crate::test_support::with_service_context(&[], |ctx| super::source_parameter_range(
-            ctx,
-            &ir,
-            &source_id,
-            source.geometry.solved().expect("solved carrier"),
-            EPS_OFFSET_ENDPOINT_MATCH,
-        ))
+        crate::test_support::with_service_context(&[], |ctx| super::CompositeIndex::from_ir(&ir)
+            .vertex_checked_range(
+                ctx,
+                &source_id,
+                source.geometry.solved().expect("solved carrier"),
+                EPS_OFFSET_ENDPOINT_MATCH,
+            ))
         .expect("source parameter selection")
         .map(FiniteVector::get),
         Some([0.0, 2.0])

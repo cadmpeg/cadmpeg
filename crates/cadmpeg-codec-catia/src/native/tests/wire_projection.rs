@@ -34,12 +34,7 @@ fn entity_reference_retained_limit_refuses_json_record() {
         id: "catia:test:entity-reference#0",
         value: &reference,
     };
-    let arena_name = "entity_references";
-    let json_len = json::to_vec(&record).expect("reference JSON").len();
-    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-    crate::test_support::with_service_context(|ctx| {
-        crate::test_support::store_record(ctx, arena_name, &record);
-    });
+    crate::test_support::assert_retained_limit_is_json_length("entity_references", &record);
 }
 
 fn object_record_reference() -> crate::native::CatiaObjectRecordReference {
@@ -71,12 +66,7 @@ fn object_record_reference_retained_limit_refuses_json_record() {
         id: "catia:test:record-reference#0",
         value: &reference,
     };
-    let arena_name = "object_record_references";
-    let json_len = json::to_vec(&record).expect("record reference JSON").len();
-    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-    crate::test_support::with_service_context(|ctx| {
-        crate::test_support::store_record(ctx, arena_name, &record);
-    });
+    crate::test_support::assert_retained_limit_is_json_length("object_record_references", &record);
 }
 
 #[test]

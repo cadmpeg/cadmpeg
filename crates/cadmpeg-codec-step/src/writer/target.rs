@@ -39,9 +39,7 @@ pub(crate) fn plan(
     let schema = schema.unwrap_or(StepSchema::DEFAULT);
     let mut bytes = Vec::new();
     let recovered = recover_tolerant_edges_overlay(input.ir, context)?;
-    let sampled_agreements = recovered.sampled_agreements;
-    let sampled_fits = recovered.sampled_fits;
-    let residual_limit = recovered.residual_limit;
+    let sampled = recovered.sampled;
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
         let outcome = write_step_outcome_overlay_sink(
@@ -65,18 +63,10 @@ pub(crate) fn plan(
         (outcome, None)
     };
     let mut losses = outcome.losses;
-    if !sampled_agreements.is_empty() {
-        losses.push(StepLossCode::EdgePcurveAgreementSampled.note(format!(
-            "{} recovered edge(s) have coedge curves compared at five parameters; agreement between samples is not established",
-            sampled_agreements.len()
-        )));
-    }
-    if !sampled_fits.is_empty() {
-        losses.push(StepLossCode::EdgePcurveSampledToBspline.note(format!(
-            "{} recovered edge(s) were fitted as B-splines with sampled residual at most {} model length units",
-            sampled_fits.len(), residual_limit
-        )));
-    }
+    losses.extend(sampled.losses(
+        |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
+        |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
+    ));
     Ok({
         let mut native_dispositions =
             NativeDispositions::dropped("which the STEP writer does not write");
@@ -385,9 +375,7 @@ fn check_replaced_agreements_on(
 
 pub(crate) struct EdgeRecoveryOverlayPlan {
     pub(crate) overlay: EdgeRecoveryOverlay,
-    pub(crate) sampled_agreements: Vec<cadmpeg_ir::ids::EdgeId>,
-    pub(crate) sampled_fits: Vec<cadmpeg_ir::ids::EdgeId>,
-    pub(crate) residual_limit: f64,
+    pub(crate) sampled: cadmpeg_ir::codec::write::edge_recovery::SampledRecovery,
 }
 
 pub(crate) fn recover_tolerant_edges_overlay(
@@ -431,9 +419,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
                 coedge_overrides: Vec::new(),
                 extra_curves: Vec::new(),
             },
-            sampled_agreements: Vec::new(),
-            sampled_fits: Vec::new(),
-            residual_limit: recovered.residual_limit,
+            sampled: recovered.sampled,
         });
     }
 
@@ -576,6 +562,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
     let initial_curve_len = subset.geometry.curves.len();
     let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&subset, context)?;
     let mut recovered_edges = recovered.recovered_edges;
+    let mut sampled = recovered.sampled;
     if recovered_edges.is_empty() {
         return Ok(EdgeRecoveryOverlayPlan {
             overlay: EdgeRecoveryOverlay {
@@ -584,9 +571,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
                 coedge_overrides: Vec::new(),
                 extra_curves: Vec::new(),
             },
-            sampled_agreements: recovered.sampled_agreements,
-            sampled_fits: recovered.sampled_fits,
-            residual_limit: recovered.residual_limit,
+            sampled,
         });
     }
     let mut document = recovered.document.into_owned();
@@ -597,9 +582,10 @@ pub(crate) fn recover_tolerant_edges_overlay(
             &replaced_pairs,
             &mut document,
             &mut recovered_edges,
-            &recovered.sampled_fits,
+            &sampled.fits,
             context,
         )?;
+        sampled.retain(|edge| recovered_edges.contains(edge));
     }
     let edge_overrides = document
         .geometry
@@ -630,9 +616,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
             coedge_overrides,
             extra_curves,
         },
-        sampled_agreements: recovered.sampled_agreements,
-        sampled_fits: recovered.sampled_fits,
-        residual_limit: recovered.residual_limit,
+        sampled,
     })
 }
 
@@ -657,6 +641,7 @@ pub(crate) fn recover_tolerant_edges<'a>(
     let recovered =
         cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&working, context)?;
     let mut recovered_edges = recovered.recovered_edges;
+    let mut sampled = recovered.sampled;
     let mut document = recovered.document.into_owned();
     let replaced_pairs: Vec<_> = prep.replaced.iter().map(|&o| (o, o)).collect();
     check_replaced_agreements(
@@ -665,15 +650,14 @@ pub(crate) fn recover_tolerant_edges<'a>(
         &replaced_pairs,
         &mut document,
         &mut recovered_edges,
-        &recovered.sampled_fits,
+        &sampled.fits,
         context,
     )?;
+    sampled.retain(|edge| recovered_edges.contains(edge));
     Ok(cadmpeg_ir::codec::write::edge_recovery::EdgeRecovery {
         document: std::borrow::Cow::Owned(document),
         recovered_edges,
-        sampled_agreements: recovered.sampled_agreements,
-        sampled_fits: recovered.sampled_fits,
-        residual_limit: recovered.residual_limit,
+        sampled,
     })
 }
 
@@ -867,8 +851,7 @@ mod tests {
             let cloned = recover_tolerant_edges(&ir, &context).unwrap();
             let overlay = recover_tolerant_edges_overlay(&ir, &context).unwrap();
             assert_eq!(cloned.recovered_edges, overlay.overlay.recovered_edges);
-            assert_eq!(cloned.sampled_agreements, overlay.sampled_agreements);
-            assert_eq!(cloned.sampled_fits, overlay.sampled_fits);
+            assert_eq!(cloned.sampled, overlay.sampled);
 
             let opts = StepWriteOptions::default();
             let mut cloned_bytes = Vec::new();

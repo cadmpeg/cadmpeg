@@ -7,13 +7,13 @@
 
 use crate::card::write::CardWriter;
 use crate::directory::{integer_field, render_field};
-use crate::entities::affine_parameter_map;
 use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use crate::entities::geometry::{
     classify_control_point_plane, curve_is_line, spline_endpoints_coincide, spline_plane_tolerance,
     ControlPointPlane,
 };
 use crate::entities::surfaces::surface_boundary_is_closed;
+use crate::entities::{affine_parameter_map, directrix_file_interval};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -340,23 +340,35 @@ enum DirectoryColor {
     Definition(usize),
 }
 
+/// The Directory label, name and colour of an entity, without its owner.
+fn named_presentation(
+    name: Option<&str>,
+    (color, color_definition): (DirectoryColor, Option<ColorDefinition>),
+) -> Presentation {
+    let name = name.filter(|name| writable_name(name));
+    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
+    Presentation {
+        label: label.map(str::to_owned),
+        name: name.map(str::to_owned),
+        color,
+        color_definition,
+        visible: None,
+        body: None,
+        face: None,
+    }
+}
+
 fn body_presentation(
     token: NativeToken,
     ir: &CadIr,
     display: &DisplayIndex<'_>,
     body: &cadmpeg_ir::topology::Body,
 ) -> Presentation {
-    let name = body.name.as_deref().filter(|name| writable_name(name));
-    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
-    let (color, color_definition) = directory_color(token, ir, display, &body.id, body.color);
+    let color = directory_color(token, ir, display, &body.id, body.color);
     Presentation {
-        label: label.map(str::to_owned),
-        name: name.map(str::to_owned),
-        color,
-        color_definition,
         visible: body.visible,
         body: Some(body.id.clone()),
-        face: None,
+        ..named_presentation(body.name.as_deref(), color)
     }
 }
 
@@ -368,17 +380,10 @@ fn face_presentation(
     display: &DisplayIndex<'_>,
     face: &cadmpeg_ir::topology::Face,
 ) -> Presentation {
-    let (color, color_definition) = directory_color(token, ir, display, &face.id, face.color);
-    let name = face.name.as_deref().filter(|name| writable_name(name));
-    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
+    let color = directory_color(token, ir, display, &face.id, face.color);
     Presentation {
-        label: label.map(str::to_owned),
-        name: name.map(str::to_owned),
-        color,
-        color_definition,
-        visible: None,
-        body: None,
         face: Some(face.id.clone()),
+        ..named_presentation(face.name.as_deref(), color)
     }
 }
 
@@ -4782,94 +4787,39 @@ fn oriented_curve_entity(
     sense: Sense,
     version: crate::IgesVersion,
 ) -> Result<Entity, CodecError> {
-    if sense == Sense::Forward {
-        let mut entity = curve_entity(
-            ctx,
-            geometry.solved().ok_or_else(|| {
-                CodecError::NotImplemented("IGES carrier has no solved geometry".into())
-            })?,
-            Some(span),
-            version,
-        )?;
-        entity.status = EntityStatus::PhysicallyDependent;
-        return Ok(entity);
-    }
-    let reversed_span = CurveSpan {
-        range: span.range,
-        start: span.end,
-        end: span.start,
-    };
-    let mut entity = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => curve_entity(
-            ctx,
-            geometry.solved().ok_or_else(|| {
-                CodecError::NotImplemented("IGES carrier has no solved geometry".into())
-            })?,
-            Some(&reversed_span),
-            version,
-        )?,
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            let (reversed, range) = reverse_nurbs(nurbs, span.range)?;
-            let reversed_span = CurveSpan {
-                range,
-                ..reversed_span
-            };
-            curve_entity(
-                ctx,
-                &SolvedCurveGeometry::Nurbs(reversed),
-                Some(&reversed_span),
-                version,
-            )?
-        }
-        CurveGeometry::Solved(
-            solved @ (SolvedCurveGeometry::Circle(_)
-            | SolvedCurveGeometry::Ellipse(_)
-            | SolvedCurveGeometry::Parabola(_)
-            | SolvedCurveGeometry::Polyline(_)),
-        ) => {
-            let nurbs = solved
-                .to_nurbs(span.range.get(), TURN_ARCS)
-                .map_err(|error| {
+    let solved = geometry
+        .solved()
+        .ok_or_else(|| CodecError::NotImplemented("IGES carrier has no solved geometry".into()))?;
+    let mut entity = if sense == Sense::Forward {
+        curve_entity(ctx, solved, Some(span), version)?
+    } else {
+        let (reversed, range) = match solved {
+            // A line entity states its ends and no parameter.
+            SolvedCurveGeometry::Line(_) => (Cow::Borrowed(solved), span.range),
+            SolvedCurveGeometry::Nurbs(nurbs) => {
+                let (reversed, range) = reverse_nurbs(nurbs, span.range)?;
+                (Cow::Owned(SolvedCurveGeometry::Nurbs(reversed)), range)
+            }
+            _ => {
+                let mut reversed = solved.clone();
+                reversed.reverse_parameterization().ok_or_else(|| {
                     CodecError::NotImplemented(format!(
-                        "IGES reversed edge span is not convertible ({span:?}): {error}"
+                        "IGES reversed Type 142 edge carrier is unsupported ({geometry:?})"
                     ))
                 })?;
-            let (reversed, range) = reverse_nurbs(&nurbs, span.range)?;
-            let reversed_span = CurveSpan {
-                range,
-                ..reversed_span
-            };
-            curve_entity(
-                ctx,
-                &SolvedCurveGeometry::Nurbs(reversed),
-                Some(&reversed_span),
-                version,
-            )?
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) => {
-            let mut reversed = *hyperbola_curve;
-            reversed.reverse_parameterization();
-            let reversed_range =
-                FiniteVector::new([-span.range[1], -span.range[0]]).ok_or_else(|| {
-                    CodecError::Malformed("IGES curve parameter range is invalid".into())
-                })?;
-            let reversed_span = CurveSpan {
-                range: reversed_range,
-                start: span.end,
-                end: span.start,
-            };
-            curve_entity(
-                ctx,
-                &SolvedCurveGeometry::Hyperbola(reversed),
-                Some(&reversed_span),
-                version,
-            )?
-        }
-        _ => {
-            return Err(CodecError::NotImplemented(format!(
-                "IGES reversed Type 142 edge carrier is unsupported ({geometry:?})"
-            )))
-        }
+                let [start, end] = span.range.finite_components();
+                (
+                    Cow::Owned(reversed),
+                    FiniteVector::from([end.negated(), start.negated()]),
+                )
+            }
+        };
+        let reversed_span = CurveSpan {
+            range,
+            start: span.end,
+            end: span.start,
+        };
+        curve_entity(ctx, &reversed, Some(&reversed_span), version)?
     };
     entity.status = EntityStatus::PhysicallyDependent;
     Ok(entity)
@@ -4902,21 +4852,17 @@ fn procedural_pcurve_source_map(
     else {
         return Ok(None);
     };
-    let (directrix, fallback_interval) = match procedural.definition() {
-        ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
-            let directrix = definition_payload.directrix();
-            let parameter_interval = definition_payload
+    let (directrix, stated) = match procedural.definition() {
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => (
+            extrusion.directrix(),
+            extrusion.parameter_interval().map(FiniteVector::get),
+        ),
+        ProceduralSurfaceDefinition::Revolution(revolution) => (
+            revolution.directrix(),
+            revolution
                 .parameter_interval()
-                .map(cadmpeg_ir::units::FiniteVector::get);
-            (directrix, parameter_interval.unwrap_or([0.0, 1.0]))
-        }
-        ProceduralSurfaceDefinition::Revolution(definition_payload) => {
-            let directrix = definition_payload.directrix();
-            let parameter_interval = definition_payload
-                .parameter_interval()
-                .map(IncreasingParameterInterval::endpoints);
-            (directrix, parameter_interval.unwrap_or([0.0, 1.0]))
-        }
+                .map(IncreasingParameterInterval::endpoints),
+        ),
         _ => return Ok(None),
     };
     let source_curve = index
@@ -4935,65 +4881,27 @@ fn procedural_pcurve_source_map(
         directrix,
         &geometry,
         procedural,
-        fallback_interval,
+        stated.unwrap_or([0.0, 1.0]),
     )?;
-    let mut u_map;
+    let file_interval =
+        directrix_file_interval(curve_is_line(source_curve), stated).unwrap_or(carrier_interval);
+    let mut u_map = affine_parameter_map(carrier_interval, file_interval).ok_or_else(|| {
+        CodecError::Malformed("IGES procedural surface parameter domains are invalid".into())
+    })?;
     let mut v_map = (1.0, 0.0);
-    match procedural.definition() {
-        ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
-            let parameter_interval = definition_payload
-                .parameter_interval()
-                .map(cadmpeg_ir::units::FiniteVector::get);
-            {
-                let source_interval = if curve_is_line(source_curve) {
-                    parameter_interval.unwrap_or([0.0, 1.0])
-                } else {
-                    parameter_interval.unwrap_or(carrier_interval)
-                };
-                u_map =
-                    affine_parameter_map(carrier_interval, source_interval).ok_or_else(|| {
-                        CodecError::Malformed(
-                            "IGES procedural surface parameter domains are invalid".into(),
-                        )
-                    })?;
-            }
+    if let ProceduralSurfaceDefinition::Revolution(revolution) = procedural.definition() {
+        if let Some(angular) = revolution.angular_parameter_interval() {
+            v_map = affine_parameter_map(
+                revolution.angular_interval().endpoints(),
+                angular.endpoints(),
+            )
+            .ok_or_else(|| {
+                CodecError::Malformed("IGES procedural surface angular domains are invalid".into())
+            })?;
         }
-        ProceduralSurfaceDefinition::Revolution(definition_payload) => {
-            let angular_interval = definition_payload.angular_interval().endpoints();
-            let angular_parameter_interval = definition_payload
-                .angular_parameter_interval()
-                .map(IncreasingParameterInterval::endpoints);
-            let parameter_interval = definition_payload
-                .parameter_interval()
-                .map(IncreasingParameterInterval::endpoints);
-            let transposed = definition_payload.transposed();
-            {
-                let source_interval = if curve_is_line(source_curve) {
-                    parameter_interval.unwrap_or([0.0, 1.0])
-                } else {
-                    parameter_interval.unwrap_or(carrier_interval)
-                };
-                u_map =
-                    affine_parameter_map(carrier_interval, source_interval).ok_or_else(|| {
-                        CodecError::Malformed(
-                            "IGES procedural surface parameter domains are invalid".into(),
-                        )
-                    })?;
-                if let Some(parameter_interval) = angular_parameter_interval {
-                    v_map = affine_parameter_map(angular_interval, parameter_interval).ok_or_else(
-                        || {
-                            CodecError::Malformed(
-                                "IGES procedural surface angular domains are invalid".into(),
-                            )
-                        },
-                    )?;
-                }
-                if *transposed {
-                    std::mem::swap(&mut u_map, &mut v_map);
-                }
-            }
+        if *revolution.transposed() {
+            std::mem::swap(&mut u_map, &mut v_map);
         }
-        _ => return Ok(None),
     }
     Ok(Some((u_map.0, u_map.1, v_map.0, v_map.1)))
 }
@@ -7266,7 +7174,7 @@ fn curve_reference_span_inner(
                         let ends = required_edge_ends("IGES", edge)?;
                         let start = point_position(ir, &vertex_point_id(ir, &ends.start)?)?.get();
                         let end = point_position(ir, &vertex_point_id(ir, &ends.end)?)?.get();
-                        let edge_tolerance = edge_topology_tolerance(ir, edge)?;
+                        let edge_tolerance = topology_edge_explicit_tolerance(ir, edge);
                         if !close_point_with_tolerance(start, derived_start, edge_tolerance)
                             || !close_point_with_tolerance(end, derived_end, edge_tolerance)
                         {
@@ -7365,9 +7273,7 @@ fn curve_reference_span_inner(
                         .collect::<Result<Vec<_>, _>>()?;
                     let tolerance = matching_edges
                         .iter()
-                        .map(|edge| edge_topology_tolerance(ir, edge))
-                        .collect::<Result<Vec<_>, _>>()?
-                        .into_iter()
+                        .map(|edge| topology_edge_explicit_tolerance(ir, edge))
                         .fold(0.0, f64::max);
                     if rest_spans.iter().any(|span| {
                         !same_range(span.range.get(), first.range.get())
@@ -7786,19 +7692,12 @@ fn edge_span(
         })?;
         return curve_reference_span(ctx, records.ir(), curve_id, geometry);
     }
-    let missing_range = || {
+    let range = edge.param_range().ok_or_else(|| {
         CodecError::NotImplemented(format!(
             "IGES semantic writer requires a parameter range for edge {}",
             edge.id
         ))
-    };
-    let (range, full_period) = match edge.param_range() {
-        Some(range) => (range, false),
-        None => (
-            closed_edge_full_period(edge, geometry)?.ok_or_else(missing_range)?,
-            true,
-        ),
-    };
+    })?;
     if range[0] >= range[1] {
         return Err(CodecError::malformed(format_args!(
             "IGES edge {} requires a finite non-zero parameter span",
@@ -7847,13 +7746,10 @@ fn edge_span(
                 edge.id
             )),
         })?;
-        let tolerance = edge_topology_tolerance(records, edge)?;
+        let tolerance = topology_edge_explicit_tolerance(records, edge);
         if !close_point_with_tolerance(start, evaluated_start.get(), tolerance)
             || !close_point_with_tolerance(end, evaluated_end.get(), tolerance)
         {
-            if full_period {
-                return Err(missing_range());
-            }
             return Err(CodecError::malformed(format_args!(
                 "IGES edge {} endpoints disagree with its curve parameter range",
                 edge.id
@@ -7861,51 +7757,6 @@ fn edge_span(
         }
     }
     Ok(CurveSpan { range, start, end })
-}
-
-/// The canonical closed-traversal interval of a closed edge that stores no
-/// parameter range. The caller requires the edge vertex at both interval ends.
-/// `None` means the carrier has no closed traversal.
-fn closed_edge_full_period(
-    edge: &Edge,
-    geometry: &CurveGeometry,
-) -> Result<Option<FiniteVector<2>>, CodecError> {
-    if edge
-        .ends
-        .as_ref()
-        .is_some_and(|ends| ends.start != ends.end)
-    {
-        return Ok(None);
-    }
-    geometry
-        .solved()
-        .and_then(SolvedCurveGeometry::closed_traversal_range)
-        .map(|range| {
-            FiniteVector::new(range.endpoints()).ok_or_else(|| {
-                CodecError::Malformed("IGES curve parameter range is invalid".into())
-            })
-        })
-        .transpose()
-}
-
-fn edge_topology_tolerance(records: &impl ModelRecords, edge: &Edge) -> Result<f64, CodecError> {
-    let mut tolerance = edge
-        .tolerance
-        .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
-    for vertex_id in edge.vertices() {
-        let vertex = records.vertex(vertex_id.as_str()).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "IGES edge {} references missing vertex {}",
-                edge.id, vertex_id
-            ))
-        })?;
-        tolerance = tolerance.max(
-            vertex
-                .tolerance
-                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
-        );
-    }
-    Ok(tolerance)
 }
 
 fn default_range(geometry: &SolvedCurveGeometry) -> Result<FiniteVector<2>, CodecError> {

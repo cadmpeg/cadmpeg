@@ -355,6 +355,13 @@ impl Read<'_> {
         exact.chamfer(&lane.id, &record.name)
     }
 
+    /// The word that states whether the solid loft `record` merges its result.
+    pub(in crate::design_v11) fn loft_merge(&self, record: &records::Feature) -> Option<u32> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let merge = |lane: &records::FeatureInputLane| exact.loft_merge(&lane.id, &record.name);
+        merge(self.lane(|lane| merge(lane).is_some())?)
+    }
+
     /// What the plane reference of the body mirror `record` names, as the
     /// archive walk read it.
     pub(in crate::design_v11) fn mirror_plane(

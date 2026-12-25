@@ -53,7 +53,7 @@ fn surface_scale_refusal(depth_limit: u64) -> CodecError {
         ),
         1.0,
         1.0,
-        &BTreeMap::new(),
+        &super::super::CurveParameterScales::default(),
         &ctx,
     )
     .expect_err("surface scale exceeds limit")
@@ -77,27 +77,6 @@ fn surface_geometry_scale_walk_refuses_depth_limit() {
     );
 }
 
-fn directrix_scale_refusal(depth_limit: u64) -> CodecError {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
-    let ir = cadmpeg_ir::document::CadIr::empty();
-    let id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#1").expect("valid identity");
-    super::super::directrix_parameter_scale_inner(&ir, &id, 1.0, 1.0, &mut BTreeSet::new(), &ctx)
-        .expect_err("directrix scale exceeds limit")
-}
-
-#[test]
-fn directrix_scale_walk_refuses_depth_limit() {
-    assert!(
-        matches!(directrix_scale_refusal(0), CodecError::ResourceLimit(refusal)
-        if refusal.dimension == ResourceDimension::RecursionDepth
-            && refusal.operation == "step_directrix_scale_walk")
-    );
-}
-
 #[test]
 fn directrix_geometry_scale_walk_refuses_depth_limit() {
     let arena = DecodeArena::new();
@@ -116,42 +95,6 @@ fn directrix_geometry_scale_walk_refuses_depth_limit() {
     ));
 }
 
-fn line_scale_refusal(source: &[u8], depth_limit: u64) -> CodecError {
-    depth_refusal(source, depth_limit, |exchange, ctx| {
-        super::super::line_parameter_scale(
-            exchange,
-            1,
-            cadmpeg_ir::scalar::PositiveReal::new(1.0).expect("positive scale"),
-            &mut Vec::new(),
-            ctx,
-        )
-    })
-}
-
-#[test]
-fn line_parameter_scale_walk_refuses_depth_limit() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=UNKNOWN_CURVE();ENDSEC;END-ISO-10303-21;";
-    assert!(
-        matches!(line_scale_refusal(source, 0), CodecError::ResourceLimit(refusal)
-        if refusal.dimension == ResourceDimension::RecursionDepth
-            && refusal.operation == "step_line_parameter_scale_walk")
-    );
-}
-
-#[test]
-fn trim_parameter_scale_walk_refuses_depth_limit() {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
-    assert!(matches!(super::super::parameter_scale(
-        &cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None }, 1.0, 1.0, &ctx,
-    ), Err(CodecError::ResourceLimit(refusal))
-        if refusal.dimension == ResourceDimension::RecursionDepth
-            && refusal.operation == "step_trim_parameter_scale_walk"));
-}
-
 #[test]
 fn trim_parameter_value_walk_refuses_depth_limit() {
     let arena = DecodeArena::new();
@@ -165,9 +108,7 @@ fn trim_parameter_value_walk_refuses_depth_limit() {
     let context = super::super::TrimParameterContext {
         points: &points,
         geometry: Some(&geometry),
-        parameter_geometry: &geometry,
-        angle_scale: 1.0,
-        linear_parameter_scale: 1.0,
+        parameter_scale: 1.0,
         parameter_offset: 0.0,
         tolerance: 1.0,
         master_representation: super::super::TrimMasterRepresentation::Parameter,

@@ -16,7 +16,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::periods::LoopWalk;
+use cadmpeg_ir::geometry::periods::{ring_band, LoopWalk, RingBand};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -34,6 +34,10 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 /// The largest degree `|p| + |q|` of the exact image of a parameter line of
 /// slope `p / q` on a sphere or torus that the writer states.
 const RATIONAL_SLOPE_DEGREE: i32 = 6;
+
+/// Rise in radians within which two loops that wind once lie at one height, so
+/// that they bound the whole period.
+const ONE_HEIGHT: f64 = 1e-9 * TAU;
 
 /// The number of times the writer halves a piece of a rational image whose
 /// Bernstein weights are not all positive.
@@ -311,9 +315,12 @@ pub(super) fn face_sides(
                 let [_, low] = loops[*lower].extent[axis];
                 let [high, _] = loops[*upper].extent[axis];
                 if periodic {
-                    let gap = high - low;
-                    let moved = gap - TAU * ((gap / TAU).ceil() - 1.0);
-                    let shift = moved - gap;
+                    let RingBand::Above { turns, .. } =
+                        ring_band([low, high], [Some(true), Some(false)], TAU, ONE_HEIGHT)
+                    else {
+                        return None;
+                    };
+                    let shift = turns * TAU;
                     let shifted = &mut shifts[*upper];
                     if axis == 0 {
                         shifted.u += shift;

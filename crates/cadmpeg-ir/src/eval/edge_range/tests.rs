@@ -3,14 +3,14 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{
     arc_runs_forward, bounded_domain, canonical_conic_range, canonical_periodic_range, conic_angle,
-    conic_angle_within, forward_arc, forward_range, seam_allowance, snap_to_domain,
-    vertex_parameters,
+    conic_angle_within, directed_range, forward_arc, forward_range, sampled_arc_runs_forward,
+    seam_allowance, snap_to_domain, vertex_parameters,
 };
 use crate::geometry::analytic::{CircleCurve, EllipseCurve};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::{Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
-use crate::topology::IncreasingParameterInterval;
+use crate::topology::{IncreasingParameterInterval, Sense};
 use crate::transform::Transform;
 
 const TURN: IncreasingParameterInterval = IncreasingParameterInterval::TURN;
@@ -131,6 +131,24 @@ fn a_parameter_snaps_only_to_the_domain_end_it_passes_within_the_allowance() {
 }
 
 #[test]
+fn a_decreasing_pair_runs_against_a_curve_that_does_not_repeat() {
+    assert_eq!(
+        directed_range([1.0, 3.0], None),
+        Some(([1.0, 3.0], Sense::Forward))
+    );
+    assert_eq!(
+        directed_range([3.0, 1.0], None),
+        Some(([1.0, 3.0], Sense::Reversed))
+    );
+    assert_eq!(directed_range([1.0; 2], None), None);
+    // On a circle the same pair runs forward across the seam.
+    assert_eq!(
+        directed_range([3.0, 1.0], Some(TURN)),
+        Some(([3.0, 1.0 + TAU], Sense::Forward))
+    );
+}
+
+#[test]
 fn a_witness_selects_the_arc_that_passes_it() {
     assert_eq!(arc_runs_forward(0.0, FRAC_PI_2, 1.0, 1.0e-9), Some(true));
     assert_eq!(arc_runs_forward(0.0, FRAC_PI_2, PI, 1.0e-9), Some(false));
@@ -142,6 +160,67 @@ fn a_witness_selects_the_arc_that_passes_it() {
     for end in [0.0, FRAC_PI_2, TAU] {
         assert_eq!(arc_runs_forward(0.0, FRAC_PI_2, end, 1.0e-9), None);
     }
+}
+
+#[test]
+fn ordered_samples_select_the_arc_that_they_follow() {
+    const SLACK: f64 = 1.0e-9;
+    let runs_forward = |ends, samples: &[f64]| sampled_arc_runs_forward(ends, samples, TAU, SLACK);
+    let three_quarters = 3.0 * FRAC_PI_2;
+    assert_eq!(
+        runs_forward([0.0, three_quarters], &[FRAC_PI_2, PI]),
+        Some(true)
+    );
+    assert_eq!(runs_forward([three_quarters, 0.0], &[PI, 1.0]), Some(false));
+    // The arc from 3π/2 to π/2 crosses the seam.
+    assert_eq!(
+        runs_forward([-FRAC_PI_2, FRAC_PI_2], &[-0.5, 0.5]),
+        Some(true)
+    );
+    // A sample may repeat an end or its neighbour.
+    assert_eq!(
+        runs_forward([0.0, PI], &[-0.5 * SLACK, 1.0, 1.0, PI]),
+        Some(true)
+    );
+    // Samples that go back follow no arc, and no sample selects no arc.
+    assert_eq!(runs_forward([0.0, three_quarters], &[PI, FRAC_PI_2]), None);
+    assert_eq!(runs_forward([0.0, PI], &[]), None);
+}
+
+#[test]
+fn ordered_samples_of_equal_ends_go_around_once() {
+    let runs_forward = |samples: &[f64]| sampled_arc_runs_forward([1.0; 2], samples, TAU, 1.0e-9);
+    assert_eq!(runs_forward(&[1.0, 2.0, 4.0, 1.0]), Some(true));
+    assert_eq!(runs_forward(&[4.0, 2.0]), Some(false));
+    // One sample has both directions, and a second turn is not on the edge.
+    assert_eq!(runs_forward(&[2.0]), None);
+    assert_eq!(runs_forward(&[2.0, 4.0, 1.0, 2.0]), None);
+}
+
+#[test]
+fn a_small_step_back_beside_the_start_stays_on_the_arc() {
+    const SLACK: f64 = 1.0e-3;
+    let near_start = [1.5 * SLACK, 0.8 * SLACK];
+    let open = [near_start[0], near_start[1], 1.0, 2.0];
+    assert_eq!(
+        sampled_arc_runs_forward([0.0, PI], &open, FRAC_PI_2, SLACK),
+        Some(true)
+    );
+    let turn = [near_start[0], near_start[1], 2.0, 4.0];
+    assert_eq!(
+        sampled_arc_runs_forward([0.0; 2], &turn, TAU, SLACK),
+        Some(true)
+    );
+}
+
+#[test]
+fn a_step_beyond_the_largest_one_leaves_the_arc_open() {
+    let runs_forward =
+        |end, samples: &[f64]| sampled_arc_runs_forward([0.0, end], samples, FRAC_PI_2, 1.0e-9);
+    assert_eq!(runs_forward(FRAC_PI_2, &[]), Some(true));
+    assert_eq!(runs_forward(-FRAC_PI_2, &[]), Some(false));
+    assert_eq!(runs_forward(PI, &[]), None);
+    assert_eq!(runs_forward(PI, &[FRAC_PI_2]), Some(true));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! Ordered composite-curve projection.
 
 use super::curve_conversion::TURN_ARCS;
+use super::curve_uses::agreed_range;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{entry_transform, WireProjectionOutcome};
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
@@ -9,7 +10,7 @@ use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::homogeneous::{
@@ -26,7 +27,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -154,8 +155,7 @@ impl CompositePointContext<'_, '_, '_, '_> {
             entry,
             self.entries,
             self.records,
-            self.global.length_factor_mm(),
-            self.global.real_precision(),
+            self.global.matrix_context(),
             self.ctx,
         ) {
             Ok(transform) => transform,
@@ -261,7 +261,7 @@ pub(super) fn curve_carrier_sequence(
 struct CompositeEdge {
     start: VertexId,
     end: VertexId,
-    param_range: Option<[f64; 2]>,
+    param_range: Option<FiniteVector<2>>,
 }
 
 /// Curve positions, bounded edges by carrier, and vertex positions of one
@@ -285,7 +285,7 @@ impl CompositeIndex {
                 edges.entry(curve.clone()).or_default().push(CompositeEdge {
                     start: ends.start.clone(),
                     end: ends.end.clone(),
-                    param_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                    param_range: edge.param_range(),
                 });
             }
         }
@@ -314,10 +314,14 @@ impl CompositeIndex {
     }
 
     /// Adds an edge that enters the model with its curve at `curve_index`.
-    fn add_edge(&mut self, staged: &FreeEdge, curve_index: usize, param_range: Option<[f64; 2]>) {
-        let curve = &staged.curve.id;
+    pub(super) fn add_edge(
+        &mut self,
+        curve: &CurveId,
+        curve_index: usize,
+        ends: [(&VertexId, FinitePoint3); 2],
+        param_range: Option<FiniteVector<2>>,
+    ) {
         self.curve_positions.insert(curve.clone(), curve_index);
-        let ends = staged.ends();
         let [start, end] = ends.map(|(vertex, _)| vertex.clone());
         self.edges
             .entry(curve.clone())
@@ -354,86 +358,51 @@ fn point_for_vertex(
         .map(Point::position)
 }
 
-fn composite_edge_endpoints_agree(
-    ir: &CadIr,
-    index: Option<&CompositeIndex>,
-    left: &CompositeEdge,
-    right: &CompositeEdge,
-    tolerance: f64,
-) -> bool {
-    match (
-        point_for_vertex(ir, &left.start, index),
-        point_for_vertex(ir, &right.start, index),
-        point_for_vertex(ir, &left.end, index),
-        point_for_vertex(ir, &right.end, index),
-    ) {
-        (Some(left_start), Some(right_start), Some(left_end), Some(right_end)) => {
-            // GE-05: the MUR boundary is excluded; zero still means exact equality.
-            close_with_tolerance(left_start.get(), right_start.get(), Some(tolerance))
-                && close_with_tolerance(left_end.get(), right_end.get(), Some(tolerance))
-        }
-        (None, None, None, None) => true,
-        _ => false,
-    }
-}
-
-fn select_composite_edge(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+/// The edge that gives the range of a curve, where the edges on it agree. The
+/// ends of an edge on a line must lie at its vertices.
+fn select_composite_edge<'edges>(
+    ctx: &DecodeContext<'_>,
     ir: &CadIr,
     index: Option<&CompositeIndex>,
     geometry: &SolvedCurveGeometry,
-    candidates: &[CompositeEdge],
+    candidates: &'edges [CompositeEdge],
     tolerance: f64,
-) -> Result<Option<CompositeEdge>, CodecError> {
-    let mut first: Option<&CompositeEdge> = None;
-    let mut agreement = true;
-    for edge in candidates {
-        let Some(range) = edge.param_range else {
-            continue;
-        };
-        if matches!(geometry, SolvedCurveGeometry::Line(_)) {
-            let (Some(start), Some(end)) = (
-                point_for_vertex(ir, &edge.start, index),
-                point_for_vertex(ir, &edge.end, index),
-            ) else {
-                continue;
-            };
-            let Some(evaluated_start) =
-                finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, range[0]),
-                )?)?
-            else {
-                continue;
-            };
-            let Some(evaluated_end) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, range[1]),
-            )?)?
-            else {
-                continue;
-            };
-            if !close_with_tolerance(evaluated_start.get(), start.get(), Some(tolerance))
-                || !close_with_tolerance(evaluated_end.get(), end.get(), Some(tolerance))
-            {
-                continue;
-            }
-        }
-        if let Some(previous) = first {
-            agreement &= edge.param_range == previous.param_range
-                && composite_edge_endpoints_agree(ir, index, edge, previous, tolerance);
+) -> Result<Option<(FiniteVector<2>, &'edges CompositeEdge)>, ResourceLimit> {
+    let on_line = matches!(geometry, SolvedCurveGeometry::Line(_));
+    let edges = candidates.iter().filter_map(|edge| {
+        let points = if on_line {
+            Some([
+                point_for_vertex(ir, &edge.start, index)?.get(),
+                point_for_vertex(ir, &edge.end, index)?.get(),
+            ])
         } else {
-            first = Some(edge);
-        }
+            None
+        };
+        Some((edge.param_range?, points, edge))
+    });
+    Ok(agreed_range(ctx, geometry, edges, tolerance)?.stated())
+}
+
+impl CompositeIndex {
+    /// The range on which the edges on the curve `curve_id` agree whose ends
+    /// the curve meets at their vertices.
+    pub(super) fn vertex_checked_range(
+        &self,
+        ctx: &DecodeContext<'_>,
+        curve_id: &CurveId,
+        geometry: &SolvedCurveGeometry,
+        tolerance: f64,
+    ) -> Result<Option<FiniteVector<2>>, ResourceLimit> {
+        let edges = self.edges.get(curve_id).into_iter().flatten();
+        let edges = edges.filter_map(|edge| {
+            let point = |vertex| self.vertex_points.get(vertex).map(|point| point.get());
+            let points = [point(&edge.start)?, point(&edge.end)?];
+            Some((edge.param_range?, Some(points), ()))
+        });
+        Ok(agreed_range(ctx, geometry, edges, tolerance)?
+            .stated()
+            .map(|(range, ())| range))
     }
-    first
-        .filter(|_| agreement)
-        .map(|edge| {
-            Ok(CompositeEdge {
-                start: edge.start.clone(),
-                end: edge.end.clone(),
-                param_range: edge.param_range,
-            })
-        })
-        .transpose()
 }
 
 #[derive(Debug)]
@@ -857,7 +826,7 @@ fn bounded_edge_for_curve(
     tolerance: f64,
     index: Option<&CompositeIndex>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<CompositeEdge>, CodecError> {
+) -> Result<Option<(FiniteVector<2>, CompositeEdge)>, ResourceLimit> {
     let curve = match index {
         Some(index) => index
             .curve_positions
@@ -888,7 +857,7 @@ fn bounded_edge_for_curve(
                 candidates.push(CompositeEdge {
                     start: ends.start.clone(),
                     end: ends.end.clone(),
-                    param_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                    param_range: edge.param_range(),
                 });
             }
             Cow::Owned(candidates)
@@ -897,7 +866,10 @@ fn bounded_edge_for_curve(
     let Some(geometry) = curve.geometry.solved() else {
         return Ok(None);
     };
-    select_composite_edge(ctx, ir, index, geometry, &edge_candidates, tolerance)
+    Ok(
+        select_composite_edge(ctx, ir, index, geometry, &edge_candidates, tolerance)?
+            .map(|(range, edge)| (range, edge.clone())),
+    )
 }
 
 /// The flattened carrier of each nested composite, with the deepest nesting at
@@ -986,14 +958,12 @@ fn bounded_nurbs_for_id(
         }
         return Ok(Some((concatenated.nurbs, range)));
     }
-    let Some(edge) =
+    let Some((interval, edge)) =
         bounded_edge_for_curve(ir, curve_id, join_tolerance.unwrap_or(0.0), index, ctx)?
     else {
         return Ok(None);
     };
-    let Some(interval) = edge.param_range else {
-        return Ok(None);
-    };
+    let interval = interval.get();
     let Some(solved) = curve.geometry.solved() else {
         return Ok(None);
     };
@@ -1070,8 +1040,7 @@ pub(super) fn bounded_parameter_range_for_curve(
     index: Option<&CompositeIndex>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
-    Ok(bounded_edge_for_curve(ir, curve_id, tolerance, index, ctx)?
-        .and_then(|edge| edge.param_range))
+    Ok(bounded_edge_for_curve(ir, curve_id, tolerance, index, ctx)?.map(|(range, _)| range.get()))
 }
 
 pub(super) fn bounded_nurbs_for_curve_with_tolerance(
@@ -1110,7 +1079,7 @@ fn close(left: Point3, right: Point3) -> bool {
         && (left.z - right.z).abs() <= scale * EPS_COMPOSITE_DEGENERATE
 }
 
-fn close_with_tolerance(left: Point3, right: Point3, tolerance: Option<f64>) -> bool {
+pub(super) fn close_with_tolerance(left: Point3, right: Point3, tolerance: Option<f64>) -> bool {
     match tolerance {
         Some(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => {
             let distance = left.distance(right);
@@ -1145,7 +1114,7 @@ fn curve_endpoints(
         return Ok(None);
     };
     let edge = select_composite_edge(ctx, ir, Some(index), geometry, candidates, tolerance)?;
-    Ok(edge.and_then(|edge| {
+    Ok(edge.and_then(|(_, edge)| {
         Some((
             point_for_vertex(ir, &edge.start, Some(index))?,
             point_for_vertex(ir, &edge.end, Some(index))?,
@@ -1271,7 +1240,12 @@ fn project_native_composite(
             tolerance: None,
         },
     )?;
-    index.add_edge(&staged, ir.geometry.curves.len(), None);
+    index.add_edge(
+        &staged.curve.id,
+        ir.geometry.curves.len(),
+        staged.ends(),
+        staged.param_range(),
+    );
     Ok(Some(staged.push(ir, sequences)))
 }
 
@@ -1571,14 +1545,7 @@ fn project_with_type_130_policy(
             continue;
         }
         let composite_transform = if entry.transform != 0 {
-            match entry_transform(
-                entry,
-                &entries,
-                &records,
-                global.length_factor_mm(),
-                global.real_precision(),
-                ctx,
-            ) {
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
                 Ok(transform) => Some(transform),
                 Err(error) => {
                     let message = error.non_resource()?;
@@ -1886,7 +1853,12 @@ fn project_with_type_130_policy(
                 tolerance: None,
             },
         )?;
-        index.add_edge(&staged, ir.geometry.curves.len(), Some([0.0, cursor]));
+        index.add_edge(
+            &staged.curve.id,
+            ir.geometry.curves.len(),
+            staged.ends(),
+            staged.param_range(),
+        );
         let curve_id = staged.curve.id.clone();
         let edge = staged.push(ir, sequences);
         let mut boundaries = vec![0.0];

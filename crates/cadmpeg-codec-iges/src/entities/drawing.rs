@@ -262,14 +262,7 @@ pub(super) fn project(
                         .is_some_and(|target| target.entity_type == 124 && target.form == 0)
                 });
                 if target_valid {
-                    match entry_transform(
-                        entry,
-                        &entries,
-                        &records,
-                        global.length_factor_mm(),
-                        global.real_precision(),
-                        ctx,
-                    ) {
+                    match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
                         Ok(transform) => {
                             view_transforms.insert(entry.sequence, transform);
                             true

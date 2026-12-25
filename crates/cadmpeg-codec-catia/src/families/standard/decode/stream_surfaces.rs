@@ -365,6 +365,7 @@ fn copied_station(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::plane;
     use std::collections::HashSet;
 
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -440,10 +441,7 @@ mod tests {
 
     #[test]
     fn the_copy_of_an_extrusion_keeps_its_directrix_parameter() {
-        use cadmpeg_ir::geometry::analytic::PlaneSurface;
-        use cadmpeg_ir::geometry::{
-            CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-        };
+        use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::math::Vector3;
         use cadmpeg_ir::topology::IncreasingParameterInterval;
         use cadmpeg_ir::units::UnitVector3;
@@ -467,9 +465,7 @@ mod tests {
             directrix: ResolvedExtrusionDirectrix::SurfaceCurve {
                 support: ResolvedExtrusionSupport {
                     surface_object_id: 9,
-                    surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                        PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, x).expect("plane"),
-                    )),
+                    surface: plane(Point3::new(0.0, 0.0, 0.0), z, x),
                 },
                 curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile)),
             },
