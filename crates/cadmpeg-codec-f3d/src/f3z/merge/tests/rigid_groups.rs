@@ -20,12 +20,7 @@ const ORIGIN: &str = "00000000-0000-0000-0000-000000000000";
 const SCOPE: &str = "f3d:k1@Design1/BulkStream.dat:design-parameter-scope#100";
 
 fn along_x(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    cadmpeg_test_support::model::translate(x, 0.0, 0.0)
 }
 
 fn component(name: &str) -> ProductDefinitionId {

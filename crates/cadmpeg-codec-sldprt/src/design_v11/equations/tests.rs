@@ -6,7 +6,7 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self as expr, Expression, ExpressionDialect, ExpressionToken};
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
@@ -1173,22 +1173,12 @@ fn owned_by(feature: &str, parameter: DesignParameter) -> DesignParameter {
 }
 
 fn named_feature(name: &str) -> Feature {
-    Feature {
-        id: feature_id(name),
-        name: Some(name.to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    let mut feature = cadmpeg_test_support::design::bare_feature(
+        feature_id(name),
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    );
+    feature.name = Some(name.to_owned());
+    feature
 }
 
 #[test]

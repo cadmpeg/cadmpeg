@@ -2,17 +2,9 @@
 //! A color or material list counts the placed subelements of the shape.
 
 use super::*;
+use crate::test_support::recipe;
 
 const COUNT_MISMATCH: &str = "appearance.topology-color-count-mismatch";
-
-pub(super) fn recipe(name: &str) -> Vec<u8> {
-    std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../corpus/freecad_fcstd/fixtures/recipes")
-            .join(format!("{name}.FCStd")),
-    )
-    .expect("CC0 recipe")
-}
 
 #[test]
 fn a_list_has_one_record_for_each_placed_face() {
