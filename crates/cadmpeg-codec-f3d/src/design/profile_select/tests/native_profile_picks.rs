@@ -9,6 +9,7 @@ use super::super::{
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::ids::{native_stream, neutral_sketch_curve_id};
+use crate::loss::F3dLossCode;
 use crate::record_ids::neutral_sketch_id;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_geometry::SketchCurveIdentity;
