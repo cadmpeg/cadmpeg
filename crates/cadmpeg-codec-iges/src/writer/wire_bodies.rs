@@ -11,7 +11,7 @@ use cadmpeg_ir::codec::write::without_faces_and_bodies;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{CurveId, PointId, VertexId};
+use cadmpeg_ir::ids::{CurveId, VertexId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
@@ -90,7 +90,6 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
             continue;
         };
         let mut edges = 0_usize;
-        let mut written = 0_usize;
         for member in members {
             match member {
                 ShellMember::WireEdge { id } => {
@@ -104,7 +103,6 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
                     });
                     match carrier {
                         Ok(mut curve) => {
-                            written += 1;
                             // A dependent source entity is not free, but the
                             // curve of this edge is.
                             if source
@@ -133,9 +131,9 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
             }
         }
         losses.push(IgesLossCode::WriterWireBodyUnjoined.note(format!(
-            "IGES defines no body without faces: {written} of the {edges} edge(s) of wire body \
-             {} are written, each as an independent curve, and the file does not state which \
-             curves meet or belong together",
+            "IGES defines no body without faces: the {edges} edge(s) of wire body {} are \
+             independent curves, and the file does not state which curves meet or belong \
+             together",
             body.id
         )));
         losses.extend(presentation_losses(body));
@@ -157,7 +155,8 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
 
 /// The loss of the constructions, curves, and surfaces that `before` holds and
 /// `after`, with the wire bodies restated, no longer does. A curve of an edge
-/// that has no free curve is charged with the edge.
+/// that has no free curve is charged with the edge, and so are the curves that
+/// it lists.
 fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote> {
     fn gone<'a>(
         before: impl Iterator<Item = &'a str>,
@@ -170,11 +169,25 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         before.procedural_curves.iter().map(|row| row.id.as_str()),
         after.procedural_curves.iter().map(|row| row.id.as_str()),
     );
-    let on_edges = before
+    let by_id = before
+        .curves
+        .iter()
+        .map(|row| (&row.id, row))
+        .collect::<BTreeMap<_, _>>();
+    let mut on_edges = BTreeSet::new();
+    let mut pending = before
         .edges
         .iter()
         .filter_map(Edge::curve)
-        .collect::<BTreeSet<_>>();
+        .cloned()
+        .collect::<Vec<_>>();
+    while let Some(id) = pending.pop() {
+        if let Some(curve) = by_id.get(&id) {
+            if on_edges.insert(id) {
+                pending.extend(listed(curve));
+            }
+        }
+    }
     let supports = gone(
         before
             .curves
@@ -377,17 +390,29 @@ pub(super) fn listed(curve: &Curve) -> Vec<CurveId> {
     }
 }
 
+/// An id for a copy of the record `stated`: the same one where `held` has none
+/// with it, and a new one otherwise. Adds it to `held`.
+fn free_id<T>(held: &mut BTreeSet<T>, stated: &T) -> Result<T, CodecError>
+where
+    T: Clone + Ord + std::fmt::Display + TryFrom<String>,
+    T::Error: std::fmt::Display,
+{
+    let mut id = stated.clone();
+    let mut ordinal = 0_usize;
+    while !held.insert(id.clone()) {
+        ordinal += 1;
+        id = T::try_from(format!("{stated}{RESTATED}{ordinal}")).map_err(CodecError::malformed)?;
+    }
+    Ok(id)
+}
+
 /// Adds `free` to `document`, and returns the ids of the restated curves that
-/// the document still holds for a record other than an edge. A curve or point keeps its id where the document
-/// no longer holds one with it, and takes a new one otherwise. A free curve
+/// the document still holds for a record other than an edge. A curve or point
+/// keeps its id where the document no longer holds one with it, and takes a new
+/// one otherwise, so a record that stays keeps the curve it names. A free curve
 /// states its solved form, because its construction leaves with its body.
 fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId>, CodecError> {
     let geometry = &mut document.geometry;
-    let solved = |curve: &mut Curve| {
-        if let Some(solved) = curve.geometry.solved().cloned() {
-            curve.geometry = CurveGeometry::Solved(solved);
-        }
-    };
     let mut curves = geometry
         .curves
         .iter()
@@ -398,37 +423,52 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .iter()
         .filter_map(Edge::curve)
         .collect::<BTreeSet<_>>();
+    let constituents = free
+        .constituents
+        .into_iter()
+        .map(|child| (&child.id, child))
+        .collect::<BTreeMap<_, _>>();
     let kept = free
         .curves
         .iter()
         .map(|curve| &curve.id)
+        .chain(constituents.keys().copied())
         .filter(|id| curves.contains(*id) && !on_edges.contains(id))
         .cloned()
         .collect();
-    for child in free.constituents {
-        if curves.insert(child.id.clone()) {
-            let mut child = child.clone();
-            solved(&mut child);
-            geometry.curves.push(child);
-        }
+    let mut renamed = BTreeMap::new();
+    for id in constituents.keys().copied() {
+        renamed.insert(id.clone(), free_id(&mut curves, id)?);
     }
-    for mut curve in free.curves {
-        solved(&mut curve);
-        let stated = curve.id.clone();
-        let mut ordinal = 0_usize;
-        while !curves.insert(curve.id.clone()) {
-            ordinal += 1;
-            curve.id = CurveId::try_from(format!("{stated}{RESTATED}{ordinal}"))
-                .map_err(CodecError::malformed)?;
+    let restated = |curve: &mut Curve| {
+        if let Some(solved) = curve.geometry.solved().cloned() {
+            curve.geometry = CurveGeometry::Solved(solved);
         }
-        geometry.curves.push(curve);
-    }
-    for curve in &mut geometry.curves {
-        if let Some(range) = free.ranges.get(&curve.id) {
-            if !on_edges.contains(&curve.id) {
-                curve.parameter_range = Some(*range);
+        if let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
+            &mut curve.geometry
+        {
+            for segment in segments.iter_mut() {
+                if let Some(id) = renamed.get(&segment.curve) {
+                    segment.curve.clone_from(id);
+                }
             }
         }
+    };
+    for (id, child) in &constituents {
+        let mut child = (*child).clone();
+        restated(&mut child);
+        if let Some(range) = free.ranges.get(*id) {
+            child.parameter_range = Some(*range);
+        }
+        if let Some(id) = renamed.get(*id) {
+            child.id.clone_from(id);
+        }
+        geometry.curves.push(child);
+    }
+    for mut curve in free.curves {
+        restated(&mut curve);
+        curve.id = free_id(&mut curves, &curve.id)?;
+        geometry.curves.push(curve);
     }
     let mut points = geometry
         .points
@@ -436,13 +476,7 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .map(|point| point.id.clone())
         .collect::<BTreeSet<_>>();
     for point in free.points {
-        let mut id = point.id.clone();
-        let mut ordinal = 0_usize;
-        while !points.insert(id.clone()) {
-            ordinal += 1;
-            id = PointId::try_from(format!("{}{RESTATED}{ordinal}", point.id))
-                .map_err(CodecError::malformed)?;
-        }
+        let id = free_id(&mut points, &point.id)?;
         geometry.points.push(Point::new(id, point.position(), None));
     }
     Ok(kept)

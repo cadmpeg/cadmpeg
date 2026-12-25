@@ -267,14 +267,15 @@ fn a_composite_edge_of_a_wire_body_is_written_once_with_its_constituents() {
     }
 }
 
-/// An edge of the body trims a constituent of the composite. The composite
-/// keeps that trim, although the edge leaves with the body.
-#[test]
-fn a_composite_edge_of_a_wire_body_keeps_the_trim_of_its_constituent() {
+/// A wire body whose composite edge ends in the middle of its last
+/// constituent, where another edge of the body trims that constituent. Returns
+/// the start of the composite, that middle, and the end of the constituent.
+fn composite_with_a_trimmed_constituent(
+) -> (EditableDecodeResult, [cadmpeg_ir::units::FinitePoint3; 3]) {
     use cadmpeg_ir::topology::EdgeCarrier;
 
     let mut decoded = reversed_composite_with_shared_vertex();
-    let (start, middle, end) = {
+    let positions = {
         let mut ir = decoded.ir_mut();
         let geometry = &mut ir.geometry;
         geometry.bodies[0].name = Some("Owned wire".into());
@@ -339,14 +340,23 @@ fn a_composite_edge_of_a_wire_body_keeps_the_trim_of_its_constituent() {
         }
         let start = geometry.points.iter().find(|row| row.id == start);
         let start = start.expect("the point").position();
-        (start, middle, end)
+        [start, middle, end]
     };
-    let near = |left: [f64; 3], right: cadmpeg_ir::units::FinitePoint3| {
-        let right = right.get();
-        left.iter()
-            .zip([right.x, right.y, right.z])
-            .all(|(left, right)| (left - right).abs() <= 1.0e-9)
-    };
+    (decoded, positions)
+}
+
+fn near(left: [f64; 3], right: cadmpeg_ir::units::FinitePoint3) -> bool {
+    let right = right.get();
+    left.iter()
+        .zip([right.x, right.y, right.z])
+        .all(|(left, right)| (left - right).abs() <= 1.0e-9)
+}
+
+/// An edge of the body trims a constituent of the composite. The composite
+/// keeps that trim, although the edge leaves with the body.
+#[test]
+fn a_composite_edge_of_a_wire_body_keeps_the_trim_of_its_constituent() {
+    let (decoded, [start, middle, end]) = composite_with_a_trimmed_constituent();
     for version in [IgesVersion::V4_0, IgesVersion::V5_3] {
         let generated = crate::writer::tests::synthesize(decoded.ir(), version).expect("synthesis");
         assert_eq!(generated.counts.get("102_composite_curve"), Some(&1));
@@ -361,6 +371,40 @@ fn a_composite_edge_of_a_wire_body_keeps_the_trim_of_its_constituent() {
         assert!(
             !segments.iter().flatten().any(|at| near(*at, end)),
             "{version:?} {segments:?}"
+        );
+    }
+}
+
+/// A free composite lists the same constituents. It keeps their own ranges, and
+/// the composite edge of the body has copies.
+#[test]
+fn a_trimmed_constituent_stays_whole_for_a_free_composite() {
+    let (mut decoded, [start, middle, end]) = composite_with_a_trimmed_constituent();
+    {
+        let mut ir = decoded.ir_mut();
+        let composite = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id.as_str() == "iges:model:curve#D5");
+        let mut free = composite.expect("the composite").clone();
+        free.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#free").expect("an id");
+        free.source_object = None;
+        free.parameter_range = None;
+        ir.geometry.curves.push(free);
+    }
+    let generated =
+        crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V5_3).expect("synthesis");
+    assert_eq!(generated.counts.get("102_composite_curve"), Some(&2));
+    // Two for each composite, and the edge on the constituent.
+    assert_eq!(generated.counts.get("110_line"), Some(&5));
+    let segments = loose_segments(decode(generated.bytes).ir());
+    for stop in [middle, end] {
+        assert!(
+            segments
+                .iter()
+                .any(|[from, to]| near(*from, start) && near(*to, stop)),
+            "{segments:?}"
         );
     }
 }
@@ -651,11 +695,7 @@ fn a_wire_body_beside_a_solid_is_written_as_trimmed_curves_in_its_place() {
         expected.sort_by(|left, right| left.partial_cmp(right).expect("finite positions"));
         for version in [IgesVersion::V5_0, IgesVersion::V5_3] {
             let plan = plan_at(version, &ir, None).unwrap();
-            assert_charged(
-                &plan,
-                "iges/writer.wire-body-unjoined",
-                "2 of the 3 edge(s)",
-            );
+            assert_charged(&plan, "iges/writer.wire-body-unjoined", "3 edge(s)");
             assert_charged(
                 &plan,
                 "iges/writer.free-geometry-omitted",
