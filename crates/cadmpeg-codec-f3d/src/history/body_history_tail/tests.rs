@@ -234,11 +234,12 @@ fn a_feature_at_the_head_state_retains_no_change_when_its_previous_state_is_unli
 
 #[test]
 fn a_stored_result_in_another_history_retains_its_unproved_tail() {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::BaseFeature,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(64);

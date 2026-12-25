@@ -10,13 +10,14 @@ fn native() -> crate::native::F3dNative {
         references::DesignClassTag,
     };
     let mut native = super::operand_group_carrier::native_with_identity();
-    native
-        .design_parameter_scopes
-        .push(DesignParameterScope::empty(
+    native.design_parameter_scopes.push(
+        DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
             DesignFeatureKind::Fillet,
             10,
-        ));
+        )
+        .unwrap(),
+    );
     native.design_record_headers.push(DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record-header#101".into(),
         record_index: 101,

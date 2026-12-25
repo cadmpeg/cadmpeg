@@ -12,11 +12,12 @@ use crate::loss::F3dLossCode;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 fn scope(index: u32, kind: DesignFeatureKind) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{index}"),
         kind,
         index,
     )
+    .unwrap()
 }
 
 fn feature(scope: &DesignParameterScope, operation: FeatureOperation) -> Feature {

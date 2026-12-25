@@ -21,14 +21,15 @@ enum Other {
 }
 
 fn position(byte_offset: u64) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!(
             "{}:parameter-scope#{byte_offset}",
             crate::ids::native_scope(STREAM)
         ),
         DesignFeatureKind::native("Position"),
         500 + u32::try_from(byte_offset).unwrap(),
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = byte_offset;

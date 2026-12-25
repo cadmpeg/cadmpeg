@@ -82,11 +82,12 @@ fn operand_ir(
     let recipe_id = format!("{stream}:construction-recipe#0");
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#10"),
         scope_kind,
         10,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members =

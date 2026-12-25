@@ -30,11 +30,12 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
 
     let face = |slot| FaceId::mint(format!("f3d:brep:entity#{slot}")).expect("identity grammar");
     let scope_id = "f3d:Design/BulkStream.dat:scope#42";
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         scope_id,
         crate::records::feature::scope::DesignFeatureKind::Thread,
         42,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -452,11 +453,12 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
         )],
     );
     let scope = |external: Option<bool>| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:scope#42",
             DesignFeatureKind::Thread,
             42,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(
                 crate::records::feature::scope::DesignParameterScopeDraft::layout_fixture_tail,
@@ -577,7 +579,8 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             Vec::new(),
         )
     };
-    let mut scope = DesignParameterScope::empty("f3d:scope#1", DesignFeatureKind::DeleteFace, 1);
+    let mut scope =
+        DesignParameterScope::try_empty("f3d:scope#1", DesignFeatureKind::DeleteFace, 1).unwrap();
     scope
         .try_edit(|draft| {
             draft.feature_ordinal_offset = draft.paired_byte_offset - 76;

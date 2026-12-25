@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
-use crate::records::xref::XrefReference;
 use crate::tree::operand_keys::{
     carrier_key, insert_key, reference_key, KeyedChildren, KeyedOccurrences,
 };
@@ -53,16 +52,13 @@ pub(crate) fn rebind_joint_descent(
     mode: JointRebind,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    use crate::records::feature::assembly_features::DesignComponentOccurrence;
-
     if joints.is_empty() {
         return Ok(());
     }
     let Some(namespace) = ir.native.own(token) else {
         return Ok(());
     };
-    let carriers = namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
+    let carriers = crate::native::iter_component_occurrences(ctx, namespace)
         .map(|carrier| {
             carrier.map(|carrier| {
                 let (id, key) = carrier_key(&carrier);
@@ -70,25 +66,17 @@ pub(crate) fn rebind_joint_descent(
             })
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
-    let references = namespace
-        .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
-        .collect::<Result<Vec<_>, _>>()?;
+    let references =
+        crate::native::iter_xref_references(ctx, namespace).collect::<Result<Vec<_>, _>>()?;
     let external = references
         .iter()
         .filter_map(reference_key)
         .map(|(id, key)| (id.to_owned(), key.to_owned()))
         .collect::<BTreeMap<_, _>>();
     let mut insertion_keys = external.clone();
-    let types = namespace
-        .arena_iter_as_for_decode::<crate::records::entity_header::SegmentType>(ctx, "design_types")
-        .collect::<Result<Vec<_>, _>>()?;
+    let types = crate::native::iter_design_types(ctx, namespace).collect::<Result<Vec<_>, _>>()?;
     let mut complete_scopes = CompleteJointScopes::new(&types);
-    for scope in namespace
-        .arena_iter_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
-            ctx,
-            "design_parameter_scopes",
-        )
-    {
+    for scope in crate::native::iter_parameter_scopes(ctx, namespace) {
         let scope = scope?;
         if let (Some(construction), Some((id, key)), Some(stream)) = (
             scope.component_insert_construction(),

@@ -39,11 +39,12 @@ pub(super) fn fixture() -> (
     DesignConstructionOperandGroup,
     DesignFaceOperand,
 ) {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:test:scope#1424",
         crate::records::feature::scope::DesignFeatureKind::Extrude,
         1424,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(22);

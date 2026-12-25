@@ -91,7 +91,8 @@ fn producers<'a>(
                 value: item,
                 offset: 0,
             }],
-        ),
+        )
+        .unwrap(),
         "256".to_owned().try_into().unwrap(),
         NonZeroU64::new(1).unwrap(),
         0,
@@ -259,11 +260,12 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
     use crate::records::identity::Located;
 
     let derived = |record_index, current, previous| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
             DesignFeatureKind::native("Derived Base Feature"),
             record_index,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(current);
@@ -363,11 +365,12 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
     };
     use crate::records::identity::{Located, ReferenceRun};
 
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::CopyPasteBodies,
         10,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(1);
