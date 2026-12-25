@@ -2161,6 +2161,13 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     for value in &mut big_m {
         *value = V::from(reader.u32()?);
     }
+    let made = big_m
+        .iter()
+        .filter_map(|id| u32::try_from(id.as_int()?).ok());
+    let made = made.collect::<Vec<_>>();
+    if let Some(&(_, at)) = reader.open.last().filter(|_| !made.is_empty()) {
+        reader.made_bodies.push((at, made));
+    }
     let kind = reader.u32()?;
     let groups = reader.u32()?;
     if !matches!(kind, 0 | 2 | 3) || !matches!(groups, 0 | 1) {
