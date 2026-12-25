@@ -17,9 +17,7 @@ fn hole_diameters_for_operations(
     outputs: &BTreeMap<String, Vec<BodyId>>,
 ) -> BTreeMap<String, Length> {
     {
-        hole_body_projection(&HoleGeometry::new(ir), operations, outputs)
-            .map(|projection| projection.diameters)
-            .unwrap_or_default()
+        hole_body_projection(&HoleGeometry::new(ir), operations, outputs).diameters
     }
 }
 

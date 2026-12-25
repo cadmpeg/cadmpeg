@@ -123,6 +123,33 @@ fn faces_with_a_discriminator_do_not_dispute_a_feature_side_profile() {
 }
 
 #[test]
+fn a_stale_reference_selection_charges_its_assumption() {
+    let mut operand = crate::test_support::history::four_face_bounded_operand();
+    let mut withdrawals = crate::history::fallback_face::Withdrawals::default();
+    super::select_recipe_face(
+        &mut operand,
+        100,
+        super::RecipeReading::StaleReference,
+        &mut withdrawals,
+    );
+    assert_eq!(operand.resolved_face_slots, vec![100]);
+    let [loss] = withdrawals.losses.as_slice() else {
+        panic!("one loss: {:?}", withdrawals.losses)
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FeatureFaceRecipeDesignReferenceStaleAssumed.kind()
+    );
+    assert!(
+        loss.message.contains(&operand.id)
+            && loss.message.contains("preceding face 100")
+            && loss.message.contains("references are stale"),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
 fn a_feature_side_profile_selection_charges_its_assumption() {
     let mut operand = crate::test_support::history::four_face_bounded_operand();
     let mut withdrawals = crate::history::fallback_face::Withdrawals::default();

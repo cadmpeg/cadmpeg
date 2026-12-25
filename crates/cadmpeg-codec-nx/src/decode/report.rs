@@ -7,7 +7,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::carrier::pcurves::MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES;
 use cadmpeg_parasolid::xt::driver::XtStats;
-use cadmpeg_parasolid::xt::issue::completion_bound_facts;
+use cadmpeg_parasolid::xt::issue::{completion_bound_facts, intersection_rejection_message};
 use std::collections::BTreeMap;
 use std::fmt::{self, Display};
 
@@ -160,21 +160,8 @@ pub(super) fn build_geometry_report(
         ));
     }
 
-    if counts.intersection_rejections.total() > 0 {
-        push_report_loss(&mut losses, NxLossCode::IntersectionRecordsOpaque, format_args!(
-            "{} surface-intersection record(s) without unambiguous supports and a complete validated CHART_s and \
-                 term-endpoint witness remain opaque constructions. Support-UV values govern \
-                 optional pcurve attachment and do not invalidate a witnessed 3D carrier. Each \
-                 Parasolid stream is preserved verbatim as an unknown passthrough record so the \
-                 unresolved source bytes remain available. Rejections: {} missing support, {} missing chart, {} missing \
-                 start term, {} missing end term, {} endpoint mismatch.",
-            counts.intersection_rejections.total(),
-            counts.intersection_rejections.missing_support,
-            counts.intersection_rejections.missing_chart,
-            counts.intersection_rejections.missing_start_term,
-            counts.intersection_rejections.missing_end_term,
-            counts.intersection_rejections.endpoint_mismatch,
-        ));
+    if let Some(message) = intersection_rejection_message(counts.intersection_rejections) {
+        losses.push(NxLossCode::IntersectionRecordsOpaque.note(message));
     }
 
     push_bounded_completion_losses(&mut losses, ir, stats);

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_parasolid::deltas::replay::MainLineError;
 use cadmpeg_parasolid::records::DeltasRecords;
 use cadmpeg_parasolid::test_support::test_pmarks;
 
@@ -117,6 +118,7 @@ fn the_deltas_prefix_gives_the_current_mark_and_the_main_line() {
         Some(MarkChain {
             current: CURRENT_ID,
             main: vec![CURRENT_ID, INITIAL_ID],
+            broken: None,
         })
     );
     let lone = test_pmarks::complete(test_pmarks::prefix(1));
@@ -125,15 +127,33 @@ fn the_deltas_prefix_gives_the_current_mark_and_the_main_line() {
         Some(MarkChain {
             current: CURRENT_ID,
             main: vec![CURRENT_ID],
+            broken: None,
         })
     );
     assert_eq!(mark_chain(&DeltasRecords::read(b"XX").unwrap()), None);
+}
+
+#[test]
+fn a_position_against_a_main_line_that_lacks_a_mark_is_unread() {
+    let cut = test_pmarks::prefix(INITIAL_XMT);
+    let chain = mark_chain(&DeltasRecords::read(&cut).unwrap()).unwrap();
+    assert_eq!(chain.main, [CURRENT_ID]);
+    let error = MainLineError::MissingMark { xmt: INITIAL_XMT };
+    assert_eq!(chain.broken, Some(error));
+    assert_eq!(
+        join(&chain, &records(&[CURRENT_ID, INITIAL_ID]), &[]),
+        Reading::Unread(Unread::MainLineBroken {
+            current: CURRENT_ID,
+            error,
+        })
+    );
 }
 
 fn chain(main: &[u32]) -> MarkChain {
     MarkChain {
         current: main[0],
         main: main.to_vec(),
+        broken: None,
     }
 }
 
