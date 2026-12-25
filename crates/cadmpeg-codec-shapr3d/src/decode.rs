@@ -61,10 +61,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut ir = CadIr::empty();
 
     if !ctx.container_only() {
-        let workspace_summary = open_and_read_workspace(ctx, &opened.snapshot, &mut losses)?;
-        if let Some(summary) = workspace_summary {
+        if let Some((db, summary)) = open_and_read_workspace(ctx, &opened.snapshot, &mut losses)? {
             record_workspace_metadata(&summary, &mut attributes, &mut declared);
             if summary.scan_capped {
                 losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
@@ -87,12 +87,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     body.source_holds(ArenaClass::Design);
                 }
             }
-            if summary.has_sketch_tables {
+            let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
+                || db.has_table("ConstructionGeometryLines");
+            if summary.has_sketch_tables || has_construction_tables {
                 if ctx.depth().scope().holds(ArenaClass::Design) {
-                    losses.push(
-                        Shapr3dLossCode::SketchesPending
-                            .note("Shapr3D sketch and constraint decoding is pending"),
-                    );
+                    crate::sketch::decode_into(ctx, &db, &mut ir, &mut losses)?;
                 } else {
                     body.source_holds(ArenaClass::Design);
                 }
@@ -100,7 +99,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
     }
 
-    let mut ir = CadIr::empty();
     ir.source = Some(SourceMeta::classified(
         dialect::layers(declared),
         attributes,
@@ -113,11 +111,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     })
 }
 
-fn open_and_read_workspace(
-    ctx: &DecodeContext<'_>,
-    snapshot: &cadmpeg_container::ArchiveSnapshot<'_>,
+fn open_and_read_workspace<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &cadmpeg_container::ArchiveSnapshot<'a>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Option<WorkspaceSummary>, CodecError> {
+) -> Result<Option<(SqliteDb<'a>, WorkspaceSummary)>, CodecError> {
     let Some(entry) = snapshot.entry(WORKSPACE_MEMBER) else {
         return Ok(None);
     };
@@ -139,8 +137,18 @@ fn open_and_read_workspace(
             return Ok(None);
         }
     };
-    match SqliteDb::open(workspace, ctx).and_then(|db| db.summarize()) {
-        Ok(summary) => Ok(Some(summary)),
+    let db = match SqliteDb::open(workspace, ctx) {
+        Ok(db) => db,
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+        Err(error) => {
+            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
+                "`workspace` SQLite catalog could not be read: {error}"
+            )));
+            return Ok(None);
+        }
+    };
+    match db.summarize() {
+        Ok(summary) => Ok(Some((db, summary))),
         Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
         Err(error) => {
             losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(

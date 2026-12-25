@@ -14,7 +14,16 @@ pub(crate) enum Shapr3dLossCode {
     WorkspaceScanCapped,
     BodiesPending,
     HistoryPending,
-    SketchesPending,
+    SketchRowUnreadable,
+    SketchCurveUnsupported,
+    SketchCurveUnverified,
+    SketchCurveMissingRef,
+    SketchPeriodicUnrolled,
+    SketchConstraintNative,
+    SketchVisibilityNotTransferred,
+    SketchAuxTablesPending,
+    SketchLegacyConstraintsPending,
+    SketchScanCapped,
 }
 }
 
@@ -37,10 +46,40 @@ impl Shapr3dLossCode {
                 "history.decode-pending",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
-            Self::SketchesPending => (
-                "sketch.decode-pending",
+            Self::SketchRowUnreadable => ("sketch.row-unreadable", LossTaxonomy::DecodeDiagnostic),
+            Self::SketchCurveUnsupported => (
+                "sketch.curve-unsupported",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::SketchCurveUnverified => (
+                "sketch.curve-unverified",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchCurveMissingRef => (
+                "sketch.curve-missing-ref",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchPeriodicUnrolled => (
+                "sketch.periodic-unroll-assumed",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::SketchConstraintNative => (
+                "sketch.constraint-native",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchVisibilityNotTransferred => (
+                "sketch.visibility-not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SketchAuxTablesPending => (
+                "sketch.aux-tables-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchLegacyConstraintsPending => (
+                "sketch.legacy-constraints-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchScanCapped => ("sketch.scan-capped", LossTaxonomy::DecodeDiagnostic),
         }
     }
 
@@ -53,5 +92,59 @@ impl Shapr3dLossCode {
     pub(crate) fn matches(self, note: &LossNote) -> bool {
         let (code, _) = self.descriptor();
         note.code.namespace() == "shapr3d" && note.code.local_code() == code
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Shapr3dLossCode;
+
+    #[test]
+    fn pins_sketch_loss_code_spellings() {
+        let cases = [
+            (
+                Shapr3dLossCode::SketchRowUnreadable,
+                "sketch.row-unreadable",
+            ),
+            (
+                Shapr3dLossCode::SketchCurveUnsupported,
+                "sketch.curve-unsupported",
+            ),
+            (
+                Shapr3dLossCode::SketchCurveUnverified,
+                "sketch.curve-unverified",
+            ),
+            (
+                Shapr3dLossCode::SketchCurveMissingRef,
+                "sketch.curve-missing-ref",
+            ),
+            (
+                Shapr3dLossCode::SketchPeriodicUnrolled,
+                "sketch.periodic-unroll-assumed",
+            ),
+            (
+                Shapr3dLossCode::SketchConstraintNative,
+                "sketch.constraint-native",
+            ),
+            (
+                Shapr3dLossCode::SketchVisibilityNotTransferred,
+                "sketch.visibility-not-transferred",
+            ),
+            (
+                Shapr3dLossCode::SketchAuxTablesPending,
+                "sketch.aux-tables-pending",
+            ),
+            (
+                Shapr3dLossCode::SketchLegacyConstraintsPending,
+                "sketch.legacy-constraints-pending",
+            ),
+            (Shapr3dLossCode::SketchScanCapped, "sketch.scan-capped"),
+        ];
+        for (code, expected) in cases {
+            let note = code.note("test");
+            assert_eq!(note.code.namespace(), "shapr3d");
+            assert_eq!(note.code.local_code(), expected);
+            assert!(code.matches(&note));
+        }
     }
 }

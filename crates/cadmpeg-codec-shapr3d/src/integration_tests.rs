@@ -148,10 +148,10 @@ fn decodes_metadata_settings_and_pending_losses_at_design_depth() {
         .losses
         .iter()
         .any(|loss| Shapr3dLossCode::HistoryPending.matches(loss)));
-    assert!(report
+    assert!(!report
         .losses
         .iter()
-        .any(|loss| Shapr3dLossCode::SketchesPending.matches(loss)));
+        .any(|loss| loss.code.local_code() == "sketch.decode-pending"));
 }
 
 #[test]
