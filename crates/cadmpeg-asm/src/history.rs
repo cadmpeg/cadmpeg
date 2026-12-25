@@ -1033,7 +1033,7 @@ fn resolve_revisions(
         true
     };
     let ok = if parallel {
-        let workers = cadmpeg_core::parallelism().min(8);
+        let workers = cadmpeg_core::parallelism().min(12);
         let chunk_len = records.len().div_ceil(workers);
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(workers);
