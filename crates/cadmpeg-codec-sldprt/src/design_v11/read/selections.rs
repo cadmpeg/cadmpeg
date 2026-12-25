@@ -412,6 +412,17 @@ impl Read<'_> {
         exact.combine_word(&lane.id, &span)
     }
 
+    /// The curves of the contacts that the object of the fill surface `record`
+    /// holds, in stream order.
+    pub(in crate::design_v11) fn curve_contacts(
+        &self,
+        record: &records::Feature,
+    ) -> &[crate::carchive::reader::WalkedCurveContact] {
+        let exact = self.objects.witnessed.exact_profiles;
+        self.object_span(record)
+            .map_or(&[], |(lane, span)| exact.curve_contacts(&lane.id, &span))
+    }
+
     /// The bodies that the object of `record` selects, each by the
     /// `FACE_ID_2001` list of a face of it.
     pub(in crate::design_v11) fn walked_bodies(
@@ -444,6 +455,17 @@ impl Read<'_> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.edges_in(&lane.id, &span)
+    }
+
+    /// The radii that the object of the fillet `record` gives to single edges,
+    /// in stream order.
+    pub(in crate::design_v11) fn edge_radii(
+        &self,
+        record: &records::Feature,
+    ) -> &[crate::carchive::reader::WalkedRadius] {
+        let exact = self.objects.witnessed.exact_profiles;
+        self.object_span(record)
+            .map_or(&[], |(lane, span)| exact.edge_radii(&lane.id, &span))
     }
 
     /// What the object lists of the fillet `record` name, member by member.

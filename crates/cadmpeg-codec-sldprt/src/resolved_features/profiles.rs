@@ -163,6 +163,8 @@ pub(crate) struct ExactProfiles {
     children: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The surface extensions that the walk of each lane read.
     extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
+    /// The curves of the contacts of the fill surfaces of each lane.
+    curve_contacts: HashMap<String, Vec<crate::carchive::reader::WalkedCurveContact>>,
     /// The body mirrors that the walk of each lane read.
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
@@ -170,6 +172,8 @@ pub(crate) struct ExactProfiles {
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     /// What the components of each object list of a fillet name, by lane.
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
+    /// The radii that the fillets of each lane give to single edges.
+    edge_radii: HashMap<String, Vec<crate::carchive::reader::WalkedRadius>>,
     /// The lists of the edge references of each lane, by the place of their
     /// marker.
     edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
@@ -511,6 +515,32 @@ impl ExactProfiles {
         Some((extension, limit.and_then(|(_, entity)| entity.as_ref())))
     }
 
+    /// Keep the curves of fill surface contacts that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn insert_curve_contacts(
+        &mut self,
+        lane: &str,
+        contacts: Vec<crate::carchive::reader::WalkedCurveContact>,
+    ) {
+        self.curve_contacts.insert(lane.to_owned(), contacts);
+    }
+
+    /// The curves of the contacts in `span` of the lane `lane`, in stream
+    /// order. None where the walk stopped before the end of the span.
+    pub(crate) fn curve_contacts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::reader::WalkedCurveContact] {
+        let contacts = self.curve_contacts.get(lane).map_or(&[][..], Vec::as_slice);
+        if self.stopped_in(lane, span) {
+            return &[];
+        }
+        let [first, last] =
+            [span.start, span.end].map(|at| contacts.partition_point(|contact| contact.end <= at));
+        contacts.get(first..last).unwrap_or_default()
+    }
+
     /// Keep the body mirrors that the walk of the lane `lane` read.
     pub(crate) fn insert_mirrors(
         &mut self,
@@ -591,6 +621,28 @@ impl ExactProfiles {
         lists: Vec<crate::carchive::reader::WalkedList>,
     ) {
         self.fillet_lists.insert(lane.to_owned(), lists);
+    }
+
+    /// Keep the radii that the fillets of the lane `lane` give to single edges.
+    pub(crate) fn insert_edge_radii(
+        &mut self,
+        lane: &str,
+        radii: Vec<crate::carchive::reader::WalkedRadius>,
+    ) {
+        self.edge_radii.insert(lane.to_owned(), radii);
+    }
+
+    /// The radii that the fillet in `span` of the lane `lane` gives to single
+    /// edges, in stream order.
+    pub(crate) fn edge_radii(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::reader::WalkedRadius] {
+        let radii = self.edge_radii.get(lane).map_or(&[][..], Vec::as_slice);
+        let first = radii.partition_point(|radius| radius.at < span.start);
+        let last = radii.partition_point(|radius| radius.at < span.end);
+        radii.get(first..last).unwrap_or_default()
     }
 
     /// What the object lists of the fillet in `span` of the lane `lane` name,

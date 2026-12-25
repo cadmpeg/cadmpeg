@@ -1076,6 +1076,45 @@ fn every_name_selects_the_one_complete_boundary_whose_faces_carry_all_references
 }
 
 #[test]
+fn a_sketch_source_that_every_name_selects_is_marked() {
+    use crate::history::sketch_derivations::{resolve_face_source, SketchDerivationCaches};
+    use crate::history_records::AsmHistoricalPersistentSubentityTag;
+    let source = |operand: &mut DesignFaceOperand| {
+        let mut topology = twin_tetrahedra();
+        for reference in &operand.recipe_references {
+            for face in &reference.candidate_faces {
+                topology
+                    .persistent_subentity_tags
+                    .push(AsmHistoricalPersistentSubentityTag {
+                        entity_kind:
+                            crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+                        entity_ref: crate::history::body_closures::stable_ref(face.as_str())
+                            .unwrap(),
+                        selector: reference.selector,
+                        token: reference.token.clone().into(),
+                        token_integer: reference.token_integer,
+                        discriminator: reference.discriminator,
+                        design_references: vec![reference.design_reference].into(),
+                        ordinal: 0,
+                    });
+            }
+        }
+        resolve_face_source(
+            operand,
+            1,
+            &topology,
+            &mut SketchDerivationCaches::default(),
+        )
+        .unwrap()
+        .map(|face| (face.slot, face.every_name))
+    };
+    let mut twins = four_face_bounded_operand();
+    name_twins(&mut twins, |ordinal| vec![100 + ordinal]);
+    assert_eq!(source(&mut twins), Some((100, true)));
+    assert_eq!(source(&mut four_face_bounded_operand()), Some((100, false)));
+}
+
+#[test]
 fn boundary_program_binds_aliased_neighbor_faces_and_vetoes_incomplete_candidate() {
     let topology = tetrahedron_topology();
     let index = FaceRecipeIndex::new(&topology);
@@ -1103,10 +1142,9 @@ fn boundary_program_binds_aliased_neighbor_faces_and_vetoes_incomplete_candidate
     recipe.candidates.insert(199);
     assert_eq!(
         incomplete_index
-            .resolve_program_ranges(
+            .resolve_program(
                 &recipe,
                 false,
-                true,
                 &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
             )
             .unwrap(),

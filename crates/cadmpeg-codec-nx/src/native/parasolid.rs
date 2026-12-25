@@ -57,6 +57,9 @@ use cadmpeg_parasolid::deltas::group::GroupReferenceStatus;
 use cadmpeg_parasolid::records::group::GroupSelector;
 use group_record::GroupOrigin;
 
+use cadmpeg_parasolid::xt::attribute::{
+    attribute_facts_with_primary, AttributeFacts, LegalOwnerFlags,
+};
 use cadmpeg_parasolid::xt::graph::{ParsedStreams, StreamView};
 
 use std::collections::BTreeMap;
@@ -1390,7 +1393,7 @@ pub(super) struct ParasolidAttributeDefinition {
     /// Optional stream-local field-name-list target.
     pub(super) field_names_xmt: Option<XmtTarget>,
     /// Ordered legal-owner flags.
-    pub(super) legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags,
+    pub(super) legal_owner_flags: LegalOwnerFlags,
     /// One serialized code for every declared field.
     pub(super) field_codes: Vec<AttributeField>,
     /// Offset of the declaration in the inflated stream.
@@ -1511,7 +1514,7 @@ impl TryFrom<ParasolidAttributeDefinitionWire> for ParasolidAttributeDefinition 
             .legal_owner_flags
             .get(..count)
             .ok_or("attribute owner flag count exceeds the wire array")?;
-        let legal_owner_flags = cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::try_from(flags)?;
+        let legal_owner_flags = LegalOwnerFlags::try_from(flags)?;
         if wire.legal_owner_flags != legal_owner_flags.padded() {
             return Err("attribute owner flag padding is nonzero");
         }
@@ -2193,46 +2196,63 @@ impl From<ParasolidTopologyAttributeClassUse> for ParasolidTopologyAttributeClas
     }
 }
 
-/// Retain named attribute-class declarations from all Parasolid streams.
-pub(super) fn parasolid_attribute_definitions(
+/// The settled attribute facts of every Parasolid stream outside a deltas
+/// sequence, with the stream ordinal.
+pub(super) fn parasolid_attribute_facts(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
+) -> Result<Vec<(usize, AttributeFacts)>, CodecError> {
+    let mut facts = Vec::new();
+    for (stream_ordinal, stream) in streams.iter().enumerate() {
+        if stream.kind().is_parasolid() && stream.kind() != StreamKind::Deltas {
+            facts.push((
+                stream_ordinal,
+                attribute_facts_with_primary(&stream.inflated, parsed.primary(stream_ordinal))?,
+            ));
+        }
+    }
+    Ok(facts)
+}
+
+/// Retain the settled attribute-class declarations. A declaration whose
+/// owner-flag extent the native layout does not hold gives no row.
+pub(super) fn parasolid_attribute_definitions(
+    facts: &[(usize, AttributeFacts)],
 ) -> Result<Vec<ParasolidAttributeDefinition>, CodecError> {
     let mut records = Vec::new();
-    for (stream_ordinal, stream) in streams.iter().enumerate() {
-        if !stream.kind().is_parasolid() || stream.kind() == StreamKind::Deltas {
-            continue;
-        }
-        let ordinal = u32::try_from(stream_ordinal)
+    for (stream_ordinal, facts) in facts {
+        let ordinal = u32::try_from(*stream_ordinal)
             .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
-        for definition in cadmpeg_parasolid::xt::attribute::attribute_definitions_in(
-            &stream.inflated,
-            parsed.primary(stream_ordinal),
-        ) {
-            let name = definition.name.as_str().to_owned();
-            let name = cadmpeg_core::printable::PrintableString::new(name)
-                .map_err(|message| CodecError::Malformed(message.into()))?;
-            let id = parasolid_record_id(
-                stream_ordinal,
-                "attribute-definition",
-                u32::from(definition.xmt),
-            );
+        for class in &facts.classes {
+            let flags = class
+                .legal_owner_flags
+                .iter()
+                .map(|flag| u8::from(*flag))
+                .collect::<Vec<_>>();
+            let Ok(legal_owner_flags) = LegalOwnerFlags::try_from(flags.as_slice()) else {
+                continue;
+            };
             records.push(ParasolidAttributeDefinition {
-                id,
-                stream_ordinal: ordinal,
-                xmt: definition.xmt,
-                next_definition_xmt: definition.next_definition_xmt,
-                identifier_xmt: definition.identifier_xmt,
-                identifier_inflated_offset: cadmpeg_core::decode::u64_from_index(
-                    definition.identifier_offset,
+                id: parasolid_record_id(
+                    *stream_ordinal,
+                    "attribute-definition",
+                    u32::from(class.xmt),
                 ),
-                name,
-                type_id: definition.type_id,
-                action_codes: definition.action_codes,
-                field_names_xmt: definition.field_names_xmt,
-                legal_owner_flags: definition.legal_owner_flags,
-                field_codes: definition.field_codes,
-                inflated_offset: cadmpeg_core::decode::u64_from_index(definition.offset),
+                stream_ordinal: ordinal,
+                xmt: class.xmt,
+                next_definition_xmt: class.next_definition_xmt,
+                identifier_xmt: class.identifier_xmt,
+                identifier_inflated_offset: cadmpeg_core::decode::u64_from_index(
+                    class.identifier_offset,
+                ),
+                name: PrintableString::new(class.name.clone())
+                    .map_err(|message| CodecError::Malformed(message.into()))?,
+                type_id: class.type_id,
+                action_codes: class.actions,
+                field_names_xmt: class.field_names_xmt,
+                legal_owner_flags,
+                field_codes: class.field_codes.clone(),
+                inflated_offset: cadmpeg_core::decode::u64_from_index(class.offset),
             });
         }
     }
@@ -2276,84 +2296,67 @@ pub(super) fn parasolid_field_names_records(
     Ok(records)
 }
 
-/// Resolve complete type-80 field-name lists through type-99 and character records.
+/// Name the type-99 list row and the value rows of every settled declaration
+/// whose field names resolve.
 pub(super) fn parasolid_attribute_field_names(
+    facts: &[(usize, AttributeFacts)],
     definitions: &[ParasolidAttributeDefinition],
     field_names: &[ParasolidFieldNamesRecord],
     strings: &[ParasolidEntity54StringRecord],
     unicode: &[ParasolidEntity62UnicodeRecord],
 ) -> Result<Vec<ParasolidAttributeFieldNames>, CodecError> {
-    let definitions_by_identity = unique_by_identity(definitions.iter().map(|definition| {
-        (
-            (definition.stream_ordinal, u32::from(definition.xmt)),
-            definition,
+    let row =
+        |stream_ordinal: u32, inflated_offset: u64, id| ((stream_ordinal, inflated_offset), id);
+    let rows = definitions
+        .iter()
+        .map(|record| row(record.stream_ordinal, record.inflated_offset, &record.id))
+        .chain(
+            field_names
+                .iter()
+                .map(|record| row(record.stream_ordinal, record.inflated_offset, &record.id)),
         )
-    }));
-    let lists = unique_by_identity(
-        field_names
-            .iter()
-            .map(|list| ((list.stream_ordinal, u32::from(list.xmt)), list)),
-    );
-    let names_by_xmt = unique_by_identity(
-        strings
-            .iter()
-            .map(|string| {
-                (
-                    (string.stream_ordinal, u32::from(string.xmt)),
-                    (string.id.as_str(), string.value.as_str()),
-                )
-            })
-            .chain(unicode.iter().map(|value| {
-                (
-                    (value.stream_ordinal, u32::from(value.xmt)),
-                    (value.id.as_str(), value.value.as_str()),
-                )
-            })),
-    );
+        .chain(
+            strings
+                .iter()
+                .map(|record| row(record.stream_ordinal, record.inflated_offset, &record.id)),
+        )
+        .chain(
+            unicode
+                .iter()
+                .map(|record| row(record.stream_ordinal, record.inflated_offset, &record.id)),
+        )
+        .collect::<BTreeMap<_, &String>>();
     let mut relations = Vec::new();
-    for definition in definitions_by_identity.values().filter_map(|value| *value) {
-        let Some(field_names_xmt) = definition.field_names_xmt else {
-            continue;
-        };
-        let Some(Some(list)) = lists.get(&(definition.stream_ordinal, u32::from(field_names_xmt)))
-        else {
-            continue;
-        };
-        if list.name_xmts.as_slice().len() != definition.field_codes.len() {
-            continue;
-        }
-
-        if !list.name_xmts.as_slice().iter().all(|xmt| {
-            matches!(
-                names_by_xmt.get(&(definition.stream_ordinal, u32::from(*xmt))),
-                Some(Some(_))
-            )
-        }) {
-            continue;
-        }
-        let mut resolved = Vec::new();
-        for xmt in list.name_xmts.as_slice() {
-            let Some(Some((value_record, name))) =
-                names_by_xmt.get(&(definition.stream_ordinal, u32::from(*xmt)))
-            else {
-                continue;
-            };
-
-            resolved.push(NamedField {
-                value_record: (*value_record).to_owned(),
-                name: (*name).to_owned(),
-            });
-        }
-
-        let ordinal = usize::try_from(definition.stream_ordinal)
+    for (stream_ordinal, facts) in facts {
+        let ordinal = u32::try_from(*stream_ordinal)
             .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
-        relations.push(ParasolidAttributeFieldNames {
-            id: parasolid_record_id(ordinal, "attribute-field-names", u32::from(definition.xmt)),
-            stream_ordinal: definition.stream_ordinal,
-            attribute_definition: definition.id.clone(),
-            field_names_record: list.id.clone(),
-            fields: resolved,
-        });
+        let row_at = |offset: usize| {
+            rows.get(&(ordinal, cadmpeg_core::decode::u64_from_index(offset)))
+                .map(|id| (*id).clone())
+        };
+        relations.extend(facts.classes.iter().filter_map(|class| {
+            let list = class.field_names.as_ref()?;
+            Some(ParasolidAttributeFieldNames {
+                id: parasolid_record_id(
+                    *stream_ordinal,
+                    "attribute-field-names",
+                    u32::from(class.xmt),
+                ),
+                stream_ordinal: ordinal,
+                attribute_definition: row_at(class.offset)?,
+                field_names_record: row_at(list.offset)?,
+                fields: list
+                    .names
+                    .iter()
+                    .map(|name| {
+                        Some(NamedField {
+                            value_record: row_at(name.value_offset)?,
+                            name: name.text.clone(),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            })
+        }));
     }
     relations.sort_by(|first, second| first.id.cmp(&second.id));
     Ok(relations)
