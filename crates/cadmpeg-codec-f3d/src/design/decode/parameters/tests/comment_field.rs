@@ -43,36 +43,15 @@ fn eleven_byte_parameter_comment_moves_the_later_fields() {
 }
 
 fn comment_discriminated(owner: Option<u32>, comment: &str, trailer: [u8; 5]) -> Vec<u8> {
-    let mut frame = Vec::new();
-    frame.extend_from_slice(&3u32.to_le_bytes());
-    frame.extend_from_slice(b"328");
-    frame.extend_from_slice(&42u32.to_le_bytes());
-    frame.extend_from_slice(&[0; 11]);
-    frame.extend_from_slice(&6u32.to_le_bytes());
-    lp_utf16(&mut frame, comment);
-    frame.extend_from_slice(&3u32.to_le_bytes());
-    if let Some(owner) = owner {
-        frame.push(1);
-        frame.extend_from_slice(&owner.to_le_bytes());
-        frame.extend_from_slice(&[0; 6]);
+    let kind = if owner.is_some() {
+        "Linear Dimension-2"
     } else {
-        frame.push(0);
-    }
-    lp_utf16(&mut frame, "40 mm");
-    frame.extend_from_slice(&trailer);
-    lp_utf16(
-        &mut frame,
-        if owner.is_some() {
-            "Linear Dimension-2"
-        } else {
-            "Benutzerparameter"
-        },
-    );
-    lp_utf16(&mut frame, "mm");
-    lp_utf16(&mut frame, "d1");
-    frame.extend_from_slice(&4.0f64.to_le_bytes());
-    frame.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    frame
+        "Benutzerparameter"
+    };
+    compact_param(
+        (b"328", 42, Some(comment), 3, owner),
+        ("40 mm", trailer, kind, Some("mm"), "d1", 4.0, 19),
+    )
 }
 
 #[test]

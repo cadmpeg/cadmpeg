@@ -69,6 +69,45 @@ fn text_envelope(text: &str) -> Vec<u8> {
     envelope
 }
 
+pub(super) type ParamHead<'a> = (&'a [u8; 3], u32, Option<&'a str>, u32, Option<u32>);
+pub(super) type ParamBody<'a> = (&'a str, [u8; 5], &'a str, Option<&'a str>, &'a str, f64, u8);
+
+pub(super) fn compact_param(head: ParamHead<'_>, body: ParamBody<'_>) -> Vec<u8> {
+    let (class_tag, record_index, comment, source_ordinal, owner) = head;
+    let (expression, expression_trailer, source_kind, unit, name, evaluated_value, tail_tag) = body;
+    let mut out = Vec::new();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(class_tag);
+    out.extend_from_slice(&record_index.to_le_bytes());
+    if let Some(comment) = comment {
+        out.extend_from_slice(&[0; 11]);
+        out.extend_from_slice(&6u32.to_le_bytes());
+        lp_utf16(&mut out, comment);
+    } else {
+        out.extend_from_slice(&[0; 15]);
+    }
+    out.extend_from_slice(&source_ordinal.to_le_bytes());
+    if let Some(owner) = owner {
+        out.push(1);
+        out.extend_from_slice(&owner.to_le_bytes());
+        out.extend_from_slice(&[0; 6]);
+    } else {
+        out.push(0);
+    }
+    lp_utf16(&mut out, expression);
+    out.extend_from_slice(&expression_trailer);
+    lp_utf16(&mut out, source_kind);
+    if let Some(unit) = unit {
+        lp_utf16(&mut out, unit);
+    } else {
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    lp_utf16(&mut out, name);
+    out.extend_from_slice(&evaluated_value.to_le_bytes());
+    out.extend_from_slice(&[0, 1, tail_tag, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out
+}
+
 fn compact_owned_parameter_record(
     owner_record_index: u32,
     source_ordinal: u32,
@@ -78,27 +117,24 @@ fn compact_owned_parameter_record(
     name: &str,
     evaluated_value: f64,
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"328");
-    out.extend_from_slice(&(owner_record_index + 1).to_le_bytes());
-    out.extend_from_slice(&[0; 15]);
-    out.extend_from_slice(&source_ordinal.to_le_bytes());
-    out.push(1);
-    out.extend_from_slice(&owner_record_index.to_le_bytes());
-    out.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut out, expression);
-    out.extend_from_slice(&[0; 5]);
-    lp_utf16(&mut out, source_kind);
-    if let Some(unit) = unit {
-        lp_utf16(&mut out, unit);
-    } else {
-        out.extend_from_slice(&0u32.to_le_bytes());
-    }
-    lp_utf16(&mut out, name);
-    out.extend_from_slice(&evaluated_value.to_le_bytes());
-    out.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out
+    compact_param(
+        (
+            b"328",
+            owner_record_index + 1,
+            None,
+            source_ordinal,
+            Some(owner_record_index),
+        ),
+        (
+            expression,
+            [0; 5],
+            source_kind,
+            unit,
+            name,
+            evaluated_value,
+            19,
+        ),
+    )
 }
 
 fn class_287_parameter_record(source_kind: &str, name: &str) -> Vec<u8> {
@@ -110,23 +146,18 @@ fn class_287_parameter_record_with_expression_trailer(
     name: &str,
     expression_trailer: [u8; 5],
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"287");
-    out.extend_from_slice(&887u32.to_le_bytes());
-    out.extend_from_slice(&[0; 15]);
-    out.extend_from_slice(&20u32.to_le_bytes());
-    out.push(1);
-    out.extend_from_slice(&886u32.to_le_bytes());
-    out.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut out, "0.4375 in");
-    out.extend_from_slice(&expression_trailer);
-    lp_utf16(&mut out, source_kind);
-    lp_utf16(&mut out, "in");
-    lp_utf16(&mut out, name);
-    out.extend_from_slice(&1.11125f64.to_le_bytes());
-    out.extend_from_slice(&[0, 1, 175, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out
+    compact_param(
+        (b"287", 887, None, 20, Some(886)),
+        (
+            "0.4375 in",
+            expression_trailer,
+            source_kind,
+            Some("in"),
+            name,
+            1.11125,
+            175,
+        ),
+    )
 }
 
 #[test]
