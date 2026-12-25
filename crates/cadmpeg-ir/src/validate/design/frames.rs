@@ -19,10 +19,8 @@ use crate::units::{FinitePoint3, FiniteVector3};
 
 use super::records::{DesignRecords, MemberKey};
 
-/// A rigid map from one frame into another; `None` is the identity.
 pub(super) type Placement = Option<Transform>;
 
-/// The placement a body gives its geometry, where it is rigid.
 fn body_placement(body: &Body) -> Option<Placement> {
     match body.transform {
         None => Some(None),
@@ -114,8 +112,6 @@ fn linked(records: &DesignRecords<'_>, definition: &str) -> bool {
         .any(|body| records.has_transformed_body(body.as_str()))
 }
 
-/// `placement` read from the frame that `frame` maps into the same target:
-/// the inverse of `frame` after `placement`.
 pub(super) fn relative(frame: Placement, placement: Placement) -> Option<Placement> {
     let Some(frame) = frame else {
         return Some(placement);

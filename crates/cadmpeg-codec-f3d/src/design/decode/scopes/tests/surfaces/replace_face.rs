@@ -44,8 +44,6 @@ fn read(bytes: &[u8]) -> Option<DesignReplaceFaceOperation> {
         .unwrap()
 }
 
-/// `original` does not read with one byte edit, with `u32::MAX` in a group
-/// count, truncated, or followed by one more byte.
 #[track_caller]
 fn assert_rejects_every_corruption(
     original: Vec<u8>,

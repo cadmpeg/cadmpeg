@@ -4,7 +4,6 @@ use crate::test_support::carchive::read_with;
 
 use super::super::axis_tail_follows;
 
-/// Eight zero bytes, the seven f64 `values` and the byte `end`.
 fn tail(values: [f64; 7], end: u8) -> Vec<u8> {
     let mut bytes = vec![0; 8];
     for value in values {

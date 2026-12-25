@@ -21,7 +21,6 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::report::UvSource;
 
-/// Samples of one piece's unwrap reference or polyline.
 // resource-cap: MAX_NESTING_SAMPLES_PER_PIECE = 4
 const MAX_NESTING_SAMPLES_PER_PIECE: usize = 1 << 10;
 
@@ -40,8 +39,6 @@ const MAX_SINGULAR_ENTRY_STEPS: usize = 64;
 // resource-cap: MAX_KNOT_CROSSING_STEPS = 4
 const MAX_KNOT_CROSSING_STEPS: usize = 64;
 
-/// The step, relative to the piece's parameter span, at which the search
-/// for a knot crossing stops.
 const KNOT_CROSSING_RESOLUTION: f64 = 1.0e-9;
 
 /// Passes through singular points of the carrier at which one inverted
@@ -56,7 +53,6 @@ enum Inversion<'ir> {
     Crossing(f64),
 }
 
-/// Where a piece's points come from.
 #[derive(Clone)]
 pub(crate) enum Source<'ir> {
     /// A 3D curve interval inverted onto the carrier.
@@ -76,7 +72,6 @@ pub(crate) enum Source<'ir> {
     },
 }
 
-/// The coedge a piece belongs to and how it is resolved.
 #[derive(Clone, Copy)]
 pub(crate) struct CoedgeUse<'ir> {
     pub(crate) coedge: &'ir Coedge,
@@ -84,7 +79,6 @@ pub(crate) struct CoedgeUse<'ir> {
     pub(crate) alpha: f64,
 }
 
-/// A piece's point, tangent and parameter-plane image at one parameter.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sample {
     pub(crate) uv: [f64; 2],
@@ -102,17 +96,13 @@ pub(crate) struct Sample {
     pub(crate) swept: f64,
 }
 
-/// One piece of a loop, in traversal order from `t0` to `t1`.
 pub(crate) struct Piece<'ir> {
     pub(crate) coedge: Option<&'ir Coedge>,
     pub(crate) source: Source<'ir>,
     pub(crate) t0: f64,
     pub(crate) t1: f64,
-    /// Whole periods added to the piece's parameter-plane image.
     pub(crate) shift: [f64; 2],
     pub(crate) uv_source: UvSource,
-    /// The largest distance between a reference point and its inverted
-    /// surface point.
     pub(crate) off_surface: f64,
     /// Unwrapped parameter-plane samples `(t, uv)` from `t0` to `t1`,
     /// without the shift.
@@ -133,7 +123,6 @@ pub(crate) struct Piece<'ir> {
     pcurve_power: Mutex<Option<PcurveSpanPower>>,
 }
 
-/// Unshifted samples a piece keeps.
 // resource-cap: MAX_KEPT_SAMPLES = N
 const MAX_KEPT_SAMPLES: usize = 512;
 
@@ -198,7 +187,6 @@ fn bracketed(
 }
 
 impl<'ir> Piece<'ir> {
-    /// A synthesized segment from `from` to `to` at one model point.
     pub(crate) fn segment(from: [f64; 2], to: [f64; 2], point: Point3, singular: bool) -> Self {
         Self {
             coedge: None,
@@ -223,7 +211,6 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    /// A pcurve use on `chart`, traversed from `span.t0` to `span.t1`.
     pub(crate) fn pcurve(
         span: Span<'ir>,
         chart: &Chart<'ir>,
@@ -251,9 +238,6 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    /// The pcurve piece lifted continuously onto a periodic chart when its
-    /// stored image takes an angle on its principal branch. A piece that does
-    /// not unwrap within the sample cap keeps its stored image.
     pub(crate) fn unwrapped(mut self, eval: &Eval<'_, '_>) -> Measure<Self> {
         let Source::Pcurve { span, .. } = &self.source else {
             return Ok(self);
@@ -278,7 +262,6 @@ impl<'ir> Piece<'ir> {
         Ok(self)
     }
 
-    /// The stored pcurve image at `t`, lifted onto the piece's reference.
     fn pcurve_uv(&self, raw: [f64; 2], t: f64) -> [f64; 2] {
         if self.reference.is_empty() {
             raw
@@ -301,7 +284,6 @@ impl<'ir> Piece<'ir> {
         matches!(self.source, Source::Segment { singular: true, .. })
     }
 
-    /// Move the end of a synthesized segment by `delta` in `u`.
     pub(crate) fn extend_segment(&mut self, delta: f64) {
         if let Source::Segment { to, .. } = &mut self.source {
             to[0] += delta;
@@ -442,7 +424,6 @@ impl<'ir> Piece<'ir> {
             .map(|(_, u)| u)
     }
 
-    /// The reference lift at `t`, interpolated between samples.
     fn reference_at(&self, t: f64) -> [f64; 2] {
         let span = self.t1 - self.t0;
         let fraction = if span == 0.0 {
@@ -506,8 +487,6 @@ impl<'ir> Piece<'ir> {
         })
     }
 
-    /// The parameters the chart inverts `point` to from the seed of the
-    /// `reference` lift, and the surface partials there when computed.
     fn inversion(
         &self,
         eval: &Eval<'_, '_>,
@@ -568,8 +547,6 @@ impl<'ir> Piece<'ir> {
         Ok([if held { 0.0 } else { du }, dv])
     }
 
-    /// The rate of `v` along the piece's direction at its start, or at its end
-    /// for `at_end`.
     pub(crate) fn end_rate(
         &self,
         eval: &Eval<'_, '_>,
@@ -598,7 +575,6 @@ impl<'ir> Piece<'ir> {
         Ok((uv, singular))
     }
 
-    /// The piece at parameter `t`.
     pub(crate) fn sample(&self, eval: &Eval<'_, '_>, chart: &Chart<'_>, t: f64) -> Measure<Sample> {
         match &self.source {
             Source::Segment { from, to, .. } => Ok(Sample {
@@ -637,15 +613,12 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    /// The samples the piece keeps.
     fn samples(&self) -> std::sync::MutexGuard<'_, FastMap<u64, Sample>> {
         self.sample_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keep `sample`, the unshifted sample at `t`, while the piece keeps
-    /// fewer than [`MAX_KEPT_SAMPLES`].
     pub(crate) fn keep_sample(&self, t: f64, sample: Sample) {
         let mut samples = self.samples();
         if samples.len() < MAX_KEPT_SAMPLES {
@@ -653,14 +626,10 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    /// Whether [`Self::sample`] at `t` reads a sample the piece keeps.
     pub(crate) fn keeps_sample(&self, t: f64) -> bool {
         matches!(self.source, Source::Curve(_)) && self.samples().contains_key(&t.to_bits())
     }
 
-    /// [`Self::sample`] at `t` without the samples the piece keeps: the
-    /// sample, and for a curve piece the unshifted sample that
-    /// [`Self::sample`] would keep.
     pub(crate) fn sample_ahead(
         &self,
         eval: &Eval<'_, '_>,
@@ -683,7 +652,6 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    /// The unshifted sample of the inverted curve `curve` at `t`.
     fn curve_sample(
         &self,
         eval: &Eval<'_, '_>,
@@ -754,7 +722,6 @@ impl<'ir> Piece<'ir> {
         ]
     }
 
-    /// The lifted parameters at `t`, without the parameter velocity.
     pub(crate) fn uv(&self, eval: &Eval<'_, '_>, chart: &Chart<'_>, t: f64) -> Measure<[f64; 2]> {
         match &self.source {
             Source::Segment { from, to, .. } => Ok(self.segment_uv(*from, *to, t)),
@@ -792,7 +759,6 @@ impl<'ir> Piece<'ir> {
         self.point(eval, self.t1)
     }
 
-    /// The model point at `t`.
     pub(crate) fn point(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Point3> {
         match &self.source {
             Source::Segment { point, .. } => Ok(*point),
@@ -804,7 +770,6 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    /// Parameters inside the piece where its curve's smoothness may break.
     pub(crate) fn breaks(&self) -> Vec<f64> {
         match &self.source {
             Source::Curve(curve) => {
@@ -817,10 +782,6 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    /// The parameters where the piece's `axis` coordinate crosses a knot
-    /// line of a NURBS chart, computed once per piece and axis. The interior
-    /// knots count on an open axis; on a periodic axis every knot of one
-    /// period counts at each of its whole-period translates.
     pub(crate) fn knot_crossings(
         &self,
         eval: &Eval<'_, '_>,
@@ -911,13 +872,10 @@ impl<'ir> Piece<'ir> {
         Ok(crossings)
     }
 
-    /// Whether the piece is a synthesized segment.
     pub(crate) const fn synthesized(&self) -> bool {
         matches!(self.source, Source::Segment { .. })
     }
 
-    /// The parameter-plane polyline of the piece, refined until each chord's
-    /// midpoint deviates from the piece by at most `deviation`.
     pub(crate) fn polyline(
         &self,
         eval: &Eval<'_, '_>,
@@ -931,8 +889,6 @@ impl<'ir> Piece<'ir> {
             .collect())
     }
 
-    /// The polyline of [`Piece::polyline`] with the piece parameter of each
-    /// point.
     pub(crate) fn parameter_polyline(
         &self,
         eval: &Eval<'_, '_>,
@@ -998,8 +954,6 @@ impl<'ir> Piece<'ir> {
     }
 }
 
-/// Whether a pcurve's stored image takes an angle on its principal branch,
-/// so that it jumps by a period where the angle crosses the branch cut.
 fn principal_branch(geometry: &PcurveGeometry) -> bool {
     match geometry {
         PcurveGeometry::PolarHarmonic(_) => true,
@@ -1010,11 +964,8 @@ fn principal_branch(geometry: &PcurveGeometry) -> bool {
     }
 }
 
-/// Intervals a two-point polyline starts from: the ends of a closed piece
-/// coincide, and a polyline of them alone bounds no area.
 const CLOSED_PIECE_SEED_SAMPLES: usize = 4;
 
-/// `t0 + (t1 − t0)·index/count`, exact at both ends.
 fn interpolate(t0: f64, t1: f64, index: usize, count: usize) -> f64 {
     if index == 0 {
         return t0;
@@ -1031,7 +982,6 @@ fn interpolate(t0: f64, t1: f64, index: usize, count: usize) -> f64 {
     t0 + (t1 - t0) * (index / count)
 }
 
-/// Parameter-plane samples `(t, uv)` in parameter order.
 type Reference = Vec<(f64, [f64; 2])>;
 
 /// Two samples `(t, uv)` on either side of a pass near a singular point.
@@ -1097,7 +1047,6 @@ fn unwrap(
     Ok((reference, smooth))
 }
 
-/// `uv` taken into `chart`'s domain along its periodic directions.
 fn domain_seed(chart: &Chart<'_>, periods: [Option<f64>; 2], uv: [f64; 2]) -> [f64; 2] {
     match chart.domain() {
         Some(domain) => std::array::from_fn(|axis| match periods[axis] {
@@ -1108,12 +1057,6 @@ fn domain_seed(chart: &Chart<'_>, periods: [Option<f64>; 2], uv: [f64; 2]) -> [f
     }
 }
 
-/// The remaining inversion step from `uv` to the point `residual` away,
-/// with surface partials `[du, dv]` there, for an inversion that keeps the
-/// parameters of an open axis inside `domain`: where `step` would take such
-/// a parameter out through the bound it lies on, the parameter stays and
-/// the other one takes its own projection step, and no parameter of an
-/// open axis steps past a bound.
 fn boxed(
     domain: Option<[[f64; 2]; 2]>,
     periods: [Option<f64>; 2],
@@ -1145,8 +1088,6 @@ fn boxed(
     })
 }
 
-/// The parameter step along `partial` alone that best reaches `residual`;
-/// zero where the partial vanishes.
 fn projection(residual: Vector3, partial: Vector3) -> f64 {
     let norm = partial.dot(partial);
     if norm.is_finite() && norm > 0.0 {
@@ -1353,7 +1294,6 @@ fn closest_approach(
     })
 }
 
-/// `raw` lifted by whole periods to the value nearest `reference`.
 fn nearest(periods: [Option<f64>; 2], raw: [f64; 2], reference: [f64; 2]) -> [f64; 2] {
     std::array::from_fn(|axis| nearest_lift(raw[axis], reference[axis], periods[axis]))
 }
@@ -1373,8 +1313,6 @@ fn singular_velocity(dv: Vector3, tangent: Vector3) -> Measure<[f64; 2]> {
     }
 }
 
-/// The parameter velocity whose surface image is the curve tangent: the
-/// least-squares solution of `S_u·u' + S_v·v' = C'`.
 fn parameter_velocity(du: Vector3, dv: Vector3, tangent: Vector3) -> Measure<[f64; 2]> {
     parameter_rate([du, dv], tangent)
         .map(|rate| [rate.u, rate.v])
@@ -1433,8 +1371,6 @@ mod tests {
         assert!(unwrap([Some(TAU), None], &all_singular).is_err());
     }
 
-    /// Skewed partials, so that the joint step's `v` part differs from the
-    /// projection onto `dv` alone.
     fn skewed() -> [Vector3; 2] {
         [Vector3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 1.0, 0.0)]
     }

@@ -55,7 +55,6 @@ fn render_attribute(value: Option<&str>) -> String {
     value.map_or_else(|| "<absent>".to_owned(), ToOwned::to_owned)
 }
 
-/// The classes a scope holds, as `diff` prints them.
 pub(super) fn render_scope(scope: ContentScope) -> String {
     render_classes(&scope.classes().collect())
 }
@@ -203,7 +202,6 @@ pub(super) fn print_fidelity_summary(summary: &FidelitySummary) {
     }
 }
 
-/// The files a command report names.
 #[derive(Clone, Copy)]
 pub(crate) enum Outputs<'a> {
     /// The command writes no file.
@@ -377,7 +375,6 @@ fn generator() -> String {
     )
 }
 
-/// Writes `emission` through a buffer, as [`print_decode_report`] does.
 pub(crate) fn print_export_emission(
     writer: &mut impl Write,
     emission: &ExportEmission,
@@ -417,7 +414,6 @@ pub(crate) fn print_export_emission(
     writer.flush()
 }
 
-/// Planned output paths and export losses for a convert dry-run.
 pub(crate) fn print_dry_run(
     writer: &mut impl Write,
     report: &ExportReport,
@@ -474,10 +470,6 @@ enum CommandStatus {
     Failed,
 }
 
-/// A body a command report may carry.
-///
-/// Implement this only for command bodies. Nesting another `Payload` would
-/// flatten a second `status` key into the report.
 pub(crate) trait ReportBody: Serialize {}
 
 impl ReportBody for Reports<'_> {}
@@ -487,7 +479,6 @@ impl ReportBody for crate::measure::MeasurePayload<'_> {}
 impl ReportBody for serde_json::Value {}
 impl<T: ReportBody + ?Sized> ReportBody for &T {}
 
-/// Status-bearing serialized command payload.
 pub(crate) enum Payload<'a, P: ReportBody> {
     Ok(P),
     Refused(P, &'a ConversionRefusal),
@@ -605,7 +596,6 @@ pub(crate) fn write_payload_report<P: ReportBody>(
     write_report_text(input, output, &report)
 }
 
-/// Writes the JSON report and a trailing newline.
 fn write_report_text<P: ReportBody>(
     input: &Path,
     output: &ReportDestination,
@@ -654,8 +644,6 @@ pub(super) fn print_id_delta(label: &str, ids: &[String]) {
     }
 }
 
-/// Writes `report` through a buffer: standard error writes each piece of a
-/// formatted line apart.
 pub(crate) fn print_decode_report(
     writer: &mut impl Write,
     report: &DecodeReport,
@@ -703,7 +691,6 @@ pub(crate) fn print_decode_report(
     writer.flush()
 }
 
-/// Write `losses` as a bounded listing. Returns whether it left anything out.
 fn write_losses(writer: &mut impl Write, losses: &[LossNote]) -> io::Result<bool> {
     listing::write_entries(
         writer,
@@ -722,7 +709,6 @@ fn write_losses(writer: &mut impl Write, losses: &[LossNote]) -> io::Result<bool
     )
 }
 
-/// Writes `report` through a buffer, as [`print_decode_report`] does.
 pub(crate) fn print_check_report(
     writer: &mut impl Write,
     report: &ValidationReport,
@@ -796,8 +782,6 @@ mod tests {
     use super::{FidelityDiff, FidelitySummary};
     use cadmpeg_core::serde_erase::json;
 
-    /// A writer that stores one definition per file and refuses the output
-    /// of the root definition.
     struct RootRefused;
 
     impl cadmpeg_ir::codec::write::EncoderBackend for RootRefused {

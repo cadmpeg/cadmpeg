@@ -87,7 +87,6 @@ fn decode_accounts_for_unresolved_legacy_entity_runs() {
     }));
 }
 
-/// The decode of a file whose only stream before the geometry is `run`.
 fn decode(run: &Run) -> DecodeResult {
     let mut bytes = zero_entity_catpart();
     bytes.extend(run.closed());
@@ -206,7 +205,6 @@ fn an_inline_real_transfers_under_its_role_at_each_occurrence() {
 fn an_inline_real_with_a_role_outside_the_table_does_not_transfer() {
     let mut run = Run::new(&[]);
     run.identity(1).field_real("Depth", 4.0);
-    // Entry 188 of a table with two entries.
     run.bytes.push(0xf0);
     run.selector(7);
     run.bytes.extend([0xe8, 0xc0, 0x07, 0x01, 0xe7, 0xfe]);
@@ -224,14 +222,12 @@ fn an_inline_real_with_a_role_outside_the_table_does_not_transfer() {
 fn a_string_outside_the_table_does_not_transfer() {
     let mut run = Run::new(&[]);
     run.identity(1).text("name", "Material").descriptor(0x93);
-    // Entry 188 of a table with a few entries.
     run.bytes.extend([0xfe, 0xf0, 0xfe]);
     let decoded = decode(&run);
     assert!(decoded.ir().design.parameters.is_empty());
     assert!(has_loss(&decoded, "history.legacy-names-unresolved"));
 }
 
-/// One value record per type, each with a stored name.
 fn named_values() -> Run {
     let mut run = Run::new(&[]);
     run.identity(1).value_head("LENGTH", 10);

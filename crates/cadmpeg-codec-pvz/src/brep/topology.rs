@@ -30,102 +30,56 @@ use super::resolve::{
     LoopPolygon, PcurveSlot, RegionLoops, ENDPOINT_TOLERANCE,
 };
 
-/// Largest distance between two coedge ends that a loop joins into one
-/// vertex, in metres.
 const VERTEX_JOIN_TOLERANCE: f64 = 1.0e-3;
-/// Parameter step of the finite-difference surface normal, relative to the
-/// parameter magnitude.
 const NORMAL_STEP: f64 = 1.0e-6;
-/// Interior samples per region axis used to find an extreme point.
 const INTERIOR_SAMPLES: usize = 6;
-/// Samples that test whether a singular-use curve collapses.
 const COLLAPSE_SAMPLES: usize = 8;
-/// A component takes the outward test when at most one in this many of its
-/// edge classes is open: it then encloses a volume up to small gaps.
 const OPEN_CLASS_DIVISOR: usize = 4;
-/// Smallest `|n·x̂|` of a unit normal that decides the side of a component.
 const SIDE_DECISION: f64 = 0.1;
-/// Floor of the derived-search work of one stream: containment tests in
-/// face region nesting, charged per polygon sample, and coincident-edge
-/// candidate tests.
 // resource-cap: MAX_TOPOLOGY_WORK = 4
 pub(crate) const MAX_TOPOLOGY_WORK: usize = 1 << 24;
-/// Derived-search work allowed per face, loop, coedge, and edge record.
 const TOPOLOGY_WORK_PER_RECORD: usize = 1 << 10;
-/// Natural-interval fractions of the interior samples that a coincident
-/// edge must pass through.
 const PARTNER_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
 
-/// One loop with its resolved coedges.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoopTopology {
-    /// Global loop index.
     pub(crate) index: usize,
-    /// Resolved coedges in stored order.
     pub(crate) coedges: Vec<CoedgeGeometry>,
-    /// Pcurve direction of each coedge along the stored order.
     pub(crate) directions: Vec<bool>,
-    /// Edge-curve direction of each coedge along the stored order.
     pub(crate) along: Vec<bool>,
-    /// Largest gap between consecutive coedge ends, in metres.
     pub(crate) gap: Option<f64>,
-    /// Domain polygon of the loop.
     pub(crate) polygon: Option<LoopPolygon>,
 }
 
-/// One face with its loops and regions.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FaceTopology {
-    /// Pcurve domain of the face.
     pub(crate) slot: Option<PcurveSlot>,
-    /// Periods of the pcurve domain.
     pub(crate) periods: [Option<f64>; 2],
-    /// Loops in the face's record order.
     pub(crate) loops: Vec<LoopTopology>,
-    /// Regions, as positions in `loops`.
     pub(crate) regions: Vec<RegionLoops>,
     /// `+1` when outer loops run counter-clockwise in the domain, else `-1`.
     pub(crate) winding: f64,
-    /// Neutral loops run against the stored order.
     pub(crate) reversed: bool,
-    /// The side came from an outward test of a closed component.
     pub(crate) side_derived: bool,
-    /// [`MAX_TOPOLOGY_WORK`] ran out before the loops were nested; the
-    /// face has one unclassified region.
     pub(crate) nesting_exhausted: bool,
 }
 
-/// Start and end slots of a coedge end in stored order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EndSlots {
-    /// Slot at the stored-order start.
     pub(crate) start: usize,
-    /// Slot at the stored-order end.
     pub(crate) end: usize,
 }
 
-/// Resolved topology of one exact stream.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Topology {
-    /// Faces in record order.
     pub(crate) faces: Vec<FaceTopology>,
-    /// Vertex index of each end slot. Slots `2e` and `2e + 1` are the start
-    /// and end of edge `e`; edgeless coedges own the slots after them.
     pub(crate) slot_vertex: Vec<usize>,
-    /// Vertex positions, in metres.
     pub(crate) vertices: Vec<Vec3>,
-    /// Largest distance from a vertex to a joined end, in metres.
     pub(crate) vertex_spread: Vec<f64>,
-    /// First end slot of each edgeless coedge, keyed by loop and position.
     pub(crate) free_slots: std::collections::BTreeMap<(usize, usize), usize>,
-    /// Edges of singular uses whose curve collapses to one point.
     pub(crate) singular_edges: BTreeSet<usize>,
-    /// Loop junctions whose ends lie farther apart than the join tolerance.
     pub(crate) split_junctions: usize,
-    /// Two-use edges whose uses cannot run opposite ways.
     pub(crate) side_conflicts: usize,
-    /// Derived searches that [`MAX_TOPOLOGY_WORK`] stopped: face region
-    /// nesting and coincident-edge pairing.
     pub(crate) work_exhausted: usize,
     /// Coincident partner of each single-use edge that one model edge stores
     /// once per use (§8.20): the edge with the smaller index that the class
@@ -134,13 +88,10 @@ pub(crate) struct Topology {
 }
 
 impl Topology {
-    /// The edge that edge record `edge` is written as, and whether that edge
-    /// runs the same way as the record.
     pub(crate) fn written_edge(&self, edge: usize) -> (usize, bool) {
         self.partners.get(&edge).copied().unwrap_or((edge, true))
     }
 
-    /// End slots of a coedge in stored order.
     pub(crate) fn end_slots(
         &self,
         model: &ExactModel,
@@ -170,8 +121,6 @@ impl Topology {
     }
 }
 
-/// Resolves loops, regions, vertices, and face sides with the derived-search
-/// work limit `work`.
 pub(crate) fn resolve(model: &ExactModel, work: usize) -> Result<Topology, CodecError> {
     let budget = WorkBudget::new(work);
     let mut faces: Vec<FaceTopology> = (0..model.faces.len())
@@ -223,8 +172,6 @@ pub(crate) fn resolve(model: &ExactModel, work: usize) -> Result<Topology, Codec
     Ok(topology)
 }
 
-/// Work limit of the derived searches of `model`: the larger of
-/// [`MAX_TOPOLOGY_WORK`] and [`TOPOLOGY_WORK_PER_RECORD`] per record.
 pub(crate) fn work_limit(model: &ExactModel) -> usize {
     let coedges: usize = model.loops.iter().map(|record| record.coedges.len()).sum();
     let records = model.faces.len() + model.loops.len() + coedges + model.edges.len();
@@ -233,7 +180,6 @@ pub(crate) fn work_limit(model: &ExactModel) -> usize {
         .map_or(MAX_TOPOLOGY_WORK, |work| work.max(MAX_TOPOLOGY_WORK))
 }
 
-/// Whether a curve stays within the endpoint tolerance of its start.
 fn collapsed(curve: &CurveGeometry<3>) -> bool {
     let Some([low, high]) = super::eval::curve_interval(curve) else {
         return false;
@@ -319,7 +265,6 @@ fn face_topology(model: &ExactModel, face: usize, budget: &WorkBudget) -> FaceTo
     }
 }
 
-/// Coedge uses of each edge: face and edge direction along the stored order.
 fn edge_uses(model: &ExactModel, faces: &[FaceTopology]) -> Vec<Vec<(usize, bool)>> {
     let mut uses = vec![Vec::new(); model.edges.len()];
     for (face, topology) in faces.iter().enumerate() {
@@ -335,8 +280,6 @@ fn edge_uses(model: &ExactModel, faces: &[FaceTopology]) -> Vec<Vec<(usize, bool
     uses
 }
 
-/// Uses of each edge class: an edge with one use joins the class of its
-/// coincident partner, with its direction restated against the partner.
 fn class_uses(
     uses: &[Vec<(usize, bool)>],
     partners: &std::collections::BTreeMap<usize, (usize, bool)>,
@@ -353,9 +296,6 @@ fn class_uses(
     classes
 }
 
-/// Sample points of a single-use edge for the coincident-edge search: the
-/// ends, the interior samples at [`PARTNER_FRACTIONS`], and the natural
-/// interval.
 struct EdgeShape {
     ends: [Vec3; 2],
     interior: Vec<Vec3>,
@@ -383,8 +323,6 @@ impl EdgeShape {
     }
 }
 
-/// Largest distance from an interior sample of either edge to the other
-/// curve, or `None` when it exceeds the endpoint tolerance.
 fn coincidence_gap(
     model: &ExactModel,
     (edge, shape): (usize, &EdgeShape),
@@ -505,10 +443,6 @@ fn coincident_partners(
     partners
 }
 
-/// Chooses `reversed` for every face so that the uses of each two-use edge
-/// run opposite ways, then turns closed components outward. Returns the
-/// number of two-use edges whose constraint cannot hold and the coincident
-/// partners of single-use edges.
 fn orient(
     model: &ExactModel,
     faces: &mut [FaceTopology],
@@ -580,8 +514,6 @@ fn orient(
     (conflicts, partners)
 }
 
-/// Unit normal of the domain surface of `face` at `uv`, from central
-/// differences.
 pub(crate) fn domain_normal(
     model: &ExactModel,
     face: usize,
@@ -604,8 +536,6 @@ pub(crate) fn domain_normal(
     (length > 0.0 && length.is_finite()).then(|| scale(normal, length.recip()))
 }
 
-/// Domain samples of a face: loop polygon points and an interior grid of
-/// each classified region.
 fn face_samples(face: &FaceTopology) -> Vec<Vec2> {
     let mut samples = Vec::new();
     for topology in &face.loops {
@@ -662,7 +592,6 @@ fn face_samples(face: &FaceTopology) -> Vec<Vec2> {
     samples
 }
 
-/// Directions whose extreme points vote on the side of a closed component.
 const SIDE_DIRECTIONS: [Vec3; 6] = [
     [1.0, 0.0, 0.0],
     [-1.0, 0.0, 0.0],
@@ -672,8 +601,6 @@ const SIDE_DIRECTIONS: [Vec3; 6] = [
     [0.0, 0.0, -1.0],
 ];
 
-/// Whether the current sides of `component` face outward: the majority of
-/// the decided votes of [`side_votes`].
 fn outward(model: &ExactModel, faces: &[FaceTopology], component: &[usize]) -> Option<bool> {
     let votes = side_votes(model, faces, component);
     let outward = votes.iter().filter(|vote| **vote == Some(true)).count();
@@ -685,10 +612,6 @@ fn outward(model: &ExactModel, faces: &[FaceTopology], component: &[usize]) -> O
     }
 }
 
-/// One vote per direction `d` of [`SIDE_DIRECTIONS`]: at the sample that
-/// lies farthest along `d`, an outward face normal `n` has `n·d ≥ 0`. A
-/// vote is absent when no sample there has `|n·d|` of at least
-/// [`SIDE_DECISION`].
 fn side_votes(
     model: &ExactModel,
     faces: &[FaceTopology],

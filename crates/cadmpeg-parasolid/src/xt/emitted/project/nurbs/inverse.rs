@@ -16,7 +16,6 @@ use super::super::{resolve_axis_candidates, InverseResolution};
 use super::nurbs_strict_isocurve_pcurve;
 use crate::xt::emitted::evaluate;
 
-/// Endpoint tolerance, in millimetres, of a NURBS edge curve's inverse.
 const NURBS_ENDPOINT_TOLERANCE_MM: f64 = 1.0e-6;
 
 #[cfg(test)]
@@ -212,13 +211,10 @@ fn nurbs_curve_sample_parameters(
         }
     }
     parameters.sort_by(f64::total_cmp);
-    // Every distinct sample participates in the fit bound, including tiny spans.
     parameters.dedup();
     (!parameters.is_empty()).then_some(parameters)
 }
 
-/// The edge points at the two ends of an edge parameter range, and the
-/// distance within which a surface point reproduces them.
 struct EdgeEndpoints {
     samples: [(f64, Point3); 2],
     tolerance: f64,
@@ -229,8 +225,6 @@ impl EdgeEndpoints {
         surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
         samples: [(f64, Point3); 2],
     ) -> Self {
-        // The inverse-projection tolerance of this surface's coordinates
-        // against the NURBS endpoint tolerance.
         let tolerance = super::super::looser_tolerance(
             super::super::inverse_coordinate_tolerance(
                 super::admitted_surface_poles(surface)
@@ -242,8 +236,6 @@ impl EdgeEndpoints {
         Self { samples, tolerance }
     }
 
-    /// Whether the surface image of `pcurve` at each sample parameter
-    /// reproduces the sample point.
     fn reproduced_by(
         &self,
         ctx: &DecodeContext<'_>,
@@ -266,12 +258,6 @@ impl EdgeEndpoints {
     }
 }
 
-/// Whether the surface image of a line edge's pcurve reproduces the line at
-/// the line parameters of the edge's two vertices.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn line_pcurve_reproduces_vertices(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -303,14 +289,6 @@ pub(crate) fn line_pcurve_reproduces_vertices(
     EdgeEndpoints::new(surface, samples).reproduced_by(ctx, surface, pcurve)
 }
 
-/// The distance, in millimetres, of the surface image of `pcurve` at the ends
-/// of `range` from the edge vertices, with the ends paired to the vertex
-/// order that gives the smaller distance. `None` when an end does not
-/// evaluate.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn pcurve_vertex_miss(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -407,12 +385,6 @@ fn nurbs_curve_surface_deviation(
     Ok(maximum.is_finite().then_some(maximum))
 }
 
-/// The surface parameters of one pole of a degree-one curve, on the branch of
-/// the preceding pole.
-///
-/// A seeded inverse stops at a parameter bound, so a pole past a periodic seam
-/// stays at the seam. The unseeded inverse reaches that pole, and the period
-/// nearest the seed continues the branch across the seam.
 fn nurbs_pole_parameters(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -461,9 +433,6 @@ fn nurbs_pole_parameters(
     Ok(Some(nearest(found)))
 }
 
-/// The degree-one pcurve lanes a cached projection states, and the fit
-/// tolerance they reach. `None` when the curve is not a degree-one cache
-/// candidate or a projection does not land on the surface.
 fn nurbs_degree_one_cache_lanes(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,

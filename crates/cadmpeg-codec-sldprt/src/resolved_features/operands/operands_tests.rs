@@ -13,9 +13,6 @@ use crate::records::{
 use crate::test_support::sketch_records::marker_links;
 use std::collections::HashMap;
 
-/// The marker `id` of the feature `"feature"` whose ordinal and offset are both
-/// `position`, with the native `(object_index, local_id)` identity `identity` and
-/// no state value.
 fn operand_marker(
     id: &str,
     position: u32,
@@ -30,7 +27,6 @@ fn operand_marker(
     marker
 }
 
-/// The links of selector `selector` to `targets` by their local identifiers.
 fn links_to(selector: u16, targets: &[SketchInputEntity]) -> Option<SketchInputLinks> {
     let links = targets
         .iter()
@@ -45,7 +41,6 @@ fn links_to(selector: u16, targets: &[SketchInputEntity]) -> Option<SketchInputL
     marker_links(selector, &links)
 }
 
-/// A point marker whose local id is its position and that has no object index.
 fn point_operand_marker(
     id: &str,
     position: u32,

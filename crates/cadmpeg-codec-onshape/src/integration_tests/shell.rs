@@ -114,7 +114,6 @@ fn shell_controls_outside_the_stored_forms_keep_the_feature_native_with_a_named_
     for (name, edit) in cases {
         let result = review::decode(&shell_bundle(edit));
         let codes = losses(&result);
-        // A repeated parameter is a malformed record, refused before shell support is assessed.
         let want = if name == "unlisted control" || name == "repeated part selection" {
             "onshape/history.not-supported"
         } else {

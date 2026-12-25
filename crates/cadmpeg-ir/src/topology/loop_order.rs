@@ -6,7 +6,6 @@ use std::hash::Hash;
 
 use crate::index::FastBuildHasher;
 
-/// Candidate coedges that the search for one order looks at.
 // resource-cap: MAX_LOOP_ORDER_STEPS = 4
 const MAX_LOOP_ORDER_STEPS: usize = 1 << 16;
 

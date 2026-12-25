@@ -38,10 +38,8 @@ use super::{nests_too_deep_message, NativeConvertError, Nesting, MAX_NATIVE_NEST
 // serde_json's RawValue Serialize protocol. The RawValue owner fixtures check
 // this spelling against the dependency's actual serializer.
 const RAW_VALUE_STRUCT: &str = "$serde_json::private::RawValue";
-/// The depth-account operation of the canonical native value walk.
 pub(super) const WORK: &str = "construct canonical native value";
 
-/// What one serialized value leaves for the container that holds it.
 pub(super) enum Written {
     /// The value's text is complete in the output.
     Text,
@@ -51,7 +49,6 @@ pub(super) enum Written {
 }
 
 impl Written {
-    /// Complete an object's text in `out`. Other values are complete already.
     pub(super) fn place(self, out: &mut Vec<u8>) {
         if let Self::Object(members) = self {
             members.close(out);
@@ -59,7 +56,6 @@ impl Written {
     }
 }
 
-/// One object member written into the output.
 struct Member {
     /// The member's `"key":value` text.
     text: Range<usize>,
@@ -67,7 +63,6 @@ struct Member {
     value: usize,
 }
 
-/// Fast JSON string writer for the common case with no characters requiring escaping.
 #[inline]
 fn write_json_str(out: &mut Vec<u8>, text: &str) -> serde_json::Result<()> {
     let bytes = text.as_bytes();
@@ -104,11 +99,6 @@ fn write_i64(out: &mut Vec<u8>, value: i64) {
     write_u64(out, value.unsigned_abs());
 }
 
-/// An open object's distinct members, written into the output in arrival
-/// order and keyed by raw (unescaped) key.
-///
-/// An open object's text is always the tail of the output: a container writes
-/// nothing more until the object it holds is placed.
 pub(super) struct Members {
     /// Where the object's `{` is.
     start: usize,
@@ -122,14 +112,9 @@ pub(super) struct Members {
     in_order: bool,
 }
 
-/// The number of members below which an object places each member in key
-/// order as it arrives.
 const SORTED_MEMBERS: usize = 64;
 
 impl Members {
-    /// Where the member `key` goes in `entries`, or the refusal of a key the
-    /// object already holds. `after_last` states that `key` follows the last
-    /// entry.
     fn place(&mut self, key: &str, after_last: bool) -> Result<usize, Error> {
         let duplicate = || CanonError::Message(format!("duplicate key {key}"));
         if let Some(keys) = &self.unsorted {
@@ -156,7 +141,6 @@ impl Members {
         }
     }
 
-    /// Puts `entries` in key order.
     fn sort(&mut self) {
         if self.unsorted.take().is_some() {
             self.entries
@@ -164,8 +148,6 @@ impl Members {
         }
     }
 
-    /// Close the object in `out`, rewriting its members in key order when they
-    /// arrived in another order.
     fn close(mut self, out: &mut Vec<u8>) {
         self.sort();
         if !self.in_order {
@@ -179,8 +161,6 @@ impl Members {
         out.push(b'}');
     }
 
-    /// The record this root object states: its string `id` member, and its
-    /// text with `id` first and the other members in key order.
     pub(super) fn into_record(
         mut self,
         out: &mut Vec<u8>,
@@ -228,12 +208,6 @@ impl Members {
     }
 }
 
-/// Rewrite the member texts in `body` of `out` in the sequence `order` names.
-///
-/// `order` names every member text in `body` once, and in `body` the texts
-/// follow each other with one comma between neighbours, so the rewritten body
-/// has the same length. The longest text moves within `out`; only the others
-/// are copied aside, so a large payload member is never held twice.
 fn reorder<'m>(
     out: &mut [u8],
     body: Range<usize>,
@@ -270,7 +244,6 @@ fn reorder<'m>(
     }
 }
 
-/// Write the opening of an externally tagged variant: `{"Variant":`.
 fn open_variant(out: &mut Vec<u8>, variant: &str) -> serde_json::Result<()> {
     out.push(b'{');
     serde_json::to_writer(&mut *out, variant)?;
@@ -278,7 +251,6 @@ fn open_variant(out: &mut Vec<u8>, variant: &str) -> serde_json::Result<()> {
     Ok(())
 }
 
-/// The canonical text of one value that may enter `depth` containers.
 pub(super) fn to_text<'a, T: Serialize + ?Sized>(
     ctx: &'a DecodeContext<'a>,
     depth: usize,
@@ -292,7 +264,6 @@ pub(super) fn to_text<'a, T: Serialize + ?Sized>(
         .map_err(|_| <CanonError as ser::Error>::custom("canonical native text is not UTF-8"))
 }
 
-/// The text a `Display` value writes.
 pub(super) fn collect_display_text<T: Display + ?Sized>(value: &T) -> Result<String, CanonError> {
     let mut text = String::new();
     write!(text, "{value}")
@@ -300,7 +271,6 @@ pub(super) fn collect_display_text<T: Display + ?Sized>(value: &T) -> Result<Str
     Ok(text)
 }
 
-/// One member step from a record to a value inside it.
 #[derive(Debug)]
 pub(super) enum Step {
     /// An object member, an externally tagged variant, or a struct field.
@@ -309,7 +279,6 @@ pub(super) enum Step {
     Index(usize),
 }
 
-/// A value the canonical serializer refuses.
 #[derive(Debug)]
 pub(super) enum CanonError {
     /// A NaN or infinite number, which JSON cannot state. The steps from the
@@ -323,10 +292,6 @@ pub(super) enum CanonError {
 }
 
 impl CanonError {
-    /// The native conversion failure, or the session refusal behind it.
-    ///
-    /// A refusal raised inside a replayed container reaches this point as
-    /// message text; the sticky session refusal names it again.
     pub(super) fn into_native(self, ctx: &DecodeContext<'_>) -> super::NativeConvertError {
         if let Some(limit) = ctx.resource_refusal() {
             return super::NativeConvertError::Resource(cadmpeg_core::CodecError::ResourceLimit(
@@ -343,7 +308,6 @@ impl CanonError {
         }
     }
 
-    /// This refusal, stated from one container further out.
     pub(super) fn within(self, step: impl FnOnce() -> Step) -> Self {
         let Self::NonFinite(mut steps) = self else {
             return self;
@@ -423,8 +387,6 @@ impl From<serde_json::Error> for CanonError {
     }
 }
 
-/// Enter one container of a value that may enter `depth` containers: the
-/// budget left inside it, or the refusal.
 fn enter<'a>(
     ctx: &'a DecodeContext<'a>,
     depth: usize,
@@ -444,7 +406,6 @@ fn enter<'a>(
     }
 }
 
-/// Open an object of a value that may enter `depth` containers.
 fn open_map<'a, 'o>(
     ctx: &'a DecodeContext<'a>,
     depth: usize,
@@ -471,8 +432,6 @@ fn open_map<'a, 'o>(
     })
 }
 
-/// The canonical-text serializer. Every `serialize_*` writes into `out`; an
-/// object is left open for its container to place.
 pub(super) struct CanonText<'a, 'o> {
     ctx: &'a DecodeContext<'a>,
     /// Containers this value may still enter.
@@ -485,18 +444,11 @@ pub(super) struct CanonText<'a, 'o> {
 type Error = CanonError;
 
 impl<'a, 'o> CanonText<'a, 'o> {
-    /// The serializer for one whole typed record.
-    ///
-    /// A record's own object is the container a stored record never holds: it
-    /// keeps the members as fields and measures each field on its own. One
-    /// container beyond the field bound therefore admits exactly a
-    /// [`MAX_NATIVE_NESTING_DEPTH`]-deep field.
     #[cfg(test)]
     pub(super) fn for_record(ctx: &'a DecodeContext<'a>, out: &'o mut Vec<u8>) -> Self {
         Self::within(ctx, MAX_NATIVE_NESTING_DEPTH + 1, out, None)
     }
 
-    /// Track the deepest container and leaf without reading back the text.
     pub(super) fn for_record_tracking(
         ctx: &'a DecodeContext<'a>,
         out: &'o mut Vec<u8>,
@@ -505,7 +457,6 @@ impl<'a, 'o> CanonText<'a, 'o> {
         Self::within(ctx, MAX_NATIVE_NESTING_DEPTH + 1, out, Some(nesting))
     }
 
-    /// The serializer for a child value that may enter `depth` containers.
     pub(super) fn within(
         ctx: &'a DecodeContext<'a>,
         depth: usize,
@@ -523,7 +474,6 @@ impl<'a, 'o> CanonText<'a, 'o> {
         }
     }
 
-    /// Write a value whose text `serde_json` already writes canonically.
     fn scalar<T: Serialize + ?Sized>(self, value: &T) -> Result<Written, Error> {
         serde_json::to_writer(self.out, value)?;
         Ok(Written::Text)
@@ -638,8 +588,6 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
         Ok(Written::Text)
     }
 
-    /// Bytes render as the JSON array of their values, so they enter a
-    /// container and are counted through [`Self::serialize_seq`].
     fn serialize_bytes(self, value: &[u8]) -> Result<Written, Error> {
         let mut bytes = self.serialize_seq(Some(value.len()))?;
         for byte in value {
@@ -753,8 +701,6 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
         open_map(self.ctx, self.depth, self.out, self.nesting, len)
     }
 
-    /// `RawValue`'s struct protocol carries one JSON value and is no container
-    /// of its own, so the payload replays with this value's whole budget.
     fn serialize_struct(
         self,
         name: &'static str,
@@ -789,8 +735,6 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
         })
     }
 
-    /// The text goes straight into the output, so a long payload such as a
-    /// byte string's hexadecimal text is never held twice.
     fn collect_str<T: Display + ?Sized>(self, value: &T) -> Result<Written, Error> {
         let start = self.out.len();
         self.out.push(b'"');
@@ -806,8 +750,6 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
     }
 }
 
-/// Writes text as the content of a JSON string, escaped as `serde_json`
-/// escapes it.
 struct StringContent<'o> {
     out: &'o mut Vec<u8>,
 }
@@ -830,7 +772,6 @@ impl std::fmt::Write for StringContent<'_> {
     }
 }
 
-/// A sequence written in visit order.
 pub(super) struct CanonSeq<'a, 'o> {
     ctx: &'a DecodeContext<'a>,
     _nested: DepthGuard<'a>,
@@ -843,7 +784,6 @@ pub(super) struct CanonSeq<'a, 'o> {
 }
 
 impl<'o> CanonSeq<'_, 'o> {
-    /// Write the closing bracket and give the output back.
     fn close(self) -> &'o mut Vec<u8> {
         self.out.push(b']');
         self.out
@@ -854,7 +794,6 @@ impl ser::SerializeSeq for CanonSeq<'_, '_> {
     type Ok = Written;
     type Error = Error;
 
-    /// A refused element leaves no text behind.
     fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
         let start = self.out.len();
         if self.len > 0 {
@@ -913,7 +852,6 @@ impl ser::SerializeTupleStruct for CanonSeq<'_, '_> {
     }
 }
 
-/// An externally tagged tuple variant: `{"Variant":[...]}`.
 pub(super) struct CanonVariantSeq<'a, 'o> {
     _nested: DepthGuard<'a>,
     variant: &'static str,
@@ -936,7 +874,6 @@ impl ser::SerializeTupleVariant for CanonVariantSeq<'_, '_> {
     }
 }
 
-/// An open object.
 pub(super) struct CanonMap<'a, 'o> {
     ctx: &'a DecodeContext<'a>,
     _nested: DepthGuard<'a>,
@@ -949,7 +886,6 @@ pub(super) struct CanonMap<'a, 'o> {
 }
 
 impl<'o> CanonMap<'_, 'o> {
-    /// Admit one member. A refused value leaves no text behind.
     fn insert<T: Serialize + ?Sized>(
         &mut self,
         key: Cow<'static, str>,
@@ -996,7 +932,6 @@ impl<'o> CanonMap<'_, 'o> {
         }
     }
 
-    /// The open object and its output, once no key waits for its value.
     fn finish(self) -> Result<(Members, &'o mut Vec<u8>), Error> {
         if self.key.is_some() {
             return Err(ser::Error::custom("map ended before the pending value"));
@@ -1033,7 +968,6 @@ impl ser::SerializeMap for CanonMap<'_, '_> {
     }
 }
 
-/// Write `"key":value` and state where the value starts.
 fn write_member<'a, T: Serialize + ?Sized>(
     ctx: &'a DecodeContext<'a>,
     depth: usize,
@@ -1051,7 +985,6 @@ fn write_member<'a, T: Serialize + ?Sized>(
     Ok(value_start)
 }
 
-/// Ordinary struct members or one JSON value carried by `RawValue`'s protocol.
 pub(super) enum CanonStruct<'a, 'o> {
     Object(CanonMap<'a, 'o>),
     Raw {
@@ -1092,11 +1025,6 @@ impl ser::SerializeStruct for CanonStruct<'_, '_> {
                 let Ok(json) = serde_json::from_str::<String>(&text) else {
                     return Err(ser::Error::custom("raw JSON payload must be a string"));
                 };
-                // Replay through the same canonical writer, so raw objects
-                // obey duplicate-key, number, ordering and depth semantics too.
-                // The replay counts the text's containers and this serializer
-                // counts the containers it is driven through, from the same
-                // remaining budget, so both refuse at the same container.
                 let start = out.len();
                 match super::replay::emit(
                     &json,
@@ -1130,7 +1058,6 @@ impl ser::SerializeStruct for CanonStruct<'_, '_> {
     }
 }
 
-/// An externally tagged struct variant: `{"Variant":{...}}`.
 pub(super) struct CanonVariantMap<'a, 'o> {
     _nested: DepthGuard<'a>,
     variant: &'static str,

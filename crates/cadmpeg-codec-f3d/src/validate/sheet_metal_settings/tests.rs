@@ -33,7 +33,6 @@ fn native() -> crate::native::F3dNative {
     }
 }
 
-/// Each tail form accepts its own paired offset and reports the next one.
 #[track_caller]
 fn assert_v3_paired_offsets(
     slots: [Option<u64>; 9],

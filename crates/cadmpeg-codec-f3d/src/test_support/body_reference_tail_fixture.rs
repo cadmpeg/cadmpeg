@@ -21,9 +21,6 @@ pub(crate) fn frame(inline: bool, trailer: u32, leading: usize) -> (Vec<u8>, Pri
     )
 }
 
-/// A recipe selection that stores `zeros` zero bytes and the byte `flag` after
-/// its indexed header, a nested reference to the record `nested`, and one
-/// body-node reference.
 pub(crate) fn recipe_frame(zeros: usize, flag: u8, nested: u64) -> (Vec<u8>, PrimaryRecordFrame) {
     let (bytes, mut whole_body) = frame(false, 33, 0);
     let bytes = [
@@ -39,7 +36,6 @@ pub(crate) fn recipe_frame(zeros: usize, flag: u8, nested: u64) -> (Vec<u8>, Pri
     (bytes, whole_body)
 }
 
-/// A tail frame whose context UUID is stored as the string `context`.
 pub(crate) fn frame_with_context(
     inline: bool,
     trailer: u32,
@@ -81,7 +77,6 @@ pub(crate) fn metadata(frame: PrimaryRecordFrame, version: u32) -> Vec<u8> {
     metadata_of("9716F783-676D-42E0-93F9-EBF273E7C035", frame, version)
 }
 
-/// A type table that registers `frame` as a record of the type `guid`.
 pub(crate) fn metadata_of(guid: &str, frame: PrimaryRecordFrame, version: u32) -> Vec<u8> {
     super::placement_construction::metadata(
         frame,

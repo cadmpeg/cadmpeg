@@ -1047,7 +1047,6 @@ fn conflicting_empty_and_nonempty_edge_selections_remain_unresolved() {
     );
 }
 
-/// Feature 50's curve 59 between surfaces 61 and 62.
 fn generator_intersection_row() -> crate::curve::CurveTopologyRow {
     crate::curve::CurveTopologyRow {
         type_byte: 8,

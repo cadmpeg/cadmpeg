@@ -124,8 +124,6 @@ fn second_rotated_connector_keeps_millimetres_and_solved_opposed_sense() {
 }
 #[test]
 fn a_mate_frame_the_design_check_refuses_states_no_resolved_frame() {
-    // Rigid for the reader, whose bound is 1e-9, and not orthonormal at the
-    // document's 1e-10.
     let mut definition = definition();
     let mut feature = mate("skew", "REVOLUTE");
     feature["featureData"]["matedEntities"][1]["matedCS"] = json!({"origin":[0.004,0.005,0.006],"xAxis":[1.,0.,0.],"yAxis":[5e-10,1.,0.],"zAxis":[0.,0.,1.]});
@@ -385,7 +383,6 @@ fn assembly_root_forms_and_element_characters_are_explicit() {
         ));
     }
 }
-/// The give-up of the root is the one entry for an invalid root assembly id.
 #[test]
 fn an_invalid_root_assembly_id_has_one_entry() {
     let bytes = edited(definition(), |members| {
@@ -476,8 +473,6 @@ fn mate_quantity_losses_name_enabled_and_unknown_parameter_ids() {
             ),
             expected.is_some()
         );
-        // A quantity that is not read, or a list that is no array, leaves
-        // the joint unstated in part.
         assert_eq!(
             joint_features(&model.ir)[0].unstated,
             (expected.is_some() || !parameters.is_array())

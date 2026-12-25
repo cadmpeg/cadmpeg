@@ -18,24 +18,17 @@ use crate::value::{
     BoxKind, BoxValue, Candidate, Measured, Point, Quantity, Reading, Scalar, Unavailable, Unit,
 };
 
-/// What every tolerance of one comparison reads.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Context {
-    /// The relative floor.
     pub(super) floor: f64,
-    /// The larger document box diagonal.
     pub(super) scale: f64,
 }
 
 impl Context {
-    /// An upper bound of the tolerance of a length row between values of
-    /// magnitude at most `magnitude` whose error terms sum to at most
-    /// `errors` on each side.
     pub(super) fn length_bound(&self, magnitude: f64, errors: f64) -> f64 {
         2.0 * errors + self.floor * magnitude.max(self.scale)
     }
 
-    /// `e_a + e_b + u_a + u_b + floor × max(|a|, |b|, L^d)`.
     fn tolerance(&self, dimension: i32, values: [f64; 2], errors: [Errors; 2]) -> f64 {
         let [a, b] = values;
         let magnitude = a.abs().max(b.abs()).max(self.scale.powi(dimension));
@@ -47,7 +40,6 @@ impl Context {
     }
 }
 
-/// The two error terms of one value.
 #[derive(Debug, Clone, Copy)]
 struct Errors {
     numeric: f64,
@@ -103,7 +95,6 @@ impl Components for BoxValue {
     }
 }
 
-/// The serialized name of a reading.
 const fn reading_name(reading: Reading) -> &'static str {
     match reading {
         Reading::FaceSense => "face_sense",
@@ -129,7 +120,6 @@ const fn box_kind_name(kind: BoxKind) -> &'static str {
     }
 }
 
-/// One quantity's measure: its name, unit and dimension.
 #[derive(Clone, Copy)]
 struct Quantum<'a> {
     name: &'a str,
@@ -137,7 +127,6 @@ struct Quantum<'a> {
     dimension: i32,
 }
 
-/// An [`Operand`] that borrows its text.
 #[derive(Clone, Copy, PartialEq)]
 enum Fact<'a> {
     Number(f64),
@@ -161,8 +150,6 @@ impl From<Fact<'_>> for Operand {
     }
 }
 
-/// A [`Row`] that borrows its text. Its quantity is `name`, then the
-/// candidate reading it compares, then the component's `suffix`.
 struct Line<'a> {
     name: &'a str,
     reading: Option<Reading>,
@@ -210,7 +197,6 @@ impl Rows for Vec<Row> {
     }
 }
 
-/// What the rows of two bodies decide, without the rows.
 #[derive(Default)]
 struct Verdict {
     /// A row compares a numeric quantity.
@@ -258,8 +244,6 @@ fn exact<'a>(name: &'a str, a: Fact<'a>, b: Fact<'a>) -> Line<'a> {
     }
 }
 
-/// The component rows of two values within their tolerances, both the main
-/// ones or both the candidates of `reading`.
 fn equal_rows<T: Components>(
     quantum: Quantum<'_>,
     reading: Option<Reading>,
@@ -288,13 +272,10 @@ fn equal_rows<T: Components>(
     }
 }
 
-/// Whether an unavailable category keeps the value comparable as a fact of
-/// the document.
 const fn decided(category: Category) -> bool {
     matches!(category, Category::Input | Category::Undefined)
 }
 
-/// The row of a value measured on one side and unavailable on the other.
 fn one_sided<'a, T>(
     quantum: Quantum<'a>,
     unavailable: &'a Unavailable<T>,
@@ -312,7 +293,6 @@ fn one_sided<'a, T>(
     }
 }
 
-/// The rows of one quantity of two bodies or documents.
 fn quantity_rows<T: Components>(
     quantum: Quantum<'_>,
     pair: [Option<&Quantity<T>>; 2],
@@ -376,9 +356,6 @@ fn quantity_rows<T: Components>(
     }
 }
 
-/// The two values to compare: the main values when their readings match,
-/// else a value under the other side's reading when one side has it as a
-/// candidate.
 fn same_reading<'a, T>(a: &'a Measured<T>, b: &'a Measured<T>) -> (&'a T, &'a T, [Errors; 2]) {
     let main = (
         a.value(),
@@ -409,10 +386,6 @@ fn same_reading<'a, T>(a: &'a Measured<T>, b: &'a Measured<T>) -> (&'a T, &'a T,
     main
 }
 
-/// The rows of two boxes: equal corners when both are tight, else
-/// containment of each side's lower bound in the other side's box. When
-/// neither side has a lower bound, containment tests nothing and the row is
-/// not compared.
 fn bbox_rows(pair: [&Quantity<BoxValue>; 2], context: &Context, rows: &mut impl Rows) {
     let quantum = Quantum {
         name: "bbox",
@@ -469,7 +442,6 @@ fn bbox_rows(pair: [&Quantity<BoxValue>; 2], context: &Context, rows: &mut impl 
     });
 }
 
-/// Whether a body has a measured numeric quantity.
 fn has_numeric(body: &BodyMeasures) -> bool {
     let measured =
         |quantity: Option<&Quantity<Scalar>>| quantity.is_some_and(|q| q.measured().is_some());
@@ -483,8 +455,6 @@ fn has_numeric(body: &BodyMeasures) -> bool {
         || body.bbox().measured().is_some()
 }
 
-/// Whether a body compares by its signature: no measured numeric quantity,
-/// and every unavailable value of category `input` or `undefined`.
 pub(super) fn signature_only(body: &BodyMeasures) -> bool {
     if has_numeric(body) {
         return false;
@@ -494,7 +464,6 @@ pub(super) fn signature_only(body: &BodyMeasures) -> bool {
     histogram.0.keys().all(|category| decided(*category))
 }
 
-/// Whether a body has a quantity another body can compare with.
 pub(super) fn measurable(body: &BodyMeasures) -> bool {
     has_numeric(body) || signature_only(body)
 }
@@ -503,8 +472,6 @@ fn closed(body: &BodyMeasures) -> bool {
     !body.shells().is_empty() && body.shells().iter().all(|shell| *shell.closed())
 }
 
-/// The signature rows of two bodies with no measured numeric quantity:
-/// kind, counts, vertex box and reason codes.
 fn signature_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> Vec<Row> {
     let row = |name: &'static str, a: Fact<'_>, b: Fact<'_>| {
         Row::from(Line {
@@ -543,9 +510,6 @@ fn signature_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> Vec<
     rows
 }
 
-/// The rows of the vertex boxes of two signature bodies, the one row of a
-/// signature that depends on position. With no vertex on either side it is
-/// not compared.
 fn vertex_box_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context, rows: &mut impl Rows) {
     let vertex_box = Quantum {
         name: "signature.vertex_box",
@@ -562,23 +526,18 @@ fn vertex_box_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context, rows: 
     }
 }
 
-/// Whether two signature bodies of the same kind, counts and reason codes are
-/// compatible: whether no row of their signatures disagrees.
 pub(super) fn signatures_agree(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> bool {
     let mut verdict = Verdict::default();
     vertex_box_rows(a, b, context, &mut verdict);
     !verdict.disagrees
 }
 
-/// Whether two bodies, of which one is no signature body, are compatible: a
-/// row compares a numeric quantity, and none disagrees.
 pub(super) fn quantities_agree(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> bool {
     let mut verdict = Verdict::default();
     numeric_rows(a, b, context, &mut verdict);
     verdict.comparable && !verdict.disagrees
 }
 
-/// The compared rows of two bodies.
 pub(super) fn body_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> Vec<Row> {
     if signature_only(a) && signature_only(b) {
         return signature_rows(a, b, context);
@@ -588,7 +547,6 @@ pub(super) fn body_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -
     rows
 }
 
-/// The rows of two bodies of which one is no signature body.
 fn numeric_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context, rows: &mut impl Rows) {
     let area = Quantum {
         name: "area",
@@ -649,10 +607,6 @@ fn numeric_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context, rows: &mu
     }
 }
 
-/// The document rows: body count, total area, closed volume, union box and
-/// occurrence placement. Where a document places bodies by occurrences,
-/// `instances` holds the instance rows, and is `None` when an instance
-/// enumeration failed.
 pub(super) fn document_rows(
     a: &MeasureReport,
     b: &MeasureReport,
@@ -709,7 +663,6 @@ pub(super) fn document_rows(
             Fact::Text(class(placement.a)),
             Fact::Text(class(placement.b)),
         );
-        // The instance rows compare the placements; the classes inform.
         row.agrees = None;
         rows.put(row);
         rows.extend(instances);

@@ -78,8 +78,6 @@ fn cstring(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// A `moExtObject_c` declaration, the adjacent `moCStringHandle_c`
-/// declaration and the path, written at `base`.
 fn declared_document(bytes: &mut Vec<u8>, classes: &mut Vec<FeatureInputClass>, path: &str) {
     for name in [DOCUMENT_CLASS, STRING_HANDLE_CLASS] {
         classes.push(FeatureInputClass {
@@ -109,7 +107,6 @@ fn tag(index: u16) -> [u8; 2] {
     (CLASS_TAG_BIT | index).to_le_bytes()
 }
 
-/// A complete `moExtObject_c` object written with class tags.
 fn tagged_document(path: &str) -> Vec<u8> {
     let mut bytes = tag(DOCUMENT_INDEX).to_vec();
     bytes.extend(tag(DOCUMENT_INDEX + DECLARATION_INDICES));
@@ -249,8 +246,6 @@ fn a_tag_pair_that_opens_no_complete_document_is_unread() {
 
 #[test]
 fn a_lane_whose_other_stream_declares_the_document_reads_the_pair_form() {
-    // The configuration's other stream declared `moExtObject_c`; this lane
-    // writes its documents with class tags only.
     let mut bytes = tagged_document(OTHER_PATH);
     bytes.extend(record());
     with_context(&bytes, &DecodePolicy::desktop(), |ctx| {
@@ -330,8 +325,6 @@ fn lane(
     }
 }
 
-/// A lane that names the split body at 0, holds `head` and a declared
-/// document after it, and names a later object.
 fn split_lane(head: Option<Vec<u8>>, path: Option<&str>) -> FeatureInputLane {
     let mut bytes = vec![0; 8];
     if let Some(head) = head {

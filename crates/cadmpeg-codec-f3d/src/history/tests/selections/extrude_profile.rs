@@ -279,8 +279,6 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         PlanarProfileRef::historical_faces(1, vec![10, 11], vec![groups[0].id.clone()]).unwrap()
     );
 
-    // A face that the fallback check withdrew from a member keeps the group
-    // from taking it back.
     let mut withdrawn = unbound.clone();
     let mut withdrawals = crate::history::fallback_face::Withdrawals::default();
     withdrawals.faces.insert(withdrawn[0].id.clone(), vec![10]);
@@ -300,9 +298,6 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     assert!(withdrawn[1].resolved_face_slots.is_empty());
     assert_eq!(withdrawals.losses.len(), 1);
 
-    // On a box, the deleted top 10 and front 20 go to the members in slot
-    // order. A withdrawn member's recipe operands name the back 30, which
-    // touches the top and not the front.
     let mut previous_box = crate::test_support::history::box_topology();
     previous_box.face_surfaces = previous_box
         .faces
@@ -357,7 +352,6 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
             withdrawals.losses.len(),
         )
     };
-    // Only the other member's top 10 touches the lane of the member given 20.
     assert_eq!(carrier(1), (vec![vec![], vec![]], 1));
     assert_eq!(carrier(0), (vec![vec![10], vec![20]], 0));
 }

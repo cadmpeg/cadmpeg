@@ -124,7 +124,6 @@ fn decode_reports_unclassified_bounded_offset_store_controls() {
     }));
 }
 
-/// One closed edge on a synthesized vertex, with its one loop and coedge.
 #[track_caller]
 fn assert_synthesized_closed_edge(ir: &cadmpeg_ir::document::CadIr) {
     let edge = ir.geometry.edges.first().expect("closed edge");
@@ -270,19 +269,7 @@ fn decode_keeps_a_closed_edge_whose_partner_fin_has_no_links() {
     put_ref(&mut stream, fin + 12, 1);
     put_ref(&mut stream, fin + 14, 20);
 
-    stream.extend(fin_record(
-        20,
-        [
-            1, // not a loop member
-            1, // no forward link
-            1, // no backward link
-            1, // null vertex
-            7, // partner fin
-            8, // same edge
-            9, // same curve
-        ],
-        b'-',
-    ));
+    stream.extend(fin_record(20, [1, 1, 1, 1, 7, 8, 9], b'-'));
 
     let result = decode_prt(prt_with_partition(&stream));
 
@@ -300,19 +287,7 @@ fn decode_aliases_partner_closed_null_vertex_fin_to_edge_start() {
     put_ref(&mut stream, fin + 12, 1);
     put_ref(&mut stream, fin + 14, 20);
 
-    stream.extend(fin_record(
-        20,
-        [
-            1,  // radial partner is not a loop member
-            20, // self-forward closed endpoint
-            20, // self-backward closed endpoint
-            1,  // null vertex
-            7,  // partner fin
-            8,  // same edge
-            9,  // same curve
-        ],
-        b'+',
-    ));
+    stream.extend(fin_record(20, [1, 20, 20, 1, 7, 8, 9], b'+'));
 
     let result = decode_prt(prt_with_partition(&stream));
 
@@ -610,7 +585,6 @@ fn decode_attaches_rational_pcurve_through_surface_curve() {
     put_ref(&mut rational_payload, 2, 22);
     rational_payload[9..13].copy_from_slice(&6u32.to_be_bytes());
     put_ref(&mut rational_payload, 13, 26);
-    // Homogeneous UV triples represent the same point with weights one and two.
     for (index, value) in [0.01, 0.02, 1.0, 0.02, 0.04, 2.0].into_iter().enumerate() {
         put_f64(&mut rational_payload, 15 + index * 8, value);
     }
@@ -675,15 +649,11 @@ fn decode_does_not_attach_fin_pcurve_from_a_distinct_coincident_support() {
         let result = decode_prt(prt_with_partition(&stream));
 
         assert_eq!(result.ir().geometry.coedges.len(), 1);
-        // An unattached standalone pcurve is pruned; an embedded parametric
-        // construction remains when it is the edge's only carrier.
         assert!(result.ir().geometry.pcurves.is_empty());
         if null_edge_curve {
             assert_eq!(result.ir().geometry.procedural_curves.len(), 1);
         }
         assert_eq!(result.ir().geometry.surfaces.len(), 2);
-        // Equal geometry and endpoint incidence do not make distinct XT surface
-        // identities the same FIN/FACE support.
         assert!(result.ir().geometry.coedges[0].pcurves.is_empty());
         assert_valid_ir(result.ir());
     }
@@ -768,11 +738,9 @@ fn decode_transfers_point_plane_cylinder_line() {
     assert!(result.report().geometry_transferred());
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
-    // Point coordinate is scaled metres → millimetres, byte-exact.
     let p = &result.ir().geometry.points[0].position().get();
     assert!((p.x - 62.5).abs() < 1.0e-6 && (p.z - 12.7).abs() < 1.0e-6);
 
-    // One plane, one cylinder decoded.
     let planes = result
         .ir()
         .geometry
@@ -816,7 +784,6 @@ fn decode_transfers_point_plane_cylinder_line() {
         })
     ));
 
-    // One line decoded, with a unit direction.
     let lines: Vec<_> = result
         .ir()
         .geometry
@@ -836,7 +803,6 @@ fn decode_transfers_point_plane_cylinder_line() {
         == cadmpeg_ir::report::loss::LossCategory::Topology
         && l.severity == cadmpeg_ir::report::Severity::Blocking));
 
-    // The Parasolid stream is preserved verbatim.
     let unknowns = result.ir().native_unknowns("nx").unwrap();
     assert_eq!(unknowns.len(), 1);
     assert_eq!(
@@ -1261,8 +1227,6 @@ fn graph_reads_the_swept_surface_section_and_direction() {
     }
 }
 
-/// The graph of one spun surface whose first parameter bound is `first_bound`
-/// and whose other three bounds are missing.
 fn spun_surface_graph(first_bound: f64) -> cadmpeg_parasolid::xt::topology::Graph {
     let mut stream = record(68, 165);
     put_ref(&mut stream, 2, 11);

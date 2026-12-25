@@ -23,10 +23,8 @@ use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::topology;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Offset links followed from a surface to the spun surface it offsets.
 // resource-cap: MAX_OFFSET_LINKS = 2
 const MAX_OFFSET_LINKS: usize = 8;
-/// The two radii of a constant-radius blend differ by at most this, in metres.
 const EPS_EQUAL_RADII: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
@@ -35,10 +33,6 @@ pub(super) struct CarrierSource<'a, 'b> {
     pub stream: u32,
 }
 
-/// Drops the surface of each face of `dropped`, and each solved surface of
-/// `supports`, that nothing uses, and what then falls out of use. A procedural
-/// support stays, because its own construction carries it. An intersection
-/// curve that is stated without its construction names no support.
 pub(super) fn drop_unused_surfaces(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -112,9 +106,6 @@ pub(super) fn construction_surface(
     result
 }
 
-/// The spine parameters at which a construction is evaluated for admission:
-/// the middle stored point, then the middle of the domain. A spine stored as a
-/// coarse chart departs from the exact spine between its points.
 fn spine_stations(spine: &Curve) -> Option<[f64; 2]> {
     let Some(SolvedCurveGeometry::Nurbs(nurbs)) = spine.geometry.solved() else {
         return spine.parameter_range.map(|range| {
@@ -381,15 +372,10 @@ fn construction_surface_inner(
     Ok(evaluated)
 }
 
-/// Whether `surface` is a spun surface or a chain of offsets over one. Its
-/// model parameters transpose the serialized parameters, which reverses the
-/// model normal.
 pub(super) fn spun_lineage(nodes: &Nodes<'_>, surface: Node<'_>) -> bool {
     offset_terminal(nodes, surface).is_some_and(|terminal| terminal.kind() == kind::SPUN_SURF)
 }
 
-/// The first surface along the `OFFSET_SURF` support chain from `surface`
-/// that is not an `OFFSET_SURF`.
 fn offset_terminal<'a>(nodes: &Nodes<'a>, surface: Node<'a>) -> Option<Node<'a>> {
     let mut node = surface;
     for _ in 0..=MAX_OFFSET_LINKS {

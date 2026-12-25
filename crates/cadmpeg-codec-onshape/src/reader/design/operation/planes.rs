@@ -10,11 +10,8 @@ use super::{
     Relation, Source, Subject,
 };
 
-/// The `cPlane` parameters that size the display of the plane.
 const DISPLAY_EXTENT: [&str; 3] = ["size", "width", "height"];
 
-/// The display extent of a construction plane, as datum source settings.
-/// The extent does not affect the plane, so the datum accounts for it.
 pub(super) fn display_settings(source: &Source<'_>) -> NativeOptions {
     let rows = crate::reader::rows(source.record, "parameters").unwrap_or_default();
     let settings = super::super::options::stored(rows.iter().filter(|row| {
@@ -26,7 +23,6 @@ pub(super) fn display_settings(source: &Source<'_>) -> NativeOptions {
     settings
 }
 
-/// Project the construction constraints without inventing an oriented frame.
 pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     super::distinct_parameters(source.record)?;
     let kind = source.tag("cplaneType").unwrap_or("<missing>");
@@ -38,9 +34,6 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
     result.map_err(|reason| Refusal::form(format!("cplaneType {kind}: {reason}")))
 }
 
-/// A plane perpendicular to the curve of an earlier helix at its end vertex, which the
-/// helix operation names (`CURVE_POINT`). The plane value is the frame that a sketch on the
-/// plane stores, when the history proves it against the helix end point and tangent.
 fn helix_point(
     source: &Source<'_>,
     context: &Context<'_, '_>,

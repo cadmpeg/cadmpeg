@@ -3,8 +3,6 @@
 
 use crate::test_support::test_archive::{assert_valid_document, decode_entries};
 
-/// Reads one edge on `curve` over `range`, in a shape with a location, and
-/// checks that its carrier meets both of its stored vertices.
 fn assert_placed_edge_meets_its_ends(curve: &str, range: [f64; 2], ends: [[f64; 3]; 2]) {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
@@ -62,11 +60,8 @@ Co 1001000 +2 1 *
     assert_valid_document(result.ir());
 }
 
-/// The stored edge range is the file's parameter, `2 * focal` times the
-/// carrier's.
 #[test]
 fn reads_a_placed_edge_on_a_trimmed_parabola() {
-    // Focal distance 2: the point at u is (u * u / 8, u, 0).
     assert_placed_edge_meets_its_ends(
         "8 2 6\n4 0 0 0 0 0 1 1 0 0 0 1 0 2",
         [2.0, 6.0],
@@ -76,7 +71,6 @@ fn reads_a_placed_edge_on_a_trimmed_parabola() {
 
 #[test]
 fn reads_a_placed_edge_on_a_trimmed_hyperbola() {
-    // Radii 2 and 3: the point at u is (2 cosh u, 3 sinh u, 0).
     let at = |u: f64| [2.0 * u.cosh(), 3.0 * u.sinh(), 0.0];
     assert_placed_edge_meets_its_ends(
         "8 0.25 1.5\n5 0 0 0 0 0 1 1 0 0 0 1 0 2 3",
@@ -85,7 +79,6 @@ fn reads_a_placed_edge_on_a_trimmed_hyperbola() {
     );
 }
 
-/// A trim of a trim keeps the parameter of the curve under both.
 #[test]
 fn reads_a_placed_edge_on_a_trim_of_a_trimmed_curve() {
     assert_placed_edge_meets_its_ends(

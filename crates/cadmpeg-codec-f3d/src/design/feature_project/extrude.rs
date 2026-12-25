@@ -13,7 +13,6 @@ use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-/// The profile that the records of an `Extrude` scope select.
 pub(crate) fn extrude_profile(
     ctx: &DecodeContext<'_>,
     scope: &DesignParameterScope,

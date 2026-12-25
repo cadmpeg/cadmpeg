@@ -17,8 +17,6 @@ const NESTED_KEYS: [&str; 3] = [
 const PLAIN_KEY: &str = "bbbbbbbb-1111-4111-8111-111111111111";
 const ALL_KEYS: [&str; 4] = [NESTED_KEYS[0], NESTED_KEYS[1], NESTED_KEYS[2], PLAIN_KEY];
 
-/// Append the locator at `locator`, one path record of `keys`, and a wrapper
-/// that stores index `wrapper`.
 fn append_path(
     bytes: &mut Vec<u8>,
     types: &mut StreamTypes<'static>,
@@ -40,7 +38,6 @@ fn append_path(
     for key in keys.iter().chain(&[OTHER_GUID; 2]) {
         bytes.extend(crate::bytes::lp_utf16_bytes(key).unwrap());
     }
-    // The word after the first identity pair is 1.
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend(1_u32.to_le_bytes());
     for _ in 0..2 {
@@ -70,8 +67,6 @@ fn append_path(
     }
 }
 
-/// Append a path of three keys in one record, whose wrapper skips index 42, and
-/// a path of one key.
 pub(super) fn append_paths(bytes: &mut Vec<u8>, types: &mut StreamTypes<'static>) {
     append_path(bytes, types, 40, 43, &NESTED_KEYS);
     types.remove(42);
@@ -79,8 +74,6 @@ pub(super) fn append_paths(bytes: &mut Vec<u8>, types: &mut StreamTypes<'static>
     indexed_header(bytes, *b"494", 200);
 }
 
-/// An `Assemble` scope whose first connector path has three keys in one record
-/// and a wrapper two indexes after it.
 fn scope_with_skipped_index() -> DesignParameterScope {
     let (mut bytes, mut scope, owners, mut types) = fixture(false, true, true, 8);
     append_paths(&mut bytes, &mut types);
@@ -101,14 +94,10 @@ fn scope_with_skipped_index() -> DesignParameterScope {
     scope
 }
 
-/// The byte offsets of the facing, the joint record index and the two
-/// flags in the 627-byte frame.
 const FIXED_SPAN_FACING: usize = 25;
 const FIXED_SPAN_JOINT: usize = 389;
 const FIXED_SPAN_FLAGS: usize = 612;
 
-/// The scope of `scope_with_skipped_index` with a frame of 627 bytes, after
-/// `edit` of its bytes and its types.
 fn fixed_span_scope(
     edit: impl FnOnce(&mut [u8], &mut StreamTypes<'static>),
 ) -> DesignParameterScope {
@@ -147,8 +136,6 @@ fn occurrence_id(key: &str) -> OccurrenceId {
     OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap()
 }
 
-/// Project `scope` in a document that stores `keys`: the nested keys place
-/// each component in the one before it.
 fn project(scope: DesignParameterScope, keys: &[&str]) -> AssemblyJointProjection {
     let stream = native_stream(&scope.id).unwrap().to_owned();
     let mut carriers = Vec::new();

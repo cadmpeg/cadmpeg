@@ -17,10 +17,8 @@ use cadmpeg_ir::CadIr;
 
 use super::super::Builder;
 
-/// The points of an edge that its extent holds.
 const SAMPLES: u32 = 16;
 
-/// A box parallel to the axes of its frame.
 #[derive(Clone, Copy)]
 pub(super) struct Extent([[f64; 2]; 3]);
 
@@ -33,7 +31,6 @@ impl Extent {
         }
     }
 
-    /// Holds each point that is nearer to `center` than `radius`.
     fn hold_ball(&mut self, center: Point3, radius: f64) {
         let reach = radius.abs();
         for value in [-reach, reach] {
@@ -54,14 +51,12 @@ impl Extent {
         Point3::new(x, y, z)
     }
 
-    /// The corners of the box, none of an empty one.
     fn corners(self) -> impl Iterator<Item = Point3> {
         let [x, y, z] = self.0;
         let corners = if self.is_empty() { 0..0 } else { 0..8_usize };
         corners.map(move |at| Point3::new(x[at & 1], y[(at >> 1) & 1], z[at >> 2]))
     }
 
-    /// The extent along each of `axes` from `origin`.
     pub(super) fn along(self, origin: Point3, axes: [Vector3; 3]) -> [[f64; 2]; 3] {
         let mut along = Self::EMPTY;
         for corner in self.corners() {
@@ -73,12 +68,9 @@ impl Extent {
     }
 }
 
-/// What a shape reaches.
 #[derive(Clone, Copy)]
 pub(super) struct Bounds {
-    /// What is known to lie on the shape, so that its centre is near the shape.
     pub(super) part: Extent,
-    /// The whole shape, and what its untrimmed carriers reach beyond it.
     pub(super) hull: Extent,
 }
 
@@ -93,7 +85,6 @@ impl Bounds {
         self.hull.hold(point);
     }
 
-    /// Adds `other` at `placement`.
     pub(super) fn add(&mut self, other: Self, placement: Option<Transform>) -> Option<()> {
         for (extent, other) in [(&mut self.part, other.part), (&mut self.hull, other.hull)] {
             for corner in other.corners() {
@@ -107,14 +98,11 @@ impl Bounds {
     }
 }
 
-/// The extents of the bodies and the definitions, each computed once. `None` is
-/// an extent that is not known.
 pub(super) struct Extents<'a> {
     definitions: HashMap<&'a str, &'a ProductDefinition>,
     occurrences: HashMap<&'a str, &'a Occurrence>,
     bodies: HashMap<&'a str, Option<Bounds>>,
     contents: HashMap<&'a str, Option<Bounds>>,
-    /// The limit that ended an evaluation.
     pub(super) refusal: Option<ResourceLimit>,
 }
 
@@ -145,7 +133,6 @@ impl<'a> Extents<'a> {
         self.definitions.get(id).copied()
     }
 
-    /// The extent of `bodies` in the coordinates of their definition.
     pub(super) fn of_bodies(
         &mut self,
         b: &Builder<'a>,
@@ -161,7 +148,6 @@ impl<'a> Extents<'a> {
         Some(bounds)
     }
 
-    /// The extent of a definition with its occurrences.
     pub(super) fn of_definition(&mut self, b: &Builder<'a>, id: &'a str) -> Option<Bounds> {
         let mut open = HashSet::new();
         let mut path = vec![id];
@@ -188,7 +174,6 @@ impl<'a> Extents<'a> {
         occurrences.filter_map(|id| self.occurrences.get(id.as_str()).copied())
     }
 
-    /// The extent of a definition whose prototypes have one.
     fn content(&mut self, b: &Builder<'a>, id: &'a str) -> Option<Bounds> {
         let definition = self.definition(id)?;
         let bodies = definition.bodies.iter().map(BodyId::as_str);
@@ -234,7 +219,6 @@ fn of_body(b: &Builder<'_>, id: &str, refusal: &mut Option<ResourceLimit>) -> Op
     Some(placed)
 }
 
-/// Holds the vertices and the surface of a face, and lists its edges.
 fn face_bounds<'a>(
     b: &Builder<'a>,
     face: &Face,
@@ -252,7 +236,6 @@ fn face_bounds<'a>(
             *uses.entry(edge).or_default() += 1;
         }
     }
-    // A closed surface is covered where each boundary is a seam or a pole.
     let covered = uses.iter().all(|(edge, uses)| {
         let curve = b.edges.get(edge).and_then(|edge| edge.curve());
         let curve = curve.and_then(|curve| b.curves.get(curve.as_str()));
@@ -307,7 +290,6 @@ fn vertex_bounds(b: &Builder<'_>, id: &str, bounds: &mut Bounds) -> Option<()> {
     Some(())
 }
 
-/// Holds the ends of an edge, points on it, and what its curve reaches.
 fn edge_bounds(
     b: &Builder<'_>,
     id: &str,
@@ -329,8 +311,6 @@ fn edge_bounds(
     Ok(Some(()))
 }
 
-/// Holds the ends of an edge and what its curve reaches. Returns the curve and
-/// the range in which points of it are on the edge.
 fn carrier_bounds<'a>(
     b: &Builder<'a>,
     id: &str,

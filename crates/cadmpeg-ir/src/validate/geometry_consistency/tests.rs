@@ -38,7 +38,6 @@ use crate::scalar::PositiveI64;
 use crate::topology::{Coedge, Edge, Face, Loop, PcurveUse, Sense, Vertex};
 use crate::validate::validate_neutral;
 
-/// The procedural support check of the model in `ir`, under `ctx`.
 fn support_checks(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &CadIr,
@@ -52,7 +51,6 @@ fn support_checks(
     )
 }
 
-/// Appends what the procedural support check states about `ir`.
 #[track_caller]
 fn check_support(ir: &CadIr, findings: &mut Vec<Finding>) {
     support_checks(
@@ -63,7 +61,6 @@ fn check_support(ir: &CadIr, findings: &mut Vec<Finding>) {
     .expect("check that the procedural support is consistent");
 }
 
-/// Appends what the pcurve-on-surface check states about `ir`.
 #[track_caller]
 fn check_pcurves(ir: &CadIr, findings: &mut Vec<Finding>) {
     check_pcurve_surface_consistency(
@@ -76,8 +73,6 @@ fn check_pcurves(ir: &CadIr, findings: &mut Vec<Finding>) {
     .expect("check that the pcurve is consistent with the surface");
 }
 
-/// Runs `search` on the surface pcurve context of a model holding only
-/// `surface`.
 fn on_surface<R>(
     surface: SurfaceGeometry,
     search: impl FnOnce(
@@ -103,7 +98,6 @@ fn on_surface<R>(
     })
 }
 
-/// The plane z = 0 through `origin` with u along x.
 fn level_plane(origin: Point3) -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         crate::geometry::analytic::PlaneSurface::try_new(
@@ -115,7 +109,6 @@ fn level_plane(origin: Point3) -> SurfaceGeometry {
     ))
 }
 
-/// The surface `id` on the plane through the origin with u along x.
 fn plane_surface(id: SurfaceId, normal: Vector3) -> Surface {
     Surface {
         id,
@@ -131,8 +124,6 @@ fn plane_surface(id: SurfaceId, normal: Vector3) -> Surface {
     }
 }
 
-/// Adds the line curve of `construction`, charted by `pcurve` on both supports
-/// over `range`.
 fn add_charted_intersection(
     ir: &mut CadIr,
     construction: TolerantIntersectionConstruction,
@@ -174,8 +165,6 @@ fn add_charted_intersection(
         .unwrap();
 }
 
-/// Puts `geometry` on the bottom coedge of edge 0 of the unit cube and asserts
-/// that its mapped points miss the edge's vertices by NaN.
 #[track_caller]
 fn assert_bottom_pcurve_misses_by_nan(geometry: PcurveGeometry) {
     let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -380,7 +369,6 @@ fn mapped_surface_curve(mapping: [f64; 2]) -> CadIr {
     )
 }
 
-/// The mapped surface curve whose first support side carries `pcurve`.
 fn mapped_surface_curve_with_pcurve(pcurve: PcurveGeometry, mapping: [f64; 2]) -> CadIr {
     let mut ir = CadIr::empty();
     let curve = CurveId::mint("test:model:curve#curve".to_string()).expect("valid identity");
@@ -643,8 +631,6 @@ fn procedural_support_endpoints_honor_the_per_side_parameter_mapping() {
     assert!(findings[0].message.contains("support side 0"));
 }
 
-/// A worker may start a check on the stack of a pass that a decided run has
-/// superseded; the check still compares procedural curves.
 #[test]
 fn a_check_started_under_a_decided_run_keeps_its_procedural_findings() {
     use crate::validate::topology::nested::{check_with_schedule, NestRules};
@@ -900,9 +886,6 @@ fn stale_trimmed_pcurve_range_can_use_a_vertex_derived_interval() {
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
-/// The first step from the start of the pcurve toward x = 2 lands at x = 4, as
-/// far from the vertex as the start. The other seeds lie on the arm along y,
-/// where no step leads back.
 #[test]
 fn a_pcurve_past_its_edge_is_found_across_a_step_to_an_equal_distance() {
     let mut ir = untrimmed_surface_curve();
@@ -1057,9 +1040,6 @@ fn untrimmed_cylindrical_pcurve_recovers_an_antipodal_vertex() {
 
 #[test]
 fn line_pcurve_recovers_vertices_from_nurbs_surface_domain_seeds() {
-    // At v=0 the quadratic surface has a zero derivative. The ordinary
-    // seed at t=0 therefore cannot start Newton recovery; the finite
-    // surface domain supplies an interior seed on the same branch.
     let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
         NurbsSurface::from_lanes(
             crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -1259,8 +1239,6 @@ fn edge_endpoint_mismatch_is_flagged() {
         report.findings
     );
 
-    // Displace one corner: the point no longer lies on its edges' curves at
-    // the stored parameter values.
     let moved = ir.geometry.points[0].position().get();
     ir.geometry.points[0].set_position(
         crate::units::FinitePoint3::new(crate::math::Point3::new(moved.x, moved.y, moved.z + 1.0))
@@ -1322,9 +1300,6 @@ fn edge_endpoint_mismatch_is_flagged() {
     );
 }
 
-/// Part 10 adds the fit tolerance of a cache to the tolerance in force: a
-/// vertex farther from its edge's cached curve than either term, and nearer
-/// than their sum, agrees with it.
 #[test]
 fn an_edge_end_within_the_sum_of_tolerance_and_cache_fit_agrees() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -1377,10 +1352,6 @@ fn an_edge_end_within_the_sum_of_tolerance_and_cache_fit_agrees() {
 
 #[test]
 fn pcurve_surface_mismatch_is_flagged() {
-    // The bottom face's plane is `origin (0,0,0), normal (0,0,-1)`, whose
-    // derived u/v frame maps `(u, v) -> (u, -v, 0)`. Edge #0 runs from
-    // `(0,0,0)` to `(10,0,0)`, so its parameter image is the line
-    // `(0,0) -> (10,0)`.
     let checked = |u_end: f64, v_end: f64, fit_tolerance: Option<f64>| {
         let mut ir = unit_cube().expect("valid unit cube fixture");
         ir.geometry.pcurves.push(crate::geometry::pcurve::Pcurve {
@@ -1609,8 +1580,6 @@ fn pcurve_surface_mismatch_is_flagged() {
     }));
 }
 
-/// A NURBS surface with a finite knot domain, so the walk below returns a
-/// domain at every depth the bound admits and nothing past it.
 fn nurbs_surface_leaf() -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Nurbs(
         NurbsSurface::from_lanes(
@@ -1649,7 +1618,6 @@ fn surface_parameter_domains_stop_at_the_admitted_nesting_depth() {
             .unwrap()
             .is_some());
 
-        // Constructor admission also rejects a carrier beyond the inline bound.
         assert_eq!(
             placed_nurbs_surface(crate::geometry::MAX_GEOMETRY_NESTING + 1),
             Err("PlacedSurface.basis nests past the admitted inline basis depth")
@@ -1665,8 +1633,6 @@ mod overflowing_arms;
 mod parameter_scaling;
 mod parameter_storage;
 
-/// A plane whose points at `u` beyond `2^970` overflow: its origin is the
-/// largest finite x coordinate.
 fn overflowing_plane() -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         crate::geometry::analytic::PlaneSurface::try_new(
@@ -1693,9 +1659,6 @@ fn a_support_side_whose_points_overflow_misses_its_contract_by_nan() {
 
 #[test]
 fn a_coedge_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_nan() {
-    // The offset of the vertical line at the largest finite u by the largest
-    // finite distance reaches u = +inf, and the face plane maps it to a point
-    // with no finite coordinate.
     assert_bottom_pcurve_misses_by_nan(PcurveGeometry::Offset(
         crate::geometry::pcurve::OffsetPcurve::try_new(
             -f64::MAX,
@@ -1713,10 +1676,6 @@ fn a_coedge_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_nan() {
 
 #[test]
 fn the_mapped_pcurve_search_halves_a_step_whose_point_overflows() {
-    // On the plane with origin x = 1.78e308, the parabola `(t^2, t)` maps to
-    // `(1.78e308 + t^2, t, 0)`, which overflows for t above about 1.33e153.
-    // The Newton step from t = 1e152 toward the point at t = 1.2e153 lands
-    // at about 7.25e153; halving it returns the search to the finite range.
     on_surface(level_plane(Point3::new(1.78e308, 0.0, 0.0)), |context| {
         let parabola = PcurveGeometry::Parabola(
             crate::geometry::pcurve::ParabolaPcurve::try_new(
@@ -1754,10 +1713,6 @@ fn the_mapped_pcurve_search_halves_a_step_whose_point_overflows() {
 
 #[test]
 fn the_mapped_pcurve_search_without_a_domain_ends_where_a_step_leaves_the_finite_range() {
-    // The line pcurve `(t / 2, 0)` on the plane through the origin maps to
-    // `(t / 2, 0, 0)`. From t = -1e308 the Newton step toward x = -1e308
-    // lands at t = -2e308, past the finite range; toward x = -4e307 it
-    // lands at t = -8e307.
     on_surface(level_plane(Point3::new(0.0, 0.0, 0.0)), |context| {
         let line = PcurveGeometry::Line(
             crate::geometry::pcurve::LinePcurve::try_new(
@@ -1797,9 +1752,6 @@ fn the_mapped_pcurve_search_without_a_domain_ends_where_a_step_leaves_the_finite
 
 #[test]
 fn the_mapped_pcurve_search_accepts_a_matching_seed_whose_pcurve_has_no_tangent() {
-    // The line u = 5 offset twice by 1 toward smaller u maps to (3, t, 0) on
-    // the plane through the origin; an offset over an offset states no
-    // tangent, and the seed already maps onto the target.
     on_surface(level_plane(Point3::new(0.0, 0.0, 0.0)), |context| {
         let offset = |basis| {
             PcurveGeometry::Offset(

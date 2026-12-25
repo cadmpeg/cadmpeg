@@ -100,7 +100,6 @@ mod tests {
             NormalPair::from_contacts(center, contacts).expect("a centre off both contacts");
         assert_eq!(distances, [2.0, 6.0_f64.sqrt()]);
 
-        // The third condition is not the plane across both normals.
         let gradient = Vector3::new(0.25, -0.5, 1.5);
         let changes = [0.5, -2.0, 0.125];
         let step = pair

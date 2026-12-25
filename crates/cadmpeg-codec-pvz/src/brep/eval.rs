@@ -9,52 +9,42 @@ use cadmpeg_ir::math::minimum;
 
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 
-/// Uniform samples of the nearest-point search of [`nearest_distance`].
 const NEAREST_SAMPLES: u32 = 16;
-/// Golden-section steps that refine the nearest-point search.
 const NEAREST_REFINEMENT_STEPS: u32 = 24;
 /// Most curve evaluations of one [`nearest_distance`] search, which refines at
 /// both ends of a closed curve.
 pub(crate) const NEAREST_POINT_WORK: u32 = NEAREST_SAMPLES + 1 + 2 * (2 + NEAREST_REFINEMENT_STEPS);
 
-/// `a + b`.
 pub(crate) fn add<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
     std::array::from_fn(|index| a[index] + b[index])
 }
 
-/// `a - b`.
 pub(crate) fn sub<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
     std::array::from_fn(|index| a[index] - b[index])
 }
 
-/// `s·a`.
 pub(crate) fn scale<const N: usize>(a: [f64; N], s: f64) -> [f64; N] {
     a.map(|value| value * s)
 }
 
-/// `a · b`.
 pub(crate) fn dot<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// `|a|`.
 pub(crate) fn norm<const N: usize>(a: [f64; N]) -> f64 {
     dot(a, a).sqrt()
 }
 
-/// `|a - b|`.
 pub(crate) fn distance<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
     norm(sub(a, b))
 }
 
-/// `Σ wᵢ·vᵢ` over weighted vectors.
 fn combine(terms: &[(f64, Vec3)]) -> Vec3 {
     terms.iter().fold([0.0; 3], |sum, (weight, vector)| {
         add(sum, scale(*vector, *weight))
     })
 }
 
-/// The basis of an axis at `t` moved to the nearer end of its knot domain.
 fn basis(knots: &[f64], order: usize, t: f64) -> Option<SpanBasis> {
     let [low, high] = knot_domain(knots, order)?;
     if !(low.is_finite() && high.is_finite()) {
@@ -67,13 +57,11 @@ fn basis(knots: &[f64], order: usize, t: f64) -> Option<SpanBasis> {
     )
 }
 
-/// Knot domain of a curve.
 pub(crate) fn knot_domain(knots: &[f64], order: usize) -> Option<Vec2> {
     let pole_count = knots.len().checked_sub(order)?;
     Some([*knots.get(order.checked_sub(1)?)?, *knots.get(pole_count)?])
 }
 
-/// Point of a rational B-spline curve at `t`.
 pub(crate) fn bspline_curve_point<const N: usize>(
     curve: &BsplineCurve<N>,
     t: f64,
@@ -84,7 +72,6 @@ pub(crate) fn bspline_curve_point<const N: usize>(
     (weight != 0.0).then(|| scale(weighted, weight.recip()))
 }
 
-/// `t` moved by whole periods into the knot domain when `periodic`.
 fn wrap(knots: &[f64], order: usize, periodic: bool, t: f64) -> Option<f64> {
     if !periodic {
         return Some(t);
@@ -98,7 +85,6 @@ fn wrap(knots: &[f64], order: usize, periodic: bool, t: f64) -> Option<f64> {
     })
 }
 
-/// Point of a rational B-spline surface at `(u, v)`.
 pub(crate) fn bspline_surface_point(surface: &BsplineSurface, uv: Vec2) -> Option<Vec3> {
     let [u_periodic, v_periodic] = surface.periodic;
     let u_at = wrap(&surface.u_knots, surface.u_order, u_periodic, uv[0])?;
@@ -112,7 +98,6 @@ pub(crate) fn bspline_surface_point(surface: &BsplineSurface, uv: Vec2) -> Optio
     (weight != 0.0).then(|| scale(weighted, weight.recip()))
 }
 
-/// Point of a native surface at `(u, v)`.
 pub(crate) fn surface_point(surface: &SurfaceGeometry, uv: Vec2) -> Option<Vec3> {
     let [u, v] = uv;
     let (cos_u, sin_u) = (u.cos(), u.sin());
@@ -183,7 +168,6 @@ pub(crate) fn curve_interval<const N: usize>(curve: &CurveGeometry<N>) -> Option
     }
 }
 
-/// Point of a curve at `t`.
 pub(crate) fn curve_point<const N: usize>(curve: &CurveGeometry<N>, t: f64) -> Option<[f64; N]> {
     match curve {
         CurveGeometry::Circle(conic) | CurveGeometry::Ellipse(conic) => Some(add(
@@ -206,7 +190,6 @@ pub(crate) fn curve_point<const N: usize>(curve: &CurveGeometry<N>, t: f64) -> O
     }
 }
 
-/// Start and end points of a curve over its natural interval.
 pub(crate) fn curve_ends<const N: usize>(curve: &CurveGeometry<N>) -> Option<[[f64; N]; 2]> {
     let [start, end] = curve_interval(curve)?;
     Some([curve_point(curve, start)?, curve_point(curve, end)?])

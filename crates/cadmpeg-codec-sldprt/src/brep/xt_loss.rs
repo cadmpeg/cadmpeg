@@ -9,7 +9,6 @@ use cadmpeg_parasolid::xt::topology::FaceLoopFailure;
 
 use crate::loss::SldprtLossCode;
 
-/// Maps one shared decode fact to the SLDPRT loss vocabulary.
 pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     use SldprtLossCode as Code;
     if !fact.states_loss() {
@@ -61,7 +60,6 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     Some(code.note(fact.to_string()))
 }
 
-/// Maps one shared projection decision to the SLDPRT loss vocabulary.
 pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     let code = match issue {
         XtProjectIssue::FaceLoopUnresolved {

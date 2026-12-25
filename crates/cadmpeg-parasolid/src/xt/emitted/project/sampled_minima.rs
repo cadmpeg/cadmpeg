@@ -5,8 +5,6 @@ use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 
 use super::{f64_from_index, INVERSE_SAMPLE_COUNT, NEAREST_REFINEMENTS};
 
-/// [`super::sampled_parameter_minima`] over the knot spans `keep_span` admits, by
-/// span index. A span it refuses is not sampled and states no candidate.
 pub(super) fn sampled_parameter_minima_in<F, K>(
     knots: &[f64],
     domain: [f64; 2],

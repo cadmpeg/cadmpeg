@@ -147,17 +147,6 @@ pub struct ProjectedBrep {
     pub bounded_charts: std::collections::BTreeMap<CurveId, BoundedChart>,
 }
 
-/// Mint one identity at `site` from the candidate record the projection staged.
-///
-/// The policy states the scope, the kind text, and which candidate value is the
-/// key. A site-local identity appends the policy's tail through
-/// [`EmittedProjectionHost::identity_tail`].
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when the scope or the key does not admit,
-/// or when the policy selects a key source the candidate record does not
-/// supply.
 pub(crate) fn mint<T: From<Identity>>(
     projection: &dyn EmittedProjectionHost,
     role: XtScopeRole,
@@ -201,14 +190,8 @@ pub(crate) fn mint<T: From<Identity>>(
     scope.id_from_display_kind::<T>(kind_text, key)
 }
 
-/// Poles a NURBS cache samples per span when it inverts an edge end.
 pub(crate) const NURBS_CACHE_SAMPLES_PER_SPAN: u32 = 8;
 
-/// The looser of two acceptance tolerances.
-///
-/// Two independently derived bounds gate the same acceptance, and the
-/// acceptance holds when either of them does, so the looser bound is the gate.
-/// This is not a floor under a value: both arguments are tolerances.
 pub(crate) fn looser_tolerance(left: f64, right: f64) -> f64 {
     if left >= right {
         left
@@ -250,15 +233,6 @@ pub(crate) fn conic_edge_range(
     Some((forward_arc(ends)?, marker_reversed))
 }
 
-/// The range of an edge on a polynomial NURBS carrier from the nearest curve
-/// parameter of each vertex within `allowance`, whether it reverses, and the
-/// larger vertex distance from the carrier. Each vertex has one run of spans
-/// within the allowance.
-///
-/// # Errors
-///
-/// Returns [`cadmpeg_core::CodecError`] when a bounded curve evaluation refuses
-/// to continue.
 #[cfg(test)]
 pub(crate) fn nurbs_vertex_range(
     ctx: &DecodeContext<'_>,
@@ -272,14 +246,6 @@ pub(crate) fn nurbs_vertex_range(
     nurbs_vertex_range_ref(ctx, nurbs, endpoints, allowance)
 }
 
-/// Locate the unique parameter span between `endpoints` on `nurbs` without
-/// cloning the curve carrier, returning `None` if an endpoint fails to resolve
-/// within `allowance`.
-///
-/// # Errors
-///
-/// Returns [`cadmpeg_core::CodecError`] when a bounded curve evaluation refuses
-/// to continue.
 pub(crate) fn nurbs_vertex_range_ref(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
@@ -307,7 +273,6 @@ pub(crate) fn nurbs_vertex_range_ref(
             evaluate::nurbs_curve_point(ctx, nurbs, parameter)
                 .map(|point| point.map_or(f64::INFINITY, |point| point.get().distance(target)))
         };
-        // The closest approach of each span, in span order.
         let mut spans = Vec::with_capacity(breaks.len());
         for pair in breaks.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -344,7 +309,6 @@ pub(crate) fn nurbs_vertex_range_ref(
         else {
             return Ok(None);
         };
-        // At the seam of a closed chart the vertex has two parameters.
         if wraps && starts > 1 && (nearest == 0 || nearest + 1 == spans.len()) {
             return Ok(None);
         }
@@ -359,7 +323,6 @@ pub(crate) fn nurbs_vertex_range_ref(
     })
 }
 
-/// The outcome of inverting a model-space point to a curve parameter.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum InverseResolution<T> {
     /// No parameter lies within tolerance.
@@ -370,22 +333,14 @@ pub(crate) enum InverseResolution<T> {
     Ambiguous,
 }
 
-/// Samples one knot span takes when a curve inverts a model point.
 pub(crate) const INVERSE_SAMPLE_COUNT: usize = 32;
 
-/// Parameter distance under which two inverted candidates name one point.
 pub(crate) const INVERSE_PARAMETER_TOLERANCE: f64 = 1.0e-10;
 
-/// Absolute inverse distance admitted for a point set with no coordinate
-/// scale, millimetres.
 pub(crate) const INVERSE_ABSOLUTE_TOLERANCE_MM: f64 = 1.0e-6;
 
-/// Inverse distance admitted relative to the point set's coordinate scale.
 pub(crate) const INVERSE_RELATIVE_TOLERANCE: f64 = 8.0 * f64::EPSILON;
 
-/// Find one representative for every sampled local minimum of an objective on
-/// each nonzero knot span. Endpoints are always retained, so a candidate at a
-/// knot is not lost when adjacent spans share it.
 pub(crate) fn sampled_parameter_minima<F>(
     knots: &[f64],
     domain: [f64; 2],
@@ -397,8 +352,6 @@ where
     sampled_minima::sampled_parameter_minima_in(knots, domain, objective, |_| true)
 }
 
-/// The unique parameter among `candidates` within `tolerance` of the
-/// target, refusing an ambiguous set.
 pub(crate) fn unique_inverse_parameter(
     mut candidates: Vec<(f64, f64)>,
     tolerance: f64,
@@ -434,8 +387,6 @@ pub(crate) fn unique_inverse_parameter(
     }
 }
 
-/// The parameter a NURBS curve passes nearest `target`, within the
-/// coordinate-scaled inverse tolerance.
 pub(crate) fn nurbs_parameter_at_point(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
@@ -519,8 +470,6 @@ pub(crate) fn nurbs_parameter_at_point_with(
     Ok(unique_inverse_parameter(candidates, tolerance, domain))
 }
 
-/// The parameter range of a NURBS edge, from its stored range or from its
-/// endpoint projections, inside the curve domain.
 pub(crate) fn nurbs_edge_parameter_range(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -558,12 +507,6 @@ pub(crate) fn nurbs_edge_parameter_range(
     Ok(Some([range[0].min(range[1]), range[0].max(range[1])]))
 }
 
-/// The largest absolute coordinate the point set states, or `None` when it
-/// states none.
-///
-/// This is the model's own coordinate scale, not a bound on it: a
-/// sub-millimetre model states a sub-millimetre scale, and an empty point set
-/// states no scale at all.
 fn coordinate_scale(points: impl IntoIterator<Item = cadmpeg_ir::math::Point3>) -> Option<f64> {
     points
         .into_iter()
@@ -575,14 +518,9 @@ fn coordinate_scale(points: impl IntoIterator<Item = cadmpeg_ir::math::Point3>) 
         })
 }
 
-/// The inverse distance admitted for `points`: the absolute bound against the
-/// coordinate-scaled relative one.
 pub(crate) fn inverse_coordinate_tolerance(
     points: impl IntoIterator<Item = cadmpeg_ir::math::Point3>,
 ) -> f64 {
-    // The absolute inverse-projection tolerance against the coordinate-scaled
-    // relative one. A point set that states no coordinate scale states only the
-    // absolute bound.
     match coordinate_scale(points) {
         Some(scale) => looser_tolerance(
             INVERSE_ABSOLUTE_TOLERANCE_MM,
@@ -608,21 +546,13 @@ pub trait EdgeAdmission {
 /// The B-rep arenas that one derived pass reads.
 #[derive(Clone, Copy)]
 pub struct BrepArenas<'a> {
-    /// The emitted faces.
     pub(crate) faces: &'a [Face],
-    /// The emitted surfaces.
     pub(crate) surfaces: &'a [Surface],
-    /// The emitted loops.
     pub(crate) loops: &'a [IrLoop],
-    /// The emitted coedges.
     pub(crate) coedges: &'a [IrCoedge],
-    /// The emitted edges.
     pub(crate) edges: &'a [Edge],
-    /// The emitted curves.
     pub(crate) curves: &'a [Curve],
-    /// The emitted points.
     pub(crate) points: &'a [Point],
-    /// The emitted vertices.
     pub(crate) vertices: &'a [Vertex],
 }
 
@@ -643,7 +573,6 @@ impl<'a> BrepArenas<'a> {
     }
 }
 
-/// Shared lookup tables built once across all derived boundary-pcurve passes.
 pub(crate) struct BrepLookup<'a> {
     loop_faces: FastMap<&'a LoopId, &'a FaceId>,
     faces: FastMap<&'a FaceId, &'a Face>,
@@ -775,20 +704,13 @@ fn derived_pcurve(
     })
 }
 
-/// Maximum worker threads for derived boundary-pcurve passes.
 // resource-cap: MAX_DERIVED_PCURVE_WORKERS = N
 const MAX_DERIVED_PCURVE_WORKERS: usize = 12;
 
-/// Minimum candidate count before [`derive_cylindrical_pcurves_with_lookup`]
-/// fans out across workers.
 const PARALLEL_CYLINDRICAL_MIN_CANDIDATES: usize = 32;
 
-/// Minimum candidate count before [`derive_spherical_pcurves_with_lookup`]
-/// fans out across workers.
 const PARALLEL_SPHERICAL_MIN_CANDIDATES: usize = 16;
 
-/// Minimum candidate count before
-/// [`derive_nurbs_isoparametric_pcurves_with_lookup`] fans out across workers.
 const PARALLEL_NURBS_MIN_CANDIDATES: usize = 4;
 
 fn ordered_derive<I: Sync, T: Send>(
@@ -800,9 +722,6 @@ fn ordered_derive<I: Sync, T: Send>(
     ordered_on_workers(ctx, solves, MAX_DERIVED_PCURVE_WORKERS, inputs, evaluate)
 }
 
-/// The results of `evaluate` over `inputs` in input order, on at most
-/// `max_workers` threads that `solves` leases, with the projections of the
-/// calling thread.
 fn ordered_on_workers<I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -823,15 +742,11 @@ fn ordered_on_workers<I: Sync, T: Send>(
     })
 }
 
-/// Angle in radians within which a full-turn range starts at its vertex.
 const PERIODIC_FULL_TURN_TOLERANCE: f64 = 1.0e-9;
 
-/// The full-turn edge ranges one phasing pass moves.
 #[derive(Debug, Default)]
 pub(crate) struct FullTurnRanges {
-    /// The edges whose carrier range the phase moves, with the new carrier.
     pub(crate) moved: Vec<(cadmpeg_ir::ids::EdgeId, cadmpeg_ir::topology::EdgeCarrier)>,
-    /// The edges whose `carrier.param_range` the move derives.
     pub(crate) derived: Vec<cadmpeg_ir::ids::EdgeId>,
 }
 
@@ -902,23 +817,16 @@ pub(crate) fn phase_full_turn_edge_ranges(
     ranges
 }
 
-/// Alignment within which two unit axes count as parallel.
 pub(crate) const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 
-/// Nonzero lower bound for a projected direction's length.
 pub(crate) const EPS_NORMAL_NONZERO: f64 = 1.0e-12;
-/// Distance from a plane within which a curve lies on it.
 pub(crate) const EPS_PLANAR_DISTANCE: f64 = 1.0e-6;
-/// Residual within which a direction counts as lying in a plane.
 pub(crate) const EPS_GEOMETRY_RESIDUAL: f64 = 1.0e-9;
 
-/// Whether the axes of a circle and a surface are aligned within
-/// [`EPS_AXIS_ALIGNMENT`] of one in their cosine, from the sine of their angle.
 fn axes_align(tilt: f64) -> bool {
     tilt * tilt <= 2.0 * EPS_AXIS_ALIGNMENT
 }
 
-/// The image of a line, a circle or an ellipse that lies in `plane`.
 fn planar_image(plane: &PlaneSurface, curve: &CurveGeometry) -> Option<PcurveGeometry> {
     let CurveGeometry::Solved(curve) = curve else {
         return None;
@@ -932,23 +840,11 @@ fn planar_image(plane: &PlaneSurface, curve: &CurveGeometry) -> Option<PcurveGeo
     (departure.offset <= EPS_PLANAR_DISTANCE && aligned(departure.tilt)).then_some(pcurve)
 }
 
-/// The planar pcurves one derived pass attaches to coedges.
 #[derive(Debug, Default)]
 pub(crate) struct PlanarPcurves {
-    /// The derived pcurve of each coedge, with the coedge's arena ordinal.
     pub(crate) derived: Vec<(usize, Pcurve)>,
 }
 
-/// Derive the planar pcurve of each coedge whose face lies on a plane.
-///
-/// A line, circle, or ellipse that lies in the plane projects into the plane's
-/// own `uv` parameters; a curve off the plane or misaligned with it is left
-/// without a derived pcurve.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a minted pcurve identity does not
-/// admit.
 pub(crate) fn derive_planar_pcurves_with_lookup(
     lookup: &BrepLookup<'_>,
     coedges: &[IrCoedge],
@@ -971,36 +867,18 @@ pub(crate) fn derive_planar_pcurves_with_lookup(
     Ok(PlanarPcurves { derived })
 }
 
-/// Circle radius match within which a cylindrical pcurve admits.
 pub(crate) const EPS_CIRCLE_RADIUS_MATCH: f64 = 1.0e-6;
-/// Absolute radius tolerance for a cylindrical or spherical pcurve.
 pub(crate) const EPS_RADIUS_ABSOLUTE: f64 = 1.0e-6;
-/// Relative radius tolerance for a cylindrical or spherical pcurve.
 pub(crate) const EPS_RADIUS_RELATIVE: f64 = 1.0e-9;
 
-/// The cylindrical pcurves one derived pass attaches to coedges.
 #[derive(Debug, Default)]
 pub(crate) struct CylindricalPcurves {
-    /// The derived pcurve of each coedge, with the coedge's arena ordinal.
     pub(crate) derived: Vec<(usize, Pcurve)>,
-    /// The refusal records the pass met, in edge order.
     pub(crate) refusals: Vec<String>,
-    /// Coedges whose NURBS parameter inverse was ambiguous.
     pub(crate) ambiguous_pcurve_parameters: usize,
-    /// The approximate pcurves the pass derived.
     pub(crate) approximations: Vec<ApproximationEvent>,
 }
 
-/// Derive the cylindrical pcurve of each coedge whose face lies on a cylinder.
-///
-/// A circle or ellipse coaxial with the cylinder, a line parallel to its axis,
-/// or a B-spline of constant radius projects into the cylinder's own `uv`
-/// parameters.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal and returns
-/// [`CodecError::Malformed`] when a minted pcurve identity does not admit.
 #[cfg(test)]
 pub(crate) fn derive_cylindrical_pcurves(
     ctx: &DecodeContext<'_>,
@@ -1219,8 +1097,6 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
     })
 }
 
-/// Whether a quadratic B-spline's homogeneous identity proves a constant
-/// radius from the cylinder's axis.
 #[must_use]
 pub(crate) fn quadratic_nurbs_has_constant_radius(
     radial_control_points: &[cadmpeg_ir::math::Point2],
@@ -1293,7 +1169,6 @@ pub(crate) fn quadratic_nurbs_has_constant_radius(
     true
 }
 
-/// The image of a circle about the axis of a circular cone or a torus.
 fn coaxial_circle_image(
     surface: &SolvedSurfaceGeometry,
     circle: &SolvedCurveGeometry,
@@ -1317,8 +1192,6 @@ fn coaxial_circle_image(
     .then_some(pcurve)
 }
 
-/// The image of a generator of a cone, which has one angle on both nappes. The
-/// angle comes from the point at the parameter `at` of the line.
 fn cone_generator_image(
     cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
     line: &SolvedCurveGeometry,
@@ -1329,31 +1202,15 @@ fn cone_generator_image(
     (departure.offset <= tolerance && axes_align(departure.tilt)).then_some(pcurve)
 }
 
-/// Whether a pcurve on a surface of revolution keeps its latitude.
 fn runs_along_parallel(pcurve: &PcurveGeometry) -> bool {
     matches!(pcurve, PcurveGeometry::Line(line) if line.direction().as_raw().v == 0.0)
 }
 
-/// The pcurves on cones and tori one derived pass attaches to coedges.
 #[derive(Debug, Default)]
 pub(crate) struct RevolvedPcurves {
-    /// The derived pcurve of each coedge, with the coedge's arena ordinal.
     pub(crate) derived: Vec<(usize, Pcurve)>,
 }
 
-/// Derive the pcurve of each coedge on a coaxial circle of a cone or a torus and
-/// on a generator of a cone.
-///
-/// A circle becomes a line in the surface's `uv` parameters, at the azimuth of
-/// its frame and at its axial station. A self-intersecting torus has two sheets,
-/// and the station is the latitude of the sheet the circle lies on. A generator
-/// becomes a line at its azimuth. `key_prefixes` holds the identity prefix of
-/// each of the two.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a minted pcurve identity does not
-/// admit.
 #[cfg(test)]
 pub(crate) fn derive_revolved_pcurves(
     arenas: BrepArenas<'_>,
@@ -1411,22 +1268,16 @@ pub(crate) fn admitted_surface_poles(
         .flat_map(move |u| (0..surface.v_count()).filter_map(move |v| surface.pole(u, v)))
 }
 
-/// The spherical pcurves one derived pass attaches to coedges.
 #[derive(Debug, Default)]
 pub(crate) struct SphericalPcurves {
-    /// The derived pcurve of each coedge, with the coedge's arena ordinal and
-    /// the piece's parameter range when the image is chained.
     pub(crate) derived: Vec<(usize, Pcurve, Option<[f64; 2]>)>,
 }
 
-/// One straight span of a circle's image in a sphere's parameter plane.
 pub(crate) struct SphereLineSpan {
     pub(crate) geometry: PcurveGeometry,
     pub(crate) range: Option<[f64; 2]>,
 }
 
-/// The circle parameters inside `[start, end]` where a meridian with latitude
-/// `phase + t` reaches a sphere pole, `margin` clear of the interval's ends.
 pub(crate) fn meridian_poles(
     [start, end]: [f64; 2],
     phase: f64,
@@ -1442,9 +1293,6 @@ pub(crate) fn meridian_poles(
     .filter(move |pole| *pole > start + margin)
 }
 
-/// The parameter interval of a great-circle edge: its stored range, else the
-/// sweep from its start vertex angle to its end vertex angle, a whole turn when
-/// the edge closes on one vertex.
 pub(crate) fn meridian_interval(
     range: Option<[f64; 2]>,
     vertex_angles: Option<[f64; 2]>,
@@ -1459,8 +1307,6 @@ pub(crate) fn meridian_interval(
     })
 }
 
-/// The chart lines of the meridian `circle` over `interval`, one per piece
-/// between the interior poles, in the direction the coedge runs.
 pub(crate) fn meridian_spans(
     ctx: &DecodeContext<'_>,
     sphere: &RevolvedForm,
@@ -1475,8 +1321,6 @@ pub(crate) fn meridian_spans(
         let Some(PcurveGeometry::Line(line)) = line_at(0.0) else {
             return Ok(Vec::new());
         };
-        // A falling latitude reaches the poles where the rising one of the
-        // opposite phase does.
         let phase = line.origin().get().v * line.direction().as_raw().v;
         bounds.push(interval[0]);
         for pole in meridian_poles(interval, phase, margin) {
@@ -1514,16 +1358,6 @@ pub(crate) fn meridian_spans(
     Ok(spans)
 }
 
-/// Derive the spherical pcurve of each coedge whose face lies on a sphere.
-///
-/// A circle about the sphere axis and a great circle through the poles become
-/// lines in the sphere's `uv` parameters. The pcurve is kept where the circle
-/// lies within the fit tolerance of the points of its image.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal and returns
-/// [`CodecError::Malformed`] when a minted pcurve identity does not admit.
 #[cfg(test)]
 pub(crate) fn derive_spherical_pcurves(
     ctx: &DecodeContext<'_>,
@@ -1564,8 +1398,6 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
         let Some(CurveImage { pcurve, departure }) = form.image(&circle, 0.0) else {
             return Ok(Vec::new());
         };
-        // Allow rounding of the frame projections as well as the existing
-        // absolute carrier fit tolerance; never form squared radii.
         let fit_tolerance = EPS_CIRCLE_RADIUS_MATCH + 64.0 * f64::EPSILON * radius;
         let about_axis = runs_along_parallel(&pcurve);
         let aligned = if about_axis {
@@ -1645,31 +1477,18 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
     Ok(SphericalPcurves { derived })
 }
 
-/// One derived NURBS-isoparametric pcurve.
 #[derive(Debug)]
 pub(crate) struct DerivedNurbsPcurve {
-    /// The coedge's arena ordinal.
     pub(crate) coedge: usize,
-    /// The derived pcurve record.
     pub(crate) pcurve: Pcurve,
 }
 
-/// One coedge's replacement use list after a staged derived pcurve.
 #[derive(Debug)]
 pub(crate) struct DerivedPcurveUse {
-    /// The coedge's ordinal in the coedge arena.
     pub(crate) coedge: usize,
-    /// The replacement pcurve uses.
     pub(crate) uses: Vec<PcurveUse>,
 }
 
-/// Stage one derived pcurve record, which no stored record states, admitting
-/// it through the host, and return the coedge use replacement the host
-/// applies in place.
-///
-/// # Errors
-///
-/// Propagates the host's admission refusal.
 pub(crate) fn stage_derived_pcurve_arenas(
     pcurves: &mut Vec<Pcurve>,
     annotations: &mut AnnotationBuilder,
@@ -1691,7 +1510,6 @@ pub(crate) fn stage_derived_pcurve_arenas(
     })
 }
 
-/// The one candidate an axis inverse resolves to, when exactly one exists.
 #[must_use]
 pub(crate) fn resolve_axis_candidates<T, const N: usize>(
     candidates: [InverseResolution<T>; N],
@@ -1708,32 +1526,15 @@ pub(crate) fn resolve_axis_candidates<T, const N: usize>(
     unique.map_or(InverseResolution::NoMatch, InverseResolution::Unique)
 }
 
-/// The NURBS-isoparametric pcurves one derived pass attaches to coedges.
 #[derive(Debug, Default)]
 pub(crate) struct NurbsIsoparametricPcurves {
-    /// The derived pcurve of each coedge, with the coedge's arena ordinal and
-    /// its cache flag.
     pub(crate) derived: Vec<DerivedNurbsPcurve>,
-    /// The lane-refusal records the pass met, in refusal order.
     pub(crate) refusals: Vec<String>,
-    /// Coedges whose NURBS curve is off its surface.
     pub(crate) off_surface_nurbs_pcurves: usize,
-    /// Coedges whose NURBS parameter inverse was ambiguous.
     pub(crate) ambiguous_pcurve_parameters: usize,
-    /// Approximate carriers the pass counted.
     pub(crate) approximations: Vec<ApproximationEvent>,
 }
 
-/// Derive the isoparametric pcurve of each coedge on a NURBS face.
-///
-/// A NURBS edge curve is exact when it is an isoparametric image, else a
-/// fitted cache; a line derives along the surface's ruled axis. `solves`
-/// shares the derivations with the other decodes of the site.
-///
-/// # Errors
-///
-/// Propagates the host's resource refusal and returns
-/// [`CodecError::Malformed`] when a minted pcurve identity does not admit.
 pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -1795,8 +1596,6 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
                         geometry,
                         fit_tolerance,
                     } => {
-                        // The tolerance also covers the edge vertices, which
-                        // the reader measures the pcurve ends against.
                         let vertex_miss = match endpoints {
                             Some(vertices) => nurbs::inverse::pcurve_vertex_miss(
                                 ctx,

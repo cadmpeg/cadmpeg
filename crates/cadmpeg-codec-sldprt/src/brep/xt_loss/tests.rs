@@ -8,7 +8,6 @@ use cadmpeg_parasolid::xt::issue::XtLoss;
 use super::{completion_losses, xt_loss};
 use crate::loss::SldprtLossCode;
 
-/// The code and message of the SLDPRT loss of `fact`.
 fn mapped(fact: &XtLoss) -> (SldprtLossCode, String) {
     let note = xt_loss(fact).expect("the fact charges a loss");
     let code = [

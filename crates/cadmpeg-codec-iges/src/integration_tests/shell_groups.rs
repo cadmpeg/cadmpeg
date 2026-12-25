@@ -18,10 +18,6 @@ use crate::loss::IgesLossCode;
 use crate::test_support::plan_at;
 use crate::{IgesCodec, IgesVersion};
 
-/// A sheet of three unit squares A, B and C in a row on `z = 0`. B shares an
-/// edge with A and one with C; A and C share nothing. B lies on its plane
-/// under a uniform scale about the origin, which keeps the plane `z = 0`;
-/// the writer writes no face on that placed surface, so it drops B.
 fn strip() -> CadIr {
     let mut ir = polyhedron(
         &[

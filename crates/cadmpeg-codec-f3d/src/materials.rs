@@ -59,16 +59,10 @@ pub(crate) mod occurrences;
 use appearance_index::{AppearanceIndex, BodySelections, Selection};
 use face_entries::{body_entry, face_entries, FaceEntries};
 
-/// The type versions of a body-presentation record for which Fusion shows the
-/// appearance of the last visual token on the body.
 const SETTLED_BODY_APPEARANCE_VERSIONS: [u32; 4] = [15, 16, 18, 19];
 
-/// The type versions of a body-presentation record whose last members are the
-/// appearance entry of the body.
 const BODY_ENTRY_VERSIONS: [u32; 7] = [10, 12, 15, 16, 17, 18, 19];
 
-/// The largest difference between a component of a face entry, stored as f32,
-/// and the equal component of its appearance.
 const FACE_COLOR_TOLERANCE: f64 = 1.0e-6;
 
 fn named_act_channels(
@@ -685,36 +679,17 @@ fn logical_to_physical(bytes: &[u8], logical_offset: usize) -> Option<usize> {
 /// [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials).
 #[derive(Default)]
 pub(crate) struct DecodedMaterials {
-    /// Merged appearance records, deduplicated by [`AppearanceId`].
     pub(crate) appearances: Vec<Appearance>,
-    /// Body-to-appearance bindings resolved through ACT and Design body-map joins.
     pub(crate) bindings: Vec<AppearanceBinding>,
-    /// Per-face appearance assignments awaiting the BREP face-attribute join.
     pub(crate) face_assignments: Vec<FaceAppearanceAssignment>,
-    /// The GUIDs of the faces with an appearance entry that is not read.
     pub(crate) unread_faces: BTreeSet<String>,
-    /// Whether the document serializes any body or face appearance assignment.
-    ///
-    /// Protein assets form a document-local appearance catalog and need not be
-    /// assigned to topology. This distinguishes an unassigned catalog from an
-    /// assignment that failed to resolve.
     pub(crate) has_topology_assignments: bool,
-    /// Distance-valued texture properties omitted because their unit tag has
-    /// no defined model-space conversion.
     pub(crate) untyped_distance_properties: usize,
-    /// Protein entries and records the decode leaves out, given up as
-    /// parts.
     pub(crate) given_up: Vec<GivenUpPart>,
-    /// Physical materials referenced by bound model bodies.
     pub(crate) physical_materials: Vec<PhysicalMaterial>,
-    /// Per-body mass properties linking bound model bodies to their physical
-    /// materials.
     pub(crate) mass_properties: Vec<MassProperties>,
-    /// Pre-scanned per-stream body display names keyed by `(stream, entity_suffix)`.
     pub(crate) body_presentation_names: BTreeMap<(String, u64), Option<String>>,
-    /// Appearances set on occurrences, awaiting the product structure.
     pub(crate) occurrence_appearances: occurrences::OccurrenceAppearances,
-    /// Losses charged while joining appearances to topology.
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -823,8 +798,6 @@ fn decode_protein_entry<'a>(
                 .ok_or_else(|| {
                     CodecError::malformed("Protein rejected record names no record frame")
                 })?;
-            // The fixed source-less layouts read some records the schema
-            // path rejects; those records stay in the document.
             if decode_fixed_record(frame.bytes())?.is_some() {
                 continue;
             }
@@ -1217,8 +1190,6 @@ pub(crate) fn bind_with_body_bindings(
     }
     let mut record_binding = |over: &BodyAppearance| {
         let selection = index.token(&appearances, &over.visual_guid);
-        // An assignment with the same visual token gives the body the
-        // appearance of its preset.
         if selection == Selection::Absent
             && !selections
                 .assigned
@@ -1229,10 +1200,6 @@ pub(crate) fn bind_with_body_bindings(
         let Some(appearance) = selections.select(&over.body, selection) else {
             return Ok::<_, CodecError>(None);
         };
-        // The override is assumed to take precedence over the body's material
-        // assignment, so it replaces that binding. The override record stores
-        // only the body's entity suffix, not the component-qualified entity ID
-        // that names an ACT entity, so the binding has no source entity.
         Ok(Some(AppearanceBinding {
             channels: named_act_channels(
                 format_args!(
@@ -1251,8 +1218,6 @@ pub(crate) fn bind_with_body_bindings(
             )
         }))
     };
-    // A body without a material assignment takes the appearance of its
-    // material from its record.
     let assigned = bindings
         .iter()
         .map(|binding| binding.target.entity.clone())
@@ -1476,7 +1441,6 @@ fn assignments_from_streams(streams: &[ScannedDesignBulkStream]) -> Vec<DesignMa
     out
 }
 
-/// One per-body appearance joined through its exact Design body-map pair.
 struct BodyAppearance {
     /// Solved body selected by the exact blob-qualified body-map pair.
     body: BodyId,
@@ -1536,7 +1500,6 @@ fn decode_body_appearance_overrides(
     Ok(out)
 }
 
-/// The body that `entity_suffix` names in the body map of `stream`.
 fn appearance_body(
     stream: &ScannedDesignBulkStream,
     body_map: &FastMap<u64, BodyMapEntry<'_>>,
@@ -1564,27 +1527,19 @@ fn appearance_body(
 /// ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FaceAppearanceAssignment {
-    /// The face GUID shared with the BREP face attribute.
     pub(crate) face_guid: String,
-    /// Complete serialized visual token bound by the face record.
     pub(crate) visual_guid: DesignVisualToken,
-    /// Face-local neutral color carried by a legacy assignment entry.
     pub(crate) color: Option<Color>,
     pub(crate) owner: EntryOwner,
-    /// The entry has no inline type GUID, the selector name of its form, and a
-    /// visual token of the common length.
     pub(crate) common_form: bool,
 }
 
-/// The most code units of a visual token of the common length.
 const COMMON_VISUAL_TOKEN_UNITS: usize = 256;
 
-/// Whether `token`, which is ASCII, has the common length.
 fn is_common_visual_token(token: &DesignVisualToken) -> bool {
     token.len() <= COMMON_VISUAL_TOKEN_UNITS
 }
 
-/// The body whose record stores a face entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EntryOwner {
     /// No body-presentation record stores the entry, or no body joins it.
@@ -1597,7 +1552,6 @@ pub(crate) enum EntryOwner {
     Body(BodyId),
 }
 
-/// The per-face appearance assignments of a design.
 #[derive(Default)]
 struct FaceAppearances {
     settled: Vec<FaceAppearanceAssignment>,
@@ -1610,8 +1564,6 @@ struct FaceAppearances {
 }
 
 impl FaceAppearances {
-    /// Refuse each assumed entry whose stored colour differs from that of the
-    /// appearance that it names.
     fn refuse_other_colors(&mut self, appearances: &[Appearance]) {
         if self.assumed.is_empty() {
             return;
@@ -1692,9 +1644,6 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
     Ok(out)
 }
 
-/// Decode the entries and the paired-library assignments of one Design
-/// primary-index frame. The paired-library form starts as an entry does, and
-/// is no unread entry.
 fn record_face_appearances(
     record: &[u8],
     version: Option<u32>,
@@ -1707,27 +1656,16 @@ fn record_face_appearances(
     (entries, paired)
 }
 
-/// Decode a synthetic test slice as one Design primary-index frame.
 #[cfg(test)]
 fn face_appearance_assignments(bytes: &[u8]) -> Vec<FaceAppearanceAssignment> {
     let (entries, paired) = record_face_appearances(bytes, None);
     entries.settled.into_iter().chain(paired).collect()
 }
 
-/// The colour that a face entry states. An entry whose components are the
-/// default `(0, 0, 0, 1)` states none, and its face takes the colour of its
-/// appearance.
 fn stated_face_color(color: Color) -> Option<Color> {
     ([color.r(), color.g(), color.b()] != [0.0; 3]).then_some(color)
 }
 
-/// Decode a face-scoped appearance assignment from the paired-library marker
-/// form.
-///
-/// The assignment envelope ends with the visual token and the two library
-/// marker GUIDs. Two lower-case GUIDs precede the tail through fixed carrier
-/// gaps; the second is the B-rep face-attribute identity. Other paired-library
-/// envelopes do not satisfy this grammar.
 fn modern_face_appearance_assignments(
     bytes: &[u8],
     strings: &[(usize, String)],
@@ -1827,8 +1765,6 @@ fn is_first_guid_to_face_gap(gap: Option<&[u8]>) -> bool {
     })
 }
 
-/// Validate the fixed presentation tail between the B-rep face GUID and the
-/// visual token.
 fn is_face_to_visual_gap(gap: Option<&[u8]>) -> bool {
     gap.is_some_and(|gap| {
         gap.len() == 28
@@ -1839,7 +1775,6 @@ fn is_face_to_visual_gap(gap: Option<&[u8]>) -> bool {
     })
 }
 
-/// Whether the complete value is a lower-case hyphenated hexadecimal GUID.
 fn is_lowercase_guid(value: &str) -> bool {
     value.len() == GUID_LEN
         && is_guid_prefix(value)
@@ -1848,8 +1783,6 @@ fn is_lowercase_guid(value: &str) -> bool {
             .all(|byte| !byte.is_ascii_uppercase())
 }
 
-/// The appearances that one Design `BulkStream` states for its bodies, by
-/// entity suffix.
 #[derive(Default)]
 struct BodyAppearances {
     /// The appearances set on a body.
@@ -1867,7 +1800,6 @@ struct BodyAppearances {
     owner_assumed: Vec<(u64, DesignVisualToken)>,
 }
 
-/// The type version of each body-presentation record, by its entity ID.
 fn body_presentation_versions(
     metadata: &crate::metastream::MetaStream,
 ) -> std::collections::HashMap<u64, u32> {
@@ -1886,10 +1818,6 @@ fn body_presentation_versions(
         .collect()
 }
 
-/// Read the body-presentation records of one Design `BulkStream`.
-///
-/// The appearance records of faces and features store the same library marker
-/// after a visual token and name no body.
 fn collect_body_appearances(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
@@ -1978,9 +1906,6 @@ fn collect_body_appearances(
     Ok(out)
 }
 
-/// Whether the preset of an appearance of the physical-material library names
-/// another material than that of the body, so that it is not the appearance of
-/// that material.
 fn preset_names_another_material(strings: &[(usize, String)], visual: usize) -> bool {
     let material =
         named_physical_library(strings).and_then(|library| strings.get(library.checked_add(1)?));
@@ -1992,8 +1917,6 @@ fn preset_names_another_material(strings: &[(usize, String)], visual: usize) -> 
         .is_some_and(|((named, _), (_, material))| named != material)
 }
 
-/// The bodies to which the body-presentation record of `entity` gives an
-/// appearance of their own.
 fn own_appearances(
     strings: &[(usize, String)],
     nodes: &std::collections::HashMap<String, u64>,
@@ -2032,11 +1955,6 @@ fn own_appearances(
         .collect()
 }
 
-/// The appearances that the strings of the body-presentation record of `entity`
-/// set on bodies: that of its appearance entry `own` on the body of the record,
-/// and each other through a browser-node GUID. The face entries of a record
-/// precede its physical-material library identifier, so no candidate window
-/// reaches them.
 fn body_record_appearances(
     strings: &[(usize, String)],
     nodes: &std::collections::HashMap<String, u64>,
@@ -2067,7 +1985,6 @@ fn body_record_appearances(
     out
 }
 
-/// What gives a body the appearance that its record stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AppearanceOrigin {
     /// The appearance is set on the body.
@@ -2078,7 +1995,6 @@ enum AppearanceOrigin {
     Unclear,
 }
 
-/// The visual token of the body of one body-presentation record.
 #[derive(Clone, Copy, Debug)]
 struct StoredAppearance {
     /// The index of the token among the strings of the record.
@@ -2090,8 +2006,6 @@ struct StoredAppearance {
 }
 
 impl StoredAppearance {
-    /// Reads the token from `strings`. `entry` gives the appearance entry with
-    /// which the record ends, when the string at an index is its token.
     fn read(
         strings: &[(usize, String)],
         entry: impl Fn(usize) -> Option<face_entries::NamedAppearance>,
@@ -2109,7 +2023,6 @@ impl StoredAppearance {
                 is_entry: entry(visual).is_some(),
             });
         }
-        // The entry of an appearance of another library.
         let (visual, named) = (0..strings.len())
             .rev()
             .filter(|&index| names_guid(&strings[index].1))
@@ -2126,17 +2039,12 @@ impl StoredAppearance {
     }
 }
 
-/// The marker between the token of a physical material and the preset of its
-/// appearance.
 const MATERIAL_ASPECTS: &str = "_physmat_aspects";
 
-/// The index of the library identifier of the physical material: the one before
-/// the first physical-material token.
 fn named_physical_library(strings: &[(usize, String)]) -> Option<usize> {
     strings.windows(2).position(names_physical_material)
 }
 
-/// Whether `pair` is a library identifier and a physical-material token.
 fn names_physical_material(pair: &[(usize, String)]) -> bool {
     let [(_, library), (_, token)] = pair else {
         return false;
@@ -2155,8 +2063,6 @@ fn names_guid(value: &str) -> bool {
     crate::records::presentation::visual_token(value).is_some()
 }
 
-/// The index of the physical-material library identifier, with or without a
-/// physical-material token after it.
 fn physical_library(strings: &[(usize, String)]) -> Option<usize> {
     named_physical_library(strings).or_else(|| {
         strings.iter().position(|(_, value)| {
@@ -2165,11 +2071,6 @@ fn physical_library(strings: &[(usize, String)]) -> Option<usize> {
     })
 }
 
-/// The index of the visual token of the body of one body-presentation record,
-/// and the library identifier after it. The face entries of a record precede
-/// the library identifier of its physical material. A record whose physical
-/// material has neither the standard library nor a numbered token ends with the
-/// two strings and a preset.
 fn stored_appearance(strings: &[(usize, String)]) -> Option<(usize, &str)> {
     use crate::records::presentation::{
         MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
@@ -2190,8 +2091,6 @@ fn stored_appearance(strings: &[(usize, String)]) -> Option<(usize, &str)> {
         .then(|| (visual, strings[library].1.as_str()))
 }
 
-/// Whether a record in which [`stored_appearance`] finds no visual token
-/// stores one in a form that the decoder does not read.
 fn stores_unread_token(
     strings: &[(usize, String)],
     nodes: &std::collections::HashMap<String, u64>,
@@ -2202,15 +2101,12 @@ fn stores_unread_token(
         Some(library) => strings[library + 2..]
             .iter()
             .any(|(_, value)| is_token(value)),
-        // The GUIDs of the faces of a record are lower-case.
         None => strings
             .iter()
             .any(|(_, value)| is_token(value) && !is_lowercase_guid(value)),
     }
 }
 
-/// Each visual token that an appearance-library marker follows, with the index
-/// of the token among `strings`.
 fn marked_visual_tokens(
     strings: &[(usize, String)],
 ) -> impl Iterator<Item = (usize, DesignVisualToken)> + '_ {
@@ -2264,7 +2160,6 @@ pub(crate) fn browser_body_appearances(
     )
 }
 
-/// The browser-node entities a run of strings names.
 #[derive(Clone, Copy)]
 enum NamedEntity {
     None,
@@ -2272,17 +2167,10 @@ enum NamedEntity {
     Several,
 }
 
-/// The first string of the candidate window that the library identifier at
-/// `library` opens: the third string before it.
 fn window_start(library: usize) -> usize {
     library - library.min(3)
 }
 
-/// The candidate window of successive visual tokens: the three strings before
-/// the library identifier of the physical material, and every string from it
-/// to the token, which is outside the window. The identifier is the last one of
-/// the standard library at or before the token, or else the first one before a
-/// physical-material token.
 struct BodyNodeWindow<'a> {
     strings: &'a [(usize, String)],
     nodes: &'a std::collections::HashMap<String, u64>,
@@ -2305,8 +2193,6 @@ impl<'a> BodyNodeWindow<'a> {
         }
     }
 
-    /// The one entity the window of the token at `visual_index` names. The
-    /// indexes of successive calls do not decrease.
     fn candidate(&mut self, visual_index: usize) -> Option<u64> {
         for index in self.end..=visual_index {
             if self.strings[index].1 == crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID {
@@ -2328,7 +2214,6 @@ impl<'a> BodyNodeWindow<'a> {
         }
     }
 
-    /// Opens the window of the identifier at `library`, up to `end`.
     fn open(&mut self, library: usize, end: usize) {
         self.named = Some(NamedEntity::None);
         for index in window_start(library)..end {
@@ -2354,9 +2239,6 @@ impl<'a> BodyNodeWindow<'a> {
     }
 }
 
-/// The one browser-node entity that the strings before the visual token of the
-/// body in a body-presentation record name: those of a [`BodyNodeWindow`], or
-/// every one where the record has no library identifier of a physical material.
 fn record_node_candidate(
     strings: &[(usize, String)],
     visual_index: usize,
@@ -2375,7 +2257,6 @@ fn record_node_candidate(
     named.all(|entity| entity == first).then_some(first)
 }
 
-/// Admit an appearance asset GUID as an appearance identity key.
 fn appearance_key(guid: &str) -> Result<cadmpeg_ir::ids::IdentityKey, CodecError> {
     cadmpeg_ir::ids::IdentityKey::try_new(guid).map_err(|error| {
         CodecError::malformed(format_args!("F3D appearance identity is invalid: {error}"))
@@ -2466,9 +2347,6 @@ fn index_body_bindings<'a>(
     map
 }
 
-/// Resolve one material owner through its exact ordered body-map pair.
-///
-/// ASM keys are local to the pair's BREP basename.
 fn binding_for_map_pair<'a>(
     body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'a>>,
     owner_id: &str,
@@ -2525,13 +2403,6 @@ fn lp_utf16_strings(bytes: &[u8]) -> Vec<(usize, String)> {
     out
 }
 
-/// Reject an unframed string candidate before decoding its full declared run.
-///
-/// Appearance streams contain several unrelated binary records, so scanning
-/// every byte can encounter a plausible length word whose payload is not text.
-/// Checking only the first four code units keeps the heuristic bounded while
-/// accepting supplementary-plane characters whose surrogate pair spans the
-/// prefix boundary. The full strict decode remains authoritative.
 fn utf16_string_prefix_is_text(bytes: &[u8], payload_at: usize, count: usize) -> bool {
     let prefix_count = count.min(4);
     let mut high_surrogate = false;
@@ -2573,8 +2444,6 @@ fn lp_utf16_string_at(bytes: &[u8], offset: usize) -> Option<(String, usize)> {
     Some((value, end - offset))
 }
 
-/// Select the sole ordered body-map pair carrying one material owner's Design
-/// entity suffix. More than one pair leaves the owner ambiguous.
 enum BodyMapEntry<'a> {
     Unique(&'a BodyBinding),
     Ambiguous,
@@ -2601,19 +2470,8 @@ fn unique_body_map_pair_indexed<'a>(
     }
 }
 
-/// Part kind of a Protein instance record given up over its bytes in the
-/// dechunked instance stream.
 const PROTEIN_RECORD_PART: &str = "protein-record";
 
-/// The member name and logical records of the instance stream of a Protein
-/// archive, opened through the session archive expander so per-expand and
-/// cumulative decompressed ceilings bind. `None` when the archive holds no
-/// instance stream.
-///
-/// # Errors
-///
-/// The error of an archive that does not open or an instance stream whose
-/// pages frame no records.
 fn instance_records<'a>(
     ctx: &DecodeContext<'a>,
     protein: &ProteinArchive<'a>,
@@ -2928,8 +2786,6 @@ fn resolve_body_physical_materials(
                 u64_from_index(map_pair.entity_suffix_offset()),
             )?;
             let Some(body) = binding.and_then(|binding| binding.body.clone()) else {
-                // The owner is a body outside the current model, which
-                // `HistoryOnlyBodyOmitted` reports with its presentation.
                 if binding.is_some_and(|binding| binding.history_only) {
                     continue;
                 }
@@ -3009,8 +2865,6 @@ fn consume_catalog_strings(record: &[u8], position: &mut usize) -> Result<(), Co
     Ok(())
 }
 
-/// Decode the fixed source-less layouts emitted by [`encode_protein`]. Native
-/// Protein assets package schemas and use the schema-driven path instead.
 fn decode_fixed_logical_records(
     frames: &[cadmpeg_protein::framing::RecordFrame],
 ) -> Result<Vec<Appearance>, CodecError> {
@@ -3023,15 +2877,6 @@ fn decode_fixed_logical_records(
     Ok(appearances)
 }
 
-/// Decode one record of a fixed source-less layout.
-///
-/// The schema set here is exactly the set [`encode_protein`] emits, and the
-/// offsets are that encoder's own layout rather than a property order stated by
-/// the format. A record carrying any other schema declines: its member offsets
-/// follow from the schema packaged beside it, which the schema-driven path
-/// reads. That covers the `interior_model` subtypes with no fixed layout here,
-/// `PrismLayeredSchema` and `PrismWoodSchema`, whose colour offset must not be
-/// assumed from the opaque, metal, or transparent layouts.
 fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> {
     let mut position = RECORD_MARKER.len();
     let Some(schema) = take_lp_utf8(record, &mut position) else {
@@ -3146,17 +2991,6 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
     }
 }
 
-/// Binds a body-override appearance. The override is assumed to take
-/// precedence over the body's material assignment: a binding of the same body
-/// to another appearance is replaced and charged as a loss, and a binding to
-/// the same appearance is kept with its assignment provenance. No stored order
-/// among several differing overrides of one body is known, so the decoder
-/// assumes the first in decode order binds and charges each later differing
-/// override it drops.
-/// Binds each body override in order. A repeat of an appearance already
-/// bound to its body changes nothing and does not consume the body's
-/// override; the first override of a body replaces the body's other
-/// bindings.
 fn bind_body_overrides(
     bindings: &mut Vec<AppearanceBinding>,
     overridden: &mut BTreeSet<AppearanceTarget>,

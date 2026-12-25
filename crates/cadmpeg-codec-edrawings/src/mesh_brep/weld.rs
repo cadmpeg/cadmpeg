@@ -6,16 +6,11 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::MeshBrepError;
 
-/// Welded vertex table.
 pub(super) struct Welded {
-    /// Representative positions, numbered in order of first use.
     pub(super) positions: Vec<V3>,
-    /// Input index to welded index; [`NONE`] for unreferenced input points.
     pub(super) map: Vec<u32>,
 }
 
-/// Weld every point referenced by `triangles` to the lowest-numbered
-/// representative within `tolerance` (Euclidean), in input order.
 pub(super) fn weld(
     positions: &[V3],
     triangles: &[[u32; 3]],
@@ -42,9 +37,6 @@ pub(super) fn weld(
     })
 }
 
-/// Weld only the vertices listed in sorted ascending order in `subset`.
-/// Returns `(representatives, merged_count)` where `representatives[i]` is the
-/// original vertex index chosen for `subset[i]`.
 pub(super) fn weld_subset(
     positions: &[V3],
     subset: &[u32],

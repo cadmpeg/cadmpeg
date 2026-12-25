@@ -240,7 +240,6 @@ const UPPER_SPHERE_BODY: [u8; 33] = [
     0x18,
 ];
 
-/// A torus-or-sphere row with `body`, followed by its torus prototype.
 fn push_envelope_sphere_row(payload: &mut Vec<u8>, id: u8, body: &[u8]) {
     payload.extend_from_slice(&[id, 0x26, 4, 0x01, 0, 0]);
     payload.extend_from_slice(body);
@@ -418,7 +417,6 @@ fn append_arc_z_rail_bytes(
             buf.extend_from_slice(&val.to_be_bytes());
         }
     };
-    // id = -1 (f6), type = 15 (0f), gen_info = e2, flip = 1 (01)
     out.extend_from_slice(&[0xf6, 0x0f, 0xe2, 0x01]);
     for c in center {
         push_scalar(out, c);
@@ -430,7 +428,6 @@ fn append_arc_z_rail_bytes(
     for c in end2 {
         push_scalar(out, c);
     }
-    // t0 = 0 (0x18), t1 = pi/2 (0x12), z_vec = [0, 0, 1] (0x18, 0x18, 0x0f)
     out.extend_from_slice(&[0x18, 0x12, 0x18, 0x18, 0x0f]);
 }
 
@@ -445,7 +442,6 @@ fn positional_0x2a_ruled_srf_arc_z_decodes_and_evaluates_as_ruled_surface() {
 
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x2a, 4, 0x01, 0, 0]);
-    // Identity local_sys + height = 10
     payload.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5]);
     payload.extend_from_slice(&[0x2f, 0x24, 0x00]);
     append_arc_z_rail_bytes(

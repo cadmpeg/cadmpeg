@@ -28,15 +28,12 @@ fn decoded(source: &[u8]) -> cadmpeg_test_support::EditableDecodeResult {
         .into()
 }
 
-/// The PMI charges of a write of `source` after `edit`, and the PMI a decode
-/// of the written file states.
 fn written(
     source: &[u8],
     edit: impl FnOnce(&mut Vec<PmiAnnotation>),
 ) -> (Vec<(String, String)>, Vec<PmiAnnotation>) {
     let mut decoded = decoded(source);
     edit(&mut decoded.ir_mut().model.pmi);
-    // A PMI edit alone, or none, must not decide whether the part is replayed.
     decoded.ir_mut().geometry.bodies[0].name = Some("Renamed".into());
     let plan = SldprtCodec
         .plan(EncodeInput::new(
@@ -66,8 +63,6 @@ fn charges(losses: &[LossNote]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// What `pmi` states, without the identity a note takes from its place in the
-/// file.
 fn shown(pmi: &[PmiAnnotation]) -> Vec<(Option<&str>, &PmiDefinition)> {
     pmi.iter()
         .map(|pmi| (pmi.name.as_deref(), &pmi.definition))
@@ -81,8 +76,6 @@ fn presentation(note: &mut PmiAnnotation) -> &mut Presentation {
     presentation
 }
 
-/// Asserts that `charges` is one charge of `code` that names `named` and not
-/// `unnamed`.
 fn assert_names(charges: &[(String, String)], code: &str, named: &str, unnamed: &str) {
     let [(charged, message)] = charges else {
         panic!("one charge: {charges:?}");
