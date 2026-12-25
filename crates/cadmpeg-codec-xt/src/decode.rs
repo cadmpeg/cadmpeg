@@ -196,11 +196,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         decoded.unknowns,
         ctx,
     )?;
-    for (id, classes) in std::mem::take(&mut decoded.untyped) {
-        if source_fidelity.retained_record(id.as_str()).is_some() {
-            source_fidelity.mark_untyped(id.as_str(), classes)?;
-        }
-    }
     source_fidelity
         .annotations
         .append(std::mem::take(&mut host.attribute_annotations).build())?;
@@ -366,10 +361,6 @@ impl XtHostHooks for XtFileHost<'_> {
                 .push(XtLossCode::MetadataAttributeUnresolved.note(fact.message()));
         }
         Ok(())
-    }
-
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
     }
 
     fn retain_stream_data(

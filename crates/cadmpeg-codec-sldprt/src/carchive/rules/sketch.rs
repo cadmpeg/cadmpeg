@@ -279,6 +279,7 @@ use super::feature::{
     before_named_string, class_name_at, is_handle_block_version, FIRST_BLOCK_CONTAINER_VERSION,
 };
 use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO_HANDLE_RUN, UCS};
+use super::frame::{frame, frame_end};
 use super::refs::refblock;
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::box_plane_value_tail as value_tail;
@@ -4291,16 +4292,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             ]));
         }
         reader.expect_bytes(&[1, 0, 0, 0], "silhouette u32 1")?;
-        let fl = reader.u8()?;
-        if fl > 1 {
-            return Err(bad("silhouette flag"));
-        }
-        for _ in 0..if fl != 0 { 12 } else { 3 } {
-            reader.f64()?;
-        }
-        if reader.f64()? != 1.0 {
-            return Err(bad("silhouette scale"));
-        }
+        frame(reader, "silhouette frame")?;
         reader.expect_bytes(&[0], "silhouette u8 0")?;
         let kind = cseh_tail(reader, true)?;
         return Ok(V::List(vec![V::from(entry), V::List(first), kind]));
@@ -5492,14 +5484,7 @@ fn bend_lines(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     r.expect_bytes(&[1], "bend frame u8 1")?;
-    let full = r.u8()?;
-    if full > 1 {
-        return Err(bad("bend frame flag"));
-    }
-    let frame = f64s(r, if full != 0 { 12 } else { 3 })?;
-    if r.f64()? != 1.0 {
-        return Err(bad("bend frame scale"));
-    }
+    let frame = V::List(frame(r, "bend frame")?);
     r.expect_zeros(3, "bend frame zero bytes")?;
     let flag = r.u8()?;
     if flag > 1 {
@@ -5606,13 +5591,11 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
-    match (handle.class(), handle.value()) {
-        (Some("sgPointHandle"), _) => r.note_sketch_point(id),
-        (Some("sgLineHandle"), Some(slot)) => {
-            if let Some(slot) = slot.as_int().and_then(|slot| u16::try_from(slot).ok()) {
-                r.note_sketch_line(id, slot);
-            }
-        }
+    let slot = handle.value().and_then(V::as_int);
+    let slot = slot.and_then(|slot| u16::try_from(slot).ok());
+    match (handle.class(), slot) {
+        (Some("sgPointHandle"), slot) => r.note_sketch_point(id, slot),
+        (Some("sgLineHandle"), Some(slot)) => r.note_sketch_line(id, slot),
         _ => {}
     }
     if r.st.sk.handle_units() {
@@ -6216,14 +6199,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         }
         let bx = f64s(r, 4)?;
         let pn = f64s(r, 6)?;
-        let fl = r.u8()?;
-        if fl > 1 {
-            return Err(bad("box plane flag"));
-        }
-        f64s(r, if fl != 0 { 12 } else { 3 })?;
-        if r.f64()? != 1.0 {
-            return Err(bad("box plane scale"));
-        }
+        frame(r, "box plane")?;
         if r.st.sk.end_direction() && r.zeros(r.p, END_DIRECTION_PLANE_TAIL) {
             // An end specification's direction plane: its zero bytes, then the end
             // specification's own bytes.
@@ -6366,20 +6342,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         } else {
             r.expect_zeros(12, "mirror plane face form zero bytes")?;
         }
-        for _ in 0..4 {
-            r.f64()?;
-        }
-        let pn = f64s(r, 6)?;
-        let fl = r.u8()?;
-        if fl > 1 {
-            return Err(bad("mirror plane flag"));
-        }
-        for _ in 0..if fl != 0 { 12 } else { 3 } {
-            r.f64()?;
-        }
-        if r.f64()? != 1.0 {
-            return Err(bad("mirror plane scale"));
-        }
+        let pn = box_plane(r)?;
         r.expect_zeros(21, "mirror plane 21 zero")?;
         if let Some(k) =
             (1..=MIRROR_PLANE_PAD).find(|&k| r.st.mate && r.zeros(r.p, k) && objat(r, r.p + k))
@@ -6426,7 +6389,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             ("tail", t),
         ]));
     }
-    if referenced_frame_at(r, r.p)? {
+    if referenced_frame_at(r, r.p) {
         let plane = r.ptr(None)?;
         r.u32()?;
         planeframe(r, false)?;
@@ -6475,19 +6438,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
                 ("name", V::Str(name)),
             ]));
         }
-        for _ in 0..10 {
-            r.f64()?;
-        }
-        let fl = r.u8()?;
-        if fl > 1 {
-            return Err(bad(format!("plane flag at +{}", r.p)));
-        }
-        for _ in 0..if fl != 0 { 12 } else { 3 } {
-            r.f64()?;
-        }
-        if r.f64()? != 1.0 {
-            return Err(bad(format!("plane scale at +{}", r.p)));
-        }
+        box_plane(r)?;
         if r.zeros(r.p, CONTEXT_PLANE_SHORT_TAIL) && objat(r, r.p + CONTEXT_PLANE_SHORT_TAIL) {
             // The context plane ends with zero bytes before the next object.
             r.skip(CONTEXT_PLANE_SHORT_TAIL);
@@ -6528,14 +6479,7 @@ const PLANE_BOX_LEADS: [usize; 2] = [54, 52];
 pub(crate) fn box_plane(r: &mut Reader<'_>) -> Res<V> {
     f64s(r, 4)?;
     let pn = f64s(r, 6)?;
-    let fl = r.u8()?;
-    if fl > 1 {
-        return Err(bad("box plane flag"));
-    }
-    f64s(r, if fl != 0 { 12 } else { 3 })?;
-    if r.f64()? != 1.0 {
-        return Err(bad("box plane scale"));
-    }
+    frame(r, "box plane")?;
     Ok(pn)
 }
 
@@ -6607,8 +6551,7 @@ pub(crate) fn context_plane_box_lead(r: &Reader<'_>) -> Option<usize> {
 }
 
 pub(crate) fn box_plane_at(r: &Reader<'_>, at: usize) -> Res<bool> {
-    let flag = at + PLANE_BOX_FRAME;
-    if flag >= r.len() || r.byte(flag)? > 1 {
+    if frame_end(r, at + PLANE_BOX_FRAME).is_none() {
         return Ok(false);
     }
     for i in 0..4 {
@@ -6617,8 +6560,7 @@ pub(crate) fn box_plane_at(r: &Reader<'_>, at: usize) -> Res<bool> {
             return Ok(false);
         }
     }
-    let scale = flag + 1 + 8 * if r.byte(flag)? != 0 { 12 } else { 3 };
-    Ok(r.eq(scale, &1.0_f64.to_le_bytes()))
+    Ok(true)
 }
 const MATE_TAIL_GAP: usize = 16;
 const MATE_TAIL_STRINGS: [u8; 8] = [0xff, 0xfe, 0xff, 0, 0xff, 0xfe, 0xff, 0];
@@ -6713,24 +6655,16 @@ fn context_frame_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     {
         return None;
     }
-    let flag = r.byte(flag_at).ok()?;
-    if flag > 1 {
-        return None;
-    }
-    let scale = flag_at + 1 + 8 * if flag == 1 { 12 } else { 3 };
-    if r.pf64(scale).ok()? != 1.0 {
-        return None;
-    }
-    let words = if r.eq(scale + 8, &[0, 1, 0]) {
+    let first = frame_end(r, flag_at)?;
+    let words = if r.eq(first, &SECOND_FRAME_LEAD) {
         // A second frame, then a zero byte.
-        let flag = r.byte(scale + 8 + 3).ok().filter(|&flag| flag <= 1)?;
-        let second = scale + 8 + 4 + 8 * if flag == 1 { 12 } else { 3 };
-        if r.pf64(second).ok()? != 1.0 || !r.zeros(second + 8, 1) {
+        let second = frame_end(r, first + SECOND_FRAME_LEAD.len())?;
+        if !r.zeros(second, 1) {
             return None;
         }
-        second + 8 + 1
-    } else if r.zeros(scale + 8, 3) {
-        scale + 8 + 3
+        second + 1
+    } else if r.zeros(first, 3) {
+        first + 3
     } else {
         return None;
     };
@@ -6803,39 +6737,14 @@ fn plane_value_tail_at(r: &Reader<'_>, at: usize) -> bool {
 
 const SECOND_FRAME_LEAD: [u8; 3] = [0, 1, 0];
 
-/// Whether a second frame starts at `at`: `00 01 00`, a flag byte and its
-/// f64 values, then f64 `1`.
-fn second_frame_at(r: &Reader<'_>, at: usize) -> Res<bool> {
-    let flag = at + SECOND_FRAME_LEAD.len();
-    if !r.eq(at, &SECOND_FRAME_LEAD) || flag >= r.len() || r.byte(flag)? > 1 {
-        return Ok(false);
-    }
-    let scale = flag + 1 + 8 * if r.byte(flag)? != 0 { 12 } else { 3 };
-    Ok(r.eq(scale, &1.0_f64.to_le_bytes()))
+/// Whether a second frame starts at `at`: `00 01 00` and a flagged frame.
+fn second_frame_at(r: &Reader<'_>, at: usize) -> bool {
+    r.eq(at, &SECOND_FRAME_LEAD) && frame_end(r, at + SECOND_FRAME_LEAD.len()).is_some()
 }
 
-/// Whether a back-reference to a plane, a u32 and a plane frame (a flag byte,
-/// twelve or three f64 and f64 `1`) start at `at`.
-fn referenced_frame_at(r: &Reader<'_>, at: usize) -> Res<bool> {
-    let w = r.pu16(at)?;
-    let flag = at + 6;
-    if w == 0 || w & 0x8000 != 0 || flag >= r.len() || r.byte(flag)? > 1 {
-        return Ok(false);
-    }
-    let scale = flag + 1 + 8 * if r.byte(flag)? != 0 { 12 } else { 3 };
-    Ok(r.eq(scale, &1.0_f64.to_le_bytes()))
-}
-
-/// Whether a plane frame (a flag byte `0` or `1`, three or twelve f64 and f64 `1`) starts at `at`.
-fn frame_scale_at(r: &Reader<'_>, at: usize) -> bool {
-    let Ok(flag) = r.byte(at) else {
-        return false;
-    };
-    flag <= 1
-        && r.eq(
-            at + 1 + 8 * if flag != 0 { 12 } else { 3 },
-            &1.0_f64.to_le_bytes(),
-        )
+/// Whether a back-reference to a plane, a u32 and a flagged frame start at `at`.
+fn referenced_frame_at(r: &Reader<'_>, at: usize) -> bool {
+    r.pu16(at).is_ok_and(|w| w != 0 && w & 0x8000 == 0) && frame_end(r, at + 6).is_some()
 }
 
 pub(crate) fn planeframe(r: &mut Reader<'_>, short: bool) -> Res<V> {
@@ -6845,22 +6754,12 @@ pub(crate) fn planeframe(r: &mut Reader<'_>, short: bool) -> Res<V> {
         // A transform head (u32 `1` and words), the component transforms and the face geometry.
         return super::feature::component_transform::component_transforms(r);
     }
-    if r.eq(r.p, &[1, 0]) && !frame_scale_at(r, r.p) && frame_scale_at(r, r.p + 2) {
+    if r.eq(r.p, &[1, 0]) && frame_end(r, r.p).is_none() && frame_end(r, r.p + 2).is_some() {
         // u16 `1` before the flag byte, as the second frame writes it.
         r.skip(2);
     }
-    let fl = r.u8()?;
-    if fl > 1 {
-        return Err(bad(format!("plane flag at +{}", r.p)));
-    }
-    for _ in 0..if fl != 0 { 12 } else { 3 } {
-        r.f64()?;
-    }
-    let scale = r.f64()?;
-    if scale != 1.0 {
-        return Err(bad(format!("plane scale at {}", r.p)));
-    }
-    if second_frame_at(r, r.p)? {
+    frame(r, "plane frame")?;
+    if second_frame_at(r, r.p) {
         r.skip(SECOND_FRAME_LEAD.len());
         return planeframe(r, short);
     }
@@ -7074,7 +6973,7 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..h {
         r.ptr(None)?;
     }
-    r.u32()?;
+    let contour = r.u32()?;
     let pairs = r.u32()?;
     if pairs > CHAIN_PAIRS {
         return Err(bad(format!("chain pair count at +{}", r.p)));
@@ -7088,7 +6987,11 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad(format!("chain flag at +{}", r.p)));
     }
     let list = ids.iter().copied().map(V::from).collect();
-    r.sketch_chains.push((r.p, ids));
+    r.sketch_chains.push(crate::carchive::reader::SketchChain {
+        end: r.p,
+        contour,
+        curves: ids,
+    });
     Ok(V::List(list))
 }
 
@@ -8277,8 +8180,10 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
         && r.eq(r.p + 4, &COMP_PROFILE_CHOOSER_HEAD)
         && objat(r, r.p + 4 + COMP_PROFILE_CHOOSER_HEAD.len())
     {
+        let contour = r.pu32(r.p)?;
         r.skip(4 + COMP_PROFILE_CHOOSER_HEAD.len());
         chooser = r.ptr(Some(&["moContourChooser_c"]))?;
+        r.note_contour(contour);
         let Some(j) = r.find(&M12345[..8], r.p, r.p + COMP_PROFILE_CHOOSER_REACH) else {
             if let Some(next) = (r.p..r.p + COMP_PROFILE_CHOOSER_REACH)
                 .find(|&q| objat(r, q))

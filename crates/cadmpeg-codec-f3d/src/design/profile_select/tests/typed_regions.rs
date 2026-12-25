@@ -403,3 +403,142 @@ fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
     assert_eq!(sketch, sketch_id);
     assert!(named.contains(entities[0].id()));
 }
+
+fn typed_region_scope(
+    regions: &[serde_json::Value],
+) -> crate::records::feature::scope::DesignParameterScope {
+    use crate::records::feature::scope::{
+        DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+    };
+    let operand: DesignSketchProfileOperand = cadmpeg_core::serde_erase::json::from_value(
+        cadmpeg_core::json!({
+            "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
+            "class_tag": "343", "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
+            "asset_id_offset": 20, "entity_id": "Sketch_42", "entity_suffix": 42,
+            "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
+            "region_selection": {
+                "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
+                "regions": regions,
+                "companion_class_tag": "260", "companion_byte_offset": 700,
+            }
+        }),
+    )
+    .unwrap();
+    let mut scope = DesignParameterScope::empty(
+        "stream:scope#7",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: Some(operand),
+            ..Default::default()
+        })),
+        7,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 124;
+            draft.paired_byte_offset = 124;
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.previous_history_state_id_offset = Some(78);
+        })
+        .unwrap();
+    scope
+}
+
+fn bind_typed_region(
+    shapes: &[(u64, SketchGeometry)],
+    profile: &[u64],
+    states: Vec<crate::test_support::history::State>,
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    travel: Option<crate::design::extrude_travel::TravelSides>,
+    linear_tolerance: f64,
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    use crate::design::profile_select::{
+        bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+    };
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+
+    let placements = [placement()];
+    let sketch_id = neutral_sketch_id(&placements[0]);
+    let curves = (1..)
+        .zip(shapes)
+        .map(|(record, (id, _))| stream_sketch_curve(record, *id, 0))
+        .collect::<Vec<_>>();
+    let entities = shapes
+        .iter()
+        .map(|(id, geometry)| {
+            SketchEntity::new(
+                neutral_sketch_curve_id(&sketch_id, *id, 0),
+                sketch_id.clone(),
+                geometry.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let sketches = [Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        native_ref: None,
+        frame: crate::design::test_support::sketch_frame(),
+        origin: None,
+        profiles: vec![profile
+            .iter()
+            .map(|id| SketchEntityUse {
+                entity: neutral_sketch_curve_id(&sketch_id, *id, 0),
+                reversed: false,
+            })
+            .collect()],
+    }];
+    let histories = [crate::test_support::history::history(
+        "stream:history".into(),
+        0,
+        None,
+        false,
+        states,
+    )];
+    let mut extrusion = crate::test_support::extrusion::new_body(
+        scope,
+        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)),
+    );
+    if let Some(sides) = travel {
+        extrusion.travel.sides = sides;
+    }
+    let work = ProfileGeometryWork::new();
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        bind_extrude_profile_selections(
+            std::slice::from_mut(&mut extrusion),
+            &ExtrudeBindInputs {
+                groups: &[],
+                members: &[],
+                sketches: &sketches,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    groups: &[],
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &placements,
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &histories,
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: &work,
+                    ctx,
+                },
+            },
+        )
+    })
+    .unwrap();
+    (extrusion.profile, extrusion.inferred, losses)
+}

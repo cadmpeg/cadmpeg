@@ -13,6 +13,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
@@ -317,23 +318,19 @@ fn from_kernel(
         cadmpeg_ir::products::ExternalDocument::default(),
     )?;
     if let Some((history, autograph)) = history {
-        match crate::design::project(ctx, &mut ir, history, autograph, &root, &mut body.losses) {
-            Ok(derived) => {
-                let annotations = std::mem::take(&mut source_fidelity.annotations);
-                let mut annotations = AnnotationBuilder::resume(annotations);
-                for (feature, field) in derived {
-                    annotations.derived_field(&feature, field);
-                }
-                source_fidelity.annotations = annotations.build();
-            }
-            Err(CodecError::Malformed(reason)) => {
-                let message =
-                    format!("the feature history is not projected into the design layer: {reason}");
-                body.losses
-                    .push(AlibreLossCode::HistoryStreamUnread.note(message));
-            }
-            Err(error) => return Err(error),
+        let derived = project_layer(
+            ctx,
+            &cadmpeg_ir::codec_id!("alibre"),
+            &mut ir,
+            &mut body.losses,
+            |ir, losses| crate::design::project(ctx, ir, history, autograph, &root, losses),
+        )?;
+        let mut annotations =
+            AnnotationBuilder::resume(std::mem::take(&mut source_fidelity.annotations));
+        for (feature, field) in derived.into_iter().flatten() {
+            annotations.derived_field(&feature, field);
         }
+        source_fidelity.annotations = annotations.build();
     }
     Ok(Decoded {
         ir,

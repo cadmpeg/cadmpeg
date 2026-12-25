@@ -158,37 +158,6 @@ fn profile_sketch_source() -> Vec<u8> {
 }
 
 #[track_caller]
-fn assert_record_refuses_retained_limit(
-    native: &crate::native::SldprtNative,
-    arena: &str,
-    needed: usize,
-) {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
-    let row = super::SLDPRT_FAMILIES
-        .iter()
-        .find(|row| row.arena == arena)
-        .unwrap();
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    let error = (row.emit)(&limited, native, row, &mut namespace).unwrap_err();
-    assert!(matches!(
-        cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"
-    ));
-
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    (row.emit)(&service, native, row, &mut namespace).unwrap();
-    assert_eq!(namespace.arenas()[row.arena].len(), 1);
-}
-
-#[track_caller]
 fn load_error(namespace: &cadmpeg_ir::NativeNamespace) -> String {
     crate::test_support::native::load_under(
         namespace,
@@ -311,15 +280,6 @@ fn native_history_borrowed_view_matches_cleared_record_json_bytes() {
 }
 
 #[test]
-fn native_history_record_refuses_retained_limit() {
-    let native = decoded_native(sldprt_with_body_and_history(&triangle_body()));
-    let needed = json::to_vec(&super::HistoryArenaView(&native.feature_histories[0]))
-        .unwrap()
-        .len();
-    assert_record_refuses_retained_limit(&native, "feature_histories", needed);
-}
-
-#[test]
 fn native_lane_borrowed_view_matches_cleared_record_json_bytes() {
     let native = decoded_native(sldprt_with_body_and_resolved_features(
         &triangle_body(),
@@ -342,18 +302,6 @@ fn native_lane_borrowed_view_matches_cleared_record_json_bytes() {
         json::to_vec(&super::LaneArenaView(lane)).unwrap(),
         json::to_vec(&cleared).unwrap()
     );
-}
-
-#[test]
-fn native_lane_record_refuses_retained_limit() {
-    let native = decoded_native(sldprt_with_body_and_resolved_features(
-        &triangle_body(),
-        &[0, 1],
-    ));
-    let needed = json::to_vec(&super::LaneArenaView(&native.feature_input_lanes[0]))
-        .unwrap()
-        .len();
-    assert_record_refuses_retained_limit(&native, "feature_input_lanes", needed);
 }
 
 #[test]

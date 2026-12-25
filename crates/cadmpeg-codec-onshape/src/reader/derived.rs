@@ -494,7 +494,7 @@ pub(super) fn map(
         .geometry
         .bodies
         .iter()
-        .filter(|body| super::assembly::id_qualifier(body.id.as_str()).is_none())
+        .filter(|body| cadmpeg_ir::ids::component::key(body.id.as_str()).is_none())
         .collect();
     if made.len() != source_bodies.len() {
         return Err(

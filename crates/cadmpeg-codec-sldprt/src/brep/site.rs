@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
@@ -77,7 +78,7 @@ pub(crate) struct Stats {
     pub(crate) ambiguous_pcurve_parameters: usize,
     pub(crate) marker_conflict_edges: usize,
     pub(crate) off_surface_nurbs_pcurves: usize,
-    pub(crate) surface_solver_capped: crate::loss::NamedCount,
+    pub(crate) surface_solver_capped: NamedCount,
     pub(crate) synthetic_body_grouping: bool,
     pub(crate) derived_kind: DerivedKind,
 }

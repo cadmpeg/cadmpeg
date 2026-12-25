@@ -10,7 +10,6 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_core::CodecError;
@@ -235,7 +234,7 @@ fn decode_over_routes(
     let mut matched = crate::dialect::classify(&scan)?;
 
     if ctx.container_only() {
-        let (ir, annotations, unknowns, untyped) = build_metadata_fallback(ctx, &scan)?;
+        let (ir, annotations, unknowns) = build_metadata_fallback(ctx, &scan)?;
         let mut report = build_container_report(&scan);
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         return decode_result(
@@ -245,7 +244,7 @@ fn decode_over_routes(
             ir,
             report,
             None,
-            (annotations, unknowns, untyped, Vec::new()),
+            (annotations, unknowns, Vec::new()),
         );
     }
 
@@ -296,7 +295,6 @@ fn decode_over_routes(
                     annotations: out.annotations,
                     unknowns: out.unknowns,
                     given_up: out.given_up,
-                    untyped: BTreeSet::new(),
                     admitted_model_entities: out.admitted_model_entities,
                     standard_face_population,
                     face_families: out.face_families,
@@ -318,7 +316,7 @@ fn decode_over_routes(
         }
     }
 
-    let (ir, annotations, unknowns, untyped) = build_metadata_fallback(ctx, &scan)?;
+    let (ir, annotations, unknowns) = build_metadata_fallback(ctx, &scan)?;
     let report = build_container_report(&scan);
     finish_decode(
         ctx,
@@ -331,7 +329,6 @@ fn decode_over_routes(
             annotations,
             unknowns,
             given_up: Vec::new(),
-            untyped,
             admitted_model_entities: 0,
             standard_face_population: false,
             face_families: crate::face_family::FaceFamilies::default(),
@@ -471,7 +468,6 @@ struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
     annotations: Annotations,
     unknowns: Vec<UnknownRecord>,
     given_up: Vec<GivenUpPart>,
-    untyped: BTreeSet<ArenaClass>,
     admitted_model_entities: u64,
     standard_face_population: bool,
     face_families: crate::face_family::FaceFamilies,
@@ -492,7 +488,6 @@ fn finish_decode(
         mut annotations,
         unknowns,
         mut given_up,
-        untyped,
         mut admitted_model_entities,
         standard_face_population,
         face_families,
@@ -2595,7 +2590,7 @@ fn finish_decode(
         ir,
         report,
         structure.as_ref(),
-        (annotations, unknowns, untyped, given_up),
+        (annotations, unknowns, given_up),
     )?;
     decoded.body.notes.extend(omitted);
     Ok(decoded)
@@ -2740,14 +2735,9 @@ fn decode_result(
     mut ir: CadIr,
     mut body: DecodeBody,
     structure: Option<&Structure>,
-    retained: (
-        Annotations,
-        Vec<UnknownRecord>,
-        BTreeSet<ArenaClass>,
-        Vec<GivenUpPart>,
-    ),
+    retained: (Annotations, Vec<UnknownRecord>, Vec<GivenUpPart>),
 ) -> Result<Decoded, CodecError> {
-    let (mut annotations, unknowns, untyped, given_up) = retained;
+    let (mut annotations, unknowns, given_up) = retained;
     let provenance = std::mem::take(&mut annotations.provenance);
     let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations);
     if let (Some(main), Some(brep)) = (scan.main_data_stream(), scan.brep.as_ref()) {
@@ -2829,16 +2819,7 @@ fn decode_result(
     }
     let mut source_fidelity =
         SourceFidelity::with_annotations(annotations, Sha256Digest::digest(&scan.data));
-    let ids = unknowns
-        .iter()
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
     source_fidelity.attach_native_unknown_records(&mut ir, "catia", unknowns, ctx)?;
-    if !untyped.is_empty() {
-        for id in &ids {
-            source_fidelity.mark_untyped(id.as_str(), untyped.iter().copied())?;
-        }
-    }
     body.losses.extend(GivenUpPart::commit_all(
         given_up,
         ctx,

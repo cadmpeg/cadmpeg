@@ -375,6 +375,33 @@ fn sketches_share_a_plane_only_where_the_source_names_the_same_support() {
     );
 }
 
+/// A container can place its origin planes, so the stated frame says where the
+/// named plane lies.
+#[test]
+fn a_plane_of_a_container_is_placed_by_the_stated_frame() {
+    let on_container = || {
+        let ir = scoped_cube();
+        let Some(Container::Ordered { id, .. }) = ir.design.containers.first() else {
+            panic!("the cube's timeline");
+        };
+        picked(PickTarget::Principal {
+            entity: PrincipalEntity::XyPlane,
+            container: Some(id.clone()),
+        })
+    };
+    for (height, planes) in [(0.0, 0), (10.0, 1)] {
+        let placed = frame([0.0, 0.0, height], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let ir = with(
+            Vec::new(),
+            vec![rectangle("top", on_container(), placed.clone(), true)],
+        );
+        let (report, decoded) = write(&ir);
+        assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
+        assert_points(&ir, &decoded, "top", &placed);
+        assert_eq!(datum_planes(&decoded).len(), planes, "{height}");
+    }
+}
+
 #[test]
 fn each_origin_plane_family_offsets_along_its_normal() {
     let front = frame([0.0, 7.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
