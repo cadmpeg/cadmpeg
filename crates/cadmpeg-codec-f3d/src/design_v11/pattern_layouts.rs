@@ -556,7 +556,11 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     "the plane group of the mirror names the component that holds the work plane, and its placement is not read; the plane is read in the frame of the mirror's own component",
                 );
             }
-            (source.read.datum(plane), resolved)
+            let mut pick = source.read.datum(plane);
+            if let (Some(pick), Some(_)) = (&mut pick, elsewhere) {
+                pick.context = source.read.datum_context(plane, source.component);
+            }
+            (pick, resolved)
         }
         None => {
             let record = stored
@@ -573,7 +577,12 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     );
                 }
             }
-            if let Some(plane) = &resolved {
+            let named = source
+                .read
+                .origin_plane_elsewhere(source.scope, record, source.component);
+            if let Some(named) = named {
+                pick = named;
+            } else if let Some(plane) = &resolved {
                 pick.witness = Some(Witness {
                     point: Some(plane.origin),
                     direction: Some(plane.normal),
