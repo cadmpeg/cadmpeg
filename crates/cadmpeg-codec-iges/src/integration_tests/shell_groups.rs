@@ -38,8 +38,6 @@ fn strip() -> CadIr {
     ir
 }
 
-/// Puts the face `face` on a copy of its plane under a uniform scale about the
-/// origin. The writer writes no face on that placed surface, so it drops it.
 fn scale_surface_of(ir: &mut CadIr, face: usize) {
     let scaled = ir.geometry.faces[face].surface.clone();
     let surface = ir
@@ -62,7 +60,6 @@ fn scale_surface_of(ir: &mut CadIr, face: usize) {
     ));
 }
 
-/// The corners of the cube from `low` to `high` along each axis.
 fn cube_corners(low: f64, high: f64) -> [[f64; 3]; 8] {
     [
         [low, low, low],
@@ -76,7 +73,6 @@ fn cube_corners(low: f64, high: f64) -> [[f64; 3]; 8] {
     ]
 }
 
-/// Moves the faces from `first` on to a second shell of the one region.
 fn split_shell(ir: &mut CadIr, first: usize) {
     let kept = ir.geometry.shells[0].id.clone();
     let added = ShellId::try_from("test:brep:shell#second".to_owned()).expect("a shell id");
@@ -93,8 +89,6 @@ fn split_shell(ir: &mut CadIr, first: usize) {
     }
 }
 
-/// A cube of side 4 about the origin with a cubic cavity of side 2, whose
-/// faces are the second shell of the one region.
 fn hollow_cube() -> CadIr {
     let corners = [cube_corners(-2.0, 2.0), cube_corners(-1.0, 1.0)].concat();
     let mut ir = polyhedron(
@@ -199,7 +193,6 @@ fn a_hollow_solid_that_loses_a_face_is_written_as_one_shell_for_each_of_its_shel
 
 #[test]
 fn shells_of_one_sheet_that_share_an_edge_are_written_as_one_shell() {
-    // Two squares that meet along one edge, each in a shell of its own.
     let mut ir = polyhedron(
         &[
             [0.0, 0.0, 0.0],

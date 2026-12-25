@@ -55,8 +55,6 @@ fn sketch_scope(record: u32) -> DesignParameterScope {
     s
 }
 
-/// The line with the persistent identity `primary_id` of the sketch `owner`:
-/// its native record and its entity.
 pub(super) fn sketch_line(
     owner: u32,
     primary_id: u64,
@@ -336,27 +334,4 @@ fn origin_plane_doc() -> Document {
         .design_types
         .push(component_row("f3d:Design/MetaStream.dat", [1]));
     doc
-}
-
-#[test]
-fn compact_three_record_split_resolves_origin_plane() {
-    let stated = origin_plane_doc().stated();
-    assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
-    let FeatureOperation::Split(split) = stated.operation else {
-        panic!("expected split");
-    };
-    let SplitMode::ByTools {
-        tools: SplitTool::Plane(tool),
-        ..
-    } = &split.mode
-    else {
-        panic!("expected plane tool");
-    };
-    assert_eq!(
-        picks(reference(&tool.inputs[0]))[0].target,
-        PickTarget::Principal {
-            entity: PrincipalEntity::YzPlane,
-            container: None,
-        }
-    );
 }

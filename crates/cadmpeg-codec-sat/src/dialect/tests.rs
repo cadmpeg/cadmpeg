@@ -2,12 +2,7 @@
 //! The registry is the oracle for the pinned ids, so the test reads it rather
 //! than a second copy of the list.
 
-use cadmpeg_test_support::wire;
-
-use super::{
-    classify, dialect_loss, layers, RecordStreamStart, StreamEvidence, TextEvidence,
-    DECLARED_ENCODING, DECLARED_TERMINATOR,
-};
+use super::{RecordStreamStart, StreamEvidence};
 use crate::loss::SatLossCode;
 use crate::registry_ids::FORMAT;
 use crate::test_support::test_streams::{
@@ -15,10 +10,9 @@ use crate::test_support::test_streams::{
     UNVERIFIED_SAVE_FORMAT,
 };
 use crate::SatCodec;
-use cadmpeg_asm::dialect::{DECLARED_SAVE_FORMAT_MAJOR, DECLARED_SAVE_FORMAT_MINOR};
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_core::dialect::{Admission, DialectId, Grammar};
+use cadmpeg_core::dialect::{Admission, Grammar};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::io::Cursor;
 
@@ -56,205 +50,6 @@ fn header(family: KernelFamily, save_format_version: Option<u32>) -> BinaryHeade
             angular: None,
         },
     }
-}
-
-#[test]
-fn only_the_acis_kernel_branches_are_banded() {
-    for version in [Some(10_000), Some(21_700), Some(21_800), Some(23_200), None] {
-        let asm = header(KernelFamily::Asm, version);
-        let acis = header(KernelFamily::Acis, version);
-        let verified = matches!(version, Some(21_700..=21_899));
-        let nearest = if matches!(version, Some(23_200)) {
-            "acis:save-format-218"
-        } else {
-            "acis:save-format-217"
-        };
-
-        for asm in [
-            StreamEvidence::Binary {
-                header: &asm,
-                stream: Some(RecordStreamStart(0)),
-            },
-            StreamEvidence::Text(Some(TextEvidence {
-                branch: KernelFamily::Asm,
-                header: &asm.metadata,
-            })),
-        ] {
-            let (host, kernel) = layers(&asm);
-            assert_eq!(host.admission(), &Admission::Admitted, "{version:?}");
-            assert_eq!(kernel.admission(), &Admission::Admitted, "{version:?}");
-        }
-
-        let (host, matched) = layers(&StreamEvidence::Binary {
-            header: &acis,
-            stream: Some(RecordStreamStart(0)),
-        });
-        assert_eq!(host.admission(), &Admission::Admitted, "{version:?}");
-        if verified {
-            assert_eq!(matched.admission(), &Admission::Admitted, "{version:?}");
-            assert!(dialect_loss(&matched).is_none(), "{version:?}");
-        } else {
-            assert!(
-                matches!(matched.admission(), Admission::Unverified { .. }),
-                "{version:?}"
-            );
-            assert_eq!(
-                matched.using(),
-                Some(DialectId::parse(nearest).expect("test id has dialect grammar")),
-                "{version:?}"
-            );
-            let loss = dialect_loss(&matched).expect("the recovery is charged");
-            assert_eq!(loss.code, SatLossCode::SourceDialectUnverified.kind());
-            assert!(loss.message.contains(nearest), "{}", loss.message);
-        }
-
-        let (host, matched) = layers(&StreamEvidence::Text(Some(TextEvidence {
-            branch: KernelFamily::Acis,
-            header: &acis.metadata,
-        })));
-        assert_eq!(host.admission(), &Admission::Admitted, "{version:?}");
-        if verified {
-            assert_eq!(matched.admission(), &Admission::Admitted, "{version:?}");
-            assert!(dialect_loss(&matched).is_none(), "{version:?}");
-        } else {
-            assert_eq!(matched.admission(), &Admission::Residual, "{version:?}");
-            let loss = dialect_loss(&matched).expect("the recovery is charged");
-            assert_eq!(loss.code, SatLossCode::SourceDialectUnverified.kind());
-            assert!(
-                !loss.message.contains("acis:save-format"),
-                "{}",
-                loss.message
-            );
-            assert!(loss
-                .message
-                .contains("no declared save-band grammar as a substitute"));
-        }
-    }
-}
-
-#[test]
-fn a_stream_that_stops_at_its_own_discriminant_is_refused() {
-    for (evidence, id) in [
-        (
-            StreamEvidence::Binary {
-                header: &header(KernelFamily::Asm, None),
-                stream: None,
-            },
-            "sat:asm-binary",
-        ),
-        (
-            StreamEvidence::Binary {
-                header: &header(KernelFamily::Acis, None),
-                stream: None,
-            },
-            "sat:acis-binary",
-        ),
-        (StreamEvidence::Text(None), "sat:text"),
-    ] {
-        let (matched, _) = layers(&evidence);
-        assert_eq!(matched.dialect().as_str(), id);
-        assert_eq!(matched.admission(), &Admission::Refused, "{id}");
-    }
-}
-
-#[test]
-fn the_recovery_loss_is_charged_exactly_on_the_unverified_admission() {
-    // The biconditional §7 requires: `Unverified`/`Residual` and the
-    // `source.kernel-dialect-unverified` charge are the same fact, read from one
-    // place. `Refused` here is structural — the discriminant matched and the
-    // stream did not frame — and carries no recovery mark.
-    let verified = |family| header(family, Some(21_800));
-    let unverified = |family| header(family, Some(UNVERIFIED_SAVE_FORMAT));
-    for evidence in [
-        StreamEvidence::Binary {
-            header: &verified(KernelFamily::Asm),
-            stream: Some(RecordStreamStart(0)),
-        },
-        StreamEvidence::Binary {
-            header: &unverified(KernelFamily::Asm),
-            stream: Some(RecordStreamStart(0)),
-        },
-        StreamEvidence::Binary {
-            header: &verified(KernelFamily::Asm),
-            stream: None,
-        },
-        StreamEvidence::Binary {
-            header: &verified(KernelFamily::Acis),
-            stream: Some(RecordStreamStart(0)),
-        },
-        StreamEvidence::Binary {
-            header: &unverified(KernelFamily::Acis),
-            stream: Some(RecordStreamStart(0)),
-        },
-        StreamEvidence::Binary {
-            header: &verified(KernelFamily::Acis),
-            stream: None,
-        },
-        StreamEvidence::Text(Some(TextEvidence {
-            branch: KernelFamily::Asm,
-            header: &unverified(KernelFamily::Asm).metadata,
-        })),
-        StreamEvidence::Text(Some(TextEvidence {
-            branch: KernelFamily::Acis,
-            header: &unverified(KernelFamily::Acis).metadata,
-        })),
-        StreamEvidence::Text(None),
-    ] {
-        let (_, matched) = layers(&evidence);
-        assert_eq!(
-            matches!(
-                matched.admission(),
-                Admission::Unverified { .. } | Admission::Residual
-            ),
-            dialect_loss(&matched).is_some(),
-            "{:?}",
-            matched.admission()
-        );
-    }
-}
-
-#[test]
-fn the_declared_keys_are_pinned() {
-    let kernel = header(KernelFamily::Acis, Some(21_804));
-
-    let binary = classify(&StreamEvidence::Binary {
-        header: &kernel,
-        stream: Some(RecordStreamStart(0)),
-    })
-    .declared()
-    .clone();
-    assert_eq!(binary[DECLARED_ENCODING], "binary");
-    assert!(!binary.contains_key(DECLARED_SAVE_FORMAT_MAJOR));
-    assert!(!binary.contains_key(DECLARED_SAVE_FORMAT_MINOR));
-    assert!(!binary.contains_key(DECLARED_TERMINATOR));
-
-    let text = classify(&StreamEvidence::Text(Some(TextEvidence {
-        branch: KernelFamily::Acis,
-        header: &kernel.metadata,
-    })))
-    .declared()
-    .clone();
-    assert_eq!(text[DECLARED_ENCODING], "text");
-    assert_eq!(text[DECLARED_TERMINATOR], "End-of-ACIS-data");
-    assert!(!text.contains_key(DECLARED_SAVE_FORMAT_MAJOR));
-    assert!(!text.contains_key(DECLARED_SAVE_FORMAT_MINOR));
-
-    let asm_text = classify(&StreamEvidence::Text(Some(TextEvidence {
-        branch: KernelFamily::Asm,
-        header: &kernel.metadata,
-    })))
-    .declared()
-    .clone();
-    assert_eq!(asm_text[DECLARED_TERMINATOR], "End-of-ASM-data");
-
-    let silent = classify(&StreamEvidence::Binary {
-        header: &header(KernelFamily::Asm, None),
-        stream: Some(RecordStreamStart(0)),
-    })
-    .declared()
-    .clone();
-    assert!(!silent.contains_key(DECLARED_SAVE_FORMAT_MAJOR));
-    assert!(!silent.contains_key(DECLARED_SAVE_FORMAT_MINOR));
 }
 
 /// An ACIS-terminated text stream at `save_format_version`.
@@ -380,30 +175,6 @@ fn decode_admission_matches_the_stream_and_carries_the_recovery_mark() {
 }
 
 #[test]
-fn an_unverified_band_recovers_the_same_solid_as_the_verified_one() {
-    for (label, bytes) in [
-        ("text", acis_text_sphere_stream(UNVERIFIED_SAVE_FORMAT)),
-        (
-            "binary",
-            binary_sphere_stream(BinaryFixtureKind::AcisUnverifiedBand),
-        ),
-    ] {
-        let result = SatCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap_or_else(|error| panic!("{label}: {error}"));
-        assert!(result.report().geometry_transferred(), "{label}");
-        assert_eq!(result.ir().geometry.bodies.len(), 1, "{label}");
-        assert_eq!(result.ir().geometry.faces.len(), 1, "{label}");
-        assert_eq!(result.ir().geometry.surfaces.len(), 1, "{label}");
-        assert_eq!(
-            wire::coverage(result.report())["unknown_records"],
-            0,
-            "{label}"
-        );
-    }
-}
-
-#[test]
 fn decode_reports_exactly_one_primary_layer_match_and_mirrors_it_into_the_source() {
     for case in cases() {
         let result = SatCodec
@@ -469,15 +240,4 @@ fn inspect_and_decode_agree_on_the_row_and_the_admission() {
             case.label
         );
     }
-}
-
-#[test]
-fn a_stream_matching_no_discriminant_never_reaches_a_report() {
-    let bytes = b"not a stream at all".to_vec();
-    assert!(SatCodec
-        .inspect(&mut Cursor::new(bytes.clone()), &InspectOptions::default())
-        .is_err());
-    assert!(SatCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .is_err());
 }

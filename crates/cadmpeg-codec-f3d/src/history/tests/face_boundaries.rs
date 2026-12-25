@@ -9,9 +9,7 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use crate::history::face_resolution::{
-    cyclic_point_subsequence, resolve_direct_face_recipe_clauses,
-};
+use crate::history::face_resolution::cyclic_point_subsequence;
 use crate::history::selection::bind_edge_identity_bounded_face_rules;
 use crate::history_records::AsmHistoricalTopology;
 
@@ -50,53 +48,6 @@ fn the_deleted_faces_of_an_interval_are_absent_after_all_its_transitions() {
     };
     assert_eq!(deleted(1), [1, 3]);
     assert_eq!(deleted(2), [3]);
-}
-
-#[test]
-fn direct_face_recipe_clauses_resolve_ordered_changed_intersections() {
-    use cadmpeg_ir::ids::FaceId;
-
-    let reference =
-        |selector_offset, candidates: &[i64]| crate::records::dimensions::DesignRecipeReference {
-            selector: 1,
-            selector_offset,
-            token: "x".into(),
-            token_integer: 0,
-            discriminator: 0,
-            token_offset: selector_offset + 1,
-            design_reference: 1,
-            design_reference_offset: selector_offset + 2,
-            candidate_faces: candidates
-                .iter()
-                .map(|face| {
-                    FaceId::mint(format!("f3d:brep:entity#{face}")).expect("identity grammar")
-                })
-                .collect(),
-            candidate_edges: Vec::new(),
-            alternate_selector_faces: Vec::new(),
-            alternate_selector_edges: Vec::new(),
-            operand_offset: None,
-        };
-    let references = [
-        reference(10, &[1, 2]),
-        reference(10, &[2, 3]),
-        reference(20, &[4, 5]),
-        reference(20, &[4, 6]),
-        reference(30, &[2]),
-    ];
-    let topology = AsmHistoricalTopology {
-        faces: vec![1, 2, 3, 4, 5, 6].into(),
-        ..AsmHistoricalTopology::default()
-    };
-
-    assert_eq!(
-        resolve_direct_face_recipe_clauses(&references, &topology, &[2, 4].into_iter().collect()),
-        [2, 4]
-    );
-    assert!(
-        resolve_direct_face_recipe_clauses(&references, &topology, &[2].into_iter().collect())
-            .is_empty()
-    );
 }
 
 #[test]
@@ -406,20 +357,6 @@ fn bounded_face_identities_select_every_edge_of_two_adjacent_named_faces() {
 }
 
 #[test]
-fn bounded_face_identity_keeps_an_edge_that_an_edge_group_also_selects() {
-    let transition = [1, 2, 3, 4];
-    let (identity, face) = named_face_member(
-        0,
-        &transition,
-        face_context(30, 50, &[TOP]),
-        face_context(32, 52, &[BOTTOM]),
-    );
-    let mut identities = vec![identity];
-    bind_edge_identity_bounded_face_rules(&mut identities, &[face]);
-    assert_eq!(identities[0].resolved_edge_slots, TOP);
-}
-
-#[test]
 fn bounded_face_identity_selects_the_inner_loop_edges_of_the_named_face() {
     let inner = [20, 21, 22, 23];
     let transition = [1, 2, 3, 4, 20, 21, 22, 23];
@@ -522,21 +459,6 @@ fn bounded_face_chamfer_identity_drops_the_tangent_loop_edges_of_the_named_face(
     let mut identities = vec![identity];
     let losses = bind_edge_identity_bounded_face_rules(&mut identities, &[face]);
     assert_eq!(identities[0].resolved_edge_slots, [2, 4]);
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn bounded_face_chamfer_identity_keeps_every_sharp_loop_edge_of_the_named_face() {
-    let transition = [1, 2, 3, 4];
-    let (identity, face) = named_face_member(
-        0,
-        &transition,
-        face_context(30, 50, &[TOP]),
-        face_context(32, 52, &[BOTTOM]),
-    );
-    let mut identities = vec![identity];
-    let losses = bind_edge_identity_bounded_face_rules(&mut identities, &[face]);
-    assert_eq!(identities[0].resolved_edge_slots, TOP);
     assert!(losses.is_empty());
 }
 

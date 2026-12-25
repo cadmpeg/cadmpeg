@@ -13,8 +13,6 @@ use crate::records::feature::work_geometry::{
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
-/// A standard recipe prefix of three operands, each with one of `tokens` and
-/// `design_reference`.
 pub(crate) fn three_name_prefix(tokens: [&str; 3], design_reference: u32) -> Vec<u8> {
     let mut bytes = vec![0; 10];
     let words = |bytes: &mut Vec<u8>, words: &[u32]| {
@@ -32,10 +30,6 @@ pub(crate) fn three_name_prefix(tokens: [&str; 3], design_reference: u32) -> Vec
     bytes
 }
 
-/// A work point of `stream` at (40, 30, 0) mm whose vertex `recipe` names,
-/// with its histories bound, and the losses of the binding. `before` gives the
-/// state that each feature before it leaves, and the history that the feature
-/// is bound to.
 pub(crate) fn bound_work_point(
     stream: &str,
     recipe: DesignVertexRecipe,
@@ -92,7 +86,6 @@ pub(crate) fn bound_work_point(
     (scopes.pop().unwrap(), losses)
 }
 
-/// The recipe of the vertex that places `work_point`.
 pub(crate) fn placing_recipe(work_point: &DesignParameterScope) -> &DesignVertexRecipe {
     let [input] = work_point.work_point_construction().unwrap().rule.inputs() else {
         panic!("a work point at a vertex has one input")
@@ -103,7 +96,6 @@ pub(crate) fn placing_recipe(work_point: &DesignParameterScope) -> &DesignVertex
     recipe
 }
 
-/// The state and the vertex slot that `recipe` resolves to.
 pub(crate) fn resolved(recipe: &DesignVertexRecipe) -> Option<(i64, i64)> {
     let resolution = recipe.resolution?;
     Some((resolution.state_id, resolution.vertex_slot()))

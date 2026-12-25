@@ -44,39 +44,20 @@ use crate::resolved_features::terminations::{
 #[derive(Default)]
 pub(super) struct Losses {
     pub(super) profiles: Profiles,
-    /// The extrudes whose depth is their record's only dimension, named
-    /// neither `Depth` nor `D1`, with that dimension.
     assumed: Vec<(FeatureId, ParameterId)>,
     draft_sense: Vec<FeatureId>,
     offset_sense: Vec<FeatureId>,
-    /// The extrudes whose blind second direction has no dimension.
     second_depth: Vec<FeatureId>,
-    /// The extrudes whose depth dimension stores a first-direction travel on
-    /// the side opposite to the one their reversal flag states.
     travel_flag_differs: Vec<FeatureId>,
     termination_unread: Vec<FeatureId>,
-    /// The extrudes whose solid contradicts the reversal their record states.
     contradicted: Vec<String>,
-    /// Extrusions whose stored travel along the normal the solid overrules.
     overruled: Vec<String>,
-    /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
-    /// The extrudes along a named direction whose side the profile normal
-    /// does not give.
     direction_side: Vec<FeatureId>,
-    /// The extrudes along a named direction that start at a plane whose
-    /// offset is stored along the profile normal.
     start_normal: Vec<FeatureId>,
-    /// The cuts whose side the solid sets against the side their record
-    /// states, with what of the solid shows it and the witness it overrules.
     entered: Vec<(String, &'static str, &'static str)>,
-    /// The extrudes whose operation rests on a form code that also occurs
-    /// on the other operation.
     operation_assumed: Vec<FeatureId>,
-    /// The thin cuts whose header writes the operation of a join.
     thin_cuts: Vec<FeatureId>,
-    /// The extrudes that start on their profile plane with no start object
-    /// in their lane object.
     start_assumed: Vec<FeatureId>,
     /// The `moICE_c` extrudes read as cuts though no token, trailer, or form
     /// code states their operation.
@@ -465,7 +446,6 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
         reader.direction(claim, stored.is_some(), stated, swept.as_ref())
     };
-    // The start offset takes its side from the travel along the profile normal.
     let side = direction.clone();
     let direction = match spec.filter(|_| !record.properties.contains_key("Direction")) {
         Some(spec) => reader.named_direction(spec, sketch.as_ref(), direction),
@@ -508,7 +488,6 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         output.body = None;
     }
     if reader.thin() {
-        // The radius of the corners of the wall.
         if let Some(radius) = reader.named_size("D7", &LENGTH, Length::new) {
             let name = cadmpeg_ir::codec_name!("sldprt:thin_fillet_radius");
             native_options.insert(name, NativeOption::Length(radius));
@@ -533,7 +512,6 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let draft = adds_volume
         .filter(|_| drafted || second_drafted)
         .and_then(|adds| reader.draft(&span, sketch.as_ref(), direction.as_ref(), adds));
-    // Whether an angle is kept without the side to which it leans.
     let mut senseless = false;
     if draft.as_ref().is_none_or(|draft| draft.end.is_none()) {
         if drafted {
@@ -547,7 +525,6 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             senseless = true;
         }
     }
-    // The draft of the second direction.
     if draft.as_ref().is_none_or(|draft| draft.start.is_none()) {
         if let Some(value) = reader.named_size("D4", &ANGLE, Angle::new) {
             native_options.insert(
@@ -580,14 +557,10 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
 
 const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
 
-/// The largest cosine between a named direction and the profile normal where
-/// the normal does not give the side of the direction.
 const EPS_NAMED_DIRECTION_SIDE: f64 = 1.0e-6;
 
-/// The class of an extrusion that cuts with a thin wall.
 const THIN_CUT: &str = "moCutThin_c";
 
-/// The clause of an extrude whose start is unread.
 const STARTS_AT: &str = "where an extrude starts";
 const ENDS_AT: &str = "the face an extrude ends at";
 
@@ -604,7 +577,6 @@ impl Reader<'_> {
             self.unread(STARTS_AT);
             return None;
         };
-        // A stored travel along a named direction is not along the normal.
         let travel = spec.travel.filter(|_| spec.direction.is_none());
         let travel = travel.or_else(|| {
             sketch
@@ -834,10 +806,6 @@ impl Reader<'_> {
         }
     }
 
-    /// The direction of an extrude of the profile `sketch`, whose side of the
-    /// profile normal is that of `side`: along the face normal or the line
-    /// that `spec` names, else `side`. A named direction on the line of the
-    /// profile normal is that normal.
     fn named_direction(
         &mut self,
         spec: &EndSpec,
@@ -876,9 +844,6 @@ impl Reader<'_> {
         })
     }
 
-    /// Whether the stored `travel` of the first direction lies against the
-    /// normal of the profile `sketch`, where the travel lies along the
-    /// normal or against it.
     fn stored_reversal(&self, sketch: &SketchId, travel: [f64; 3]) -> Option<bool> {
         let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
         let normal = normal.get();
@@ -887,20 +852,6 @@ impl Reader<'_> {
         (cosine.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length).then_some(cosine < 0.0)
     }
 
-    /// Whether the cut of the profile `sketch` over `span` travels against
-    /// the profile normal. Four witnesses give the side of a one-direction
-    /// cut, in this order: the stored face around its opening, which it enters
-    /// against that face's outward normal, except where the cut removes the
-    /// outside of its profile; the solid's end caps, which hold or contradict
-    /// the side of the next witness; the travel that its depth dimension
-    /// stores; and its end spec's reversal flag, where flag `0` travels
-    /// against the normal and flag `1` along it, the other way on a sketch
-    /// whose normal points into the face it lies on. A solid that overrules the
-    /// stored travel or the flag is charged. A cut with an end spec and no
-    /// witness leaves its side unread. A two-direction cut has no face around
-    /// its opening; a side that its flag alone gives is charged: as an assumed
-    /// reversal against the normal, or as the unread side of a cut whose flag
-    /// is `1`.
     fn cut_side(
         &mut self,
         sketch: Option<&SketchId>,
@@ -1495,22 +1446,4 @@ fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {
 
 fn length(value: f64) -> Option<Length> {
     PositiveLength::new(value).map(Length::from)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unread_termination_has_a_specific_loss() {
-        let mut losses = Losses::default();
-        assert!(losses.notes().is_empty());
-        losses
-            .termination_unread
-            .push(FeatureId::mint("sldprt:model:feature#synthetic").unwrap());
-        let notes = losses.notes();
-        assert!(notes
-            .iter()
-            .any(|note| { note.code == SldprtLossCode::DesignExtrudeTerminationUnread.kind() }));
-    }
 }

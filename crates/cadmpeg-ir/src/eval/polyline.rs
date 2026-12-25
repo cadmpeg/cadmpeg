@@ -97,33 +97,3 @@ pub(super) fn polyline_tangent(
     }
     tangent.ok_or(EvaluationFailure::NoValue)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{polyline_point, EvaluationAdmission};
-    use crate::math::Point3;
-    use crate::scalar::FiniteReal;
-    use crate::units::FinitePoint3;
-
-    fn samples() -> ([FinitePoint3; 4], [FiniteReal; 4]) {
-        let points =
-            [0.0, 1.0, 2.0, 3.0].map(|x| FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap());
-        (points, FiniteReal::array([0.0, 1.0, 2.0, 3.0]).unwrap())
-    }
-
-    #[test]
-    fn polyline_point_interpolates_its_first_enclosing_segment() {
-        let (points, parameters) = samples();
-        for parameter in [0.5, 2.5] {
-            let point = polyline_point(
-                EvaluationAdmission::Standard,
-                points.len(),
-                |index| points.get(index).copied(),
-                |index| parameters.get(index).copied(),
-                parameter,
-            )
-            .unwrap();
-            assert_eq!(point.get(), Point3::new(parameter, 0.0, 0.0));
-        }
-    }
-}

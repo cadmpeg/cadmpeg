@@ -52,28 +52,20 @@ use readings::{face_area, AreaInput, Readings};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FaceNeeds {
-    /// Include areas for shell-sign witnesses and adaptive errors for diagnostics.
     Report,
-    /// Only the orientation and signed flux are needed.
     Orientation,
     /// Only the signed flux with adaptive error bounds for closure diagnostics.
     ClosureFlux,
-    /// A solid's area and flux, without a sheet centroid.
     Solid,
 }
 
 pub(crate) struct FaceResult<'ir> {
     pub(crate) row: Box<FaceMeasures>,
     pub(crate) aabb: Option<Aabb>,
-    /// The face's box under the declared and the complement reading.
     aabbs: [Option<Aabb>; 2],
-    /// The values that depend on the reading of a declared-orientation
-    /// face, under both readings.
     readings: Box<FaceReadings>,
     pub(crate) chart: Option<Chart<'ir>>,
-    /// Lazily populated per-face span bases for NURBS charts.
     pub(crate) span_bases: Option<std::sync::Arc<FaceSpanBases>>,
-    /// The allowance of the face's boundary.
     pub(crate) alpha: f64,
     pub(crate) tau: f64,
     pub(crate) radius: Option<f64>,
@@ -1452,8 +1444,6 @@ fn face_flux(
 struct PlainBox<'a, 'ir> {
     chart: &'a Outcome<Chart<'ir>>,
     region: &'a Outcome<Region>,
-    /// Whether a NURBS face whose region does not classify has its
-    /// control-hull box, which contains the whole carrier.
     hull_without_region: bool,
     tau_b: f64,
     hull: Option<Result<Aabb, UnavailableReason>>,
@@ -1471,7 +1461,6 @@ struct ClosedBox<'a, 'ir> {
 #[derive(Clone, Copy)]
 struct BoxBasis {
     tau_b: f64,
-    /// An interior critical point of the carrier that lies in the region.
     member: Option<cadmpeg_ir::math::Point3>,
     method: Method,
 }

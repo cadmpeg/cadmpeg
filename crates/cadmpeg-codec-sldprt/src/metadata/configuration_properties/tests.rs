@@ -6,6 +6,7 @@ use crate::metadata::saved_properties::tests::{
 use crate::metadata::tests::appended;
 use crate::test_support::container::outer_header;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_test_support::ids::mint;
 
 fn xml(records: &str) -> String {
     format!(
@@ -549,8 +550,7 @@ fn a_bound_property_has_its_own_name_and_value_on_its_configuration() {
     );
     let (facts, ..) = facts(&[(MEMBER, source.as_bytes())]);
     let mut rows = facts.clone();
-    let configuration =
-        ConfigurationId::mint("sldprt:model:configuration#0:0").expect("configuration id");
+    let configuration = mint::<ConfigurationId>("sldprt:model:configuration#0:0");
     bind(&mut rows, &BTreeMap::from([(7, configuration.clone())]));
     assert_eq!(rows, facts);
     bind(&mut rows, &BTreeMap::from([(3, configuration.clone())]));

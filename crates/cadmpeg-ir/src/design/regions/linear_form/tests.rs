@@ -131,7 +131,6 @@ fn sides_join_to_the_signs_of_all_curves() {
 
 #[test]
 fn the_left_of_a_line_is_positive() {
-    // The line through (1, 0) up the v axis has the origin on its left.
     let form = LinearForm::left_of(Point2::new(1.0, 0.0), [0.0, 1.0]);
     assert!((form.at(Point2::new(0.0, 5.0)) - 1.0).abs() <= EPS);
     assert!((form.at(Point2::new(3.0, -2.0)) + 2.0).abs() <= EPS);
@@ -146,7 +145,6 @@ fn the_gap_between_two_planes_is_the_difference_of_the_travels_to_them() {
         z_axis: UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("axis"),
     };
     let up = Vector3::new(0.0, 0.0, 1.0);
-    // The plane z = 5 against the travel, and the plane z = 3 + u.
     let level = (Point3::new(9.0, 9.0, 5.0), Vector3::new(0.0, 0.0, -1.0));
     let slant = (
         Point3::new(0.0, 0.0, 3.0),

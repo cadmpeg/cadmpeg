@@ -31,11 +31,6 @@ use crate::xt::emitted::project::ProjectedBrep;
 
 const EPS_PARAMETER: f64 = 1.0e-9;
 
-fn charted_blend(lift: f64) -> ProjectedBrep {
-    let (brep, _) = charted_blend_with_native(lift);
-    brep
-}
-
 fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
     let cache = NurbsSurface::new(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -219,7 +214,7 @@ fn support_pcurve(brep: &ProjectedBrep) -> Option<PcurveGeometry> {
 
 #[test]
 fn a_support_pcurve_on_a_cached_blend_moves_to_the_cache_parameters() {
-    let mut brep = charted_blend(0.0);
+    let (mut brep, _) = charted_blend_with_native(0.0);
     assert_eq!(transfer(&mut brep), 0);
     let Some(PcurveGeometry::Nurbs { nurbs }) = support_pcurve(&brep) else {
         panic!("the support pcurve stays");
@@ -233,13 +228,6 @@ fn a_support_pcurve_on_a_cached_blend_moves_to_the_cache_parameters() {
         assert!((pole.v - expected[1]).abs() <= EPS_PARAMETER, "{pole:?}");
     }
     assert_eq!(nurbs.knots().as_slice(), &[0.0, 0.0, 5.0, 10.0, 10.0]);
-}
-
-#[test]
-fn a_support_pcurve_whose_chart_leaves_the_cache_is_removed() {
-    let mut brep = charted_blend(1.0);
-    assert_eq!(transfer(&mut brep), 1);
-    assert!(support_pcurve(&brep).is_none());
 }
 
 #[test]

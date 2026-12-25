@@ -29,7 +29,6 @@ fn occurrence(name: &str, prototype: &str) -> Occurrence {
     Occurrence::new(occurrence_id(name), prototype, None)
 }
 
-/// The root places `frame` and `spare`; both place `bolt`.
 fn assembly() -> CadIr {
     let mut ir = CadIr::empty();
     ir.model.product_definitions = vec![
@@ -48,7 +47,6 @@ fn assembly() -> CadIr {
     ir
 }
 
-/// The override of the instance that `path` names below an occurrence.
 fn suppression(path: &[&str], suppressed: bool) -> NestedOverride {
     NestedOverride {
         path: path.iter().map(|name| occurrence_id(name)).collect(),
@@ -59,7 +57,6 @@ fn suppression(path: &[&str], suppressed: bool) -> NestedOverride {
     }
 }
 
-/// The names of the absent definitions, occurrences and bodies.
 fn absent(ir: &CadIr) -> [Vec<&str>; 3] {
     fn name(id: &str) -> &str {
         id.rsplit('#').next().unwrap()
@@ -111,7 +108,6 @@ fn an_override_brings_a_component_back_or_takes_it_out() {
     assert_eq!(absent(&ir)[..2], [Vec::<&str>::new(), vec![]]);
     ir.model.occurrences[1].overrides = vec![suppression(&["spare-pin"], true)];
     assert_eq!(absent(&ir)[..2], [vec!["pin"], vec!["spare-pin"]]);
-    // A second placement of `spare` does not have the override.
     ir.model.occurrences.push(occurrence("spare-2", "spare"));
     let root = &mut ir.model.product_definitions[0];
     root.occurrences.push(occurrence_id("spare-2"));

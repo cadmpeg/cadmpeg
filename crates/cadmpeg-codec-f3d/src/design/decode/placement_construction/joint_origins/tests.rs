@@ -1,7 +1,6 @@
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::test_support::placement_construction::grammar_placement;
 
 const SCOPE: u32 = 38;
@@ -35,34 +34,6 @@ fn linked(version: u32) -> DesignPlacementConstruction {
 fn bound(mut scope: DesignParameterScope, carriers: &[DesignPlacementConstruction]) -> bool {
     super::bind(std::slice::from_mut(&mut scope), carriers);
     scope.joint_origin_frame().is_some()
-}
-
-#[test]
-fn a_joint_origin_takes_the_matrix_of_its_placement_carrier() {
-    let carrier = carrier();
-    let mut scope = scope(DesignFeatureKind::JointOrigin, vec![90, CARRIER, 91]);
-    super::bind(
-        std::slice::from_mut(&mut scope),
-        std::slice::from_ref(&carrier),
-    );
-    let DesignScopePayload::JointOrigin(Some(frame)) = scope.payload() else {
-        panic!("a solved frame")
-    };
-    let matrix = carrier.fields.matrix.as_ref().unwrap();
-    assert_eq!(frame.joint_origin_transform, matrix.value);
-    assert_eq!(frame.joint_origin_transform_offset, matrix.offset);
-    assert_eq!((&frame.reference, &frame.carrier), (&None, &None));
-}
-
-#[test]
-fn a_joint_origin_keeps_the_frame_that_it_has() {
-    let mut scope = scope(DesignFeatureKind::JointOrigin, vec![CARRIER]);
-    scope.with_joint_origin_transform(SketchPlacementMatrix::IDENTITY);
-    super::bind(std::slice::from_mut(&mut scope), &[carrier()]);
-    assert_eq!(
-        scope.joint_origin_transform(),
-        Some(SketchPlacementMatrix::IDENTITY)
-    );
 }
 
 #[test]

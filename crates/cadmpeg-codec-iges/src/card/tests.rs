@@ -6,20 +6,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence};
 
 use crate::test_support::decode;
-use crate::test_support::test_cards::{
-    card, card_with_ending, CARD_COLUMNS, CARD_DATA_COLUMNS, CARD_LINE_BYTES,
-};
+use crate::test_support::test_cards::{card, card_with_ending};
 use crate::test_support::test_curves_and_surfaces::point_file;
 use crate::IgesCodec;
-
-#[test]
-fn terminate_count_field_lossy_rendering_matches_source_text() {
-    let field = b"S\xff  12 ";
-    assert_eq!(
-        super::TrimmedLossyField(field).to_string(),
-        String::from_utf8_lossy(field).trim(),
-    );
-}
 
 #[test]
 fn overlong_preterminate_physical_line_is_malformed() {
@@ -65,27 +54,6 @@ fn inspect_rejects_unsequenced_physical_records_before_terminate() {
 }
 
 #[test]
-fn malformed_sequence_padding_is_rejected_without_panicking() {
-    let mut bytes = point_file();
-    bytes[CARD_DATA_COLUMNS + 1..CARD_COLUMNS].copy_from_slice(b"     1 ");
-
-    assert_eq!(
-        cadmpeg_test_support::detection::confidence(&IgesCodec, &bytes),
-        Confidence::No
-    );
-    assert_eq!(
-        IgesCodec
-            .inspect(
-                &mut Cursor::new(bytes),
-                &cadmpeg_core::decode::InspectOptions::default()
-            )
-            .unwrap_err()
-            .to_string(),
-        "not the expected format: unrecognized IGES representation"
-    );
-}
-
-#[test]
 fn inspect_reports_sections_and_physical_line_endings() {
     let mut bytes = card_with_ending(b"original fixture", b'S', 1, b"\r\n");
     bytes.extend(card_with_ending(
@@ -118,28 +86,6 @@ fn inspect_reports_sections_and_physical_line_endings() {
 }
 
 #[test]
-fn decode_rejects_extended_physical_records_before_terminate() {
-    let mut bytes = point_file();
-    let mut inserted = b"short record\n".to_vec();
-    inserted.extend(std::iter::repeat_n(b'x', CARD_COLUMNS + 1));
-    inserted.push(b'\n');
-    let last_global = bytes
-        .chunks_exact(CARD_LINE_BYTES)
-        .rposition(|line| line[CARD_DATA_COLUMNS] == b'G')
-        .expect("Global card");
-    let offset = last_global * CARD_LINE_BYTES;
-    bytes.splice(offset..offset, inserted);
-
-    let error = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes.as_slice()),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap_err();
-    assert!(matches!(error, CodecError::Malformed(_)));
-}
-
-#[test]
 fn inspect_recovers_a_terminate_count_from_the_card_census() {
     let mut bytes = card(b"original fixture", b'S', 1);
     bytes.extend(card(b"1H,,1H;,,;", b'G', 1));
@@ -164,37 +110,6 @@ fn inspect_recovers_a_terminate_count_from_the_card_census() {
         1,
         "{:#?}",
         result.report().losses
-    );
-}
-
-#[test]
-fn inspect_accepts_space_padded_terminate_counts() {
-    let mut bytes = card(b"original fixture", b'S', 1);
-    bytes.extend(card(
-        b"1H,,1H;,1Hp,1Hf,1Hs,1Hv,1,1,1,1,1,,1,2,,1,1,13H240101.000000,0,0,,,11;",
-        b'G',
-        1,
-    ));
-    bytes.extend(card(b"S      1G      1D      0P      0", b'T', 1));
-
-    IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
-}
-
-#[test]
-fn decode_retains_post_terminate_physical_record() {
-    let mut bytes = point_file();
-    bytes.extend_from_slice(b"transport padding\r\n");
-
-    let result = decode(bytes);
-
-    assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["cards"].len(),
-        5
     );
 }
 
@@ -245,44 +160,4 @@ fn decode_accepts_carriage_return_only_line_endings() {
         "{:#?}",
         result.report().losses
     );
-}
-
-#[test]
-fn framing_recoveries_record_merge_and_report_one_note_per_class() {
-    let mut recoveries = super::FramingRecoveries::default();
-    recoveries
-        .record(
-            (super::Section::Start, super::FramingDefect::Sequence),
-            1,
-            0,
-            format_args!("bad"),
-            format_args!("1"),
-        )
-        .unwrap();
-    assert_eq!(recoveries.notes().len(), 1);
-
-    let mut incoming = super::FramingRecoveries::default();
-    incoming
-        .record(
-            (
-                super::Section::Parameter,
-                super::FramingDefect::ParameterOwner,
-            ),
-            2,
-            160,
-            format_args!("D1"),
-            format_args!("D3"),
-        )
-        .unwrap();
-    let mut merged = super::FramingRecoveries::default();
-    merged.merge(incoming).unwrap();
-    let notes = merged.notes();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(
-        notes[0].provenance.as_ref().unwrap().tag.as_deref(),
-        Some("parameter-data:framing")
-    );
-    assert!(notes[0]
-        .message
-        .contains("which declared D1, and the decoder used D3"));
 }

@@ -25,23 +25,15 @@ pub use primary::{EdgeFrame, PrimaryRead, PrimaryRecords};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BaseVersion {
-    /// Base schema 11000, the base of the embedded carrier form.
     V11000,
-    /// Base schema 11004.
     V11004,
-    /// Base schema 13006.
     V13006,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SchemaBase {
-    /// A base schema with established field lists.
     Known(BaseVersion),
-    /// A numeric base schema without established field lists.
-    Unestablished {
-        /// Base schema number from the token's last underscore component.
-        base: u32,
-    },
+    Unestablished { base: u32 },
 }
 
 impl SchemaBase {

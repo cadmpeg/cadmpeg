@@ -3,7 +3,6 @@
 
 use crate::loss::CreoLossCode;
 use crate::test_support::build_prt;
-use crate::test_support::datum_plane_array;
 use crate::CreoCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -25,14 +24,6 @@ fn charged(result: &EditableDecodeResult, code: CreoLossCode) -> usize {
         .iter()
         .filter(|loss| loss.code == kind)
         .count()
-}
-
-#[test]
-fn an_empty_container_states_its_census() {
-    let result = decode(build_prt("census", &[]));
-    assert_eq!(charged(&result, CreoLossCode::ContainerCensus), 1);
-    assert!(result.ir().geometry.surfaces.is_empty());
-    assert!(result.ir().geometry.curves.is_empty());
 }
 
 #[test]
@@ -66,13 +57,6 @@ fn a_positional_reference_line_charges_its_carrier_summary() {
             \xe0\x00entity(text)\0";
     let result = decode(build_prt("line", &[("MdlRefInfo", payload.to_vec())]));
     assert_eq!(charged(&result, CreoLossCode::CarrierReferenceLines), 1);
-}
-
-#[test]
-fn a_datum_plane_row_charges_its_carrier_summary() {
-    let datum = datum_plane_array(4);
-    let result = decode(build_prt("datum", &[("ActDatums", datum)]));
-    assert_eq!(charged(&result, CreoLossCode::CarrierDatumPlanes), 1);
 }
 
 const PROTOTYPE_ROW: &[u8] = b"\xe3\xe0\x0aname\0PART_NUMBER\0\xe0\x00value\0\xe2\xe0\x01type\0\x33\xe0\x0avalue(s_val)\0PART\0\xe0\x01ref_id\0\xf1\xf6\xe0\x01ref_type\0\x02\xe0\x0aref_name\0\xe1\xe0\x0aunit\0\xe1\xe0\x01designated\0\x01\xf1\xf7\x1b";

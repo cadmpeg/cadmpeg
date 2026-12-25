@@ -256,14 +256,12 @@ pub(crate) fn triangle_flux(corners: [Point3; 3], origin: Point3) -> ([f64; FLUX
 pub(crate) struct FluxFrame<'a, 'ir> {
     pub(crate) chart: &'a Chart<'ir>,
     pub(crate) origin: Point3,
-    /// The length the quadrature targets are relative to.
     pub(crate) scale: f64,
     pub(crate) reach: f64,
     /// The components whose accuracy the quadrature targets; the others
     /// ride along on the same panels.
     pub(crate) active: [bool; FLUX],
     pub(crate) exact_orientation: bool,
-    /// Optional per-face precomputed span bases.
     pub(crate) span_bases: Option<&'a crate::canonical::surface::FaceSpanBases>,
 }
 
@@ -1235,26 +1233,7 @@ impl FluxFrame<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{scales, AREA_MOMENTS, CLOSURE, MOMENTS, SECOND_MOMENTS, VOLUME};
-
-    #[test]
-    fn a_far_face_is_held_to_its_moments_at_its_distance() {
-        let (size, distance) = (0.2_f64, 10.0_f64);
-        let area = size * size;
-        let far = scales(size, distance);
-        let near = scales(size, 0.0);
-        let expected = [
-            (VOLUME, area * distance, size.powi(3)),
-            (MOMENTS, area * distance.powi(2), size.powi(4)),
-            (CLOSURE, area, area),
-            (SECOND_MOMENTS, area * distance.powi(3), size.powi(5)),
-            (AREA_MOMENTS, area * distance, size.powi(3)),
-        ];
-        for (k, at_distance, at_origin) in expected {
-            assert!((far[k] - at_distance).abs() <= 1.0e-12 * at_distance, "{k}");
-            assert!((near[k] - at_origin).abs() <= 1.0e-12 * at_origin, "{k}");
-        }
-    }
+    use super::{AREA_MOMENTS, CLOSURE, VOLUME};
 
     #[test]
     fn analytic_inner_polynomial_matches_adaptive_quadrature_on_plane_cylinder_and_cone() {

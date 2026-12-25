@@ -497,12 +497,6 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
     assert_eq!(source.dialect().unwrap().declared()["schema_version"], "5");
 }
 
-/// A document that differs from a schema-4 document only in its declared
-/// version decodes to the same model.
-///
-/// This is what separates an attempt from a label: the undeclared version runs
-/// the schema-4 parse path, so the recovered content is byte-identical to the
-/// schema-4 baseline while the identity, admission, and charged loss differ.
 #[test]
 fn an_undeclared_schema_version_alone_recovers_the_schema_four_content() {
     let baseline = decode(CORE_OPERATIONS.to_vec());
@@ -569,8 +563,6 @@ fn an_undeclared_schema_version_alone_recovers_the_schema_four_content() {
     }
 }
 
-/// The attempt is self-limiting: an element vocabulary that does not fit still
-/// fails, under an undeclared version exactly as under schema 4.
 #[test]
 fn a_structurally_alien_document_under_a_foreign_version_still_fails() {
     let alien = "<Features Count=\"0\"></Features><FeatureData Count=\"0\"></FeatureData>";

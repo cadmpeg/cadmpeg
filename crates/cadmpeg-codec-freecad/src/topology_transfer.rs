@@ -417,7 +417,6 @@ struct Builder<'a, 'c, 'r, 'p> {
     emitted_curves: HashSet<CurveId>,
     emitted_surfaces: HashSet<SurfaceId>,
     emitted_triangulations: HashSet<usize>,
-    /// The parameter range of each parameter curve that reached the model.
     pcurve_ranges: HashMap<PcurveRepresentation, Option<[FiniteReal; 2]>>,
     body_scope: Located,
     locations: Locations,
@@ -1949,10 +1948,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(shared)
     }
 
-    /// Whether the faces of the shell under `index` close at every
-    /// non-degenerate edge occurrence of their wires, each used in the
-    /// orientation its face and wire give it. An occurrence is an edge shape at its composed face, wire, and edge
-    /// location, so one shape placed at two locations is two edges.
     fn shell_closed(&self, index: usize, shell: Located) -> Result<bool, CodecError> {
         let mut uses = EdgeBalance::default();
         for face_use in &self.shape(index)?.children {
@@ -2013,10 +2008,6 @@ fn face_support_surface(mut surface: &TextSurface) -> &TextSurface {
     surface
 }
 
-/// The interval that an edge states on one of its pcurves, when it rises. An
-/// empty or a falling one bounds nothing; the pcurve itself keeps the two
-/// parameters that the source states. A degenerated edge has no 3D curve, and
-/// its interval states which part of the collapsed side of the face it covers.
 fn bounded_pcurve_range(range: Option<[FiniteReal; 2]>) -> Option<[FiniteReal; 2]> {
     range.filter(|range| range[0] < range[1])
 }
@@ -2054,7 +2045,6 @@ fn normalize_pcurve_parameter_range(
         .map(FiniteReal::get)
         .chain(domain.endpoints())
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    // Snap neighborhoods must not overlap, even on a small or translated domain.
     let neighborhood = 0.25 * domain.upper() - 0.25 * domain.lower();
     let tolerance = (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min(neighborhood);
     let [start, end] =
@@ -2062,11 +2052,6 @@ fn normalize_pcurve_parameter_range(
     Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
 }
 
-/// The pcurve placed onto its support's parameter frame.
-///
-/// The affine coefficients come off the document, so a scale or offset that
-/// drives one non-finite is a source the transform carrier refuses; `None`
-/// then states that the placement is not representable, rather than panicking.
 fn transformed_pcurve_geometry(
     geometry: PcurveGeometry,
     affine: Option<SurfaceParameterAffine>,

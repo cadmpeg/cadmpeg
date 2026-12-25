@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
 };
-use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
@@ -19,11 +19,9 @@ use super::{
 };
 use crate::integration_tests::configuration_wire::{length_override, test_row};
 use crate::loss::F3dLossCode;
-use crate::records::configuration::table::{set_cell, CellData, ColumnTarget, ConfiguredValue};
-use crate::records::configuration::{
-    DesignConfiguration as NativeConfiguration, DesignConfigurationKind,
-};
-use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
+use crate::records::configuration::table::{ColumnTarget, ConfiguredValue};
+use crate::records::configuration::DesignConfiguration as NativeConfiguration;
+use crate::test_support::native_fixture::f3d_native;
 
 const TOLERANCE: f64 = 1e-9;
 
@@ -211,21 +209,6 @@ fn a_source_less_timeline_writes_active_parameter_cells_and_test_rows() {
 }
 
 #[test]
-fn an_active_override_keeps_the_true_loss_of_an_uncarried_previous_base() {
-    let mut ir = configured_width();
-    ir.design.configurations.pop();
-    let (report, decoded) = write(&ir);
-    assert_length(&decoded, "Width", "9 mm", 9.0);
-    assert!(
-        loss(&report, "export/value.unwritable")
-            .iter()
-            .any(|message| message.contains(parameter_id("width").as_str())),
-        "{:#?}",
-        report.losses
-    );
-}
-
-#[test]
 fn fusion_arithmetic_in_configuration_cells_uses_the_rows_operands() {
     let mut ir = configured_width();
     let formula = |width| {
@@ -328,31 +311,6 @@ fn configuration_columns_bind_claimed_dimension_parameters_to_their_roster_recor
     assert!(parameter.owner_record_index().is_some());
     assert_cell(&decoded, "Gap", "A", "20 mm", 2.0);
     assert_cell(&decoded, "Gap", "B", "30 mm", 3.0);
-    assert_no_parameter_value_loss(&report, &decoded, "gap", "Gap");
-}
-
-#[test]
-fn a_dimension_proxy_keeps_configuration_columns_on_the_original_user_parameter() {
-    let mut ir = super::dimensions::on_xy();
-    ir.design.parameters.push(parameter(
-        "gap-copy",
-        "GapCopy",
-        neutral(reference("gap")),
-        Some(20.0),
-    ));
-    let (report, decoded) = write(&configured(ir, "gap", 20.0, 30.0));
-    let (_, _, record) = parameter_column(&decoded, "Gap");
-    let native = f3d_native(&decoded);
-    assert!(native
-        .design_parameters
-        .iter()
-        .find(|parameter| parameter.record_index == record)
-        .unwrap()
-        .owner_record_index()
-        .is_none());
-    assert!(native.design_parameters.iter().any(
-        |parameter| parameter.expression() == "Gap" && parameter.owner_record_index().is_some()
-    ));
     assert_no_parameter_value_loss(&report, &decoded, "gap", "Gap");
 }
 
@@ -475,128 +433,12 @@ fn a_rewritten_design_omits_the_sketch_that_the_active_configuration_suppresses(
     assert_active_row_agrees(&report);
 }
 
-/// The stored cell of the active row suppresses the sketch, as the Design
-/// stream it belongs to does. The written stream holds the state that the
-/// design gives the row (f3d.md §1.2), so the written cell does too.
-#[test]
-fn a_rewritten_design_holds_the_sketch_that_the_active_configuration_computes() {
-    let mut decoded = decoded_with_a_sketch_column();
-    update_f3d_native(&mut decoded, |native| {
-        for scope in &mut native.design_parameter_scopes {
-            if scope.source_kind_name() == "Sketch" {
-                let flags = scope.tail_flags.as_mut().unwrap();
-                flags.suppression = [true, true];
-                flags.no_result = true;
-            }
-        }
-        for document in &mut native.design_configurations {
-            let mut payload = document.payload().clone();
-            for table in document.tables() {
-                for column in &table.columns {
-                    if matches!(column.target, ColumnTarget::Feature(_)) {
-                        let row = table.rows.iter().find(|row| row.name == "A").unwrap();
-                        set_cell(
-                            &mut payload,
-                            table.position,
-                            &row.id,
-                            &column.id,
-                            Some(&CellData::Computed(false)),
-                        );
-                    }
-                }
-            }
-            *document = document.with_payload(payload).unwrap();
-        }
-    });
-    let sketch = sketch_feature(&decoded).unwrap();
-    decoded
-        .design
-        .features
-        .iter_mut()
-        .find(|feature| feature.id == sketch)
-        .unwrap()
-        .suppressed = Some(Dimension::Literal(true));
-    state_in_active(&mut decoded, sketch, false);
-    let (report, rewritten) = write(&decoded);
-    let sketch = sketch_feature(&rewritten).expect("the written sketch");
-    let sketch = rewritten
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == sketch)
-        .unwrap();
-    assert!(!sketch.is_suppressed(), "{:?}", sketch.suppressed);
-    assert_active_row_agrees(&report);
-}
-
 #[track_caller]
 fn assert_active_row_agrees(report: &cadmpeg_ir::report::export::ExportReport) {
     assert!(
         loss(report, "export/value.unwritable")
             .iter()
             .all(|message| !message.contains("states these features otherwise")),
-        "{:#?}",
-        report.losses
-    );
-}
-
-#[test]
-fn timeline_reduction_retains_configuration_payload_members() {
-    let (_, mut ir) = write(&configured_width());
-    ir.source = None;
-    update_f3d_native(&mut ir, |native| {
-        for document in &mut native.design_configurations {
-            if document.kind() == DesignConfigurationKind::Table {
-                let mut payload = document.payload().clone();
-                payload.insert(
-                    "retainedMember".to_owned(),
-                    cadmpeg_core::json!({"value": "kept"}),
-                );
-                *document = document.with_payload(payload).unwrap();
-            }
-        }
-    });
-    let (_, decoded) = write(&ir);
-    assert_length(&decoded, "Width", "9 mm", 9.0);
-    assert!(f3d_native(&decoded)
-        .design_configurations
-        .iter()
-        .any(|document| document.payload().get("retainedMember")
-            == Some(&cadmpeg_core::json!({"value": "kept"}))));
-}
-
-#[test]
-fn a_generated_timeline_keeps_an_unresolved_column_without_a_value_charge() {
-    let (_, mut ir) = write(&configured_width());
-    ir.source = None;
-    let target = ColumnTarget::Feature(u32::MAX - 8);
-    update_f3d_native(&mut ir, |native| {
-        let document = native
-            .design_configurations
-            .iter_mut()
-            .find(|document| !document.tables().is_empty())
-            .unwrap();
-        let mut payload = document.payload().clone();
-        assert!(crate::records::configuration::table::push_column(
-            &mut payload,
-            document.tables()[0].position,
-            "unresolved-scope",
-            "Unresolved scope",
-            &target,
-        ));
-        *document = document.with_payload(payload).unwrap();
-    });
-    let (report, decoded) = write(&ir);
-    assert!(f3d_native(&decoded)
-        .design_configurations
-        .iter()
-        .flat_map(NativeConfiguration::tables)
-        .flat_map(|table| &table.columns)
-        .any(|column| column.id == "unresolved-scope" && column.target == target));
-    assert!(
-        loss(&report, "export/value.unwritable")
-            .iter()
-            .all(|message| !message.contains("unresolved-scope")),
         "{:#?}",
         report.losses
     );

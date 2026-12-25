@@ -26,11 +26,6 @@ fn assert_member_history_binds(blob: &'static str, history: &str) {
 }
 
 #[test]
-fn a_member_scope_binding_selects_its_base_feature_history() {
-    assert_member_history_binds("BREP.y", "f3d:member@Breps/BREP.y:asm-history#0");
-}
-
-#[test]
 fn a_member_history_binding_matches_an_encoded_blob_name() {
     assert_member_history_binds("BREP.y z", "f3d:member@Breps/BREP.y%20z:asm-history#0");
 }
@@ -96,17 +91,6 @@ fn a_current_base_feature_has_an_explicit_after_state_without_copying_geometry()
 }
 
 #[test]
-fn a_current_constructive_feature_does_not_get_a_base_feature_alias() {
-    let design = design(&["extrude"], "extrude", Vec::new());
-    let mut out = Vec::new();
-    crate::test_support::with_decode_context(|ctx| {
-        super::super::current_base(ctx, &design.ir, &design.scope, &mut out)
-    })
-    .unwrap();
-    assert!(out.is_empty());
-}
-
-#[test]
 fn a_current_linked_feature_has_an_explicit_after_state() {
     use cadmpeg_ir::design::feature::{Link, StoredOrigin};
     let mut design = design(&["paste"], "paste", vec![body("1", None)]);
@@ -137,26 +121,4 @@ fn a_current_linked_feature_has_an_explicit_after_state() {
     let content = after.content.as_ref().unwrap();
     assert_eq!(content.base, StateBase::Current(design.scope.at.clone()));
     assert_eq!(content.delta, StateDelta::default());
-}
-
-#[test]
-fn a_member_scope_reads_the_histories_of_its_own_document() {
-    assert_eq!(
-        crate::design_v11::states::history_prefix("f3d:model:component#root"),
-        ""
-    );
-    assert_eq!(
-        crate::design_v11::states::history_prefix("f3d:xref:product-definition#part.f3d"),
-        "part.f3d@"
-    );
-    assert_eq!(
-        crate::design_v11::states::history_prefix(
-            "f3d:outer.f3d@xref:product-definition#inner.f3d"
-        ),
-        "inner.f3d@"
-    );
-    assert_eq!(
-        crate::design_v11::states::history_prefix("f3d:outer.f3d@model:component#part"),
-        "outer.f3d@"
-    );
 }

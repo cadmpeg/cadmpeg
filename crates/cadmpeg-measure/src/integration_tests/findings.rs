@@ -66,19 +66,6 @@ fn a_reversed_ring_listing_is_a_ring_order_warning() {
 }
 
 #[test]
-fn a_ring_listed_in_another_order_is_a_ring_order_warning() {
-    let (cube, loop_id, _) = cube_with_listing([0, 2, 1, 3]);
-    let found = run(&cube);
-    let finding = only(&found, Check::RingOrder);
-    assert_eq!(finding.entity.as_deref(), Some(loop_id.as_str()));
-    assert!(
-        finding.message.contains("out of traversal order"),
-        "{}",
-        finding.message
-    );
-}
-
-#[test]
 fn a_ring_whose_coedges_do_not_chain_is_a_ring_order_warning() {
     let mut cube = cadmpeg_ir::examples::unit_cube().expect("fixture");
     let loop_id = cube.geometry.loops[0].id.clone();

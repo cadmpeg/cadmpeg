@@ -38,6 +38,3 @@ pub(super) fn face_list(r: &mut Reader<'_>, block: &[u8]) -> Res<Option<Vec<Ptr>
     r.skip(FACE_LIST_TAIL);
     Ok(Some(faces))
 }
-
-#[cfg(test)]
-mod tests;

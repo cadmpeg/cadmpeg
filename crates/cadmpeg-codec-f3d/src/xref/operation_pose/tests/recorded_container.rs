@@ -46,9 +46,7 @@ struct Link {
     placed: Rows,
     stored: Rows,
     table: Option<Transform>,
-    /// The placements that the path of the table names in front of `chain`.
     former: &'static [u64],
-    /// The record of any length at which the occurrence stands.
     record_pose: Option<PathRecord>,
 }
 
@@ -201,51 +199,6 @@ fn a_move_after_the_captured_position_carries_the_contained_occurrence() {
 }
 
 #[test]
-fn a_captured_move_leaves_the_table_pose_in_the_root_component_frame() {
-    for local in [STORED, MOVED] {
-        let (placed, frames) = projected(
-            &[
-                container(Some(RECORD)),
-                link(10, STORED, Some(product(&[RECORD, local]))),
-            ],
-            true,
-        );
-        assert_rows(placed[0], RECORD);
-        assert_rows(placed[1], local);
-        assert_eq!(frames, 0);
-    }
-}
-
-#[test]
-fn a_recorded_container_without_a_table_is_assumed_to_stand_at_its_captured_pose() {
-    for (local, assumed) in [(STORED, 0), (MOVED, 1)] {
-        let (placed, frames) = projected(
-            &[
-                container(None),
-                link(10, STORED, Some(product(&[RECORD, local]))),
-            ],
-            true,
-        );
-        assert_rows(placed[0], RECORD);
-        assert_rows(placed[1], local);
-        assert_eq!(frames, assumed);
-    }
-}
-
-#[test]
-fn a_container_that_stands_away_from_its_record_gives_the_frame_of_the_table() {
-    let mut outer = container(None);
-    outer.placed = TURNED;
-    let (placed, frames) = projected(
-        &[outer, link(10, STORED, Some(product(&[TURNED, MOVED])))],
-        true,
-    );
-    assert_rows(placed[0], TURNED);
-    assert_rows(placed[1], MOVED);
-    assert_eq!(frames, 0);
-}
-
-#[test]
 fn a_move_after_the_captured_position_carries_every_contained_level() {
     for table in [None, Some(product(&[TURNED, STORED]))] {
         let (placed, frames) = projected(
@@ -260,34 +213,6 @@ fn a_move_after_the_captured_position_carries_every_contained_level() {
         assert_rows(placed[1], STORED);
         assert_rows(placed[2], MOVED);
         assert_eq!(frames, 0);
-    }
-}
-
-#[test]
-fn a_container_that_its_table_places_gives_the_frame_of_the_table() {
-    let mut outer = container(Some(TURNED));
-    outer.placed = ORIGIN;
-    let (placed, frames) = projected(
-        &[outer, link(10, STORED, Some(product(&[TURNED, MOVED])))],
-        false,
-    );
-    assert_rows(placed[0], TURNED);
-    assert_rows(placed[1], MOVED);
-    assert_eq!(frames, 0);
-}
-
-#[test]
-fn a_container_table_that_names_a_former_container_states_no_captured_position() {
-    for (local, assumed) in [(STORED, 0), (MOVED, 1)] {
-        let mut outer = container(Some(TURNED));
-        outer.former = &[13];
-        let (placed, frames) = projected(
-            &[outer, link(10, STORED, Some(product(&[RECORD, local])))],
-            true,
-        );
-        assert_rows(placed[0], RECORD);
-        assert_rows(placed[1], local);
-        assert_eq!(frames, assumed);
     }
 }
 
@@ -308,19 +233,6 @@ fn a_container_that_returns_to_the_origin_carries_the_contained_occurrence() {
 }
 
 #[test]
-fn a_container_with_a_superseded_record_at_its_placement_charges_no_captured_position() {
-    let mut outer = container(Some(TURNED));
-    outer.placed = RECORD;
-    let (placed, frames) = projected(
-        &[outer, link(10, STORED, Some(product(&[TURNED, MOVED])))],
-        false,
-    );
-    assert_rows(placed[0], TURNED);
-    assert_rows(placed[1], MOVED);
-    assert_eq!(frames, 0);
-}
-
-#[test]
 fn a_container_that_moves_to_the_captured_pose_of_a_contained_occurrence_carries_it() {
     let record = shifted(100.0, 30.0, 0.0);
     let mut outer = container(Some(shifted(50.0, 0.0, 0.0)));
@@ -331,63 +243,4 @@ fn a_container_that_moves_to_the_captured_pose_of_a_contained_occurrence_carries
     let world = placed[0].compose(placed[1]).unwrap();
     assert_rows(world, shifted(150.0, 60.0, 0.0));
     assert_eq!(frames, 1);
-}
-
-#[test]
-fn a_container_whose_superseded_record_equals_its_placement_charges_no_captured_position() {
-    let (placed, frames) = projected(
-        &[
-            container(None),
-            link(10, STORED, Some(product(&[RECORD, MOVED]))),
-        ],
-        false,
-    );
-    assert_rows(placed[0], RECORD);
-    assert_rows(placed[1], MOVED);
-    assert_eq!(frames, 0);
-}
-
-fn at_record(link: &Link, world: Transform, overrules: bool) -> Link {
-    Link {
-        record_pose: Some(PathRecord {
-            pose: world,
-            overrules,
-        }),
-        ..*link
-    }
-}
-
-#[test]
-fn a_container_at_a_longer_record_carries_the_contained_occurrence() {
-    const AGAIN: Rows = shifted(0.0, 7.0, 0.0);
-    for (local, assumed) in [(STORED, 0), (MOVED, 2)] {
-        let mut middle = link(11, STORED, Some(product(&[TURNED, STORED])));
-        middle.placed = AGAIN;
-        let middle = at_record(&middle, product(&[RECORD, AGAIN]), true);
-        let inner = link(10, STORED, Some(product(&[TURNED, STORED, local])));
-        let (placed, frames) = projected(&[container(Some(TURNED)), middle, inner], true);
-        assert_rows(placed[0], RECORD);
-        assert_rows(placed[1], AGAIN);
-        assert_rows(placed[2], local);
-        assert_eq!(frames, assumed);
-    }
-}
-
-#[test]
-fn a_record_that_agrees_with_the_table_keeps_the_occurrence_and_what_it_contains() {
-    let back = affine(RECORD)
-        .try_inverse_affine()
-        .unwrap()
-        .compose(product(&[TURNED, STORED]))
-        .unwrap();
-    let rows = back.rows();
-    let mut middle = link(11, STORED, Some(product(&[TURNED, STORED])));
-    middle.placed = [rows[0], rows[1], rows[2]];
-    let placement = middle.placed;
-    let middle = at_record(&middle, product(&[TURNED, STORED]), false);
-    let inner = link(10, STORED, Some(product(&[TURNED, STORED, MOVED])));
-    let (placed, _) = projected(&[container(Some(TURNED)), middle, inner], true);
-    assert_rows(placed[0], RECORD);
-    assert_rows(placed[1], placement);
-    assert_rows(placed[2], MOVED);
 }

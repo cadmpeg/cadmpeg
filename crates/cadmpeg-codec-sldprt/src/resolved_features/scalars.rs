@@ -488,8 +488,6 @@ pub(super) fn operand_kind(tag: [u8; 2]) -> Option<FeatureInputOperandKind> {
 pub(crate) struct FeatureObjectNames<'a> {
     by_source: HashMap<u32, Option<&'a FeatureInputName>>,
     by_value: HashMap<&'a str, Option<&'a FeatureInputName>>,
-    /// The last name of each source identifier that several names of one
-    /// value share.
     last_repeat: HashMap<u32, &'a FeatureInputName>,
 }
 
@@ -580,8 +578,6 @@ impl<'a> FeatureObjectNames<'a> {
 
 pub(crate) struct FeatureObjects<'l, 'f> {
     names: FeatureObjectNames<'l>,
-    /// The offset and feature of each object, ascending. The features at one
-    /// offset keep the order of the set.
     objects: Vec<(usize, &'f Feature)>,
     payload_len: usize,
 }

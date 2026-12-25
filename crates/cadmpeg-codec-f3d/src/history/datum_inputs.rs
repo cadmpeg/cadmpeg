@@ -35,7 +35,6 @@ const EPS_DATUM_INPUT_AXIS: f64 = 1.0e-9;
 
 const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
 
-/// The entity that a recipe selects, by history.
 pub(super) struct Found {
     pick: usize,
     history: usize,
@@ -155,9 +154,6 @@ pub(super) fn finish_datum_inputs(
     Ok(())
 }
 
-/// State what each of `picks` selects on its scope. A pick selects an entity
-/// where the input state of one history alone holds one that agrees. The
-/// inputs of a coordinate frame are stated whether or not they select one.
 #[cfg(test)]
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],

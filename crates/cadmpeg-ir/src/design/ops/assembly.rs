@@ -41,11 +41,8 @@ mod tests;
 /// features that name it creates it (§6.7, Existence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Namer {
-    /// A `Combine`'s `new_component`.
     Combine,
-    /// A `Place` or a `PlaceSet`.
     Placement,
-    /// A component pattern or mirror.
     Creator,
 }
 

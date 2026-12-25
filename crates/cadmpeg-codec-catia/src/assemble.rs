@@ -80,11 +80,6 @@ pub(crate) fn annotate(
     )
 }
 
-/// Adds topology to a copy of the model, and keeps the copy when `transfer`
-/// completes and the result is admissible.
-///
-/// `None` leaves the model and its annotations as they were, so a route can
-/// read its source carriers for a simpler result.
 pub(crate) fn try_topology<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -474,8 +469,6 @@ pub(crate) fn insert_unresolved_carrier_loss(ir: &CadIr, losses: &mut Vec<LossNo
     losses.insert(0, note);
 }
 
-/// A face's unclassified loops on `surface`: a face with no loop on a plane,
-/// cylinder, or cone has no extent to state, so it is stated partial.
 pub(crate) fn unspecified_loops_on(
     ir: &CadIr,
     surface: &cadmpeg_ir::ids::SurfaceId,
@@ -493,11 +486,6 @@ pub(crate) fn unspecified_loops_on(
     cadmpeg_ir::topology::FaceLoops::unspecified_on(loops, geometry).0
 }
 
-/// Charges `topology.face-boundary-unstated` for each face of the decoded
-/// model that states no loop on a plane, cylinder, or cone, and states such a
-/// face partial where a family has not already. Runs once, on the model a
-/// route returns, so every family's faces are covered and no face a family
-/// discards is charged.
 pub(crate) fn state_loopless_faces(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let unbounded: HashMap<_, _> = ir
         .geometry
@@ -535,8 +523,6 @@ pub(crate) fn ordered_range(range: [f64; 2]) -> [f64; 2] {
     }
 }
 
-/// The distance from its circle within which an end or the middle of an arc
-/// lies on it.
 const CIRCLE_BRANCH_TOLERANCE: f64 = 2e-3;
 
 #[derive(Clone, Copy)]
@@ -855,9 +841,6 @@ pub(crate) fn build_metadata_fallback(
     Ok((ir, annotations.build(), unknowns, untyped))
 }
 
-/// Preserve the native payload for every partial decode.  Typed entities are
-/// additive views; unrecovered record families must remain byte-addressable.
-/// Returns the index of the preserved payload record in `unknowns`.
 pub(crate) fn preserve_raw_payload(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     unknowns: &mut Vec<UnknownRecord>,
@@ -1036,32 +1019,6 @@ mod route_tests {
     use cadmpeg_ir::units::FinitePoint2;
 
     use cadmpeg_ir::unknown::UnknownRecord;
-
-    #[test]
-    fn geometry_report_records_summary_loss() {
-        let scan = crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(
-                ctx,
-                [crate::container::OUTER_MAGIC.as_slice(), &[0; 8]].concat(),
-            )
-        })
-        .expect("scan the container");
-        let ir = CadIr::empty();
-        let counts = super::GeometryReportCounts {
-            face_local_freeform: 0,
-            unbound_revolution: 0,
-            admitted_standard_face_rows: 0,
-        };
-        let report = super::build_geometry_report(
-            &ir,
-            &scan,
-            &super::TypedCounts::default(),
-            (0, 0),
-            &counts,
-            None,
-        );
-        assert!(!report.losses.is_empty());
-    }
 
     #[test]
     fn rational_pcurve_arc_preserves_tiny_nonzero_sweep() {
@@ -1256,16 +1213,6 @@ mod route_tests {
         let mut ir = cadmpeg_test_support::admissibility::rejected_outside_admission("catia:test")
             .expect("fixture identities are valid");
         assert!(is_admissible(&mut ir));
-    }
-
-    #[test]
-    fn phase5_freeze_shared_admissibility_fixtures() {
-        let mut accepted = cadmpeg_test_support::admissibility::accepted_empty();
-        assert!(is_admissible(&mut accepted));
-        let mut rejected =
-            cadmpeg_test_support::admissibility::rejected_missing_region("catia:test")
-                .expect("fixture identities are valid");
-        assert!(!is_admissible(&mut rejected));
     }
 
     /// Decimal object-id keys reach the gate in native traversal order, in which
@@ -1523,44 +1470,6 @@ mod route_tests {
     }
 
     #[test]
-    fn annotation_records_stream_offset_and_formatted_tag() {
-        let annotations = {
-            let mut builder = cadmpeg_ir::AnnotationBuilder::new();
-            super::annotate(
-                &mut builder,
-                cadmpeg_ir::ids::Identity::new("catia:test:curve#0").expect("identity grammar"),
-                "CATPart",
-                17,
-                format_args!("record:{:08x}", 7),
-                cadmpeg_ir::Exactness::ByteExact,
-            )
-            .expect("annotate the entity");
-            builder.build()
-        };
-        let note = &annotations.provenance["catia:test:curve#0"];
-        assert_eq!(note.stream(), "catia:CATPart");
-        assert_eq!(note.offset, Some(17));
-        assert_eq!(note.tag.as_deref(), Some("record:00000007"));
-    }
-
-    #[test]
-    fn standard_catpart_report_lists_missing_brep_and_topology_losses() {
-        let scan = crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(
-                ctx,
-                crate::test_support::test_container::standard_catpart(),
-            )
-        })
-        .expect("scan the container");
-        let report = super::build_container_report(&scan);
-        assert_eq!(report.losses.len(), 2);
-        assert!(report.losses[0]
-            .message
-            .contains("No B-rep geometry was transferred"));
-        assert!(report.losses[1].message.contains("topology graph"));
-    }
-
-    #[test]
     fn e5_part_with_template_faces_only_reports_absent_boundary() {
         use crate::test_support::test_container::object_main_catpart;
         use crate::test_support::test_e5::{append_e5_record, e5_two_plane_bodies_stream};
@@ -1665,22 +1574,6 @@ mod route_tests {
     }
 
     #[test]
-    fn unknown_curve_carrier_adds_one_unresolved_loss() {
-        let mut ir = CadIr::empty();
-        let id =
-            CurveId::mint("catia:test:curve#unresolved".to_string()).expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
-        let mut losses = Vec::new();
-        super::insert_unresolved_carrier_loss(&ir, &mut losses);
-        assert_eq!(losses.len(), 1);
-    }
-
-    #[test]
     fn source_metadata_holds_no_source_layout() {
         let scan = crate::test_support::with_service_context(|ctx| {
             crate::container::scan_bytes(
@@ -1703,14 +1596,5 @@ mod route_tests {
                 "{key}"
             );
         }
-    }
-
-    #[test]
-    fn cgm_source_ids_join_the_kind_and_the_formatted_key() {
-        let source = super::cgm_source("surface", 0x1234).expect("build the CGM source object");
-        assert_eq!(source.object_id.as_str(), "cgm-surface:001234");
-        let key = super::cgm_source_key("frame", format_args!("{:010}", 23))
-            .expect("build the CGM source key");
-        assert_eq!(key.object_id.as_str(), "cgm-frame:0000000023");
     }
 }

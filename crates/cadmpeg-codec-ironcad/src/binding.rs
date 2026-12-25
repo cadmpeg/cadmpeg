@@ -19,10 +19,7 @@ pub(crate) struct ResultSpan {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Place {
-    /// The body of the part result record at this index, in the assembly
-    /// of its pair.
     Part(usize),
-    /// The tree assembly at this index.
     Assembly(usize),
 }
 
@@ -155,8 +152,6 @@ struct Index<'a> {
 
 enum Match {
     Found(usize),
-    /// Objects of the record's kind, name, and identifier exist and are all
-    /// bound.
     Repeat,
     None,
 }

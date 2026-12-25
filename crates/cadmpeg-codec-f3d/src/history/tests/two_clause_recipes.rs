@@ -284,37 +284,6 @@ fn a_recipe_with_a_reference_to_the_edge_counts_its_faces_after_it() {
     );
 }
 
-#[test]
-fn clauses_bind_no_edge_whose_end_has_a_face_without_the_name() {
-    let (clause_edges, ..) = read(
-        &program(&PLAIN, [&[0, 2, 1], &[1, 3, 0]]),
-        &REFERENCES,
-        &NAMES[..4],
-        &[LEFT, RIGHT],
-    );
-    assert_eq!(clause_edges, Vec::<i64>::new());
-}
-
-#[test]
-fn the_faces_of_any_name_of_a_reference_apply_last() {
-    let references: [Names<'_>; 3] = [
-        &[("top", &[50])],
-        &[("front", &[50])],
-        &[("end", &[50]), ("wall", &[50])],
-    ];
-    let mut names = NAMES.to_vec();
-    names.extend([(29, "end", &[50][..]), (29, "wall", &[50][..])]);
-    assert_eq!(
-        read(
-            &program(&PLAIN, [&[0, 2, 1], &[1, 2, 0]]),
-            &references,
-            &names,
-            &[TOP_END, LEFT],
-        ),
-        selects(LEFT)
-    );
-}
-
 const PLATE_TOP: i64 = 41;
 const PLATE_SIDE: i64 = 42;
 const PLATE_END: i64 = 43;

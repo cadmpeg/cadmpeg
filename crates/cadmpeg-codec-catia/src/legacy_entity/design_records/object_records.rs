@@ -33,11 +33,8 @@ const MEMBER_SLOT: u8 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Reference<'a> {
-    /// An entity of the run.
     Entity(u32),
-    /// An entity of another document, by its stored identity.
     Document(&'a [u8]),
-    /// An entity that the record states by a sixteen-byte universal identifier.
     Identifier(&'a [u8]),
 }
 
@@ -88,10 +85,7 @@ pub(super) struct Stored<'a> {
 
 #[derive(Debug, Default)]
 pub(super) struct StoredTypes<'a> {
-    /// The type links, in the order of the records that store them.
     links: Vec<Reference<'a>>,
-    /// The one-based place in `links` of each record's type, or zero for no
-    /// type. `None` where the record's type token is not read.
     records: Vec<Option<u32>>,
 }
 
@@ -101,7 +95,6 @@ impl<'a> StoredTypes<'a> {
         self.records.push(stated);
     }
 
-    /// `E5 <length:u32> <link>`, `FD <selector>`, or `81`.
     fn stated(&mut self, form: &StreamForm<'a>, table: &Table<'a>, bytes: &'a [u8]) -> Option<u32> {
         let at = form.type_token(bytes, |at| Some(table.name(bytes, at)?.1))?;
         match *bytes.get(at)? {
@@ -117,7 +110,6 @@ impl<'a> StoredTypes<'a> {
     }
 }
 
-/// The bytes of `E5 <length:u32> <bytes>` at `at`, and their end.
 pub(super) fn framed(order: ByteOrder, bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     (bytes.get(at) == Some(&LINK)).then_some(())?;
     let start = at.checked_add(5)?;
@@ -127,19 +119,14 @@ pub(super) fn framed(order: ByteOrder, bytes: &[u8], at: usize) -> Option<(&[u8]
 }
 
 struct Expected<'a> {
-    /// The names of the fields that the entity can store.
     roles: BTreeSet<&'a [u8]>,
-    /// The place of the type. `None` where it is not read.
     class: Option<u32>,
-    /// The run record has no name, so the object record is a node.
     unnamed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ends {
-    /// Before a field that the run record of the entity has.
     AtStoredRole,
-    /// Before any name.
     AtName,
 }
 
@@ -224,29 +211,17 @@ struct Reader<'a, 'run> {
     form: &'run StreamForm<'a>,
     table: &'run mut Table<'a>,
     ends: Ends,
-    /// The number of type links that the run records store.
     links: usize,
-    /// The type links of the run records, then each other type at its first
-    /// occurrence.
     types: Vec<Reference<'a>>,
-    /// The members of `types`.
     known: HashSet<Reference<'a>>,
-    /// The items and the field values that the reader can still read.
     reads: WorkBudget,
 }
 
 #[derive(Clone, Copy)]
 enum Form {
-    /// A list whose second number is zero. `dimensions` tells whether a text
-    /// of dimensions stands before the items.
-    List {
-        dimensions: bool,
-    },
+    List { dimensions: bool },
     Item,
-    /// A list whose second number is not zero.
-    OffsetList {
-        dimensions: bool,
-    },
+    OffsetList { dimensions: bool },
 }
 
 const FORMS: [Form; 5] = [
@@ -260,7 +235,6 @@ const FORMS: [Form; 5] = [
 struct Open {
     at: usize,
     entries: usize,
-    /// The place in [`FORMS`] of the next reading.
     next: usize,
 }
 
@@ -328,7 +302,6 @@ impl<'a> Reader<'a, '_> {
         })
     }
 
-    /// `FE <owner> 82 <count> <entity>{count} 82 <count> <child>{count}`.
     fn node(&mut self) -> Option<ObjectRecord<'a>> {
         self.at += 1;
         let Slot(owner) = self.slot(true)?;
@@ -394,8 +367,6 @@ impl<'a> Reader<'a, '_> {
         Some(Slot(Some(self.reference()?)))
     }
 
-    /// `05? (E5 <link> | F6 <byte[16]>)? <selector>`, `07 <selector> E5 <link>`,
-    /// or `09 (E5 <link>)? <selector> <name>`.
     fn reference(&mut self) -> Option<Reference<'a>> {
         let form = self
             .peek()
@@ -434,7 +405,6 @@ impl<'a> Reader<'a, '_> {
         Some(())
     }
 
-    /// `FD <reference> <name>`, a field of another entity, or a reference.
     fn item(&mut self) -> Option<Item<'a>> {
         let member = self.take(MEMBER);
         let reference = self.reference()?;

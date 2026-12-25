@@ -28,8 +28,6 @@ pub(super) fn payload_limit(input_len: usize) -> Option<u64> {
 
 #[derive(Debug)]
 pub(super) enum ResolveError {
-    /// A value-node or payload limit stopped the expansion; the message
-    /// names the bound.
     Bounded(String),
     Resource(CodecError),
 }
@@ -69,19 +67,14 @@ pub(super) struct PayloadAllowance {
 
 #[derive(Default)]
 struct ExpansionBounds {
-    /// The largest budget at which the expansion passed the node limit.
     node_limit_at: Option<usize>,
-    /// The smallest budget at which the expansion met another bound, with
-    /// that bound.
     other_at: Option<(usize, String)>,
 }
 
 pub(super) struct ExpansionLimits<N> {
-    /// The expansion, as its bounds name it.
     label: &'static str,
     pub(super) remaining_nodes: usize,
     pub(super) discard_allowance: Option<usize>,
-    /// Value nodes that the current item has copied or counted.
     item_nodes: usize,
     pub(super) payload: PayloadAllowance,
     bounds: BTreeMap<N, ExpansionBounds>,
@@ -175,25 +168,16 @@ impl<N: Ord> ExpansionLimits<N> {
 }
 
 pub(super) enum Leaf<N> {
-    /// The value names nothing to expand.
     Kept,
-    /// One node takes the place of the value.
     Replaced,
-    /// The value names an anchor value. `used` holds the value nodes and the
-    /// payload octets that an earlier expansion of `name` copied.
     Expanded { name: N, used: Option<(usize, u64)> },
-    /// The value cannot expand, for this bound.
     Bounded(String),
 }
 
 pub(super) enum KnownOutcome {
-    /// The item names nothing to expand, so its values stay as they are.
     Unchanged,
-    /// Every expansion in the item fits the remaining nodes.
     Fits,
-    /// The item stops at this bound.
     Bounded(String),
-    /// Only a full expansion decides the item.
     Unknown,
 }
 
@@ -415,7 +399,6 @@ fn node_payload(value: &Value) -> u64 {
 
 pub(super) struct AnchorResolver<'a, 'ctx, 'arena> {
     anchors: &'a BTreeMap<String, Value>,
-    /// Each expanded anchor with its value nodes and payload octets.
     memo: BTreeMap<&'a str, (Value, usize, u64)>,
     pub(super) limits: ExpansionLimits<&'a str>,
     budget: &'ctx DecodeContext<'arena>,
@@ -577,8 +560,6 @@ pub(super) struct ReferenceResolver<'a, 'ctx, 'arena> {
     anchors: &'a BTreeMap<String, Value>,
     omitted_anchors: &'a BTreeSet<String>,
     stack: Vec<ReferenceName>,
-    /// Value nodes and payload octets that each top-level occurrence used
-    /// when it expanded.
     used: BTreeMap<ReferenceName, (usize, u64)>,
     pub(super) limits: ExpansionLimits<ReferenceName>,
     budget: &'ctx DecodeContext<'arena>,

@@ -34,8 +34,6 @@ fn plane() -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(surface))
 }
 
-/// A cone of radius 5 at its origin that widens along its axis by one length
-/// for each length.
 fn cone(ratio: f64) -> SurfaceGeometry {
     let angle = std::f64::consts::FRAC_PI_4;
     let surface = ConeSurface::try_new(at(0.0, 0.0, 0.0), z(), x(), 5.0, ratio, angle).unwrap();
@@ -97,8 +95,6 @@ fn a_line_of_constant_angle_is_the_ruling_of_its_sense() {
     assert!(is_curve(&cone(1.0), &up, &slanted, BOUND));
 }
 
-/// A line in both parameters of a cylinder is a helix, and a section of an
-/// elliptic cone is an ellipse.
 #[test]
 fn an_image_that_is_no_line_or_circle_is_not_compared() {
     let helix = pcurve([0.0, 0.0], [1.0, 1.0]);

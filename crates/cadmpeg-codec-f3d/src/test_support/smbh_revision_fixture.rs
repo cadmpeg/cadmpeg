@@ -14,8 +14,6 @@ pub(crate) fn push_revision_surface_tail(surface: &mut Vec<u8>) {
     push_solved_revision_surface_tail(surface, &generated_surface_block(), 0.002);
 }
 
-/// The shared revision-gated surface tail in cache form `0` over the surface
-/// block `cache` with `fit_tolerance`.
 pub(crate) fn push_solved_revision_surface_tail(
     surface: &mut Vec<u8>,
     cache: &[u8],
@@ -166,33 +164,20 @@ pub(crate) fn regenerated_procedural_surface_span(ir: &cadmpeg_ir::document::Cad
         cache,
     )
     .expect("regenerate procedural surface");
-    let inner = bytes
-        .iter()
-        .position(|&byte| byte == 0x0f)
-        .expect("subtype opening");
-    cadmpeg_asm::nurbs::subtypes::subtype_span(
-        &bytes,
-        inner,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("subtype span")
-    .bytes()
-    .to_vec()
+    construction_scope(&bytes).to_vec()
+}
+
+pub(crate) fn construction_scope(record: &[u8]) -> &[u8] {
+    let open = record.iter().position(|&byte| byte == 0x0f);
+    let close = record.iter().rposition(|&byte| byte == 0x10);
+    &record[open.expect("subtype opening")..=close.expect("subtype close")]
 }
 
 pub(crate) fn synthetic_revision_surface_subtype_span(smbh: &[u8]) -> Vec<u8> {
     let records = solved_records(smbh);
     let record = &records[9];
     let slice = &smbh[record.offset..record.offset + record.len];
-    let inner = slice.iter().position(|&byte| byte == 0x0f).unwrap();
-    cadmpeg_asm::nurbs::subtypes::subtype_span(
-        slice,
-        inner,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap()
-    .bytes()
-    .to_vec()
+    construction_scope(slice).to_vec()
 }
 
 pub(crate) fn assert_parameterized_tail(

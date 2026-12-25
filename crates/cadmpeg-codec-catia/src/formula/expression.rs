@@ -25,19 +25,12 @@ type Tree = Node<ParameterRef>;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Operand {
     Parameter(ParameterRef, ValueKind),
-    /// An entity whose value is not read, such as measured geometry.
     Unread,
 }
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Reading {
-    Tree {
-        tree: Tree,
-        /// The tree states every construct under the source's semantics, at
-        /// a depth that a document can hold.
-        exact: bool,
-    },
-    /// The text holds an operand or a function without a neutral form.
+    Tree { tree: Tree, exact: bool },
     Opaque,
 }
 
@@ -74,7 +67,6 @@ enum Term {
     Number(Number),
     Boolean(Tree),
     Text(Tree),
-    /// A valid subexpression without a neutral form.
     Opaque,
 }
 
@@ -95,7 +87,6 @@ impl Term {
 struct Number {
     tree: Tree,
     quantity: Quantity,
-    /// Its type admits only whole values.
     whole: bool,
 }
 

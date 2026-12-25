@@ -193,7 +193,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Ok(shown)
     }
 
-    /// The picture of a symbol whose `Symbol` text is SVG markup, as an asset.
     pub(crate) fn symbol_picture(
         &mut self,
         stated: &mut BTreeMap<AssetId, Asset>,
@@ -230,8 +229,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Ok(Some(id))
     }
 
-    /// Gives `place` every property no member states, under its own name, or
-    /// names it as unstated.
     pub(crate) fn rest(&mut self, mut place: impl FnMut(&str, CodecName, NativeOption)) {
         for property in self.owned {
             let name = property.name.as_str();
@@ -292,8 +289,6 @@ pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&
         .map(String::as_str)
 }
 
-/// The object a link names, then each sub-element it selects after it and a
-/// `.`.
 fn link_names(link: &LinkTarget) -> Vec<String> {
     let object = id_key(link.object().unwrap_or_default());
     if link.subelements().is_empty() {

@@ -38,10 +38,6 @@ struct Chart {
     along_v: fn(f64) -> SolvedCurveGeometry,
 }
 
-/// Adds to `sheet` the loop `key` of its face around the parameter rectangle
-/// `us × vs` of `chart`, counterclockwise in the parameters, or clockwise for
-/// a `hole`. Each coedge carries the parameter line of its edge moved by
-/// `shift`.
 fn rectangle_loop(
     sheet: &mut Sheet,
     chart: &Chart,
@@ -718,9 +714,6 @@ fn band_circles_that_start_at_different_azimuths_lie_in_one_turn() {
     );
 }
 
-/// A band whose circles turn once around the cylinder from one azimuth or
-/// from azimuths half a turn apart reads back with loops whose winding gives
-/// the orientation of the face sense.
 #[test]
 fn a_band_reads_back_with_loops_that_keep_the_face_on_their_left() {
     for starts in [[0.0, 0.0], [0.0, PI]] {

@@ -8,8 +8,6 @@ const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("measure")
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeasureLossCode {
-    /// The pass measured no body because the document's scope holds no
-    /// `model` class.
     OutputEmpty,
 }
 
