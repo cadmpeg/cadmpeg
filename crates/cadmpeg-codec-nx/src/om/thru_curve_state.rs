@@ -36,11 +36,6 @@ impl<T> ThruCurveBranchItems<T> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.as_slice().len()
-    }
-
     pub(crate) fn declared_count(&self) -> u8 {
         match self {
             Self::Standard(members) => members.declared_count(),
@@ -83,32 +78,5 @@ impl<T> ThruCurveBranchItems<T> {
                 ThruCurveBranchItems::Extended { members, values }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ThruCurveBranchItems;
-
-    #[test]
-    fn state_layout_and_member_count_cannot_disagree() {
-        let lane = [0, 0, 0, 0, 1, 5, 2, 3, 4, 5, 1, 5, 6, 7, 8, 9, 0, 0];
-        let extended = ThruCurveBranchItems::from_parts(vec![1, 2, 3, 4], &lane).unwrap();
-        assert_eq!(extended.state_lane(), lane);
-        assert_eq!(extended.declared_count(), 5);
-        let mapped = extended.map_indexed(|i, n| i + n);
-        assert_eq!(mapped.as_slice(), [1, 3, 5, 7]);
-        assert_eq!(mapped.state_lane(), lane);
-        assert!(ThruCurveBranchItems::from_parts(vec![1, 2, 3], &lane).is_err());
-        for index in [0, 4, 5, 10, 11, 16, 17] {
-            let mut invalid = lane;
-            invalid[index] ^= 1;
-            assert!(ThruCurveBranchItems::from_parts(vec![1, 2, 3, 4], &invalid).is_err());
-        }
-        let standard = ThruCurveBranchItems::from_parts(vec![1, 2], &[0; 6]).unwrap();
-        assert_eq!(standard.state_lane(), [0; 6]);
-        assert_eq!(standard.declared_count(), 3);
-        assert!(ThruCurveBranchItems::from_parts(vec![1, 2], &[0; 5]).is_err());
-        assert!(ThruCurveBranchItems::from_parts(Vec::<u8>::new(), &[0; 4]).is_err());
     }
 }

@@ -6,8 +6,6 @@
 //! parameter-space packets, consolidated plane carriers, and consolidated UV
 //! pcurves.
 
-#[cfg(test)]
-use crate::wire::records::ConsolidatedPcurve;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
@@ -43,7 +41,7 @@ use crate::wire::bytes::{
 };
 use crate::wire::compact_unsigned::CompactUnsigned;
 #[cfg(test)]
-use crate::wire::records::{b_family_frames, consolidated_records};
+use crate::wire::records::consolidated_records;
 use crate::wire::records::{
     consolidated_frame, family_frames_from_records, records_are_contiguous, ConsolidatedFamily,
     ConsolidatedFrame, ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRawFrame,
@@ -532,17 +530,6 @@ impl B2UseMetadata {
     }
 }
 
-/// Byte-level metadata from a class-`0x5e` consolidated record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg(test)]
-struct B2EdgeMetadata {
-    /// Record byte offset.
-    pos: usize,
-    pub(super) payload: Vec<u8>,
-    /// Values carried by each `0x0a <u16le>` reference token.
-    pub(super) references: Vec<u16>,
-}
-
 /// Structurally decoded width-coded class-`0x5e` edge node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct B2EdgeNode {
@@ -557,14 +544,6 @@ pub(crate) struct B2EdgeNode {
     pub(crate) terminal_value: u32,
     pub(crate) terminal_encoding: AllocationReferenceEncoding,
     pub(crate) tail: u8,
-}
-
-/// Decode class-`0x06` payloads and their settled terminal sense codes.
-#[must_use]
-#[cfg(test)]
-pub(in crate::families) fn b2_use_metadata(data: &[u8]) -> Vec<B2UseMetadata> {
-    let records = consolidated_records(data);
-    b2_use_metadata_from_records(data, &records)
 }
 
 pub(in crate::families) fn b2_use_metadata_from_records(
@@ -620,38 +599,8 @@ pub(in crate::families) fn b2_use_metadata_from_records(
     uses
 }
 
-/// Decode class-`0x5e` payloads and their `0x0a <u16le>` reference tokens.
-#[must_use]
-#[cfg(test)]
-fn b2_edge_metadata(data: &[u8]) -> Vec<B2EdgeMetadata> {
-    b_family_frames(data, 0x5e)
-        .into_iter()
-        .map(|frame| {
-            let payload = data[frame.payload..frame.end].to_vec();
-            let mut references = Vec::new();
-            let mut at = 0;
-            while at < payload.len() {
-                if let Some(value) = payload
-                    .get(at)
-                    .copied()
-                    .filter(|byte| *byte == 0x0a)
-                    .and_then(|_| View::u16_le_at(&payload, at + 1))
-                {
-                    references.push(value);
-                    at += 3;
-                } else {
-                    at += 1;
-                }
-            }
-            B2EdgeMetadata {
-                pos: frame.pos,
-                payload,
-                references,
-            }
-        })
-        .collect()
-}
-
+/// Decode length-closed `b2/b3/b4 03 5e` records containing five
+/// allocation-local references and one terminal byte.
 #[must_use]
 #[cfg(test)]
 pub(in crate::families) fn b2_edge_nodes(data: &[u8]) -> Vec<B2EdgeNode> {
@@ -784,13 +733,6 @@ fn two_edge_complement_relation(
     (same != opposite).then_some(same)
 }
 
-#[must_use]
-#[cfg(test)]
-fn b2_reference_lists(data: &[u8]) -> Vec<B2ReferenceList> {
-    let records = consolidated_records(data);
-    b2_reference_lists_from_records(data, &records)
-}
-
 pub(crate) fn b2_reference_lists_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -822,15 +764,6 @@ pub(crate) fn b2_reference_lists_from_records(
         }
     }
     lists
-}
-
-/// Decode class-`0x62` owner packets whose leading count fixes the persistent
-/// reference lane and leaves a nonempty class-specific tail.
-#[must_use]
-#[cfg(test)]
-fn b2_counted_owners(data: &[u8]) -> Vec<B2CountedOwner> {
-    let records = consolidated_records(data);
-    b2_counted_owners_from_records(data, &records)
 }
 
 pub(in crate::families) fn b2_counted_owner_payload(
@@ -1487,18 +1420,6 @@ fn b2_owner_numeric_tail(data: &[u8]) -> Option<CatiaOwnerNumericTail> {
     CatiaOwnerNumericTail::new(header, lower, upper, bounds)
 }
 
-/// Decode complete B-family class-`0x5b` and class-`0x5c` control records.
-///
-/// The B-family length byte closes the frame. The complete payload stays
-/// opaque until a source-closed field relation is established.
-#[must_use]
-#[cfg(test)]
-fn b2_class5b5c_records(data: &[u8]) -> Vec<B2Class5b5cRecord> {
-    let records = consolidated_records(data);
-    b2_class5b5c_records_from_records(data, &records)
-        .expect("decode the B2 class 5B and 5C control records")
-}
-
 pub(crate) fn b2_class5b5c_records_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -1523,14 +1444,6 @@ pub(crate) fn b2_class5b5c_records_from_records(
         });
     }
     Ok(output)
-}
-
-/// Decode structurally complete class-`0x5f` nodes.
-#[must_use]
-#[cfg(test)]
-fn b2_face_nodes_5f(data: &[u8]) -> Vec<B2FaceNode5f> {
-    let records = consolidated_records(data);
-    b2_face_nodes_5f_from_records(data, &records).collect()
 }
 
 pub(in crate::families) fn b2_face_nodes_5f_from_records<'a>(
@@ -1615,13 +1528,6 @@ pub(crate) fn b2_adjacent_face_owners_from_records(
         }
     }
     adjacent
-}
-
-#[must_use]
-#[cfg(test)]
-fn b2_adjacent_face_counted_owners(data: &[u8]) -> Vec<B2AdjacentFaceCountedOwner> {
-    let records = consolidated_records(data);
-    b2_adjacent_face_counted_owners_from_records(data, &records)
 }
 
 pub(crate) fn b2_adjacent_face_counted_owners_from_records(
@@ -2025,13 +1931,6 @@ pub(crate) struct B2Circle {
     pub(crate) radius: PositiveLength,
     pub(crate) range: IncreasingParameterInterval,
     pub(crate) chart_shift: FiniteReal,
-}
-
-#[cfg(test)]
-impl B2Circle {
-    fn full_circle(&self) -> bool {
-        circle_range_is_full_turn(self.radius.get(), self.range.endpoints())
-    }
 }
 
 /// One spatial circle carrier stored in a `b2 03 0f` record.
@@ -2819,14 +2718,6 @@ pub(crate) fn cylinder_range_origin(radius: f64, u_range: [f64; 2]) -> f64 {
     (u_range[0] + u_range[1]) * 0.5 - std::f64::consts::PI * radius
 }
 
-/// Decode `b2 03 19` arc-length circle supports.
-#[must_use]
-#[cfg(test)]
-fn b2_circles(data: &[u8]) -> Vec<B2Circle> {
-    let records = consolidated_records(data);
-    b2_circles_from_records(data, &records).collect()
-}
-
 pub(crate) fn b2_circles_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
@@ -2934,15 +2825,6 @@ pub(in crate::families) fn b2_edge_parameters_from_records<'a>(
     })
 }
 
-/// Decode the offset-surface constructors of `b2 03 31` records and of
-/// `b2 03 30` records that name the preceding class-`31` record as their result.
-#[must_use]
-#[cfg(test)]
-fn b2_offset_supports(data: &[u8]) -> Vec<B2OffsetSupport> {
-    let records = consolidated_records(data);
-    b2_offset_supports_from_records(data, &records)
-}
-
 pub(in crate::families) fn b2_offset_supports_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -3026,13 +2908,6 @@ pub(in crate::families) fn offset_support_carriers(
         bindings.push(if ambiguous { None } else { selected });
     }
     bindings
-}
-
-#[must_use]
-#[cfg(test)]
-fn b2_pcurves(data: &[u8]) -> Vec<ConsolidatedPcurve> {
-    let records = consolidated_records(data);
-    crate::wire::records::family_pcurves_from_records(data, &records, ConsolidatedFamily::B)
 }
 
 #[cfg(test)]

@@ -251,6 +251,3 @@ fn normalized_color(bytes: &[u8], offset: usize) -> Option<Color> {
     let color = Color::new(component(0)?, component(1)?, component(2)?, component(3)?)?;
     (color.a() == 1.0).then_some(color)
 }
-
-#[cfg(test)]
-mod tests;

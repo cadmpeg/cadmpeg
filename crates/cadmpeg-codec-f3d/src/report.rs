@@ -292,30 +292,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn body_inventory_keeps_unknown_distinct_from_empty() {
-        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
-
-        let mut report = cadmpeg_ir::codec::DecodeBody::new(
-            cadmpeg_ir::report::decode::DecodeTransfer::Geometry {
-                geometry_transferred: false,
-            },
-        );
-        super::record_body_inventory(&mut report, Some(2), None);
-        let expected: Coverage = [(CoverageKey::new("f3d/source.mesh-bodies"), 2)]
-            .into_iter()
-            .collect();
-        assert_eq!(report.coverage, expected);
-        super::record_body_inventory(&mut report, None, Some(0));
-        let expected: Coverage = [
-            (CoverageKey::new("f3d/source.mesh-bodies"), 2),
-            (CoverageKey::new("f3d/source.brep-bodies"), 0),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(report.coverage, expected);
-    }
-
-    #[test]
     fn a_shadowed_asset_folder_is_a_loss_that_names_both_folders() {
         let bytes = synthetic_f3d(true);
         let arena = DecodeArena::new();

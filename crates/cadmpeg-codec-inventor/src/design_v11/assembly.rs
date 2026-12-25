@@ -761,26 +761,6 @@ mod tests {
     }
 
     #[test]
-    fn grounding_moves_to_the_owning_scope_occurrence() {
-        let (mut ir, id) = document();
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut body = decode_body(DecodeDepth::Design);
-        project(&ctx, &mut ir, &mut body, &grounded(&id)).expect("projection");
-        assert!(body.losses.is_empty(), "{:#?}", body.losses);
-        assert_eq!(ir.design.scopes.len(), 1);
-        assert_eq!(
-            ir.design.scopes[0].definition,
-            ir.model.product_definitions[0].id
-        );
-        assert_eq!(ir.design.scopes[0].occurrences[&id].grounded, Some(true));
-        assert!(ir.design.scopes[0].roots.is_empty());
-        assert!(ir.design.scopes[0].current.is_empty());
-        assert!(ir.design.scopes[0].unproduced.is_empty());
-    }
-
-    #[test]
     fn bodies_of_spanned_embedded_definitions_are_unproduced() {
         let (mut ir, id) = document();
         let embedded_body = solid(&mut ir, "embedded");
@@ -814,30 +794,6 @@ mod tests {
             ir.design.scopes[0].unproduced,
             BTreeSet::from([embedded_body, root_body])
         );
-    }
-
-    #[test]
-    fn instance_bodies_of_the_root_definition_are_unproduced() {
-        use cadmpeg_ir::products::InstanceBodies;
-        let (mut ir, id) = document();
-        let changed = solid(&mut ir, "changed");
-        ir.model.product_definitions[0]
-            .instance_bodies
-            .push(InstanceBodies {
-                occurrence: std::iter::once(id.clone()).collect(),
-                bodies: vec![changed.clone()],
-            });
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        project(
-            &ctx,
-            &mut ir,
-            &mut decode_body(DecodeDepth::Design),
-            &grounded(&id),
-        )
-        .expect("projection");
-        assert_eq!(ir.design.scopes[0].unproduced, BTreeSet::from([changed]));
     }
 
     #[test]

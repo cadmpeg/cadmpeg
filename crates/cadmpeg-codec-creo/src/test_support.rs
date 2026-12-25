@@ -17,24 +17,19 @@ use crate::feature::definitions::{
     FeatureTrimEntity, FeatureTrimEntityTable, FeatureVariableRow, ReferencePlanes, ScalarLane,
     TrimEntityKind, VariableType,
 };
-use crate::feature::dimensions::RoundDimensionRadius;
-use crate::feature::entity::{
-    dummy_table_entry, entry_payload, FeatureEntityTable, FeatureEntityTableEntry,
-};
+use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+use crate::feature::rows::FeatureRow;
 use crate::feature::rows::{AffectedIdKind, FeatureAffectedIds};
-use crate::feature::rows::{FeatureRow, FeatureRowBody};
 use crate::feature::schema::SchemaClass;
 use crate::feature::segment_rows::SegmentRow;
 use crate::legacy::{
     IntegerPayload, IntegerRecord, LegacyCode, Persistence, Real, RealPayload, RealRecord,
     ValueRecord,
 };
-use crate::legacy_feature::LegacyRoundFeature;
 use crate::surface::PositionalCylinderFrame;
 use crate::surface::{
-    BoundaryType, InlineSurfaceCarrier, InlineType26MinorRadius, OutlinePlane, PlaneEnvelope,
-    PlaneEnvelopeRecord, SurfaceBodyBoundary, SurfaceKind, SurfaceParameterCarrier,
-    SurfaceParameterRecord, SurfaceRow,
+    BoundaryType, InlineSurfaceCarrier, InlineType26MinorRadius, OutlinePlane, SurfaceBodyBoundary,
+    SurfaceKind, SurfaceParameterCarrier, SurfaceParameterRecord, SurfaceRow,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
@@ -55,10 +50,8 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
-use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 pub(crate) fn circle_curve(id: u32, center: [f64; 3], radius: f64, reference: [f64; 3]) -> Curve {
@@ -174,17 +167,6 @@ type Transfer<C, T> = fn(
     &mut AnnotationBuilder,
     &mut C,
 ) -> Result<T, CodecError>;
-
-pub(crate) fn prefixed_table_entry(
-    entity_id: u32,
-    class_id: u32,
-    source_entity_id: Option<u32>,
-) -> FeatureEntityTableEntry {
-    FeatureEntityTableEntry {
-        prefixed: true,
-        ..table_entry(entity_id, class_id, source_entity_id)
-    }
-}
 
 /// An entity table at offset 0 whose entity identities are not restricted.
 pub(crate) fn feature_entity_table(
@@ -361,17 +343,7 @@ pub(crate) fn one_surface_feature_scan(
     scan
 }
 
-pub(crate) fn legacy_round_scan(kind: SurfaceKind) -> ContainerScan<'static> {
-    let mut scan = one_surface_feature_scan(913, SchemaClass::Round, kind);
-    scan.features.legacy_rounds.push(LegacyRoundFeature {
-        feature_id: 913,
-        radius: RoundDimensionRadius::Constant(PositiveReal::new(2.0).expect("positive radius")),
-        edge_ids: None,
-        offset: 0,
-    });
-    scan
-}
-
+/// A curve topology row of type 0 that continues onto itself on both sides.
 pub(crate) fn curve_topology_row(id: u32, feature_id: u32, faces: [u32; 2]) -> CurveTopologyRow {
     CurveTopologyRow {
         id,
@@ -416,42 +388,7 @@ pub(crate) fn blank_definition(schema_id: u32, owner_feature_id: Option<u32>) ->
     }
 }
 
-pub(crate) fn dimensioned_feature_scan(
-    family: u8,
-    class: SchemaClass,
-    form: &[u8],
-    dimensions: &[(u8, u8, &[u8])],
-) -> ContainerScan<'static> {
-    let mut scan = empty_container_scan();
-    let mut body = vec![0xeb, 0x04, 0xe3, 0xf6, 0x83, family, 0xe1];
-    body.extend_from_slice(form);
-    scan.features.rows.push(FeatureRow {
-        feature_id: 7,
-        root_schema_class: Some(class),
-        stream_offset: 0,
-        body: FeatureRowBody::try_from(body).expect("row header"),
-        body_offset: 0,
-        offset: 0,
-    });
-    for &(owner, kind, value) in dimensions {
-        let mut row = b"\xe3\xe0\x00dtl_named_item\0\xe2\xe0\x00dtl_item\0\xe2\xe0\x0aname\0\xf1\xe1\xe0\x01type\0\xf1\x08\xe0\x01dim_type\0".to_vec();
-        row.push(kind);
-        row.extend_from_slice(b"\xe0\x01feat_id\0");
-        row.push(owner);
-        row.extend_from_slice(
-            b"\xe0\x01attr_arr\0\xf8\x00\xe0\x00dim_dat_ptr\0\xe3\xe0\x02value\0",
-        );
-        row.extend_from_slice(value);
-        row.extend_from_slice(b"\xe0\x02bck_value\0");
-        row.extend_from_slice(value);
-        let (bytes, _) = dim_array(b"", &[DimSlot::Prototype(&row)]);
-        let decoded = crate::feature::dimensions::dimensions(&bytes);
-        assert_eq!(decoded.len(), 1);
-        scan.features.dimensions.extend(decoded);
-    }
-    scan
-}
-
+/// An ordinary segment with no orientation, center or radius references.
 pub(crate) fn feature_segment(
     kind: FeatureSegmentKind,
     external_id: u32,
@@ -645,52 +582,7 @@ pub(crate) fn table_entry(
     }
 }
 
-pub(crate) fn two_cap_hole_scan() -> ContainerScan<'static> {
-    let mut scan = empty_container_scan();
-    scan.features.entity_tables.push(
-        FeatureEntityTable::new(
-            7,
-            29,
-            [11, 12, 13, 14]
-                .into_iter()
-                .map(dummy_table_entry)
-                .collect(),
-            &BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([11, 12, 13, 14]),
-    );
-    for (id, z) in [(11, 0.0), (12, 2.0)] {
-        let offset = usize::try_from(id).expect("fixture index fits usize");
-        scan.surfaces
-            .rows
-            .push(surface_row(id, SurfaceKind::Plane, 7, offset));
-        scan.planes.outlines.push(z_outline_plane(id, z, offset));
-        scan.planes.envelopes.push(PlaneEnvelopeRecord {
-            surface_id: id,
-            body: Vec::new(),
-            envelope: PlaneEnvelope::Standard {
-                bounds_2d: [[None; 2]; 2],
-                corners_3d: [
-                    [Some(-1.0), Some(-1.0), Some(z)],
-                    [Some(1.0), Some(1.0), Some(z)],
-                ],
-            },
-            corner_coordinate_equal: [Some(false), Some(false), Some(true)],
-            scalar_tokens: Vec::new(),
-            row_offset: 0,
-            offset: 0,
-        });
-    }
-    for id in [13, 14] {
-        let offset = usize::try_from(id).expect("fixture index fits usize");
-        scan.surfaces
-            .rows
-            .push(surface_row(id, SurfaceKind::Cylinder, 7, offset));
-    }
-    scan
-}
-
+/// A resolved dimension with a zero auxiliary scalar and no stored bytes.
 pub(crate) fn resolved_dimension(
     dimension_type: u32,
     value: f64,
@@ -781,40 +673,7 @@ pub(crate) fn resolved_surface_parameters(
     }
 }
 
-pub(crate) fn unresolved_surface_parameters(
-    surface_id: u32,
-    kind: SurfaceKind,
-) -> SurfaceParameterRecord {
-    SurfaceParameterRecord {
-        surface_id,
-        body: Vec::new(),
-        scalar_tokens: Vec::new(),
-        opaque_spans: Vec::new(),
-        scalar_frames: Vec::new(),
-        carrier: SurfaceParameterCarrier::Unresolved(kind),
-        boundary: SurfaceBodyBoundary::CompoundClose,
-        offset: 0,
-        type26_minor_radius: InlineType26MinorRadius::Absent,
-        body_offset: 0,
-    }
-}
-
-pub(crate) fn datum_plane_array(feature_id: u8) -> Vec<u8> {
-    let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([4, 0x22, feature_id, 1, 1, 0]);
-    datum.extend([0x0f; 4]);
-    for value in [2.0_f64, 0.0, 3.0, -2.0, 0.0, -3.0] {
-        if value == 0.0 {
-            datum.push(0x0f);
-        } else {
-            let mut bytes = value.to_be_bytes();
-            bytes[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
-            datum.extend(bytes);
-        }
-    }
-    datum
-}
-
+/// The `VisibGeom` surface `id` of a neutral model.
 pub(crate) fn model_surface(id: u32, geometry: SolvedSurfaceGeometry) -> Surface {
     Surface {
         id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),

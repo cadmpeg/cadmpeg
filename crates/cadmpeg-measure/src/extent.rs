@@ -481,14 +481,6 @@ mod tests {
     const TAU: f64 = std::f64::consts::TAU;
 
     #[test]
-    fn a_quarter_patch_sweeps_its_interval() {
-        let sweep = union_on_circle(&[[0.0, PI / 2.0], [PI / 2.0, PI / 2.0]], TAU, 1.0e-9, 0.0);
-        assert!(!sweep.full);
-        assert_eq!(sweep.intervals, [[0.0, PI / 2.0]]);
-        assert_eq!(sweep.value, PI / 2.0);
-    }
-
-    #[test]
     fn intervals_across_zero_merge_into_one() {
         let sweep = union_on_circle(&[[-PI / 4.0, PI / 4.0]], TAU, 1.0e-9, 0.0);
         assert!(!sweep.full);

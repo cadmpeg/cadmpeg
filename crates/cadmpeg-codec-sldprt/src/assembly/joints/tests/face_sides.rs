@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
-use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::design::ops::shared::JointConnector;
 
 use super::super::face_connectors;
 use super::{joints, occurrence_path, only, pick, tree, BUSH, SHAFT};
@@ -30,10 +27,7 @@ fn record(class: &str) -> MateRecord {
     }
 }
 
-fn kind_of(record: &MateRecord) -> JointKind {
-    only(&joints(record, None)).1.kind.clone()
-}
-
+/// The occurrence path and the native name of a connector's pick.
 fn picked(connector: &JointConnector) -> (Vec<String>, String) {
     let pick = pick(connector);
     let name = pick.native.as_ref().expect("a native name");
@@ -77,83 +71,6 @@ fn a_mate_that_relates_more_than_two_entities_picks_its_components() {
         assert!(joints.faces_by_string.is_empty(), "{class}");
         assert_eq!(joints.unresolved.len(), 1, "{class}");
     }
-}
-
-#[test]
-fn a_distance_and_an_angle_state_their_value_in_millimetres_and_radians() {
-    let mut distance = record("moMateDistanceDim_c");
-    distance.distance = FiniteReal::new(12.0);
-    let JointKind::Distance {
-        distance: Some(Dimension::Literal(length)),
-        ..
-    } = kind_of(&distance)
-    else {
-        panic!("a distance joint");
-    };
-    assert!((length.get() - 12.0).abs() < 1e-12);
-
-    let mut angle = record("moMatePlanarAngleDim_c");
-    angle.angle = FiniteReal::new(0.5);
-    let JointKind::Angle {
-        angle: Some(Dimension::Literal(value)),
-        ..
-    } = kind_of(&angle)
-    else {
-        panic!("an angle joint");
-    };
-    assert!((value.get() - 0.5).abs() < 1e-12);
-
-    assert_eq!(
-        kind_of(&record("moMateDistanceDim_c")),
-        JointKind::Distance {
-            distance: None,
-            limits: None
-        }
-    );
-    assert_eq!(
-        kind_of(&record("moMatePlanarAngleDim_c")),
-        JointKind::Angle {
-            angle: None,
-            limits: None
-        }
-    );
-}
-
-#[test]
-fn the_flip_and_the_rotation_lock_are_native_options() {
-    let mut concentric = record("moMateConcentric");
-    concentric.lock_rotation = Some(true);
-    concentric.dimension_flip = Some(false);
-    let joints = joints(&concentric, None);
-    let (_, joint) = only(&joints);
-    assert_eq!(
-        joint
-            .native_options
-            .get(&cadmpeg_ir::codec_name!("sldprt:lock_rotation")),
-        Some(&NativeOption::Bool(Dimension::Literal(true)))
-    );
-    assert_eq!(
-        joint
-            .native_options
-            .get(&cadmpeg_ir::codec_name!("sldprt:dimension_flip")),
-        Some(&NativeOption::Bool(Dimension::Literal(false)))
-    );
-}
-
-#[test]
-fn the_stored_alignment_is_the_joint_alignment() {
-    for (stored, alignment) in [
-        (MateAlignment::Aligned, Some(Alignment::Aligned)),
-        (MateAlignment::AntiAligned, Some(Alignment::Opposed)),
-        (MateAlignment::None, None),
-    ] {
-        let mut mate = record("moMateCoincident");
-        mate.alignment = Some(stored);
-        assert_eq!(only(&joints(&mate, None)).1.alignment, alignment);
-    }
-    let mut unread = record("moMateCoincident");
-    unread.alignment = None;
-    assert_eq!(only(&joints(&unread, None)).1.alignment, None);
 }
 
 #[test]

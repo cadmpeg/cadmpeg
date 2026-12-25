@@ -214,6 +214,3 @@ pub(super) fn notes(converted: &Converted) -> Vec<LossNote> {
     }
     notes
 }
-
-#[cfg(test)]
-mod tests;

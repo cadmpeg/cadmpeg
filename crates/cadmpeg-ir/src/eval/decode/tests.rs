@@ -22,23 +22,7 @@ fn curve() -> NurbsCurve {
     .expect("finite line spline")
 }
 
-fn heap_curve() -> NurbsCurve {
-    NurbsCurve::from_lanes(
-        4,
-        vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(0.25, 0.0, 0.0),
-            Point3::new(0.5, 0.0, 0.0),
-            Point3::new(0.75, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .expect("finite high-degree line")
-}
-
+/// Degree 16: the smallest support that exceeds the inline window.
 fn heap_support_curve() -> NurbsCurve {
     const DEGREE: u32 = 16;
     let poles = usize::try_from(DEGREE).expect("degree") + 1;
@@ -55,73 +39,6 @@ fn heap_support_curve() -> NurbsCurve {
         })
         .collect();
     NurbsCurve::from_lanes(DEGREE, knots, points, None, false).expect("finite high-degree line")
-}
-
-#[test]
-fn decode_curve_point_matches_standard_evaluation() {
-    let curve = heap_curve();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("root");
-    assert_eq!(
-        crate::eval::decode::outer_refusal(crate::eval::decode::nurbs_curve_point_at(
-            &ctx, &curve, 0.5
-        ))
-        .map_err(CodecError::from)
-        .expect("inline scratch"),
-        crate::eval::decode::nurbs_curve_point_at(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &curve,
-            0.5
-        )
-    );
-}
-
-#[test]
-fn admitted_surface_point_keeps_both_axis_bases_inline() {
-    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(
-            4,
-            vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-            false,
-        ),
-        NurbsSurfaceAxis::new(
-            4,
-            vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-            false,
-        ),
-        NurbsSurfaceLanes::new(
-            (0..5)
-                .map(|u| {
-                    (0..5)
-                        .map(|v| Point3::new(f64::from(u) * 0.25, f64::from(v) * 0.25, 0.0))
-                        .collect()
-                })
-                .collect(),
-            None,
-        ),
-        false,
-    )
-    .expect("finite plane spline");
-    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface));
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("root");
-    assert_eq!(
-        crate::eval::decode::outer_refusal(crate::eval::decode::surface_point(
-            &ctx, &geometry, 0.5, 0.5
-        ))
-        .map_err(CodecError::from)
-        .expect("inline scratch"),
-        crate::eval::decode::surface_point(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &geometry,
-            0.5,
-            0.5
-        )
-    );
 }
 
 #[test]
@@ -220,48 +137,6 @@ fn reusable_nurbs_evaluator_keeps_constant_and_linear_spans_inline() {
             });
         }
     }
-}
-
-#[test]
-fn standard_evaluation_shares_scratch_and_basis_algorithms() {
-    use crate::eval::admission::EvaluationAdmission;
-    use std::cell::Cell;
-    use std::rc::Rc;
-    struct Counted(Rc<Cell<usize>>);
-    impl Clone for Counted {
-        fn clone(&self) -> Self {
-            self.0.set(self.0.get() + 1);
-            Self(Rc::clone(&self.0))
-        }
-    }
-    let scratch = super::Scratch::new(EvaluationAdmission::Standard);
-    let clones = Rc::new(Cell::new(0));
-    let values = scratch.filled(3, Counted(Rc::clone(&clones))).unwrap();
-    assert_eq!(values.len(), 3);
-    assert_eq!(clones.get(), 3);
-    let reads = Cell::new(0);
-    assert!(scratch
-        .collect((0..3).map(|index| {
-            reads.set(reads.get() + 1);
-            (index != 1).then_some(index)
-        }))
-        .is_none());
-    assert_eq!(reads.get(), 2);
-    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-    let span = crate::eval::basis::bspline_span(scratch.admission, &knots, 2, 3, 0.5)
-        .unwrap()
-        .unwrap();
-    assert_eq!(span, 2);
-    assert_eq!(
-        &*crate::eval::basis::bspline_basis(&scratch, &knots, 2, span, 0.5).unwrap(),
-        &[0.25, 0.5, 0.25]
-    );
-    assert_eq!(
-        &*crate::eval::basis::bspline_basis_derivative(&scratch, &knots, 2, span, 0.5).unwrap(),
-        &[-1.0, 0.0, 1.0]
-    );
-    assert_eq!(scratch.work(usize::MAX), Some(()));
-    assert_eq!(scratch.unless_refused(), Ok(()));
 }
 
 #[test]

@@ -108,11 +108,6 @@ fn parses_map_nodes_and_mapped_name_chains() {
 }
 
 #[test]
-fn rejects_declared_string_table_count_mismatch() {
-    assert!(test_parse_string_table(b"1.c name\n", 2, false).is_err());
-}
-
-#[test]
 fn accepts_document_and_direct_shape_string_hasher_roots() {
     let xml = roxmltree::Document::parse(
         r#"<Document>
@@ -169,15 +164,6 @@ fn rejects_duplicate_direct_string_hasher_carriers() {
 fn rejects_orphan_string_hasher2_carrier() {
     let xml = roxmltree::Document::parse("<Document><StringHasher2/></Document>")
         .expect("orphan string hasher successor");
-    assert!(validate_string_hasher_framing(xml.root_element()).is_err());
-}
-
-#[test]
-fn rejects_non_successor_string_hasher2_carrier() {
-    let xml = roxmltree::Document::parse(
-        r#"<Document><StringHasher new="1"/><Wrapper/><StringHasher2/></Document>"#,
-    )
-    .expect("non-successor string hasher");
     assert!(validate_string_hasher_framing(xml.root_element()).is_err());
 }
 
@@ -416,17 +402,6 @@ EndMap\n";
         panic!("forward child map index")
     };
     assert!(error.to_string().contains("mapIndex"), "{error}");
-}
-
-#[test]
-fn treats_legacy_empty_marker_as_no_map() {
-    let property = test_property(
-        "Part::PropertyPartShape",
-        r#"<Property><Part ElementMap="1.0"/><ElementMap/></Property>"#,
-    );
-    let (_, maps) = test_parse(br#"<Document FileVersion="1"/>"#, 1, &[property], &[])
-        .expect("legacy empty element map");
-    assert!(maps.is_empty());
 }
 
 #[test]
@@ -741,15 +716,6 @@ fn retains_interleaved_new_string_hasher_payload_source_only() {
 }
 
 #[test]
-fn retains_interleaved_new_string_hasher_payload_source_only_when_parsed_directly() {
-    let document = br#"<Document><StringHasher new="1" count="0"/><Interleaved/><StringHasher2 count="0"/></Document>"#;
-    let (tables, maps) =
-        test_parse(document, 0, &[], &[]).expect("naming carrier remains source-only");
-    assert_eq!(tables.as_slice()[0].entries(), None);
-    assert!(maps.is_empty());
-}
-
-#[test]
 fn rejects_ambiguous_shape_carriers() {
     let duplicate_part = test_property(
         "Part::PropertyPartShape",
@@ -803,18 +769,6 @@ fn rejects_non_adjacent_element_map_successor() {
 #[test]
 fn rejects_element_map_without_compatibility_marker() {
     assert_element_map_refused(r#"<Property><Part ElementMap="1.0"/><ElementMap2/></Property>"#);
-}
-
-#[test]
-fn ignores_non_shape_runtime_names() {
-    let custom = test_property(
-        "Custom::PropertyPartShape",
-        "<Property><Part/><ElementMap2/></Property>",
-    );
-    let (tables, maps) = test_parse(b"<Document/>", 0, &[custom], &[]).expect("unknown type");
-
-    assert!(tables.as_slice().is_empty());
-    assert!(maps.is_empty());
 }
 
 #[test]

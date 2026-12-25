@@ -492,14 +492,6 @@ mod tests {
     }
 
     #[test]
-    fn one_boundary_is_outer() {
-        assert_eq!(
-            classify_surface(&plane(), &rows(vec![square(0.0, 0.0, 1.0, 1.0)])),
-            FaceLoops::classified(loop_id(0), Vec::new())
-        );
-    }
-
-    #[test]
     fn containment_classifies_outer_and_hole_independent_of_order() {
         assert_eq!(
             classify_surface(

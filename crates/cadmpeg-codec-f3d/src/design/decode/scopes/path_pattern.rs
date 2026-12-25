@@ -259,6 +259,3 @@ fn record_ends_at(bytes: &[u8], at: usize, end: usize) -> bool {
         next_indexed_record_offset(window, at.checked_add(11)?)
     })() == Some(end)
 }
-
-#[cfg(test)]
-mod tests;

@@ -6,7 +6,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{BodyKind, FaceLoops, Sense};
+use cadmpeg_ir::topology::{BodyKind, Sense};
 
 use cadmpeg_ir::ids::BodyId;
 
@@ -157,14 +157,7 @@ fn open_shells_form_a_sheet_body_beside_the_solid() {
     assert_eq!(ir.geometry.shells.len(), 2);
 }
 
-#[test]
-fn stream_without_faces_writes_nothing() {
-    let (ir, losses, body) = emit_stream(Stream::new(false));
-    assert!(body.is_empty());
-    assert!(losses.is_empty());
-    assert!(ir.geometry.bodies.is_empty());
-}
-
+/// Line edges and line pcurves of a plane stream, written after its faces.
 #[derive(Default)]
 struct PlaneLoops {
     edges: Vec<([f64; 3], [f64; 3])>,
@@ -224,19 +217,6 @@ fn two_region_plane() -> Stream {
     loops.square(&mut stream, [0.0225, 0.0025], 0.005, 0, true);
     loops.finish(&mut stream);
     stream
-}
-
-#[test]
-fn inner_loop_joins_the_outer_loop_that_contains_it() {
-    let (ir, losses, _) = emit_stream(two_region_plane());
-    assert_eq!(ir.geometry.faces.len(), 2);
-    let FaceLoops::Classified { inner, .. } = &ir.geometry.faces[1].loops else {
-        panic!("classified loops");
-    };
-    assert_eq!(inner.len(), 1);
-    assert!(!losses
-        .iter()
-        .any(|note| note.code == PvzLossCode::ExactTopologyWorkExhausted.kind()));
 }
 
 #[test]

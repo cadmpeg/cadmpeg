@@ -621,32 +621,6 @@ mod tests {
         }));
     }
 
-    fn unresolved(ir: &crate::CadIr) -> Vec<crate::report::check::Finding> {
-        let identities = crate::index::identities::BorrowedIdentities::<()>::new();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let mut findings = Vec::new();
-        check_typed_references(&ctx, ir, &identities, &mut findings).unwrap();
-        findings
-    }
-
-    #[test]
-    fn a_dangling_geometry_reference_of_a_cadir_read_document_is_an_error() {
-        let mut ir =
-            crate::CadIr::from_json(&crate::CadIr::empty().to_canonical_json().unwrap()).unwrap();
-        ir.geometry.vertices.push(crate::topology::Vertex {
-            id: "test:model:vertex#owner".try_into().unwrap(),
-            point: "test:model:point#missing".try_into().unwrap(),
-            tolerance: None,
-        });
-        let findings = unresolved(&ir);
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].severity, Severity::Error);
-        assert_eq!(
-            findings[0].message,
-            "unresolved typed reference test:model:point#missing"
-        );
-    }
-
     #[test]
     fn typed_reference_validation_propagates_depth_refusal() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};

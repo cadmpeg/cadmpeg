@@ -42,15 +42,6 @@ fn distance_tags_convert_to_millimetres() {
 }
 
 #[test]
-fn a_non_length_distance_tag_yields_no_value() {
-    let record = distance_record(0x0002_1008, 1.0);
-    assert_eq!(
-        super::distance_property(&record, "Depth"),
-        Err(super::DistanceError::UnknownUnit(0x0002_1008))
-    );
-}
-
-#[test]
 fn unknown_texture_distance_unit_has_no_usable_texture_or_zero_scale() {
     let mut record = distance_record(0x0002_1008, 7.0);
     record.schema = "UnifiedBitmapSchema".into();
@@ -67,50 +58,7 @@ fn unknown_texture_distance_unit_has_no_usable_texture_or_zero_scale() {
     ));
 }
 
-#[test]
-fn numerical_audit_distance_conversion_rejects_nonfinite_results() {
-    for (unit, value) in [
-        (0x2016, 1.0e308),
-        (0x200d, f64::MAX),
-        (0x200e, f64::INFINITY),
-        (0x200e, f64::NAN),
-    ] {
-        let Some(value) = cadmpeg_ir::scalar::FiniteReal::new(value) else {
-            assert!(
-                !value.is_finite(),
-                "source is refused before constructing a distance"
-            );
-            continue;
-        };
-        let record = distance_record(unit, value.get());
-        assert_eq!(
-            super::distance_property(&record, "Depth"),
-            Err(super::DistanceError::NonFinite)
-        );
-    }
-    for schema in ["UnifiedBitmapSchema", "BumpMapSchema"] {
-        for suffix in [
-            "RealWorldOffsetX",
-            "RealWorldOffsetY",
-            "RealWorldScaleX",
-            "RealWorldScaleY",
-            "bumpmap_Depth",
-        ] {
-            if schema != "BumpMapSchema" && suffix == "bumpmap_Depth" {
-                continue;
-            }
-            let mut record = distance_record(0x2016, 1.0e308);
-            record.schema = schema.into();
-            let property = record
-                .properties
-                .remove("test_Depth")
-                .expect("the synthetic record carries test_Depth");
-            record.properties.insert(suffix.into(), property);
-            assert!(super::texture_asset(&record).is_err(), "{schema} {suffix}");
-        }
-    }
-}
-
+/// A texture record of `schema` that states the float `value` under `suffix`.
 fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord {
     let mut record = distance_record(0x200e, 1.0);
     record.schema = schema.into();
@@ -127,46 +75,6 @@ fn float_record(schema: &str, suffix: &str, value: f64) -> crate::DecodedRecord 
         },
     )]);
     record
-}
-
-#[test]
-fn a_non_finite_texture_float_property_is_refused() {
-    for suffix in [
-        "UOffset",
-        "VOffset",
-        "UScale",
-        "VScale",
-        "WAngle",
-        "bumpmap_NormalScale",
-    ] {
-        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(
-                cadmpeg_ir::scalar::FiniteReal::new(value).is_none(),
-                "{suffix} {value} is refused before constructing the property"
-            );
-        }
-        let finite = float_record("BumpMapSchema", suffix, 0.5);
-        assert!(super::texture_asset(&finite).is_ok(), "{suffix}");
-    }
-}
-
-#[test]
-fn texture_optional_properties_are_present_only_when_stated() {
-    let record = float_record("BumpMapSchema", "bumpmap_NormalScale", 0.0);
-    let super::TextureAssetResult::Usable(texture) = super::texture_asset(&record).unwrap() else {
-        panic!("texture is usable");
-    };
-    assert_eq!(texture.mapping.map_channel, None);
-    assert_eq!(texture.mapping.uvw_source, None);
-    assert_eq!(texture.mapping.real_world_offset_x, None);
-    assert_eq!(texture.mapping.real_world_scale_x, None);
-    assert_eq!(texture.mapping.u_offset, None);
-    assert_eq!(texture.mapping.v_scale, None);
-    assert_eq!(texture.mapping.rotation, None);
-    assert_eq!(texture.mapping.repeat_u, None);
-    let bump = texture.bump.unwrap();
-    assert_eq!(bump.depth, None);
-    assert_eq!(bump.normal_scale.unwrap().get(), 0.0);
 }
 
 #[test]

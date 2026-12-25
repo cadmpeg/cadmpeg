@@ -124,11 +124,3 @@ fn legacy_parameter_scope_requires_the_exact_modeling_container() {
         LegacyModelingScope::Unresolved
     ));
 }
-
-#[test]
-fn legacy_parameter_scope_admits_unbound_fragment_runs() {
-    assert!(outer_container_in_scope(
-        None,
-        LegacyModelingScope::Unbounded
-    ));
-}

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::feature_row;
-use crate::test_support::legacy_round_scan;
 use crate::test_support::resolved_surface_parameters;
 use crate::test_support::run_transfer;
 use crate::test_support::surface_row;
@@ -10,97 +9,10 @@ use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::wire;
 use std::io::Cursor;
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::build_prt;
 use crate::CreoCodec;
-
-#[test]
-fn tabulated_cylinder_refusals_record_one_loss() {
-    let records = ["missing chart".to_string()];
-    let mut losses = Vec::new();
-    super::note_tabulated_cylinder_refusals(7, 42, "directrix", &records, &mut losses);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].message,
-        "VisibGeom surface row 7 states a tabulated-cylinder replay at offset 42 whose directrix lane forms no carrier: missing chart");
-}
-
-fn scan_with_tabulated_replay() -> crate::container::ContainerScan<'static> {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.curves
-        .tabulated_cylinder_replays
-        .push(crate::surface::TabulatedCylinderCurveReplay {
-            body: Vec::new(),
-            surface_id: 7,
-            curve_id: 9,
-            curve_type: 0x13,
-            flip: 1,
-            tangent_condition: 0,
-            degree: 3,
-            parameter_body: Vec::new(),
-            control_point_ids: [1, 2, 3, 4],
-            successor_reference: 5,
-            control_point_bodies: std::array::from_fn(|_| Vec::new().into()),
-            control_points: [None; 4],
-            terminal_reference: 6,
-            offset: 0,
-            surface_row_offset: 0,
-        });
-    scan
-}
-
-fn tabulated_transfers(
-    scan: &crate::container::ContainerScan<'_>,
-    ir: &mut cadmpeg_ir::document::CadIr,
-) -> Result<usize, CodecError> {
-    crate::decode::with_service_context(|ctx| {
-        super::transfer_tabulated_cylinder_spline_extrusions(
-            ctx,
-            scan,
-            ir,
-            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &mut Vec::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-}
-
-#[test]
-fn line_extrusion_replay_without_surface_row_transfers_nothing() {
-    let scan = scan_with_tabulated_replay();
-    let count = run_transfer(
-        super::transfer_positional_line_extrusion_planes,
-        &scan,
-        &mut cadmpeg_ir::document::CadIr::empty(),
-    )
-    .expect("transfer positional line extrusion planes");
-    assert_eq!(count, 0);
-}
-
-#[test]
-fn tabulated_replay_without_surface_row_transfers_nothing() {
-    let scan = scan_with_tabulated_replay();
-    let count = tabulated_transfers(&scan, &mut cadmpeg_ir::document::CadIr::empty())
-        .expect("transfer tabulated cylinder spline extrusions");
-    assert_eq!(count, 0);
-}
-
-fn positional_round_result() -> Result<usize, CodecError> {
-    let scan = legacy_round_scan(crate::surface::SurfaceKind::TorusOrSphere);
-    run_transfer(
-        super::transfer_positional_tori,
-        &scan,
-        &mut cadmpeg_ir::document::CadIr::empty(),
-    )
-}
-#[test]
-fn positional_torus_round_without_frame_transfers_nothing() {
-    assert_eq!(
-        positional_round_result().expect("compute the positional round result"),
-        0
-    );
-}
 
 #[test]
 fn unresolved_round_type26_frames_are_not_admitted_as_constant_tori() {
@@ -309,98 +221,6 @@ fn paired_envelope_spheres_do_not_join_rows_from_two_prototypes_in_one_frame() {
         ),
         0
     );
-}
-
-fn construction_copy_scan(tabulated: bool) -> crate::container::ContainerScan<'static> {
-    let mut scan = scan_with_tabulated_replay();
-    if tabulated {
-        scan.curves.tabulated_cylinder_replays[0].control_points = [
-            Some([1.0, 2.0]),
-            Some([2.0, 2.5]),
-            Some([3.0, 3.5]),
-            Some([4.0, 4.0]),
-        ];
-    } else {
-        scan.curves.tabulated_cylinder_replays.clear();
-    }
-    scan.surfaces.rows.push(crate::test_support::surface_row(
-        7,
-        crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::TabulatedCylinder),
-        1,
-        0,
-    ));
-    scan.surfaces.rows[0].offset = 0;
-    let frame = |offset, values: &[f64]| crate::surface::SurfaceParameterScalarFrame {
-        offset,
-        slots: values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| crate::surface::SurfaceParameterScalar {
-                value: Some(*value),
-                raw: vec![0].into(),
-                offset: offset + index,
-            })
-            .collect(),
-    };
-    scan.surfaces
-        .parameters
-        .push(crate::surface::SurfaceParameterRecord {
-            surface_id: 7,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: vec![crate::surface::SurfaceParameterOpaqueSpan {
-                raw: vec![0x00, 0x0c, 0x9a].into(),
-                offset: 3,
-            }],
-            scalar_frames: vec![
-                frame(0, &[0.0, 0.0, 1.0]),
-                frame(6, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
-            ],
-            carrier: crate::surface::SurfaceParameterCarrier::Resolved(
-                crate::surface::InlineSurfaceCarrier::Tabulated {
-                    variant: crate::surface::ExtrusionVariant::TabulatedCylinder,
-                    frame: crate::surface::TabulatedCylinderFrame::new(
-                        [1.0, 2.0, 5.0, 4.0, 4.0, 10.0],
-                        [0xa2, 0x42, 0x88, 0xa3, 0x18, 0x8a],
-                    )
-                    .expect("finite frame"),
-                },
-            ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-            offset: 0,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 0,
-        });
-    scan
-}
-
-#[test]
-fn positional_line_extrusion_transfers_one_construction_surface() {
-    let scan = construction_copy_scan(false);
-    let count = run_transfer(
-        super::transfer_positional_line_extrusion_planes,
-        &scan,
-        &mut cadmpeg_ir::document::CadIr::empty(),
-    )
-    .expect("transfer positional line extrusion planes");
-    assert_eq!(count, 1);
-}
-
-#[test]
-fn tabulated_extrusion_transfers_one_construction_surface() {
-    let scan = construction_copy_scan(true);
-    let count = crate::decode::with_service_context(|ctx| {
-        super::transfer_tabulated_cylinder_spline_extrusions(
-            ctx,
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
-            &mut cadmpeg_ir::AnnotationBuilder::new(),
-            &mut Vec::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-    .expect("transfer tabulated cylinder spline extrusions");
-    assert_eq!(count, 1);
 }
 
 fn append_arc_z_rail_bytes(

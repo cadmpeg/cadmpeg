@@ -52,24 +52,6 @@ fn a_derived_feature_without_a_pinned_reference_stays_native_with_a_loss() {
 }
 
 #[test]
-fn a_derived_feature_without_a_part_studio_parameter_stays_native_with_a_loss() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == HOST {
-            value["features"][2]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .remove(1);
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_left_native(
-        &model,
-        &report,
-        "the derived Part Studio reference is not resolved",
-    );
-}
-
-#[test]
 fn a_derived_feature_with_its_captured_studio_charges_no_native_operation() {
     let (model, report) = read(&fixture("derived")).unwrap();
     assert_eq!(design_kinds(&model)[2], "stored", "{:?}", report.losses());

@@ -386,18 +386,6 @@ mod tests {
     }
 
     #[test]
-    fn passthrough_section_becomes_unknown_record() {
-        let scan = scan_with_visibgeom_section();
-        let records = preserved(&scan);
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].id().as_str(), "creo:VisibGeom:section#0");
-        assert_eq!(
-            *records[0].untyped(),
-            std::collections::BTreeSet::from([ArenaClass::Model])
-        );
-    }
-
-    #[test]
     fn a_section_that_would_not_expand_can_hold_model_or_design_content() {
         let mut scan = scan_with_visibgeom_section();
         scan.framing

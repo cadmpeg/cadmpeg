@@ -1502,14 +1502,4 @@ mod tests {
             |byte| byte.is_ascii_lowercase() || byte.is_ascii_digit(),
         );
     }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in CatiaLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
 }

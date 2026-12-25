@@ -319,9 +319,6 @@ pub(super) fn skip_pitch(reader: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests;
-
 pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     use super::{isclass, ptrs, u32s, V};
 

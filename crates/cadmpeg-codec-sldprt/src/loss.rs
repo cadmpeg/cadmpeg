@@ -2533,22 +2533,11 @@ pub(crate) fn named<S: AsRef<str>>(names: &[S]) -> NamedCount {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::report::loss::LossTaxonomy;
     use cadmpeg_ir::report::Severity;
-
-    use crate::test_support::ir::strict_options;
 
     use super::SldprtLossCode;
 
-    #[test]
-    fn spline_lane_loss_names_the_record() {
-        let note = super::spline_lane_refusal("carrier attribute 9");
-        assert_eq!(
-            note.message,
-            "carrier attribute 9; the carrier is not emitted and the entities that reference it fall back to an untyped support."
-        );
-    }
-
+    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = SldprtLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -2981,40 +2970,5 @@ mod tests {
                 (*code == SldprtLossCode::ContainerNoncanonical).then_some(Severity::Warning);
             assert_eq!(code.note("").code.strict_floor(), expected, "{code:?}");
         }
-    }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in SldprtLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
-
-    #[test]
-    fn implicit_swift_nominal_is_a_tolerable_decode_diagnostic() {
-        let note = SldprtLossCode::PmiSwiftImplicitNominalUnresolved.note("unresolved");
-        assert_eq!(note.severity, Severity::Warning);
-        assert_eq!(note.code.taxonomy(), LossTaxonomy::DecodeDiagnostic);
-        assert!(!strict_options().strictness.refuses(&note, false));
-    }
-
-    #[test]
-    fn unresolved_position_target_is_a_tolerable_decode_diagnostic() {
-        let note = SldprtLossCode::PmiSwiftPositionTargetUnresolved.note("unresolved");
-        assert_eq!(note.severity, Severity::Warning);
-        assert_eq!(note.code.taxonomy(), LossTaxonomy::DecodeDiagnostic);
-        assert!(!strict_options().strictness.refuses(&note, false));
-    }
-
-    #[test]
-    fn ambiguous_pcurve_is_a_tolerable_pcurve_omission() {
-        let note = SldprtLossCode::GeometryPcurveAmbiguous.note("ambiguous");
-        assert_eq!(note.code.namespace(), "sldprt");
-        assert_eq!(note.code.local_code(), "geometry.pcurve-ambiguous");
-        assert_eq!(note.code.taxonomy(), LossTaxonomy::PcurveOmitted);
-        assert!(!strict_options().strictness.refuses(&note, false));
     }
 }

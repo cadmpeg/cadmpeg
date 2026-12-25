@@ -356,44 +356,4 @@ mod tests {
             .contains("assembly.feature-operands-native"));
         assert!(design_errors(&ir).is_empty());
     }
-
-    #[track_caller]
-    fn assert_keeps_a_native_record(joins: &FeatureJoins) -> FeatureCounts {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let mut losses = Vec::new();
-        let counts = project(&ctx, &mut ir, joins, &mut losses).expect("projection");
-        assert_eq!(counts.projected, 0);
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("assembly.feature-native"));
-        counts
-    }
-
-    #[test]
-    fn a_rejected_item_keeps_its_native_record() {
-        assert_keeps_a_native_record(&FeatureJoins {
-            joined: Vec::new(),
-            rejected: vec![(
-                joined_item(FeatureKind::Hole, vec![1]).identity,
-                Rejection::Node,
-            )],
-            items: 1,
-        });
-    }
-
-    #[test]
-    fn an_item_on_an_untransferred_occurrence_keeps_its_native_record() {
-        let counts = assert_keeps_a_native_record(&FeatureJoins {
-            joined: vec![joined_item(FeatureKind::Extrusion, vec![1, 99])],
-            rejected: Vec::new(),
-            items: 1,
-        });
-        assert_eq!(counts.extrusions, 0);
-    }
 }

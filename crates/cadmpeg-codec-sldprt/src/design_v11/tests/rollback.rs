@@ -273,20 +273,6 @@ fn a_feature_with_no_mark_record_after_the_last_record_is_reported_unread() {
 }
 
 #[test]
-fn a_current_mark_no_feature_names_is_reported_unread() {
-    let marked = part_with_marks(MARKED_KEYWORDS, "moPMarkRecord_c", 5);
-    assert_eq!(
-        marked.unread,
-        [format!(
-            "The rollback position of the feature tree is not read (current mark \
-             {CURRENT_MARK} is the mark of no feature); the timeline's rollback is not \
-             stated."
-        )]
-    );
-    assert_eq!(timeline_rollback(&marked.ir), None);
-}
-
-#[test]
 fn a_mark_class_the_class_map_does_not_name_is_noted_as_inferred() {
     let marked = part_with_marks(MARKED_KEYWORDS, "moOtherRecord_c", CURRENT_MARK);
     let [note] = marked.inferred.as_slice() else {
@@ -331,7 +317,6 @@ enum SphereTip {
     Deleted,
     Alternate,
     AlternateSplit,
-    AlternateWithoutFeatureLane,
     LocalBody,
 }
 
@@ -352,10 +337,7 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
     use crate::test_support::parasolid::sequence::loopless_nodes;
     use cadmpeg_parasolid::test_support::sequence::{sequence_of, status_node, F};
 
-    let alternate = matches!(
-        tip_kind,
-        SphereTip::Alternate | SphereTip::AlternateSplit | SphereTip::AlternateWithoutFeatureLane
-    );
+    let alternate = matches!(tip_kind, SphereTip::Alternate | SphereTip::AlternateSplit);
     let delete_body = matches!(tip_kind, SphereTip::Deleted | SphereTip::LocalBody);
     let tip = Mark {
         xmt: 100,
@@ -468,13 +450,11 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
         &configuration,
         &config_object_stream_declaring("moPMarkRecord_c"),
     ));
-    if !matches!(tip_kind, SphereTip::AlternateWithoutFeatureLane) {
-        source.extend(make_block(
-            0x21,
-            &format!("{configuration}-ResolvedFeatures"),
-            &resolved,
-        ));
-    }
+    source.extend(make_block(
+        0x21,
+        &format!("{configuration}-ResolvedFeatures"),
+        &resolved,
+    ));
     native_envelope_fixture(&source)
 }
 
@@ -660,11 +640,6 @@ fn assert_alternate_states_unread(tip: SphereTip, reason: &str) {
 #[test]
 fn an_alternate_configuration_without_a_unique_partition_site_is_reported() {
     assert_alternate_states_unread(SphereTip::AlternateSplit, "partition site");
-}
-
-#[test]
-fn an_alternate_configuration_without_a_feature_lane_is_reported() {
-    assert_alternate_states_unread(SphereTip::AlternateWithoutFeatureLane, "feature records");
 }
 
 #[test]

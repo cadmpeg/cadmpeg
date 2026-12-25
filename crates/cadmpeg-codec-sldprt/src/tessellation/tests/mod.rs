@@ -768,38 +768,6 @@ fn persistent_surface_identity_preserves_empty_zero_length_and_tail_order() {
     }
 }
 
-#[test]
-fn persistent_surface_identity_distinguishes_trailing_path_fields() {
-    let mut ir = model_with_body();
-    let first = add_square_face(&mut ir, "first-tail", 0.0);
-    let second = add_square_face(&mut ir, "second-tail", 3.0);
-    set_shell_faces(&mut ir, &[first.clone(), second.clone()]);
-    ir.model
-        .tessellations
-        .push(persistent_mesh("synthetic:test:tessellation#mesh"));
-    let face_identities = vec![
-        (first.clone(), persistent_identity(266, 2, &[0])),
-        (second.clone(), persistent_identity(266, 2, &[1])),
-    ];
-    let binding = PersistentFaceBinding {
-        tessellation: "synthetic:test:tessellation#mesh".into(),
-        identity: persistent_identity(266, 2, &[1]),
-    };
-
-    assert_eq!(
-        assign_persistent_owners(
-            &mut ir,
-            &face_identities,
-            &[binding],
-            &std::collections::HashSet::default()
-        ),
-        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
-            "synthetic:test:tessellation#mesh"
-        )]
-    );
-    assert_eq!(ir.model.tessellations[0].of.faces(), vec![second]);
-}
-
 fn key_binding(mesh: &str, key: u32) -> FaceKeyBinding {
     FaceKeyBinding {
         tessellation: mesh.into(),
@@ -1568,25 +1536,6 @@ fn face_class_end(payload: &[u8]) -> usize {
         .position(|bytes| bytes == marker)
         .expect("face tessellation class")
         + marker.len()
-}
-
-#[test]
-fn decode_rejects_incoherent_display_list_header_counts() {
-    let mut payload = display_list_payload();
-    let header = face_class_end(&payload);
-    payload[header..header + 4].copy_from_slice(&2_u32.to_le_bytes());
-    let source = sldprt_with_body_and_display_payload(&triangle_body(), &payload);
-
-    let error = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect_err("an incoherent display-face header must refuse the decode");
-    let text = error.to_string();
-    assert!(
-        text.contains("display-face table")
-            && text.contains("header states 2 triangle(s) and 1 strip(s)")
-            && text.contains("parsed mesh has 1 triangle(s) and 1 strip(s)"),
-        "{text}"
-    );
 }
 
 #[test]

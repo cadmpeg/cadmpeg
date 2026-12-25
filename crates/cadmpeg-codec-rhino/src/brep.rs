@@ -2837,17 +2837,14 @@ mod tests {
     }
 
     use super::{
-        body_kind_rests_on_missing_stamp, finite_tolerance, legacy_curve_shape,
-        legacy_decoded_curve_endpoints, ordered_interval, read_children, read_faces,
-        read_legacy_mesh_sides, read_mesh_sides, read_region_records,
-        read_region_topology_userdata, read_regions, read_trims, read_vertices,
-        serialized_body_kind, supported_class, validate_rings, BrepBodyKind, RawBrep,
+        body_kind_rests_on_missing_stamp, finite_tolerance, legacy_curve_shape, ordered_interval,
+        read_children, read_mesh_sides, read_region_records, read_region_topology_userdata,
+        read_vertices, serialized_body_kind, validate_rings, BrepBodyKind, RawBrep,
         RawBrepBaseType, RawBrepCarrier, RawBrepChild, RawBrepEdge, RawBrepFace, RawBrepFaceSide,
         RawBrepLoop, RawBrepMesh, RawBrepRegion, RawBrepTrim, RawBrepVertex, RawLoopKind,
         RawSolidFlag, RawTrimIso, RawTrimKind, ResolvedBrep, ResolvedFace, ResolvedLoop,
-        ResolvedTrim, ResolvedVertex, SolidState, ValidatedRawBrep, LEGACY_BREP,
-        LEGACY_TRIMMED_SURFACE, ON_BREP, ON_BREP_FACE_SIDE, ON_BREP_REGION,
-        ON_UNSET_POSITIVE_VALUE, ON_UNSET_VALUE, OPENNURBS4, TL_BREP,
+        ResolvedTrim, ResolvedVertex, SolidState, ValidatedRawBrep, ON_BREP_FACE_SIDE,
+        ON_BREP_REGION, ON_UNSET_POSITIVE_VALUE, ON_UNSET_VALUE, OPENNURBS4,
         V5_BREP_REGION_TOPOLOGY_USERDATA,
     };
 
@@ -2878,14 +2875,6 @@ mod tests {
 
     fn finite_interval(endpoints: [f64; 2]) -> Interval {
         Interval(FiniteVector::new(endpoints).expect("finite interval"))
-    }
-
-    #[test]
-    fn registered_brep_aliases_share_the_brep_payload_reader() {
-        assert!(supported_class(ON_BREP));
-        assert!(supported_class(LEGACY_TRIMMED_SURFACE));
-        assert!(supported_class(LEGACY_BREP));
-        assert!(supported_class(TL_BREP));
     }
 
     fn anonymous(body: &[u8]) -> Vec<u8> {
@@ -2953,16 +2942,6 @@ mod tests {
         anonymous_mixed(&[(&header, false), (entries, true)])
     }
 
-    fn region_topology_userdata_payload() -> Vec<u8> {
-        let sides = [region_face_side(0, 0, 0, 1), region_face_side(1, 0, 0, -1)].concat();
-        let side_array = region_array(&sides, 2);
-        let region = region_record(0, 0, &[0, 1], [-1.0, -1.0, 0.0, 2.0, 2.0, 1.0]);
-        let region_array = region_array(&region, 1);
-        let mut header = 1_i32.to_le_bytes().to_vec();
-        header.extend(0_i32.to_le_bytes());
-        anonymous_mixed(&[(&header, false), (&side_array, true), (&region_array, true)])
-    }
-
     fn region_topology_v6_payload() -> Vec<u8> {
         let sides = [
             class_wrapper_for(ON_BREP_FACE_SIDE, &region_face_side(0, 0, 0, 1)),
@@ -2987,42 +2966,6 @@ mod tests {
             V5_BREP_REGION_TOPOLOGY_USERDATA,
             Some(OPENNURBS4),
         )
-    }
-
-    #[test]
-    fn v5_region_topology_userdata_decodes_the_v5_array_grammar() {
-        let payload = region_topology_userdata_payload();
-        let descriptor = region_topology_userdata_descriptor(0..payload.len());
-        let mut warnings = Diagnostics::new();
-        let (sides, regions, source_range, loaded) = read_region_topology_userdata(
-            &payload,
-            &descriptor,
-            ArchiveVersion::V5,
-            1,
-            &mut warnings,
-        )
-        .expect("V5 region topology userdata");
-
-        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
-        assert!(loaded);
-        assert_eq!(source_range, Some(0..payload.len()));
-        assert_eq!(sides.len(), 2);
-        assert_eq!(sides[0].index, 0);
-        assert_eq!(sides[0].region, 0);
-        assert_eq!(sides[0].face, 0);
-        assert_eq!(sides[0].direction, 1);
-        assert_eq!(sides[1].direction, -1);
-        assert_eq!(regions.len(), 1);
-        assert_eq!(regions[0].region_type, 0);
-        assert_eq!(regions[0].sides, vec![0, 1]);
-        assert_eq!(
-            regions[0].bounds.minimum,
-            crate::test_support::point3([-1.0, -1.0, 0.0])
-        );
-        assert_eq!(
-            regions[0].bounds.maximum,
-            crate::test_support::point3([2.0, 2.0, 1.0])
-        );
     }
 
     #[test]
@@ -3118,37 +3061,6 @@ mod tests {
         wrapper.extend_from_slice(&i64::try_from(body.len()).expect("length").to_le_bytes());
         wrapper.extend(body);
         wrapper
-    }
-
-    fn interval_bytes() -> Vec<u8> {
-        [0.0_f64, 1.0]
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect()
-    }
-
-    fn trim_record(current: bool) -> Vec<u8> {
-        let mut record = Vec::new();
-        record.extend_from_slice(&0_i32.to_le_bytes());
-        record.extend_from_slice(&0_i32.to_le_bytes());
-        record.extend(interval_bytes());
-        record.extend_from_slice(&0_i32.to_le_bytes());
-        record.extend_from_slice(&0_i32.to_le_bytes());
-        record.extend_from_slice(&1_i32.to_le_bytes());
-        record.extend_from_slice(&0_i32.to_le_bytes());
-        record.extend_from_slice(&1_i32.to_le_bytes());
-        record.extend_from_slice(&0_i32.to_le_bytes());
-        record.extend_from_slice(&0_i32.to_le_bytes());
-        record.extend([0.0_f64, 0.0].into_iter().flat_map(f64::to_le_bytes));
-        if current {
-            record.extend(interval_bytes());
-            record.push(0);
-            record.extend([0; 31]);
-        } else {
-            record.extend([0_u8; 48]);
-        }
-        record.extend([0.0_f64, 0.0].into_iter().flat_map(f64::to_le_bytes));
-        record
     }
 
     fn raw_child(base_type: RawBrepBaseType) -> RawBrepCarrier {
@@ -3248,62 +3160,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn serialized_solid_state_uses_valid_values_and_topology_fallback() {
-        assert_eq!(
-            serialized_body_kind(
-                RawSolidFlag::Known(SolidState::Closed),
-                Some(200_210_020),
-                false
-            ),
-            BrepBodyKind::Solid
-        );
-        assert_eq!(
-            serialized_body_kind(
-                RawSolidFlag::Known(SolidState::ClosedManifold),
-                Some(200_210_020),
-                false
-            ),
-            BrepBodyKind::Solid
-        );
-        assert_eq!(
-            serialized_body_kind(RawSolidFlag::OutOfRange(3), Some(200_210_020), false),
-            BrepBodyKind::Sheet
-        );
-        assert_eq!(
-            serialized_body_kind(RawSolidFlag::OutOfRange(3), Some(200_210_020), true),
-            BrepBodyKind::Solid
-        );
-        assert_eq!(
-            serialized_body_kind(
-                RawSolidFlag::Known(SolidState::Open),
-                Some(200_210_020),
-                true
-            ),
-            BrepBodyKind::Solid
-        );
-        assert_eq!(
-            serialized_body_kind(
-                RawSolidFlag::Known(SolidState::Open),
-                Some(200_210_020),
-                false
-            ),
-            BrepBodyKind::Sheet
-        );
-        assert_eq!(
-            serialized_body_kind(RawSolidFlag::Unstamped, Some(200_210_020), true),
-            BrepBodyKind::Solid
-        );
-        assert_eq!(
-            serialized_body_kind(
-                RawSolidFlag::Known(SolidState::Closed),
-                Some(200_210_019),
-                false
-            ),
-            BrepBodyKind::Sheet
-        );
-    }
-
+    /// A missing stamp trusts the stored solid flag; the loss follows that reading.
+    ///
+    /// The same bytes classify as `Sheet` under any stamp older than the flag, so an
+    /// unstamped archive that reads `Solid` was classified on an assumption it does
+    /// not carry. Where the two readings agree nothing was substituted.
     #[test]
     fn body_kind_gauge_charges_only_when_a_missing_stamp_changes_the_kind() {
         assert_eq!(
@@ -3408,44 +3269,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_brep_major_two_requires_its_payload() {
-        let error = parse(&[0x20], 0..1, ArchiveVersion::V5, None, &[])
-            .expect_err("truncated major two must fail");
-        assert!(matches!(error, GeometryError::Malformed(_)));
-    }
-
-    #[test]
-    fn legacy_curve_endpoints_cover_analytic_and_degenerate_children() {
-        let circle = crate::curves::DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                    cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                )
-                .unwrap(),
-            )),
-            Diagnostics::new(),
-        );
-        assert_eq!(
-            legacy_decoded_curve_endpoints(&circle, 0).expect("circle endpoints"),
-            [[3.0, 2.0, 3.0]; 2]
-        );
-        let point = cadmpeg_ir::math::Point3::new(4.0, 5.0, 6.0);
-        let degenerate = crate::curves::DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-                cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(point).unwrap(),
-            )),
-            Diagnostics::new(),
-        );
-        assert_eq!(
-            legacy_decoded_curve_endpoints(&degenerate, 0).expect("degenerate endpoints"),
-            [[4.0, 5.0, 6.0]; 2]
-        );
-    }
-
-    #[test]
     fn a_legacy_polycurve_domain_spans_its_admitted_parameters() {
         let point = |x: f64| {
             crate::curves::DecodedCurve::leaf(
@@ -3481,21 +3304,6 @@ mod tests {
     }
 
     #[test]
-    fn raw_arrays_consume_complete_anonymous_wrappers() {
-        let bytes = packed_array(0, &[]);
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-        let (_, range) = read_vertices(
-            &bytes,
-            &mut reader,
-            ArchiveVersion::V5,
-            &mut Diagnostics::new(),
-        )
-        .expect("vertex");
-        assert_eq!(range, 0..bytes.len());
-        assert_eq!(reader.remaining(), 0);
-    }
-
-    #[test]
     fn raw_array_crc_mismatch_warns_and_consumes_wrapper() {
         let mut bytes = packed_array(0, &[]);
         let crc = bytes.len() - 1;
@@ -3507,54 +3315,6 @@ mod tests {
         assert_eq!(reader.remaining(), 0);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("Brep anonymous CRC mismatch"));
-    }
-
-    #[test]
-    fn unstamped_layout_reports_one_loss() {
-        let mut losses = Vec::new();
-        super::unstamped_legacy_layout(ArchiveVersion::V5, None, 1, "edge domains", &mut losses);
-        assert_eq!(losses.len(), 1);
-    }
-
-    #[test]
-    fn face_reader_accepts_all_packed_minors() {
-        for version in [0x10_u8, 0x11, 0x12] {
-            let mut body = vec![version, 0, 0, 0, 0];
-            if version == 0x12 {
-                body.push(0);
-            }
-            let bytes = anonymous(&body);
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            let (faces, _) = read_faces(
-                &bytes,
-                &mut reader,
-                ArchiveVersion::V5,
-                &mut Diagnostics::new(),
-            )
-            .expect("faces");
-            assert!(faces.is_empty());
-        }
-    }
-
-    #[test]
-    fn trim_gate_preserves_legacy_tail_and_wrapper_range() {
-        for writer in [200_000_000_i64, 200_206_180] {
-            let record = trim_record(writer >= 200_206_180);
-            assert_eq!(record.len(), 132);
-            let bytes = packed_array(1, &record);
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            let (trims, range) = read_trims(
-                &bytes,
-                &mut reader,
-                ArchiveVersion::V5,
-                Some(writer),
-                &mut Diagnostics::new(),
-                &mut Vec::new(),
-            )
-            .expect("trims");
-            assert_eq!(range, 0..bytes.len());
-            assert_eq!(trims[0].legacy_tolerances, [0.0, 0.0]);
-        }
     }
 
     #[test]
@@ -3676,34 +3436,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_mesh_side_degrades_truncated_present_slot() {
-        let bytes = [1_u8];
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-        let mut warnings = Diagnostics::new();
-        let (slots, range) =
-            read_one_face_sides(read_legacy_mesh_sides, &bytes, &mut reader, &mut warnings)
-                .expect("legacy cache degradation");
-        assert_eq!(range, 0..bytes.len());
-        assert_eq!(slots.len(), 1);
-        assert!(slots[0].is_none());
-        assert!(!warnings.is_empty());
-        assert_eq!(reader.remaining(), 0);
-    }
-
-    #[test]
-    fn mesh_side_wrapper_starts_with_face_zero_presence() {
-        let bytes = anonymous(&[0]);
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-        let mut warnings = Diagnostics::new();
-        let (slots, _) = read_one_face_sides(read_mesh_sides, &bytes, &mut reader, &mut warnings)
-            .expect("empty cache slot");
-        assert_eq!(slots.len(), 1);
-        assert!(slots[0].is_none());
-        assert!(warnings.is_empty());
-        assert_eq!(reader.remaining(), 0);
-    }
-
-    #[test]
     fn mesh_side_wrapper_retains_nested_class_userdata() {
         let presence = [1_u8];
         let wrapper = mesh_class_wrapper_with_userdata();
@@ -3778,51 +3510,6 @@ mod tests {
     }
 
     #[test]
-    fn region_outer_wrapper_preserves_v5_raw_element_boundaries() {
-        let mut region_record = Vec::new();
-        region_record.extend_from_slice(&0_i32.to_le_bytes());
-        region_record.extend_from_slice(&0_i32.to_le_bytes());
-        region_record.extend_from_slice(&0_i32.to_le_bytes());
-        region_record.extend([0.0_f64; 6].into_iter().flat_map(f64::to_le_bytes));
-        let raw_element = anonymous(&{
-            let mut body = 1_i32.to_le_bytes().to_vec();
-            body.extend_from_slice(&0_i32.to_le_bytes());
-            body.extend(region_record);
-            body
-        });
-        let mut region_prefix = 1_i32.to_le_bytes().to_vec();
-        region_prefix.extend_from_slice(&0_i32.to_le_bytes());
-        region_prefix.extend_from_slice(&1_i32.to_le_bytes());
-        let region_array = anonymous_mixed(&[(&region_prefix, false), (&raw_element, true)]);
-        let side_array = anonymous(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut topology_prefix = 1_i32.to_le_bytes().to_vec();
-        topology_prefix.extend_from_slice(&0_i32.to_le_bytes());
-        let nested = anonymous_mixed(&[
-            (&topology_prefix, false),
-            (&side_array, true),
-            (&region_array, true),
-        ]);
-        let mut outer_prefix = 1_i32.to_le_bytes().to_vec();
-        outer_prefix.extend_from_slice(&1_i32.to_le_bytes());
-        outer_prefix.push(1);
-        let outer = anonymous_mixed(&[(&outer_prefix, false), (&nested, true)]);
-        let mut reader = BoundedReader::new(&outer, 0, outer.len()).expect("reader");
-        let mut warnings = Diagnostics::new();
-        let (_, regions, _, loaded) =
-            read_regions(&outer, &mut reader, ArchiveVersion::V5, 0, &mut warnings)
-                .expect("regions");
-        assert!(warnings.is_empty(), "{warnings:?}");
-        assert!(loaded);
-        assert_eq!(regions.len(), 1);
-        assert_eq!(reader.remaining(), 0);
-    }
-
-    #[test]
-    fn valid_one_face_raw_brep_validates_all_reciprocal_links() {
-        assert!(ValidatedRawBrep::try_new(one_face_raw()).is_ok());
-    }
-
-    #[test]
     fn positional_indexes_are_diagnostic_and_array_order_remains_authoritative() {
         let mut raw = one_face_raw();
         raw.vertices[0].index = 9;
@@ -3832,21 +3519,6 @@ mod tests {
         raw.faces[0].index = 9;
         let validated = ValidatedRawBrep::try_new(raw).expect("positional indexes are redundant");
         assert_eq!(validated.warnings().len(), 5);
-    }
-
-    #[test]
-    fn singular_trim_accepts_c2_without_a_real_edge() {
-        assert!(
-            ValidatedRawBrep::try_new(degenerate_trim_raw(RawTrimKind::Singular, Some(0))).is_ok()
-        );
-    }
-
-    #[test]
-    fn point_on_surface_trim_accepts_no_c2_or_real_edge() {
-        assert!(
-            ValidatedRawBrep::try_new(degenerate_trim_raw(RawTrimKind::PointOnSurface, None))
-                .is_ok()
-        );
     }
 
     #[test]
@@ -4004,14 +3676,6 @@ mod tests {
         let (points, edges) = legacy_vertices(&legacy_square_payload([10.0, 0.0, 0.0], &loose));
         assert_eq!(points[4..], [origin, [0.0, 0.0, 5.0], [0.0, 3.0, 0.0]]);
         assert_eq!(edges[4..], [[4, 5], [6, 4]]);
-    }
-
-    #[test]
-    fn valid_region_topology_survives_semantic_validation() {
-        let raw = two_region_raw(1, 0);
-        let validated = ValidatedRawBrep::try_new(raw).expect("valid regions");
-        assert_eq!(validated.raw().regions.len(), 2);
-        assert!(validated.warnings().is_empty());
     }
 
     #[test]

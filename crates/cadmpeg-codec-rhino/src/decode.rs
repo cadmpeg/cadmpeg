@@ -511,11 +511,8 @@ impl<'a> DecodeContext<'a> {
             .map(|(_, links)| links)
     }
 
-    #[cfg(test)]
-    fn unknown_count(&self) -> usize {
-        self.session.unknowns().len()
-    }
-
+    /// The bodies each object committed, for the objects whose UUID no other
+    /// object holds.
     fn object_bodies(&self) -> crate::history::v11::ObjectBodies {
         let document = self.session.document();
         let bodies = document
@@ -652,37 +649,7 @@ impl<'a> DecodeContext<'a> {
         self.session.document_mut().expect("test document mutation")
     }
 
-    #[cfg(test)]
-    fn reject_duplicate_entity_candidate(&mut self) -> String {
-        self.session
-            .document_mut()
-            .expect("test document mutation")
-            .geometry
-            .points
-            .push(Point::new(
-                "rhino:test:point#duplicate"
-                    .try_into()
-                    .expect("valid identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-                    .expect("a finite position is a point"),
-                None,
-            ));
-        let result = self.validate_candidate(|candidate, _annotations| {
-            let point = Point::new(
-                "rhino:test:point#duplicate"
-                    .try_into()
-                    .expect("valid identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                    .expect("a finite position is a point"),
-                None,
-            );
-            candidate.geometry.points.push(point);
-        });
-        result
-            .expect_err("duplicate entity ID must fail validation")
-            .to_string()
-    }
-
+    /// Marks one retained object as successfully decoded.
     pub(crate) fn mark_decoded(&mut self, source_order: usize) -> bool {
         self.transition(source_order, GeometryOutcome::Decoded)
     }

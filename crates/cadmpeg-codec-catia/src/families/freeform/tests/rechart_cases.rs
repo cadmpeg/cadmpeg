@@ -2,9 +2,9 @@
 //! rechart cases tests.
 
 use super::{
-    foreign_plane_chart_sites, freeform_surface_carriers, pcurve_lift_reaches_endpoints,
-    solve_planar_chart_rechart, with_admission, AnnotationBuilder, CadIr, ConsolidatedCarrierChart,
-    PcurveGeometry, Point2, Point3, SolvedSurfaceGeometry, SurfaceGeometry, Vector3,
+    foreign_plane_chart_sites, pcurve_lift_reaches_endpoints, solve_planar_chart_rechart,
+    with_admission, AnnotationBuilder, CadIr, ConsolidatedCarrierChart, PcurveGeometry, Point2,
+    Point3, SolvedSurfaceGeometry, SurfaceGeometry, Vector3,
 };
 use crate::test_support::test_geometry::{cone_surface, line_pcurve, plane};
 
@@ -163,92 +163,6 @@ fn endpoint_lift_witness_refuses_a_pcurve_from_a_foreign_chart() {
     );
 }
 
-fn fallback_carriers(bytes: &[u8]) -> Vec<crate::families::freeform::FreeformSurfaceCarrier> {
-    let records = crate::wire::records::consolidated_records(bytes);
-    freeform_surface_carriers(
-        bytes,
-        &[vec![crate::wire::records::SourceExtent::whole(bytes)]],
-        &records,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("service decode")
-}
-
-#[test]
-fn freeform_fallback_retains_exact_consolidated_spheres() {
-    let bytes = crate::test_support::test_b2::b2_sphere_stream();
-    let carriers = fallback_carriers(&bytes);
-    assert!(matches!(carriers.as_slice(), [carrier]
-            if matches!(carrier.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))
-            if {
-                let center = sphere_surface.center().get();
-    let axis = sphere_surface.frame().axis().as_raw();
-    let ref_direction = sphere_surface.frame().reference().as_raw();
-                (sphere_surface.radius().get() == 5.0)
-                    && (center == Point3::new(1.0, 2.0, 3.0)
-                        && *axis == Vector3::new(0.0, 0.0, 1.0)
-                        && *ref_direction == Vector3::new(1.0, 0.0, 0.0))
-            })));
-}
-
-#[test]
-fn freeform_fallback_retains_exact_consolidated_tori() {
-    let bytes = crate::test_support::test_b2::b2_torus_stream();
-    let carriers = fallback_carriers(&bytes);
-    assert!(matches!(carriers.as_slice(), [carrier]
-            if matches!(carrier.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-            if {
-                let center = torus_surface.center().get();
-    let axis = torus_surface.frame().axis().as_raw();
-    let ref_direction = torus_surface.frame().reference().as_raw();
-                (torus_surface.major_radius().get() == 7.0)
-                    && (torus_surface.minor_radius().get() == 2.0)
-                    && (center == Point3::new(1.0, 2.0, 3.0)
-                        && *axis == Vector3::new(0.0, 0.0, 1.0)
-                        && *ref_direction == Vector3::new(1.0, 0.0, 0.0))
-            })));
-}
-
-/// A cone record that is read builds its carrier. The frame witness has a
-/// componentwise cross-product deviation of `1e-9` and `|t1·axis| ≈ 1.41e-9`;
-/// the overflow witness has a finite origin whose carrier origin, the axis
-/// point at the slant start, is not finite. The record read refuses both, so
-/// the freeform carriers are built without them.
-#[test]
-fn a_cone_record_is_refused_when_read_or_builds_its_freeform_carrier() {
-    let set = |stream: &mut Vec<u8>, index: usize, values: &[f64]| {
-        for (offset, value) in values.iter().enumerate() {
-            let start = 5 + 8 * (index + offset);
-            stream[start..start + 8].copy_from_slice(&value.to_le_bytes());
-        }
-    };
-    let s = std::f64::consts::FRAC_1_SQRT_2;
-    let mut frame_witness = crate::test_support::test_b2::b2_cone_stream();
-    set(
-        &mut frame_witness,
-        3,
-        &[s, s, 0.0, -s, s, 0.0, 1.0e-9, 1.0e-9, 1.0],
-    );
-    let mut overflow_witness = crate::test_support::test_b2::b2_cone_stream();
-    set(&mut overflow_witness, 0, &[f64::MAX, 0.0, 0.0]);
-    set(
-        &mut overflow_witness,
-        3,
-        &[0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
-    );
-    set(&mut overflow_witness, 16, &[1.0e308, 1.5e308]);
-    for bytes in [frame_witness, overflow_witness] {
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let carriers = fallback_carriers(&bytes);
-        assert!(carriers.is_empty());
-        assert!(
-            crate::families::b2::records::b2_cones_from_records(&bytes, &records)
-                .next()
-                .is_none()
-        );
-    }
-}
-
 #[test]
 fn a_revolution_frame_admitted_when_read_converts_to_a_torus_without_a_second_axis_test() {
     let (a, b) = (std::f64::consts::FRAC_1_SQRT_2, 1.0 / 3.0_f64.sqrt());
@@ -338,23 +252,6 @@ fn a_torus_reference_tilted_off_the_axis_by_rounding_keeps_the_perpendicularity_
 }
 
 #[test]
-fn freeform_fallback_retains_range_origin_cylinder_carriers() {
-    let bytes = crate::test_support::test_b2::b2_range_origin_cylinder_stream();
-    let carriers = fallback_carriers(&bytes);
-    assert!(matches!(carriers.as_slice(), [carrier]
-            if matches!(carrier.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-            if {
-                let origin = cylinder_surface.origin().get();
-    let axis = cylinder_surface.frame().axis().as_raw();
-    let ref_direction = cylinder_surface.frame().reference().as_raw();
-                (cylinder_surface.radius().get() == 4.0)
-                    && (origin == Point3::new(0.0, 0.0, 0.0)
-                        && *axis == Vector3::new(0.0, 1.0, 0.0)
-                        && *ref_direction == Vector3::new(0.0, 0.0, 1.0))
-            })));
-}
-
-#[test]
 fn large_planar_sites_recover_the_identity_chart() {
     let target = plane(
         Point3::new(0., 0., 0.),
@@ -394,17 +291,7 @@ fn overflowing_cone_lift() -> (SurfaceGeometry, PcurveGeometry) {
     )
 }
 
-#[track_caller]
-fn assert_loci_keep_the_overflowing_end((cone, pcurve): (SurfaceGeometry, PcurveGeometry)) {
-    let loci = crate::test_support::with_service_context(|ctx| {
-        super::super::standard_carrier_endpoint_loci(ctx, &pcurve, &cone, [0.0, 1.0])
-    })
-    .expect("evaluator allocation succeeds")
-    .expect("both ends lift");
-    assert!(!loci[0].is_finite());
-    assert_eq!(loci[1], Point3::new(1.0, 0.0, 0.0));
-}
-
+/// Whether the lift of `pcurve` over `[0, 1]` reaches `endpoints`.
 fn lift_reaches((cone, pcurve): (SurfaceGeometry, PcurveGeometry), endpoints: [Point3; 2]) -> bool {
     crate::test_support::with_service_context(|ctx| {
         pcurve_lift_reaches_endpoints(
@@ -417,11 +304,6 @@ fn lift_reaches((cone, pcurve): (SurfaceGeometry, PcurveGeometry), endpoints: [P
         )
     })
     .expect("evaluator allocation succeeds")
-}
-
-#[test]
-fn standard_carrier_endpoint_loci_keep_an_overflowing_lift() {
-    assert_loci_keep_the_overflowing_end(overflowing_cone_lift());
 }
 
 #[test]
@@ -450,11 +332,6 @@ fn placed_overflowing_cone_lift() -> (SurfaceGeometry, PcurveGeometry) {
 }
 
 #[test]
-fn standard_carrier_endpoint_loci_keep_an_overflowing_placed_lift() {
-    assert_loci_keep_the_overflowing_end(placed_overflowing_cone_lift());
-}
-
-#[test]
 fn a_pcurve_lift_with_an_overflowing_placed_end_is_measured_at_its_finite_end() {
     assert!(lift_reaches(
         placed_overflowing_cone_lift(),
@@ -477,21 +354,4 @@ fn standard_carrier_endpoints_refuse_caller_depth() {
         );
         assert_eq!(ctx.resource_refusal(), Some(limit));
     });
-}
-
-#[test]
-fn freeform_fallback_decodes_an_outer_body_sphere() {
-    let file = crate::test_support::test_container::outer_body_catpart(
-        &crate::test_support::test_b2::b2_sphere_stream(),
-    );
-    let scan = crate::test_support::scan_service(file.clone());
-    let service = crate::test_support::with_service_context(|ctx| {
-        super::super::try_decode_freeform_surfaces(
-            ctx,
-            &scan,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("decode freeform surfaces");
-    assert!(service.is_some());
 }

@@ -35,8 +35,6 @@ mod read;
 mod sheet_metal;
 mod sheet_native;
 mod sketch;
-#[cfg(test)]
-pub(crate) use sketch::solid_extrude_leaves_unprofiled_helpers;
 pub(crate) mod states;
 mod swept;
 #[cfg(test)]

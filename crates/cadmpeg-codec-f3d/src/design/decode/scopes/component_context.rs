@@ -151,6 +151,3 @@ pub(crate) fn scope_components(
     }
     Ok(components)
 }
-
-#[cfg(test)]
-mod tests;

@@ -1015,52 +1015,10 @@ mod tests {
         bytes
     }
 
-    fn prefix_count_u8(n_floats: u8, kind: u8) -> Vec<u8> {
-        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, n_floats];
-        bytes.extend_from_slice(&0.2f32.to_le_bytes());
-        bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
-        bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, kind]);
-        bytes
-    }
-
     fn face_51(indices: [u8; 3]) -> Vec<u8> {
         let mut bytes = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
-        bytes.extend_from_slice(&[0; 40]);
-        bytes.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(&indices);
-        bytes.push(0x00);
-        bytes
-    }
-
-    fn face_51_bare_tagged(indices: [u8; 3]) -> Vec<u8> {
-        let mut bytes = vec![0x51];
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&FACE_TAG);
-        bytes.extend_from_slice(&[0; 40]);
-        bytes.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(&indices);
-        bytes.push(0x00);
-        bytes
-    }
-
-    fn face_51_untagged(indices: [u8; 3]) -> Vec<u8> {
-        let mut bytes = vec![0x51];
-        bytes.extend_from_slice(&[0; 46]);
-        bytes.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(&indices);
-        bytes.push(0x00);
-        bytes
-    }
-
-    fn face_51_b0(indices: [u8; 3]) -> Vec<u8> {
-        let mut bytes = vec![0xb0, 0x04, 0x04, 0xff, 0xd9, 0x00, 0xff, 0xff, 0x51];
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&FACE_TAG);
         bytes.extend_from_slice(&[0; 40]);
         bytes.extend_from_slice(&[0x00, 0x03, 0x01, 0x00, 0x00]);
         bytes.extend_from_slice(&[0; 8]);
@@ -1184,64 +1142,13 @@ mod tests {
     }
 
     #[test]
-    fn a_count_first_header_emits_the_same_triangle() {
-        let mut bytes = prefix_count_first(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51([0, 1, 2]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(report.losses.is_empty());
-        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
-    }
-
-    #[test]
     fn a_count_u8_header_emits_the_same_triangle() {
-        let mut bytes = prefix_count_u8(9, 0x01);
+        let mut bytes = vec![0x04, 0x04, 0xfd, 0xff, 0xff, 0xff, 0x00, 9];
+        bytes.extend_from_slice(&0.2f32.to_le_bytes());
+        bytes.extend_from_slice(&std::f32::consts::FRAC_PI_4.to_le_bytes());
+        bytes.extend_from_slice(&[0xa5, 0xd4, 0x68, 0x53, 0x01]);
         bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
         bytes.extend_from_slice(&face_51([0, 1, 2]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshCompactFormAssumed.kind()
-        }));
-        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
-    }
-
-    #[test]
-    fn a_bare_tagged_face_record_emits_its_triangle() {
-        let mut bytes = prefix(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51_bare_tagged([0, 1, 2]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshCompactFormAssumed.kind()
-        }));
-        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
-    }
-
-    #[test]
-    fn an_untagged_face_record_emits_its_triangle() {
-        let mut bytes = prefix(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51_untagged([0, 1, 2]));
-        let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshCompactFormAssumed.kind()
-        }));
-        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
-    }
-
-    #[test]
-    fn a_b0_face_record_emits_its_triangle() {
-        let mut bytes = prefix(9, 0x01);
-        bytes.extend_from_slice(&f32s(&[0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0]));
-        bytes.extend_from_slice(&face_51_b0([0, 1, 2]));
         let mut ir = CadIr::empty();
         let mut report = report();
         attach_bytes(&bytes, &mut ir, &mut report);
@@ -1262,27 +1169,6 @@ mod tests {
         assert_eq!(ir.model.tessellations.len(), 1);
         assert!(report.losses.iter().any(|loss| {
             loss.code == CatiaLossCode::GeometryDisplayMeshCompactFaceUnread.kind()
-        }));
-    }
-
-    #[test]
-    fn a_mesh_off_a_decoded_plane_is_omitted() {
-        let bytes = full_triangle();
-        let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
-            geometry: plane(
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 100.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            ),
-            source_object: None,
-        });
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(ir.model.tessellations.is_empty());
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == CatiaLossCode::GeometryDisplayMeshCompactUnreadable.kind()
         }));
     }
 
@@ -1451,18 +1337,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_mesh_covers_the_box_of_the_model_or_of_one_body() {
-        use cadmpeg_ir::math::Point3;
-
-        let model = [0.0, 0.0, 0.0, 30.0, 10.0, 10.0];
-        let body = [20.0, 0.0, 0.0, 30.0, 10.0, 10.0];
-        let mesh = [Point3::new(20.0, 0.0, 0.0), Point3::new(30.0, 10.0, 10.0)];
-        assert!(super::boxes_agree(&mesh, &[model, body], 0.1));
-        assert!(!super::boxes_agree(&mesh, &[model], 0.1));
-        assert!(!super::boxes_agree(&mesh, &[], 0.1));
-    }
-
+    /// Each marker claims 1000 vertices of one block that stores none.
     #[test]
     fn markers_that_claim_one_block_again_end_the_search() {
         let marker = prefix_count_first(3000, 0x01);

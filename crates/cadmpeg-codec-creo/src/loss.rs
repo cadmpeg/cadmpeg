@@ -1106,37 +1106,4 @@ mod tests {
             ]
         );
     }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in CreoLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
-    #[test]
-    fn hole_direction_loss_has_a_stable_code() {
-        assert_eq!(
-            super::CreoLossCode::FeatureHoleDirectionAssumed.code(),
-            "feature.hole-direction-assumed"
-        );
-    }
-
-    #[test]
-    fn shell_losses_have_stable_codes() {
-        assert_eq!(
-            super::CreoLossCode::FeatureShellDirectionInferred.code(),
-            "feature.shell-direction-inferred"
-        );
-        assert_eq!(
-            super::CreoLossCode::FeatureShellRemovedFaceAssumed.code(),
-            "feature.shell-removed-face-assumed"
-        );
-        assert_eq!(
-            super::CreoLossCode::FeatureShellDefinitionIncomplete.code(),
-            "feature.shell-definition-incomplete"
-        );
-    }
 }

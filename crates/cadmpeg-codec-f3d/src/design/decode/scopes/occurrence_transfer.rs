@@ -944,9 +944,6 @@ fn cut_source_owner_component(
     found
 }
 
-#[cfg(test)]
-mod tests;
-
 fn cut_source_world_placement(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

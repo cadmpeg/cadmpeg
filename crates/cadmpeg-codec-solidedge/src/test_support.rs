@@ -396,8 +396,6 @@ pub(crate) enum Feature<'a> {
     PartState(&'a str, u32),
     /// A `CLSID_JMGroup` whose object ends before its suppressed state.
     Group,
-    /// A `CLSID_JMGroup` with this `u32` suppressed state.
-    GroupState(u32),
     /// A `CLSID_JMFeatureGroup` that lists these member object identifiers.
     Folder(&'a [u32]),
     /// A `CLSID_JMFeatureGroup` whose pairs carry the marker 2.
@@ -524,7 +522,6 @@ pub(crate) fn feature_document_streams(
 
             Feature::PartState(function, state) => (1, part_body_state(function, *state)),
             Feature::Group => (2, vec![0; 4]),
-            Feature::GroupState(state) => (2, [1_u32.to_le_bytes(), state.to_le_bytes()].concat()),
             Feature::Folder(members) => (5, folder_body(members, 1)),
             Feature::FolderBadMarker(members) => (5, folder_body(members, 2)),
             Feature::Other(class) => {
@@ -593,8 +590,6 @@ pub(crate) fn feature_document_streams(
 pub(crate) enum Member2d {
     /// A line from (x0, y0) to (x1, y1).
     Line([f64; 4]),
-    /// A line with its own object identifier.
-    KeyedLine(u32, [f64; 4]),
     /// A circle by centre x, y and radius.
     Circle([f64; 3]),
     /// An arc by centre x, y, radius, start angle and end angle.
@@ -604,12 +599,8 @@ pub(crate) enum Member2d {
     /// An elliptical arc by centre x, y, axis vector x, y, ratio, start angle
     /// and end angle, with its direction byte.
     EllipticalArc([f64; 7], u8),
-    /// A keypoint.
-    Keypoint,
     /// A constraint.
     Constraint,
-    /// The identifier `0xFFFFFFFF`, which names no object.
-    None,
     /// A member whose object the document deleted.
     Deleted,
     /// The identifier of the member at this earlier index, listed again.
@@ -646,10 +637,6 @@ pub(crate) fn profile_group(
     let mut ids = Vec::new();
     let mut stored = Vec::new();
     for (index, member) in members.iter().enumerate() {
-        if matches!(member, Member2d::None) {
-            ids.push(u32::MAX);
-            continue;
-        }
         if let Member2d::Repeat(earlier) = member {
             ids.push(ids[*earlier]);
             continue;
@@ -658,25 +645,19 @@ pub(crate) fn profile_group(
             ids.push(*id);
             continue;
         }
-        let id = match member {
-            Member2d::KeyedLine(id, _) => *id,
-            _ => first_member + u32::try_from(index).unwrap(),
-        };
+        let id = first_member + u32::try_from(index).unwrap();
         ids.push(id);
         let (form, body) = match member {
-            Member2d::None | Member2d::Repeat(_) | Member2d::Shared(_) => {
+            Member2d::Repeat(_) | Member2d::Shared(_) => {
                 panic!("handled above")
             }
-            Member2d::Line(values) | Member2d::KeyedLine(_, values) => {
-                (8, curve_body(&values[..], 42))
-            }
+            Member2d::Line(values) => (8, curve_body(&values[..], 42)),
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values, 1)),
             Member2d::DirectedArc(values, direction) => (10, arc_body(values, *direction)),
             Member2d::EllipticalArc(values, direction) => {
                 (18, elliptical_arc_body(values, *direction))
             }
-            Member2d::Keypoint => (11, vec![0; 8]),
             Member2d::Deleted => (DELETED_FORM, Vec::new()),
             Member2d::Constraint => (12, vec![0; 8]),
             Member2d::Hole(values) => {
@@ -880,22 +861,6 @@ pub(crate) enum Slot {
     Double(f64),
     /// A `CLSID_JDim` with this value, in the layout with `p` = 148.
     Dim(f64),
-    /// A `CLSID_JDim` with this value, in the layout with `p` = 144.
-    DimCompact(f64),
-    DimPrefix {
-        target_offset: usize,
-        value: f64,
-    },
-    /// A `CLSID_JDim` of `length` bytes with its target at `target` and the
-    /// repeated target at `repeat`.
-    DimLegacy {
-        length: usize,
-        target: usize,
-        repeat: usize,
-        value: f64,
-    },
-    /// A `CLSID_JDim` whose repeated target differs from its target.
-    DimBroken(f64),
     /// A `CLSID_JMRefAxis` through `point` along `direction`.
     Axis {
         point: [f64; 3],
@@ -935,24 +900,6 @@ pub(crate) fn slot_object(id: u32, slot: Slot) -> Option<Object> {
         Slot::Empty => return None,
         Slot::Double(value) => (14, value.to_le_bytes().to_vec()),
         Slot::Dim(value) => (15, dim_body(148, 7, 7, value)),
-        Slot::DimCompact(value) => (15, dim_body(144, 7, 7, value)),
-        Slot::DimPrefix {
-            target_offset,
-            value,
-        } => (15, dim_body(target_offset, 7, 7, value)),
-        Slot::DimLegacy {
-            length,
-            target,
-            repeat,
-            value,
-        } => {
-            let mut body = vec![0_u8; length - 8];
-            put_words(&mut body, target - 4, &[1, 7]);
-            put_words(&mut body, repeat, &[7]);
-            put_reals(&mut body, repeat + 4, &[value]);
-            (15, body)
-        }
-        Slot::DimBroken(value) => (15, dim_body(148, 7, 8, value)),
         Slot::Axis { point, direction } => {
             let mut body = vec![0_u8; 61 - 8];
             body[12 - 8] = 3;
@@ -1186,9 +1133,6 @@ fn extent_document_in_form(
             .find(|object| object.id == EXTENT_SET + 1)
             .unwrap();
         profile.body = legacy::profile_body(frame, EXTENT_SET + 2, 1);
-        if matches!(form.profile, legacy::ProfileForm::WrongMarkers) {
-            put_words(&mut profile.body, 300, &[0]);
-        }
         if matches!(form.profile, legacy::ProfileForm::Both) {
             put_words(&mut profile.body, 127, &[EXTENT_SET + 2]);
             put_words(&mut profile.body, 148, &[EXTENT_SET + 3]);
@@ -1598,8 +1542,8 @@ pub(crate) use spline_edge::spline_edge_record;
 mod container;
 use container::name;
 pub(crate) use container::{
-    cluster_table, compound, compound_with, property_set, property_set_of_form, with_cluster,
-    RecordValue, ASSEMBLY, FAMILY, OTHER, PART, SHEET_METAL,
+    cluster_table, compound, compound_with, property_set, RecordValue, ASSEMBLY, FAMILY, OTHER,
+    PART, SHEET_METAL,
 };
 
 mod navigator;
@@ -1625,16 +1569,15 @@ pub(crate) use patterns::{
 
 mod assembly;
 pub(crate) use assembly::{
-    assembly_document, assembly_document_unprefixed, assembly_document_with_list,
-    assembly_document_with_names, assembly_document_with_relation_classes,
-    assembly_document_with_relations, assembly_document_with_structure,
-    assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
+    assembly_document, assembly_document_with_list, assembly_document_with_names,
+    assembly_document_with_relation_classes, assembly_document_with_relations,
+    assembly_document_with_structure, assembly_document_with_table, assembly_pattern_document,
     assembly_pattern_document_named, assembly_with_embedded_document, assembly_with_embedded_files,
     document_of, family_document, family_document_with_streams, family_info, link_stream,
     member_table, member_table_of, member_table_with_replacements, plane_pick_bytes,
     relation_list_body, structure_entry, structure_items, structure_node, structure_stream,
-    visibility_stream, words_bytes, AssemblyPatternSpec, BodyCopySpec, CopySpec, MemberSpec,
-    OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
+    words_bytes, AssemblyPatternSpec, BodyCopySpec, CopySpec, MemberSpec, OccurrenceSpec,
+    RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;
@@ -1744,12 +1687,11 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 mod partitions;
 pub(crate) use partitions::{
     body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
-    general_acorn_and_wire_partition, intersection_ring_partition,
-    intersection_swept_support_partition, older_body_entry, role_partition,
-    role_partition_with_identifier, solid_regions_with_void_shell_partition,
-    solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
-    two_solid_regions_partition, two_sphere_bodies_partition, uncarried_ring_partition,
-    uncarried_swept_ring_partition, wire_members_partition, AcornVertexCase,
+    general_acorn_and_wire_partition, intersection_swept_support_partition, older_body_entry,
+    role_partition, role_partition_with_identifier, solid_with_cavity_partition, sphere_partition,
+    spun_partition, swept_ring_partition, two_solid_regions_partition, two_sphere_bodies_partition,
+    uncarried_ring_partition, uncarried_swept_ring_partition, wire_members_partition,
+    AcornVertexCase,
 };
 use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 
@@ -1850,47 +1792,8 @@ pub(crate) fn part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-/// A body record of an older part owner (§12.3).
-pub(crate) fn older_body_record(kind: u8, creator: u32, features: &[u32]) -> Vec<u8> {
-    let mut bytes = vec![1, 0, kind, if kind == 1 { 0x06 } else { 0x05 }];
-    bytes.extend(creator.to_le_bytes());
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend(creator.to_le_bytes());
-    if kind == 1 {
-        bytes.extend([1_u32, 1].iter().flat_map(|word| word.to_le_bytes()));
-    }
-    bytes.extend(u32::try_from(features.len()).unwrap().to_le_bytes());
-    bytes.extend(features.iter().flat_map(|id| id.to_le_bytes()));
-    bytes
-}
-
-/// An older part owner, frame included, with `entries` table entries, at least
-/// one, and data after its body records (§12.3).
-pub(crate) fn older_part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
-    let count = usize::try_from(entries).unwrap();
-    let mut bytes = vec![0; 59 + count.div_ceil(8) + 16 * count + 399];
-    bytes[33..37].copy_from_slice(&entries.to_le_bytes());
-    bytes.extend([1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-    for record in records {
-        bytes.extend(record);
-    }
-    bytes.extend(15_u32.to_le_bytes());
-    bytes.extend([0; 7]);
-    bytes
-}
-
-/// An older part owner, frame included, that ends without body records (§12.3).
-pub(crate) fn older_owner_without_records() -> Vec<u8> {
-    let name = b"JMPartOwnerTransFunction\0";
-    let mut bytes = vec![0; 96];
-    bytes.extend(u32::try_from(name.len()).unwrap().to_le_bytes());
-    bytes.extend(name);
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend([0; 64]);
-    bytes
-}
-
+/// The messages of the validation errors on the model `result` decodes,
+/// checked without its source.
 pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut ir = result.ir().clone();
     ir.source = None;

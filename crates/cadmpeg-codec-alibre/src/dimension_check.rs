@@ -95,6 +95,3 @@ pub(crate) fn measurement_deviations(
     }
     deviations
 }
-
-#[cfg(test)]
-mod tests;

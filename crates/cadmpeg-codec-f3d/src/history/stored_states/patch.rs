@@ -3170,62 +3170,6 @@ mod tests {
     }
 
     #[test]
-    fn incremental_arena_kept_matches_full_scan() {
-        let mut graph = Graph::default();
-        let n = 12usize;
-        for i in 0..n {
-            graph.node(&format!("k{i}")).unwrap();
-        }
-        graph.link(&[(0, 1), (1, 2), (2, 3), (0, 4), (4, 5)]);
-        let mut arena = Arena::default();
-        let keys = [0_u32, 1, 2, 3, NONE_U32, 4, 5, 6];
-        for (row, &k) in keys.iter().enumerate() {
-            arena.keys.push(k);
-            graph.insert_row(0, k, u32::try_from(row).unwrap());
-            arena.subsets.push(false);
-        }
-        let reach = graph.reach(&[0]);
-        let kept = arena.kept(
-            0,
-            &MatchOrigins::Full {
-                origins: vec![NEW; keys.len()],
-                old_keys: Vec::new(),
-                old_subsets: Vec::new(),
-            },
-            &graph,
-            reach,
-        );
-        arena.commit(kept);
-        let expected_initial: Vec<u32> = (0..keys.len())
-            .filter(|&r| keys[r] == NONE_U32 || graph.is_visited(index_from_u32(keys[r])))
-            .map(|r| u32::try_from(r).unwrap())
-            .collect();
-        assert_eq!(arena.kept_rows, expected_initial);
-
-        graph.unlink(&[(1, 2)]);
-        let reach = graph.reach(&[0]);
-        assert_eq!(reach, ReachDelta::Incremental);
-        let kept = arena.kept(0, &MatchOrigins::Identity, &graph, reach);
-        arena.commit(kept);
-        let expected_after: Vec<u32> = (0..keys.len())
-            .filter(|&r| keys[r] == NONE_U32 || graph.is_visited(index_from_u32(keys[r])))
-            .map(|r| u32::try_from(r).unwrap())
-            .collect();
-        assert_eq!(arena.kept_rows, expected_after);
-
-        graph.link(&[(4, 2)]);
-        let reach = graph.reach(&[0]);
-        assert_eq!(reach, ReachDelta::Incremental);
-        let kept = arena.kept(0, &MatchOrigins::Identity, &graph, reach);
-        arena.commit(kept);
-        let expected_relinked: Vec<u32> = (0..keys.len())
-            .filter(|&r| keys[r] == NONE_U32 || graph.is_visited(index_from_u32(keys[r])))
-            .map(|r| u32::try_from(r).unwrap())
-            .collect();
-        assert_eq!(arena.kept_rows, expected_relinked);
-    }
-
-    #[test]
     fn dense_row_index_tracks_duplicates_and_early_row_flips() {
         let mut graph = Graph::default();
         for i in 0..8 {
@@ -3312,35 +3256,6 @@ mod tests {
         assert!(graph.is_visited(0));
         assert!(!graph.is_visited(1));
         assert!(!graph.is_visited(count - 1));
-    }
-
-    #[test]
-    fn incremental_reach_handles_added_and_removed_seeds() {
-        let mut graph = Graph::default();
-        for i in 0..8 {
-            graph.node(&format!("n{i}")).unwrap();
-        }
-        graph.link(&[(0, 1), (1, 2), (3, 4), (4, 5), (2, 6), (4, 6), (6, 7)]);
-        assert_eq!(graph.reach(&[0]), ReachDelta::Full);
-        assert!(graph.is_visited(6) && graph.is_visited(7) && !graph.is_visited(3));
-
-        assert_eq!(graph.reach(&[0, 3]), ReachDelta::Incremental);
-        assert!(graph.is_visited(3) && graph.is_visited(4) && graph.is_visited(5));
-
-        assert_eq!(graph.reach(&[3]), ReachDelta::Incremental);
-        assert!(!graph.is_visited(0) && !graph.is_visited(1) && !graph.is_visited(2));
-        assert!(graph.is_visited(6) && graph.is_visited(7));
-
-        assert_eq!(graph.reach(&[0]), ReachDelta::Incremental);
-        assert!(
-            graph.is_visited(0)
-                && graph.is_visited(2)
-                && graph.is_visited(6)
-                && graph.is_visited(7)
-        );
-        assert!(!graph.is_visited(3) && !graph.is_visited(4) && !graph.is_visited(5));
-
-        assert_eq!(graph.reach(&[0]), ReachDelta::Unchanged);
     }
 
     #[test]

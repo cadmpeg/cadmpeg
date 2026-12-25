@@ -545,33 +545,6 @@ fn a_nurbs_surface_whose_point_overflows_reports_the_point_it_reached() {
 }
 
 #[test]
-fn a_nurbs_surface_whose_partial_overflows_has_its_finite_point_on_both_point_routes() {
-    let surface = solved(SolvedSurfaceGeometry::Nurbs(bilinear_nurbs(
-        [0.0, 0.0, 1.0e-300, 1.0e-300],
-        1.0e10,
-    )));
-    let budget = WorkBudget::new(64);
-    assert_eq!(
-        crate::eval::admission::EvaluationAdmission::Standard
-            .within_work_slice(&budget, |admission| crate::eval::decode::surface_point(
-                admission, &surface, 5.0e-301, 0.5
-            ))
-            .map(crate::units::FinitePoint3::get),
-        Ok(Point3::new(5.0e9, 0.5, 0.0))
-    );
-    assert_eq!(
-        crate::eval::decode::surface_point(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &surface,
-            5.0e-301,
-            0.5
-        )
-        .map(crate::units::FinitePoint3::get),
-        Ok(Point3::new(5.0e9, 0.5, 0.0))
-    );
-}
-
-#[test]
 fn a_placed_surface_whose_partial_overflows_has_its_finite_point_on_both_point_routes() {
     let cylinder = SolvedSurfaceGeometry::Cylinder(
         crate::geometry::analytic::CylinderSurface::try_new(

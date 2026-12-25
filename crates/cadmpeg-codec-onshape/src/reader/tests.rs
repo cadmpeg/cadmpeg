@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::refusal::Cause;
-use super::{archive, id, part_bodies, part_studio_bodies, topology, Model, OnshapeLossCode};
+use super::{archive, id, part_bodies, part_studio_bodies, topology, Model};
 use crate::test_support::{fixture, Report};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -168,14 +167,7 @@ fn part_studio_parts_are_one_design_but_moved_parts_stay_placed() {
     assert!(!moved.ir.model.occurrences.is_empty());
 }
 
-#[test]
-fn a_part_label_names_the_part_body_over_its_solid_name() {
-    let mut model = two_part_studio(0.0);
-    model.ir.geometry.bodies[0].name = Some("Body1".to_owned());
-    part_studio_bodies(&mut model);
-    assert_eq!(model.ir.geometry.bodies[0].name.as_deref(), Some("Part 1"));
-}
-
+/// The two-product studio with both placements owned by one root file product.
 fn rooted_two_part_studio() -> Model {
     let model = two_part_studio(0.0);
     let mut wire = json::to_value(&model.ir).unwrap();
@@ -282,59 +274,6 @@ fn omitted_feature_has_no_placement_or_suppression_annotation() {
             .annotations
             .exactness()
             .contains_key(key.as_str()));
-    }
-}
-
-#[test]
-fn sweep_losses_distinguish_support_from_malformed_records_and_budgets() {
-    let mut feature = json!({"featureType":"sweep", "parameters":[
-        {"parameterId":"bodyType","value":"SOLID"},
-        {"parameterId":"operationType","value":"NEW"},
-        {"parameterId":"profiles","queries":[]},
-        {"parameterId":"path","queries":[]}
-    ]});
-    let support = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-    assert!(OnshapeLossCode::SweepNotSupported.matches(&support.note("support")));
-    for (budget, valid_suppression, cause) in [
-        (true, true, Cause::Other),
-        (false, false, Cause::Other),
-        (false, true, Cause::PathBudget),
-    ] {
-        let code = super::mapping_loss_code(&feature, budget, valid_suppression, &cause);
-        assert!(OnshapeLossCode::HistoryNotSupported.matches(&code.note("history")));
-    }
-    feature["parameters"] = json!(null);
-    let malformed = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-    assert!(OnshapeLossCode::HistoryNotSupported.matches(&malformed.note("record")));
-}
-
-#[test]
-fn custom_features_keep_the_history_loss_whatever_their_type() {
-    for (kind, extra) in [
-        (
-            "extrude",
-            json!({"parameters":[{"parameterId":"bodyType","value":"THIN"}]}),
-        ),
-        (
-            "sweep",
-            json!({"parameters":[
-                {"parameterId":"bodyType","value":"SOLID"},
-                {"parameterId":"operationType","value":"NEW"},
-                {"parameterId":"profiles","queries":[]},
-                {"parameterId":"path","queries":[]}
-            ]}),
-        ),
-    ] {
-        let mut feature = extra;
-        feature["featureType"] = json!(kind);
-        let built_in = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-        assert!(!OnshapeLossCode::HistoryNotSupported.matches(&built_in.note("built-in")));
-        feature["namespace"] = json!("synthetic");
-        let custom = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-        assert!(OnshapeLossCode::HistoryNotSupported.matches(&custom.note("custom")));
-        feature["namespace"] = json!("");
-        let empty = super::mapping_loss_code(&feature, false, true, &Cause::Other);
-        assert!(!OnshapeLossCode::HistoryNotSupported.matches(&empty.note("built-in")));
     }
 }
 

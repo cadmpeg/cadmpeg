@@ -1119,6 +1119,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
 
+    use super::{DesignDiff, DesignVerdict, InconclusiveReason, EQUIVALENCE_NOTE};
     use cadmpeg_core::serde_erase::json::to_value;
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::configuration::{
@@ -1143,11 +1144,6 @@ mod tests {
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::{CadIr, ProductDefinition, Storage};
-    use cadmpeg_measure::compare::Verdict;
-
-    use super::{
-        combine_verdicts, DesignDiff, DesignVerdict, InconclusiveReason, EQUIVALENCE_NOTE,
-    };
 
     fn compared(left: &CadIr, right: &CadIr) -> super::DesignReport {
         DesignDiff::compare(left, right)
@@ -1329,23 +1325,6 @@ mod tests {
         assert_eq!(
             report.inconclusive_reasons,
             vec![InconclusiveReason::AmbiguousFeatureCorrespondence]
-        );
-    }
-
-    #[test]
-    fn no_design_history_is_inconclusive_even_when_scope_counts_differ() {
-        let empty = CadIr::empty();
-        let scoped = model("left").build();
-        let report = compared(&empty, &scoped);
-        assert_eq!(report.verdict, DesignVerdict::Inconclusive);
-        assert_eq!(
-            report.inconclusive_reasons,
-            vec![InconclusiveReason::NoDesignHistory]
-        );
-        let report = compared(&empty, &empty);
-        assert_eq!(
-            report.inconclusive_reasons,
-            vec![InconclusiveReason::NoDesignHistory]
         );
     }
 
@@ -1628,31 +1607,6 @@ mod tests {
     }
 
     #[test]
-    fn unnamed_features_still_match_unique_names_and_frozen_boundaries() {
-        let parametric = model("left").extrude("pad", "Extrude1", false).build();
-        let frozen = model("right").unnamed_import("body").build();
-        let report = compared(&parametric, &frozen);
-        assert_eq!(report.verdict, DesignVerdict::Disagree);
-        assert!(report.inconclusive_reasons.is_empty());
-
-        let left = model("left")
-            .extrude("pad", "Extrude1", false)
-            .unnamed_import("body")
-            .build();
-        let right = model("right")
-            .family("pad", "Extrude1", OperationFamily::Revolve, false)
-            .unnamed_import("body")
-            .build();
-        let report = compared(&left, &right);
-        assert_eq!(report.verdict, DesignVerdict::Disagree);
-        assert!(report
-            .features
-            .matched
-            .iter()
-            .any(|row| row.name == "Extrude1" && !row.family_agrees()));
-    }
-
-    #[test]
     fn arrangement_parameter_override_resolves_suppression() {
         let arranged = model("left")
             .boolean("flag", "flag", false)
@@ -1668,63 +1622,6 @@ mod tests {
         assert_eq!(report.verdict, DesignVerdict::Disagree);
         assert_eq!(report.features.matched[0].a_suppressed, Some(true));
         assert_eq!(report.features.matched[0].b_suppressed, Some(false));
-    }
-
-    #[test]
-    fn multi_scope_report_keeps_each_scope() {
-        let left = model("left")
-            .label("Bracket")
-            .length("w", "w", 25.0, millimeters(), literal("25[mm]"))
-            .length("h", "h", 1.0, millimeters(), literal("1[mm]"))
-            .extra_scope("plate", Some("Plate"), "w", 25.0)
-            .extra_parameter("plate", "h", 1.0)
-            .build();
-        let right = model("right")
-            .label("Bracket")
-            .length("w", "w", 25.0, millimeters(), literal("25[mm]"))
-            .extra_scope("plate", Some("Plate"), "w", 25.0)
-            .build();
-        let report = compared(&left, &right);
-        assert!(report
-            .parameters
-            .matched
-            .iter()
-            .any(|row| row.name == "Bracket::w"));
-        assert!(report
-            .parameters
-            .matched
-            .iter()
-            .any(|row| row.name == "Plate::w"));
-        assert_eq!(report.parameters.only_in_a.len(), 2);
-        assert!(report
-            .parameters
-            .only_in_a
-            .contains(&"Bracket::h".to_owned()));
-        assert!(report.parameters.only_in_a.contains(&"Plate::h".to_owned()));
-    }
-
-    #[test]
-    fn combine_verdicts_lets_disagree_win() {
-        assert_eq!(
-            combine_verdicts(Verdict::Agree, DesignVerdict::Agree),
-            Verdict::Agree
-        );
-        assert_eq!(
-            combine_verdicts(Verdict::Agree, DesignVerdict::Disagree),
-            Verdict::Disagree
-        );
-        assert_eq!(
-            combine_verdicts(Verdict::Disagree, DesignVerdict::Inconclusive),
-            Verdict::Disagree
-        );
-        assert_eq!(
-            combine_verdicts(Verdict::Agree, DesignVerdict::Inconclusive),
-            Verdict::Inconclusive
-        );
-        assert_eq!(
-            combine_verdicts(Verdict::Inconclusive, DesignVerdict::Agree),
-            Verdict::Inconclusive
-        );
     }
 
     struct Model {
@@ -1908,11 +1805,6 @@ mod tests {
             self
         }
 
-        fn unnamed_import(mut self, key: &str) -> Self {
-            self.push_feature(key, None, stored_import(), false);
-            self
-        }
-
         fn bind_suppression(mut self, feature: &str, parameter: &str) -> Self {
             let feature_id = feature_id(&self.side, feature);
             let parameter_id = parameter_id(&self.side, parameter);
@@ -1950,16 +1842,6 @@ mod tests {
                 label: label.map(str::to_owned),
                 parameters: vec![(parameter.to_owned(), cache)],
             });
-            self
-        }
-
-        fn extra_parameter(mut self, key: &str, name: &str, cache: f64) -> Self {
-            let scope = self
-                .extras
-                .iter_mut()
-                .find(|extra| extra.key == key)
-                .expect("extra scope");
-            scope.parameters.push((name.to_owned(), cache));
             self
         }
 

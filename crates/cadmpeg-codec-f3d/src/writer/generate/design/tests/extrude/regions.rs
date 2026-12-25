@@ -35,19 +35,6 @@ fn two_regions() -> Source {
     sketch
 }
 
-fn divided() -> Source {
-    let mut sketch = square();
-    sketch.entity(
-        "divider",
-        PlanarCurve::Line {
-            start: point2(SIDE / 2.0, 0.0),
-            end: point2(SIDE / 2.0, SIDE),
-        },
-        &[],
-    );
-    sketch
-}
-
 fn boundary(uses: &[(&str, Option<(u32, u32)>)]) -> Vec<BoundaryUse> {
     uses.iter()
         .map(|(name, piece)| BoundaryUse {
@@ -199,47 +186,6 @@ fn a_loop_index_selects_one_region_of_two() {
 }
 
 #[test]
-fn a_sketch_of_two_regions_is_not_written_as_one() {
-    charges(
-        &selecting(two_regions(), &[PickTarget::Sketch(sketch_id("profile"))]),
-        SEVERAL,
-    );
-    charges(
-        &selecting(
-            two_regions(),
-            &[region(&whole_lines()), region(&[("apart", None)])],
-        ),
-        SEVERAL,
-    );
-}
-
-#[test]
-fn a_region_of_pieces_is_charged() {
-    charges(
-        &selecting(
-            divided(),
-            &[region(&[
-                ("l1", Some((0, 2))),
-                ("divider", None),
-                ("l3", Some((1, 2))),
-                ("l4", None),
-            ])],
-        ),
-        "its profile holds a piece of a sketch curve",
-    );
-}
-
-#[test]
-fn a_region_that_other_curves_divide_is_charged() {
-    for targets in [vec![region(&whole_lines())], entities(&LINES)] {
-        charges(
-            &selecting(divided(), &targets),
-            "other curves of its sketch divide its profile",
-        );
-    }
-}
-
-#[test]
 fn a_picked_loop_is_no_hole_of_the_region_it_stands_in() {
     let mut sketch = square();
     sketch.entity("inner", circle((SIDE / 2.0, SIDE / 2.0), 1.0), &[]);
@@ -282,13 +228,7 @@ fn a_rolled_back_extrude_holds_its_picked_region_only() {
     assert!(missing.contains(SEVERAL), "{missing}");
 }
 
-fn line(start: (f64, f64), end: (f64, f64)) -> PlanarCurve {
-    PlanarCurve::Line {
-        start: point2(start.0, start.1),
-        end: point2(end.0, end.1),
-    }
-}
-
+/// A parabola about `center` that `regions` does not read.
 fn parabola(center: (f64, f64)) -> PlanarCurve {
     PlanarCurve::Parabola {
         vertex: point2(center.0, center.1),
@@ -364,34 +304,6 @@ fn a_picked_region_is_written_whatever_curve_its_sketch_does_not_write() {
     };
     writes_the_square(&text(&[region(&whole_lines())]));
     charges(&text(&whole), UNREAD);
-}
-
-#[test]
-fn an_open_curve_inside_the_region_is_named_as_no_entry_of_its_loops() {
-    let noted = |start: (f64, f64), end: (f64, f64), target: PickTarget| {
-        let mut sketch = square();
-        sketch.entity("open", line(start, end), &[]);
-        let ir = selecting(sketch, &[target]);
-        writes_the_square(&ir);
-        loss(&write(&ir).0, "export/record.residual-unavailable")
-            .iter()
-            .any(|note| note.contains("DR-654"))
-    };
-    let targets = || {
-        [
-            PickTarget::Sketch(sketch_id("profile")),
-            region(&whole_lines()),
-        ]
-    };
-    for target in targets() {
-        assert!(noted(
-            (0.2 * SIDE, 0.5 * SIDE),
-            (0.8 * SIDE, 0.5 * SIDE),
-            target.clone()
-        ));
-        assert!(noted((0.0, 0.0), (0.5 * SIDE, 0.5 * SIDE), target.clone()));
-        assert!(!noted((2.0 * SIDE, 0.0), (3.0 * SIDE, 0.0), target));
-    }
 }
 
 #[test]

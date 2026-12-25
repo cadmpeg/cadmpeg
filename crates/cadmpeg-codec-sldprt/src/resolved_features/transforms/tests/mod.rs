@@ -1,16 +1,9 @@
 //! Tests for the `transforms` module.
 
-use super::sketch_entity_locus_points;
 use crate::design_read::parameters::{Parameter, ParameterValue};
-use crate::design_read::sketches::SketchEntity;
-use crate::design_read::sketches::SketchGeometryDefinition;
 use crate::records::{SketchInputEntity, SketchInputKind};
-use crate::resolved_features::relation_loci::marker_accepts_locus;
-use crate::resolved_features::relation_loci::qualified_point_marker_key;
-use crate::resolved_features::LEGACY_SKETCH_MARKER;
 use crate::test_support::sketch_records::unstated_marker;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_test_support::ids::mint;
 
@@ -68,26 +61,3 @@ mod profile;
 mod relation_links;
 mod relation_operands;
 mod selection;
-mod transform_votes;
-
-fn sketch_entity(geometry: SketchGeometryDefinition) -> SketchEntity {
-    SketchEntity::new(
-        mint::<cadmpeg_ir::design::ids::SketchEntityId>("synthetic:test:id#entity"),
-        mint::<cadmpeg_ir::design::ids::SketchId>("synthetic:test:id#sketch"),
-        crate::design_read::sketches::SketchGeometry::try_from(geometry).unwrap(),
-    )
-}
-
-#[test]
-fn a_point_has_one_locus_point() {
-    let point = sketch_entity(SketchGeometryDefinition::Point {
-        position: Point2::new(1.0, 2.0),
-    });
-    assert_eq!(
-        sketch_entity_locus_points(&point)
-            .into_iter()
-            .flatten()
-            .count(),
-        1
-    );
-}

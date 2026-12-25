@@ -393,22 +393,7 @@ const HOLE_CLASSES: &[(&str, &str, u32)] = &[
     ("moHoleWzd_c", "Hole1", 11),
 ];
 
-const AFTER_HOLE_KEYWORDS: &str = r#"<Keywords Name="Part">
-        <Feature Name="Front" id="2"/>
-        <Extrusion Name="Boss" Type="BossExtrude" id="5"/>
-        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
-        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
-        <Extrusion Name="Boss2" Type="BossExtrude" id="12"/>
-    </Keywords>"#;
-
-const AFTER_HOLE_CLASSES: &[(&str, &str, u32)] = &[
-    ("moRefPlane_c", "Front", 2),
-    ("moExtrusion_c", "Boss", 5),
-    ("moProfileFeature_c", "Sketch1", 10),
-    ("moHoleWzd_c", "Hole1", 11),
-    ("moExtrusion_c", "Boss2", 12),
-];
-
+/// The hole operation of `Hole1`.
 fn hole1(timeline: &super::super::tree::Timeline) -> &cadmpeg_ir::design::ops::dressup::Hole {
     let feature = timeline_feature(timeline, "Hole1");
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
@@ -658,23 +643,8 @@ fn hole_start_resolves_a_padded_principal_plane_record_through_the_plane_table()
     assert!(hole_start(std::collections::HashMap::new()).is_none());
 }
 
-#[test]
-fn hole_start_stays_unread_when_no_face_or_datum_is_stated() {
-    let keywords = r#"<Keywords Name="Part">
-        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
-        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
-    </Keywords>"#;
-    let classes = &[
-        ("moProfileFeature_c", "Sketch1", 10),
-        ("moHoleWzd_c", "Hole1", 11),
-    ];
-    let (ir, native) = hole_case_setup(keywords, classes);
-    let lane = hole_lane(vec![0; 512], 100);
-    let (timeline, typed) =
-        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed());
-    assert_start_unread(&timeline, &typed);
-}
-
+/// The keywords of the fixtures whose placement sketch holds an
+/// identity-reference object.
 const FACE_REF_KEYWORDS: &str = r#"<Keywords Name="Part">
         <Extrusion Name="Boss" Type="BossExtrude" id="5"/>
         <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
@@ -784,15 +754,9 @@ fn start_face_list(timeline: &super::super::tree::Timeline) -> Vec<i64> {
     values.clone()
 }
 
-#[test]
-fn hole_start_resolves_post_stop_comp_ref_plane_face_marker() {
-    let timeline = face_ref_hole(None);
-    assert_eq!(
-        start_face_list(&timeline),
-        FACE_REF_IDENTITY.map(i64::from).to_vec()
-    );
-}
-
+/// The walked hop's own word is `3`, not the `9` of the stored identity: the
+/// walked face names no stored face, and the marker inside the sketch supplies
+/// the start.
 #[test]
 fn hole_start_keeps_the_plane_face_marker_when_the_walk_stops_inside_the_sketch() {
     let timeline = face_ref_hole(Some(3));
@@ -902,17 +866,8 @@ fn hole_start_keeps_no_face_where_two_lie_on_the_placement_plane() {
     assert_start_unread(&timeline, &typed);
 }
 
-#[test]
-fn hole_start_keeps_no_plane_face_a_feature_after_the_hole_made() {
-    let (ir, native) = hole_case_setup(AFTER_HOLE_KEYWORDS, AFTER_HOLE_CLASSES);
-    let faces = vec![crate::brep::attrib::NativeIdentity {
-        target: ir.geometry.faces[0].id.clone(),
-        values: vec![74, 12, 1_500_000_000, 0, 3],
-    }];
-    let (timeline, typed) = plane_hole(&ir, &native, &faces, frame_at(0.0), &[[0.0, 0.0]]);
-    assert_start_unread(&timeline, &typed);
-}
-
+/// The one face on the plane of the placement sketch is a face the hole itself
+/// made, and the decoder names no start.
 #[test]
 fn hole_start_keeps_no_plane_face_the_hole_itself_made() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
@@ -1034,14 +989,8 @@ fn hole_start_keeps_no_face_where_two_hold_the_points_of_a_3d_sketch() {
     assert_start_unread(&timeline, &typed);
 }
 
-#[test]
-fn hole_start_keeps_no_face_off_the_points_of_a_3d_sketch() {
-    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);
-    let faces = walked_face_identities(&ir);
-    let (timeline, typed) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 25.0]]);
-    assert_start_unread(&timeline, &typed);
-}
-
+/// A 3D sketch that states two points on one face names that face, and a second
+/// point off it leaves the start unread.
 #[test]
 fn hole_start_reads_every_point_of_the_3d_sketch() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);

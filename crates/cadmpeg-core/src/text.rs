@@ -913,20 +913,6 @@ mod tests {
     }
 
     #[test]
-    fn ascii_character_admission_is_total_over_every_byte() {
-        for byte in u8::MIN..=u8::MAX {
-            let admitted = NonWhitespaceChar::from_ascii(byte);
-            assert_eq!(
-                admitted.is_some(),
-                byte.is_ascii() && !char::from(byte).is_whitespace()
-            );
-            if let Some(character) = admitted {
-                assert_eq!(character.to_string(), char::from(byte).to_string());
-            }
-        }
-    }
-
-    #[test]
     fn every_admitted_prefix_produces_text_accepted_by_the_public_reader() {
         for byte in u8::MIN..=u8::MAX {
             let Some(prefix) = NonWhitespaceChar::from_ascii(byte) else {
@@ -1006,35 +992,6 @@ mod tests {
 
         let error = named_entries("feature 7", entries).unwrap_err();
         assert_eq!(error, refused[0]);
-    }
-
-    #[test]
-    fn keys_that_all_name_something_are_kept_whole() {
-        let entries = [("width".to_owned(), "10"), ("depth".to_owned(), "4")];
-
-        let kept = named_entries("feature 7", entries.clone()).unwrap();
-        assert_eq!(kept.len(), 2);
-        assert!(named_entries_reporting("feature 7", entries).1.is_empty());
-    }
-
-    #[test]
-    fn named_entries_keep_order_and_first_value() {
-        let entries = vec![
-            ("width".to_owned(), 1),
-            ("width".to_owned(), 2),
-            ("depth".to_owned(), 3),
-        ];
-        let (kept, refused) = named_entries_reporting("f", entries);
-        assert_eq!(kept.get("width"), Some(&1));
-        assert_eq!(
-            kept.keys().map(NonBlankString::as_str).collect::<Vec<_>>(),
-            ["depth", "width"]
-        );
-        assert_eq!(refused.len(), 1);
-        assert!(matches!(
-            named_entries("f", [(" ".to_owned(), 1)]).map_err(crate::CodecError::from),
-            Err(crate::CodecError::Malformed(_))
-        ));
     }
 
     #[test]

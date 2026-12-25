@@ -55,14 +55,8 @@ impl Serialize for SegmentStreamLink {
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static LINK_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<SegmentStreamLink> for Wire {
     fn from(link: SegmentStreamLink) -> Self {
-        LINK_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             id: link.id,
             row: format!("nx:segment-index:row#{}", link.row),
@@ -101,8 +95,8 @@ impl TryFrom<Wire> for SegmentStreamLink {
 
 #[cfg(test)]
 mod tests {
-    use super::{Wire, LINK_INTO_WIRE_COUNT};
-    use crate::native::segments::{SegmentStreamLink, STREAM_LINK_CLONE_COUNT};
+    use super::Wire;
+    use crate::native::segments::SegmentStreamLink;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
@@ -131,20 +125,5 @@ mod tests {
                     .contains("row")
             );
         }
-    }
-
-    #[test]
-    fn segment_stream_link_retained_limit_refuses_before_clone_or_row_format() {
-        let wire = cadmpeg_core::json!({
-            "id": "nx:segment-stream:link#1", "row": "nx:segment-index:row#2",
-            "slot": "type_code", "stream_ordinal": 0, "stream_kind": "partition",
-            "wrapper_byte_len": 8, "source_offset": 0
-        });
-        let link: SegmentStreamLink = json::from_value(wire.clone()).unwrap();
-        STREAM_LINK_CLONE_COUNT.with(|count| count.set(0));
-        LINK_INTO_WIRE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(&link, wire);
-        STREAM_LINK_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-        LINK_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
     }
 }

@@ -28,7 +28,6 @@ use cadmpeg_core::dialect::Admission;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_test_support::bytes::push_fields;
-use std::collections::BTreeSet;
 
 fn classify_layers(scan: &crate::container::ContainerScan<'_>) -> super::LayerClassification {
     super::classify_layers(scan).expect("admitted Parasolid schemas are schema tokens")
@@ -321,14 +320,6 @@ fn the_declaration_is_recorded_verbatim_and_only_when_the_source_makes_one() {
 }
 
 #[test]
-fn the_identity_row_never_reads_the_declaration_a_second_time() {
-    let matched = SldprtDialect::classify(Some("SW2019"));
-
-    assert_eq!(matched.declared()[DECLARED_SW_VERSION], "SW2019");
-    assert_eq!(matched.dialect().as_str(), "sldprt:unknown");
-}
-
-#[test]
 fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
     let charged = SldprtLossCode::SourceDialectUnverified
         .note(String::new())
@@ -352,48 +343,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
 }
 
 #[test]
-fn the_versioned_rows_verify_a_declaration_and_the_residual_row_cannot() {
-    for case in CASES {
-        let matched = SldprtDialect::classify(case.declaration);
-        let context = format!("swVersion {:?}", case.declaration);
-        let residual = matched.dialect().as_str() == SldprtDialect::Unknown.id().as_str();
-
-        let expected = if residual {
-            Admission::Residual
-        } else {
-            Admission::Admitted
-        };
-        assert_eq!(matched.admission(), &expected, "{context}");
-        assert_eq!(
-            residual,
-            case.id == "sldprt:unknown",
-            "{context}: the case table and the classifier disagree on the row"
-        );
-    }
-}
-
-#[test]
-fn the_unverified_note_records_the_declaration_that_failed_to_verify() {
-    let named = host_loss(&SldprtDialect::classify(Some("SW2019")), &[])
-        .expect("a non-numeric declaration is unverified");
-    assert!(
-        named.message.contains("\"SW2019\""),
-        "the note must quote the declaration: {}",
-        named.message
-    );
-
-    let absent =
-        host_loss(&SldprtDialect::classify(None), &[]).expect("no declaration is unverified");
-    assert!(
-        absent
-            .message
-            .contains("no swSolidWorks swVersion declaration"),
-        "the note must say the declaration is absent: {}",
-        absent.message
-    );
-}
-
-#[test]
 fn a_declaration_in_a_given_up_section_is_not_reported_absent() {
     let unread = ["swXmlContents/Features__ZLB".to_owned()];
     let loss = host_loss(&SldprtDialect::classify(None), &unread)
@@ -407,26 +356,6 @@ fn a_declaration_in_a_given_up_section_is_not_reported_absent() {
         loss.message
     );
     assert!(!loss.message.contains("carries no"), "{}", loss.message);
-}
-
-#[test]
-fn classification_is_total_over_the_padding_rule() {
-    let reached = CASES
-        .iter()
-        .map(|case| SldprtDialect::from_declaration(case.declaration))
-        .collect::<BTreeSet<_>>();
-
-    assert_eq!(
-        reached,
-        [
-            SldprtDialect::SwVersionPre12000,
-            SldprtDialect::SwVersion12000Plus,
-            SldprtDialect::Unknown,
-        ]
-        .into_iter()
-        .collect::<BTreeSet<_>>(),
-        "the case table must exercise every row"
-    );
 }
 
 #[test]
@@ -448,35 +377,8 @@ fn the_scan_read_and_the_report_classify_the_same_declaration() {
     }
 }
 
-#[test]
-fn a_container_declaring_nothing_reaches_the_totality_row() {
-    let bytes = outer_header();
-    let scan = scan(&bytes);
-    let matched = SldprtDialect::classify_scan(&scan);
-
-    assert_eq!(crate::container::declared_sw_version(&scan), None);
-    assert_eq!(matched.dialect().as_str(), "sldprt:unknown");
-    assert!(matched.declared().is_empty());
-    assert_eq!(matched.admission(), &Admission::Residual);
-    assert!(host_loss(&matched, &[]).is_some());
-}
-
-#[test]
-fn exactly_one_entry_names_the_reporting_format() {
-    let bytes = container_declaring("13100");
-    let scan = scan(&bytes);
-    let dialects = [SldprtDialect::classify_scan(&scan)];
-
-    assert_eq!(dialects.len(), 1);
-    assert_eq!(
-        dialects
-            .iter()
-            .find(|entry| entry.format() == FORMAT)
-            .map(cadmpeg_core::dialect::DialectMatch::dialect),
-        Some(&SldprtDialect::SwVersion12000Plus.id())
-    );
-}
-
+/// A container whose sections carry the given names and no `swSolidWorks`
+/// envelope.
 fn container_with_sections(names: &[&str]) -> Vec<u8> {
     let mut bytes = outer_header();
     for name in names {

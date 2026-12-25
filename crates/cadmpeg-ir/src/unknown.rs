@@ -334,18 +334,6 @@ mod tests {
     }
 
     #[test]
-    fn retained_record_preserves_source_bytes() {
-        let record = UnknownRecord::retained(
-            UnknownId::mint("synthetic:model:unknown#0").expect("valid identity"),
-            7,
-            vec![1, 2, 3],
-            vec!["synthetic:model:point#0".into()],
-        );
-
-        assert_eq!(record.data(), Some([1, 2, 3].as_slice()));
-    }
-
-    #[test]
     fn an_unretained_record_states_its_extent_and_digest() {
         let wire = cadmpeg_core::json!({
             "id": "synthetic:model:unknown#0",

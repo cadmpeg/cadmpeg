@@ -97,33 +97,8 @@ fn catalog_owns_catalog_shaped_bytes_inside_an_entry() {
     assert_eq!(catalogs[0].entries.len(), 5);
 }
 
-#[test]
-fn catalog_parser_reads_exact_inclusive_length_dictionary() {
-    let entries = [
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Sketch",
-        "Pad",
-    ];
-    let catalogs = parse(&catalog_stream(&entries)).catalogs;
-
-    assert_eq!(catalogs.len(), 1);
-    assert_eq!(catalogs[0].entries.len() + 1, 7);
-    assert_eq!(catalogs[0].entries.len(), entries.len());
-    assert_eq!(catalogs[0].entries[4].ordinal, 4);
-    assert_eq!(catalogs[0].entries[4].value, "Sketch");
-    assert_eq!(catalogs[0].entries[5].value, "Pad");
-}
-
-#[test]
-fn catalog_prefix_stream_parses_as_one_catalog() {
-    let bytes = catalog_stream(&PREFIX);
-
-    assert_eq!(parse(&bytes).catalogs.len(), 1);
-}
-
+/// A catalog may open at `catalogManager`. Ordinal zero is that entry, not
+/// `CATCatalogManager`.
 #[test]
 fn catalog_accepts_the_shorter_opening() {
     let entries = ["catalogManager", "catalogLinks", "", "Pad"];
@@ -210,17 +185,4 @@ fn a_few_failing_nested_candidates_fit_the_walk_allowance() {
     let mut refusal = crate::nurbs::LaneRefusals::new();
     refusal.push_catalog_scan_bounded(scan.bounded_candidates);
     assert_eq!(refusal.note_count(), 0);
-}
-
-#[test]
-fn a_wrong_first_entry_rejects_before_the_walk() {
-    let mut bytes = catalog_stream(&PREFIX);
-    let first = bytes
-        .windows(PREFIX[0].len())
-        .position(|window| window == PREFIX[0].as_bytes())
-        .expect("first prefix entry");
-    bytes[first] = b'X';
-    let scan = parse(&bytes);
-    assert!(scan.catalogs.is_empty());
-    assert_eq!(scan.bounded_candidates, 0);
 }

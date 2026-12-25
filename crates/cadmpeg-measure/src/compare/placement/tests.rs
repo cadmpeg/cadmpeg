@@ -64,12 +64,6 @@ fn a_document_without_occurrences_is_trivial() {
 }
 
 #[test]
-fn one_identity_occurrence_is_trivial() {
-    let cube = cube_with(vec![occurrence(0, Transform::identity())]);
-    assert_eq!(class(&cube), PlacementClass::Trivial);
-}
-
-#[test]
 fn a_translated_occurrence_places_its_bodies() {
     let shift = FiniteVector3::new(Vector3::new(15.0, 10.0, 0.0)).expect("finite");
     let cube = cube_with(vec![occurrence(

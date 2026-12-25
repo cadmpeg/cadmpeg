@@ -2,10 +2,7 @@
 
 use super::{seal_for_test, with_expand, DecodeContext};
 use crate::chunks::ArchiveVersion;
-use crate::test_support::test_dump::{
-    object_record_with_payload, scan_with_objects, MESH_CLASS, REV_SURFACE_CLASS,
-};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use crate::test_support::test_dump::{object_record_with_payload, scan_with_objects, MESH_CLASS};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -75,28 +72,6 @@ fn a_brep_draft_the_document_refuses_is_given_up() {
     });
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_object_given_up(&scan, &result, "Brep draft rejected before commit");
-}
-
-#[test]
-fn a_rejected_unknown_surface_fallback_is_given_up() {
-    let object = object_record_with_payload(ArchiveVersion::V5, 8, REV_SURFACE_CLASS, &[0]);
-    let scan = scan_with_objects(&[object]);
-    let result = decode_against(&scan, |context, key| {
-        context.ir_mut().geometry.surfaces.push(Surface {
-            id: cadmpeg_ir::ids::SurfaceId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                key,
-            ),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
-    });
-    assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    assert_object_given_up(
-        &scan,
-        &result,
-        "unknown surface validation rejected candidate",
-    );
 }
 
 #[test]

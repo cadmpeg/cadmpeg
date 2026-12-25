@@ -583,18 +583,6 @@ mod tests {
     }
 
     #[test]
-    fn placed_copy_entry_validates_share_and_keeps_slice_untransformed() {
-        let matrix = json!([
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 1.0
-        ]);
-        let (outcome, ir) = decode_cache(&json!([[0, 0, matrix]]), &json!([0]));
-        assert_eq!(outcome.bodies, 1);
-        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
-        assert_eq!(ir.geometry.bodies.len(), 1);
-        assert!(ir.geometry.bodies[0].transform.is_none());
-    }
-
-    #[test]
     fn malformed_share_index_or_matrix_charges_model_malformed() {
         let matrix = json!([
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 1.0

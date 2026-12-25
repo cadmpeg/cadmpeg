@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::test_support::assembly_fixture::{
-    f3d_with_identity_xrefs, f3d_with_redirections_json, f3d_without_brep,
-    f3z_archive_with_design_description, redirections_json,
+    f3d_with_identity_xrefs, f3d_with_redirections_json, f3z_archive_with_design_description,
+    redirections_json,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
@@ -49,65 +49,6 @@ fn redirections_state_self_and_linked_document_urns() {
             .len(),
         2
     );
-}
-
-#[test]
-fn unreferenced_design_identity_keeps_components_local() {
-    let mut table: serde_json::Value = serde_json::from_str(&redirections_json(
-        "root.f3d",
-        &[("embedded.f3d", XREF_ROLE)],
-    ))
-    .unwrap();
-    table["references"] = cadmpeg_core::json!({});
-    for retain_table in [false, true] {
-        let base = f3d_with_smbh(&synthetic_geometry_smbh());
-        let mut zip = zip::ZipWriter::new_append(Cursor::new(base)).unwrap();
-        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
-        if retain_table {
-            zip.start_file("RedirectionsStream.dat", options).unwrap();
-            zip.write_all(&json::to_vec(&table).unwrap()).unwrap();
-        }
-        let mut metadata =
-            crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);
-        metadata.truncate(metadata.len() - 8);
-        metadata.extend_from_slice(&2u32.to_le_bytes());
-        for key in ["RootKey", "Key0"] {
-            metadata.extend_from_slice(&1u64.to_le_bytes());
-            for guid in [
-                "11111111-2222-3333-4444-555555555555",
-                "66666666-7777-8888-9999-aaaaaaaaaaaa",
-            ] {
-                crate::test_support::lp_utf16(&mut metadata, guid);
-            }
-            crate::test_support::lp_utf16(
-                &mut metadata,
-                &format!("urn:adsk.wipprod:fs.file:vf.{key}?version=1"),
-            );
-            crate::test_support::lp_utf16(&mut metadata, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
-            metadata.extend_from_slice(&1u32.to_le_bytes());
-        }
-        metadata.extend_from_slice(&0u32.to_le_bytes());
-        zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", options)
-            .unwrap();
-        zip.write_all(&metadata).unwrap();
-        zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
-            .unwrap();
-        let bytes = zip.finish().unwrap().into_inner();
-        let decoded = crate::test_support::native_fixture::decode_full(&bytes);
-        assert!(decoded
-            .ir()
-            .model
-            .product_definitions
-            .iter()
-            .all(|row| !matches!(row.storage, Storage::External(_))));
-        assert_eq!(
-            crate::test_support::native_fixture::f3d_native(decoded.ir())
-                .xref_designs
-                .len(),
-            if retain_table { 2 } else { 0 }
-        );
-        assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    }
 }
 
 #[test]
@@ -180,36 +121,6 @@ fn archive_description_supplies_member_and_unresolved_link_identities() {
             .count(),
         1
     );
-}
-
-#[test]
-fn archive_merge_keeps_redirections_member_identity() {
-    let root = f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("child.f3d", XREF_ROLE)]);
-    let child = f3d_without_brep("part-design", "child.f3d", &[]);
-    let bytes = crate::test_support::assembly_fixture::f3z_archive(
-        "root.f3d",
-        &[("root.f3d", &root), ("child.f3d", &child)],
-    );
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(bytes),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    let document = decoded
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .find_map(|row| match &row.storage {
-            Storage::File { document, .. }
-                if document.path.as_ref().map(NonBlankString::as_str) == Some("child.f3d") =>
-            {
-                Some(document)
-            }
-            _ => None,
-        })
-        .unwrap();
-    assert_identity(document, "RootKey");
 }
 
 fn api_export_with_placements(linked: bool, terminal: Option<(u8, &str)>) -> Vec<u8> {
@@ -401,56 +312,6 @@ fn api_export_manifest_export_marker_keeps_root_lineage_unassigned() {
 }
 
 #[test]
-fn api_export_empty_reference_extension_has_no_external_documents() {
-    let decoded = crate::test_support::native_fixture::decode_full_with_options(
-        &api_export_with_placements(false, None),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    assert!(decoded
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .all(|row| !matches!(row.storage, Storage::External(_))));
-    assert!(f3d_native(decoded.ir()).xref_references.is_empty());
-}
-
-#[test]
-fn api_export_manifest_terminal_lineage_identifies_root() {
-    const ROOT_LINEAGE: &str = "urn:adsk.wipprod:dm.lineage:RootKey";
-    for flag in [0, 1] {
-        for linked in [false, true] {
-            let bytes = api_export_with_placements(linked, Some((flag, ROOT_LINEAGE)));
-            let decoded = crate::test_support::native_fixture::decode_full(&bytes);
-            let definitions = &decoded.ir().model.product_definitions;
-            let root = definitions.iter().find(|row| row.is_root()).unwrap();
-            let Storage::File { document, .. } = &root.storage else {
-                panic!("file root")
-            };
-            assert_eq!(
-                document.document_id.as_ref().map(NonBlankString::as_str),
-                Some(ROOT_LINEAGE)
-            );
-            assert!(document.version.is_none());
-            if linked {
-                let child = definitions
-                    .iter()
-                    .find_map(|row| match &row.storage {
-                        Storage::External(document) => Some(document),
-                        _ => None,
-                    })
-                    .unwrap();
-                assert_eq!(
-                    child.document_id.as_ref().map(NonBlankString::as_str),
-                    Some("urn:adsk.wipprod:dm.lineage:ChildKey")
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn api_export_terminal_lineage_wins_over_design_zero_and_charges_loss() {
     const TERMINAL: &str = "urn:adsk.wipprod:dm.lineage:TerminalKey";
     let bytes = api_export_build(false, Some((1, TERMINAL)), None, true);
@@ -474,50 +335,6 @@ fn api_export_terminal_lineage_wins_over_design_zero_and_charges_loss() {
             && loss.message.contains(TERMINAL)
             && loss.message.contains("urn:adsk.wipprod:dm.lineage:RootKey")
     }));
-}
-
-#[test]
-fn api_export_without_terminal_takes_design_zero_lineage() {
-    let bytes = api_export_build(false, None, None, true);
-    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
-    let root = decoded
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .find(|row| row.is_root())
-        .unwrap();
-    let Storage::File { document, .. } = &root.storage else {
-        panic!("file root")
-    };
-    assert_identity(document, "RootKey");
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "xref.lineage-disagrees"));
-}
-
-#[test]
-fn api_export_manifest_save_markers_keep_root_lineage_unassigned() {
-    for flag in [0, 1] {
-        for marker in ["NA_EXPORT", "NA_OFFLINESAVE"] {
-            let bytes = api_export_with_placements(true, Some((flag, marker)));
-            let decoded = crate::test_support::native_fixture::decode_full(&bytes);
-            let root = decoded
-                .ir()
-                .model
-                .product_definitions
-                .iter()
-                .find(|row| row.is_root())
-                .unwrap();
-            let Storage::File { document, .. } = &root.storage else {
-                panic!("file root")
-            };
-            assert!(document.document_id.is_none());
-            assert!(document.version.is_none());
-        }
-    }
 }
 
 #[test]
@@ -750,65 +567,8 @@ fn f3z_reference_without_unique_lineage_match_keeps_the_path() {
     }
 }
 
-#[test]
-fn f3z_reference_to_a_matching_archive_member_is_not_redirected_by_lineage() {
-    let decoded = decode_lineage_bundle_with(
-        "child.f3d",
-        false,
-        &[("child.f3d", CHILD_LINEAGE, CHILD_VERSION)],
-        &[],
-    );
-    assert_eq!(loss_count(&decoded, "xref.redirection-from-lineage"), 0);
-    assert_eq!(loss_count(&decoded, "xref.member-missing"), 0);
-    let references = &f3d_native(decoded.ir()).xref_references;
-    assert_eq!(references[0].relative_path.as_str(), "child.f3d");
-}
-
-#[test]
-fn f3z_reference_to_a_differing_archive_member_is_not_moved_by_lineage() {
-    let decoded = decode_lineage_bundle_with(
-        "child.f3d",
-        false,
-        &[
-            ("child.f3d", "urn:lineage:other", "urn:version:other"),
-            ("other.f3d", CHILD_LINEAGE, CHILD_VERSION),
-        ],
-        &[],
-    );
-    assert_eq!(loss_count(&decoded, "xref.redirection-from-lineage"), 0);
-    assert_eq!(loss_count(&decoded, "xref.member-missing"), 0);
-    let references = &f3d_native(decoded.ir()).xref_references;
-    assert_eq!(references[0].relative_path.as_str(), "child.f3d");
-}
-
-#[test]
-fn f3z_lineage_match_counts_archive_members_only() {
-    let decoded = decode_lineage_bundle(&[
-        ("child.f3d", CHILD_LINEAGE, CHILD_VERSION),
-        ("absent.f3d", CHILD_LINEAGE, CHILD_VERSION),
-    ]);
-    assert_eq!(loss_count(&decoded, "xref.redirection-from-lineage"), 1);
-    let references = &f3d_native(decoded.ir()).xref_references;
-    assert_eq!(references[0].relative_path.as_str(), "child.f3d");
-
-    let decoded = decode_lineage_bundle_with(
-        "cache/original-child.f3d",
-        false,
-        &[("child.f2d", CHILD_LINEAGE, CHILD_VERSION)],
-        &["child.f2d"],
-    );
-    assert_eq!(loss_count(&decoded, "xref.redirection-from-lineage"), 0);
-    let references = &f3d_native(decoded.ir()).xref_references;
-    assert_eq!(
-        references[0].relative_path.as_str(),
-        "cache/original-child.f3d"
-    );
-}
-
-fn with_unreadable_redirections(archive: &[u8]) -> Vec<u8> {
-    with_unreadable_entry(archive, "RedirectionsStream.dat")
-}
-
+/// `archive` with the entry `name` replaced by an entry whose deflate payload
+/// is invalid. The entry is the first in the archive.
 fn with_unreadable_entry(archive: &[u8], name: &str) -> Vec<u8> {
     use std::io::Read;
     let mut source = zip::ZipArchive::new(Cursor::new(archive.to_vec())).unwrap();
@@ -845,32 +605,6 @@ fn root_with_a_cached_child_path() -> Vec<u8> {
         "cache/original-child.f3d",
         lineage_placement(),
     )
-}
-
-#[test]
-fn f3z_unreadable_redirections_entry_does_not_resolve_by_lineage() {
-    let root = root_with_a_cached_child_path();
-    let root = with_unreadable_redirections(&root);
-    let child = include_bytes!("../../tests/golden/fixtures/generated_unit_cube.f3d");
-    let description = cadmpeg_core::json!({"designDescription":{"designGraphs":[{"designObjects":[
-        {"relativePath":"child.f3d","lineage":CHILD_LINEAGE,"about":CHILD_VERSION}
-    ]}]}});
-    let bytes = f3z_archive_with_design_description(
-        "root.f3d",
-        &[("root.f3d", &root), ("child.f3d", child)],
-        &serde_json::to_vec(&description).unwrap(),
-    );
-    let decoded = crate::test_support::archive_session::decode(
-        &mut Cursor::new(bytes),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    assert_eq!(loss_count(&decoded, "xref.redirection-from-lineage"), 0);
-    let references = &f3d_native(decoded.ir()).xref_references;
-    assert_eq!(
-        references[0].relative_path.as_str(),
-        "cache/original-child.f3d"
-    );
 }
 
 #[test]

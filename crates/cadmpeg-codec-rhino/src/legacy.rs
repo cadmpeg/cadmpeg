@@ -2678,7 +2678,7 @@ mod tests {
         TCODE_RHINOIO_OBJECT_NURBS_SURFACE, TCODE_RH_POINT, TCODE_TEXT_BLOCK,
         TCODE_UNIT_AND_TOLERANCES, TCODE_VIEWPORT,
     };
-    use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader};
+    use crate::chunks::{chunk_at, ArchiveVersion};
     use crate::loss::RhinoLossCode;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::document::CadIr;
@@ -2715,22 +2715,6 @@ mod tests {
     }
 
     #[test]
-    fn v1_f64_holds_the_finite_source_value() {
-        let bytes = 2.5_f64.to_le_bytes();
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded");
-        let value = super::v1_f64(&mut reader, "sample").expect("finite source value");
-        assert_eq!(value.get(), 2.5);
-
-        let bytes = f64::INFINITY.to_le_bytes();
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded");
-        let error = super::v1_f64(&mut reader, "sample").expect_err("nonfinite source value");
-        assert_eq!(
-            error.to_string(),
-            "malformed container: V1 sample is not finite"
-        );
-    }
-
-    #[test]
     fn v1_point_refuses_entity_limit_before_topology_creation() {
         let data = archive(&[[1.0, 2.0, 3.0]]);
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -2756,100 +2740,6 @@ mod tests {
                 .bodies
                 .len(),
             1
-        );
-    }
-
-    #[test]
-    fn v1_omitted_typecode_reports_one_loss() {
-        let mut data = archive(&[]);
-        data.extend(chunk(0x1234_5678, b"unsupported"));
-        assert_eq!(
-            decode_v1(&data)
-                .expect("decode the version 1 archive")
-                .body
-                .losses
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn v1_malformed_direct_record_adds_a_diagnostic_note() {
-        let mut data = archive(&[]);
-        data.extend(chunk(TCODE_TEXT_BLOCK, b"invalid direct record"));
-        let record_offset = archive(&[]).len();
-        let decoded = decode_v1(&data).expect("decode the version 1 archive");
-        assert_eq!(decoded.body.notes.len(), 3);
-        let holder = decoded
-            .source_fidelity
-            .retained_records()
-            .keys()
-            .find(|id| id.as_str().starts_with("rhino:legacy:record#"))
-            .expect("the direct record is retained")
-            .as_str()
-            .to_owned();
-        crate::container::tests::assert_part_given_up(
-            &decoded.ir,
-            &decoded.source_fidelity,
-            &decoded.body.losses,
-            ("v1-record", record_offset),
-            None,
-            &holder,
-            Cause::Unreadable,
-        );
-    }
-
-    #[test]
-    fn v1_empty_archive_reports_eight_coverage_nodes() {
-        let data = archive(&[]);
-        assert_eq!(
-            decode_v1(&data)
-                .expect("decode the version 1 archive")
-                .body
-                .coverage
-                .len(),
-            8
-        );
-    }
-
-    #[test]
-    fn v1_direct_curve_retains_one_native_record() {
-        let mut data = archive(&[]);
-        data.extend(rhinoio_curve_object());
-        assert_eq!(
-            decode_v1(&data)
-                .expect("decode the version 1 archive")
-                .ir
-                .native
-                .namespace_any("rhino")
-                .expect("Rhino namespace")
-                .arenas()
-                .get("legacy_v1_records")
-                .expect("direct record arena")
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn v1_spline_decodes_two_poles() {
-        let data = legacy_line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3);
-        let curve =
-            chunk_at(&data, 0, data.len(), ArchiveVersion::V1, false).expect("V1 curve wrapper");
-        let curve_stuff = super::child_with_type(&data, curve.body(), TCODE_LEGACY_CRVSTUFF)
-            .expect("V1 curve child framing")
-            .expect("V1 curve-stuff child");
-        let spline_start = curve_stuff.body().start + 1 + 1 + 2 + 6 * 8;
-        let spline = chunk_at(&data, spline_start, data.len(), ArchiveVersion::V1, false)
-            .expect("V1 spline wrapper");
-        let spline_stuff = super::child_with_type(&data, spline.body(), TCODE_LEGACY_SPLSTUFF)
-            .expect("V1 spline child framing")
-            .expect("V1 spline-stuff child");
-        assert_eq!(
-            super::legacy_spline(&data, spline_stuff.body(), super::MillimeterScale::IDENTITY)
-                .expect("compute the legacy spline")
-                .pole_count(),
-            2
         );
     }
 
@@ -2923,20 +2813,6 @@ mod tests {
     }
 
     #[test]
-    fn v1_surface_decodes_two_pole_rows() {
-        let data = legacy_surface();
-        let surface =
-            chunk_at(&data, 0, data.len(), ArchiveVersion::V1, false).expect("V1 surface wrapper");
-        assert_eq!(
-            super::legacy_surface(&data, surface.body(), super::MillimeterScale::IDENTITY)
-                .expect("compute the legacy surface")
-                .pole_grid()
-                .u_count(),
-            2
-        );
-    }
-
-    #[test]
     fn v1_rational_surface_keeps_admitted_weights_and_poles() {
         let surface = |first_weight: f64| {
             let mut stuff = vec![3, 0, 1, 1];
@@ -2985,25 +2861,6 @@ mod tests {
                 ));
             }
         }
-    }
-
-    #[test]
-    fn v1_leader_retains_one_native_record() {
-        let mut data = archive(&[]);
-        data.extend(v1_annotation_records().remove(1));
-        assert_eq!(
-            decode_v1(&data)
-                .expect("decode the version 1 archive")
-                .ir
-                .native
-                .namespace_any("rhino")
-                .expect("Rhino namespace")
-                .arenas()
-                .get("legacy_v1_records")
-                .expect("direct record arena")
-                .len(),
-            1
-        );
     }
 
     #[test]

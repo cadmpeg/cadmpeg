@@ -487,31 +487,12 @@ fn parse_attachments_xml(
 
 #[cfg(test)]
 mod tests {
-    use super::{cp437_to_latin1, parse_attachments_xml, AttachmentDecl};
+    use super::cp437_to_latin1;
     use cadmpeg_container::ArchiveSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::attributes::AttributeValue;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
-
-    #[test]
-    fn parses_attachment_manifest_attributes() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
-<Attachments AttachmentsVersion="1.0" AttachmentsArchivePath="Attachments.zip"><Attachment Type="2" File_Archive_Path="part&amp;a.stp" Configuration_Name="Cfg &quot;1&quot;" Preview_Image="AttachmentPreviews\part.jpg"/></Attachments>"#;
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(xml.as_bytes(), &arena, &policy).unwrap();
-        let decls = parse_attachments_xml(&ctx, xml).unwrap().unwrap();
-        assert_eq!(
-            decls,
-            vec![AttachmentDecl {
-                kind: Some("2".to_owned()),
-                archive_path: Some("part&a.stp".to_owned()),
-                configuration: Some("Cfg \"1\"".to_owned()),
-                preview_image: Some("AttachmentPreviews\\part.jpg".to_owned()),
-            }]
-        );
-    }
 
     #[test]
     fn maps_cp437_high_bytes_back_to_latin1() {

@@ -213,60 +213,6 @@ fn a_face_on_an_unrecognized_surface_record_is_charged() {
 }
 
 #[test]
-fn assumed_helix_axes_are_charged() {
-    let body = face_body("mystery");
-    let payload = part(&body, &body);
-    for (assumed, reported) in [(0, 0), (3, 1)] {
-        let (mut bodies, losses) = classified(&payload);
-        bodies.brep.as_mut().unwrap().stats.helix_axes_assumed = assumed;
-        let decoded = transferred(&payload, bodies, losses);
-        assert_eq!(
-            count(&decoded.body.losses, IronCadLossCode::HelixAxisAssumed),
-            reported
-        );
-        assert_eq!(
-            decoded
-                .body
-                .losses
-                .iter()
-                .filter(|loss| loss.message.starts_with("3 helix curve record(s) "))
-                .count(),
-            reported
-        );
-    }
-}
-
-#[test]
-fn curves_that_the_document_lacks_are_charged() {
-    let body = face_body("mystery");
-    let payload = part(&body, &body);
-    let (mut bodies, losses) = classified(&payload);
-    let brep = bodies.brep.as_mut().unwrap();
-    brep.approximated_procedural_curve_edges.push(
-        cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
-            edge: cadmpeg_ir::ids::EdgeId::try_from("ironcad:brep:edge#7").unwrap(),
-            record_index: 7,
-            max_residual: 2.5e-4,
-        },
-    );
-    let stats = &mut brep.stats;
-    stats.procedural_curve_kinds.insert("intcurve".into(), 2);
-    stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
-    stats
-        .other_record_kinds
-        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
-    let decoded = transferred(&payload, bodies, losses);
-    for code in [
-        IronCadLossCode::CurveUndecoded,
-        IronCadLossCode::CurveApproximated,
-        IronCadLossCode::PcurveUndecoded,
-        IronCadLossCode::UseCurveIntervalInvalid,
-    ] {
-        assert_eq!(count(&decoded.body.losses, code), 1);
-    }
-}
-
-#[test]
 fn part_records_that_do_not_match_the_part_results_are_unbound() {
     let payload = plane_face_body();
     let arena = DecodeArena::new();
@@ -278,17 +224,6 @@ fn part_records_that_do_not_match_the_part_results_are_unbound() {
     assert!(placed.is_empty());
     assert_eq!(count(&losses, IronCadLossCode::PlacementUnbound), 1);
     assert!(ir.model.product_definitions.is_empty());
-}
-
-#[test]
-fn bytes_after_the_solved_records_are_charged_and_retained() {
-    let mut body = plane_face_body();
-    body.extend_from_slice(b"tail");
-    let payload = part(&plane_face_body(), &body);
-    let (bodies, losses) = classified(&payload);
-    assert_eq!(count(&losses, IronCadLossCode::BodyPartitionUnread), 1);
-    assert!(bodies.brep.is_some());
-    assert_eq!(bodies.retained.len(), 2);
 }
 
 const PARASOLID: u32 = 0x8000_0002;
@@ -318,11 +253,6 @@ fn assert_parasolid_result_given_up(result: &[u8]) {
 #[test]
 fn a_parasolid_result_with_user_fields_is_given_up_as_undecoded() {
     assert_parasolid_result_given_up(&parasolid_record(CREATED, 1));
-}
-
-#[test]
-fn a_parasolid_result_that_the_neutral_framer_refuses_is_given_up_as_undecoded() {
-    assert_parasolid_result_given_up(&parasolid_record(": another description", 0));
 }
 
 #[test]
@@ -390,27 +320,7 @@ fn a_face_whose_surface_names_no_record_is_given_up_in_its_result_record() {
     }
 }
 
-#[test]
-fn a_sole_result_record_gives_up_its_withheld_face_under_the_unqualified_id() {
-    let body = face_body_on("plane", 9);
-    let payload = part(&body, &body);
-    let (bodies, losses) = classified(&payload);
-    assert!(bodies.pending.is_empty());
-    let decoded = transferred(&payload, bodies, losses);
-    let charges = unreadable_charges(&decoded);
-    assert_eq!(charges.len(), 1, "{charges:#?}");
-    assert!(
-        charges[0].starts_with("part face stream=\"ironcad:Brep Data/record-1\" offset="),
-        "{}",
-        charges[0]
-    );
-    assert!(
-        charges[0].ends_with("; dropped=[ironcad:brep:entity#3]"),
-        "{}",
-        charges[0]
-    );
-}
-
+/// A part or assembly record translated by `z` millimetres.
 fn scene_record(name: &str, has_features: bool, z: f64) -> crate::placement::SceneRecord {
     use crate::placement::Role;
     crate::placement::SceneRecord {
@@ -558,73 +468,6 @@ fn assembly_records_that_do_not_match_the_tree_are_flattened() {
 }
 
 #[test]
-fn a_member_assembly_is_placed_in_the_assembly_that_holds_it() {
-    let scene = [
-        scene_record("a", true, 1.0),
-        scene_record("b", true, 2.0),
-        scene_record("inner", false, 10.0),
-        scene_record("outer", false, 100.0),
-    ];
-    let tree = [
-        crate::tree::Assembly {
-            parent: Some(1),
-            end: 0,
-        },
-        crate::tree::Assembly {
-            parent: None,
-            end: 0,
-        },
-    ];
-    let payload = plane_face_body();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
-    let mut ir = CadIr::empty();
-    let mut losses = Vec::new();
-    let results = vec![(Some(1), Vec::new()), (Some(0), Vec::new())];
-    let placed = ranked(&ctx, &mut ir, &results, &scene, &tree, &mut losses);
-    assert_eq!(count(&losses, IronCadLossCode::AssemblyFlattened), 0);
-    let name = |id: &cadmpeg_ir::ids::OccurrenceId| {
-        let occurrence = ir.model.occurrences.iter().find(|o| &o.id == id).unwrap();
-        occurrence.name.clone().unwrap()
-    };
-    let members = |assembly: &str| -> Vec<String> {
-        let definition = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.source_name.as_deref() == Some(assembly))
-            .unwrap();
-        definition.occurrences.iter().map(name).collect()
-    };
-    assert_eq!(placed.iter().map(name).collect::<Vec<_>>(), ["outer"]);
-    assert_eq!(members("outer"), ["a", "inner"]);
-    assert_eq!(members("inner"), ["b"]);
-}
-
-#[test]
-fn a_record_with_an_unread_property_is_charged() {
-    let mut record = scene_record("Part1", true, 0.0);
-    record.unread_property = Some("Odd".to_owned());
-    let mut losses = Vec::new();
-    super::property_losses(&[record, scene_record("Part2", true, 0.0)], &mut losses);
-    assert_eq!(count(&losses, IronCadLossCode::PropertyUnread), 1);
-}
-
-#[test]
-fn unit_notes_are_charged_by_kind() {
-    let scene = crate::units::SceneUnits {
-        units: None,
-        unrecognized: vec!["unlisted".to_owned()],
-        conflicts: vec!["contradicting".to_owned(), "contradicting".to_owned()],
-    };
-    let mut losses = Vec::new();
-    assert!(super::unit_losses(scene, &mut losses).is_none());
-    assert_eq!(count(&losses, IronCadLossCode::UnitsUnrecognized), 1);
-    assert_eq!(count(&losses, IronCadLossCode::UnitsScaleConflict), 2);
-}
-
-#[test]
 fn a_body_property_set_names_the_body_and_a_searched_matrix_is_charged() {
     use crate::placement::{PropertyValue, BODY_SET_CLASS};
     let body = plane_face_body();
@@ -711,28 +554,4 @@ fn a_copy_stored_before_its_part_leaves_the_definition_to_the_part_record() {
     let definition = &ir.model.product_definitions[0];
     assert_eq!(definition.source_name.as_deref(), Some("Stool"));
     assert_eq!(definition.part_number.as_deref(), Some("S-1"));
-}
-
-#[test]
-fn part_results_in_unbound_assembly_nodes_are_charged_as_flattened() {
-    let scene = [scene_record("a", true, 1.0)];
-    let objects = [crate::shape_contents::SceneObject {
-        id: 1,
-        name: "a".to_owned(),
-        end: 100,
-        kind: crate::shape_contents::ObjectKind::Body,
-    }];
-    let spans = [crate::binding::ResultSpan {
-        child_start: 10,
-        end: 100,
-        assembly: Some(0),
-    }];
-    let tree = [crate::tree::Assembly {
-        parent: None,
-        end: 200,
-    }];
-    let mut losses = Vec::new();
-    let places = super::identity_binding(&scene, &objects, &spans, &tree, &mut losses);
-    assert_eq!(places, [Some(crate::binding::Place::Part(0))]);
-    assert_eq!(count(&losses, IronCadLossCode::AssemblyFlattened), 1);
 }

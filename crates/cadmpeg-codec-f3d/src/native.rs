@@ -90,18 +90,6 @@ fn owner_indices<'a>(ids: impl ExactSizeIterator<Item = &'a str>) -> FastMap<&'a
     indexed
 }
 
-#[cfg(test)]
-fn group_by_owner<T>(
-    records: Vec<T>,
-    owners: &HashMap<String, usize>,
-    owner_count: usize,
-    id: impl Fn(&T) -> &str,
-    owner: impl Fn(&T) -> &str,
-    skipped: Option<&mut Vec<String>>,
-) -> Result<Vec<Vec<T>>, cadmpeg_ir::NativeConvertError> {
-    group_by_owner_map(records, owners, owner_count, id, owner, skipped)
-}
-
 fn group_by_owner_map<T, K, S>(
     records: Vec<T>,
     owners: &HashMap<K, usize, S>,

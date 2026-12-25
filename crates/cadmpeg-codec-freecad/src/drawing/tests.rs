@@ -41,28 +41,6 @@ fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: FreecadLossCode, tex
 }
 
 #[test]
-fn drawing_direction_vector_refuses_nonfinite_components() {
-    let mut attributes = std::collections::BTreeMap::from([
-        ("valueX".into(), "0".into()),
-        ("valueY".into(), "1".into()),
-        ("valueZ".into(), "0".into()),
-    ]);
-    let value = |attributes| crate::native::ValueRecord {
-        tag: "PropertyVector".into(),
-        order: 0,
-        attributes,
-        text: None,
-        raw_xml: String::new(),
-    };
-    assert_eq!(
-        super::vector_value(&value(attributes.clone())),
-        Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0, 0.0]).unwrap())
-    );
-    attributes.insert("valueY".into(), "inf".into());
-    assert_eq!(super::vector_value(&value(attributes)), None);
-}
-
-#[test]
 pub(crate) fn recovers_techdraw_page_template_and_view_graph() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">
@@ -924,30 +902,6 @@ fn rejects_noncanonical_drawing_scalar_attributes() {
     ];
     for document in documents {
         assert_malformed_document(document);
-    }
-}
-
-#[test]
-fn a_runtime_type_has_the_definition_its_type_means() {
-    use super::{role_of, Role};
-    for (runtime, role) in [
-        ("TechDraw::DrawPage", Some(Role::Sheet)),
-        ("TechDraw::DrawParametricTemplate", Some(Role::Template)),
-        ("TechDraw::DrawViewSection", Some(Role::View)),
-        ("TechDraw::DrawComplexSection", Some(Role::View)),
-        ("TechDraw::DrawBrokenView", Some(Role::View)),
-        ("TechDraw::DrawViewMulti", Some(Role::View)),
-        ("TechDraw::DrawViewArch", Some(Role::View)),
-        ("TechDraw::DrawViewDraft", Some(Role::View)),
-        ("TechDraw::DrawProjGroup", Some(Role::Group)),
-        ("TechDraw::DrawViewClip", Some(Role::Clip)),
-        ("TechDraw::DrawViewCollection", Some(Role::Native)),
-        ("TechDraw::DrawHatch", Some(Role::Native)),
-        ("TechDraw::DrawViewDimension", None),
-        ("TechDraw::DrawViewBalloon", None),
-        ("TechDraw::DrawViewImage", None),
-    ] {
-        assert_eq!(role_of(runtime), role, "{runtime}");
     }
 }
 

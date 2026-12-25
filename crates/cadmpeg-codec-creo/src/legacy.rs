@@ -324,13 +324,11 @@ pub(crate) type RealRun = NumericRun<Real>;
 #[cfg(test)]
 pub(crate) type RealPayload = NumericPayload<Real>;
 pub(crate) type RealRecord = ValueRecord<RealCode>;
-#[cfg(test)]
-pub(crate) type IntegerRun = NumericRun<i32>;
+/// Complete semantic payload of one legacy type-1 value row.
 #[cfg(test)]
 pub(crate) type IntegerPayload = NumericPayload<i32>;
 pub(crate) type IntegerRecord = ValueRecord<IntegerCode>;
-#[cfg(test)]
-type UnsignedPayload = NumericPayload<u32>;
+/// One completely decoded legacy type-5 attribute value.
 type Type5Record = ValueRecord<Type5Code>;
 type Type6Record = ValueRecord<Type6Code>;
 type Type7Record = ValueRecord<Type7Code>;

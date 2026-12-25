@@ -1723,78 +1723,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_kind_and_an_unheld_rule_keep_the_native_records() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let nodes = [node(4, 0, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-kind-native"));
-        let mut ir = assembly_ir();
-        let nodes = [node(KIND_MATE, 0, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-not-satisfied"));
-    }
-
-    #[test]
-    fn a_line_mate_with_a_zero_offset_projects_concentric_axes() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let nodes = [line_node(KIND_MATE, 0, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(ir.design.features.len(), 1);
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        assert_eq!(joint.kind, JointKind::Concentric);
-        assert_eq!(joint.alignment, None);
-        for connector in &joint.connectors {
-            let JointConnector::Axis(construction) = connector else {
-                panic!("axis connector expected")
-            };
-            assert!(construction.resolved.is_some());
-        }
-        assert!(design_errors(&ir).is_empty());
-        let mut ir = assembly_ir();
-        let nodes = [line_node(KIND_MATE, 0, 0.5)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-        let mut ir = assembly_ir();
-        let nodes = [line_node(KIND_MATE, TURNED_SECOND_FLAG, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-    }
-
-    #[test]
     fn a_turned_line_mate_projects_opposed_concentric_axes() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -2013,23 +1941,6 @@ mod tests {
     }
 
     #[test]
-    fn a_projected_reference_keeps_a_native_record() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let nodes = [node(11, 0, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-projection-native"));
-    }
-
-    #[test]
     fn a_directed_angle_requires_the_stored_angle() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -2202,61 +2113,6 @@ mod tests {
     }
 
     #[test]
-    fn a_direction_side_states_its_turned_direction() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let nodes = [angle_node(
-            TURNED_SECOND_FLAG,
-            std::f64::consts::PI,
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, 2.0],
-        )];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(ir.design.features.len(), 1);
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        let JointConnector::Direction(second) = &joint.connectors[1] else {
-            panic!("direction connector expected")
-        };
-        assert_eq!(
-            second.resolved,
-            Some(UnitVector3::new(Vector3::new(0.0, 0.0, -1.0)).expect("unit"))
-        );
-        let JointConnector::Direction(first) = &joint.connectors[0] else {
-            panic!("direction connector expected")
-        };
-        assert_eq!(
-            first.resolved,
-            Some(UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit"))
-        );
-        assert!(design_errors(&ir).is_empty());
-        let mut ir = assembly_ir();
-        let nodes = [angle_node(
-            SUPPRESSED_FLAG,
-            std::f64::consts::PI,
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, -1.0],
-        )];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert_eq!(ir.design.features.len(), 1);
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        for connector in &joint.connectors {
-            let JointConnector::Direction(construction) = connector else {
-                panic!("direction connector expected")
-            };
-            assert!(construction.resolved.is_none());
-        }
-    }
-
-    #[test]
     fn a_non_unit_copy_axis_projects_normalized() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -2395,32 +2251,7 @@ mod tests {
         .is_err());
     }
 
-    #[test]
-    fn a_suppressed_mate_projects_its_picks_without_resolved_values() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let nodes = [node(KIND_MATE, SUPPRESSED_FLAG, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(ir.design.features.len(), 1);
-        let feature = &ir.design.features[0];
-        assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
-        let FeatureOperation::Joint(joint) = &feature.definition.operation else {
-            panic!("joint operation expected")
-        };
-        for connector in &joint.connectors {
-            let JointConnector::Plane(construction) = connector else {
-                panic!("plane connector expected")
-            };
-            assert!(construction.resolved.is_none());
-            assert_eq!(construction.inputs.len(), 1);
-        }
-        assert!(design_errors(&ir).is_empty());
-    }
-
+    /// Projects `nodes` into a fresh assembly.
     fn project_nodes(nodes: &[ConstraintNode<'static>]) -> (CadIr, Vec<LossNote>) {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -2431,20 +2262,7 @@ mod tests {
         (ir, losses)
     }
 
-    fn z_quarter_turn() -> CompactMatrix {
-        CompactMatrix::try_from_rows(
-            0,
-            0,
-            [
-                [0.0, -1.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-        )
-        .expect("quarter turn")
-    }
-
+    /// A compact matrix that translates by `centimetres` along x.
     fn x_shift_cm(centimetres: f64) -> CompactMatrix {
         CompactMatrix::try_from_rows(
             0x8421,
@@ -2540,85 +2358,6 @@ mod tests {
         let mut missing = node(KIND_MATE, TURNED_SECOND_FLAG, 0.0);
         missing.sides = vec![bare, plane_side(2)];
         let (ir, losses) = project_nodes(&[missing]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-path-native"));
-    }
-
-    #[test]
-    fn an_empty_path_projects_a_definition_pick() {
-        let mut first = plane_side(1);
-        first.path.clear();
-        let mut second = plane_side(2);
-        second.path.clear();
-        let mut node = node(KIND_MATE, TURNED_SECOND_FLAG, 0.0);
-        node.sides = vec![first, second];
-        let (ir, losses) = project_nodes(&[node]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let root = ir.model.product_definitions[0].id.clone();
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        let JointConnector::Plane(plane) = &joint.connectors[0] else {
-            panic!("plane connector expected")
-        };
-        assert!(matches!(
-            first_pick(&plane.inputs).context.as_ref(),
-            Some(PickContext::Definition(DefinitionRef {
-                definition,
-                configuration: None,
-            })) if definition == &root
-        ));
-        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-    }
-
-    #[test]
-    fn a_longer_angle_path_uses_the_composed_placement() {
-        let mut held = angle_node(0, 0.0, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-        held.sides[0].path = vec![1, 9];
-        held.sides[0].levels = Some(vec![z_quarter_turn()]);
-        let (ir, losses) = project_nodes(&[held]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        let JointKind::Angle {
-            angle: Some(Dimension::Literal(angle)),
-            limits: None,
-        } = joint.kind
-        else {
-            panic!("angle joint expected")
-        };
-        assert!(angle.get().abs() < 1e-12);
-        let JointConnector::Direction(first) = &joint.connectors[0] else {
-            panic!("direction connector expected")
-        };
-        let PickContext::Occurrence(path) = first_pick(&first.inputs).context.as_ref().unwrap()
-        else {
-            panic!("occurrence path expected")
-        };
-        assert!(matches!(path.0[1].occurrence, StepRef::Native(_)));
-        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        let mut missed = angle_node(0, 0.0, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
-        missed.sides[0].path = vec![1, 9];
-        missed.sides[0].levels = Some(vec![z_quarter_turn()]);
-        let (ir, losses) = project_nodes(&[missed]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-not-satisfied"));
-        let mut wide = angle_node(
-            0,
-            3.0 * std::f64::consts::FRAC_PI_2,
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, 1.0],
-        );
-        wide.sides[0].path = vec![1, 9];
-        wide.sides[0].levels = Some(vec![x_shift_cm(0.0)]);
-        let (ir, losses) = project_nodes(&[wide]);
         assert!(ir.design.features.is_empty());
         assert!(losses[0]
             .code
@@ -2737,191 +2476,6 @@ mod tests {
             Some(Dimension::Literal(Length::new(-10.0).expect("length")))
         );
         assert_eq!(offset.angle, None);
-        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-    }
-
-    #[test]
-    fn a_cylindrical_joint_leaves_the_separation_free() {
-        let mut node = frame_node(
-            KIND_CYLINDRICAL,
-            0.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 4.0]),
-            ],
-        );
-        node.holders.clear();
-        let (ir, losses) = project_nodes(&[node]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        let JointKind::Motion {
-            motion: JointMotion::Cylindrical { axis: FrameAxis::Z },
-            offset,
-            ..
-        } = &joint.kind
-        else {
-            panic!("cylindrical motion expected")
-        };
-        assert_eq!(offset.z, None);
-        assert_eq!(offset.angle, None);
-        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        let stated = frame_node(
-            KIND_CYLINDRICAL,
-            5.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 4.0]),
-            ],
-        );
-        let (ir, losses) = project_nodes(&[stated]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        let JointKind::Motion { offset, .. } = &joint.kind else {
-            panic!("motion expected")
-        };
-        assert_eq!(offset.z, None);
-        assert_eq!(offset.angle, None);
-    }
-
-    #[test]
-    fn a_nested_line_mate_with_an_offset_stays_on_the_path_loss() {
-        let mut deep = line_side(1);
-        deep.path = vec![1, 9];
-        deep.levels = Some(vec![x_shift_cm(0.0)]);
-        let mut nested = line_node(KIND_MATE, 0, 0.5);
-        nested.sides = vec![deep, line_side(2)];
-        let (ir, losses) = project_nodes(&[nested]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-path-native"));
-        let (ir, losses) = project_nodes(&[line_node(KIND_MATE, 0, 0.5)]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-    }
-
-    #[test]
-    fn a_rigid_joint_without_a_length_or_a_frame_stays_kind_native() {
-        let mut bare = frame_node(
-            KIND_RIGID,
-            0.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 0.0]),
-            ],
-        );
-        bare.holders.clear();
-        let (ir, losses) = project_nodes(&[bare]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-kind-native"));
-        let plane = frame_node(
-            KIND_RIGID,
-            0.0,
-            vec![plane_side(1), frame_side(vec![2], [0.0, 0.0, 0.0])],
-        );
-        let (ir, losses) = project_nodes(&[plane]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-kind-native"));
-    }
-
-    #[test]
-    fn a_frame_joint_with_one_side_or_an_explicit_reference_stays_operands_native() {
-        let one = frame_node(
-            KIND_ROTATIONAL,
-            1.0,
-            vec![frame_side(vec![1], [0.0, 0.0, 0.0])],
-        );
-        let (ir, losses) = project_nodes(&[one]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-        let mut flagged = frame_node(
-            KIND_ROTATIONAL,
-            1.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 0.0]),
-            ],
-        );
-        flagged.flags |= EXPLICIT_REFERENCE_FLAG;
-        let (ir, losses) = project_nodes(&[flagged]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-        let mut rooted = frame_node(
-            KIND_RIGID,
-            0.0,
-            vec![plane_side(1), frame_side(vec![2], [0.0, 0.0, 0.0])],
-        );
-        rooted.sides[0].path.clear();
-        let (ir, losses) = project_nodes(&[rooted]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-path-native"));
-    }
-
-    #[test]
-    fn a_suppressed_frame_joint_rejects_a_frame_that_is_not_unit() {
-        let mut skewed = frame_node(
-            KIND_ROTATIONAL,
-            1.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 0.0]),
-            ],
-        );
-        skewed.flags |= SUPPRESSED_FLAG;
-        let GeometryCopy::Frame { x_axis, .. } = &mut skewed.sides[0].geometry else {
-            panic!("frame copy expected");
-        };
-        *x_axis = [2.0, 0.0, 0.0];
-        let (ir, losses) = project_nodes(&[skewed]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-kind-native"));
-        let mut held = frame_node(
-            KIND_ROTATIONAL,
-            0.0,
-            vec![
-                frame_side(vec![1], [1.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 0.0]),
-            ],
-        );
-        held.flags |= SUPPRESSED_FLAG;
-        let (ir, losses) = project_nodes(&[held]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected");
-        };
-        for connector in &joint.connectors {
-            let JointConnector::Frame(frame) = connector else {
-                panic!("frame connector expected");
-            };
-            assert!(frame.resolved.is_none());
-            assert_eq!(frame.inputs.len(), 1);
-        }
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
     }
 }

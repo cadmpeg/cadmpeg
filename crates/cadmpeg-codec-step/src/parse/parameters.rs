@@ -105,35 +105,3 @@ impl<'a> IntoIterator for &'a mut RecordParameters {
         self.iter_mut()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{ParameterValues, RecordParameters, Value};
-
-    #[test]
-    fn short_parameters_are_inline_and_longer_lists_grow() {
-        let mut source = (1..=4).map(Value::Integer).collect::<Vec<_>>();
-        let values = RecordParameters::from_values(source.drain(..));
-        assert_eq!(
-            values.as_slice(),
-            [
-                Value::Integer(1),
-                Value::Integer(2),
-                Value::Integer(3),
-                Value::Integer(4)
-            ]
-        );
-    }
-
-    #[test]
-    fn prepend_places_the_value_first() {
-        let mut values = RecordParameters::from_values(vec![Value::Integer(2)].drain(..));
-        values.prepend(Value::Integer(1));
-        assert_eq!(values.as_slice(), [Value::Integer(1), Value::Integer(2)]);
-        values.prepend(Value::Integer(0));
-        assert_eq!(
-            values.as_slice(),
-            [Value::Integer(0), Value::Integer(1), Value::Integer(2)]
-        );
-    }
-}

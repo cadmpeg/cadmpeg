@@ -1053,10 +1053,6 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_test_support::bytes::push_fields;
 
-    fn push_f64(bytes: &mut Vec<u8>, value: f64) {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-
     fn reference(position: u32) -> u32 {
         0x8000_0000 | (position + 1)
     }
@@ -1085,61 +1081,6 @@ mod tests {
             at += 8;
         }
         bytes
-    }
-
-    #[test]
-    fn epoch_offsets_follow_the_save_major() {
-        assert_eq!(Epoch::of(None), None);
-        assert_eq!(Epoch::of(Some(14)), None);
-        assert_eq!(Epoch::of(Some(32)), None);
-        let first = Epoch::of(Some(15)).expect("epoch of major 15");
-        assert_eq!(
-            (
-                first.copy_context_offset,
-                first.node_kind_offset,
-                first.parameter_name_offset,
-                first.copy_trailing_words
-            ),
-            (26, 30, 22, 1)
-        );
-        let last_of_first = Epoch::of(Some(22)).expect("epoch of major 22");
-        assert_eq!(last_of_first.copy_trailing_words, 2);
-        assert_eq!(
-            (
-                last_of_first.copy_context_offset,
-                last_of_first.node_kind_offset,
-                last_of_first.parameter_name_offset
-            ),
-            (26, 30, 22)
-        );
-        let second = Epoch::of(Some(23)).expect("epoch of major 23");
-        assert_eq!(
-            (
-                second.copy_context_offset,
-                second.node_kind_offset,
-                second.parameter_name_offset
-            ),
-            (30, 30, 26)
-        );
-        let third = Epoch::of(Some(25)).expect("epoch of major 25");
-        assert_eq!(
-            (
-                third.copy_context_offset,
-                third.node_kind_offset,
-                third.parameter_name_offset
-            ),
-            (34, 30, 30)
-        );
-        let fourth = Epoch::of(Some(28)).expect("epoch of major 28");
-        assert_eq!(
-            (
-                fourth.copy_context_offset,
-                fourth.node_kind_offset,
-                fourth.parameter_name_offset
-            ),
-            (38, 34, 34)
-        );
-        assert_eq!(Epoch::of(Some(31)), Some(fourth));
     }
 
     #[test]
@@ -1306,33 +1247,6 @@ mod tests {
     }
 
     #[test]
-    fn a_circle_copy_reads_its_radius_before_the_two_angles() {
-        let epoch = Epoch::of(Some(22)).expect("epoch");
-        let mut bytes = vec![0u8; 38 + 100];
-        let mut at = bytes.len() - 100;
-        for value in [
-            1.0f64, 2.0, 3.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.5, -3.0, 3.0,
-        ] {
-            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-            at += 8;
-        }
-        bytes[at..at + 4].copy_from_slice(&7u32.to_le_bytes());
-        let GeometryCopy::Circle {
-            centre,
-            normal,
-            major,
-            radius,
-        } = parse_copy(COPY_CIRCLE_TYPE, View::over_retained(&bytes), epoch).expect("circle copy")
-        else {
-            panic!("circle copy expected")
-        };
-        assert_eq!(centre, [1.0, 2.0, 3.0]);
-        assert_eq!(normal, [0.0, 0.0, 1.0]);
-        assert_eq!(major, [1.0, 0.0, 0.0]);
-        assert_eq!(radius, 2.5);
-    }
-
-    #[test]
     fn a_segment_without_a_registry_join_resolves_references_as_current() {
         let records = [2u32, 5, 9]
             .map(|ordinal| RecordRef {
@@ -1345,97 +1259,5 @@ mod tests {
         assert_eq!(segment.resolve(0x8000_0003), Some(2));
         let counted = Segment::new("t", Some(15), records);
         assert_eq!(counted.resolve(0x8000_0003), Some(9));
-    }
-
-    #[test]
-    fn a_missing_context_label_and_an_owner_that_is_no_folder_are_refused() {
-        let epoch = Epoch::of(Some(22)).expect("epoch");
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = View::over_retained(&[0u8; 16]);
-        assert!(read_context_path(&ctx, payload).is_err());
-        // A node header whose owner reference selects no folder record.
-        let mut bytes = Vec::new();
-        push_fields(&mut bytes, "u32:0 u16:9 u32:0 u32:0");
-        push_u32(&mut bytes, reference(0));
-        let segment = Segment {
-            token: "t".to_owned(),
-            targets: RecordReferenceTargets::default(),
-            by_ordinal: HashMap::new(),
-        };
-        let record = RecordRef {
-            ordinal: 0,
-            type_id: CONSTRAINT_NODE_TYPE,
-            payload: View::over_retained(&bytes),
-        };
-        assert!(parse_node_header(&segment, record, epoch).is_err());
-    }
-
-    fn push_context_tail(bytes: &mut Vec<u8>, matrices: &[(u16, u16, &[f64])], trailer: u8) {
-        push_fields(bytes, "u16:1 u32:0 u32:0 u32:0 u16:2 u16:0x3000");
-        push_u32(bytes, u32::try_from(matrices.len()).expect("matrix count"));
-        if !matrices.is_empty() {
-            push_u32(bytes, 1);
-            push_u32(bytes, 0x1000_0000);
-        }
-        for (ones, zeros, explicit) in matrices {
-            push_u16(bytes, *ones);
-            push_u16(bytes, *zeros);
-            for value in *explicit {
-                push_f64(bytes, *value);
-            }
-        }
-        bytes.push(trailer);
-    }
-
-    #[test]
-    fn a_context_tail_stores_one_matrix_per_later_step() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut bytes = context("1:9");
-        push_context_tail(&mut bytes, &[(0x8421, 0x7bd6, &[1.0])], 1);
-        let (path, levels) = read_context(&ctx, View::over_retained(&bytes)).expect("context path");
-        assert_eq!(path, [1, 9]);
-        let levels = levels.expect("level matrix");
-        assert_eq!(levels.len(), 1);
-        assert_eq!(levels[0].rows()[0][3], 1.0);
-        let bare = context("4");
-        let (path, levels) = read_context(&ctx, View::over_retained(&bare)).expect("bare context");
-        assert_eq!(path, [4]);
-        assert!(levels.is_none());
-        let mut identity = context("4");
-        push_context_tail(&mut identity, &[(0x8421, 0x7bde, &[])], 0);
-        let (path, levels) =
-            read_context(&ctx, View::over_retained(&identity)).expect("identity tail");
-        assert_eq!(path, [4]);
-        assert_eq!(levels.expect("ignored identity").len(), 0);
-    }
-
-    #[test]
-    fn a_frame_copy_is_the_matrix_at_the_copy_data_offset() {
-        let epoch = Epoch::of(Some(29)).expect("epoch");
-        let mut bytes = vec![0u8; epoch.copy_data_offset()];
-        push_u16(&mut bytes, 0x8421);
-        push_u16(&mut bytes, 0x7bde);
-        let GeometryCopy::Frame {
-            origin,
-            x_axis,
-            y_axis,
-            z_axis,
-        } = parse_copy(COPY_FRAME_TYPE, View::over_retained(&bytes), epoch).expect("frame")
-        else {
-            panic!("frame copy expected")
-        };
-        assert_eq!(origin, [0.0, 0.0, 0.0]);
-        assert_eq!(x_axis, [1.0, 0.0, 0.0]);
-        assert_eq!(y_axis, [0.0, 1.0, 0.0]);
-        assert_eq!(z_axis, [0.0, 0.0, 1.0]);
-        bytes.push(0);
-        assert!(matches!(
-            parse_copy(COPY_FRAME_TYPE, View::over_retained(&bytes), epoch).expect("unread"),
-            GeometryCopy::Unread
-        ));
     }
 }

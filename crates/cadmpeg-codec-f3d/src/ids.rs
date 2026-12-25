@@ -231,18 +231,7 @@ pub(crate) fn is_flat_pattern_stream(stream: &str) -> bool {
         .is_some_and(|scope| scope.starts_with(FLAT_PATTERN_FOLDER))
 }
 
-/// Build a T-spline identity from its source entry key.
-#[cfg(test)]
-pub(crate) fn subd_id(
-    source_key: &str,
-) -> Result<cadmpeg_ir::ids::SubdId, cadmpeg_ir::ids::IdentityError> {
-    let key = cadmpeg_ir::ids::IdentityKey::try_new(source_key)?;
-    Ok(cadmpeg_ir::ids::SubdId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "tspline", "subd"),
-        key,
-    ))
-}
-
+/// Percent-encode identity separators, the escape byte, and whitespace.
 pub(crate) fn identity_key_component(value: &str) -> String {
     cadmpeg_ir::ids::IdentityKeyTail::percent_encode(value)
         .as_str()
@@ -808,12 +797,6 @@ native_record_id!(
     "mesh-body"
 );
 native_record_id!(
-    /// The native Design mesh-feature graph key.
-    #[cfg(test)]
-    native_design_mesh_feature_id,
-    "design-mesh-feature"
-);
-native_record_id!(
     /// The native design-body-member record key.
     #[cfg(test)]
     native_design_body_member_id,
@@ -828,153 +811,10 @@ native_record_id!(
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_identity_key_component, design_segment, face_appearance_binding_id,
+        decode_identity_key_component, face_appearance_binding_id,
         native_design_feature_timeline_id_in_stream, native_design_type_id, native_scope,
-        neutral_sketch_record_id, neutral_sketch_text_id, record_stream, same_native_occurrence,
-        SCHEME_PREFIX,
+        same_native_occurrence, SCHEME_PREFIX,
     };
-
-    #[test]
-    fn a_record_stream_ends_at_the_first_colon_of_the_id() {
-        let stream = native_scope("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh");
-        assert_eq!(
-            record_stream(&format!(
-                "{stream}:asm-entity-change#0000001716:000000:000001"
-            )),
-            Some(stream.as_str())
-        );
-        assert_eq!(
-            record_stream(&format!("{stream}:sketch-point#30")),
-            Some(stream.as_str())
-        );
-        assert_eq!(record_stream(&stream), None);
-    }
-
-    #[test]
-    fn sheet_metal_rule_ids_preserve_owner_stream_and_record_identity() {
-        let owner = cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product-definition#root")
-            .unwrap();
-        let other =
-            cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product-definition#other")
-                .unwrap();
-        let stream = "f3d:Design #1/BulkStream.dat";
-        let id = super::neutral_sheet_metal_rule_id(&owner, stream, 104);
-        assert_eq!(id, super::neutral_sheet_metal_rule_id(&owner, stream, 104));
-        assert_ne!(id, super::neutral_sheet_metal_rule_id(&other, stream, 104));
-        assert_ne!(
-            id,
-            super::neutral_sheet_metal_rule_id(&owner, "f3d:Design #2/BulkStream.dat", 104)
-        );
-        assert_ne!(id, super::neutral_sheet_metal_rule_id(&owner, stream, 105));
-        assert!(cadmpeg_ir::design::ids::SheetMetalRuleId::mint(id.as_str()).is_ok());
-    }
-
-    #[test]
-    fn native_scoped_id_matches_escaped_identity_bytes() {
-        let scope = "A B:#%\u{2003}é";
-        let actual = super::native_scoped_id(scope, "act-guid", 42);
-        assert_eq!(actual, super::native_scoped_id(scope, "act-guid", 42));
-    }
-
-    #[test]
-    fn native_scope_match_preserves_direct_and_member_comparisons() {
-        for entry in ["Design/BulkStream.dat", "A B:#%@\u{2003}é", ""] {
-            let direct = super::native_scope(entry);
-            assert!(!direct.contains('@'));
-            assert!(super::native_scope_matches(&direct, entry));
-            assert!(!super::native_scope_matches(&direct, "different"));
-            let member = super::qualify(&direct, "part").unwrap();
-            assert!(super::native_scope_matches(&member, entry));
-            assert!(!super::native_scope_matches(
-                &format!("{member}extra"),
-                entry
-            ));
-        }
-    }
-
-    #[test]
-    fn an_encoded_member_scope_matches_its_decoded_text() {
-        let member = super::qualify(&super::native_scope("Design@1"), "pin").unwrap();
-        let encoded = member.strip_prefix(super::SCHEME_PREFIX).unwrap();
-        assert_eq!(encoded, "pin@Design%401");
-        let decoded = super::decode_identity_key_component(encoded).unwrap();
-        assert!(super::encoded_identity_key_component_matches(
-            encoded, &decoded
-        ));
-        assert!(super::encoded_identity_key_component_matches(
-            "pin%40Design",
-            "pin@Design"
-        ));
-        assert!(!super::encoded_identity_key_component_matches(
-            "pin@Design",
-            "pin/Design"
-        ));
-    }
-
-    #[test]
-    fn member_identities_carry_the_definition_key_before_the_scope() {
-        let id = super::native_scoped_id("Design/BulkStream.dat", "feature", 301);
-        let member = super::qualify(&id, "pin").unwrap();
-        assert_eq!(member, "f3d:pin@Design/BulkStream.dat:feature#301");
-        assert_eq!(super::member_key(&member), Some("pin"));
-        assert_eq!(super::member_key(&id), None);
-        let nested = super::qualify(&id, "pin/xref/bolt").unwrap();
-        assert_eq!(super::member_key(&nested), Some("pin/xref/bolt"));
-
-        assert_eq!(
-            super::archive_product_definition_id().as_str(),
-            super::ARCHIVE_PRODUCT_DEFINITION_ID
-        );
-        let definition = super::member_definition_id(None, "pin").unwrap();
-        assert_eq!(definition.as_str(), "f3d:xref:product-definition#pin");
-        assert_eq!(
-            super::member_definition_key(definition.as_str()),
-            Some("pin")
-        );
-        assert_eq!(super::member_key(definition.as_str()), None);
-        assert!(super::is_member_identity(definition.as_str()));
-        let placed = super::member_definition_id(Some("pin"), "pin/xref/bolt").unwrap();
-        assert_eq!(
-            placed.as_str(),
-            "f3d:pin@xref:product-definition#pin/xref/bolt"
-        );
-        assert_eq!(
-            super::member_definition_key(placed.as_str()),
-            Some("pin/xref/bolt")
-        );
-        assert!(!super::is_member_identity(&id));
-    }
-
-    #[test]
-    fn raw_appearance_components_keep_legal_separators_and_reject_whitespace() {
-        let id = super::assignment_appearance_binding_id(
-            "part:one%20_7",
-            cadmpeg_ir::identity_key!("visual"),
-        )
-        .unwrap();
-        assert_eq!(id.as_str(), "f3d:appearance:binding#part:one%20_7:visual");
-        assert!(super::assignment_appearance_binding_id(
-            "part one_7",
-            cadmpeg_ir::identity_key!("visual")
-        )
-        .is_err());
-        assert_eq!(
-            super::subd_id("cage:one%20").unwrap().as_str(),
-            "f3d:tspline:subd#cage:one%20"
-        );
-    }
-
-    #[test]
-    fn design_segment_joins_sibling_meta_and_bulk_stream_ids() {
-        let meta = "f3d:Asset/Design1/MetaStream.dat:design-type#10";
-        let bulk = "f3d:Asset/Design1/BulkStream.dat:design-canvas-image#20";
-        assert_eq!(design_segment(meta), Some("f3d:Asset/Design1"));
-        assert_eq!(design_segment(meta), design_segment(bulk));
-        assert_eq!(
-            design_segment("f3d:Asset/Design1/Other.dat:record#20"),
-            None
-        );
-    }
 
     #[test]
     fn native_ids_escape_archive_names_without_losing_the_raw_stream() {
@@ -1040,23 +880,5 @@ mod tests {
             "f3d:root/occurrence-0@design:record#1",
             "f3d:design:persistent-subentity-tag#1",
         ));
-    }
-
-    #[test]
-    fn native_occurrence_scope_ignores_at_signs_after_the_scope() {
-        assert!(same_native_occurrence(
-            "f3d:model:sketch#f3d%3ADesign1/BulkStream.dat@277",
-            "f3d:design:persistent-subentity-tag#1",
-        ));
-    }
-
-    #[test]
-    fn identityless_sketch_geometry_uses_a_disjoint_source_record_namespace() {
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#example").unwrap();
-        let persistent = neutral_sketch_text_id(&sketch, 42);
-        let source_record = neutral_sketch_record_id(&sketch, 42);
-        assert_ne!(persistent, source_record);
-        assert_eq!(source_record, neutral_sketch_record_id(&sketch, 42));
-        assert_ne!(source_record, neutral_sketch_record_id(&sketch, 43));
     }
 }

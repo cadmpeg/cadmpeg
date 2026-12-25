@@ -170,20 +170,6 @@ impl<'a> DimensionCompanionSources<'a> {
             recipe_records: &design.design_dimension_recipe_records,
         }
     }
-
-    #[cfg(test)]
-    fn from_native(native: &'a F3dNative) -> Self {
-        Self {
-            parameters: &native.design_parameters,
-            owners: &native.design_parameter_owners,
-            companions: &native.design_parameter_companions,
-            locus_pairs: &native.design_dimension_locus_pairs,
-            annotation_frames: &native.design_dimension_annotation_frames,
-            locus_groups: &native.design_dimension_locus_groups,
-            null_locus_pairs: &native.design_dimension_null_locus_pairs,
-            recipe_records: &native.design_dimension_recipe_records,
-        }
-    }
 }
 
 fn unresolved_dimension_companion_count(

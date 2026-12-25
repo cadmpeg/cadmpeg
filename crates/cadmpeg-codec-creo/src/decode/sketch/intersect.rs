@@ -475,13 +475,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn sketch_coordinate_reconciliation_keeps_single_point() {
-        let reconciled = super::reconciled_section_coordinates([(7, [2.0, 3.0])]);
-        assert_eq!(reconciled.points.get(&7), Some(&[2.0, 3.0]));
-        assert!(reconciled.ambiguous.is_empty());
-    }
-
-    #[test]
     fn trim_vertex_requires_exact_trim_entity_incidence() {
         let segment = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
             kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),

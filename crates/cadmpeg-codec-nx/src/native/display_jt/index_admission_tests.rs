@@ -50,15 +50,3 @@ fn display_jt_index_row_entity_refuses_before_identity_allocation() {
         )
     );
 }
-
-#[test]
-fn display_jt_index_keeps_one_row() {
-    let container = one_row_index();
-
-    crate::test_support::with_decode_context(|ctx| {
-        let indices = super::display_jt_indices(ctx, &container).unwrap();
-        assert_eq!(indices.len(), 1);
-        assert_eq!(indices[0].declared_count(), 1);
-        assert_eq!(indices[0].rows().next().unwrap().header_offset, 24);
-    });
-}

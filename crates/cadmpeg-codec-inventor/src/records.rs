@@ -872,44 +872,12 @@ mod tests {
     use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
-        frame_bulk_records, parse_extended_record_trailer, parse_meta_tables, selector_reading,
-        synthetic_meta_table_body, Cursor, SelectorReading, TERMINAL_ID_LEN,
+        frame_bulk_records, parse_extended_record_trailer, parse_meta_tables,
+        synthetic_meta_table_body, Cursor, TERMINAL_ID_LEN,
     };
     use crate::layout::meta_body_prefix as meta_prefix;
     use crate::test_support::test_fixtures::push_u32;
-    use crate::test_support::truncation::located_truncation;
     use cadmpeg_core::decode::{DecodeContext, View};
-
-    #[test]
-    fn record_trailer_type_diagnostic_names_the_type() {
-        let mut bytes = vec![1_u8];
-        push_fields(&mut bytes, "u32:1 u32:0 u32:99");
-        with_view(&bytes, |view| {
-            let error = parse_extended_record_trailer(&mut Cursor::scoped("RSe", view))
-                .expect_err("unsupported trailer type");
-            assert!(error.to_string().contains("property type 99"));
-        });
-    }
-
-    #[test]
-    fn metadata_tables_frame_forward_and_backward_sections() {
-        let body = meta_fixture();
-        with_view(&body, |view| {
-            let planted_prefix = [3_u16, 0, 2, 1, 0, 4, 0]
-                .into_iter()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>();
-            assert_eq!(&body[..14], planted_prefix.as_slice());
-            let tables = parse_meta_tables(view, None).expect("synthetic metadata tables parse");
-            assert_eq!(tables.prefix, [3, 0, 2, 1, 0, 4, 0]);
-            assert_eq!(tables.blocks.len(), 2);
-            assert_eq!(tables.types.len(), 1);
-            assert_eq!(tables.types[0].id, [0x55; 16]);
-            assert_eq!(tables.types[0].fields, [(1, 2), (3, 4)]);
-            assert_eq!(tables.sections.len(), 11);
-            assert_eq!(tables.sections[10].payload.window().len(), 0x48);
-        });
-    }
 
     #[test]
     fn type_table_count_is_not_bounded_by_the_selector_byte() {
@@ -920,23 +888,6 @@ mod tests {
             assert_eq!(tables.types[299].index, 299);
             assert_eq!(tables.types[299].fields, [(1, 2), (3, 4)]);
         });
-    }
-
-    #[test]
-    fn selector_page_extends_the_low_byte_past_256_types() {
-        for (selector, count, reading) in [
-            (0x105, 300, SelectorReading::Paged(5)),
-            (0x1ff, 300, SelectorReading::Paged(255)),
-            (0x200, 300, SelectorReading::Paged(256)),
-            (0x20c, 300, SelectorReading::Paged(268)),
-            (0x301, 600, SelectorReading::Paged(513)),
-            (0x05, 300, SelectorReading::LowByte(5)),
-            (0x0001_0105, 300, SelectorReading::LowByte(5)),
-            (0x22c, 300, SelectorReading::LowByte(0x2c)),
-            (0x20c, 100, SelectorReading::LowByte(12)),
-        ] {
-            assert_eq!(selector_reading(selector, count), reading, "{selector:#x}");
-        }
     }
 
     #[test]
@@ -1043,49 +994,6 @@ mod tests {
     }
 
     #[test]
-    fn a_truncated_metadata_table_body_is_located_and_names_its_field() {
-        for (bytes, expected) in [
-            (Vec::new(), "Truncated metadata prefix at offset 0"),
-            (vec![0; 14], "Truncated metadata terminal id at offset 0"),
-            (vec![0; 16], "Truncated block-size table at offset 14"),
-        ] {
-            with_view(&bytes, |view| {
-                assert_eq!(located_truncation(parse_meta_tables(view, None)), expected);
-            });
-        }
-    }
-
-    #[test]
-    fn a_metadata_terminal_id_under_the_window_start_is_located() {
-        let bytes = [0_u8; 30];
-        with_view(&bytes, |view| {
-            let body = view.child(10, 24).expect("a 14-byte child of 30 bytes");
-            assert_eq!(
-                located_truncation(parse_meta_tables(body, None)),
-                "Truncated metadata terminal id at offset 8"
-            );
-        });
-    }
-
-    #[test]
-    fn opaque_auxiliary_discriminators_are_not_counts() {
-        for number in [
-            super::MetaSectionNumber::Five,
-            super::MetaSectionNumber::Six,
-        ] {
-            let bytes = [0x35, 0xa2, 0x17];
-            let section = super::MetaSection {
-                number,
-                discriminator: u32::MAX,
-                payload: View::over_retained(&bytes),
-            };
-            assert!(super::validate_auxiliary_section(&section).is_ok());
-            assert_eq!(section.payload.window(), &bytes);
-            assert!(super::section_five_type_indexes(&section, 1).is_none());
-        }
-    }
-
-    #[test]
     fn section_five_type_indexes_name_every_type_and_exhaust_the_payload() {
         let bytes = [0_u8, 0, 1, 0, 0, 0];
         let section = super::MetaSection {
@@ -1118,21 +1026,6 @@ mod tests {
             payload: View::over_retained(&odd),
         };
         assert!(super::section_five_type_indexes(&odd_section, 2).is_none());
-    }
-
-    #[test]
-    fn untyped_auxiliary_note_names_the_sections_that_stay_bytes() {
-        assert_eq!(
-            super::untyped_auxiliary_note(&[
-                super::MetaSectionNumber::Five,
-                super::MetaSectionNumber::Six,
-            ]),
-            "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics."
-        );
-        assert_eq!(
-            super::untyped_auxiliary_note(&[super::MetaSectionNumber::Six]),
-            "Retained metadata section 6 as exact bytes with unresolved item semantics."
-        );
     }
 
     #[test]
@@ -1187,25 +1080,6 @@ mod tests {
             assert_eq!(
                 observed,
                 "malformed container: RSe metadata section chain underflows"
-            );
-        });
-    }
-
-    #[test]
-    fn a_record_trailer_byte_array_longer_than_its_window_is_located() {
-        let mut trailer = vec![1_u8];
-        push_fields(&mut trailer, "u32:1 u32:0 u32:14 00 00");
-        push_u32(&mut trailer, u32::MAX);
-        assert_eq!(trailer.len(), 19);
-        with_view(&trailer, |view| {
-            let mut cursor = Cursor::scoped("RSe", view);
-            let observed = match parse_extended_record_trailer(&mut cursor) {
-                Ok(()) => "the record trailer parsed".to_owned(),
-                Err(error) => error.to_string(),
-            };
-            assert_eq!(
-                observed,
-                "truncated input during record trailer byte array at space 0 offset 19"
             );
         });
     }

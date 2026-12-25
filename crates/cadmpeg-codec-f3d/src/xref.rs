@@ -1255,18 +1255,6 @@ struct IndexedRecord {
 }
 
 #[cfg(test)]
-fn occurrence_transforms(
-    placements: &[OccurrencePlacement],
-    role: &str,
-) -> Vec<Option<[[f64; 4]; 4]>> {
-    placements
-        .iter()
-        .filter(|placement| placement.link_names.iter().any(|name| name == role))
-        .map(|placement| placement.transform)
-        .collect::<Vec<_>>()
-}
-
-#[cfg(test)]
 fn indexed_records(bytes: &[u8]) -> Vec<IndexedRecord> {
     let mut records: Vec<IndexedRecord> = Vec::new();
     for at in bytes
