@@ -3,7 +3,6 @@
 use super::linear_sweep_surface_parameters_with_index_and_budget;
 use crate::test_support::inversion::invert_surface_point;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::surface_payloads::{
     LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
@@ -69,16 +68,7 @@ fn sweep_model(directrix: SolvedCurveGeometry) -> (CadIr, SurfaceId, SurfaceId) 
 }
 
 fn ellipse() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Ellipse(
-        EllipseCurve::try_new(
-            Point3::new(1.0, 0.5, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            0.5,
-            0.3,
-        )
-        .expect("an admitted ellipse"),
-    )
+    cadmpeg_test_support::model::xy_ellipse(Point3::new(1.0, 0.5, 0.0), 0.5, 0.3)
 }
 
 fn cubic() -> SolvedCurveGeometry {

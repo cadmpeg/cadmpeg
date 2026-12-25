@@ -1,6 +1,6 @@
 use super::{departure, refine, MAX_TRACE_POINTS};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -11,26 +11,11 @@ const REACH_MM: f64 = 1.0;
 const RADIUS_MM: f64 = 10.0;
 
 fn plane(height: f64) -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, height),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
-    )
+    cadmpeg_test_support::model::xy_plane_at(Point3::new(0.0, 0.0, height))
 }
 
 fn cylinder() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            RADIUS_MM,
-        )
-        .expect("cylinder"),
-    )
+    cadmpeg_test_support::model::z_cylinder(RADIUS_MM)
 }
 
 fn chart(count: u32, offset: f64, end_offset: f64) -> NurbsCurve {
