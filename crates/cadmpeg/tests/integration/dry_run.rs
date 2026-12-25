@@ -9,7 +9,9 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::{tempdir, TempDir};
 
-use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
+#[cfg(any(feature = "f3d", all(feature = "alibre", feature = "sldprt")))]
+use crate::binary_support::report_on_stdout;
+use crate::binary_support::{cadmpeg, run_in};
 use crate::support::{cube_fixture, fixture, invalid_cube};
 
 fn names(dir: &Path) -> Vec<String> {
@@ -118,6 +120,7 @@ fn dry_run_and_report_dash_plans_and_outputs() {
 #[test]
 fn dry_run_refusals_emit_report_and_write_nothing() {
     #[allow(clippy::type_complexity)]
+    #[cfg_attr(not(any(feature = "step", feature = "rhino")), allow(unused_mut))]
     let mut cases: Vec<(&str, &str, bool, &str, i32, &str, &str, Option<&str>, bool, Option<&str>)> = vec![
         ("dry_run_refuses_an_existing_output_as_the_real_run_does", "cube", true, "convert input.cadir.json -o out.cadir.json --dry-run --report -", 2, "exists; pass --force to overwrite", "failed", None, false, None),
         ("dry_run_reject_errors_emits_the_refusal_and_writes_nothing", "invalid", false, "convert input.cadir.json -o out.cadir.json --to cadir --dry-run --reject-errors --report -", 1, "export:record.invalid", "refused", Some("strict_export_rejected"), true, Some("out.cadir.json")),

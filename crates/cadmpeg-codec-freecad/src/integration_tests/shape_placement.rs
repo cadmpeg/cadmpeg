@@ -62,10 +62,28 @@ fn decode(objects: &[(&str, &str, Vec<String>)], payloads: &[(String, String)]) 
     decode_result(objects, payloads).ir().clone()
 }
 
+fn decode_case(
+    case: &str,
+    objects: &[(&str, &str, Vec<String>)],
+    payloads: &[(String, String)],
+) -> CadIr {
+    try_decode_result(objects, payloads)
+        .unwrap_or_else(|error| panic!("{case}: placed shape archive: {error:?}"))
+        .ir()
+        .clone()
+}
+
 pub(super) fn decode_result(
     objects: &[(&str, &str, Vec<String>)],
     payloads: &[(impl AsRef<str>, impl AsRef<[u8]>)],
 ) -> cadmpeg_ir::DecodeResult {
+    try_decode_result(objects, payloads).expect("placed shape archive")
+}
+
+fn try_decode_result(
+    objects: &[(&str, &str, Vec<String>)],
+    payloads: &[(impl AsRef<str>, impl AsRef<[u8]>)],
+) -> Result<cadmpeg_ir::DecodeResult, cadmpeg_ir::DecodeFailure> {
     let mut declarations = String::new();
     let mut data = String::new();
     for (name, kind, properties) in objects {
@@ -89,12 +107,10 @@ pub(super) fn decode_result(
             .iter()
             .map(|(name, brep)| (name.as_ref(), brep.as_ref())),
     );
-    FcstdCodec
-        .decode(
-            &mut Cursor::new(archive_entries(&entries)),
-            &DecodeOptions::default(),
-        )
-        .expect("placed shape archive")
+    FcstdCodec.decode(
+        &mut Cursor::new(archive_entries(&entries)),
+        &DecodeOptions::default(),
+    )
 }
 
 pub(super) fn world_vertices(ir: &CadIr) -> HashMap<String, Vec<[f64; 3]>> {
@@ -277,7 +293,8 @@ fn container_member_placement_cases() {
         ("link_group_element_keeps_its_own_placement", "Group", "App::LinkGroup", "ElementList", &Frame::new([1.0, 2.0, 0.0], true), Frame::new([1.0, 2.0, 0.0], true), [1.0, 3.0, 0.0]),
     ];
     for (case, holder, kind, prop, member_prop, location, expected) in cases {
-        let ir = decode(
+        let ir = decode_case(
+            case,
             &[
                 (
                     holder,
@@ -312,7 +329,8 @@ fn linked_prototype_visibility_cases() {
         ("python_group_member_link_prototype_keeps_its_own_use", "Holder", "App::DocumentObjectGroupPython", &[[1.0, 0.0, 7.0], [1.0, 30.0, 7.0]]),
     ];
     for (case, holder, kind, expected) in cases {
-        let ir = decode(
+        let ir = decode_case(
+            case,
             &[
                 (holder, kind, vec![link_list_property("Group", &["Feature"])]),
                 ("Feature", "Part::Feature", vec![shape("Feature"), feature.property("Placement")]),
