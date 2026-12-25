@@ -24,35 +24,21 @@ use super::super::EmitterProfile;
 use super::declaration::{declare, pointer, value, variable, Descriptor};
 use super::{metres, node, node_with_count, Sink, Sources};
 
-/// The mesh surface node type.
 const MESH: u16 = 201;
-/// The embedded PSM mesh node type.
 const PSM_MESH: u16 = 189;
-/// The integer tooth node type.
 const INTEGER_TOOTH: u16 = 190;
-/// The integer comb node type.
 const INTEGER_COMB: u16 = 191;
-/// The vector tooth node type.
 const VECTOR_TOOTH: u16 = 192;
-/// The vector comb node type.
 const VECTOR_COMB: u16 = 193;
 
-/// The highest node type a stream with mesh records states.
 pub(super) const MAXIMUM_NODE_TYPE: u16 = MESH;
 
-/// The base-two logarithm of the entries in one comb tooth.
 const COMB_SHIFT: u32 = 10;
-/// The `encoding` byte of a written comb.
 const COMB_ENCODING: u8 = 1;
-/// The `precision` byte of double-precision positions.
 const DOUBLE_PRECISION: u8 = 1;
-/// The `normal_type` byte of a mesh without normals.
 const NO_NORMALS: u8 = 1;
-/// The `normal_type` byte of per-vertex normals.
 const VERTEX_NORMALS: u8 = 2;
-/// The bit width of one stored position index.
 const INDEX_BITS: u32 = 32;
-/// Real values in one position.
 const POSITION_COMPONENTS: usize = 3;
 
 const MESH_FIELDS: [Descriptor; 13] = [
@@ -103,7 +89,6 @@ const VECTOR_TOOTH_FIELDS: [Descriptor; 1] = [variable("values", 0, "f")];
 
 const INTEGER_TOOTH_FIELDS: [Descriptor; 1] = [variable("values", 0, "d")];
 
-/// The first-use declaration of a mesh node type.
 pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
     let (name, description, fields): (&str, &str, &[Descriptor]) = match kind {
         MESH => ("MESH", "Mesh", &MESH_FIELDS),
@@ -117,7 +102,6 @@ pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
     declare(name, description, fields)
 }
 
-/// The XMT identities of the PSM mesh records of one MESH record.
 #[derive(Clone)]
 pub(super) struct MeshPlan {
     psm: u32,
@@ -126,15 +110,12 @@ pub(super) struct MeshPlan {
     normals: Option<NormalPlan>,
 }
 
-/// The XMT identities of one comb record and its teeth.
 #[derive(Clone)]
 struct CombPlan {
     comb: u32,
     teeth: Vec<u32>,
 }
 
-/// The per-vertex normals of one MESH record and the XMT identities of their
-/// pool and index combs.
 #[derive(Clone)]
 struct NormalPlan {
     values: Vec<[f64; 3]>,
@@ -142,17 +123,14 @@ struct NormalPlan {
     indices: CombPlan,
 }
 
-/// The entries in one comb tooth.
 fn tooth_len() -> usize {
     1 << COMB_SHIFT
 }
 
-/// The teeth that hold `count` entries.
 fn tooth_count(count: usize) -> usize {
     count.div_ceil(tooth_len())
 }
 
-/// Allocate one comb record and the teeth that hold `count` entries.
 fn comb_plan(sources: &mut Sources<'_>, count: usize) -> Result<CombPlan, CodecError> {
     let comb = sources.take()?;
     let teeth = (0..tooth_count(count))
@@ -161,10 +139,6 @@ fn comb_plan(sources: &mut Sources<'_>, count: usize) -> Result<CombPlan, CodecE
     Ok(CombPlan { comb, teeth })
 }
 
-/// The polygonal surface whose MESH record states each tessellation: the
-/// tessellation names faces on that surface only, states the surface's
-/// vertices and triangles, and has per-vertex normals or none. The first such
-/// tessellation of a surface is stated.
 pub(super) fn stated(ir: &CadIr) -> BTreeMap<&TessellationId, &SurfaceId> {
     let surfaces: BTreeMap<&FaceId, &SurfaceId> = ir
         .geometry
@@ -214,8 +188,6 @@ pub(super) fn stated(ir: &CadIr) -> BTreeMap<&TessellationId, &SurfaceId> {
     stated
 }
 
-/// The per-vertex normals of each polygonal surface whose MESH record states
-/// a tessellation with normals.
 pub(super) fn shading(ir: &CadIr) -> BTreeMap<SurfaceId, Vec<[f64; 3]>> {
     let tessellations: BTreeMap<&TessellationId, &Tessellation> = ir
         .model
@@ -241,7 +213,6 @@ pub(super) fn shading(ir: &CadIr) -> BTreeMap<SurfaceId, Vec<[f64; 3]>> {
         .collect()
 }
 
-/// Allocate the PSM mesh records of one polygonal surface.
 pub(super) fn plan(
     sources: &mut Sources<'_>,
     surface: &SurfaceId,
@@ -271,7 +242,6 @@ pub(super) fn plan(
     })
 }
 
-/// Write the MESH record of one polygonal surface and its PSM mesh records.
 pub(super) fn write(
     out: &mut Sink,
     profile: &EmitterProfile<'_>,
@@ -356,7 +326,6 @@ pub(super) fn write(
     Ok(())
 }
 
-/// Write one `VECTOR_COMB` of three-real vectors and its teeth.
 fn vector_comb(out: &mut Sink, plan: &CombPlan, values: &[f64]) -> Result<(), CodecError> {
     let count = u32::try_from(values.len() / POSITION_COMPONENTS)
         .map_err(|_| CodecError::malformed("XT mesh vector count does not fit u32"))?;
@@ -381,7 +350,6 @@ fn vector_comb(out: &mut Sink, plan: &CombPlan, values: &[f64]) -> Result<(), Co
     Ok(())
 }
 
-/// Write one `INTEGER_COMB` and its teeth.
 fn integer_comb(out: &mut Sink, plan: &CombPlan, values: &[u32]) -> Result<(), CodecError> {
     let count = u32::try_from(values.len())
         .map_err(|_| CodecError::malformed("XT mesh index count does not fit u32"))?;
@@ -406,7 +374,6 @@ fn integer_comb(out: &mut Sink, plan: &CombPlan, values: &[u32]) -> Result<(), C
     Ok(())
 }
 
-/// The entries the teeth of one comb hold.
 fn capacity(teeth: &[u32]) -> Result<u32, CodecError> {
     teeth
         .len()
@@ -415,7 +382,6 @@ fn capacity(teeth: &[u32]) -> Result<u32, CodecError> {
         .ok_or_else(|| CodecError::malformed("XT mesh comb capacity does not fit u32"))
 }
 
-/// Write one comb record: its scalar fields and its tooth pointers.
 fn comb(
     out: &mut Sink,
     kind: u16,

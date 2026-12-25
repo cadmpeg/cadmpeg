@@ -82,7 +82,6 @@ fn an_attribute_set_holds_its_color_and_opacity_first() {
     }
 }
 
-/// The last byte of each set with bit `20` names the attributes that pass.
 #[test]
 fn a_component_set_names_the_attributes_that_pass_to_its_content() {
     let color = |rgba, passes| Some(ComponentColor { rgba, passes });
@@ -244,7 +243,6 @@ const ELEMENT_CATALOG: [&str; 7] = [
     "VPLine",
 ];
 
-/// A `2DLine` with the value payload `value` and the display values `group`.
 fn element(value: Vec<u8>, group: &[Vec<u8>]) -> CatiaNative {
     let mut values = vec![0x80];
     values.extend(u32::try_from(group.len()).expect("a group").to_le_bytes());
@@ -259,7 +257,6 @@ fn element(value: Vec<u8>, group: &[Vec<u8>]) -> CatiaNative {
     CatiaNative::decode(&stream_with_value_block(&[line], &values, &ELEMENT_CATALOG))
 }
 
-/// The property `MngFlgs` with the octets `octets`.
 fn marks(octets: &[u8]) -> Vec<u8> {
     let count = 0x81 + u8::try_from(octets.len()).expect("a small count");
     let head = [0x39, 0x81, 0xe8, 0x20, 0x0a, 0x37, count, 0x81];
@@ -290,8 +287,6 @@ fn a_color_that_goes_with_the_other_mark_is_a_change() {
     assert!(!displays[0].record(2).expect("a group").colors[0].unchanged);
 }
 
-/// Each display value of a record uses the marks of the record. A reading of
-/// the value payload for each of them does not end in useful time.
 #[test]
 fn many_display_values_read_a_large_record_one_time() {
     let count = 1 << 16;

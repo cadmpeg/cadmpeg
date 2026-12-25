@@ -3,7 +3,6 @@ use crate::carchive::reader::Stop;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 
-/// The handle block of three i32 `-12345`, u32 `0`, `version`, 12 zero bytes and i32 `-1`.
 fn long_block(version: u32) -> Vec<u8> {
     let mut bytes = M12345.to_vec();
     bytes.extend([0; 4]);
@@ -13,7 +12,6 @@ fn long_block(version: u32) -> Vec<u8> {
     bytes
 }
 
-/// The handle block of two i32 `-12345`, u32 `0`, `version` and eight zero bytes.
 fn short_block(version: u32) -> Vec<u8> {
     let mut bytes = M12345[..8].to_vec();
     bytes.extend([0; 4]);
@@ -22,8 +20,6 @@ fn short_block(version: u32) -> Vec<u8> {
     bytes
 }
 
-/// A `moRefPlaneMidPlaneGeom_c` whose reference is a point object and whose plane copy follows `block`, with the
-/// flag byte `flag` and `identifier` after the reference's `[1, 0, 0, 0, 0, 0, 0, 0]` marker.
 fn plane_geometry(block: &[u8], flag: u8, identifier: u32) -> Vec<u8> {
     let mut bytes = declaration("moRefPlaneMidPlaneGeom_c");
     bytes.extend(declaration("moAbsolutePoint_c"));
@@ -54,7 +50,6 @@ fn plane_geometry(block: &[u8], flag: u8, identifier: u32) -> Vec<u8> {
     bytes
 }
 
-/// The result of reading the object at the start of `bytes` and the offset the read ended at.
 fn read(bytes: &[u8]) -> (Result<(), Stop>, usize) {
     read_with(bytes, None, |reader| {
         let result = reader.ptr(None).map(|_| ());
@@ -83,13 +78,11 @@ fn a_short_handle_block_with_one_changed_byte_is_refused() {
     let good = plane_geometry(&short_block(9000), 0, 41);
     let block_at = declaration("moRefPlaneMidPlaneGeom_c").len()
         + declaration("moAbsolutePoint_c").len()
-        // The point, the two zero bytes, the marker, the identifier and the six zero bytes.
         + 24
         + 2
         + 8
         + 4
         + 6;
-    // A byte of the first sentinel, of the second sentinel, of the u32 `0` and of the eight zero bytes.
     for offset in [0, 4, 8, 16, 23] {
         let mut bytes = good.clone();
         bytes[block_at + offset] ^= 0x01;
@@ -105,7 +98,6 @@ fn a_handle_block_that_starts_with_one_sentinel_is_refused() {
     assert!(matches!(read(&bytes).0, Err(Stop::Bad(_))));
 }
 
-/// [`read`] in a file of `swVersion` `version`.
 fn read_at(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
     read_with(bytes, Some(version), |reader| {
         let result = reader.ptr(None).map(|_| ());
@@ -113,7 +105,6 @@ fn read_at(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
     })
 }
 
-/// The handle block of two i32 `-12345`, u32 `0` and `version`, with no zero bytes after it.
 fn gapless_block(version: u32) -> Vec<u8> {
     let mut block = short_block(version);
     block.truncate(block.len() - 8);

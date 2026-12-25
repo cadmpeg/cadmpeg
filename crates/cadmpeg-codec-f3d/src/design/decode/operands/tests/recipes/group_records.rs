@@ -824,10 +824,6 @@ fn a_face_count_past_the_recipe_words_reads_no_tail() {
     assert!(surface_patch_recipe_structure(&program, 4).is_none());
 }
 
-/// The edge operands and the reported assumptions of one terminal group member
-/// whose records have the indices `before_recipe`, with the records
-/// `after_recipe` after its recipe. The record 500 is a Position scope without
-/// ordered references.
 fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<String>) {
     use crate::records::identity::{Located, ReferenceRun};
     use crate::records::topology::construction::DesignConstructionOperandRole;
@@ -942,13 +938,9 @@ fn a_terminal_member_past_a_position_without_references_reports_the_assumption()
     assert!(loss.starts_with("1 edge operand(s)"), "{loss}");
     assert!(loss.contains("DR-4471"), "{loss}");
     for (before, after, operands) in [
-        // No Position lies between the records.
         (&[100, 100, 101, 102, 103][..], &[120][..], 1),
-        // The Position is the next record.
         (&[100, 100, 101, 102, 103], &[500], 1),
-        // The fixed record distance reads the operand without the limit.
         (&[100, 100, 101, 500, 102, 103], &[104], 1),
-        // Another record ends the operand.
         (&[100, 100, 101, 600, 102, 103], &[120], 0),
     ] {
         assert_eq!(

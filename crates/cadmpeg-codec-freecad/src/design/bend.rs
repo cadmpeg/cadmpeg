@@ -8,28 +8,15 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::bend_wall::{StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_MM};
 
-/// The angle, in radians, below which two directions about the axis of a bend
-/// are one.
 const EPS_TURN: f64 = 1.0e-7;
 
-/// A bend, seen from the line where it starts.
 pub(super) struct Bend<'a> {
-    /// The cylindrical face at the line.
     pub(super) face: &'a str,
-    /// The ends of the line.
     pub(super) line: [Point3; 2],
-    /// The direction out of the planar face, across the line.
     pub(super) outward: Vector3,
-    /// The offset through the sheet to the other face, as long as the sheet is
-    /// thick.
     pub(super) through: Vector3,
-    /// The length of the bend in the flat state.
     pub(super) developed: f64,
-    /// The offsets, from the line to the end of the bend on the face of the
-    /// line, and from the line moved by `through` to that end on the other
-    /// face.
     pub(super) across: [Vector3; 2],
-    /// The direction out of the end of the bend.
     pub(super) beyond: Vector3,
 }
 
@@ -41,7 +28,6 @@ impl<'a> StoredShapes<'a> {
         }
     }
 
-    /// The normal of planar face `face`, with no regard to its side.
     pub(super) fn plane_normal(&self, face: &str) -> Option<Vector3> {
         match self.surface(face)?.as_ref() {
             SolvedSurfaceGeometry::Plane(plane) => Some(*plane.frame().axis().as_raw()),
@@ -49,7 +35,6 @@ impl<'a> StoredShapes<'a> {
         }
     }
 
-    /// The vertices of face `face`.
     pub(super) fn face_vertices(&self, face: &str) -> Vec<Point3> {
         self.face_edges
             .get(face)
@@ -60,10 +45,6 @@ impl<'a> StoredShapes<'a> {
             .collect()
     }
 
-    /// The bend that starts at edge `edge` of the shape in property `shape`,
-    /// with its neutral arc `k_factor` of the thickness out of its inside face.
-    /// `None` where the edge is no line between a plane and a cylinder tangent
-    /// to it, or where the shape has no second cylinder on the axis.
     pub(super) fn bend(&self, shape: &str, edge: &str, k_factor: f64) -> Option<Bend<'a>> {
         let [first, second] = self.edge_faces.get(edge)?.as_slice() else {
             return None;

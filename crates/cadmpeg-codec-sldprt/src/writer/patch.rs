@@ -45,7 +45,6 @@ mod text;
 pub(crate) use carriers::FeatureInputRename;
 pub(crate) use difference::Expected;
 
-/// An edit of a design record that the stored records carry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Edit {
     /// The expression of a parameter.
@@ -68,43 +67,26 @@ pub(super) enum Edit {
     ActiveConfiguration(ProductDefinitionId),
 }
 
-/// A record whose written edit the stored state of a configuration does not
-/// show, with that configuration; `None` is the active one.
 pub(crate) type ShapingEdit = (Option<ConfigurationId>, String);
 
-/// A document as the semantic writer writes it onto its retained source.
 pub(crate) struct Patch {
-    /// The document.
     pub(crate) ir: CadIr,
-    /// What the decode of its source read of the design, each written edit
-    /// applied.
     pub(crate) read: DesignRead,
-    /// The document's native records with each written edit applied.
     pub(crate) native: Option<SldprtNative>,
-    /// The serialized object names to rewrite.
     pub(crate) renames: Vec<FeatureInputRename>,
-    /// The parameters whose value the write changes.
     pub(crate) values: HashSet<ParameterId>,
-    /// Whether the document XML takes the name of the active configuration.
     pub(crate) active_configuration: bool,
-    /// The written edits that no stored state shows.
     pub(crate) shaped: Vec<ShapingEdit>,
-    /// The design the written part reads back as, where an edit is written.
     pub(crate) expected: Option<Expected>,
-    /// The edits that the output keeps as stored, and what else the writing
-    /// of the edits reports.
     pub(crate) losses: Vec<LossNote>,
 }
 
 impl Patch {
-    /// Whether the output keeps every design edit of the document as stored.
     pub(crate) fn keeps_stored(&self) -> bool {
         self.expected.is_none() && !self.losses.is_empty()
     }
 }
 
-/// The design edits of `ir` against the decode of `image`, its retained
-/// source, written into the document's native records.
 pub(crate) fn patch(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -152,14 +134,11 @@ pub(crate) fn patch(
         patcher.parameters()?;
         patcher.features()?;
         patcher.configurations()?;
-        // A sketch edit can move the rest of its lane, so it is the last.
         patcher.sketches()?;
     }
     patcher.finish(held)
 }
 
-/// The document written without a decode of its source: with its native
-/// records, or with none where it is `synthesized`.
 pub(crate) fn unpatched(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -184,7 +163,6 @@ pub(crate) fn unpatched(
     })
 }
 
-/// The native records of `ir`.
 fn native_records(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -197,8 +175,6 @@ fn native_records(
         .map_err(CodecError::from)
 }
 
-/// Why the stored records do not carry an edit, or the limit that stops the
-/// write.
 #[derive(Clone)]
 pub(super) enum Unwritable {
     Edit(String),
@@ -259,8 +235,6 @@ pub(super) struct Patcher<'a> {
 }
 
 impl Patcher<'_> {
-    /// Records `edit` as written, or the edit of the `field` of the `record`
-    /// of `arena` as one the output keeps as stored.
     fn settle(
         &mut self,
         edit: Edit,
@@ -277,8 +251,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// The parameters whose definition differs, then the stored value of
-    /// each parameter that those definitions change.
     fn parameters(&mut self) -> Result<(), CodecError> {
         let read = self.read;
         let stored = self
@@ -369,7 +341,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// The names, stated suppressions and cleared reversals that differ.
     fn features(&mut self) -> Result<(), CodecError> {
         let (read, stored) = (self.read, self.stored);
         let before = stored
@@ -465,7 +436,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// The patched document with every difference accounted for.
     fn finish(mut self, held: bool) -> Result<Patch, CodecError> {
         let mut dropped = unwritten_edits(
             &self.read.design,
@@ -514,8 +484,6 @@ impl Patcher<'_> {
         })
     }
 
-    /// States `Stale` in the written document for each state that the written
-    /// edits make so.
     fn mark_stale(&mut self) {
         let design = &self.replayed.design;
         let stale = design
@@ -550,8 +518,6 @@ impl Patcher<'_> {
     }
 }
 
-/// The expression that defines `parameter`, where `before` has another
-/// definition.
 fn defined(parameter: &DesignParameter, before: &DesignParameter) -> Option<Expression> {
     match &parameter.definition {
         ParameterDefinition::Expression(expression)
@@ -563,7 +529,6 @@ fn defined(parameter: &DesignParameter, before: &DesignParameter) -> Option<Expr
     }
 }
 
-/// The stated reversal of the extrusion `feature` along its profile normal.
 fn reversal(feature: &Feature, direction: Option<&ExtrudeDirection>) -> Option<bool> {
     match direction {
         Some(ExtrudeDirection::ProfileNormal { reversed }) => match reversed {

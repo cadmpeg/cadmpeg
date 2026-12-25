@@ -48,7 +48,6 @@ impl RosterDesign {
     fn listed_owner(&self) -> Option<u64> {
         let bindings = self.bindings();
         assert_eq!(bindings.len(), 2);
-        // The hidden pair that no list names stays in the current model.
         assert!(bindings.iter().all(|binding| !binding.history_only));
         let binding = bindings
             .iter()
@@ -249,8 +248,6 @@ fn an_unrelated_roster_does_not_change_the_owner() {
     assert_eq!(design.listed_owner(), Some(u64::from(COMPONENT)));
 }
 
-/// The design of the default roster with a second container before or after
-/// the first.
 fn beside(second: Container) -> [RosterDesign; 2] {
     [vec![NAMES_OWNER, second], vec![second, NAMES_OWNER]].map(|containers| RosterDesign {
         containers,

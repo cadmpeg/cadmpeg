@@ -62,8 +62,6 @@ fn target_of(plan: &ExportPlan) -> Option<String> {
     .map(ToString::to_string)
 }
 
-/// Encoder planning always returns its typed loss rows, even when a direct
-/// `write_step` caller configured the legacy strict-write option.
 #[test]
 fn planning_reports_unrepresentable_content_under_strict_write_options() {
     let mut ir = CadIr::empty();
@@ -183,7 +181,6 @@ fn inherit_synthesizes_the_source_schema_not_the_catalog_default() {
     assert!(!text.contains("AUTOMOTIVE_DESIGN"), "{text}");
 }
 
-/// Every catalog row inherits itself, so the flagship is not one lucky schema.
 #[test]
 fn inherit_round_trips_the_declaration_of_every_catalog_row() {
     for schema in StepSchema::ALL {
@@ -242,9 +239,6 @@ fn inherit_writes_ap214_from_the_committee_draft_schema_name() {
     assert!(written_text(plan).contains(StepSchema::Ap214.file_schema()));
 }
 
-/// A declaration the registry does not name lands on `step:unknown`, the
-/// totality row, which is also read-side only. `Inherit` writes it as the
-/// catalog default for the same reason.
 #[test]
 fn inherit_writes_an_unrecognized_source_declaration_as_the_default() {
     let decoded = source_declaring("NOT_A_DECLARED_SCHEMA");
@@ -265,9 +259,6 @@ fn inherit_writes_an_unrecognized_source_declaration_as_the_default() {
     assert!(message.contains("step:ap214"), "{message}");
 }
 
-/// A STEP source that records no dialect is written as the catalog default,
-/// and the displacement loss says the source recorded none. It quotes no
-/// source dialect id, because none exists.
 #[test]
 fn inherit_writes_a_step_source_that_records_no_dialect_as_the_default() {
     let mut ir = CadIr::empty();
@@ -284,8 +275,6 @@ fn inherit_writes_a_step_source_that_records_no_dialect_as_the_default() {
     assert!(message.contains("step:ap214"), "{message}");
 }
 
-/// An explicit request is how an edition gets chosen for an
-/// edition-unspecified file.
 #[test]
 fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
     let decoded = source_declaring("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF");
@@ -303,8 +292,6 @@ fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
     );
 }
 
-/// An explicit target beats the source's own schema, so a deliberate schema
-/// change is still one flag away.
 #[test]
 fn an_explicit_target_overrides_the_source_schema() {
     let decoded = source_declaring(StepSchema::Ap203Edition1.file_schema());
@@ -344,14 +331,6 @@ fn a_cross_format_conversion_writes_the_catalog_default() {
     assert!(written_text(plan).contains("AUTOMOTIVE_DESIGN"));
 }
 
-/// With nothing STEP to inherit — no source at all, or one of another format —
-/// the catalog default is the target.
-///
-/// Encoder state deciding a target was the defect: it was a fourth answer to
-/// "which dialect", and it was the one that overrode the other three whenever a
-/// request had nothing to inherit. `StepWriteOptions` now carries no schema at
-/// all, so the fourth answer cannot be spelled; what remains under test is that
-/// the answer is the catalog's.
 #[test]
 fn nothing_to_inherit_falls_to_the_catalog_default() {
     let encoder = StepCodec::default();
@@ -376,7 +355,6 @@ fn nothing_to_inherit_falls_to_the_catalog_default() {
     assert_eq!(target_of(&plan), Some("step:ap214".to_owned()));
 }
 
-/// An explicit target that is not the source schema charges a displacement loss.
 #[test]
 fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
     let decoded = source_declaring(StepSchema::Ap203Edition1.file_schema());
@@ -408,8 +386,6 @@ fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
     assert!(loss.message.contains("step:ap214"));
 }
 
-/// An explicit target that is the source's own schema changes nothing, so it is
-/// not degraded.
 #[test]
 fn an_explicit_write_at_the_source_dialect_is_not_degraded() {
     let decoded = source_declaring(StepSchema::Ap203Edition1.file_schema());

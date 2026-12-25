@@ -9,14 +9,10 @@ use crate::test_support::carchive::{
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The map index of the `suObList` class in these tests.
 const OBLIST_INDEX: u32 = 8;
 
-/// The class tag of a `suObList` object in these tests.
 const OBLIST_TAG: u16 = 0x8008;
 
-/// An `edgeRadiusObject_c` body after its class: a null radius display, a null edge, `zeros` zero bytes, `one`,
-/// a `suObList` of no objects, 58 bytes and a count of no components.
 fn radius_object(zeros: usize, one: u8) -> Vec<u8> {
     let mut bytes = vec![0_u8; 4];
     bytes.resize(bytes.len() + zeros, 0);
@@ -28,7 +24,6 @@ fn radius_object(zeros: usize, one: u8) -> Vec<u8> {
     bytes
 }
 
-/// Reads the radius object at the start of `bytes` in a file of `version`; returns the result and the position.
 fn read_radius(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
     let known = HashMap::from([(OBLIST_INDEX, Arc::<str>::from("suObList"))]);
     read_with_classes(bytes, known, 9, Some(version), |reader| {
@@ -71,8 +66,6 @@ fn a_radius_object_before_10000_with_another_zero_count_stops() {
     }
 }
 
-/// The favourite handle of a display in a file below 10000 whose block holds the flag word of the short form, then
-/// the next display object at once.
 fn short_handle_before_display(word: u32) -> (Vec<u8>, usize) {
     let mut bytes = favourite_handle_head(36);
     bytes.extend(word.to_le_bytes());

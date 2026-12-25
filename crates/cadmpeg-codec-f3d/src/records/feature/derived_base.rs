@@ -69,8 +69,6 @@ pub(crate) fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> 
         })
 }
 
-/// The record that the frame of `scope` names as its owner, also where the
-/// scope stores no history state.
 pub(crate) fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     if let Some(owner) = &scope.derived_base_owner {
         return Some(owner.record_index.value);
@@ -82,8 +80,6 @@ pub(crate) fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<
     u32::try_from(source.owner_record.value).ok()
 }
 
-/// Whether `scope` names its owner only in its source pair, and no history
-/// captures its result body.
 fn current_source_pair(scope: &super::scope::DesignParameterScope) -> bool {
     scope.derived_base_owner.is_none()
         && scope
@@ -92,8 +88,6 @@ fn current_source_pair(scope: &super::scope::DesignParameterScope) -> bool {
             .is_some_and(|source| source.snapshot.is_none())
 }
 
-/// The owners, by stream and record index, of a source-pair scope that has a
-/// captured result body and of another source-pair scope that has none.
 pub(crate) fn partly_captured_owners<'a>(
     scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
 ) -> std::collections::HashSet<(&'a str, u32)> {
@@ -184,20 +178,14 @@ pub(crate) struct DesignDerivedBaseRun {
     pub(crate) results: Vec<Located<u32>>,
 }
 
-/// The size of a body element with a plain local reference: the reference and
-/// four zero bytes.
 const BODY_ELEMENT: u64 = 15;
 
-/// How much longer a typed local reference is than a plain one.
 const TYPED: u64 = 40;
 
 impl DesignDerivedBaseRun {
-    /// Whether the references are at the positions of a run of plain and typed
-    /// elements in the frame at `byte_offset`, before `end`.
     pub(crate) fn frame_holds(&self, byte_offset: u64, end: u64) -> bool {
         use crate::layout::derived_base_source_pair_prefix as prefix;
 
-        // Whether `elements` plain or typed elements fill `from..to`.
         let fill = |from: u64, to: u64, elements: u64| {
             elements
                 .checked_mul(BODY_ELEMENT)
@@ -208,7 +196,6 @@ impl DesignDerivedBaseRun {
         else {
             return false;
         };
-        // The byte one and a zero u32 stand between the run and the owner.
         let Some(run_end) = self.owner.offset.checked_sub(5) else {
             return false;
         };
@@ -250,30 +237,22 @@ pub(crate) fn derived_base_results(scope: &super::scope::DesignParameterScope) -
         .collect()
 }
 
-/// Distance from the end of a derived base frame to the repeated owner
-/// reference.
 pub(crate) const REPEAT_FROM_END: usize = 12;
 
-/// The length of one body reference of a derived base frame.
 pub(crate) const BODY_REFERENCE_LEN: usize =
     crate::layout::derived_base_mirror_scope::RESULT_BODY_REFERENCE
         - crate::layout::derived_base_mirror_scope::FIRST_BODY_REFERENCE;
 
-/// The type GUID of a `Derived Base Feature` scope.
 pub(crate) const TYPE_GUID: &str = "B1E5B971-C007-48C9-8FF5-F4CCD91F87A4";
 
-/// The type GUID of the context of a derive.
 pub(crate) const CONTEXT_TYPE_GUID: &str = "428956BD-1956-4BAF-A4F8-D01D0C465FF1";
 
-/// The family a `Derived Base Feature` scope takes from its type GUID.
 pub(crate) const FAMILY: &str = "Derived Base Feature";
 
-/// Whether `scope` is a `Derived Base Feature` scope.
 pub(crate) fn is_derived_base(scope: &super::scope::DesignParameterScope) -> bool {
     is_derived_base_kind(scope.kind_name())
 }
 
-/// Whether `kind` is a kind spelling of a `Derived Base Feature` scope.
 pub(crate) fn is_derived_base_kind(kind: &str) -> bool {
     matches!(kind, FAMILY | "DerivedBaseFeature")
 }
@@ -321,7 +300,6 @@ pub(crate) fn derived_base_groups<'a>(
     groups
 }
 
-/// The holding derived base group among `scopes` that contains `scope`.
 pub(crate) fn derived_base_group<'a>(
     scope: &super::scope::DesignParameterScope,
     scopes: &'a [super::scope::DesignParameterScope],
@@ -331,10 +309,6 @@ pub(crate) fn derived_base_group<'a>(
     derived_base_groups(scopes).remove(&(stream, owner))
 }
 
-/// Gives the first scope of each derived base group of one stream the
-/// timeline position of the group's owner in `ordinals`. A group takes the
-/// position when its owner is a timeline item that forms no scope, the
-/// position holds no other scope, and no scope of the group holds a position.
 pub(crate) fn take_owner_positions<'a>(
     stream: &'a str,
     scopes: &[&'a super::scope::DesignParameterScope],
@@ -368,10 +342,6 @@ pub(crate) fn take_owner_positions<'a>(
     }
 }
 
-/// The derived base group that `scope` leads when the group took its
-/// owner's timeline position: the owner is a timeline item of the stream,
-/// the scope holds an ordinal and is no timeline item itself, and no other
-/// scope of the group holds an ordinal.
 pub(crate) fn projected_derived_base_group<'a>(
     scope: &super::scope::DesignParameterScope,
     scopes: &'a [super::scope::DesignParameterScope],
@@ -392,7 +362,6 @@ pub(crate) fn projected_derived_base_group<'a>(
     .then_some(group)
 }
 
-/// The records of the items of `timelines`, by stream.
 pub(crate) fn timeline_items(
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
 ) -> std::collections::HashSet<(&str, u64)> {
@@ -410,10 +379,6 @@ pub(crate) fn timeline_items(
         .collect()
 }
 
-/// The last scope of each derived base group of several scopes, keyed by the
-/// stream and record index of its first scope. The group's owner is an item of
-/// `timelines` and no scope of the group is one, so the state after the owner's
-/// item is the state after the last scope.
 pub(crate) fn derived_base_result_scopes<'a>(
     scopes: &'a [super::scope::DesignParameterScope],
     timelines: &[crate::records::entity_header::DesignFeatureTimeline],
@@ -434,8 +399,6 @@ pub(crate) fn derived_base_result_scopes<'a>(
         .collect()
 }
 
-/// `outputs` in the order of the scopes of a derived base group, each scope
-/// contributing the outputs of its own history state.
 pub(crate) fn derived_base_output_order<S: std::hash::BuildHasher>(
     group: &[&super::scope::DesignParameterScope],
     history_index: usize,

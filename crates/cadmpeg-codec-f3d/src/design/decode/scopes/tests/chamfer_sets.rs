@@ -714,8 +714,6 @@ fn a_set_names_its_face_group_after_its_edge_group_and_entry_keys_can_skip() {
     }
 }
 
-/// The parts of one chamfer scope and its one set that the versions, the
-/// groups, and the entry run select.
 #[derive(Clone, Copy)]
 struct Stored {
     versions: (u32, u32, u32),

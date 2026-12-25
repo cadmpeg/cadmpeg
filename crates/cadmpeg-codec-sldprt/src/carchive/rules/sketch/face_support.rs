@@ -5,10 +5,7 @@ use super::{blob, f64s, GROUP_END_HEAD};
 use crate::carchive::reader::{bad, Reader, Res};
 use crate::carchive::rules::feature::isblob;
 
-/// The group support type of a face: a face reference, its selection tail, a chain and the face's
-/// body.
 pub(super) const FACE_SUPPORT: u32 = 9;
-/// The most identifiers in the chain of a face support.
 const FACE_SUPPORT_CHAIN_IDS: u32 = 64;
 /// The bytes from the end of the chain's six f64 to its two f64: u32 `1`, u32 `0`, u32 `1`,
 /// u32 `1` and eight zero bytes.

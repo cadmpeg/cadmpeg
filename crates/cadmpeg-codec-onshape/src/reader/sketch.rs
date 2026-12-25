@@ -196,7 +196,6 @@ fn created_default_plane(script: &str) -> Option<&'static str> {
     })
 }
 
-/// The plane feature named by `dummyQuery(id+"<feature>.planeOp",EntityType.FACE)`.
 pub(super) fn dummy_plane_operation(query: &str) -> Option<String> {
     let call = query_call(query);
     let feature = call
@@ -205,7 +204,6 @@ pub(super) fn dummy_plane_operation(query: &str) -> Option<String> {
     (!feature.is_empty() && !feature.contains('"')).then(|| feature.to_owned())
 }
 
-/// The plane feature that a sketch's `sketchPlane` query names, when it names one.
 pub(super) fn plane_feature(sketch: &Value) -> Option<String> {
     match plane_pick(queries(sketch, "sketchPlane").ok()?, &|_| true).ok()? {
         PlanePick::Plane(name) => Some(name),
@@ -568,7 +566,6 @@ pub(super) fn map(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
         };
-        // A clockwise arc runs counterclockwise from Onshape's end point.
         let endpoint_refs = match (stored("startPointId"), stored("endPointId")) {
             (Some(start), Some(end)) if clockwise => vec![end.to_owned(), start.to_owned()],
             (Some(start), Some(end)) => vec![start.to_owned(), end.to_owned()],
@@ -862,8 +859,6 @@ fn native_row(
     })
 }
 
-/// The stored parameters of `constraint`, of which `dimension` is the row of a
-/// dimension.
 fn operands(
     constraint: &Value,
     loci: &BTreeMap<String, Locus>,
@@ -987,8 +982,6 @@ pub(super) fn constraint_output(constraint: &Value) -> Mapping<ConstraintOutput>
     })
 }
 
-/// The dimension that the parameter row `dimension` of the constraint
-/// `constraint` states.
 fn dimension_record(
     dimension: &Value,
     angular: bool,
@@ -1049,9 +1042,6 @@ fn constraint_row(
         }
         Ok(locus.entity)
     };
-    // A Horizontal or Vertical constraint states one line, or its first point
-    // and a second point: a sketch point (`localSecond`) or the model origin
-    // (`externalSecond`), which Onshape stores for a point snapped to it.
     let aligned = || -> Mapping<(Locus, Option<Aligned>)> {
         let first = locus("localFirst")?;
         if parameter(constraint, "localSecond").is_ok() {

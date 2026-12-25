@@ -19,13 +19,8 @@ use crate::geometry::{self, Nodes};
 
 const EPS_PLANAR_SUPPORT_MM: f64 = 1.0e-9;
 
-/// Sine of the largest angle at which two unit directions count as parallel,
-/// and cosine of the largest deviation from a right angle at which a plane
-/// normal counts as perpendicular to a cylinder axis.
 const EPS_PARALLEL: f64 = 1.0e-9;
 
-/// Largest distance between a cylinder and a plane at which the two touch, as a
-/// part of the radius.
 const EPS_CONTACT: f64 = 1.0e-9;
 
 const CYLINDER_SECTION: CylinderSectionLimits = CylinderSectionLimits {
@@ -36,8 +31,6 @@ const CYLINDER_SECTION: CylinderSectionLimits = CylinderSectionLimits {
 
 const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
-/// Whether both ends of an edge invert on a NURBS section within `tolerance`.
-/// A section of another form, or an edge without vertices, is not tested.
 pub(crate) fn reaches_vertices(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
@@ -261,7 +254,6 @@ fn oriented_normal(normal: UnitVector3, center: Point3, points: [Point3; 2]) -> 
     along(normal, turn)
 }
 
-/// `direction`, or its opposite where that one runs along `witness`.
 fn along(direction: UnitVector3, witness: Vector3) -> UnitVector3 {
     if witness.dot(*direction.as_raw()) < 0.0 {
         direction.negated()
@@ -451,7 +443,6 @@ mod tests {
             Vector3::new(0.0, 1.0, 0.0),
         )
         .expect("plane");
-        // The plane meets the cone at x = 8 and x = -8/7 where y is zero.
         let ends = [Point3::new(8.0, 0.0, 6.0), Point3::new(0.0, 2.0, 0.0)];
         for (points, sense) in [(ends, 1.0), ([ends[1], ends[0]], -1.0)] {
             let Some(SolvedCurveGeometry::Ellipse(ellipse)) = section(&plane, &cone, Some(points))

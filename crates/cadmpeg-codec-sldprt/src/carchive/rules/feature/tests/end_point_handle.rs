@@ -1,16 +1,12 @@
 use super::super::{end_point_handle_len, M12345};
 use super::with_known_reader;
 
-/// The class tag of `moNodeName_c` in the test class map: an object that follows a handle block.
 const OBJECT: [u8; 2] = 0x8004_u16.to_le_bytes();
 
-/// The length of the block before its optional i32 `-1`.
 const BLOCK_LEN: usize = 58;
 
-/// The versions whose files write the block.
 const VERSIONS: [u32; 3] = [14000, 16000, 19000];
 
-/// A handle block with `identifier` and `version`, the optional i32 `-1`, 16 zero bytes, `last` and `after`.
 fn handle(identifier: u32, version: u32, minus_one: bool, last: f64, after: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0];
     bytes.extend(1_u32.to_le_bytes());
@@ -31,7 +27,6 @@ fn handle(identifier: u32, version: u32, minus_one: bool, last: f64, after: &[u8
     bytes
 }
 
-/// The length that `end_point_handle_len` reads at the start of `bytes`.
 fn block_len(bytes: &[u8]) -> Option<usize> {
     with_known_reader(bytes, |r| end_point_handle_len(r, 0)).expect("a position inside the bytes")
 }
@@ -55,8 +50,6 @@ fn a_handle_block_with_one_changed_field_is_refused() {
     for minus_one in [false, true] {
         let good = handle(41, 16000, minus_one, 0.37, &OBJECT);
         assert!(block_len(&good).is_some());
-        // The lead u16, the u32 `1`, the u32 `0`, a byte of each zero run, a sentinel, the u32 `0` and the
-        // first byte of the zero bytes before the last f64.
         let tail_zero = BLOCK_LEN + 4 * usize::from(minus_one);
         for at in [
             0,

@@ -6,8 +6,6 @@ use crate::history::face_recipe::FaceRecipeIndex;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{four_face_bounded_operand, tetrahedron_topology};
 
-/// The test operand whose last three prefix operands name feature 7 and bind
-/// no tagged face, as the side lanes of a profile drawn on that feature do.
 fn feature_side_operand() -> DesignFaceOperand {
     let mut operand = four_face_bounded_operand();
     for reference in &mut operand.recipe_references[1..] {
@@ -71,8 +69,6 @@ fn feature_side_lanes_refuse_negative_references_and_missing_nodes() {
 fn feature_side_lanes_leave_a_tagged_lane_as_it_is() {
     let topology = tetrahedron_topology();
     let mut operand = feature_side_operand();
-    // The second prefix operand keeps its tagged face 101, so only the third
-    // and fourth take the faces of feature 7.
     operand.recipe_references[1].candidate_faces = vec![crate::ids::brep_face_id(101)];
     assert_eq!(
         FaceRecipeIndex::new(&topology).resolve_feature_side_lanes(&operand, &feature_faces),

@@ -12,17 +12,13 @@ use crate::wire::records::{
 
 use super::{payload, Allocations, SelectedGroups};
 
-/// The wire edges of the groups that one visible-body list names.
 #[derive(Default)]
 pub(in crate::families::freeform) struct ShownWires {
-    /// File offset of each curve frame that a shown wire edge uses.
     pub(in crate::families::freeform) curves: BTreeSet<usize>,
-    /// Named groups that hold more than datums and resolved wire edges.
     pub(in crate::families::freeform) unread_groups: usize,
 }
 
 impl ShownWires {
-    /// The wires of the groups in `selected`, whose logical source is `bytes`.
     pub(super) fn read(selected: &SelectedGroups, bytes: &[u8], extents: &[SourceExtent]) -> Self {
         let mut shown = Self::default();
         for &start in &selected.groups {
@@ -41,9 +37,6 @@ impl ShownWires {
     }
 }
 
-/// Logical start of each curve frame that a wire edge of the group at `start`
-/// uses. Points, axis systems, datum faces, and datum edges add no curve. A
-/// group with any other member has no reading.
 fn group_curves(alloc: &Allocations, bytes: &[u8], start: usize) -> Option<Vec<usize>> {
     let group = alloc
         .records
@@ -81,8 +74,6 @@ fn group_curves(alloc: &Allocations, bytes: &[u8], start: usize) -> Option<Vec<u
     Some(curves)
 }
 
-/// Whether `faces` are the coordinate planes of the axis system whose group is
-/// record `group`.
 pub(super) fn is_axis_system(
     alloc: &Allocations,
     bytes: &[u8],
@@ -94,8 +85,6 @@ pub(super) fn is_axis_system(
     })
 }
 
-/// Whether `faces` are the coordinate planes of the axis system whose group is
-/// record `group`.
 pub(in crate::families::freeform) fn is_axis_system_group(
     records: &[ConsolidatedRecord],
     group: usize,
@@ -120,7 +109,6 @@ pub(in crate::families::freeform) fn is_axis_system_group(
         })
 }
 
-/// The leading `(count, payload_offset)` of a counted reference payload.
 pub(in crate::families::freeform) fn leading_count(data: &[u8]) -> Option<(usize, usize)> {
     let (count, at) = match *data.first()? {
         0x08 => (usize::from(*data.get(1)?), 2),
@@ -133,7 +121,6 @@ pub(in crate::families::freeform) fn leading_count(data: &[u8]) -> Option<(usize
     (count != 0).then_some((count, at))
 }
 
-/// The counted references that start the payload of record `index`.
 fn members(alloc: &Allocations, bytes: &[u8], index: usize) -> Option<Vec<usize>> {
     let data = payload(bytes, &alloc.records[index])?;
     let (count, mut at) = leading_count(data)?;
@@ -142,8 +129,6 @@ fn members(alloc: &Allocations, bytes: &[u8], index: usize) -> Option<Vec<usize>
         .collect()
 }
 
-/// The curve frame of a wire edge. A six-field edge names its curve map. A
-/// five-field edge names the two endpoint parameters, which name that map.
 fn edge_curve(alloc: &Allocations, bytes: &[u8], edge: usize) -> Option<usize> {
     let data = payload(bytes, &alloc.records[edge])?;
     let mut at = 0;
@@ -194,8 +179,6 @@ mod tests {
         bytes
     }
 
-    /// A one-edge wire group: line, group, wire, map, two parameters, two
-    /// rosters, two vertices, and the edge.
     fn wire_group(edge_flag: u8, edge: &[u8]) -> Vec<Vec<u8>> {
         vec![
             frame(0x03, 0x0e, &[0; 72]),
@@ -261,8 +244,6 @@ mod tests {
 
     #[test]
     fn an_axis_system_has_one_face_on_each_of_its_planes() {
-        // The first reference of face `n` goes back to a carrier, and the
-        // second goes forward to its loop.
         let axes = |sheet: &[u8], carriers: [u8; 3]| {
             let mut frames = [0x27, 0x27, 0x27, 0x0e, 0x0e, 0x0e]
                 .map(|class| frame(0x03, class, &[0; 72]))

@@ -161,7 +161,6 @@ fn diff_reports_dialect_admission_and_declaration_changes() {
         .stderr(predicate::str::is_empty());
 }
 
-/// A document with no source metadata against one that has some must not panic.
 #[test]
 fn diff_handles_absent_source_metadata() {
     let dir = tempdir().unwrap();
@@ -221,7 +220,6 @@ fn diff_input_format_forces_the_reader_per_input() {
     let a = cube_fixture(dir.path(), "a.cadir.json");
     let b = cube_fixture(dir.path(), "b.cadir.json");
 
-    // Two identical CADIR documents compare equal.
     cadmpeg()
         .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
@@ -239,7 +237,6 @@ fn diff_input_format_forces_the_reader_per_input() {
         .assert()
         .code(2);
 
-    // The second-input flag targets its input independently.
     cadmpeg()
         .args([
             "diff",

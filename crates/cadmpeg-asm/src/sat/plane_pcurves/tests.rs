@@ -16,8 +16,6 @@ fn refs(fields: &[i64]) -> Vec<Token> {
     fields.iter().copied().map(Token::Ref).collect()
 }
 
-/// A ring of `count` coedges from `first`, owned by loop `owner`, each bound
-/// to pcurve `pcurve + position`.
 fn ring(first: i64, count: i64, owner: i64, pcurve: i64) -> Vec<Record> {
     (0..count)
         .map(|coedge| {
@@ -30,7 +28,6 @@ fn ring(first: i64, count: i64, owner: i64, pcurve: i64) -> Vec<Record> {
 
 #[test]
 fn faces_sharing_one_loop_bind_its_pcurves_once_per_kind() {
-    // Walking the ring once per face would take 2^24 steps.
     const FACES: i64 = 1 << 12;
     const COEDGES: i64 = 1 << 12;
     const PCURVES: i64 = 1 << 30;
@@ -64,7 +61,6 @@ fn faces_sharing_one_loop_bind_its_pcurves_once_per_kind() {
 
 #[test]
 fn many_blocks_of_one_owner_convert_with_one_copy() {
-    // Copying the owner's tokens once per block would clone 2^28 tokens.
     const BLOCKS: i64 = 1 << 12;
     let (face, plane, lp, first_coedge) = (0, 1, 2, 3);
     let first_pcurve = first_coedge + BLOCKS;

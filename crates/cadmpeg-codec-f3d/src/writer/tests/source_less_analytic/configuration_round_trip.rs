@@ -22,7 +22,6 @@ const TABLE: &str = "FusionAssetName[Active]/DesignConfigurationTable.123.dsgcfg
 const RULE: &str = "FusionAssetName[Active]/DesignConfigurationRule.123.dsgcfgrule";
 const EMPTY: &str = "FusionAssetName[Active]/DesignConfigurationTable.456.dsgcfg";
 
-/// One table shape of [`shapes`].
 #[derive(Debug, Clone, Copy)]
 struct Shape {
     /// The row that the root record names.
@@ -36,12 +35,6 @@ struct Shape {
     moved: bool,
 }
 
-/// Every combination of a root record naming no row, a row with a cell for
-/// each column or a row with one cell; a rule document or none; a second
-/// table with no rows or none; and the active row moved after the decode.
-/// The rows of the table are `short` (a cell for each column), `tall` (a
-/// property cell only) and `wide` (no cell). Column `W` names a parameter
-/// record and column `S` a feature record that the archive does not hold.
 fn shapes() -> Vec<Shape> {
     let mut shapes = Vec::new();
     for root in [None, Some("short"), Some("tall")] {
@@ -61,7 +54,6 @@ fn shapes() -> Vec<Shape> {
     shapes
 }
 
-/// The archive of `shape`.
 fn archive(shape: Shape) -> Vec<u8> {
     let table = serde_json::to_vec(&table_document(
         "1",
@@ -112,7 +104,6 @@ fn archive(shape: Shape) -> Vec<u8> {
     }
 }
 
-/// The bytes of each configuration document entry of `archive`.
 fn documents(archive: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut archive = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut documents = Vec::new();
@@ -129,7 +120,6 @@ fn documents(archive: &[u8]) -> Vec<(String, Vec<u8>)> {
     documents
 }
 
-/// `report` charges no configuration and names no configuration document.
 fn assert_uncharged<'a>(
     shape: Shape,
     losses: impl IntoIterator<Item = &'a cadmpeg_ir::report::loss::LossNote>,

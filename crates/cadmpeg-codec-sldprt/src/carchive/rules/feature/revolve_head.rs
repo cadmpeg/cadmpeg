@@ -2,8 +2,6 @@
 
 use super::{isclass, next_object_tag, Reader, Res, FFFEFF};
 
-/// How far a revolve's axis list can stand from the reader's position, and from the end of a
-/// `CString` before it.
 const REACH: usize = 128;
 
 /// Where a revolve's axis list (`suObList`) stands when a `CString` (a GUID) and values without

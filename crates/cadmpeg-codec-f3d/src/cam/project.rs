@@ -193,13 +193,11 @@ fn scope_inner(
     }
     super::scope_member(&mut cam, member, losses)?;
     let mut projection = Projection::default();
-    // `admit` charged the losses of this projection.
     project(ctx, &mut projection, &cam, &mut Vec::new())?;
     projection.store(ctx, token, ir)?;
     store(ctx, token, ir, &cam)
 }
 
-/// A native dimension or native value of a source parameter.
 type Dim = (i32, i32, i32);
 const LENGTH: Dim = (1, 0, 0);
 const FEED: Dim = (1, 0, -1);
@@ -216,8 +214,6 @@ fn unit_scale(unit: &str) -> Option<(f64, Dim)> {
     })
 }
 
-/// The finite value of a numeric parameter in CADIR units, with its
-/// quantity, where its `unit` names one.
 fn measure(parameter: &ManufacturingParameter) -> Option<(f64, Dim)> {
     let number = parameter.value.parse::<f64>().ok()?;
     let (scale, quantity) = unit_scale(parameter.unit.as_deref()?)?;
@@ -225,8 +221,6 @@ fn measure(parameter: &ManufacturingParameter) -> Option<(f64, Dim)> {
     (number.is_finite() && converted.is_finite()).then_some((converted, quantity))
 }
 
-/// The native parameter ids of one owner, by source name. The first
-/// parameter of a name owns it.
 type Ids = BTreeMap<String, String>;
 
 fn parameters(
@@ -274,8 +268,6 @@ fn parameters(
     Ok(ids)
 }
 
-/// The `expression` attribute of a parameter's source element, or its value
-/// text where the element states none.
 fn expression(
     ctx: &DecodeContext<'_>,
     parameter: &ManufacturingParameter,
@@ -291,7 +283,6 @@ fn expression(
         .map_or_else(|| parameter.value.clone(), str::to_owned))
 }
 
-/// A setup's or operation's parameters, with the ids their records carry.
 struct Named<'a> {
     source: &'a [ManufacturingParameter],
     ids: &'a Ids,
@@ -308,7 +299,6 @@ impl Named<'_> {
             .filter(|text| !text.trim().is_empty())
     }
 
-    /// The ids of the parameters a choice is read from.
     fn choice(&self, names: &[&str]) -> Vec<&str> {
         names
             .iter()
@@ -316,8 +306,6 @@ impl Named<'_> {
             .collect()
     }
 
-    /// A dimension bound to the native parameter `name`, where that
-    /// parameter states a number in the quantity `want` by its unit.
     fn dimension(&self, name: &str, want: Dim) -> Option<Value> {
         let (_, quantity) = measure(self.parameter(name)?)?;
         let id = self.ids.get(name)?;
@@ -364,9 +352,6 @@ fn literal(value: f64) -> Value {
     json!({"kind":"literal", "value":value})
 }
 
-/// The stock rule. `job_stockMode` `default` is a relative box, whose
-/// offsets `job_stockOffsetMode` `simple` states; any other stock mode, or an
-/// offset mode other than `simple`, keeps the source's mode name.
 fn stock(named: &Named<'_>, losses: &mut Vec<LossNote>) -> Option<Value> {
     let mode = named.text("job_stockMode")?;
     let mut value = json!({"kind":"native","value":mode});
@@ -394,8 +379,6 @@ fn stock(named: &Named<'_>, losses: &mut Vec<LossNote>) -> Option<Value> {
     Some(json!({"value":value, "parameters":named.choice(&read)}))
 }
 
-/// The WCS rules: `wcs_orientation_mode` `modelOrientation` is the model
-/// axes; every other mode keeps its source name.
 fn wcs(named: &Named<'_>) -> Value {
     let mut wcs = json!({});
     if let Some(mode) = named.text("wcs_origin_mode") {

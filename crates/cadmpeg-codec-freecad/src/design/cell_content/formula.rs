@@ -7,23 +7,16 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::{unit_word, Cursor, Unit};
 
-/// The most tokens of a formula the reader parses.
 // resource-cap: MAX_TOKENS = 2
 const MAX_TOKENS: usize = 1024;
 
-/// The deepest nesting of parentheses, calls, and signs the reader parses.
 // resource-cap: MAX_NESTING = 2
 pub(crate) const MAX_NESTING: usize = 64;
 
-/// The distance from an integer within which `FreeCAD` takes an exponent
-/// of a unit as that integer.
 const INTEGRAL: f64 = 1e-9;
 
-/// The magnitude below which an integral number is a Python `int`
-/// (`essentiallyInteger`, the range of a C `long`).
 const WHOLE: f64 = 9.223_372_036_854_776e18;
 
-/// A formula the reader does not parse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unparsed {
     /// `FreeCAD`'s parser also refuses the text.
@@ -32,7 +25,6 @@ pub(crate) enum Unparsed {
     Limit,
 }
 
-/// The kind of a formula's result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     Quantity(Quantity),
@@ -44,7 +36,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// The kind of a parameter that holds the result.
     pub(crate) const fn stated(self) -> Option<ValueKind> {
         match self {
             Self::Quantity(quantity) => Some(ValueKind::Quantity(quantity)),
@@ -55,7 +46,6 @@ impl Kind {
     }
 }
 
-/// A node of a parsed formula.
 #[derive(Debug)]
 pub(crate) enum Node<'a> {
     /// A number as written, with the unit that follows it.
@@ -124,7 +114,6 @@ pub(crate) enum Comparison {
 }
 
 impl Comparison {
-    /// The mark, the same in a formula and in neutral expression syntax.
     pub(crate) const fn symbol(self) -> &'static str {
         match self {
             Self::Equal => "==",
@@ -136,7 +125,6 @@ impl Comparison {
         }
     }
 
-    /// The operator whose kind rule the comparison follows.
     const fn operator(self) -> Operator {
         match self {
             Self::Equal | Self::NotEqual => Operator::Equal,
@@ -145,7 +133,6 @@ impl Comparison {
     }
 }
 
-/// The Python type of a value as `FreeCAD` hands it to an operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Python {
     /// An `int` or a `bool`.
@@ -168,13 +155,10 @@ pub(crate) enum Python {
 }
 
 impl Python {
-    /// The value is one that `FreeCAD`'s operators can refuse.
     const fn refused(self) -> bool {
         matches!(self, Self::Refused | Self::Raises | Self::Opaque)
     }
 
-    /// The type of the plain number `value`: an `int` where it is whole
-    /// (`pyFromQuantity`, `essentiallyInteger`).
     pub(crate) fn of(value: f64) -> Self {
         if value.fract() == 0.0 && value.abs() < WHOLE {
             Self::Int
@@ -184,7 +168,6 @@ impl Python {
     }
 }
 
-/// The kind of a value, and its Python type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Value {
     pub(crate) kind: Kind,
@@ -199,7 +182,6 @@ impl Value {
 
 const REAL: Kind = Kind::Quantity(Quantity::REAL);
 
-/// An argument of a call: a value, or a range of cells `from:to`.
 #[derive(Debug)]
 pub(crate) enum Argument<'a> {
     Value(Node<'a>),
@@ -212,18 +194,14 @@ pub(crate) struct CellRange<'a> {
     pub(crate) spans: [std::ops::Range<usize>; 2],
 }
 
-/// A reference to a property, or to a cell of a sheet.
 #[derive(Debug)]
 pub(crate) struct Path {
-    /// The byte range of the path in the formula.
     pub(crate) span: std::ops::Range<usize>,
     pub(crate) origin: Origin,
     pub(crate) components: Vec<String>,
-    /// The path has an indexer.
     pub(crate) indexed: bool,
 }
 
-/// Where a path starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
     /// An object name, or the formula's own object where the path has one
@@ -237,14 +215,12 @@ pub(crate) enum Origin {
     Outside,
 }
 
-/// A reference of a formula: a path, or a range of cells.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Reference<'n, 'a> {
     Path(&'n Path),
     Range(&'n CellRange<'a>),
 }
 
-/// What the references of a formula name.
 pub(crate) trait Scope {
     /// The value of the property or cell that `path` names.
     fn path(&mut self, path: &Path) -> Value;
@@ -256,7 +232,6 @@ pub(crate) trait Scope {
     fn assume_integer(&mut self);
 }
 
-/// The tree of `text`, a formula without its `=`.
 pub(crate) fn parse(text: &str) -> Result<Node<'_>, Unparsed> {
     let lexemes = lex(text)?;
     let mut parser = Parser {
@@ -284,15 +259,10 @@ pub(crate) fn parse(text: &str) -> Result<Node<'_>, Unparsed> {
 }
 
 impl<'a> Node<'a> {
-    /// The kind of the node's result.
     pub(crate) fn kind(&self, scope: &mut dyn Scope) -> Kind {
         self.value(scope).kind
     }
 
-    /// The kind of the node's result, and the Python type `FreeCAD` hands to
-    /// an operator: a plain number goes through `pyFromQuantity`, which
-    /// makes a whole dimensionless value an `int`, and every function other
-    /// than an aggregate returns a `QuantityPy`.
     pub(crate) fn value(&self, scope: &mut dyn Scope) -> Value {
         match self {
             Node::Number { text, unit: None } => Value::new(
@@ -361,9 +331,6 @@ impl<'a> Node<'a> {
         }
     }
 
-    /// The Python type of a cell whose formula is the node and whose result
-    /// is `value` (`Sheet::updateProperty`): a bool, and a dimensionless
-    /// number where it is whole, are `int` values.
     pub(crate) fn stored(&self, value: Value) -> Python {
         match value.kind {
             Kind::Boolean => Python::Int,
@@ -378,7 +345,6 @@ impl<'a> Node<'a> {
         }
     }
 
-    /// Each reference of the node, in source order.
     pub(crate) fn references(&self) -> Vec<Reference<'_, 'a>> {
         let mut found = Vec::new();
         self.collect(&mut found);
@@ -414,8 +380,6 @@ impl<'a> Node<'a> {
         }
     }
 
-    /// The value and the quantity of a number with an optional sign and unit, in
-    /// the canonical unit of the quantity.
     pub(crate) fn literal(&self) -> Option<(f64, Quantity)> {
         match self {
             Node::Number { text, unit } => {
@@ -433,7 +397,6 @@ impl<'a> Node<'a> {
         }
     }
 
-    /// The value of a node of numbers and constants only.
     pub(super) fn constant(&self) -> Option<f64> {
         match self {
             Node::Number { text, unit: None } => text.replace(',', ".").parse().ok(),
@@ -469,14 +432,6 @@ pub(super) fn unit_kind(unit: &Unit) -> Kind {
     }
 }
 
-/// `left op right` (`OperatorExpression`, `calc`, Python's number
-/// protocol). `calc` refuses a `None`, `tuple`, or `set` operand, except the
-/// right operand of a string's `%`. A bool is an `int`. `==` and `!=` give a
-/// bool for any two other values; an ordering gives a bool for two texts,
-/// two numbers of one quantity, a bool and a number, and a quantity and a
-/// plain number. A string times an `int` repeats the string. A quantity's
-/// `%` keeps its unit, and a plain number's `%` of a quantity raises. An
-/// operator of two values of known kinds whose result has no kind raises.
 fn binary(
     op: Operator,
     left: Value,
@@ -529,8 +484,6 @@ fn binary(
             _ => Kind::Unknown,
         },
     };
-    // A power of a quantity by a dimensionless value the file does not store
-    // takes its unit at run time.
     let deferred = op == Operator::Power && exponent.is_none() && right.kind == REAL;
     let python = match kind {
         Kind::Text => Python::Object,
@@ -543,9 +496,6 @@ fn binary(
     Value::new(kind, python)
 }
 
-/// The kind of a string times a plain number of Python type `python`: a
-/// string where the number is an `int`. A number of unstated value is taken
-/// as an `int`, the one value with which the formula evaluates.
 fn repeated(python: Python, scope: &mut dyn Scope) -> Kind {
     match python {
         Python::Int => Kind::Text,
@@ -559,9 +509,6 @@ fn repeated(python: Python, scope: &mut dyn Scope) -> Kind {
     }
 }
 
-/// The Python type of `left op right` for numbers (Python's number protocol):
-/// `/` gives a `float`, and `**` of `int` values a `float` for a negative
-/// exponent.
 fn arithmetic(op: Operator, left: Python, right: Python, exponent: Option<f64>) -> Python {
     let both = match (left, right) {
         (Python::Refused | Python::Raises, _) | (_, Python::Refused | Python::Raises) => {
@@ -586,7 +533,6 @@ fn arithmetic(op: Operator, left: Python, right: Python, exponent: Option<f64>) 
     }
 }
 
-/// The quantity of a number: a bool is a dimensionless `int`.
 pub(super) fn numeric(kind: Kind) -> Option<Quantity> {
     match kind {
         Kind::Quantity(quantity) => Some(quantity),
@@ -595,8 +541,6 @@ pub(super) fn numeric(kind: Kind) -> Option<Quantity> {
     }
 }
 
-/// `base ^ exponent`: the exponent is dimensionless, and with a unit it is
-/// a constant whose product with each exponent of the unit is an integer.
 pub(super) fn power(base: Quantity, exponent: Quantity, value: Option<f64>) -> Kind {
     if exponent != Quantity::REAL {
         return Kind::Unknown;
@@ -609,8 +553,6 @@ pub(super) fn power(base: Quantity, exponent: Quantity, value: Option<f64>) -> K
         .map_or(Kind::Unknown, Kind::Quantity)
 }
 
-/// Each exponent of `quantity` times `factor`, where each product is an
-/// integer.
 pub(super) fn scaled(quantity: Quantity, factor: f64) -> Option<Quantity> {
     let one = |exponent: i8| {
         let product = f64::from(exponent) * factor;
@@ -624,19 +566,12 @@ pub(super) fn scaled(quantity: Quantity, factor: f64) -> Option<Quantity> {
     ))
 }
 
-/// The functions that take each of their first three arguments as a number
-/// (`pyToQuantity`) and check its unit (`FunctionExpression::evaluate`).
 const NUMERIC: [&str; 25] = [
     "cos", "sin", "tan", "acos", "asin", "atan", "exp", "log", "log10", "sinh", "tanh", "cosh",
     "round", "trunc", "ceil", "floor", "abs", "sqrt", "cbrt", "atan2", "mod", "pow", "hypot",
     "cath", "not",
 ];
 
-/// The value of a call, by `FunctionExpression`'s unit rules: an aggregate
-/// and `count`, `and`, and `or` go through `pyFromQuantity`, `tuple` gives
-/// a tuple, and every other function returns a `QuantityPy`. A numeric
-/// function raises on an argument that is no number and on a unit it does
-/// not take.
 fn call(name: &str, args: &[Argument<'_>], scope: &mut dyn Scope) -> Value {
     const ANGLE: Kind = Kind::Quantity(Quantity::ANGLE);
     const LENGTH: Kind = Kind::Quantity(Quantity::LENGTH);
@@ -733,8 +668,6 @@ fn call(name: &str, args: &[Argument<'_>], scope: &mut dyn Scope) -> Value {
     };
     if NUMERIC.contains(&name) {
         let checked = &values[..values.len().min(3)];
-        // A power of a quantity by a dimensionless value the file does not
-        // store takes its unit at run time.
         let deferred = name == "pow"
             && value(1).kind == REAL
             && matches!(args.get(1), Some(Argument::Value(node)) if node.constant().is_none());
@@ -754,12 +687,6 @@ fn call(name: &str, args: &[Argument<'_>], scope: &mut dyn Scope) -> Value {
     Value::new(kind, python)
 }
 
-/// The value of an aggregate: the quantity its values share. It passes over
-/// a value that is no number (`pyToQuantity`) and counts a bool as a
-/// dimensionless `int`; a text, bool, or `None` cell of a range has no
-/// quantity, and `FreeCAD` raises on it, on an argument that raises, and on
-/// values of different quantities. A dimensionless `sum`, `min`, or `max` of
-/// `int` values is an `int`, and an aggregate of constants is its value.
 fn aggregate(name: &str, args: &[Argument<'_>], scope: &mut dyn Scope) -> Value {
     let raises = Value::new(Kind::Unknown, Python::Raises);
     let unknown = Value::new(Kind::Unknown, Python::Object);
@@ -814,8 +741,6 @@ fn aggregate(name: &str, args: &[Argument<'_>], scope: &mut dyn Scope) -> Value 
     Value::new(Kind::Quantity(quantity), python)
 }
 
-/// The value of `sum`, `min`, `max`, or `average` of constants
-/// (`SumCollector`, `MinCollector`, `MaxCollector`, `AverageCollector`).
 fn fold(name: &str, args: &[Argument<'_>]) -> Option<f64> {
     let values = args
         .iter()
@@ -865,8 +790,6 @@ struct Lexeme<'a> {
     end: usize,
 }
 
-/// The tokens of `text` as `FreeCAD`'s lexer reads them: the longest match,
-/// and on a tie the earlier rule.
 fn lex(text: &str) -> Result<Vec<Lexeme<'_>>, Unparsed> {
     let mut lexemes = Vec::new();
     let mut at = 0;
@@ -917,7 +840,6 @@ fn lexeme(rest: &str) -> Option<(Token<'_>, usize)> {
     }
 }
 
-/// The comparison at the start of `rest`, the longer mark first.
 fn comparison(rest: &str) -> Option<Comparison> {
     [
         Comparison::Equal,
@@ -931,7 +853,6 @@ fn comparison(rest: &str) -> Option<Comparison> {
     .find(|comparison| rest.starts_with(comparison.symbol()))
 }
 
-/// The length of a `<<…>>` string at the start of `rest`.
 fn string(rest: &str) -> Option<usize> {
     let mut chars = rest.char_indices().skip(2);
     while let Some((at, ch)) = chars.next() {
@@ -959,7 +880,6 @@ fn number(rest: &str) -> Option<(Token<'_>, usize)> {
     Some((Token::Number { text, integer }, cursor.at))
 }
 
-/// The length of `$A$1`, `$A1`, or `A$1` at the start of `rest`.
 fn cell_address(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
     let mut at = usize::from(bytes.first() == Some(&b'$'));
@@ -983,8 +903,6 @@ fn cell_address(rest: &str) -> Option<usize> {
     (digits > 0).then_some(at + digits)
 }
 
-/// A token that starts with a letter or `_`: a unit, a constant, a cell
-/// address, a function name, or an identifier.
 fn word(rest: &str) -> (Token<'_>, usize) {
     let identifier = rest
         .char_indices()
@@ -1068,7 +986,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `rule` from the current token, or no token consumed where it fails.
     fn attempt<T>(&mut self, rule: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         let at = self.at;
         let found = rule(self);
@@ -1078,7 +995,6 @@ impl<'a> Parser<'a> {
         found
     }
 
-    /// `rule` one level deeper.
     fn nested(
         &mut self,
         rule: impl FnOnce(&mut Self) -> Result<Node<'a>, Unparsed>,
@@ -1096,7 +1012,6 @@ impl<'a> Parser<'a> {
         self.nested(Self::conditional)
     }
 
-    /// `?:`, right-associative and below every other operator.
     fn conditional(&mut self) -> Result<Node<'a>, Unparsed> {
         let condition = self.binary(1)?;
         if !self.eat('?') {
@@ -1112,8 +1027,6 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// The left-associative operators by level: comparisons, then `+ -`,
-    /// then `* / %`, then `^`.
     fn binary(&mut self, level: u8) -> Result<Node<'a>, Unparsed> {
         if level > 4 {
             return self.unary();
@@ -1155,7 +1068,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// A sign binds tighter than every binary operator.
     fn unary(&mut self) -> Result<Node<'a>, Unparsed> {
         match self.peek() {
             Some(Token::Minus) => {
@@ -1203,8 +1115,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// A number with the unit that follows it, and `1' 6"`, a sum of two
-    /// numbers with `'` or `"`.
     fn number(&mut self, text: &'a str) -> Node<'a> {
         let Some((unit, bare)) = self.attempt(Self::unit_suffix) else {
             return Node::Number { text, unit: None };
@@ -1230,9 +1140,6 @@ impl<'a> Parser<'a> {
         first
     }
 
-    /// The unit after a number or a `/`: a unit word, or a parenthesized
-    /// unit expression, with integer powers. It is bare where it is a lone
-    /// `'` or `"`.
     fn unit_suffix(&mut self) -> Option<(Unit, bool)> {
         let (mut unit, mut bare) = match self.peek()? {
             Token::Unit(unit) => (unit.clone(), false),
@@ -1277,7 +1184,6 @@ impl<'a> Parser<'a> {
         Some((unit, bare))
     }
 
-    /// Units joined by `*` and `/`.
     fn unit_expression(&mut self) -> Option<Unit> {
         let mut unit = self.unit_suffix()?.0;
         loop {
@@ -1326,9 +1232,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// A path: `.prop`, `object.prop`, `doc#object.prop`, each with an
-    /// optional `.<<sub>>` sub-object, then further `.name` components and
-    /// indexers.
     fn path(&mut self) -> Result<Node<'a>, Unparsed> {
         let start = self.lexemes.get(self.at).map_or(0, |lexeme| lexeme.start);
         let mut path = Path {
@@ -1384,7 +1287,6 @@ impl<'a> Parser<'a> {
         Ok(Node::Path(path))
     }
 
-    /// The object of a path: a `<<label>>`, or a name.
     fn object(&mut self, path: &mut Path) -> Result<(), Unparsed> {
         let name = match self.peek() {
             Some(Token::Text(quoted)) => {
@@ -1401,7 +1303,6 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// A `.<<sub>>` sub-object, which the path then names.
     fn sub_object(&mut self, path: &mut Path) {
         if matches!(self.peek(), Some(Token::Text(_)))
             && matches!(self.peek_at(1), Some(Token::Symbol('.')))
@@ -1423,7 +1324,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// The text of a `<<…>>` string, with `FreeCAD`'s escapes resolved.
 fn label(quoted: &str) -> String {
     let inner = quoted
         .strip_prefix("<<")

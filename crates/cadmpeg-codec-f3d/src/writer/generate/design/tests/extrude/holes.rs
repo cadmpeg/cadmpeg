@@ -41,7 +41,6 @@ use super::{
 };
 use crate::test_support::placed_carriers::with_placed_carriers;
 
-/// `lines` (see [`planned`]) then one circle per `(center, radius)`, in cm.
 pub(super) fn with_circles<'a>(
     id: &'a cadmpeg_ir::design::ids::FeatureId,
     sketch: &'a cadmpeg_ir::design::ids::SketchId,
@@ -69,7 +68,6 @@ fn exterior(entries: Vec<LoopEntry>) -> ProfileLoop {
     }
 }
 
-/// A hole of one circle, run against its direction: traversal flag `1`.
 fn hole(curve: usize) -> ProfileLoop {
     ProfileLoop {
         exterior: false,
@@ -169,9 +167,6 @@ fn profiles_outside_one_region_are_refused() {
     }
 }
 
-/// Two loops whose boundaries cross or touch bound a region whose boundary
-/// is no loop of whole curves, so "Profile with circular holes" does not
-/// describe it.
 #[test]
 fn loops_that_cross_or_touch_are_refused() {
     const MEET: &str = "loops of its profile meet";
@@ -186,34 +181,24 @@ fn loops_that_cross_or_touch_are_refused() {
     let round = |circles: &[([f64; 2], f64)]| with_circles(&id, &sketch, &[], circles);
     let squared = |circles: &[([f64; 2], f64)]| with_circles(&id, &sketch, &square, circles);
     let cases = [
-        // Two holes that cross.
         (
             round(&[outer, ([-1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]),
             PIECE,
         ),
-        // Two holes that touch.
         (round(&[outer, ([-2.0, 0.0], 2.0), ([2.0, 0.0], 2.0)]), MEET),
-        // Two holes that touch within the tolerance.
         (
             round(&[outer, ([-2.0, 0.0], 2.0), ([2.0 + CONTACT / 2.0, 0.0], 2.0)]),
             MEET,
         ),
-        // The same hole twice.
         (round(&[outer, ([1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]), TWICE),
-        // Two holes of a square that cross.
         (squared(&[([-1.0, 0.0], 2.0), ([1.0, 0.0], 2.0)]), PIECE),
-        // A circle that touches the outer circle from inside.
         (round(&[([0.0, 0.0], 5.0), ([3.0, 0.0], 2.0)]), NESTED_MEET),
-        // A hole closer to the outer circle than the tolerance.
         (
             round(&[([0.0, 0.0], 5.0), ([3.0 - CONTACT / 2.0, 0.0], 2.0)]),
             NESTED_MEET,
         ),
-        // A hole that crosses the outer circle.
         (round(&[([0.0, 0.0], 2.0), ([1.5, 0.0], 1.0)]), SEVERAL),
-        // A hole that touches an edge of the square.
         (squared(&[([3.0, 0.0], 2.0)]), NESTED_MEET),
-        // A hole that crosses an edge of the square.
         (squared(&[([4.0, 0.0], 2.0)]), SEVERAL),
     ];
     for (index, (case, reason)) in cases.iter().enumerate() {
@@ -221,7 +206,6 @@ fn loops_that_cross_or_touch_are_refused() {
     }
 }
 
-/// The planar face of `ir` normal to z at height `z` mm.
 fn cap(ir: &CadIr, z: f64) -> FaceId {
     ir.geometry
         .faces
@@ -241,9 +225,6 @@ fn cap(ir: &CadIr, z: f64) -> FaceId {
         .expect("a cap face")
 }
 
-/// Drills a round hole of `radius` mm about `(center, z)` through the prism
-/// of `ir` from `z = 0` to `height`: a cylindrical side face whose seam is
-/// at `+x`, and an inner loop on each cap.
 fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) {
     let (bottom, top) = (cap(ir, 0.0), cap(ir, height));
     let shell = ir
@@ -322,8 +303,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
         )),
         source_object: None,
     });
-    // (coedge, loop, edge, sense, radial partner). The side face faces the
-    // axis; each cap's inner loop runs its circle opposite to the side.
     let coedges = [
         (
             "side-bottom",
@@ -415,7 +394,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
     ir.finalize();
 }
 
-/// The cube's square with a round hole of radius 2 mm at its centre.
 pub(super) fn plate() -> CadIr {
     let mut profile = square();
     profile.entity(
@@ -431,12 +409,8 @@ pub(super) fn plate() -> CadIr {
     ir
 }
 
-/// The radius of the holes of [`tube`] and [`disc`], in mm.
 const HOLE_RADIUS: f64 = 4.0;
 
-/// The solid cylinder of `cadmpeg_test_support` as `Sketch` (its bottom
-/// circle and one circle for each of `holes`) and `Extrude`, with the
-/// holes drilled through it.
 fn cylinder_with_holes(holes: &[[f64; 2]], radius: f64) -> CadIr {
     let mut profile = Source::new(
         "profile",
@@ -492,17 +466,14 @@ fn tube() -> CadIr {
     cylinder_with_holes(&[[0.0, 0.0]], HOLE_RADIUS)
 }
 
-/// The cylinder with two holes, the first written at `+x`.
 fn disc() -> CadIr {
     cylinder_with_holes(&[[5.0, 0.0], [-5.0, 0.0]], 2.0)
 }
 
-/// The decoded Extrude's one-sided blind depth, in mm.
 pub(super) fn depth(decoded: &CadIr) -> f64 {
     super::decoded_depth(decoded)
 }
 
-/// The decoded face of each side token, with its surface.
 pub(super) fn named_faces(decoded: &CadIr) -> Vec<(String, SolvedSurfaceGeometry)> {
     let native = crate::test_support::native_fixture::f3d_native(decoded);
     native
@@ -530,7 +501,6 @@ pub(super) fn named_faces(decoded: &CadIr) -> Vec<(String, SolvedSurfaceGeometry
         .collect()
 }
 
-/// The radius of the cylinder named `token`.
 fn cylinder_radius(faces: &[(String, SolvedSurfaceGeometry)], token: &str) -> f64 {
     match faces.iter().find(|(name, _)| name == token) {
         Some((_, SolvedSurfaceGeometry::Cylinder(cylinder))) => cylinder.radius().get(),
@@ -538,8 +508,6 @@ fn cylinder_radius(faces: &[(String, SolvedSurfaceGeometry)], token: &str) -> f6
     }
 }
 
-/// The token of the face that owns each sketch link's coedge, with the
-/// link's curve and sense.
 pub(super) fn links(decoded: &CadIr) -> Vec<(String, i64, Option<i64>)> {
     let native = crate::test_support::native_fixture::f3d_native(decoded);
     let mut links = native
@@ -590,9 +558,6 @@ fn a_square_with_a_round_hole_is_written_as_an_extrude() {
     let faces = named_faces(&decoded);
     assert_eq!(faces.len(), 7, "{faces:?}");
     assert!((cylinder_radius(&faces, "7") - 2.0).abs() <= TOLERANCE);
-    // The square's four lines link with their traversal flag 0 on both
-    // coedges of their start-cap edge; the hole circle with the all-ones
-    // sense, on its side face `7` and on the start cap `1`.
     let links = links(&decoded);
     let holes = links
         .iter()
@@ -673,7 +638,6 @@ fn an_extrude_that_states_another_nesting_or_the_outside_is_not_written() {
     }
 }
 
-/// The `Extrude` operation of `ir`.
 pub(super) fn extrude_of(ir: &mut CadIr) -> &mut Extrude {
     ir.design
         .features
@@ -685,8 +649,6 @@ pub(super) fn extrude_of(ir: &mut CadIr) -> &mut Extrude {
         .expect("an extrude")
 }
 
-/// Each side entry of the tracked-results table of the `Extrude` scope
-/// `scope`: its key and its curve record.
 pub(super) fn tracked_sides(
     design: &super::super::roster::Segment,
     scope: u64,
@@ -727,13 +689,8 @@ fn a_tube_names_its_outer_and_inner_cylinders_by_loop() {
     let design = segment(&bytes, "FusionDesignSegmentType1");
     let timeline = design.record(207);
     let scope = reference_at(timeline, 47);
-    // The second of the five scope references, which end before the
-    // current state at offset 327, names the profile selection `N`.
     let selection = reference_at(design.record(scope), 327 - 4 * 11);
     let regions = design.record(selection + 3);
-    // One region group of one region with two loops: the exterior circle
-    // (entry flag 0, exterior byte 1), then the hole (flag 1, byte 0), and
-    // no further region.
     assert_eq!((u32_at(regions, 32), u32_at(regions, 36)), (1, 2));
     let (outer, inner) = (u64_at(regions, 48), u64_at(regions, 93));
     assert_ne!(outer, inner);
@@ -756,8 +713,6 @@ fn a_tube_names_its_outer_and_inner_cylinders_by_loop() {
     }
     assert_eq!(u32_at(regions, 130), 0);
 
-    // Side keys 3 and 4; each curve record names its circle with the
-    // entry's secondary identity, sense 1 or all-ones, and two empty lists.
     let sides = tracked_sides(&design, scope, 2);
     let expected = [(3, outer, 1), (4, inner, u32::MAX)];
     for ((key, record), (want, primary, sense)) in sides.iter().zip(expected) {

@@ -62,10 +62,6 @@ fn a_concave_ring_keeps_its_notch() {
     assert!((area(&points, &triangles) - signed_area(&points) / 2.0).abs() < 1e-12);
 }
 
-/// The parameter-plane rings of a planar face of the STEP Tools st203-bapl
-/// sample: an outer ring and 25 holes in aligned rows, where bridges pass
-/// through other holes' corners and several meet at one vertex. The first
-/// line is the outer ring; each ring lists `u v` pairs separated by `;`.
 const PLATE_WITH_HOLES: &str = include_str!("plate_with_holes.txt");
 
 #[test]
@@ -104,8 +100,6 @@ fn holes_bridged_to_one_vertex_leave_their_area_uncovered() {
     );
 }
 
-/// Ear clipping that checks every corner from the start of the ring each
-/// time it clips.
 fn clip_rescanning(points: &[Uv], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
     let mut triangles = Vec::new();
     while ring.len() > 3 {
@@ -195,8 +189,6 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
     let mut clipped = 0;
     for case in 0..400_u32 {
         let mut points = Vec::new();
-        // Coarse grids repeat and align vertices; fine ones keep the ring
-        // simple.
         let step = [1e-9, 0.05, 0.25][usize::try_from(case % 3).unwrap()];
         let count = 4 + case % 60;
         let outer = star(
@@ -217,7 +209,6 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
             })
             .collect();
         let rings = if case % 5 == 4 {
-            // A ring through arbitrary vertices crosses itself.
             vec![(0..count)
                 .map(|_| {
                     points.push([(8.0 * random()).round(), (8.0 * random()).round()]);

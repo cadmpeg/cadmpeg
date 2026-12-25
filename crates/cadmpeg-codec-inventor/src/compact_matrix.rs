@@ -31,7 +31,6 @@ impl CompactMatrix {
         (self.value_mask, self.zero_mask)
     }
 
-    /// Constructs the matrix from masks and row-major explicit values.
     pub(crate) fn try_new(
         value_mask: u16,
         zero_mask: u16,
@@ -54,7 +53,6 @@ impl CompactMatrix {
         })
     }
 
-    /// Admits finite rows that agree with the compact encoding masks.
     pub(crate) fn try_from_rows(
         value_mask: u16,
         zero_mask: u16,
@@ -73,13 +71,10 @@ impl CompactMatrix {
         Ok(expected)
     }
 
-    /// The admitted matrix rows.
     pub(crate) fn rows(&self) -> [[f64; 4]; 4] {
         self.matrix.map(|row| row.map(FiniteReal::get))
     }
 
-    /// The placement in millimetres that the matrix states in centimetres. A
-    /// matrix whose bottom row is not `0 0 0 1` states none.
     pub(crate) fn placement(&self) -> Option<Transform> {
         Transform::from_matrix(self.rows())?.scaled_translation(PositiveReal::new(MM_PER_CM)?)
     }
@@ -121,7 +116,6 @@ impl From<CompactMatrix> for CompactMatrixWire {
     }
 }
 
-/// The assembly placement transform wire fields.
 pub(crate) mod assembly_wire {
     use super::CompactMatrix;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -132,7 +126,6 @@ pub(crate) mod assembly_wire {
         transform: [[f64; 4]; 4],
     }
 
-    /// Serializes an assembly compact matrix.
     pub(crate) fn serialize<S: Serializer>(
         matrix: &CompactMatrix,
         serializer: S,
@@ -144,7 +137,6 @@ pub(crate) mod assembly_wire {
         .serialize(serializer)
     }
 
-    /// Deserializes an assembly compact matrix.
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<CompactMatrix, D::Error> {

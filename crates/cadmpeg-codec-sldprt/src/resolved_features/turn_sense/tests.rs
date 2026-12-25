@@ -4,9 +4,6 @@ const DECLARED_LIST: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
 const LIST_TOKEN: &[u8] = &[0x52, 0x80];
 const AXIS_TOKEN: &[u8] = &[0x53, 0x80];
 
-/// An object interval: zero bytes, the turn block with `reverse` at +2 and
-/// `word` at +5, the list reference `list`, an empty list, the u32 `form`, a
-/// u32 and the axis reference.
 fn object(reverse: u8, word: u32, list: &[u8], form: u32) -> Vec<u8> {
     let mut payload = vec![0; 40];
     payload.extend([0, 0, reverse, 0, 0]);

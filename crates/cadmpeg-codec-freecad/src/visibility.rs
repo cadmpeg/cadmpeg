@@ -179,7 +179,6 @@ fn application_hidden<'p>(
         .collect()
 }
 
-/// Hides the bodies of the `Shape` of each object in `objects`.
 fn hide_shapes(
     ir: &mut CadIr,
     properties: &[PropertyRecord],

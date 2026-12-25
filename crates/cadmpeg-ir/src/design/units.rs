@@ -33,7 +33,6 @@ pub struct UnitFactor {
 }
 
 impl From<UnitSymbol> for Unit {
-    /// The unit of one symbol to the first power.
     fn from(symbol: UnitSymbol) -> Self {
         const FIRST: NonZeroI8 = match NonZeroI8::new(1) {
             Some(power) => power,
@@ -368,7 +367,6 @@ macro_rules! checked_quantity {
         impl TryFrom<f64> for $name {
             type Error = &'static str;
 
-            /// Admits a value within the quantity's domain.
             fn try_from($value: f64) -> Result<Self, Self::Error> {
                 Self::new($value).ok_or($error)
             }

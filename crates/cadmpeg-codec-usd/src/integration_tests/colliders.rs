@@ -6,7 +6,6 @@ use cadmpeg_ir::physics::{ColliderShape, PhysicsTarget};
 
 use crate::test_support::{decode, encode};
 
-/// Relative agreement of a written value with its source.
 const TOLERANCE: f64 = 1e-9;
 
 const LINK: &str = r#"#usda 1.0
@@ -132,9 +131,6 @@ fn agree(found: &ColliderShape, expected: &ColliderShape) -> bool {
     }
 }
 
-/// Each guide capsule, sphere, and cube with `PhysicsCollisionAPI` is a
-/// primitive collider of the definition of the prim that holds it, in
-/// millimetres. The cube with no collision schema stays geometry.
 #[test]
 fn guide_collision_primitives_decode_as_primitive_colliders() {
     let result = decode(LINK);
@@ -181,7 +177,6 @@ fn guide_collision_primitives_decode_as_primitive_colliders() {
         .iter()
         .zip([20.0, 30.0, 40.0])
         .all(|(found, expected)| close(found.get(), expected)));
-    // The quarter turn about z takes the box's x axis to the link's y axis.
     let rows = placement.affine_rows();
     assert!(close(rows[1][0], 1.0), "{rows:?}");
     assert_eq!(ir.geometry.bodies.len(), 1, "{:#?}", ir.geometry.bodies);
@@ -189,9 +184,6 @@ fn guide_collision_primitives_decode_as_primitive_colliders() {
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 
-/// A write puts each primitive collider under its target's prim as a guide
-/// prim with `PhysicsCollisionAPI`, and a read of the written layer gives
-/// the same shapes.
 #[test]
 fn primitive_colliders_survive_a_write() {
     let first = decode(LINK);
@@ -241,7 +233,6 @@ fn primitive_colliders_survive_a_write() {
     }
 }
 
-/// A primitive collider of a body has no prim to hold it and is reported.
 #[test]
 fn a_primitive_collider_of_a_body_is_reported() {
     let mut ir = decode(LINK).ir().clone();
@@ -263,9 +254,6 @@ fn a_primitive_collider_of_a_body_is_reported() {
     );
 }
 
-/// A primitive collider in a group that folds a `BrepArray` with its
-/// fallback mesh is a primitive collider only: it is no fallback of the
-/// B-rep and gives the body no collider.
 #[test]
 fn a_primitive_collider_beside_a_folded_brep_is_one_collider() {
     let (written, _) = encode(decode(LINK).ir());
@@ -293,8 +281,6 @@ fn a_primitive_collider_beside_a_folded_brep_is_one_collider() {
     );
 }
 
-/// A guide sphere with body schemas besides its collision schema is
-/// geometry: its rigid body and mass properties are read.
 #[test]
 fn a_guide_shape_with_body_schemas_is_read_as_geometry() {
     let layer = "#usda 1.0\ndef Xform \"Robot\"\n{\n    def Sphere \"Ball\" (\n        prepend apiSchemas = [\"PhysicsCollisionAPI\", \"PhysicsRigidBodyAPI\", \"PhysicsMassAPI\"]\n    )\n    {\n        uniform token purpose = \"guide\"\n        float physics:mass = 2\n        bool physics:kinematicEnabled = 1\n    }\n}\n";

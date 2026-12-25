@@ -26,11 +26,8 @@ use crate::design_read::relations::{
     SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchNativeOperand,
 };
 
-/// A parameter a dimension binds, its quantity, and the parameter minted
-/// for it where no tree node lists it.
 pub(super) type Binding = (ParameterId, Quantity, Option<DesignParameter>);
 
-/// The parameters minted for the reference dimensions of one sketch.
 #[derive(Default)]
 pub(super) struct Minted {
     pub(super) parameters: Vec<DesignParameter>,
@@ -46,15 +43,11 @@ impl Minted {
     }
 }
 
-/// The relations of one sketch, and the anchor of a native operand that
-/// names no entity of it.
 pub(super) struct Relations<'a> {
     pub(super) context: &'a Context<'a>,
     pub(super) owner: &'a FeatureId,
     pub(super) points: &'a CurvePoints<'a>,
-    /// The planar curve of each entity that has one.
     pub(super) curves: HashMap<&'a SketchEntityId, &'a PlanarCurve>,
-    /// The entity of each record that only one entity carries.
     pub(super) records: HashMap<&'a str, &'a SketchEntityId>,
     pub(super) at: &'a Anchor,
 }
@@ -88,11 +81,6 @@ impl SketchPlaces<Planar> for Relations<'_> {
 }
 
 impl Relations<'_> {
-    /// The statement of `constraint`, which `stated` reads with its `name`,
-    /// the parameter its value binds, and whether it is a dimension that binds
-    /// no parameter of the design. Such a dimension states the value its
-    /// parameter record stores, where the record stores one of the dimension's
-    /// quantity.
     pub(super) fn relation(
         &mut self,
         constraint: &SketchConstraint,
@@ -121,10 +109,6 @@ impl Relations<'_> {
         (statement, binding, unbound)
     }
 
-    /// The value of `constraint` in `quantity`, else in the quantity that a
-    /// native class states, else in that of the value the parameter record
-    /// stores; the parameter it binds, and whether it is a dimension that
-    /// binds none.
     fn value(
         &self,
         constraint: &SketchConstraint,
@@ -158,12 +142,6 @@ impl Relations<'_> {
         (value, Some(binding), false)
     }
 
-    /// The parameter `parameter` as a dimension of `quantity` binds it: a
-    /// parameter of the tree or one already `minted`, or, for a reference
-    /// dimension, a `Driven` parameter minted for it. The minted parameter
-    /// has the name of its parameter record where no other parameter of the
-    /// sketch's feature has it, and the value the record stores where it is
-    /// one of `quantity`.
     fn binding(
         &self,
         parameter: &ParameterId,
@@ -223,7 +201,6 @@ const NATIVE_LENGTH_DIMENSIONS: [&str; 6] = [
 ];
 const NATIVE_ANGLE_DIMENSIONS: [&str; 1] = ["sgAnglDim"];
 
-/// The quantity that the class of a native dimension states.
 fn class_quantity(kind: &Kind) -> Option<Quantity> {
     let Kind::Native { native_kind, .. } = kind else {
         return None;
@@ -242,8 +219,6 @@ pub(super) fn native_name(name: &str) -> NonBlankString {
     cadmpeg_core::nonblank_literal!("sldprt").qualify(name)
 }
 
-/// What the record of a native relation states beside its operands: its
-/// properties and flags, each under its name.
 pub(super) fn native_options(kind: &Kind) -> NativeOptions {
     let mut options = NativeOptions::new();
     let Kind::Native {
@@ -270,7 +245,6 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
     options
 }
 
-/// The native kind of each operand of `operands`, and its object index.
 pub(super) fn operand_options(operands: &[SketchNativeOperand]) -> NativeOptions {
     StoredOperand::options(
         &cadmpeg_ir::codec_id!("sldprt"),

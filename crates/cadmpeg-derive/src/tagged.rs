@@ -62,7 +62,6 @@ struct Item {
     value: Option<TokenTree>,
 }
 
-/// The generated reader of the enum in `input`, or why the derive refuses it.
 pub(super) fn derive(input: TokenStream) -> Result<String, String> {
     parse(input).map(|enumeration| expand(&enumeration))
 }
@@ -204,7 +203,6 @@ fn add_bound(param: &mut Param, bound: &str) {
     };
 }
 
-/// `text` split at each comma outside angle brackets, without empty parts.
 fn split_predicates(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0_usize;
@@ -225,7 +223,6 @@ fn split_predicates(text: &str) -> Vec<&str> {
     parts
 }
 
-/// `token` without the invisible group a `macro_rules!` fragment arrives in.
 pub(super) fn unwrapped(token: &TokenTree) -> TokenTree {
     let mut tokens = transparent(token.clone().into()).into_iter();
     match (tokens.next(), tokens.next()) {
@@ -293,7 +290,6 @@ fn items(stream: TokenStream) -> Result<Vec<Item>, String> {
     Ok(found)
 }
 
-/// The text of a string literal argument.
 fn literal(item: &Item) -> Result<String, String> {
     let refused = || {
         format!(
@@ -314,8 +310,6 @@ fn literal(item: &Item) -> Result<String, String> {
     }
 }
 
-/// Splits `tokens` at each comma outside angle brackets. With `angles`
-/// false, angle brackets are not tracked.
 pub(super) fn split(tokens: &[TokenTree], angles: bool) -> Vec<&[TokenTree]> {
     let mut parts = Vec::new();
     let mut depth = 0_usize;
@@ -342,7 +336,6 @@ pub(super) fn split(tokens: &[TokenTree], angles: bool) -> Vec<&[TokenTree]> {
     parts
 }
 
-/// The index of the `>` that closes the `<` at `tokens[open]`.
 pub(super) fn closing_angle(tokens: &[TokenTree], open: usize) -> Result<usize, String> {
     let mut depth = 0_usize;
     let mut arrow = false;
@@ -394,8 +387,6 @@ fn generics(owner: &str, tokens: &[TokenTree]) -> Result<Vec<Param>, String> {
     Ok(params)
 }
 
-/// The index of the `=` that starts a parameter's default, outside angle
-/// brackets.
 pub(super) fn default_at(tokens: &[TokenTree]) -> Option<usize> {
     let mut depth = 0_usize;
     for (index, token) in tokens.iter().enumerate() {
@@ -555,7 +546,6 @@ fn fields(owner: &str, variant: &str, stream: TokenStream) -> Result<Vec<Field>,
     Ok(found)
 }
 
-/// Whether `tokens` name the identifier `name`.
 fn mentions(tokens: &[TokenTree], name: &str) -> bool {
     tokens.iter().any(|token| match token {
         TokenTree::Ident(ident) => ident.to_string() == name,
@@ -589,7 +579,6 @@ fn arguments(params: &[&Param]) -> String {
     format!("<{}>", names.join(", "))
 }
 
-/// The expression that reads a payload through the function at `path`.
 fn reader(path: &str) -> String {
     format!(
         "({{ let mut __d = ::cadmpeg_core::tagged::payload(__text); \

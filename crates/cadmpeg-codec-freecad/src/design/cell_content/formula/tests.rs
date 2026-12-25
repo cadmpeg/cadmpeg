@@ -13,8 +13,6 @@ const LENGTH: Kind = Kind::Quantity(Quantity::LENGTH);
 const ANGLE: Kind = Kind::Quantity(Quantity::ANGLE);
 const AREA: Kind = Kind::Quantity(Quantity::AREA);
 
-/// Properties by their components joined with `.`, one range, and whether a
-/// formula took a number of unstated value as an `int`.
 #[derive(Default)]
 struct Names {
     paths: HashMap<String, Value>,
@@ -127,12 +125,9 @@ fn a_comparison_and_a_truth_value_are_bools() {
     ] {
         assert_eq!(kind_in(text, &mut scope), Kind::Boolean, "{text:?}");
     }
-    // A bool is an int in arithmetic.
     assert_eq!(kind_in("Flag + 1", &mut scope), REAL);
     assert_eq!(kind_in("-True", &mut scope), REAL);
     assert_eq!(kind_in("Flag * 2 mm", &mut scope), LENGTH);
-    // Python raises where the operands do not compare, and `FreeCAD` refuses
-    // `None`, a tuple, and an operand that raises.
     for text in [
         "<<a>> < 1",
         "1 mm < 2 °",
@@ -206,8 +201,6 @@ fn text_times_a_number_of_unstated_value_takes_it_as_an_int() {
 #[test]
 fn an_aggregate_of_constants_is_its_value() {
     let mut scope = Names::default();
-    // `average(2; 3)` is 2.5, a `float`, and Python refuses text times a
-    // `float`.
     assert_eq!(kind_in("<<a>> * average(2; 3)", &mut scope), Kind::Unknown);
     for text in [
         "<<a>> * average(2; 4)",
@@ -245,8 +238,6 @@ fn a_function_that_raises_is_refused_by_a_comparison() {
     ] {
         assert_eq!(kind_in(text, &mut scope), Kind::Unknown, "{text:?}");
     }
-    // A function of a value of unknown kind, and a power of a quantity by a
-    // number the file does not store, evaluate.
     for text in [
         "cos(30 °) == 1",
         "round(Shape) == 1",
@@ -291,7 +282,6 @@ fn an_aggregate_passes_over_a_value_that_is_no_number() {
         ("sum(Part; 2 mm)", LENGTH),
         ("sum(None; tuple(1; 2); 3 mm)", LENGTH),
         ("max(<<a>>; 2)", REAL),
-        // An argument of unknown kind, and one that raises.
         ("sum(Shape; 2 mm)", Kind::Unknown),
         ("sum(Proxy; 2 mm)", Kind::Unknown),
         ("sum(1 mm + 2 °; 3 mm)", Kind::Unknown),
@@ -299,7 +289,6 @@ fn an_aggregate_passes_over_a_value_that_is_no_number() {
     ] {
         assert_eq!(kind_in(text, &mut scope), expected, "{text:?}");
     }
-    // A Boolean, a `None`, or a raising cell of a range raises.
     scope.range = Some(vec![
         Value::new(LENGTH, Python::Object),
         Value::new(Kind::Unknown, Python::Refused),
@@ -317,7 +306,6 @@ fn a_quantitys_remainder_keeps_its_unit() {
         ("7 mm % 2", LENGTH),
         ("7 mm % 2 °", LENGTH),
         ("7 % 2", REAL),
-        // A plain number's remainder by a quantity object raises.
         ("7 % 2 mm", Kind::Unknown),
         ("2 % cos(0)", Kind::Unknown),
         ("Flag % 2 mm", Kind::Unknown),
@@ -389,7 +377,6 @@ fn a_range_takes_the_quantity_its_cells_share() {
         ..Names::default()
     };
     assert_eq!(kind_in("sum(A1:A3)", &mut scope), LENGTH);
-    // An aggregate stops at a text cell of a range.
     scope.range = Some(quantities(&[LENGTH, Kind::Text, LENGTH]));
     assert_eq!(kind_in("sum(A1:A3)", &mut scope), Kind::Unknown);
     scope.range = Some(quantities(&[LENGTH, AREA]));

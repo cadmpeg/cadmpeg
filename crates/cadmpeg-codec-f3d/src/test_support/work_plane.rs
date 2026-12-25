@@ -8,7 +8,6 @@ pub(crate) fn scope(
     scope_referencing(&[placement.record_index])
 }
 
-/// A `WorkPlane` scope whose member references name the given record indices.
 pub(crate) fn scope_referencing(
     record_indices: &[u64],
 ) -> crate::records::feature::scope::DesignParameterScope {
@@ -22,8 +21,6 @@ pub(crate) fn scope_referencing(
     )
 }
 
-/// The `WorkPlane` scope `id` of record `record_index` whose member references
-/// name `references`.
 pub(crate) fn scope_named(
     id: &str,
     record_index: u32,
@@ -40,8 +37,6 @@ pub(crate) fn scope_named(
     scope
 }
 
-/// A zeroed record of `frame_length` bytes under `class_tag`, closed by the
-/// paired header of `paired_class_tag`. Both headers name `record_index`.
 pub(crate) fn paired_record(
     frame_length: usize,
     class_tag: &[u8; 3],
@@ -58,7 +53,6 @@ pub(crate) fn paired_record(
     bytes
 }
 
-/// Write the rows of `transform` at `at`.
 pub(crate) fn write_matrix(bytes: &mut [u8], at: usize, transform: [[f64; 4]; 4]) {
     for (ordinal, value) in transform.into_iter().flatten().enumerate() {
         let at = at + ordinal * 8;
