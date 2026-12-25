@@ -751,54 +751,33 @@ fn support_deviation(
             let point = eval::decode::nurbs_curve_point_at(admission, curve, parameter)?;
             let image = match surface.solved() {
                 Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                    let seeded = match seed {
-                        Some(prev) => eval::nurbs_surface_parameter_and_point_near_point(
+                    let nearest = |start| {
+                        eval::nurbs_surface_parameter_and_point_near_point(
                             admission,
                             nurbs,
                             point.get(),
-                            Some(prev),
+                            start,
                         )
-                        .map_err(EvaluationFailure::ResourceLimit)?,
+                        .map_err(EvaluationFailure::ResourceLimit)
+                    };
+                    let miss = |found: &Option<(_, cadmpeg_ir::units::FinitePoint3)>| {
+                        found.map_or(f64::INFINITY, |(_, on)| on.get().distance(point.get()))
+                    };
+                    let mut found = match seed {
+                        Some(_) => nearest(seed)?,
                         None => None,
                     };
-                    if let Some((uv, found)) = seeded {
-                        if point.get().distance(found.get())
-                            <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
-                        {
-                            seed = Some(uv.get());
-                            found
-                        } else {
-                            let fallback = eval::nurbs_surface_parameter_and_point_near_point(
-                                admission,
-                                nurbs,
-                                point.get(),
-                                None,
-                            )
-                            .map_err(EvaluationFailure::ResourceLimit)?;
-                            let (best_uv, best_point) = match fallback {
-                                Some((f_uv, f_pt))
-                                    if point.get().distance(f_pt.get())
-                                        < point.get().distance(found.get()) =>
-                                {
-                                    (f_uv, f_pt)
-                                }
-                                _ => (uv, found),
-                            };
-                            seed = Some(best_uv.get());
-                            best_point
+                    // A seeded search can stop on another turn of the surface.
+                    if miss(&found) > cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+                    {
+                        let other = nearest(None)?;
+                        if miss(&other) < miss(&found) {
+                            found = other;
                         }
-                    } else {
-                        let (uv, found) = eval::nurbs_surface_parameter_and_point_near_point(
-                            admission,
-                            nurbs,
-                            point.get(),
-                            None,
-                        )
-                        .map_err(EvaluationFailure::ResourceLimit)?
-                        .ok_or(EvaluationFailure::NoValue)?;
-                        seed = Some(uv.get());
-                        found
                     }
+                    let (uv, on) = found.ok_or(EvaluationFailure::NoValue)?;
+                    seed = Some(uv.get());
+                    on
                 }
                 _ => {
                     let uv = eval::analytic_surface_parameters(surface, point.get())

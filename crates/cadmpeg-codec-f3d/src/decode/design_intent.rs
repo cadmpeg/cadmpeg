@@ -2666,7 +2666,8 @@ fn extend_related_design_records(
         crate::design::decode::operands::face_operand_frames::construction_operand_group_is_retained(
             scope,
             identified_groups.contains(&(stream, group.record_index))
-                || identity_member_groups.contains(&(stream, group.record_index)),
+                || identity_member_groups.contains(&(stream, group.record_index))
+                || scope.is_some_and(|scope| scope.full_rounds().is_some()),
         )
     });
     design.design_fillet_radius_groups =

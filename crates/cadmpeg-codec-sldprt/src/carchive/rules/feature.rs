@@ -6782,8 +6782,29 @@ fn empty_list_at(r: &Reader<'_>, at: usize) -> bool {
 /// `moSolidToSheetMetal_c`, `moCosmeticThread_c`: the feature, then a block
 /// that ends at the next named object.
 pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
+    if r.last_class()
+        .is_some_and(|class| &*class == "moSketchPattern_c")
+    {
+        let snapshot = r.snapshot();
+        if let Ok(value) = framedfeature_body(r, true) {
+            return Ok(value);
+        }
+        r.restore(snapshot);
+    }
+    framedfeature_body(r, false)
+}
+
+fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
-    let mut n = feature(r, &class)?;
+    let mut n = if seed_header {
+        let (count, _) = pattern::seed_head(r, &class)?;
+        r.layout_assumptions.push(
+            "sketch-driven pattern: assume the common feature-pattern seed-list header".to_owned(),
+        );
+        count
+    } else {
+        feature(r, &class)?
+    };
     let mut parts = Vec::new();
     if let Some(q) = FRAMED_IDENTITY_OWNERS
         .contains(&class.as_str())

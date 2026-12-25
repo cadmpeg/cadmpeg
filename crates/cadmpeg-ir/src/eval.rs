@@ -100,6 +100,7 @@ mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
 pub mod offset_nurbs;
+pub mod pole_box;
 mod pole_hull_bounds;
 mod polyline;
 pub(crate) mod projected_curve;
@@ -2661,7 +2662,7 @@ fn nurbs_pcurve_differential_unsettled(
     })
 }
 
-/// Return whether a point lies within `tolerance` of a nonperiodic NURBS
+/// Return whether a point lies within `tolerance` of the domain of a NURBS
 /// pcurve, using evaluated witnesses and Lipschitz-bounded interval rejection.
 ///
 /// Positive rational weights make both the homogeneous curve and its
@@ -4105,76 +4106,6 @@ fn model_curve_differential_by_id_inner(
     scratch.settle(result)
 }
 
-fn model_curve_differential_point_by_id_inner(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    curve_id: &crate::ids::CurveId,
-    parameter: f64,
-) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| {
-        let depth_guard = ModelEvaluationDepthGuard::enter(admission)
-            .map_err(EvaluationFailure::ResourceLimit)?;
-        if !parameter.is_finite() {
-            return Err(EvaluationFailure::NoValue);
-        }
-        let curve = index
-            .curves(curve_id.as_str(), admission)
-            .map_err(EvaluationFailure::from)?
-            .ok_or(EvaluationFailure::NoValue)?;
-        admission.model_step()?;
-        if !depth_guard.bind(
-            ModelEvaluationIdentity::Curve(std::ptr::from_ref(curve)),
-            admission,
-        ) {
-            return Err(EvaluationFailure::NoValue);
-        }
-        if let Some(procedural) = index
-            .procedural_curves_for_curve(curve_id.as_str(), admission)
-            .map_err(EvaluationFailure::from)?
-            .and_then(|procedurals| procedurals.first().copied())
-        {
-            match procedural.definition() {
-                ProceduralCurveDefinition::Replica { source, transform } => {
-                    return placed_point(
-                        *transform,
-                        model_curve_differential_point_by_id_inner(
-                            admission, index, source, parameter,
-                        ),
-                    );
-                }
-                ProceduralCurveDefinition::Subset(definition_payload) => {
-                    let source_parameter = subset_source_parameter(
-                        *definition_payload.parameter_range(),
-                        *definition_payload.sense(),
-                        parameter,
-                    )?;
-                    return model_curve_differential_point_by_id_inner(
-                        admission,
-                        index,
-                        definition_payload.source(),
-                        source_parameter,
-                    );
-                }
-                ProceduralCurveDefinition::Helix(helix) => {
-                    return helix_differential(helix, parameter)
-                        .map(|differential| differential.point);
-                }
-                definition => {
-                    if let (Some(offset), None) =
-                        (definition.plane_offset(), curve.geometry.read_cache())
-                    {
-                        return projected_curve::offset_point(admission, index, offset, parameter);
-                    }
-                }
-            }
-        }
-        let solved = curve.geometry.solved().ok_or(EvaluationFailure::NoValue)?;
-        crate::eval::decode::curve_point_solved(admission, solved, parameter)
-    })();
-    scratch.settle(result)
-}
-
 fn subset_source_parameter(
     interval: ParameterInterval,
     sense: bool,
@@ -4418,13 +4349,8 @@ fn model_native_extrusion_point(
         extrusion_directrix_reversed(construction.revision_form()),
     )
     .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
-    let point = model_curve_differential_point_by_id_inner(
-        admission,
-        index,
-        directrix,
-        carrier.parameter.get(),
-    )
-    .map_err(|failure| failure.map(|point| offset(point, &[(v, direction)])))?;
+    let point = model_curve_point_by_id_inner(admission, index, directrix, carrier.parameter.get())
+        .map_err(|failure| failure.map(|point| offset(point, &[(v, direction)])))?;
     admit_point(offset(point.get(), &[(v, direction)]))
 }
 
@@ -4681,7 +4607,7 @@ fn model_native_revolution_point(
     let (angle, _) = native_revolution_angle(construction, angular_parameter)?;
     let axis_origin = construction.axis_origin().get();
     let turn = Turn::new(construction.axis_direction(), angle);
-    let point = model_curve_differential_point_by_id_inner(
+    let point = model_curve_point_by_id_inner(
         admission,
         index,
         construction.directrix(),

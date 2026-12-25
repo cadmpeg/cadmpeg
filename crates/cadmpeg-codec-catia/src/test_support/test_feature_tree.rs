@@ -226,12 +226,14 @@ pub(crate) fn part_with_inline_member(body: &[u8]) -> Vec<u8> {
 pub(crate) enum Stored {
     Real(f64),
     Integer(u8),
+    Boolean(bool),
     Text(&'static str),
 }
 
 #[derive(Clone)]
 pub(crate) enum Property {
     Integer(u8),
+    MinusOne,
     Integers(Vec<u8>),
     Reals(Vec<f64>),
     Octets(Vec<u8>),
@@ -244,6 +246,7 @@ pub(crate) enum Property {
 pub(crate) struct NamedEntity {
     pub(crate) entity_id: u8,
     pub(crate) owner: u8,
+    pub(crate) flags: u8,
     pub(crate) class: &'static str,
     pub(crate) second: &'static str,
     pub(crate) fields: Vec<(&'static str, Named)>,
@@ -265,6 +268,7 @@ impl NamedEntity {
         Self {
             entity_id,
             owner: 2,
+            flags: 0x08,
             class,
             second: class,
             fields: Vec::new(),
@@ -280,6 +284,11 @@ impl NamedEntity {
 
     pub(crate) fn owned_by(mut self, owner: u8) -> Self {
         self.owner = owner;
+        self
+    }
+
+    pub(crate) fn flags(mut self, flags: u8) -> Self {
+        self.flags = flags;
         self
     }
 
@@ -389,6 +398,10 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
             value.extend([names.token(name), 0x81, 0xe8]);
             match property {
                 Property::Integer(stored) => value.extend([0x00, 0x1c, empty, 0x81 + stored]),
+                Property::MinusOne => {
+                    value.extend([0x00, 0x1c, empty]);
+                    value.extend(escaped(u32::MAX));
+                }
                 Property::Integers(stored) => {
                     let count = 0x81 + u8::try_from(stored.len()).expect("integer count");
                     value.extend([0x20, 0x1c, empty, count, 0x81]);
@@ -434,13 +447,17 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
             Some(Stored::Integer(integer)) => {
                 vec![0x84, 0x9d, 0x82, class, 0x81 + integer, 0x81, 0xdb]
             }
+            Some(Stored::Boolean(value)) => {
+                let token = if value { 0x83 } else { 0x82 };
+                vec![0x84, 0x92, 0x82, class, token, 0x81, 0xdb]
+            }
             Some(Stored::Text(text)) => {
                 vec![0x84, 0x93, 0x82, class, names.token(text), 0x81, 0xdb]
             }
         };
         entities.push(ValuedEntity {
             entity_id: u32::from(record.entity_id),
-            prefix: vec![0x00, 0x08, class, names.token(record.second)],
+            prefix: vec![0x00, record.flags, class, names.token(record.second)],
             payload,
             value,
             suffix,
