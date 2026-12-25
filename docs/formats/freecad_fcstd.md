@@ -3623,6 +3623,8 @@ rule, and the decoder reads past it:
 - `fcstd/metadata.persistence-side-entry-unresolved`: a property names an optional side entry that
   the archive directory does not list. A side entry that the decoder gives up records no such loss;
   its give-up states the loss.
+- `fcstd/container.directory-recovered`: the ZIP central directory does not read. The decoder reads
+  the members from their local headers.
 - `fcstd/element-map.string-reference-dangling`: a shape's `HasherIndex` names no document string
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 

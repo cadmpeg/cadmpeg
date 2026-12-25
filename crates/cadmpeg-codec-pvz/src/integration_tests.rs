@@ -539,13 +539,8 @@ fn an_unknown_structure_signature_is_residual_and_charged() {
 #[test]
 fn an_unreadable_central_directory_is_recovered_and_charged() {
     let bytes = stored_archive(&[("model.pvs", PVS_0304), ("model.ol", OL_09)]);
-    let central = bytes
-        .windows(4)
-        .position(|window| window == b"PK\x01\x02")
-        .unwrap();
-    let local_only = &bytes[..central];
 
-    let result = decode(local_only);
+    let result = decode(cadmpeg_test_support::zip_fixture::local_members(&bytes));
     assert_eq!(primary_dialect(&result), "pvz:pvs-0304");
     assert_eq!(
         loss_kinds(&result),
