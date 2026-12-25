@@ -11,9 +11,9 @@ use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
-use crate::history_records::AsmHistoricalTransition;
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTransition;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
 fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Option<(f64, f64)> {
     if !matches!(

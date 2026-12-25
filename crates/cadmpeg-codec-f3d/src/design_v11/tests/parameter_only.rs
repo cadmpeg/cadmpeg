@@ -61,7 +61,7 @@ fn project_in(
         let parameters = records
             .into_iter()
             .map(|record| json::from_value(record).unwrap())
-            .collect::<Vec<crate::records::parameters::DesignParameter>>();
+            .collect::<Vec<cadmpeg_f3d_native::records::parameters::DesignParameter>>();
         ir.native
             .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", &parameters)

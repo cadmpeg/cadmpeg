@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
@@ -38,8 +38,8 @@ fn group(scope_record_index: u32, record_index: u32) -> DesignConstructionOperan
 
 #[test]
 fn terminal_face_member_cannot_borrow_the_next_group_recipe_in_any_family() {
-    use crate::records::identity::{Located, ReferenceRun};
-    use crate::records::topology::construction::DesignConstructionOperandRole;
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
 
     let mut bytes = Vec::new();
     for index in [100, 100, 101, 102, 103] {
@@ -117,8 +117,12 @@ fn terminal_face_member_cannot_borrow_the_next_group_recipe_in_any_family() {
             DesignOperandRole::ROLE_0X9,
         ),
     ] {
-        let mut scope =
-            DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#50"), kind, 50);
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("{STREAM}:design-parameter-scope#50"),
+            kind,
+            50,
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.frame_length = 192;
@@ -159,7 +163,7 @@ fn terminal_face_member_cannot_borrow_the_next_group_recipe_in_any_family() {
                 assert_eq!(
                     operands
                         .iter()
-                        .map(crate::records::topology::face::DesignFaceOperand::record_index)
+                        .map(cadmpeg_f3d_native::records::topology::face::DesignFaceOperand::record_index)
                         .collect::<Vec<_>>(),
                     [200]
                 );
@@ -173,7 +177,7 @@ fn terminal_face_member_cannot_borrow_the_next_group_recipe_in_any_family() {
 
 #[test]
 fn a_pattern_face_seed_group_member_is_a_face_operand() {
-    use crate::records::identity::{Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
 
     let mut bytes = Vec::new();
     for index in [100, 100, 101, 102, 103] {
@@ -186,11 +190,12 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     indexed_header(&mut bytes, *b"306", 104);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#50"),
         DesignFeatureKind::RPattern,
         50,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![80, 90, 100]);
@@ -235,7 +240,7 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
                 .unwrap()
                 .0
                 .iter()
-                .map(crate::records::topology::face::DesignFaceOperand::record_index)
+                .map(cadmpeg_f3d_native::records::topology::face::DesignFaceOperand::record_index)
                 .collect::<Vec<_>>()
             };
             assert_eq!(operands(1), [100]);
@@ -247,8 +252,8 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
 
 #[test]
 fn a_corner_member_has_an_id_in_the_stream_of_its_group() {
-    use crate::records::identity::{Located, ReferenceRun};
-    use crate::records::topology::construction::DesignConstructionOperandRole;
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
 
     let mut bytes = Vec::new();
     for index in [100, 100, 101, 102, 103] {
@@ -261,11 +266,12 @@ fn a_corner_member_has_an_id_in_the_stream_of_its_group() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     indexed_header(&mut bytes, *b"777", 105);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#50"),
         DesignFeatureKind::Fillet,
         50,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![70, 90, 100]);
@@ -310,7 +316,10 @@ fn a_corner_member_has_an_id_in_the_stream_of_its_group() {
         let [corner] = operands.as_slice() else {
             panic!("one corner: {operands:?}");
         };
-        assert_eq!(crate::ids::native_stream(&corner.id), Some(STREAM));
+        assert_eq!(
+            cadmpeg_f3d_native::ids::native_stream(&corner.id),
+            Some(STREAM)
+        );
         assert_eq!(
             (corner.group_record_index, corner.group_member_ordinal),
             (90, 0)
@@ -343,8 +352,8 @@ fn the_two_clause_tail_is_read_for_surface_patch_and_surface_extend() {
 }
 
 fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<String>) {
-    use crate::records::identity::{Located, ReferenceRun};
-    use crate::records::topology::construction::DesignConstructionOperandRole;
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
 
     let mut bytes = Vec::new();
     let mut headers = Vec::new();
@@ -366,11 +375,12 @@ fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<S
     for index in after_recipe {
         push(&mut bytes, *index);
     }
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#50"),
         DesignFeatureKind::SurfaceUntrim,
         50,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![70, 90, 100]);
@@ -380,11 +390,12 @@ fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<S
         .unwrap();
     let mut scopes = vec![scope];
     if let Some((_, at)) = headers.iter().find(|(index, _)| *index == 500) {
-        let mut position = DesignParameterScope::empty(
+        let mut position = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#{at}"),
             DesignFeatureKind::native("Position"),
             500,
-        );
+        )
+        .unwrap();
         position
             .try_edit(|draft| {
                 draft.byte_offset = *at;

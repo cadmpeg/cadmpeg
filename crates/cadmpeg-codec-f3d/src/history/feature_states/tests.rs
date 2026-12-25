@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{last_state_in, last_states, FeatureStates, LeftState};
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::history::{delta_state, history};
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 fn scope(record: u32, state: Option<i64>) -> DesignParameterScope {
     let id = format!("{STREAM}:design-parameter-scope#{record}");
-    let mut scope = DesignParameterScope::empty(&id, DesignFeatureKind::Extrude, record);
+    let mut scope =
+        DesignParameterScope::try_empty(&id, DesignFeatureKind::Extrude, record).unwrap();
     scope
         .try_edit(|draft| draft.history_state_id = state)
         .unwrap();

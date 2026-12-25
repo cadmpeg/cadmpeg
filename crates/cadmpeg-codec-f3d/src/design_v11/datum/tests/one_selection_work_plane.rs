@@ -4,13 +4,15 @@
 use super::super::super::body::tests::Document;
 use super::super::*;
 use crate::design_v11::parameters::OwnerPlace;
-use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-use crate::records::feature::path_features::pipe::{PERSISTENT_GUID, RECIPE_GUID, SELECTION_BASE};
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::path_features::pipe::{
+    PERSISTENT_GUID, RECIPE_GUID, SELECTION_BASE,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignWorkPlaneInput, DesignWorkPlaneInputSelection, DesignWorkPlaneReference,
     DesignWorkPlaneSketchCurveInput,
 };
-use crate::records::placement_construction::PlacementReference;
+use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::NativeNameValue;
@@ -109,7 +111,9 @@ fn document(ref_type: u32, selection: Selection, table: Table, alter: Alter) -> 
         placement.fields.z_flip.value = 1;
     }
     let list = (
-        crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
+        cadmpeg_f3d_native::ids::native_stream(&scopes[0].id)
+            .unwrap()
+            .to_owned(),
         scopes[0].record_index,
     );
     let mut document = Document::new(scopes);
@@ -134,7 +138,7 @@ fn document(ref_type: u32, selection: Selection, table: Table, alter: Alter) -> 
             version,
             version_offset: 0,
             module: "Fusion".into(),
-            entities: crate::records::identity::ReferenceRun::unlocated(vec![chosen]),
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![chosen]),
         },
     )
     .unwrap()];
@@ -272,8 +276,8 @@ fn add_sketch(
     [x_axis, y_axis]: [[f64; 3]; 2],
     curve: PlanarCurve,
 ) -> SketchEntityId {
-    use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     use cadmpeg_ir::design::construction::{Construction, FrameValue};
@@ -588,7 +592,9 @@ fn add_origin_types(document: &mut Document) {
                     version: 1,
                     version_offset: 0,
                     module: module.into(),
-                    entities: crate::records::identity::ReferenceRun::unlocated(entities),
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        entities,
+                    ),
                 },
             )
             .unwrap(),
@@ -602,19 +608,22 @@ fn add_work_axis(
     origin: [f64; 3],
     displacement: [f64; 3],
 ) -> PickTarget {
-    use crate::bytes::reference_fields::ReadField;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-    use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
+    use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+    use cadmpeg_f3d_native::records::feature::work_axes::{
+        DesignWorkAxisCandidate, DesignWorkAxisConstruction,
+    };
 
     let real = |value| ReadField::Value(FiniteReal::new(value).unwrap());
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!(
             "f3d:Design/BulkStream.dat:design-parameter-scope#{}",
             identity + 1
         ),
         DesignFeatureKind::WorkAxis,
         identity + 1,
-    );
+    )
+    .unwrap();
     let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
         panic!("axis payload")
     };
@@ -643,9 +652,9 @@ fn add_work_axis(
                 version: 0,
                 version_offset: 0,
                 module: "Geometry".into(),
-                entities: crate::records::identity::ReferenceRun::unlocated(vec![u64::from(
-                    identity,
-                )]),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    u64::from(identity),
+                ]),
             },
         )
         .unwrap(),

@@ -1,18 +1,19 @@
 use crate::design::components::ComponentInserts;
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::ReferenceRun;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#30",
         DesignFeatureKind::ComponentInsert,
         30,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 385;

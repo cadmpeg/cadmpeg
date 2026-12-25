@@ -8,10 +8,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::products::ExternalDocument;
 
 use super::{message_name, PropertyJson, ReferenceFieldsJson, StringProperty, XrefTable};
-use crate::bytes::utf16::Utf16View;
 use crate::container::ContainerScan;
 use crate::layout::manifest_reference_extension_prefix as prefix;
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
 
 const FORM_DIRECT: u32 = 2;
 const FORM_INDIRECT: u32 = 1;

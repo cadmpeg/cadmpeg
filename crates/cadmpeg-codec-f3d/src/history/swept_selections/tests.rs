@@ -7,11 +7,11 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::*;
 use crate::history::extrude_target::Target;
-use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
-use crate::records::feature::scope::DesignExtrudeScope;
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::test_support::extrusion::{group, new_body, prologue};
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
+use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:scope#80";
 const GROUP: &str = "f3d:Design/BulkStream.dat:group#90";
@@ -64,7 +64,7 @@ struct Bound {
 }
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         SCOPE,
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_prologue: Some(prologue(
@@ -74,7 +74,8 @@ fn scope() -> DesignParameterScope {
             ..DesignExtrudeScope::default()
         })),
         80,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.previous_history_state_id = Some(4);

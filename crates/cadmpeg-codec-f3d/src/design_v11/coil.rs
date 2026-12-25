@@ -20,7 +20,7 @@ use cadmpeg_ir::Exactness;
 use super::body::{input, output, Source, TARGET_BODIES};
 use crate::design::datum::Frame;
 use crate::loss::F3dLossCode;
-use crate::records::feature::coil::{
+use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
 };
 

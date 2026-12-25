@@ -13,7 +13,7 @@ use cadmpeg_ir::native::NativeToken;
 
 use super::archive::{self, ClassifiedMember};
 use crate::container::{ContainerScan, F3dContainerKind};
-use crate::records::feature::scope_joint::ScopeJoint;
+use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
 
 /// The role of one archive entry in a multi-document session.
 #[derive(Debug, Clone, PartialEq, Eq)]

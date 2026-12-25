@@ -4,7 +4,7 @@
 //! records of its two states only; what the evaluations use of a state
 //! after its step outlives its records.
 
-use crate::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::topology_arenas;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};

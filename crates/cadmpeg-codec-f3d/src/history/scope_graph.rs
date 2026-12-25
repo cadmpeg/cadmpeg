@@ -6,13 +6,13 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 
 use crate::design::decode::meta::registers_other_component;
-use crate::history_records::AsmHistory;
-use crate::ids::native_stream;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::DesignComponentNamingSpace;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 
 fn bound_component(naming_spaces: &[DesignComponentNamingSpace], id: &str) -> Option<u64> {
     let mut components = naming_spaces
@@ -60,7 +60,7 @@ impl<'a> ScopeHistoryGraph<'a> {
         edge_recipes: crate::history::edge_recipe_scope::Sources<'_>,
         component_naming_spaces: &[DesignComponentNamingSpace],
         histories: &[AsmHistory],
-        timelines: &[crate::records::entity_header::DesignFeatureTimeline],
+        timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     ) -> Self {
         let binding = if histories.is_empty() {
             ScopeHistoryBinding::Absent

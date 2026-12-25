@@ -599,7 +599,7 @@ impl<'a> Reduction<'a> {
 
     fn drop_past_tags(&mut self) {
         let is_past = |record: &cadmpeg_ir::NativeRecord| {
-            crate::records::sketch_links::is_past_tag_id(record.id())
+            cadmpeg_f3d_native::records::sketch_links::is_past_tag_id(record.id())
         };
         let holds_one = self
             .ir
@@ -756,11 +756,9 @@ impl<'a> Reduction<'a> {
     }
 
     fn tolerant_use_curve_coedges(&self) -> HashSet<String> {
-        let Some(native) =
-            self.ir.native.own(self.token).and_then(|namespace| {
-                crate::native::F3dNative::load_inner(self.ctx, namespace).ok()
-            })
-        else {
+        let Some(native) = self.ir.native.own(self.token).and_then(|namespace| {
+            cadmpeg_f3d_native::native::F3dNative::load_inner(self.ctx, namespace).ok()
+        }) else {
             return HashSet::new();
         };
         native
@@ -1556,7 +1554,9 @@ impl<'a> Reduction<'a> {
                     .as_ref()
                     .and_then(Value::as_u64)
                     .and_then(|index| u32::try_from(index).ok())
-                    .map(|index| crate::ids::neutral_parameter_id_of(record.id(), index));
+                    .map(|index| {
+                        cadmpeg_f3d_native::ids::neutral_parameter_id_of(record.id(), index)
+                    });
                 (record.id().to_owned(), parameter)
             })
             .collect()
@@ -2719,7 +2719,7 @@ mod tests {
 
     #[test]
     fn each_native_arena_has_one_disposition() {
-        for arena in crate::native::F3D_ARENA_NAMES {
+        for arena in cadmpeg_f3d_native::native::F3D_ARENA_NAMES {
             let lists = [
                 SCOPE_ARENAS,
                 BREP_ARENAS,

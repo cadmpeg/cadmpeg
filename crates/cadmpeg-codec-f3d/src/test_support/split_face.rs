@@ -1,6 +1,6 @@
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::{Located, ReferenceRun};
 use crate::test_support::{lp_ascii, lp_utf16};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
 
 pub(crate) fn metadata(
     types: &[(&str, u32, &[u64])],
@@ -40,11 +40,12 @@ pub(crate) fn metadata(
 }
 
 pub(crate) fn split_face_scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::SplitFace,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 0;

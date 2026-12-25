@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
 pub(super) struct OwnerTypes<'a> {
     registered: BTreeMap<(&'a str, u64), Option<&'a SegmentTypeData>>,
@@ -12,7 +12,7 @@ pub(super) struct OwnerTypes<'a> {
 
 impl<'a> OwnerTypes<'a> {
     pub(super) fn new(
-        native: &'a crate::native::F3dNative,
+        native: &'a cadmpeg_f3d_native::native::F3dNative,
         decode: &cadmpeg_core::decode::DecodeContext<'_>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let mut registered: BTreeMap<(&str, u64), Option<&SegmentTypeData>> = BTreeMap::new();
@@ -21,7 +21,7 @@ impl<'a> OwnerTypes<'a> {
             .iter()
             .filter(|data| crate::design::decode::component_bodies::ownership_type(data))
         {
-            let Some(segment) = crate::ids::design_segment(data.id()) else {
+            let Some(segment) = cadmpeg_f3d_native::ids::design_segment(data.id()) else {
                 continue;
             };
             for entity in data.entities.values() {
@@ -46,7 +46,7 @@ impl<'a> OwnerTypes<'a> {
             .iter()
             .filter(|data| crate::design::decode::component_bodies::roster_type(data))
         {
-            let Some(segment) = crate::ids::design_segment(data.id()) else {
+            let Some(segment) = cadmpeg_f3d_native::ids::design_segment(data.id()) else {
                 continue;
             };
             for entity in data.entities.values() {
@@ -66,7 +66,7 @@ impl<'a> OwnerTypes<'a> {
         if binding.component_owner_unresolved {
             return false;
         }
-        let Some(segment) = crate::ids::design_segment(binding.id()) else {
+        let Some(segment) = cadmpeg_f3d_native::ids::design_segment(binding.id()) else {
             return false;
         };
         let lookup = |entity| {

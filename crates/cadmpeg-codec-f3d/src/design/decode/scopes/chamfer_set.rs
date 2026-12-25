@@ -10,15 +10,15 @@ use crate::design::DesignFeatureFamily;
 use crate::layout::chamfer_scope_prologue as prologue;
 use crate::layout::chamfer_set_head as head;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::chamfer_set::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::chamfer_set::{
     ChamferSetLayout, DesignChamferCornerType, DesignChamferSet, DesignChamferSetList,
     DesignChamferSetSpec,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_layout::sole;
-use crate::records::parameters::DesignParameterOwner;
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 

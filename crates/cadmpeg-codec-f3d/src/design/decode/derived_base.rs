@@ -6,17 +6,17 @@ use crate::layout::{
     derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
     derived_base_owner_reference as owner,
 };
-use crate::records::entity_header::DESIGN_MODULE_FUSION;
-use crate::records::feature::component_item::can_change_bodies;
-use crate::records::feature::derived_base::{
-    is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
-    BODY_REFERENCE_LEN, REPEAT_FROM_END, TYPE_GUID,
-};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
+use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
+    BODY_REFERENCE_LEN, REPEAT_FROM_END, TYPE_GUID,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 use std::collections::HashSet;
 
 use super::component_items::{local, names_any, registered, zeros};
@@ -34,9 +34,10 @@ pub(crate) fn mark_derived_base_owners(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&stream_entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&stream_entry.name);
         let in_stream = |scope: &DesignParameterScope| {
-            crate::ids::native_stream(&scope.id) == Some(stream.as_str()) && is_derived_base(scope)
+            cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
+                && is_derived_base(scope)
         };
         let mut stream_view = None;
         for scope in scopes.iter_mut().filter(|scope| in_stream(scope)) {
@@ -102,11 +103,11 @@ pub(crate) fn mark_derived_base_runs(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let mut unnamed = scopes
             .iter_mut()
             .filter(|scope| {
-                crate::ids::native_stream(&scope.id) == Some(stream.as_str())
+                cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
                     && is_derived_base(scope)
                     && scope.derived_base_source.is_none()
                     && scope

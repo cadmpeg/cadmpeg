@@ -3,20 +3,23 @@ use crate::history::{
     selection::bind_mirror_selection_planes, selection::historical_loop_plane,
     selection::historical_mirror_plane,
 };
-use crate::history_records::{AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalTopology};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use std::collections::HashMap;
 
 #[test]
 fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
-    use crate::history_records::AsmHistoricalPlane;
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPlane;
     use cadmpeg_ir::math::{Point3, Vector3};
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#42",
-        crate::records::feature::scope::DesignFeatureKind::Mirror,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Mirror,
         42,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -24,7 +27,8 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::Mirror(slot) = scope.payload_mut()
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Mirror(slot) =
+        scope.payload_mut()
     {
         *slot = Some(
             json::from_value(cadmpeg_core::json!({
@@ -36,7 +40,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
             .expect("mirror construction"),
         );
     }
-    let group: crate::records::topology::construction::DesignConstructionOperandGroup =
+    let group: cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:group#30", "scope_record_index": 42,
             "scope_reference_ordinal": 0, "record_index": 30, "byte_offset": 0,
@@ -48,7 +52,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
             "paired_class_tag": "261", "paired_byte_offset": 0
         }))
         .expect("mirror plane group");
-    let mut operand: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
+    let mut operand: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:operand#40", "scope_record_index": 42,
             "group_record_index": 30, "group_member_ordinal": 0, "record_index": 40,
@@ -61,7 +65,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
         .expect("mirror plane selection");
     let state = |state_id, topology, next_ref| {
         (
-            crate::history_records::AsmDeltaState {
+            cadmpeg_f3d_native::history_records::AsmDeltaState {
                 id: format!("history:state#{state_id}"),
                 parent: "history".into(),
                 byte_offset: 0,
@@ -89,17 +93,19 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
         vec![
             state(
                 2,
-                crate::history_records::AsmHistoricalTopology::default(),
+                cadmpeg_f3d_native::history_records::AsmHistoricalTopology::default(),
                 Some(1),
             ),
             state(
                 1,
-                crate::history_records::AsmHistoricalTopology {
+                cadmpeg_f3d_native::history_records::AsmHistoricalTopology {
                     faces: vec![10].into(),
-                    face_surfaces: vec![crate::history_records::AsmHistoricalCarrierBinding {
-                        entity: 10,
-                        carrier: 20,
-                    }]
+                    face_surfaces: vec![
+                        cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding {
+                            entity: 10,
+                            carrier: 20,
+                        },
+                    ]
                     .into(),
                     surface_planes: vec![AsmHistoricalPlane {
                         surface: 20,
@@ -132,7 +138,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
     let construction = scope.mirror_construction().expect("mirror construction");
     assert_eq!(
         construction.plane,
-        crate::records::feature::patterns::DesignPlane::from_parts(
+        cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                 .expect("finite plane origin"),
             cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0))
@@ -159,7 +165,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
     let construction = scope.mirror_construction().expect("mirror construction");
     assert_eq!(
         construction.plane,
-        crate::records::feature::patterns::DesignPlane::from_parts(
+        cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("finite plane origin"),
             cadmpeg_ir::units::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0))
@@ -170,7 +176,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
 
 #[test]
 fn historical_loop_plane_requires_coincident_axis_bearing_curves() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalOptionalCarrierBinding,
         AsmHistoricalRelation, AsmHistoricalTopology,
     };
@@ -237,7 +243,7 @@ fn historical_loop_plane_requires_coincident_axis_bearing_curves() {
 
 #[test]
 fn historical_mirror_plane_requires_one_exact_plane_in_the_selected_state() {
-    use crate::history_records::AsmHistoricalPlane;
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPlane;
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let topology = || AsmHistoricalTopology {
@@ -286,9 +292,9 @@ fn historical_mirror_plane_requires_one_exact_plane_in_the_selected_state() {
         )
     };
     let candidate =
-        crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
+        cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionFaceCandidate {
             history_id: "history".into(),
-            historical: crate::records::topology::fillet::HistoricalBinding {
+            historical: cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding {
                 kind: AsmHistoricalEntityKind::Face,
                 entity_ref: 69,
                 state_ids: vec![2, 1],
@@ -338,7 +344,7 @@ fn historical_mirror_plane_requires_one_exact_plane_in_the_selected_state() {
         .push(duplicate);
     assert_eq!(
         history.check_transitions(),
-        Err(crate::history_records::AsmTransitionError::UnsortedFamily)
+        Err(cadmpeg_f3d_native::history_records::AsmTransitionError::UnsortedFamily)
     );
     assert!(historical_mirror_plane(&candidate, 1, &[history]).is_none());
 }
@@ -347,7 +353,7 @@ fn bound_mirror_plane(
     primary_identity: u64,
     persistent_identity: Option<u64>,
     face: i64,
-) -> Option<crate::records::feature::patterns::DesignPlane> {
+) -> Option<cadmpeg_f3d_native::records::feature::patterns::DesignPlane> {
     bound_mirror_plane_with(
         primary_identity,
         persistent_identity,
@@ -360,8 +366,8 @@ fn bound_mirror_plane_with(
     primary_identity: u64,
     persistent_identity: Option<u64>,
     face: i64,
-    design_types: &[crate::records::entity_header::SegmentType],
-) -> Option<crate::records::feature::patterns::DesignPlane> {
+    design_types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
+) -> Option<cadmpeg_f3d_native::records::feature::patterns::DesignPlane> {
     bound_mirror_plane_in(
         primary_identity,
         persistent_identity,
@@ -375,9 +381,9 @@ fn bound_mirror_plane_in(
     primary_identity: u64,
     persistent_identity: Option<u64>,
     face: i64,
-    design_types: &[crate::records::entity_header::SegmentType],
+    design_types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
     stored_previous: bool,
-) -> Option<crate::records::feature::patterns::DesignPlane> {
+) -> Option<cadmpeg_f3d_native::records::feature::patterns::DesignPlane> {
     bound_mirror_plane_with_history_count(
         primary_identity,
         persistent_identity,
@@ -392,17 +398,18 @@ fn bound_mirror_plane_with_history_count(
     primary_identity: u64,
     persistent_identity: Option<u64>,
     face: i64,
-    design_types: &[crate::records::entity_header::SegmentType],
+    design_types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
     stored_previous: bool,
     history_count: usize,
-) -> Option<crate::records::feature::patterns::DesignPlane> {
-    use crate::history_records::AsmHistoricalPlane;
+) -> Option<cadmpeg_f3d_native::records::feature::patterns::DesignPlane> {
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPlane;
     use cadmpeg_ir::math::{Point3, Vector3};
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#42",
-        crate::records::feature::scope::DesignFeatureKind::Mirror,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Mirror,
         42,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(2);
@@ -410,7 +417,8 @@ fn bound_mirror_plane_with_history_count(
             draft.layout_fixture_tail();
         })
         .unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::Mirror(slot) = scope.payload_mut()
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Mirror(slot) =
+        scope.payload_mut()
     {
         *slot = Some(
             json::from_value(cadmpeg_core::json!({
@@ -422,7 +430,7 @@ fn bound_mirror_plane_with_history_count(
             .expect("mirror construction"),
         );
     }
-    let group: crate::records::topology::construction::DesignConstructionOperandGroup =
+    let group: cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:group#30", "scope_record_index": 42,
             "scope_reference_ordinal": 0, "record_index": 30, "byte_offset": 0,
@@ -434,7 +442,7 @@ fn bound_mirror_plane_with_history_count(
             "paired_class_tag": "261", "paired_byte_offset": 0
         }))
         .expect("mirror plane group");
-    let operand: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
+    let operand: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:operand#40", "scope_record_index": 42,
             "group_record_index": 30, "group_member_ordinal": 0, "record_index": 40,
@@ -448,7 +456,7 @@ fn bound_mirror_plane_with_history_count(
     let identities = persistent_identity
         .map(|local_id| {
             json::from_value::<
-                crate::records::topology::construction::DesignConstructionOperandIdentity,
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity,
             >(cadmpeg_core::json!({
                 "id": "f3d:Design/BulkStream.dat:operand-identity#50",
                 "group_record_index": 30,
@@ -568,7 +576,7 @@ fn a_mirror_plane_stays_unresolved_on_a_conflicting_registration_in_both_row_ord
 fn an_origin_plane_identity_keeps_its_plane_when_an_asm_face_shares_it() {
     use cadmpeg_ir::math::{Point3, Vector3};
     let plane = |origin, normal| {
-        crate::records::feature::patterns::DesignPlane::from_parts(
+        cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
             cadmpeg_ir::units::FinitePoint3::new(origin).expect("finite plane origin"),
             cadmpeg_ir::units::FiniteVector3::new(normal).expect("finite plane normal"),
         )
@@ -596,7 +604,7 @@ fn an_origin_plane_identity_keeps_its_plane_when_an_asm_face_shares_it() {
 
 #[test]
 fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane() {
-    use crate::records::feature::mirror::DesignMirrorPlaneFaceDefect;
+    use cadmpeg_f3d_native::records::feature::mirror::DesignMirrorPlaneFaceDefect;
 
     #[derive(Clone, Copy)]
     enum Surface {
@@ -616,10 +624,12 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
             construction["plane_scope_record_index"] = cadmpeg_core::json!(7);
             construction["plane_reference_offset"] = cadmpeg_core::json!(0);
         }
-        json::from_value::<crate::records::feature::mirror::DesignMirrorConstruction>(construction)
-            .expect("mirror construction")
+        json::from_value::<cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction>(
+            construction,
+        )
+        .expect("mirror construction")
     };
-    let group: crate::records::topology::construction::DesignConstructionOperandGroup =
+    let group: cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:group#30", "scope_record_index": 42,
             "scope_reference_ordinal": 0, "record_index": 30, "byte_offset": 0,
@@ -645,7 +655,7 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
             }]
             .into(),
             surface_planes: if matches!(surface, Surface::Plane) {
-                vec![crate::history_records::AsmHistoricalPlane {
+                vec![cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
                     surface: 20,
                     origin: cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
                     normal: cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -655,10 +665,12 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
                 Vec::new().into()
             },
             surface_radii: if matches!(surface, Surface::Cylinder) {
-                vec![crate::history_records::AsmHistoricalSurfaceRadius {
-                    surface: 20,
-                    radius: 2.0,
-                }]
+                vec![
+                    cadmpeg_f3d_native::history_records::AsmHistoricalSurfaceRadius {
+                        surface: 20,
+                        radius: 2.0,
+                    },
+                ]
                 .into()
             } else {
                 Vec::new().into()
@@ -700,13 +712,15 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
         )
     };
     let bound = |primary_identity: u64,
-                 histories: &[crate::history_records::AsmHistory],
+                 histories: &[cadmpeg_f3d_native::history_records::AsmHistory],
                  proven_plane_scope: bool| {
-        let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:scope#42",
-            crate::records::feature::scope::DesignFeatureKind::Mirror,
-            42,
-        );
+        let mut scope =
+            cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+                "f3d:Design/BulkStream.dat:scope#42",
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Mirror,
+                42,
+            )
+            .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(2);
@@ -714,12 +728,12 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        if let crate::records::feature::scope::DesignScopePayloadMut::Mirror(slot) =
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Mirror(slot) =
             scope.payload_mut()
         {
             *slot = Some(construction(proven_plane_scope));
         }
-        let operand: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
+        let operand: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
             json::from_value(cadmpeg_core::json!({
                 "id": "f3d:Design/BulkStream.dat:operand#40", "scope_record_index": 42,
                 "group_record_index": 30, "group_member_ordinal": 0, "record_index": 40,
@@ -860,7 +874,7 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
             })
             .collect(),
     );
-    let group: crate::records::topology::construction::DesignConstructionOperandGroup =
+    let group: cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:group#30", "scope_record_index": 42,
             "scope_reference_ordinal": 0, "record_index": 30, "byte_offset": 0,
@@ -872,12 +886,15 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
             "paired_class_tag": "261", "paired_byte_offset": 0
         }))
         .expect("mirror plane group");
-    let bound = |types: Vec<crate::records::entity_header::SegmentType>, plane_scope: u32| {
-        let mut mirror = crate::records::feature::scope::DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:scope#42",
-            crate::records::feature::scope::DesignFeatureKind::Mirror,
-            42,
-        );
+    let bound = |types: Vec<cadmpeg_f3d_native::records::entity_header::SegmentType>,
+                 plane_scope: u32| {
+        let mut mirror =
+            cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+                "f3d:Design/BulkStream.dat:scope#42",
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Mirror,
+                42,
+            )
+            .unwrap();
         mirror
             .try_edit(|draft| {
                 draft.history_state_id = Some(2);
@@ -885,7 +902,7 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        if let crate::records::feature::scope::DesignScopePayloadMut::Mirror(slot) =
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Mirror(slot) =
             mirror.payload_mut()
         {
             *slot = Some({
@@ -902,31 +919,35 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
                 json::from_value(construction).expect("mirror construction")
             });
         }
-        let mut work_plane = crate::records::feature::scope::DesignParameterScope::empty(
-            &format!("f3d:Design/BulkStream.dat:scope#{plane_scope}"),
-            crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-            plane_scope,
-        );
-        if let crate::records::feature::scope::DesignScopePayloadMut::WorkPlane(slot) =
+        let mut work_plane =
+            cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+                &format!("f3d:Design/BulkStream.dat:scope#{plane_scope}"),
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane,
+                plane_scope,
+            )
+            .unwrap();
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::WorkPlane(slot) =
             work_plane.payload_mut()
         {
-            *slot = Some(crate::records::feature::scope::DesignWorkPlaneTransform {
-                work_plane_transform: [
-                    [0.0, 0.0, 1.0, 0.5],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [-1.0, 0.0, 0.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-                .try_into()
-                .unwrap(),
-                work_plane_transform_offset: 0,
-                reference: None,
-                work_plane_construction: None,
-                input_selections: None,
-                work_plane_entity: None,
-            });
+            *slot = Some(
+                cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneTransform {
+                    work_plane_transform: [
+                        [0.0, 0.0, 1.0, 0.5],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [-1.0, 0.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ]
+                    .try_into()
+                    .unwrap(),
+                    work_plane_transform_offset: 0,
+                    reference: None,
+                    work_plane_construction: None,
+                    input_selections: None,
+                    work_plane_entity: None,
+                },
+            );
         }
-        let operand: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
+        let operand: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
             json::from_value(cadmpeg_core::json!({
                 "id": "f3d:Design/BulkStream.dat:operand#40", "scope_record_index": 42,
                 "group_record_index": 30, "group_member_ordinal": 0, "record_index": 40,
@@ -1001,7 +1022,9 @@ fn a_construction_plane_scope_excludes_an_assumed_scope_and_a_different_plane_re
         for (key, value) in extra.as_object().unwrap() {
             construction[key] = value.clone();
         }
-        json::from_value::<crate::records::feature::mirror::DesignMirrorConstruction>(construction)
+        json::from_value::<cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction>(
+            construction,
+        )
     };
     assert!(construction(cadmpeg_core::json!({})).is_ok());
     assert!(construction(cadmpeg_core::json!({
@@ -1053,7 +1076,7 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
             })
             .collect(),
     );
-    let group: crate::records::topology::construction::DesignConstructionOperandGroup =
+    let group: cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:group#100", "scope_record_index": 42,
             "scope_reference_ordinal": 0, "record_index": 100, "byte_offset": 0,
@@ -1065,7 +1088,7 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
             "paired_class_tag": "261", "paired_byte_offset": 0
         }))
         .expect("mirror plane group");
-    let operand: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
+    let operand: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
         json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:operand#110", "scope_record_index": 42,
             "group_record_index": 100, "group_member_ordinal": 0, "record_index": 110,
@@ -1079,11 +1102,13 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
     let plane = |recipe_program_offset: u64| {
         let mut face = crate::test_support::history::bounded_face_operand(Vec::new());
         face.recipe_program_offset = recipe_program_offset;
-        let mut mirror = crate::records::feature::scope::DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:scope#42",
-            crate::records::feature::scope::DesignFeatureKind::Mirror,
-            42,
-        );
+        let mut mirror =
+            cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+                "f3d:Design/BulkStream.dat:scope#42",
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Mirror,
+                42,
+            )
+            .unwrap();
         mirror
             .try_edit(|draft| {
                 draft.history_state_id = Some(2);
@@ -1091,7 +1116,7 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        if let crate::records::feature::scope::DesignScopePayloadMut::Mirror(slot) =
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Mirror(slot) =
             mirror.payload_mut()
         {
             *slot = Some(
@@ -1139,7 +1164,7 @@ fn origin_mirror_planes_do_not_require_a_unique_history_pair() {
         (43, Vector3::new(0.0, 1.0, 0.0)),
         (44, Vector3::new(1.0, 0.0, 0.0)),
     ] {
-        let expected = crate::records::feature::patterns::DesignPlane::from_parts(
+        let expected = cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
             FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             FiniteVector3::new(normal).unwrap(),
         )

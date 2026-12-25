@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edge that a constant-radius blend face replaces.
 
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::{unique_rows, KeyedRows};
-use crate::history_records::surface_rows::StateRows;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, KeyedRows};
+use cadmpeg_f3d_native::history_records::surface_rows::StateRows;
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalTopology,
 };

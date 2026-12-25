@@ -11,10 +11,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::brep_source::{historical_brep_source, sole_history};
 use crate::design::decode::scope_tables::PersistentIdentities;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::states::StateLookup;
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::states::StateLookup;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 struct Ages {
     states: FastMap<i64, usize>,
@@ -82,7 +82,7 @@ pub(crate) fn bind(
     let mut open = Vec::<(usize, i64, Vec<usize>)>::new();
     for (index, scope) in scopes.iter().enumerate() {
         let (Some(stream), Some(state)) = (
-            crate::ids::native_stream(&scope.id),
+            cadmpeg_f3d_native::ids::native_stream(&scope.id),
             scope.history_state_id(),
         ) else {
             continue;
@@ -90,11 +90,13 @@ pub(crate) fn bind(
         let Some(identities) = owned.get(&(stream, scope.record_index)) else {
             continue;
         };
-        let document = crate::ids::document_prefix(&scope.id);
+        let document = cadmpeg_f3d_native::ids::document_prefix(&scope.id);
         let candidates = lookup
             .candidates(state, scope.previous_history_state_id())
             .into_iter()
-            .filter(|&history| crate::ids::document_prefix(&histories[history].id) == document)
+            .filter(|&history| {
+                cadmpeg_f3d_native::ids::document_prefix(&histories[history].id) == document
+            })
             .collect::<Vec<_>>();
         if candidates.len() < 2 {
             continue;
@@ -148,11 +150,11 @@ pub(crate) fn history<'h>(
     histories: impl IntoIterator<Item = &'h AsmHistory>,
 ) -> Option<&'h AsmHistory> {
     let source = scope.identity_history.as_deref()?;
-    let document = crate::ids::document_prefix(&scope.id);
+    let document = cadmpeg_f3d_native::ids::document_prefix(&scope.id);
     sole_history(
         histories
             .into_iter()
-            .filter(|history| crate::ids::document_prefix(&history.id) == document),
+            .filter(|history| cadmpeg_f3d_native::ids::document_prefix(&history.id) == document),
         |held| held == source,
     )
 }

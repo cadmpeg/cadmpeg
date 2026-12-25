@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{body_link_groups, persistent_subentity_tags, Brep};
-use crate::records::recipes::CreationTimestamp;
-use crate::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink};
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::recipes::CreationTimestamp;
+use cadmpeg_f3d_native::records::sketch_links::{
+    PersistentDesignLink, PersistentSubentityTag, SketchCurveLink,
+};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::ids::{FaceId, RegionId};
@@ -170,7 +172,7 @@ fn brep_qualification_rewrites_owned_ids_and_cross_references() {
 
             body_native_keys: vec![BodyNativeKey {
                 source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                    crate::ids::ID_FORMAT,
+                    cadmpeg_f3d_native::ids::ID_FORMAT,
                 ),
                 body,
                 record_index: 1,
@@ -190,7 +192,7 @@ fn brep_qualification_rewrites_owned_ids_and_cross_references() {
         ..Brep::default()
     };
 
-    with_context(|ctx| brep.qualify_ids(ctx, crate::ids::ID_FORMAT, "source"))
+    with_context(|ctx| brep.qualify_ids(ctx, cadmpeg_f3d_native::ids::ID_FORMAT, "source"))
         .expect("qualify BREP");
 
     let qualified = BodyId::mint("f3d:brep/source/brep:entity#1").expect("identity grammar");
@@ -228,7 +230,7 @@ fn body_key_retention_keeps_only_the_selected_connected_graph() {
     };
     let native_key = |index, key| BodyNativeKey {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-            crate::ids::ID_FORMAT,
+            cadmpeg_f3d_native::ids::ID_FORMAT,
         ),
         body: BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
         record_index: index,
@@ -295,7 +297,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
     };
     let native_key = |index, key| BodyNativeKey {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-            crate::ids::ID_FORMAT,
+            cadmpeg_f3d_native::ids::ID_FORMAT,
         ),
         body: BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
         record_index: index,
@@ -390,7 +392,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 unix_microseconds: cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap(),
             },
         ],
-        sketch_region_bodies_omitted: 0,
+        sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
         ordinal_blobs: std::collections::BTreeSet::new(),
     };
 
@@ -575,7 +577,7 @@ fn sketch_region_brep(bodies: &[RegionBody], key: Option<u64>) -> Brep {
         }
         asm.body_native_keys.push(BodyNativeKey {
             source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
+                cadmpeg_f3d_native::ids::ID_FORMAT,
             ),
             body: BodyId::mint(body).unwrap(),
             record_index: ordinal + 1,
@@ -611,10 +613,9 @@ fn a_body_with_an_ordinary_lump_beside_a_sketch_region_is_a_model_body() {
         for region in &mut brep.asm.regions {
             region.body = body.clone();
         }
-        assert_eq!(
-            with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0)).unwrap(),
-            0
-        );
+        assert!(with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0))
+            .unwrap()
+            .is_empty());
         assert_eq!(brep.asm.bodies.len(), 1);
     }
 }

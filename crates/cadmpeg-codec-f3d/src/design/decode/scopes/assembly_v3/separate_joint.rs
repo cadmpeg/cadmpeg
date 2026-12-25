@@ -9,7 +9,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 
 use super::{parse, valid_alignment, version, TYPE_GUID};
-use crate::bytes::typed_local_reference_target;
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
@@ -18,17 +17,18 @@ use crate::design::decode::scopes::as_built_joint_code::{
 };
 use crate::design::decode::scopes::assembly_operand_paths::exact_assembly_operand_paths;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly::{
+use cadmpeg_f3d_native::bytes::typed_local_reference_target;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandPath,
     DesignAssemblyOperandQualifier,
 };
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::Located;
-use crate::records::mesh::DesignOccurrenceKey;
-use crate::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 pub(super) const JOINT_VERSION: u32 = 5;
 

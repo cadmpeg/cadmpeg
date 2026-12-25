@@ -9,15 +9,15 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use crate::design::decode::sketch::bind_sketch_graph;
 use crate::design::decode::sketch::parse_sketch_placement_candidates;
 use crate::design::sketch_project::SketchProjectInputs;
-use crate::records::entity_header::DesignEntityHeader;
-use crate::records::entity_header::DESIGN_MODULE_SKETCH;
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_geometry::SketchPoint;
-use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_ascii;
 use crate::test_support::push_marked_reference;
 use crate::test_support::write_indexed_header;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -25,9 +25,9 @@ use cadmpeg_ir::math::Vector3;
 fn tested_bind_sketch_graph(
     entities: &[DesignEntityHeader],
     points: &mut [SketchPoint],
-    curves: &mut [crate::records::sketch_geometry::SketchCurveIdentity],
-    surfaces: &mut [crate::records::sketch_geometry::SketchSurface],
-    relations: &mut [crate::records::sketch_relations::SketchRelation],
+    curves: &mut [cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity],
+    surfaces: &mut [cadmpeg_f3d_native::records::sketch_geometry::SketchSurface],
+    relations: &mut [cadmpeg_f3d_native::records::sketch_relations::SketchRelation],
 ) -> Result<(), cadmpeg_core::CodecError> {
     bind_sketch_graph(
         entities,
@@ -43,7 +43,7 @@ fn tested_parse_sketch_member_run(
     bytes: &[u8],
     from: usize,
     entity_suffix: u64,
-) -> Vec<crate::records::identity::Located<u32>> {
+) -> Vec<cadmpeg_f3d_native::records::identity::Located<u32>> {
     crate::design::decode::sketch::parse_sketch_member_run(bytes, from, entity_suffix)
 }
 
@@ -57,7 +57,7 @@ fn candidates(
     parse_sketch_placement_candidates(
         bytes,
         scope_record_index,
-        &crate::records::identity::DesignEntityId::try_from(entity_id.to_owned())
+        &cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(entity_id.to_owned())
             .expect("valid entity ID"),
         record_index,
         &records,
@@ -106,7 +106,7 @@ fn sketch_placement_decodes_compact_identity_and_explicit_affine_frame() {
     assert_eq!(compact[0].frame_length(), 201);
     assert_eq!(
         *compact[0].transform(),
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows()
+        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows()
     );
     assert_eq!(compact[0].transform_offset(), None);
 
@@ -143,14 +143,16 @@ fn sketch_placement_decodes_compact_identity_and_explicit_affine_frame() {
 
 #[test]
 fn entity_genesis_placement_origin_scales_to_neutral_units() {
-    let placement = |form: fn(
-        crate::records::sketch_placement::SketchPlacementMatrix,
-    ) -> crate::records::sketch_placement::DesignSketchFrameForm| {
-        DesignSketchPlacement {
-            frame: crate::records::sketch_placement::DesignSketchFrame::new(
+    let placement =
+        |form: fn(
+            cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
+        )
+            -> cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm| {
+            DesignSketchPlacement {
+            frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
                 0,
                 form(
-                    crate::records::sketch_placement::SketchPlacementMatrix::try_from([
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::try_from([
                         [0.0, 0.0, 1.0, 26.0],
                         [1.0, 0.0, 0.0, 0.0],
                         [0.0, 1.0, 0.0, 0.0],
@@ -163,36 +165,36 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
 
             id: "f3d:native:design-sketch-placement#0".into(),
             scope_record_index: Some(10),
-            entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
+            entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from("0_100".to_owned())
                 .expect("valid entity ID"),
 
             visibility: None,
             display_name: None,
 
-            class_tag: crate::records::references::DesignClassTag::try_from("293".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("293".to_owned())
                 .unwrap(),
             record_index: 11,
 
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "261".to_owned(),
             )
             .unwrap(),
         }
-    };
-    let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+        };
+    let point = SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
         id: "f3d:native:sketch-point#0".into(),
         record_index: 20,
         owner_reference: Some(100),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
         byte_offset: 0,
         coordinate_offset: 141,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
             incident_curves: Vec::new(),
         },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            20,
-            crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+            std::num::NonZeroU64::new(20).unwrap(),
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
             Some(2),
             0.0,
         ),
@@ -206,7 +208,9 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
     identityless_point.coordinate_offset = 33;
     identityless_point
         .try_set_record_form(
-            crate::records::sketch_geometry::SketchPointRecordForm::Version0 { flag: false },
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::Version0 {
+                flag: false,
+            },
         )
         .unwrap();
 
@@ -215,7 +219,7 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
             decode_ctx,
             &SketchProjectInputs::new(
                 &[placement(
-                    crate::records::sketch_placement::DesignSketchFrameForm::ScopeGenesisExplicit,
+                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeGenesisExplicit,
                 )],
                 &[point.clone(), identityless_point],
                 &[],
@@ -241,7 +245,7 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
     ));
     assert_eq!(
         entities[1].id().clone(),
-        crate::ids::neutral_sketch_record_id(&sketches[0].id, 21)
+        cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketches[0].id, 21)
     );
 
     let (sketches, _) = crate::test_support::with_decode_context(|decode_ctx| {
@@ -249,7 +253,7 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
             decode_ctx,
             &SketchProjectInputs::new(
                 &[placement(
-                    crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit,
+                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit,
                 )],
                 &[point],
                 &[],
@@ -531,17 +535,25 @@ fn sketch_graph_header(suffix: u64, members: Vec<u32>) -> DesignEntityHeader {
         id: format!("f3d:native:design-entity-header#{suffix}"),
         byte_offset: suffix,
 
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{suffix}"))
-            .expect("valid entity ID"),
-        class_tag: crate::records::references::DesignClassTag::try_from("281".to_owned()).unwrap(),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+            "0_{suffix}"
+        ))
+        .expect("valid entity ID"),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "281".to_owned(),
+        )
+        .unwrap(),
         optional_slot_present: false,
-        registration: crate::records::entity_header::DesignEntityRegistration::new(
+        registration: cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
             Some(DESIGN_MODULE_SKETCH.to_owned()),
             None,
-            crate::records::identity::ReferenceRun::located(
+            cadmpeg_f3d_native::records::identity::ReferenceRun::located(
                 members
                     .into_iter()
-                    .map(|value| crate::records::identity::Located { value, offset: 0 })
+                    .map(|value| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: 0,
+                    })
                     .collect(),
             ),
         )
@@ -550,13 +562,15 @@ fn sketch_graph_header(suffix: u64, members: Vec<u32>) -> DesignEntityHeader {
 }
 
 fn sketch_graph_point(record_index: u32) -> SketchPoint {
-    SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
-        byte_offset: u64::from(record_index),
-        ..crate::design::test_support::sketch_point_draft(
-            format!("f3d:native:sketch-point#{record_index}"),
-            record_index,
-        )
-    })
+    SketchPoint::try_from(
+        cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
+            byte_offset: u64::from(record_index),
+            ..crate::design::test_support::sketch_point_draft(
+                format!("f3d:native:sketch-point#{record_index}"),
+                record_index,
+            )
+        },
+    )
     .unwrap()
 }
 
@@ -595,7 +609,7 @@ fn sketch_member_run_backfills_relation_free_owners() {
         vec![99, 20, 21]
             .into_iter()
             .zip(member_offsets)
-            .map(|(value, offset)| crate::records::identity::Located { value, offset })
+            .map(|(value, offset)| cadmpeg_f3d_native::records::identity::Located { value, offset })
             .collect::<Vec<_>>()
     );
     assert_eq!(tested_parse_sketch_member_run(&bytes, 0, 101), vec![]);
@@ -843,7 +857,8 @@ fn null_reference_compact_sketch_head_supplies_identity_placement() {
     bytes.extend_from_slice(&[1, 0, 0]);
     header(&mut bytes, b"283", 201);
     let entity =
-        crate::records::identity::DesignEntityId::try_from("Sketch_100".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::identity::DesignEntityId::try_from("Sketch_100".to_owned())
+            .unwrap();
     let parse = |bytes: &[u8]| {
         let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
         crate::design::decode::sketch::parse_member_run_head_placement(bytes, 0, &entity, &records)
@@ -883,7 +898,7 @@ fn null_reference_compact_sketch_head_supplies_identity_placement() {
 }
 
 fn foot_origin_test_placement() -> DesignSketchPlacement {
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, SketchPlacementMatrix,
     };
     let rows = [
@@ -900,14 +915,21 @@ fn foot_origin_test_placement() -> DesignSketchPlacement {
         .unwrap(),
         id: "f3d:native:design-sketch-placement#0".into(),
         scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_100".to_owned(),
+        )
+        .expect("valid entity ID"),
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("293".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "293".to_owned(),
+        )
+        .unwrap(),
         record_index: 11,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("261".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "261".to_owned(),
+        )
+        .unwrap(),
     }
 }
 

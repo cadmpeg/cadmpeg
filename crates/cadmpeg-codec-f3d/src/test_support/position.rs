@@ -1,7 +1,7 @@
 use crate::design::decode::scopes::position::TYPE_GUID;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 pub(crate) const OCCURRENCE_KEY: &str = "11111111-2222-4333-8444-555555555555";
 
@@ -39,11 +39,12 @@ pub(crate) fn fixture(
     bytes.resize(tail + 72, 0);
     bytes[tail + 30..tail + 34].copy_from_slice(&u32::MAX.to_le_bytes());
     super::indexed_header(&mut bytes, *b"258", 500);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::native("Position"),
         500,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.class_tag = "257".to_owned().try_into().unwrap();
@@ -117,7 +118,7 @@ pub(crate) fn append_locator_path(
     types.insert(
         701,
         (
-            crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
+            cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
             1,
         ),
     );

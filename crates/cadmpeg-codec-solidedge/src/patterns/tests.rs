@@ -872,12 +872,9 @@ fn smart_pattern_reads_profile_driver_and_rejects_mismatch_or_curve_driver() {
 }
 
 fn result_messages(result: &DecodeResult, code: &str) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_local(&result.report().losses, code)
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 

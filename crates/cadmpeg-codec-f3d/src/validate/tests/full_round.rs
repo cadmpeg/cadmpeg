@@ -2,8 +2,8 @@
 
 use cadmpeg_core::serde_erase::json;
 
-fn fillet_native() -> crate::native::F3dNative {
-    use crate::records::{
+fn fillet_native() -> cadmpeg_f3d_native::native::F3dNative {
+    use cadmpeg_f3d_native::records::{
         feature::scope::{DesignFeatureKind, DesignParameterScope},
         topology::{
             construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
@@ -11,21 +11,22 @@ fn fillet_native() -> crate::native::F3dNative {
     };
     let mut native = super::construction_group::native(true, false);
     native.design_parameter_scopes.clear();
-    native
-        .design_parameter_scopes
-        .push(DesignParameterScope::empty(
+    native.design_parameter_scopes.push(
+        DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
             DesignFeatureKind::Fillet,
             10,
-        ));
+        )
+        .unwrap(),
+    );
     native.design_construction_operand_groups[0].operand_role =
         DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
     native
 }
 
 /// The Fillet fixture whose prefix lists one full round of `group` with `member`.
-fn full_round_native(group: u32, member: u32) -> crate::native::F3dNative {
-    use crate::records::{
+fn full_round_native(group: u32, member: u32) -> cadmpeg_f3d_native::native::F3dNative {
+    use cadmpeg_f3d_native::records::{
         feature::{full_round::DesignFullRoundList, scope::DesignScopePayloadMut},
         topology::{
             construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
@@ -71,10 +72,10 @@ fn full_round_native(group: u32, member: u32) -> crate::native::F3dNative {
 
 #[test]
 fn a_full_round_names_the_one_member_of_its_face_group() {
-    use crate::records::topology::{
+    use cadmpeg_f3d_native::records::topology::{
         construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
     };
-    let findings = |native: &crate::native::F3dNative| {
+    let findings = |native: &cadmpeg_f3d_native::native::F3dNative| {
         super::findings_of(native, |ctx, findings| {
             super::super::fillets::validate_fillet_operand_groups(
                 ctx,

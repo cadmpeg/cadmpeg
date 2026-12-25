@@ -4,7 +4,7 @@ use crate::design::dimensions::{
     exact_atomic_constraint, exact_counted_dimension_relation, state_zero_group_relation,
 };
 use crate::design::sketches::{SketchConstraintDefinition, SketchGeometry};
-use crate::records::sketch_relations::SketchConstraintKind;
+use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 

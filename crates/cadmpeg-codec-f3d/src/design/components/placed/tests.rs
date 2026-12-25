@@ -2,19 +2,20 @@ use super::{read, Sources};
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::design::components::ComponentInserts;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#30",
         DesignFeatureKind::ComponentInsert,
         30,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::ComponentInsert(payload) = scope.payload_mut() {
         payload.unresolved_placement = Some(json::from_slice(br#"{"occurrence_identity":19,"matrix":{"offset":54,"value":[[0,-1,0,2.5],[1,0,0,-4],[0,0,1,7],[0,0,0,1]]}}"#).unwrap());
     }
@@ -140,22 +141,24 @@ fn repeated_native_tokens_keep_per_scope_occurrences_with_membership_assumptions
 
 #[test]
 fn undecoded_derived_prefix_retains_ordered_relation_members() {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#30",
         DesignFeatureKind::DerivedInstance,
         30,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![20, 21],
-                vec![
-                    draft.reference_count_offset + 5,
-                    draft.reference_count_offset + 16,
-                ],
-                "reference_members",
-            )
-            .unwrap();
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                    vec![20, 21],
+                    vec![
+                        draft.reference_count_offset + 5,
+                        draft.reference_count_offset + 16,
+                    ],
+                    "reference_members",
+                )
+                .unwrap();
             draft.layout_fixture_references();
             draft.paired_byte_offset += 32;
             draft.frame_length += 32;
@@ -176,10 +179,10 @@ fn undecoded_derived_prefix_retains_ordered_relation_members() {
 
 #[test]
 fn a_component_pattern_places_its_seeds_and_then_the_copies_of_each_instance() {
-    use crate::records::feature::patterns::{
+    use cadmpeg_f3d_native::records::feature::patterns::{
         DesignComponentPatternCopy, DesignComponentPatternInstance, DesignComponentPatternRun,
     };
-    use crate::records::mesh::DesignOccurrenceKey;
+    use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
     let key = |digit: u32| {
         DesignOccurrenceKey::try_from(format!("aaaaaaaa-bbbb-4ccc-8ddd-{digit:012}")).unwrap()
     };
@@ -193,11 +196,12 @@ fn a_component_pattern_places_its_seeds_and_then_the_copies_of_each_instance() {
             .to_vec(),
     };
     let id = |digit: u32| crate::record_ids::neutral_component_occurrence_id(&key(digit));
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#40",
         DesignFeatureKind::CPattern,
         40,
-    );
+    )
+    .unwrap();
     scope.component_pattern = Some(DesignComponentPatternRun {
         seeds: vec![key(1), key(2)],
         instances: vec![instance(2, [3, 4]), instance(3, [5, 6])],

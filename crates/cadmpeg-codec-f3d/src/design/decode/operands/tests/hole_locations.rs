@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::operands::work_constructions::bind_hole_construction_sketch_points;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::hole::DesignHoleConstruction;
-use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
-use crate::records::sketch_geometry::SketchPoint;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInputCarrier;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
 use cadmpeg_ir::math::Point2;
 use std::collections::HashMap;
 
@@ -41,26 +41,29 @@ fn header() -> DesignRecordHeader {
     DesignRecordHeader {
         id: format!("{STREAM}:design-record#{INPUT}"),
         record_index: INPUT,
-        class_tag: crate::records::references::DesignClassTag::try_from("338".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "338".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
     }
 }
 
 fn sketch_point(stream: &str, record_index: u32, owner: u32, persistent_id: u64) -> SketchPoint {
-    SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+    SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
         id: format!("{stream}:sketch-point#{record_index}"),
         record_index,
         owner_reference: Some(owner),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
         byte_offset: u64::from(record_index),
         coordinate_offset: 141,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
             incident_curves: Vec::new(),
         },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            persistent_id,
-            crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+            std::num::NonZeroU64::new(persistent_id).unwrap(),
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
             Some(2),
             0.0,
         ),

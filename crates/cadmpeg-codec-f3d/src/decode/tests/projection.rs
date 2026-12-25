@@ -17,8 +17,8 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 
 use super::super::{mesh_texture_assignments, report_design_projection_gaps};
 use crate::loss::F3dLossCode;
-use crate::native::F3dNative;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 const TRANSFERRED_DESIGN: DecodeTransfer = DecodeTransfer::at(DecodeDepth::Design, true);
 
 fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
@@ -112,7 +112,7 @@ fn history_past_its_binding_bound_reports_a_loss() {
 #[test]
 fn recipe_side_search_past_its_work_cap_reports_a_loss() {
     let mut native = F3dNative::default();
-    let mut operand: crate::records::topology::face::DesignFaceOperand =
+    let mut operand: cadmpeg_f3d_native::records::topology::face::DesignFaceOperand =
         json_wire::from_value(cadmpeg_core::json!({
             "id": "f3d:test:face-operand#200",
             "scope_record_index": 100,
@@ -164,18 +164,20 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
 #[test]
 fn capped_rectangular_pattern_instance_search_reports_a_loss() {
     let mut native = F3dNative::default();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:parameter-scope#10",
-        crate::records::feature::scope::DesignFeatureKind::RPattern,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::RPattern,
         10,
-    );
-    if let crate::records::feature::scope::DesignScopePayloadMut::RPattern(slot)
-    | crate::records::feature::scope::DesignScopePayloadMut::RectangularPattern(slot) =
-        scope.payload_mut()
+    )
+    .unwrap();
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::RPattern(slot)
+    | cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::RectangularPattern(
+        slot,
+    ) = scope.payload_mut()
     {
         *slot = Some(
-            crate::records::feature::patterns::DesignRectangularPatternConstruction::try_from(
-                crate::records::feature::patterns::DesignRectangularPatternConstructionWire {
+            cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction::try_from(
+                cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstructionWire {
                     u_count: 3,
                     v_count: 1,
                     u_extent: 10.0,
@@ -184,7 +186,7 @@ fn capped_rectangular_pattern_instance_search_reports_a_loss() {
                     value_offsets: [101, 102, 103, 104],
                     instances: None,
                     instance_search_cap: Some(
-                        crate::records::feature::patterns::RectangularPatternSearchCap::RunWork,
+                        cadmpeg_f3d_native::records::feature::patterns::RectangularPatternSearchCap::RunWork,
                     ),
                     directions: Vec::new(),
                     secondary_direction: None,
@@ -256,13 +258,14 @@ fn mesh_texture_ids_resolve_through_design_table_order() {
 
 #[test]
 fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let mut native = crate::native::F3dNative::default();
-    let mut scope = DesignParameterScope::empty(
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let mut native = cadmpeg_f3d_native::native::F3dNative::default();
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::Emboss,
         40,
-    );
+    )
+    .unwrap();
     native.design_parameter_scopes.push(scope.clone());
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
     report_gaps(&mut report, &native);
@@ -315,12 +318,13 @@ fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
     use crate::design::feature_project::paste_copy::tests::paste_scope;
     let uninterpreted = |sources: &[u64], object_record: u32| {
         let owned = paste_scope(sources, &[30]);
-        let stream = crate::ids::native_stream(&owned.id).unwrap();
-        let object = DesignParameterScope::empty(
+        let stream = cadmpeg_f3d_native::ids::native_stream(&owned.id).unwrap();
+        let object = DesignParameterScope::try_empty(
             &format!("{stream}:design-parameter-scope#90"),
-            crate::records::feature::scope::DesignFeatureKind::CopyPasteBodies,
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::CopyPasteBodies,
             object_record,
-        );
+        )
+        .unwrap();
         let mut native = F3dNative::default();
         native.design_parameter_scopes.extend([owned, object]);
         let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
@@ -339,13 +343,14 @@ fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
 fn refused_assemble_payloads_report_the_retained_scope_loss() {
     let mut native = F3dNative::default();
     for index in [70, 71] {
-        native
-            .design_parameter_scopes
-            .push(DesignParameterScope::empty(
+        native.design_parameter_scopes.push(
+            DesignParameterScope::try_empty(
                 &format!("f3d:Design/BulkStream.dat:parameter-scope#{index}"),
-                crate::records::feature::scope::DesignFeatureKind::Assemble,
+                cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble,
                 index,
-            ));
+            )
+            .unwrap(),
+        );
     }
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
     report_gaps(&mut report, &native);
@@ -401,16 +406,17 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
 
 #[test]
 fn an_emboss_scope_without_a_timeline_position_is_uninterpreted() {
-    use crate::records::feature::scope::DesignFeatureKind;
     use crate::test_support::reverse_normal::{timeline, STREAM};
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
     let mut native = F3dNative::default();
     native.design_parameter_scopes = [100, 200]
         .map(|record_index| {
-            DesignParameterScope::empty(
+            DesignParameterScope::try_empty(
                 &format!("{STREAM}:design-parameter-scope#{record_index}"),
                 DesignFeatureKind::Emboss,
                 record_index,
             )
+            .unwrap()
         })
         .to_vec();
     for (timelines, unpositioned) in [
