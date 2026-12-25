@@ -4,9 +4,6 @@
 use cadmpeg_parasolid::test_support::sequence::{face_fields, node_with_program, F};
 use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
 
-/// A partition stream of `nodes` under the direct schema token `schema`,
-/// which states no maximum and no first-use information, and the offset where
-/// its nodes start.
 pub(crate) fn direct_sequence_of(schema: &str, nodes: &[(u16, u16, Vec<F>)]) -> (Vec<u8>, usize) {
     let mut out = transmit_header_of(
         b": TRANSMIT FILE (partition) node sequence",
@@ -21,7 +18,6 @@ pub(crate) fn direct_sequence_of(schema: &str, nodes: &[(u16, u16, Vec<F>)]) -> 
     (out, body_offset)
 }
 
-/// The fields of the node of `kind` with the attribute `attr`.
 pub(crate) fn node_fields(nodes: &mut [(u16, u16, Vec<F>)], kind: u16, attr: u16) -> &mut Vec<F> {
     &mut nodes
         .iter_mut()
@@ -30,9 +26,6 @@ pub(crate) fn node_fields(nodes: &mut [(u16, u16, Vec<F>)], kind: u16, attr: u16
         .2
 }
 
-/// The nodes of one body, region, and shell that hold FACE 5, which names
-/// no loop, on surface 20 of node `kind`: a plane (50), a sphere (53), or a
-/// torus (54).
 pub(crate) fn loopless_nodes(kind: u16) -> Vec<(u16, u16, Vec<F>)> {
     use F::{B, C, I, P, R, V};
     let mut face = face_fields();

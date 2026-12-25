@@ -72,7 +72,6 @@ fn body_mirrors_select_the_listed_body_wrappers_under_the_input_collection() {
     );
 }
 
-/// Labels that name the seeds at ordinals 2 and 4 with `classes`.
 fn seed_labels(classes: [ClassId; 2]) -> Vec<PmDcFeatureLabel> {
     [2, 4]
         .into_iter()
@@ -998,7 +997,6 @@ fn sheet_metal_parent_seeds_stand_for_their_ordered_child_features() {
     let index = fixture
         .index()
         .with_sheet_metal_parents(std::iter::once(&parent));
-    // A child that is also listed, or listed twice, repeats a seed.
     assert!(index
         .resolve(&pattern(19, false, &[7, 5], &[]), &fixture.label, seed)
         .is_none());
@@ -1008,7 +1006,6 @@ fn sheet_metal_parent_seeds_stand_for_their_ordered_child_features() {
         .with_sheet_metal_parents(std::iter::once(&twice))
         .resolve(&pattern(19, false, &[7], &[]), &fixture.label, seed)
         .is_none());
-    // A child that is not an earlier feature, or a parent without children.
     let missing = sheet_metal_parent(FACE_TYPE, 6, &[4, 7]);
     assert!(fixture
         .index()
@@ -1021,7 +1018,6 @@ fn sheet_metal_parent_seeds_stand_for_their_ordered_child_features() {
         .with_sheet_metal_parents(std::iter::once(&empty))
         .resolve(&pattern(19, false, &[7], &[]), &fixture.label, seed)
         .is_none());
-    // A record of another type is no parent.
     let other = sheet_metal_parent([0; 16], 6, &[4, 2]);
     assert!(fixture
         .index()

@@ -125,7 +125,6 @@ impl CodecBackend for RejectFloorCodec {
     }
 }
 
-/// Delivers geometry depth whatever the request.
 struct GeometryOnlyCodec;
 
 impl CodecBackend for GeometryOnlyCodec {
@@ -733,8 +732,6 @@ fn the_wrapper_flags_each_requested_class_left_undelivered() {
     }
 }
 
-/// A decoder that states the source holds design records beyond the depth it
-/// delivers charges `design` once, and the wrapper adds no second charge.
 #[test]
 fn a_class_the_source_holds_beyond_the_delivered_depth_is_charged_once() {
     use cadmpeg_core::decode::ArenaClass::Design;
@@ -843,9 +840,6 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         &DecodePolicy::default(),
     )
     .unwrap();
-    // The geometry request excludes process, and this document leaves that
-    // class empty, so the recorded scope keeps the design records and leaves
-    // the process out.
     assert_eq!(result.ir().scope(), ContentScope::design());
     assert_eq!(result.ir().design.parameters.len(), 1);
 
@@ -880,8 +874,6 @@ fn a_reloaded_document_reports_the_transfer_that_wrote_it() {
     );
 }
 
-/// A decoder that emits the cube's first point three times; with `differ`
-/// the later copies hold another position.
 struct RepeatedIdentityCodec {
     differ: bool,
 }
@@ -1038,9 +1030,6 @@ fn the_sealed_wrapper_records_the_digest_of_the_document_it_returns() {
     );
 }
 
-/// A decoder that states, beside the unit cube, two native records: one at
-/// the document's depth bound and one a level past it. A native record sits
-/// at the document's fifth level, so its field nests at most 123 levels.
 struct PastTheBoundCodec;
 
 impl PastTheBoundCodec {
@@ -1096,8 +1085,6 @@ impl CodecBackend for PastTheBoundCodec {
     }
 }
 
-/// The wrapper digests a document at the bound and gives up the record past
-/// it under a policy whose recursion ceiling is the bound's, too.
 #[test]
 fn the_sealed_wrapper_gives_up_a_record_past_the_document_bound() {
     for policy in [DecodePolicy::desktop(), DecodePolicy::service()] {
@@ -1198,10 +1185,6 @@ fn a_pinned_decode_keeps_a_record_given_up_past_the_document_bound() {
     );
 }
 
-/// A decoder that states, beside the unit cube, [`Self::RECORDS`] native
-/// records past the document's depth bound, each holding the whole input as
-/// its innermost string. Their retained text passes the base retained
-/// allowance while the input stays small.
 struct LargePastTheBoundCodec;
 
 impl LargePastTheBoundCodec {
@@ -1261,9 +1244,6 @@ impl CodecBackend for LargePastTheBoundCodec {
     }
 }
 
-/// The retained-text allowance of the wrapper's give-ups is the decode's: it
-/// grows with the input, and every record past the bound is given up and
-/// reported when their text passes the base allowance.
 #[test]
 fn the_sealed_wrapper_gives_up_records_whose_text_passes_the_base_retained_allowance() {
     let input = vec![b'a'; LargePastTheBoundCodec::INPUT_BYTES];
@@ -1302,8 +1282,6 @@ fn the_sealed_wrapper_gives_up_records_whose_text_passes_the_base_retained_allow
     assert!(retained > 16 << 20, "{retained} retained bytes");
 }
 
-/// `MAX_DOCUMENT_DEPTH` placements of the unit u axis: a pcurve that nests
-/// past the document bound wherever a record holds it.
 fn deep_pcurve() -> crate::geometry::pcurve::PcurveGeometry {
     use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PlacedPcurve};
     (0..crate::bounds::MAX_DOCUMENT_DEPTH).fold(
@@ -1317,8 +1295,6 @@ fn deep_pcurve() -> crate::geometry::pcurve::PcurveGeometry {
     )
 }
 
-/// `MAX_DOCUMENT_DEPTH` placements of a unit line: a solved curve that nests
-/// past the document bound wherever a record holds it.
 fn deep_line() -> crate::geometry::SolvedCurveGeometry {
     use crate::geometry::analytic::LineCurve;
     use crate::geometry::{PlacedCurve, SolvedCurveGeometry};
@@ -1331,9 +1307,6 @@ fn deep_line() -> crate::geometry::SolvedCurveGeometry {
     })
 }
 
-/// Adds curve `test:model:curve#<key>` and the intersection construction
-/// `test:model:construction#<key>` it owns. The construction's support
-/// pcurve is `pcurve`, and the curve's solved cache is `cache`.
 fn add_procedural_curve(
     ir: &mut CadIr,
     key: &str,
@@ -1374,9 +1347,6 @@ fn add_procedural_curve(
     });
 }
 
-/// Adds surface `test:model:surface#<key>` and the taper construction
-/// `test:model:construction#<key>` it owns, on the first surface and curve
-/// of `ir`. The construction's reference pcurve is `pcurve`.
 fn add_procedural_surface(
     ir: &mut CadIr,
     key: &str,
@@ -1411,10 +1381,6 @@ fn add_procedural_surface(
     });
 }
 
-/// The decode result of `ir` after the wrapper's digest walk in a decode
-/// under the service policy, the stock policy with the lowest recursion
-/// ceiling, with its `record.undecoded` losses.
-/// A decode that records no digest gives up the same records.
 fn given_up(ir: CadIr) -> (DecodeResult, Vec<LossNote>) {
     let mut omitted = decode_result(ir.clone());
     let mut result = decode_result(ir);
@@ -1439,9 +1405,6 @@ fn given_up(ir: CadIr) -> (DecodeResult, Vec<LossNote>) {
     (result, undecoded)
 }
 
-/// Every construction has exactly one owning carrier and every carrier's
-/// construction is in the document, every reference resolves, the document
-/// reads back from its JSON, and its digest is the one the wrapper recorded.
 fn assert_resolves(result: &DecodeResult) {
     let ir = result.ir();
     let constructions = ir
@@ -1489,8 +1452,6 @@ fn assert_resolves(result: &DecodeResult) {
     );
 }
 
-/// The record a give-up loss gives up, and the ids its
-/// `dropped=[…]` names.
 fn given_up_record(message: &str) -> (String, std::collections::BTreeSet<String>) {
     let record = message
         .split_once(": record ")
@@ -1510,8 +1471,6 @@ fn given_up_record(message: &str) -> (String, std::collections::BTreeSet<String>
     (record, dropped)
 }
 
-/// The result of giving up the records of `ir`, in which one loss gives up
-/// `record` of `arena` and names `dropped` with it.
 #[track_caller]
 fn give_up_one(ir: CadIr, arena: &str, record: &str, dropped: &[&str]) -> DecodeResult {
     let (result, unreadable) = given_up(ir);
@@ -1533,7 +1492,6 @@ fn give_up_one(ir: CadIr, arena: &str, record: &str, dropped: &[&str]) -> Decode
     result
 }
 
-/// The curve `id` of `result`.
 fn curve<'a>(result: &'a DecodeResult, id: &str) -> &'a crate::geometry::Curve {
     result
         .ir()
@@ -1544,7 +1502,6 @@ fn curve<'a>(result: &'a DecodeResult, id: &str) -> &'a crate::geometry::Curve {
         .expect("the curve keeps its id")
 }
 
-/// The carrier of the construction `id` whose solved curve is not stated.
 fn uncached_on(id: &str) -> crate::geometry::CurveGeometry {
     crate::geometry::CurveGeometry::Procedural {
         construction: crate::ids::ProceduralCurveId::mint(id.to_owned()).unwrap(),
@@ -1552,7 +1509,6 @@ fn uncached_on(id: &str) -> crate::geometry::CurveGeometry {
     }
 }
 
-/// The ids of the curves of `result`.
 fn curve_ids(result: &DecodeResult) -> Vec<&str> {
     result
         .ir()
@@ -1563,8 +1519,6 @@ fn curve_ids(result: &DecodeResult) -> Vec<&str> {
         .collect()
 }
 
-/// A carrier past the bound is stated in its stand-in, which keeps the
-/// construction it owns.
 #[test]
 fn a_carrier_past_the_document_bound_keeps_its_construction() {
     let mut ir = unit_cube().unwrap();
@@ -1579,8 +1533,6 @@ fn a_carrier_past_the_document_bound_keeps_its_construction() {
     assert_resolves(&result);
 }
 
-/// A construction past the bound is given up with the carrier that owns it,
-/// so no carrier names a construction the document does not hold.
 #[test]
 fn a_construction_past_the_document_bound_is_given_up_with_its_carrier() {
     let mut ir = unit_cube().unwrap();
@@ -1597,8 +1549,6 @@ fn a_construction_past_the_document_bound_is_given_up_with_its_carrier() {
     assert_resolves(&result);
 }
 
-/// A surface construction past the bound is given up with the surface that
-/// owns it, so no surface names a construction the document does not hold.
 #[test]
 fn a_surface_construction_past_the_document_bound_is_given_up_with_its_surface() {
     let mut ir = unit_cube().unwrap();
@@ -1622,8 +1572,6 @@ fn a_surface_construction_past_the_document_bound_is_given_up_with_its_surface()
     assert_resolves(&result);
 }
 
-/// A carrier past the bound is stated in its stand-in, so the edge on it
-/// stays as stated.
 #[test]
 fn an_edge_on_a_carrier_past_the_document_bound_keeps_it_as_unknown() {
     let mut ir = unit_cube().unwrap();
@@ -1650,10 +1598,6 @@ fn an_edge_on_a_carrier_past_the_document_bound_keeps_it_as_unknown() {
     assert_resolves(&result);
 }
 
-/// A give-up that drops another record moves the places after it, and each
-/// record past the bound is given up at its own place. The deep
-/// construction `#a` is given up first and drops `curve#a`, which moves the
-/// deep `curve#b` one place: a stale place would remove `curve#c`.
 #[test]
 fn records_past_the_bound_in_one_walk_are_each_given_up_at_their_place() {
     let mut ir = unit_cube().unwrap();
@@ -1691,9 +1635,6 @@ fn records_past_the_bound_in_one_walk_are_each_given_up_at_their_place() {
     assert_resolves(&result);
 }
 
-/// A decoder that gives up the cube's first point, keeps the vertex that
-/// needs it, and drops two source records that need it in turn, and two
-/// source records whose need it never gives up.
 struct GivenUpPointCodec;
 
 impl CodecBackend for GivenUpPointCodec {
@@ -1784,8 +1725,6 @@ fn the_sealed_wrapper_names_each_record_dropped_with_a_given_up_record_in_its_on
     assert!(!result.report().losses.iter().any(|loss| loss.code == with));
 }
 
-/// A decoder that keeps the cube with the edits of `.0` and charges the id
-/// `.1` given up.
 pub(super) struct ChargesLabelCodec(pub(super) fn(&mut CadIr), pub(super) &'static str);
 
 impl CodecBackend for ChargesLabelCodec {
@@ -1834,9 +1773,6 @@ pub(super) fn decode_charging(codec: &ChargesLabelCodec) -> DecodeResult {
         .expect("a given-up record does not refuse the file")
 }
 
-/// A kept native record whose label field states the id of the record a
-/// decoder gave up, as a structural issue states the scope it rejects,
-/// keeps its place.
 #[test]
 fn a_native_record_whose_label_equals_a_charged_id_is_kept() {
     fn issue(ir: &mut CadIr) {
@@ -1865,8 +1801,6 @@ fn a_native_record_whose_label_equals_a_charged_id_is_kept() {
     );
 }
 
-/// A kept surface whose source object states the id of the record a decoder
-/// gave up keeps its place, and so do the faces on it.
 #[test]
 fn a_surface_whose_source_object_equals_a_charged_id_is_kept() {
     fn labelled(ir: &mut CadIr) {
@@ -1893,8 +1827,6 @@ fn a_surface_whose_source_object_equals_a_charged_id_is_kept() {
     );
 }
 
-/// An appearance binding of `target`, an `AppearanceTarget` in its wire
-/// form.
 fn binding_on(target: &serde_json::Value) -> crate::appearance::AppearanceBinding {
     json::from_value(cadmpeg_core::json!({
         "id": "test:model:appearance-binding#1",
@@ -1905,8 +1837,6 @@ fn binding_on(target: &serde_json::Value) -> crate::appearance::AppearanceBindin
     .unwrap()
 }
 
-/// Asserts that the decode left no appearance binding and that the one
-/// charge names the binding among the records it dropped.
 #[track_caller]
 fn assert_binding_dropped(result: &DecodeResult) {
     assert!(result.ir().model.appearance_bindings.is_empty());

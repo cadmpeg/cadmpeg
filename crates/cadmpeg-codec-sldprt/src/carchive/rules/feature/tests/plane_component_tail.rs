@@ -2,9 +2,6 @@
 
 use crate::carchive::reader::Stop;
 
-/// A tail of u16 `0`, u16 `1`, a component and values (a copy of the face's
-/// geometry) ends at the next named object; a declaration among the values
-/// refuses it.
 #[test]
 fn a_plane_by_references_tail_with_a_component_ends_at_the_next_named_object() {
     let next = super::declaration("moProfileFeature_c");

@@ -19,7 +19,6 @@ use crate::test_support::has_loss;
 use crate::test_support::{assert_valid, reports_loss};
 use crate::StepSchema;
 
-/// Whether the root definition lists `occurrence` among its occurrences.
 fn owned_by_root(ir: &CadIr, occurrence: &Occurrence) -> bool {
     products::owner(&ir.model.product_definitions, &occurrence.id)
         .is_some_and(ProductDefinition::is_root)
@@ -135,8 +134,6 @@ fn product_definition_views_keep_distinct_prototypes_and_metadata() {
 #8=PRODUCT_DEFINITION('manufacturing view','Manufacturing view description',#7,#5);",
     );
 
-    // Two top-level definitions: the file is the root definition and
-    // places each view once.
     let model = &result.ir().model;
     let (roots, views): (Vec<_>, Vec<_>) = model
         .product_definitions
@@ -350,9 +347,6 @@ fn unresolved_occurrence_transform_is_reported_as_error() {
     }));
 }
 
-/// Decodes `input` and checks that the placement of usage `#usage` stays
-/// opaque: no occurrence is admitted, one warning names the usage and each of
-/// `named`, and `opaque` are the records kept with their source bytes.
 #[track_caller]
 fn assert_placement_left_opaque(
     input: &[u8],
@@ -391,7 +385,6 @@ fn assert_placement_left_opaque(
             .iter()
             .map(|record| record.id.as_str())
             .partition(|id| id.starts_with("step:source:part#"));
-    // The usage given up for its ambiguous placements is one part.
     assert_eq!(stubs.len(), 1);
     assert_eq!(unknown_ids, std::collections::BTreeSet::from(opaque));
     for id in &unknown_ids {

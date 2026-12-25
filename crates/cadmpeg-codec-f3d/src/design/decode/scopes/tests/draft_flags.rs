@@ -293,7 +293,6 @@ fn parting_prefixes_retain_both_angles_and_explicit_group_roles() {
     }
 }
 
-/// A later form stores u32 one before the marker of the fixed edges.
 #[test]
 fn a_word_before_the_fixed_edge_marker_moves_the_groups() {
     for form in [2, 3] {
@@ -314,8 +313,6 @@ fn a_word_before_the_fixed_edge_marker_moves_the_groups() {
     }
 }
 
-/// The word at offset 21 is the side of a moving parting line. A neutral plane
-/// and a fixed parting line store three.
 #[test]
 fn the_direction_of_a_moving_parting_line_is_kept() {
     for (form, direction, expected) in [

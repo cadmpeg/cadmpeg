@@ -8,8 +8,6 @@ use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
 use crate::test_support::extrusion::{distance, owner, parameter, profile_group, prologue};
 
-/// The resolvers read the profile and the travel of an extrusion that holds a
-/// parameter beside them.
 #[test]
 fn an_extrusion_states_its_profile_and_its_travel_beside_an_unplaced_parameter() {
     let scope = DesignParameterScope::empty(
@@ -52,8 +50,6 @@ fn an_extrusion_states_its_profile_and_its_travel_beside_an_unplaced_parameter()
     });
 }
 
-/// An incomplete authored timeline order in one Design stream keeps extrusions
-/// resolved in an intact sibling stream.
 #[test]
 fn extrusions_keep_intact_streams_when_another_stream_lacks_timeline_order() {
     let mut intact = DesignParameterScope::empty(

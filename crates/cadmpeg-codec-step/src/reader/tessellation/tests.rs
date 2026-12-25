@@ -83,8 +83,6 @@ fn decode_tessellation_stage(
     Ok((ir, outcome.losses))
 }
 
-/// Fail unless the decode of `records` is refused as malformed input, with a
-/// message that contains `fragment`.
 #[track_caller]
 fn assert_refused_as_malformed(records: &str, fragment: &str) {
     let error = decode_inline_result(records).expect_err(fragment);
@@ -412,7 +410,6 @@ fn repositioned_annotation_mesh_transfers_one_placement() {
         StepLossCode::TessellationItemBodyUnresolved.kind(),
         &["tessellation item #7"]
     ));
-    // The mesh and its placement are all that the set states.
     assert!(!retains_record_number(decoded.ir(), 84));
 }
 
@@ -627,8 +624,6 @@ fn tessellated_exact_body_ownership_links_resolve() {
     }
 }
 
-/// Relationships join both tessellated representations to the one that holds
-/// the body, so each of them stands for that body.
 #[test]
 fn every_tessellated_representation_linked_to_an_exact_one_has_its_body() {
     let decoded = decode_tessellation(

@@ -731,9 +731,6 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
     .unwrap();
     assert_eq!(resolved[0].resolved_face_slots, [10]);
 
-    // Healing changes candidate face 10 and keeps it. The one member selects
-    // the deleted face where the operation deletes one, and no face where it
-    // deletes two.
     let revised = |state_id, faces, next_ref, record_ref| {
         let (state, topology, _) = make_state(state_id, faces, next_ref);
         let versions = vec![crate::history_records::AsmEntityVersion {
@@ -786,8 +783,6 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         assert_eq!(codes.collect::<Vec<_>>(), charged);
     }
 
-    // The operation keeps candidate face 10. The one member selects the one
-    // face that the operation deletes, under a loss.
     let unrelated_history = crate::test_support::history::history(
         "history".into(),
         0,

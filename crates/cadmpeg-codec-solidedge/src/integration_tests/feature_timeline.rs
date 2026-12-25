@@ -382,8 +382,6 @@ fn full_decode_reports_features_without_a_navigator() {
     ];
     let result = decode(test_support::document(&streams));
     assert!(loss_codes(&result).contains(&"feature.navigator-absent".to_owned()));
-    // The same cluster with no feature class, as an assembly states it, adds
-    // no loss.
     let objects = [test_support::Object {
         id: 1,
         form: 0,
@@ -418,7 +416,6 @@ fn full_decode_states_folder_members_as_features_and_reports_the_folder() {
     assert!(!codes.iter().any(|code| code == "feature.kind-unknown"));
 }
 
-/// The timeline container and the suppressed state of its features.
 fn timeline_of(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> (&cadmpeg_ir::design::container::Container, Vec<Option<bool>>) {
@@ -472,7 +469,6 @@ fn full_decode_names_a_folder_from_the_names_stream() {
     use cadmpeg_ir::design::container::Container;
     use test_support::Feature;
 
-    // The folder is object 11.
     let features = [
         Feature::Part("JMProtrusionFunction"),
         Feature::Folder(&[12, 13]),
@@ -492,7 +488,6 @@ fn full_decode_names_a_folder_from_the_names_stream() {
     assert!(!loss_codes(&result)
         .iter()
         .any(|code| code == "feature.folder-name-unread"));
-    // A names stream with no record of the folder leaves it unnamed.
     let result = decode(test_support::feature_document_named(
         &features,
         None,
@@ -552,8 +547,6 @@ fn full_decode_states_rollback_from_the_navigator_last_feature() {
         Feature::Part("JMCutoutFunction"),
         Feature::Part("JMHoleFunction"),
     ];
-    // The middle feature is the last built one: the final feature is rolled
-    // back.
     let result = decode(test_support::feature_document_last(&features, Some(11)));
     let (Container::Ordered { members, .. }, _) = timeline_of(&result) else {
         panic!("the timeline is an ordered container");
@@ -565,14 +558,11 @@ fn full_decode_states_rollback_from_the_navigator_last_feature() {
     assert!(!loss_codes(&result)
         .iter()
         .any(|code| code == "feature.rollback-unread"));
-    // The final feature is the last built one: nothing is rolled back.
     let result = decode(test_support::feature_document_last(&features, Some(12)));
     assert_eq!(rollback_of(&result), Some(Rollback::End));
     assert!(!loss_codes(&result)
         .iter()
         .any(|code| code == "feature.rollback-unread"));
-    // An identifier that no listed feature carries states no rollback and a
-    // loss. The part's bodies are the state after the timeline.
     let result = decode(test_support::feature_document_last(&features, Some(99)));
     assert_eq!(rollback_of(&result), None);
     let (timeline, _) = timeline_of(&result);
@@ -599,8 +589,6 @@ fn full_decode_states_a_folder_over_consecutive_features() {
     use cadmpeg_ir::design::container::Container;
     use test_support::Feature;
 
-    // Object identifiers are 10 + the listed position: the folder is 11, its
-    // members 12 and 13 are timeline features 1 and 2.
     let result = decode(test_support::feature_document(&[
         Feature::Part("JMProtrusionFunction"),
         Feature::Folder(&[12, 13]),
@@ -630,14 +618,12 @@ fn full_decode_reports_a_folder_that_is_not_a_run_of_features() {
     use test_support::Feature;
 
     let cases: [&[Feature<'_>]; 2] = [
-        // Members 10 and 13 are timeline features 0 and 2.
         &[
             Feature::Part("JMProtrusionFunction"),
             Feature::Folder(&[10, 13]),
             Feature::Part("JMCutoutFunction"),
             Feature::Part("JMHoleFunction"),
         ],
-        // The pair marker is 2.
         &[
             Feature::FolderBadMarker(&[11]),
             Feature::Part("JMCutoutFunction"),

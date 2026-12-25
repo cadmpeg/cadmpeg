@@ -20,7 +20,6 @@ use serde_json::Value;
 
 use super::{collect_documents, parsed_goldens, states_native_elision};
 
-/// The member, beside a document root, that holds its source fidelity.
 const SOURCE_FIDELITY_KEY: &str = "source_fidelity";
 
 #[test]
@@ -57,10 +56,6 @@ fn every_golden_annotation_key_names_a_record_of_its_document() {
     );
 }
 
-/// Each finding `selected` keeps of the validation of every annotated golden
-/// document against the annotations stored beside it. `selected` also takes
-/// the ids of the records the source fidelity beside the document retains,
-/// which an annotation key may name.
 fn golden_findings(selected: impl Fn(&Finding, &BTreeSet<&str>) -> bool) -> Vec<String> {
     let mut validated = 0_usize;
     let mut kept = Vec::new();
@@ -106,8 +101,6 @@ fn golden_findings(selected: impl Fn(&Finding, &BTreeSet<&str>) -> bool) -> Vec<
     kept
 }
 
-/// The ids of the records the source fidelity beside the document at
-/// `pointer` retains.
 fn sibling_retained_ids<'a>(golden: &'a Value, pointer: &str) -> BTreeSet<&'a str> {
     let parent = pointer.rsplit_once('/').map_or("", |(parent, _)| parent);
     golden
@@ -117,8 +110,6 @@ fn sibling_retained_ids<'a>(golden: &'a Value, pointer: &str) -> BTreeSet<&'a st
         .unwrap_or_default()
 }
 
-/// The annotations stored beside the document at `pointer`, when the golden
-/// states a source fidelity there.
 fn sibling_annotations(golden: &Value, pointer: &str, path: &Path) -> Option<Annotations> {
     let parent = pointer.rsplit_once('/').map_or("", |(parent, _)| parent);
     let annotations = golden

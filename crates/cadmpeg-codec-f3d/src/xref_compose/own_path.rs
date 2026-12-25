@@ -121,18 +121,12 @@ impl OwnPoseCounts {
     }
 }
 
-/// An instance at a pose that a record of its complete occurrence chain
-/// states: an own component path, or an operation table beside superseded own
-/// component paths.
 #[derive(Clone, Copy)]
 pub(crate) struct OwnPlaced {
     pub(crate) position: usize,
-    /// The occurrence whose frame the pose stands in; `None` for the root
-    /// component of the document.
     pub(crate) frame: Option<usize>,
 }
 
-/// The external occurrences that their own component paths place.
 struct Placed {
     /// The occurrences that a stored pose places, those of the operation
     /// tables included.
@@ -140,11 +134,6 @@ struct Placed {
     own: Vec<OwnPlaced>,
 }
 
-/// Places the external occurrences at the poses of their own component paths,
-/// then the members of the rigid groups. `operations` is what the operation
-/// tables placed, and `superseded` names the local occurrence carriers whose
-/// two-element component path gives no pose. Returns the occurrences that a
-/// stored pose places.
 pub(crate) fn place_with_rigid_groups(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -169,9 +158,6 @@ pub(crate) fn place_with_rigid_groups(
     Ok(placed.protected)
 }
 
-/// Runs `place_groups`, which places the members of the rigid groups. An
-/// instance of `placed` keeps its pose when a group places one of its owners.
-/// `instance_scopes` names the placement that each member occurrence sits in.
 pub(crate) fn keep_own_poses(
     ir: &mut cadmpeg_ir::CadIr,
     instance_scopes: &BTreeMap<OccurrenceId, String>,
@@ -224,8 +210,6 @@ pub(crate) fn keep_own_poses(
     Ok(())
 }
 
-/// Places the external occurrences at the poses of their own component paths,
-/// relative to their owners.
 fn place(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

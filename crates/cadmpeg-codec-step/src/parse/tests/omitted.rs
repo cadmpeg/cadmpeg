@@ -197,7 +197,6 @@ fn name_admission_preserves_brep_spline_and_transformation_layouts() {
             assert_eq!(diagnostics.len(), 1, "{kind}");
             assert_eq!(diagnostics[0].kind, crate::parse::ParseDiagnosticKind::EntityNameUnreadable, "{kind} present name keeps its slot");
         }
-        // A dollar or string first attribute is ambiguous in a short mapping.
         if !tail.starts_with('$') && !tail.starts_with('\'') {
             let omitted = source(tail);
             let (actual, diagnostics) = crate::test_support::with_service_context(omitted.as_bytes(), crate::parse::parse_inner).unwrap();

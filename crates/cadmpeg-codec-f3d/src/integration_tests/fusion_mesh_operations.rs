@@ -6,7 +6,6 @@ use serde_json::Value;
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{operation, pick_records, picks, rows, wire};
 
-/// The mesh operations that the features of `ir` state.
 fn operations(ir: &Value) -> Vec<&Value> {
     rows(&ir["design"]["features"])
         .iter()
@@ -15,8 +14,6 @@ fn operations(ir: &Value) -> Vec<&Value> {
         .collect()
 }
 
-/// The save cuts a 20 mm cube at a work plane 8 mm above its base and keeps
-/// the lower part.
 #[test]
 fn a_flipped_plane_cut_states_its_plane_its_side_and_its_fill() {
     let result = super::corpus_decode(include_bytes!("../../../../corpus/f3d/mesh_cut_flip.f3d"));
@@ -54,8 +51,6 @@ fn a_flipped_plane_cut_states_its_plane_its_side_and_its_fill() {
     }
 }
 
-/// The save merges a tool body into the imported one and separates the result
-/// by shells.
 #[test]
 fn a_merge_and_a_separation_keep_their_selectors() {
     let result = super::corpus_decode(include_bytes!(

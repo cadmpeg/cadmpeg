@@ -28,8 +28,6 @@ fn is_solid_feature(kind: &str) -> bool {
         )
 }
 
-/// Whether the `BaseFeature` link of `properties` names no object, or only
-/// one that `empty` states to hold no solid.
 fn base_is_empty(properties: &[&PropertyRecord], empty: impl Fn(&LinkTarget) -> bool) -> bool {
     property(properties, "BaseFeature").is_none_or(|property| {
         property.type_name == "App::PropertyLink"
@@ -41,9 +39,6 @@ fn base_is_empty(properties: &[&PropertyRecord], empty: impl Fn(&LinkTarget) -> 
     })
 }
 
-/// Whether each solid member adds the first solid of an empty body: each
-/// member before it is suppressed, and so passes on the empty shape of its
-/// base.
 pub(super) fn starting_members<'a>(
     ctx: &DecodeContext<'_>,
     objects: &'a [ObjectRecord],

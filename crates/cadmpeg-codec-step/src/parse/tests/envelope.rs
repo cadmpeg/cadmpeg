@@ -253,13 +253,6 @@ fn parser_recovers_an_out_of_range_schema_object_identifier_component() {
 
 #[test]
 fn parser_recovers_every_out_of_range_schema_object_identifier_component() {
-    // A component outside the range that its position permits is recoverable,
-    // and the diagnostic names the first such component in source order. The
-    // root component states a root number as `0`, `1`, or `2`, or as a
-    // registered ASN.1 identifier for one of those numbers; every other root
-    // component is out of range. Under root `0` or `1` the second number is in
-    // `0..=39`. Every other position permits every non-negative number. A root
-    // component that states no root number constrains no second component.
     let cases = [
         ("AP242 { -1 40 }", Some("-1")),
         ("AP242 { 1 40 }", Some("40")),
@@ -324,12 +317,6 @@ fn parser_admits_the_ap214_committee_draft_identifier() {
 
 #[test]
 fn parser_does_not_admit_a_recovered_object_identifier_as_an_identifier() {
-    // Each identifier holds one out-of-range component: a negative number
-    // after the root, a root number that is not `0`, `1`, or `2`, and a root
-    // ASN.1 identifier that is not a registered root. All three take the one
-    // disposition: the header keeps the schema name, charges one diagnostic,
-    // and admits the identifier neither as a DATA section schema name nor as a
-    // `FILE_POPULATION` governing schema.
     for identifier in [
         "AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -2 1 5 4 }",
         "AUTOMOTIVE_DESIGN_CC2 { 3 40 }",
@@ -675,9 +662,6 @@ fn part28_configuration_witnesses_are_refused_before_schema_admission() {
     const UOS_NAME: &str = "iso_10303_28_terse";
     const EXPRESS_SCHEMA: &str = "integrated_cnc_schema";
 
-    // The configuration and the positive exchange are the published AP238
-    // Part 28 binding. The negative exchange changes only the AP-required
-    // schema value, so both inputs remain well-formed XML candidates.
     let configuration =
         roxmltree::Document::parse(include_str!("data/ce03_part28_ap238_configuration.xml"))
             .expect("parse AP238 Part 28 configuration");
@@ -748,10 +732,6 @@ fn part28_schema_mapping_witnesses_stop_at_the_caller_boundary() {
     const AP238_NAMESPACE: &str = "urn:oid:1.0.10303.238.2.0.1";
     const EXPRESS_SCHEMA: &str = "integrated_cnc_schema";
 
-    // The accepted witness is the published AP238 attribute-content example.
-    // Its Location value is a reference to the entity with id2, and its
-    // Coordinates value is an aggregate of three lexical numbers. The
-    // selected derived schema supplies those meanings and their constraints.
     let accepted = roxmltree::Document::parse(include_str!("data/ce03_part28_ap238_e2.xml"))
         .expect("parse accepted Part 28 mapping witness");
     let accepted_root = accepted.root_element();
@@ -778,8 +758,6 @@ fn part28_schema_mapping_witnesses_stop_at_the_caller_boundary() {
     );
     assert_eq!(accepted_root.attribute("schema"), Some(EXPRESS_SCHEMA));
 
-    // Changing only the reference lexical value leaves a well-formed XML
-    // candidate, but the selected schema has no target for the reference.
     let rejected =
         roxmltree::Document::parse(include_str!("data/ce04_part28_ap238_missing_reference.xml"))
             .expect("parse rejected Part 28 mapping witness");
@@ -799,8 +777,6 @@ fn part28_schema_mapping_witnesses_stop_at_the_caller_boundary() {
         Some(EXPRESS_SCHEMA)
     );
 
-    // The AP238 EXPRESS aggregate bound rejects a fourth coordinate even
-    // though the attribute remains syntactically well-formed XML.
     let invalid_aggregate =
         roxmltree::Document::parse(include_str!("data/ce04_part28_ap238_invalid_aggregate.xml"))
             .expect("parse invalid aggregate mapping witness");
@@ -811,8 +787,6 @@ fn part28_schema_mapping_witnesses_stop_at_the_caller_boundary() {
         .expect("invalid coordinate aggregate");
     assert_eq!(invalid_coordinates.split_whitespace().count(), 4);
 
-    // XML Schema identity constraints reject duplicate instance IDs even
-    // when the duplicate values would otherwise look like valid references.
     let duplicate_id =
         roxmltree::Document::parse(include_str!("data/ce04_part28_ap238_duplicate_id.xml"))
             .expect("parse duplicate-id mapping witness");
@@ -824,9 +798,6 @@ fn part28_schema_mapping_witnesses_stop_at_the_caller_boundary() {
         2
     );
 
-    // The unbound witness keeps the same element names and values but omits
-    // the required schema selector. Without the exact configuration and
-    // derived schema, the lexical values have no unique EXPRESS meaning.
     let unbound =
         roxmltree::Document::parse(include_str!("data/ce04_part28_ap238_unbound_schema.xml"))
             .expect("parse unbound Part 28 mapping witness");
@@ -849,8 +820,6 @@ fn part28_schema_mapping_witnesses_stop_at_the_caller_boundary() {
         accepted_axis.attribute("Location")
     );
 
-    // The STEP codec does not guess the mapping or build a partial graph for
-    // any of the three caller outcomes.
     let codec = StepCodec::default();
     for bytes in [
         include_bytes!("data/ce03_part28_ap238_e2.xml").as_slice(),

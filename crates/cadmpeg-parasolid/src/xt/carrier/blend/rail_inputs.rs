@@ -168,7 +168,6 @@ impl Inputs<'_, '_> {
     }
 
     fn support(&mut self, id: &SurfaceId, depth: usize) -> Option<()> {
-        // Deep or cyclic constructions use the evaluator directly.
         if depth > 8 {
             return None;
         }

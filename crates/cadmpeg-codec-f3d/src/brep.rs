@@ -187,11 +187,6 @@ fn model_graph(
     Ok(brep)
 }
 
-/// Decode a framed active slice into the IR B-rep graph, with `workers` threads
-/// for its NURBS carriers.
-///
-/// `stream` names the source ZIP entry for provenance. Ids are minted as
-/// `<format>:brep:entity#<record-index>`, unique across the `RecordTable`.
 pub(crate) fn decode_with_workers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
@@ -214,10 +209,6 @@ pub(crate) fn decode_with_workers(
     )
 }
 
-/// Decode the record table of one stored history state of the ASM stream
-/// `stream` into its ASM graph, as the model is decoded, with the
-/// `carriers` that the stream's states share. Fails where
-/// [`Brep::from_asm`] fails on the graph.
 pub(crate) fn decode_state(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[impl AsRef<Record>],
@@ -239,7 +230,6 @@ pub(crate) fn decode_state(
     Ok(asm)
 }
 
-/// [`decode_state`] as the model decode builds the graph.
 #[cfg(test)]
 pub(crate) fn decode_state_as_model(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -289,9 +279,6 @@ pub(crate) fn decode_text(
     )
 }
 
-/// Decode the topology, bounded curve caches, analytic measurements, and exact
-/// cacheless helix constructions used to bind ASM history. Free-form surface
-/// shapes remain unmaterialized.
 #[cfg(test)]
 pub(crate) fn decode_history_topology(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -309,7 +296,6 @@ pub(crate) fn decode_history_topology(
     )?)
 }
 
-/// Decode a History subset against the complete state's subtype table.
 pub(crate) fn decode_history_with_subtypes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[&Record],
@@ -327,11 +313,6 @@ pub(crate) fn decode_history_with_subtypes(
     )?)
 }
 
-/// Whether the selectors of a blob's Design body maps name its bodies by
-/// ordinal: `all`, the selectors of every map that names the blob, are exactly
-/// the zero-based ordinals of the blob's bodies, and the key-first reading
-/// resolves every selector of `live`, the selectors whose bodies the document
-/// keeps, and names one body twice.
 pub(crate) fn body_map_reads_ordinals(
     body_keys: &[BodyNativeKey],
     live: &HashSet<u64>,
@@ -359,8 +340,6 @@ pub(crate) fn body_map_reads_ordinals(
     twice
 }
 
-/// Resolve one Design body selector of a body map that reads either key first
-/// or, when `ordinals`, by zero-based body ordinal alone.
 pub(crate) fn resolve_map_selector<'a>(
     body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
     selector: u64,
@@ -383,8 +362,6 @@ pub(crate) fn resolve_map_selector<'a>(
     Ok(matched)
 }
 
-/// Resolve one Design body selector within one BREP blob. Exact native keys
-/// take precedence; an absent key falls back to the zero-based body ordinal.
 pub(crate) fn resolve_body_selector<'a>(
     body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
     selector: u64,
@@ -420,7 +397,6 @@ pub(crate) fn resolve_body_selector<'a>(
     Ok(matched)
 }
 
-/// The five members every `sketch_attrib_def` payload form writes.
 struct SketchLinkPayload {
     sketch_curve_id: i64,
     ref_b: u64,
@@ -429,13 +405,6 @@ struct SketchLinkPayload {
     closure: i64,
 }
 
-/// Read the payload following a `sketch_attrib_def` family name.
-///
-/// The three header integers are `1`, `1`, and a form selector. Form `3` writes
-/// the members as one tagged ASCII field with a `0` between the sense and the
-/// role, form `2` as six integers with a trailing `0`, and form `0` as the five
-/// members alone. All three write the same five members in the same order, so
-/// each yields one link.
 fn sketch_link_payload(values: &[Option<AttributeValue>]) -> Option<SketchLinkPayload> {
     let [Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(form)), payload @ ..] =
         values
@@ -493,7 +462,6 @@ fn sketch_link_payload(values: &[Option<AttributeValue>]) -> Option<SketchLinkPa
     }
 }
 
-/// Locate a Fusion family marker under the caller's scan and comparison allowance.
 fn attribute_family(attribute: &SourceAttribute, family: &str) -> Option<usize> {
     for (index, value) in attribute.values.iter().enumerate() {
         if let Some(AttributeValue::String(name)) = value {
@@ -505,16 +473,12 @@ fn attribute_family(attribute: &SourceAttribute, family: &str) -> Option<usize> 
     None
 }
 
-/// Whether `attribute` stores the sketch-curve link that
-/// [`Brep::from_asm`] derives from it.
 fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
     attribute_family(attribute, "sketch_attrib_def")
         .and_then(|family| sketch_link_payload(&attribute.values[family + 1..]))
         .is_some()
 }
 
-/// Fails where [`Brep::from_asm`] fails on a graph that holds
-/// `attributes`.
 pub(crate) fn check_links<'a>(
     attributes: impl IntoIterator<Item = &'a SourceAttribute>,
 ) -> Result<(), CodecError> {
@@ -539,10 +503,8 @@ fn sketch_curve_link(attribute: &SourceAttribute) -> Option<SketchCurveLink> {
     })
 }
 
-/// One body group of a generic-tag attribute.
 pub(crate) struct BodyLinkGroup {
     pub(crate) link: PersistentDesignLink,
-    /// Whether the first value of the group is the text length of its Design id.
     pub(crate) states_length: bool,
 }
 
@@ -630,7 +592,6 @@ fn persistent_subentity_tags(
     else {
         return Ok(Vec::new());
     };
-    // Each group consumes at least four leading attribute values from `rest`.
     let Ok(group_count) = u64::try_from(group_count) else {
         return Ok(Vec::new());
     };
@@ -715,18 +676,12 @@ enum GenericTagVersion {
     V3,
 }
 
-/// Generic-tag fields after the equal supported envelope versions are checked.
 struct GenericTagPayload<'a> {
     version: GenericTagVersion,
     group_count: usize,
     rest: &'a [Option<AttributeValue>],
 }
 
-/// Return the common generic-tag version, group count, and payload.
-///
-/// The two leading integers are an equal envelope version. Versions two and
-/// three select distinct, bounded group envelopes; a mixed or unsupported
-/// pair is not a generic-tag envelope.
 fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<'_>> {
     let family = attribute_family(attribute, "generic_tag_attrib_def")?;
     let values = attribute.values.get(family + 1..)?;

@@ -41,7 +41,6 @@ fn representation_version_products_and_registry_rows_are_closed_bidirectionally(
 
 #[test]
 fn the_totality_row_absorbs_the_representation_version_pairs_the_registry_omits() {
-    // Fixed ASCII enumerates all eleven flags the version table declares.
     for flag in 1..=11 {
         assert_ne!(
             dialect_id(Representation::FixedAscii, VersionFlag::exact(flag)),
@@ -49,7 +48,6 @@ fn the_totality_row_absorbs_the_representation_version_pairs_the_registry_omits(
             "fixed ASCII flag {flag} must name its own row"
         );
     }
-    // Compressed ASCII and Binary enumerate only the witnessed versions.
     for representation in [Representation::CompressedAscii, Representation::Binary] {
         for flag in [6, 8, 9, 10, 11] {
             assert_ne!(
@@ -82,11 +80,6 @@ fn every_write_target_names_a_fixed_ascii_row() {
     }
 }
 
-/// Resolves the Global section of a Fixed ASCII file carrying `version_flag`.
-///
-/// The physical representation does not reach the Global resolver: Compressed
-/// ASCII and Binary are normalized to fixed cards before this point, so one
-/// resolved Global serves every representation in the matrix below.
 fn resolved_global(version_flag: &str) -> crate::global::GlobalRecord {
     let bytes = fixed_ascii_with_global(&global_with_version_flag(version_flag));
     let scan = crate::card::scan(&bytes).unwrap();
@@ -106,8 +99,6 @@ fn global_charges_dialect_unverified(global: &crate::global::GlobalRecord) -> bo
     dialect_loss(global).is_some_and(|note| expected.contains(&note.code))
 }
 
-/// One matrix row: a field-23 declaration and what each representation must
-/// classify it as.
 struct Case {
     /// Field 23 as written on the card; empty means the field is omitted.
     declaration: &'static str,
@@ -276,7 +267,6 @@ fn each_declaration_classifies_into_the_row_its_discriminants_match() {
     }
 }
 
-/// Whether `result` charges the dialect-unverified loss.
 fn charges_dialect_unverified(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
     result
         .report()
@@ -287,10 +277,6 @@ fn charges_dialect_unverified(result: &cadmpeg_ir::codec::DecodeResult) -> bool 
 
 #[test]
 fn a_legacy_fixed_ascii_declaration_decodes_into_its_own_row_unverified() {
-    // ANSI Y14.26M-1981 is version flag 2. It has a registry row of its own and
-    // no Global table this codec verified, so identity and admission part
-    // company: the row is named, and the admission says the grammar that read
-    // the file was a substitute.
     let bytes = point_file_with_global(&global_with_version_flag("2"));
     let decoded = detect_and_decode(bytes.clone());
 
@@ -328,10 +314,6 @@ fn a_legacy_fixed_ascii_declaration_decodes_into_its_own_row_unverified() {
 
 #[test]
 fn a_version_flag_outside_the_table_decodes_into_the_totality_row() {
-    // Flag 99 clamps to effective version 5.3, but no row declares
-    // `version_flag = "99"`, so the document satisfies none of them. The
-    // declaration survives in `declared` while the id states only that nothing
-    // matched.
     let bytes = point_file_with_global(&global_with_version_flag("99"));
     let decoded = detect_and_decode(bytes.clone());
 
@@ -356,9 +338,6 @@ fn a_version_flag_outside_the_table_decodes_into_the_totality_row() {
 
 #[test]
 fn a_verified_fixed_ascii_declaration_is_admitted_with_no_dialect_loss() {
-    // The other side of the biconditional through the whole codec: flag 6 names
-    // IGES 4.0, whose Global table this codec verified, so the row is named,
-    // the admission is plain, and no dialect loss is charged.
     let bytes = point_file_with_global(&global_with_version_flag("6"));
     let decoded = detect_and_decode(bytes);
 
@@ -370,9 +349,6 @@ fn a_verified_fixed_ascii_declaration_is_admitted_with_no_dialect_loss() {
 
 #[test]
 fn the_totality_row_never_carries_a_verified_admission() {
-    // `iges:unknown` states that no row's discriminants matched. A document
-    // there was necessarily read with a grammar no row declares for it, so the
-    // pair (unknown, Admitted) must be unreachable.
     for case in CASES {
         let global = resolved_global(case.declaration);
         for representation in [

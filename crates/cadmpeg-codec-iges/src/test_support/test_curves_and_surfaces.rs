@@ -79,7 +79,6 @@ pub(crate) fn transformed_circular_arc_file_with_form(
     transformed_circular_arc_file_with_global(form, matrix, arc, FIXTURE_GLOBAL)
 }
 
-/// A transformed circular arc with the supplied Global record.
 pub(crate) fn transformed_circular_arc_file_with_global(
     form: i64,
     matrix: &[u8],
@@ -107,8 +106,6 @@ pub(crate) fn uniform_offset_circle_file_with_parameters(offset: &[u8]) -> Vec<u
     offset_file_with_source("100", b"100,0,0,0,2,0,0,2;", offset)
 }
 
-/// A Type 130 offset curve at D3 whose source is the entity of type
-/// `source_type` with the Parameter Data `source` at D1.
 pub(crate) fn offset_file_with_source(source_type: &str, source: &[u8], offset: &[u8]) -> Vec<u8> {
     owned_test_file_with_global(
         &[
@@ -278,10 +275,8 @@ TRIMMED 144,1,1,0,9;",
 
 pub(crate) fn parametric_spline_composite_curve_file() -> Vec<u8> {
     let values = [
-        "112", "3", "1", "3", "1", "0", "1", // Header and breakpoints.
-        "0", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", // Polynomial.
-        "1.5", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0",
-        "0", // Inconsistent terminal block.
+        "112", "3", "1", "3", "1", "0", "1", "0", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0",
+        "0", "1.5", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0",
     ];
     owned_test_file(&[
         OwnedTestEntity::new(
@@ -328,10 +323,9 @@ pub(crate) fn polynomial_nurbs_curve_file(parameters: &[u8]) -> Vec<u8> {
 
 pub(crate) fn parametric_spline_curve_file() -> Vec<u8> {
     let values = [
-        "112", "3", "1", "3", "2", "0", "1", "2", // Header and breakpoints.
-        "0", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", // Segment 1.
-        "1", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", // Segment 2.
-        "2", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", // Terminal block.
+        "112", "3", "1", "3", "2", "0", "1", "2", "0", "1", "0", "0", "0", "0", "0", "0", "0", "0",
+        "0", "0", "1", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "2", "1", "0", "0",
+        "0", "0", "0", "0", "0", "0", "0", "0",
     ];
     let parameters = format!("{};", values.join(","));
     parametric_spline_curve_file_with_parameters(parameters.as_bytes())
@@ -358,19 +352,14 @@ pub(crate) fn parametric_spline_curve_file_with_parameters_and_resolution(
 
 pub(crate) fn nonlinear_parametric_spline_curve_file() -> Vec<u8> {
     let values = [
-        "112", "3", "1", "3", "1", "2", "5", // Header and breakpoints.
-        "1", "2", "3", "4", // x(w)
-        "-1", "0.5", "-2", "1", // y(w)
-        "2", "-1", "0.25", "-0.5", // z(w)
-        "142", "128", "39", "4", // x terminal jet at w=3
-        "9.5", "15.5", "7", "1", // y terminal jet at w=3
-        "-12.25", "-13", "-4.25", "-0.5", // z terminal jet at w=3
+        "112", "3", "1", "3", "1", "2", "5", "1", "2", "3", "4", "-1", "0.5", "-2", "1", "2", "-1",
+        "0.25", "-0.5", "142", "128", "39", "4", "9.5", "15.5", "7", "1", "-12.25", "-13", "-4.25",
+        "-0.5",
     ];
     let parameters = format!("{};", values.join(","));
     parametric_spline_curve_file_with_parameters(parameters.as_bytes())
 }
 
-/// One Type 114 whose Parameter Data is `values`.
 fn spline_surface_file(values: &[String]) -> Vec<u8> {
     let parameters = format!("{};", values.join(","));
     owned_test_file_with_global(
@@ -444,8 +433,6 @@ pub(crate) fn equal_weight_rational_nurbs_curve_file() -> Vec<u8> {
     bytes
 }
 
-/// Type 126 parameters of a clamped polynomial curve in `z = 0` with `spans`
-/// unit knot spans, `degree`, and the controls `control(index)`.
 pub(crate) fn planar_nurbs_parameters(
     degree: u32,
     spans: u32,
@@ -476,14 +463,11 @@ pub(crate) fn planar_nurbs_parameters(
     parameters
 }
 
-/// The `index`th of `count` points of the circle of radius 1000 about the
-/// origin, the last repeating the first.
 pub(crate) fn closed_ring_point(index: u32, count: u32) -> [f64; 2] {
     let angle = std::f64::consts::TAU * f64::from(index % (count - 1)) / f64::from(count - 1);
     [1000.0 * angle.cos(), 1000.0 * angle.sin()]
 }
 
-/// Type 106 Form 63 parameters of the closed ring of `count` points.
 pub(crate) fn closed_ring_copious_parameters(count: u32) -> String {
     use std::fmt::Write;
 
@@ -496,7 +480,6 @@ pub(crate) fn closed_ring_copious_parameters(count: u32) -> String {
     parameters
 }
 
-/// Type 126 parameters of the closed degree-1 ring through `count` points.
 pub(crate) fn closed_ring_linear_nurbs_parameters(count: u32) -> String {
     planar_nurbs_parameters(1, count - 1, true, |index| closed_ring_point(index, count))
 }

@@ -129,7 +129,6 @@ struct EllipseSpec {
     end: [f64; 3],
 }
 
-/// Circle of major radius 2 about (1, 2, 3) with normal +z and reference direction +x.
 fn circle(range: [f64; 2], reversed: bool, start: [f64; 3], end: [f64; 3]) -> EllipseSpec {
     EllipseSpec {
         center: [1.0, 2.0, 3.0],
@@ -219,7 +218,6 @@ fn same_point(actual: &Point3, x: f64, y: f64, z: f64) -> bool {
         .all(|(a, b)| (a - b).abs() < 1.0e-9)
 }
 
-/// Whether `actual` is the unit vector along (x, y, z).
 fn same_direction(actual: &Vector3, x: f64, y: f64, z: f64) -> bool {
     let length = (x * x + y * y + z * z).sqrt();
     [(actual.x, x), (actual.y, y), (actual.z, z)]
@@ -231,7 +229,6 @@ fn revision_of(records: &[Record]) -> Option<EdgeGeometry> {
     sampled(records).map(|(geometry, _)| geometry)
 }
 
-/// The revision geometry and whether it samples a fitted approximation.
 fn sampled(records: &[Record]) -> Option<(EdgeGeometry, bool)> {
     let by_index = records
         .iter()
@@ -346,7 +343,6 @@ fn elliptical_revision_scales_the_minor_axis_by_the_ratio() {
     spec.ratio = 0.5;
     let value = revision_of(&ellipse_records(&spec)).expect("ellipse arc");
     assert_eq!(value.end.as_raw(), &Point3::new(10.0, 30.0, 30.0));
-    // The derivative is (-sqrt(2), sqrt(2) / 2, 0) before normalization.
     assert!(same_direction(value.tangent.as_raw(), -2.0, 1.0, 0.0));
 }
 
@@ -356,16 +352,13 @@ fn ellipse_revisions_that_the_vertices_do_not_prove_stay_unresolved() {
     let half = std::f64::consts::FRAC_PI_2;
     let arc = || circle([0.0, half], false, [3.0, 2.0, 3.0], [1.0, 4.0, 3.0]);
     assert!(revision_of(&ellipse_records(&arc())).is_some());
-    // An endpoint off the carrier.
     let mut spec = arc();
     spec.end = [1.0, 4.5, 3.0];
     assert!(revision_of(&ellipse_records(&spec)).is_none());
-    // A closed edge with an endpoint off the carrier, in either sense.
     for reversed in [false, true] {
         let off = circle([-pi, pi], reversed, [-1.0, 2.5, 3.0], [-1.0, 2.5, 3.0]);
         assert!(revision_of(&ellipse_records(&off)).is_none());
     }
-    // An empty or backward parameter interval.
     let mut spec = arc();
     spec.range = [half, half];
     assert!(revision_of(&ellipse_records(&spec)).is_none());
@@ -373,12 +366,10 @@ fn ellipse_revisions_that_the_vertices_do_not_prove_stay_unresolved() {
     spec.start = [1.0, 4.0, 3.0];
     spec.end = [3.0, 2.0, 3.0];
     assert!(revision_of(&ellipse_records(&spec)).is_none());
-    // A span beyond one turn.
     let mut spec = arc();
     spec.range = [0.0, 3.0 * pi];
     spec.end = [-1.0, 2.0, 3.0];
     assert!(revision_of(&ellipse_records(&spec)).is_none());
-    // A frame that is not a unit normal orthogonal to the major axis.
     let mut spec = arc();
     spec.normal = [0.0, 0.0, 2.0];
     assert!(revision_of(&ellipse_records(&spec)).is_none());
@@ -386,14 +377,12 @@ fn ellipse_revisions_that_the_vertices_do_not_prove_stay_unresolved() {
     spec.major = [2.0, 0.0, 1.0];
     spec.start = [3.0, 2.0, 4.0];
     assert!(revision_of(&ellipse_records(&spec)).is_none());
-    // A zero ratio or major axis.
     let mut spec = arc();
     spec.ratio = 0.0;
     assert!(revision_of(&ellipse_records(&spec)).is_none());
     let mut spec = arc();
     spec.major = [0.0, 0.0, 0.0];
     assert!(revision_of(&ellipse_records(&spec)).is_none());
-    // A carrier with subset flags or another record family.
     let mut records = ellipse_records(&arc());
     records[5].tokens.with_mut(|tokens| {
         tokens[7] = Token::True;
@@ -404,12 +393,9 @@ fn ellipse_revisions_that_the_vertices_do_not_prove_stay_unresolved() {
     assert!(revision_of(&records).is_none());
 }
 
-/// Quarter-circle arc about (1, 2, 3) from (3, 2, 3) to (1, 4, 3) with the
-/// carrier's two optional range endpoints replaced by `tail`.
 fn bounded_arc(reversed: bool, tail: &[Token]) -> Vec<Record> {
     let half = std::f64::consts::FRAC_PI_2;
     let mut records = if reversed {
-        // The sense negates the parameters: u = -t runs from 0 to pi / 2.
         ellipse_records(&circle(
             [-half, 0.0],
             true,
@@ -443,14 +429,12 @@ fn ellipse_range_endpoints_bound_the_carrier_parameter_of_the_edge() {
     };
     let none = || bounded_arc(false, &[]);
     let expected = revision_of(&none()).expect("unbounded arc");
-    // Bounds that contain, or equal, the edge interval leave the geometry unchanged.
     for (low, high) in [(0.0, half), (-1.0, 4.0)] {
         assert_eq!(
             revision_of(&bounded_arc(false, &range(low, high))),
             Some(expected.clone())
         );
     }
-    // One absent endpoint leaves that side unbounded.
     let low_only = [Token::True, Token::Double(0.0), Token::False];
     assert_eq!(
         revision_of(&bounded_arc(false, &low_only)),
@@ -461,17 +445,13 @@ fn ellipse_range_endpoints_bound_the_carrier_parameter_of_the_edge() {
         revision_of(&bounded_arc(false, &high_only)),
         Some(expected.clone())
     );
-    // A reversed edge is tested on u = -t.
     let reversed = revision_of(&bounded_arc(true, &range(0.0, half))).expect("reversed arc");
     assert_eq!(reversed.start, expected.end);
     assert_eq!(reversed.end, expected.start);
-    // An edge interval outside the bounds does not resolve.
     assert!(revision_of(&bounded_arc(false, &range(0.1, half))).is_none());
     assert!(revision_of(&bounded_arc(false, &range(0.0, half - 0.1))).is_none());
     assert!(revision_of(&bounded_arc(true, &range(-half, 0.0))).is_none());
     assert!(revision_of(&bounded_arc(false, &high_only[..1])).is_none());
-    // Unordered bounds, a truncated endpoint, a non-numeric endpoint, and a
-    // trailing value do not resolve.
     assert!(revision_of(&bounded_arc(false, &range(half, 0.0))).is_none());
     assert!(revision_of(&bounded_arc(false, &[Token::True])).is_none());
     assert!(revision_of(&bounded_arc(
@@ -487,8 +467,6 @@ fn ellipse_range_endpoints_bound_the_carrier_parameter_of_the_edge() {
     assert!(revision_of(&bounded_arc(false, &[Token::Long(0), Token::Long(0)])).is_none());
 }
 
-/// The arc of `bounded_arc` with its start vertex moved by `offset_cm` along x
-/// and tolerant with these three tolerance slots in centimetres.
 fn tolerant_start(offset_cm: f64, slots: Option<[f64; 3]>) -> Vec<Record> {
     let mut records = bounded_arc(false, &[Token::False, Token::False]);
     records[3].tokens.with_mut(|tokens| {
@@ -505,28 +483,21 @@ fn tolerant_start(offset_cm: f64, slots: Option<[f64; 3]>) -> Vec<Record> {
 
 #[test]
 fn tolerant_vertex_tolerance_widens_the_endpoint_proof() {
-    let off = 2.0e-5; // 2e-4 mm
+    let off = 2.0e-5;
     let value = revision_of(&tolerant_start(off, Some([-1.0, 3.0e-5, 3.0e-5]))).expect("tolerant");
-    // The stored vertex stays the edge start.
     assert!(same_point(
         value.start.as_raw(),
         30.0 + 10.0 * off,
         20.0,
         30.0
     ));
-    // The last slot is the tolerance; an earlier slot does not widen it.
     assert!(revision_of(&tolerant_start(off, Some([-1.0, 3.0e-5, 1.0e-5]))).is_none());
     assert!(revision_of(&tolerant_start(off, Some([3.0e-5, 3.0e-5, -1.0]))).is_none());
-    // A plain vertex keeps the kernel linear tolerance.
     assert!(revision_of(&tolerant_start(off, None)).is_none());
     assert!(revision_of(&tolerant_start(0.0, None)).is_some());
-    // The tolerance does not admit a vertex that is farther away.
     assert!(revision_of(&tolerant_start(1.0e-3, Some([-1.0, 3.0e-5, 3.0e-5]))).is_none());
 }
 
-/// A stored `intcurve` carrier: the cache poles in centimetres with optional
-/// weights, the unique knots with their stored multiplicities, and the record
-/// sense.
 struct SplineSpec {
     degree: i64,
     knots: Vec<(f64, i64)>,
@@ -669,9 +640,6 @@ fn polynomial_spline_revision_evaluates_the_stored_bspline() {
 
 #[test]
 fn spline_sense_negates_the_parameters_once_per_reversal() {
-    // Edge sense and carrier sense each negate the parameter. The knot domain
-    // is [0, 2], so a reversed edge reads the stored cache at -t and needs a
-    // negative stored range to stay inside it.
     for (carrier_reversed, edge_reversed) in [(false, true), (true, false)] {
         let mut spec = quadratic([-1.5, -0.5]);
         spec.carrier_reversed = carrier_reversed;
@@ -688,7 +656,6 @@ fn spline_sense_negates_the_parameters_once_per_reversal() {
             tangent,
         );
     }
-    // Two reversals cancel.
     let mut spec = quadratic([0.5, 1.5]);
     spec.carrier_reversed = true;
     spec.edge_reversed = true;
@@ -704,8 +671,6 @@ fn spline_sense_negates_the_parameters_once_per_reversal() {
 
 #[test]
 fn rational_spline_revision_evaluates_the_weighted_bspline() {
-    // A rational quadratic quarter circle of radius 3 about (1, 1, 0) over
-    // knots [0, 1] with middle weight sqrt(1/2).
     let w = FRAC_1_SQRT_2;
     let poles = [[4.0, 1.0, 0.0], [4.0, 4.0, 0.0], [1.0, 4.0, 0.0]];
     let point = |s: f64| {
@@ -728,8 +693,6 @@ fn rational_spline_revision_evaluates_the_weighted_bspline() {
         end: point(0.75),
     };
     let value = revision_of(&spline_records(&spec)).expect("rational revision");
-    // At s = 1/2 the arc point is at 45 degrees and the tangent is
-    // perpendicular to the radius.
     let middle = [1.0 + 3.0 * FRAC_1_SQRT_2, 1.0 + 3.0 * FRAC_1_SQRT_2, 0.0];
     assert_spline_geometry(
         &value,
@@ -747,12 +710,9 @@ fn spline_revision_refuses_unproven_carriers() {
         change(&mut spec);
         assert!(revision_of(&spline_records(&spec)).is_none());
     };
-    // Control: the unmodified form resolves.
     assert!(revision_of(&spline_records(&quadratic([0.5, 1.5]))).is_some());
-    // A vertex off the carrier.
     refuses(&|spec| spec.end = [3.0, 0.0, 1.0]);
     refuses(&|spec| spec.start[0] += 1.0e-3);
-    // A parameter outside the knot domain, and an empty or backward range.
     refuses(&|spec| {
         spec.range = [0.5, 2.5];
         spec.end = quadratic_point(2.5);
@@ -763,20 +723,14 @@ fn spline_revision_refuses_unproven_carriers() {
     });
     refuses(&|spec| spec.range = [1.5, 0.5]);
     refuses(&|spec| spec.range = [1.0, 1.0]);
-    // A reversed edge whose negated range leaves the domain.
     refuses(&|spec| spec.edge_reversed = true);
-    // A procedural construction without a positive fit tolerance, and an
-    // exact cache with one.
     refuses(&|spec| spec.construction = "off_int_cur");
     refuses(&|spec| spec.fit = Some(1.0e-4));
-    // No stored fit tolerance.
     refuses(&|spec| spec.fit = None);
-    // A periodic spline, and a closed edge.
     refuses(&|spec| spec.closure = 2);
     refuses(&|spec| {
         spec.end = spec.start;
     });
-    // A cache whose poles do not match its knots.
     refuses(&|spec| {
         spec.poles.pop();
     });
@@ -784,7 +738,6 @@ fn spline_revision_refuses_unproven_carriers() {
 
 #[test]
 fn a_fitted_procedural_cache_samples_its_approximation_within_the_fit_tolerance() {
-    // The stored fit tolerance is in centimetres: 1e-4 cm is 1e-3 mm.
     let fitted = |fit: f64, offset: f64| {
         let mut spec = quadratic([0.5, 1.5]);
         spec.construction = "off_int_cur";
@@ -801,14 +754,11 @@ fn a_fitted_procedural_cache_samples_its_approximation_within_the_fit_tolerance(
         quadratic_point(1.0),
         quadratic_derivative(1.0),
     );
-    // A vertex 5e-4 mm from the approximation is within the fit tolerance; a
-    // vertex 2e-3 mm from it is not.
     assert!(fitted(1.0e-4, 5.0e-5).is_some());
     assert!(fitted(1.0e-4, 2.0e-4).is_none());
     for fit in [0.0, -1.0e-4, f64::NAN, f64::INFINITY] {
         assert!(fitted(fit, 0.0).is_none(), "fit {fit}");
     }
-    // An exact cache is not a fitted approximation.
     assert_eq!(
         sampled(&spline_records(&quadratic([0.5, 1.5]))).map(|(_, flag)| flag),
         Some(false)

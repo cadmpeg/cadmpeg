@@ -287,8 +287,6 @@ pub fn unstated_edge_ranges(
     }
     let mut vertices = vertex_positions(geometry);
     let mut tolerant = HashMap::<&VertexId, f64>::new();
-    // Raising a vertex tolerance can change an edge's allowance, but never
-    // its carrier or endpoint positions. Bound each cache to four probes.
     let mut inversions = vec![Vec::new(); unstated.len()];
     let (stated, exchanged, off_curve, assumed_arcs) = loop {
         let mut stated = Vec::new();
@@ -319,10 +317,6 @@ pub fn unstated_edge_ranges(
                 linear,
                 &[edge_tolerance, start_tolerance, end_tolerance, fit],
             );
-            // On a bounded curve the start inverts from the domain's start
-            // and the end from its end, the ends validation checks an
-            // unranged edge at: on a curve shorter than the allowance, or
-            // closed, the end would otherwise invert to the start's parameter.
             let domain = seed_domain(index, carrier);
             let mut invert =
                 |point: Point3, seed: f64, tolerance: f64| -> Result<Option<f64>, CodecError> {
@@ -378,7 +372,6 @@ pub fn unstated_edge_ranges(
             };
             let solved = carrier.geometry.solved().map(SolvedCurveGeometry::unplaced);
             let period = model_curve_period(index, curve);
-            // A curve with neither a solved form nor a domain can repeat unseen.
             let one_way = period.is_none() && (solved.is_some() || domain.is_some());
             let conic = matches!(
                 solved,
@@ -436,7 +429,6 @@ pub fn unstated_edge_ranges(
                 },
                 None => continue,
             };
-            // Whether the curve ends where it starts over an interval.
             let closes = |[low, high]: [f64; 2]| -> Result<bool, CodecError> {
                 match point_at(low)? {
                     Some(closure) => near(closure, high),
@@ -445,11 +437,6 @@ pub fn unstated_edge_ranges(
             };
             let mut assumed = None;
             if !analytic && !single_point {
-                // A freeform curve can pass a point on two arcs, and the
-                // seed picks the witness: each end inverts from the other
-                // end's seed as well. On a closed curve, periodic or not,
-                // the witnesses split the loop into two arcs, and the
-                // closure's two witnesses bound a short one across it.
                 let bounds = period
                     .map(IncreasingParameterInterval::endpoints)
                     .or(domain);

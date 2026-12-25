@@ -67,8 +67,6 @@ fn a_sketch_picture_keeps_its_native_kind_with_the_reference_image_marker() {
     );
 }
 
-/// The boolean of a loft that follows a feature of `class` in a part with
-/// no other feature.
 fn loft_after(class: &str) -> Option<cadmpeg_ir::design::options::Boolean> {
     let ir = super::super::part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Before" id="9"/><Feature Name="Loft" id="10"/></Keywords>"#,
@@ -93,8 +91,6 @@ fn a_modeled_thread_changes_the_body_that_the_next_feature_reads() {
     assert_ne!(loft_after("moSweepThread_c"), Some(Boolean::NewBody));
 }
 
-/// States the operation of a feature of `class` with no operand records, and checks that the loss
-/// names its unread operands.
 fn stated(class: &str) -> Operation {
     stated_with(class, &[])
 }
@@ -188,9 +184,6 @@ fn a_feature_of_the_sources_own_form_states_its_family_and_kind() {
     assert!(matches!(stated("moSketchPattern_c"), Operation::Pattern(_)));
 }
 
-/// A combine and a deletion of bodies take the bodies that their objects name.
-/// The identifiers and paths of bodies beside them stay as the native text of
-/// each selection, and a loss names the feature.
 #[test]
 fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
     use crate::carchive::reader::WalkedEntity;
@@ -282,8 +275,6 @@ fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
     }
 }
 
-/// A combine whose object names its target only leaves its tools unread, and
-/// takes the stored path of its tools where the record has one.
 #[test]
 fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
     use crate::carchive::reader::WalkedEntity;
@@ -342,9 +333,6 @@ fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
     }
 }
 
-/// The wall type and the thickness of a thin revolve state its wall. The
-/// second wall length stays a native option, which the loss names with or
-/// without a wall.
 #[test]
 fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     use crate::design_v11::native_values;
@@ -392,7 +380,6 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
             Some(BodyForm::Thin(wall)) => Some(&wall.thickness),
             _ => None,
         };
-        // The profile is unread, so an open profile gives the side.
         match (wall, form) {
             (
                 Some(0 | 1),
@@ -536,9 +523,6 @@ fn a_body_split_names_its_tools_and_its_bodies() {
     }
 }
 
-/// A mesh feature takes the mesh of the feature that its object names, as a
-/// native pick within that feature, which is no unread operand. One that holds
-/// a mesh of its own takes none.
 #[test]
 fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     use crate::carchive::reader::MeshSource;
@@ -589,8 +573,6 @@ fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     assert!(typed.operations.iter().all(|note| note.code != native));
 }
 
-/// The operation of a combine whose record has the attribute text `stated`
-/// and whose object ends with `word`.
 fn combine_operation(stated: &str, word: Option<u32>) -> Option<BooleanOp> {
     let history =
         format!(r#"<Keywords Name="Part"><Feature Name="Combine1" id="9"{stated}/></Keywords>"#);
@@ -633,8 +615,6 @@ fn an_operation_attribute_goes_before_the_closing_word() {
     );
 }
 
-/// The reversal flag of a surface extrude turns its direction, as that of a
-/// boss does.
 #[test]
 fn a_surface_extrude_takes_the_end_and_the_reversal_of_its_end_spec() {
     use crate::resolved_features::extrusion_start::StartCondition;

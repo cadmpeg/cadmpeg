@@ -8,9 +8,6 @@ use crate::design::decode::sketch::{
 use crate::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::math::Point3;
 
-/// A conic payload: 133 leading bytes, rho, a marked reference, `01 00`, the
-/// degree, the outline-curve token, the three arrays, an f64, two Boolean
-/// bytes, and the first and last knots.
 fn conic_payload(rho: f64, degree: u32, weights: [f64; 3], last_knot: f64) -> Vec<u8> {
     let knots = [0.0, 0.0, 0.0, 4.5, 4.5, 4.5];
     let poles = [[0.0, 0.0, 0.0], [2.0, 2.0, 0.0], [4.0, 0.0, 0.0]];
@@ -160,9 +157,6 @@ fn a_conic_record_reads_its_geometry_and_names_its_unread_construction_state() {
     );
 }
 
-/// The base members of a conic for base-type `version` (`7`, `8`, or `9`),
-/// with `fixed`, `a`, `b`, `construction`, an empty counted reference list,
-/// and `projected`.
 fn conic_members(
     version: u32,
     fixed: u8,
@@ -205,9 +199,6 @@ fn conic_members(
     tail
 }
 
-/// A conic record with identity 9 whose frame ends with a nested class-member
-/// sequence of the sketch-curve base type at `version`: the indexed header,
-/// eight zero bytes, `tail`, and a marked reference to the sketch container.
 fn conic_stream_with_tail(version: u32, tail: &[u8]) -> (Vec<u8>, crate::metastream::MetaStream) {
     use crate::design::test_support::{design_type, primary_record};
     use crate::test_support::lp_ascii;
@@ -323,8 +314,6 @@ fn a_conic_tail_of_another_shape_keeps_the_construction_state_unread() {
     let nested_at = |meta: &crate::metastream::MetaStream| {
         usize::try_from(meta.secondary_records[0].bulk_offset).unwrap()
     };
-    // Head zero run (11), zero_a (20), zero_pair (24), flag_i (30),
-    // scale_a (48), end zero (56).
     for offset in [11, 20, 24, 30, 48, 56] {
         let (mut bytes, meta) = base();
         let at = nested_at(&meta) + offset;

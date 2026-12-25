@@ -10,7 +10,6 @@ use crate::test_support::carchive::read_whole;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 
-/// A cut-list sort-options body of `words` u16 after its u32 `1`, then a declared `suObList`.
 fn sort_options(words: &[u16]) -> Vec<u8> {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     for word in words {
@@ -41,7 +40,6 @@ fn cut_list_sort_options_cut_short_by_the_stream_end_are_refused() {
     assert!(read_sort_options(&[1, 0, 0, 0, 0, 0, 0x31, 0, 0xaa]).is_err());
 }
 
-/// A cut-list item lead: `zeros` zero bytes, `words` as u32 and `after` zero bytes.
 fn item_lead(zeros: usize, words: &[u32], after: usize) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     for word in words {
@@ -83,7 +81,6 @@ fn lead_words(bytes: &[u8]) -> bool {
 
 #[test]
 fn a_cut_list_item_lead_of_small_u32_words_holds_no_object() {
-    // The bytes `00 81` stand at odd offsets in these words, where they hold no class tag.
     assert!(lead_words(&item_lead(
         0,
         &[1, 0x181, 0x385, 0x181, 0x38],
@@ -126,7 +123,6 @@ fn a_cut_list_item_lead_of_another_shape_is_refused() {
     assert_eq!(item_lead_is_read(&item_lead(12, &[], 0)), Ok(false));
 }
 
-/// A framed UTF-16 `CString` of `text`.
 fn cut_string(text: &str) -> Vec<u8> {
     let mut bytes = vec![
         0xff,
@@ -140,8 +136,6 @@ fn cut_string(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// A cut-list item with a property list: a lead of one identifier, ten zero bytes, the property count,
-/// `properties` properties and a component declaration.
 fn cut_item_with_properties(properties: u32) -> Vec<u8> {
     let mut bytes = item_lead(4, &[1, 0x65, u32::MAX, 0, 0, 1], 10);
     bytes.extend(properties.to_le_bytes());
@@ -168,8 +162,6 @@ fn read_item_properties(bytes: &[u8]) -> (Result<CutItemLead, Stop>, usize) {
     })
 }
 
-/// A cut-list item whose lead is u32 `1` and `zeros` zero bytes alone, then `properties`
-/// properties and a component declaration.
 fn cut_item_with_last_word_lead(zeros: usize, properties: u32) -> Vec<u8> {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     bytes.resize(4 + zeros, 0);
@@ -227,9 +219,6 @@ fn a_cut_list_item_property_list_reads_after_u32_one_and_its_zero_bytes_alone() 
 
 #[test]
 fn a_cut_list_item_property_probe_retains_no_property_text() {
-    // The probe reads the list of both lead forms from one position. Each of the forty properties
-    // writes five strings of at least one unit, more text than the retained-byte ceiling of this
-    // session, and the probe keeps none of it.
     let bytes = cut_item_with_last_word_lead(10, 40);
     let component = bytes.len() - COMPONENT.len();
     let mut padded = bytes.clone();
@@ -302,8 +291,6 @@ fn a_cut_list_tail_of_another_word_than_two_or_three_needs_no_object_after_it() 
     }
 }
 
-/// Reads a cut-list folder of a file of `version`: its read result, the offset it ended at and the
-/// layout assumptions it charged.
 fn read_cut_list_folder(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize, Vec<String>) {
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
     read_with_classes(bytes, known, 2, Some(version), |reader| {
@@ -353,7 +340,6 @@ fn a_cut_list_folder_whose_tail_word_is_two_charges_no_assumption() {
 }
 
 const SORT_OPTIONS: &[u8] = b"\xff\xff\x01\x00\x16\x00moCutListSortOptions_c";
-/// A cut-list sort head with `word` and `six` as its six bytes, then `next`.
 fn sort_head(word: u32, six: [u8; 6], next: &[u8]) -> Vec<u8> {
     let mut bytes = word.to_le_bytes().to_vec();
     bytes.extend(six);

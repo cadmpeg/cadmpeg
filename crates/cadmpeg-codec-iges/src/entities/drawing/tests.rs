@@ -786,7 +786,6 @@ fn decode_types_v4_view_list_with_required_back_pointers() {
     assert_only_code(&result, IgesLossCode::ViewScaleUnitAssumed);
 }
 
-/// The drawing record of `result` with the id `id`.
 fn drawing_record<'a>(result: &'a DecodeResult, id: &str) -> &'a Drawing {
     result
         .ir()
@@ -811,7 +810,6 @@ fn view_of(drawing: &Drawing) -> &View {
     view
 }
 
-/// The messages of the losses of `result` with the code `code`.
 fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
     cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
         .into_iter()

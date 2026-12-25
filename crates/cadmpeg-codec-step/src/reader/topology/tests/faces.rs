@@ -18,7 +18,6 @@ use crate::test_support::exchange::{decode_sheet, decode_source, export, written
 use crate::test_support::{assert_valid, reports_loss};
 use crate::StepSchema;
 
-/// The surface `id`.
 #[track_caller]
 fn surface_of<'a>(ir: &'a cadmpeg_ir::CadIr, id: &str) -> &'a cadmpeg_ir::geometry::Surface {
     ir.geometry
@@ -28,7 +27,6 @@ fn surface_of<'a>(ir: &'a cadmpeg_ir::CadIr, id: &str) -> &'a cadmpeg_ir::geomet
         .unwrap_or_else(|| panic!("no surface {id}"))
 }
 
-/// The plane of the surface `id`.
 #[track_caller]
 fn plane_of<'a>(
     ir: &'a cadmpeg_ir::CadIr,
@@ -331,7 +329,6 @@ fn implicit_face_plane_rejects_non_coplanar_poly_loop_bounds_in_any_order() {
             .iter()
             .map(|record| record.id.as_str().to_owned())
             .partition(|id| id.starts_with("step:source:part#"));
-        // The rejected root is given up as one part.
         assert_eq!(stubs.len(), 1);
         assert_eq!(
             unknown_ids,
@@ -607,7 +604,6 @@ fn duplicate_face_outer_bound_witnesses_recover_unspecified_loops_in_any_order()
             .findings
             .iter()
             .all(|finding| finding.severity < cadmpeg_ir::report::Severity::Error));
-        // Recovery keeps the original role claims as exact source records.
         let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
         let unknowns = decoded
             .ir()
@@ -675,8 +671,6 @@ fn failed_face_bounds_do_not_duplicate_the_shared_surface() {
     ir.geometry.faces[0].surface = ir.geometry.faces[1].surface.clone();
     ir.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new());
     let output = export(&ir);
-    // Five face-owned surfaces remain after sharing, and the displaced carrier
-    // is retained once as standalone construction geometry.
     assert_eq!(output.matches("= PLANE(").count(), 6);
 }
 
@@ -754,7 +748,6 @@ fn unsupported_mandatory_carriers_preserve_topology_as_unknown() {
     assert_valid(decoded.ir());
 }
 
-/// The carrier records of `source`, each of which the document must store.
 fn stored_carrier_records(source: String) -> Vec<(String, String)> {
     let decoded = decode_source(source);
     let ir = decoded.ir();

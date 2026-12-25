@@ -13,13 +13,10 @@ const DESIGN_GUID: &str = "10000000-0000-4000-8000-000000000001";
 const OTHER_GUID: &str = "20000000-0000-4000-8000-000000000002";
 const SECONDARY_GUID: &str = "30000000-0000-4000-8000-000000000003";
 
-/// The header of a Design asset manifest, ahead of its revision words.
 fn design_header_bytes(base_name: &str) -> Vec<u8> {
     encode_asset_header(base_name, DESIGN_GUID, SECONDARY_GUID, DESIGN_ASSET_TYPE).unwrap()
 }
 
-/// `bytes` parses as the header of a Design asset named `base_name` with no
-/// Fusion subtype.
 #[track_caller]
 fn assert_design_asset(bytes: &[u8], base_name: &str) {
     let header = parse_asset_header(bytes).unwrap();
@@ -40,7 +37,6 @@ fn current_top_level_manifest_round_trips() {
     assert!(manifest.lineage_urn.is_none());
 }
 
-/// The words that open a top-level manifest, up to its first counted field.
 fn top_level_head() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_ascii(&mut bytes, "3-2-0-0").unwrap();
@@ -242,9 +238,6 @@ fn two_folders_with_manifests_for_one_base_stay_ambiguous() {
     }
 }
 
-/// Resolve the Design folder of a document whose listed bases are Fusion
-/// assets with the given subtypes; an empty subtype is the plain Design asset.
-/// A `PCBAssetSubType` asset carries the Design manifest tail after its subtype.
 fn resolve_fusion_assets(assets: &[(&str, &str, &str)]) -> Result<DesignAssetFolder, CodecError> {
     let bases = assets.iter().map(|(base, _, _)| *base).collect::<Vec<_>>();
     let manifest = parse_top_level(&encode_top_level(OTHER_GUID, &bases).unwrap()).unwrap();
@@ -272,7 +265,6 @@ fn a_board_subtype_asset_is_the_design_folder_when_no_asset_has_an_empty_subtype
     assert_eq!(folder.folder, "Board");
     assert_eq!(folder.asset_guid, DESIGN_GUID);
 
-    // The empty-subtype asset stays the Design folder beside a board asset.
     let folder = resolve_fusion_assets(&[
         ("Board", OTHER_GUID, "PCBAssetSubType"),
         ("Design Base", DESIGN_GUID, ""),
@@ -327,7 +319,6 @@ fn active_guid_can_be_shared_by_a_non_design_asset() {
     assert_eq!(folder.asset_guid, DESIGN_GUID);
 }
 
-/// Replace the leading version field, keeping every later byte.
 fn with_version(bytes: &[u8], version: &str) -> Vec<u8> {
     let mut supported = Vec::new();
     push_ascii(&mut supported, TOP_LEVEL_MANIFEST_VERSION).unwrap();
@@ -339,8 +330,6 @@ fn with_version(bytes: &[u8], version: &str) -> Vec<u8> {
 
 #[test]
 fn an_unknown_version_is_parsed_with_the_known_layout() {
-    // Version-only drift: the attempt runs the same parse the known version
-    // runs, and the reading of the version survives to the classifier.
     let known = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
     let bytes = with_version(&known, "3-3-0-0");
 
@@ -397,7 +386,6 @@ fn top_level_manifest_rejects_trailing_bytes() {
     assert!(parse_top_level(&bytes).is_err());
 }
 
-/// `manifest` up to the `NA_EXPORT` terminal that it must end with.
 #[track_caller]
 fn without_export_terminal(manifest: &[u8]) -> &[u8] {
     let mut terminal = vec![1];
@@ -448,7 +436,6 @@ fn top_level_manifest_accepts_the_offline_save_marker() {
     push_utf16(&mut offline, "NA_OFFLINESAVE").unwrap();
     assert!(parse_top_level(&offline).is_ok());
 
-    // The marker is exact: a near spelling is a malformed lineage URN.
     let mut near = base;
     near.push(1);
     push_utf16(&mut near, "NA_OFFLINE").unwrap();
@@ -543,7 +530,6 @@ fn revision_ten_design_asset_accepts_the_unlinked_root_tail() {
 
         assert_design_asset(&bytes, "Root Design");
 
-        // A root entry still requires both role tokens and exact consumption.
         assert!(parse_asset_header(&bytes[..bytes.len() - 1]).is_err());
         bytes.push(0);
         assert!(parse_asset_header(&bytes).is_err());
@@ -659,7 +645,6 @@ fn manifest_discarded_fields_and_failed_tails_keep_declared_folders() {
 #[test]
 fn descriptive_manifest_payload_recovery_preserves_folder_selection() {
     let original = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
-    // Counted ASCII version/kind, then counted UTF-16 extension and four metadata fields.
     let mut cursor = 0;
     for _ in 0..2 {
         let count = usize::try_from(u32::from_le_bytes(

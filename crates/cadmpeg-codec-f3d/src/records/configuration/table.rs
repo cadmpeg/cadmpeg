@@ -8,20 +8,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 const ASSET_PREFIX: &str = "autodesk.configuration:assets.";
 const COMPONENT_PREFIX: &str = "autodesk.configuration:components.";
 
-/// Tables of one document and the count of members that no table typing assigns.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct AdmittedTables {
     pub(crate) tables: Vec<ConfigurationTable>,
     pub(crate) unassigned: usize,
 }
 
-/// One table with its typed columns and its rows in `rowOrder` order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConfigurationTable {
     pub(crate) id: String,
-    /// The position of the table in the document's `tables` array.
     pub(crate) position: usize,
-    /// The columns whose target the table types, in `columnData` order.
     pub(crate) columns: Vec<ConfigurationColumn>,
     pub(crate) rows: Vec<ConfigurationRow>,
 }
@@ -39,7 +35,6 @@ pub(crate) struct ConfigurationRow {
     pub(crate) cells: Vec<ConfigurationCell>,
 }
 
-/// A cell whose value matches the target of its column.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConfigurationCell {
     pub(crate) column_id: String,
@@ -68,9 +63,6 @@ pub(crate) enum ConfiguredValue {
     Feature { record_index: u32, computed: bool },
 }
 
-/// The object a column configures: a document property by key, or the
-/// Design record of a parameter, a parameter owner, or a parameter scope by
-/// indexed-record index.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ColumnTarget {
     Property(String),
@@ -79,8 +71,6 @@ pub(crate) enum ColumnTarget {
     Feature(u32),
 }
 
-/// The data of a cell: a property value, whether a feature is computed, or
-/// a parameter expression and its evaluated value in database units.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CellData {
     Text(String),
@@ -91,8 +81,6 @@ pub(crate) enum CellData {
     },
 }
 
-/// The GUIDs of a written row asset: the asset id and revision id, and the
-/// `configRevisionId` of its row data.
 pub(crate) struct RowGuids {
     pub(crate) asset: String,
     pub(crate) revision: String,
@@ -100,8 +88,6 @@ pub(crate) struct RowGuids {
 }
 
 impl AdmittedTables {
-    /// Type every table of a table document. A member, table, column, row
-    /// flag, or cell outside the typed form is counted, not refused.
     pub(crate) fn admit(payload: &Map<String, Value>) -> Self {
         let mut admitted = Self::default();
         let versioned = payload.get("asset").is_some_and(is_versioned_document);
@@ -172,7 +158,6 @@ fn attribute<'a>(asset: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     asset.get("attributes")?.as_object()?.get(name)?.as_str()
 }
 
-/// Properties of the one component with `name` and type `component`.
 fn component<'a>(
     asset: &'a Map<String, Value>,
     name: &str,
@@ -268,11 +253,6 @@ fn table(value: &Value, position: usize, unassigned: &mut usize) -> Option<Confi
     })
 }
 
-/// Rewrite the id of the table at `position` of the `tables` array from
-/// `table.0` to `table.1`, and the id of its row `row.0` to `row.1`, at
-/// every position [`AdmittedTables::admit`] reads them: the table's
-/// attribute and definition, and the row's attribute, definition, and
-/// `rowOrder` entry.
 pub(crate) fn rename_ids(
     payload: &mut Map<String, Value>,
     position: usize,
@@ -309,9 +289,6 @@ pub(crate) fn rename_ids(
     }
 }
 
-/// Rewrite the name of the row `row` of the table at `position` of the
-/// `tables` array to `name`, at the position [`AdmittedTables::admit`] reads
-/// it: the row's attribute.
 pub(crate) fn set_row_name(
     payload: &mut Map<String, Value>,
     position: usize,
@@ -341,8 +318,6 @@ pub(crate) fn set_row_name(
     }
 }
 
-/// Edit only the expression strings, including those of the test entries.
-/// Test entries identify their column without a table position.
 pub(crate) fn rewrite_expressions<E>(
     payload: &mut Map<String, Value>,
     mut rewrite: impl FnMut(Option<usize>, Option<&str>, &str) -> Result<Option<String>, E>,
@@ -391,9 +366,6 @@ pub(crate) fn rewrite_expressions<E>(
     Ok(changed)
 }
 
-/// Write `data` into the cell of column `column` of the row `row` of the
-/// table at `position` of the `tables` array, or remove the cell when `data`
-/// is `None`.
 pub(crate) fn set_cell(
     payload: &mut Map<String, Value>,
     position: usize,
@@ -426,8 +398,6 @@ pub(crate) fn set_cell(
     }
 }
 
-/// Append `row`, a row of [`new_row`], to the `rows` array of the table at
-/// `position` of the `tables` array.
 pub(crate) fn push_row(payload: &mut Map<String, Value>, position: usize, row: Value) {
     if let Some(rows) = table_mut(payload, position)
         .and_then(|members| members.get_mut("rows"))
@@ -437,8 +407,6 @@ pub(crate) fn push_row(payload: &mut Map<String, Value>, position: usize, row: V
     }
 }
 
-/// Remove the row `row` from the `rows` array of the table at `position` of
-/// the `tables` array.
 pub(crate) fn remove_row(payload: &mut Map<String, Value>, position: usize, row: &str) {
     if let Some(rows) = table_mut(payload, position)
         .and_then(|members| members.get_mut("rows"))
@@ -448,8 +416,6 @@ pub(crate) fn remove_row(payload: &mut Map<String, Value>, position: usize, row:
     }
 }
 
-/// Write `order` as the `rowOrder` of the table at `position` of the
-/// `tables` array.
 pub(crate) fn set_row_order(payload: &mut Map<String, Value>, position: usize, order: &[&str]) {
     if let Some(stated) = table_mut(payload, position)
         .and_then(|members| members.get_mut("tableView"))
@@ -486,11 +452,6 @@ pub(crate) fn new_row(id: &str, name: &str, guids: RowGuids) -> Value {
     }})
 }
 
-/// Add the column `id` with the display title `title` that names the Design
-/// record of `target` to the table at `position` of the `tables` array: its
-/// `columnData` entry and its `columnOrder` entry. A document-property
-/// target is added by [`push_property_column`]. Returns whether the column
-/// was added.
 pub(crate) fn push_column(
     payload: &mut Map<String, Value>,
     position: usize,
@@ -514,7 +475,6 @@ pub(crate) fn push_column(
     insert_column(payload, position, id, title, &object)
 }
 
-/// Set the indexed object that a typed column configures.
 pub(crate) fn bind_column_target(
     payload: &mut Map<String, Value>,
     position: usize,
@@ -548,10 +508,6 @@ pub(crate) fn bind_column_target(
     true
 }
 
-/// Add the column `id` that names the document property `key`, in the
-/// empty property set, of the component `component`, under the title
-/// `key`, to the table at `position` of the `tables` array. Returns whether
-/// the column was added.
 pub(crate) fn push_property_column(
     payload: &mut Map<String, Value>,
     position: usize,
@@ -571,8 +527,6 @@ pub(crate) fn push_property_column(
     insert_column(payload, position, id, key, &object)
 }
 
-/// The `id` of the first property column of the table at `position` of the
-/// `tables` array: the component whose properties the column names.
 pub(crate) fn property_component(payload: &Map<String, Value>, position: usize) -> Option<String> {
     let table = payload.get("tables")?.as_array()?.get(position)?;
     let table = asset(table.get("asset")?, "configurationTable-1.1.0")?;
@@ -602,8 +556,6 @@ pub(crate) struct TestRowTarget {
     pub(crate) required: bool,
 }
 
-/// Replace the known members of the targeted entries. Preserve opaque entries
-/// and extra members.
 pub(crate) fn write_test_rows(
     payload: &mut Map<String, Value>,
     target: &BTreeMap<String, TestRowTarget>,
@@ -640,7 +592,6 @@ pub(crate) fn write_test_rows(
     result
 }
 
-/// Read the declared test-row members and identify each differing target.
 pub(crate) fn test_row_differences<'a>(
     payload: &Map<String, Value>,
     target: &'a BTreeMap<String, TestRowTarget>,
@@ -692,9 +643,6 @@ fn test_row_agrees(entry: &Map<String, Value>, expected: &Map<String, Value>) ->
         .all(|(key, value)| entry.get(key) == Some(value))
 }
 
-/// Add the column `id` with the title `title` and the configured `object`
-/// to the table at `position` of the `tables` array: its `columnData` entry
-/// and its `columnOrder` entry.
 fn insert_column(
     payload: &mut Map<String, Value>,
     position: usize,
@@ -741,7 +689,6 @@ fn insert_column(
     true
 }
 
-/// The names of a table that [`new_document`] writes.
 pub(crate) struct TableNames<'a> {
     pub(crate) id: &'a str,
     pub(crate) name: &'a str,
@@ -816,7 +763,6 @@ fn typed_value(kind: &str, value: Value) -> Value {
     ]))
 }
 
-/// The `data` value of a cell, the form [`cell_value`] reads.
 fn cell_data(data: &CellData) -> Value {
     use cadmpeg_core::json;
 
@@ -844,8 +790,6 @@ fn cell_data(data: &CellData) -> Value {
     }
 }
 
-/// The asset of the row `row` of the table at `position` of the `tables`
-/// array.
 fn row_mut<'a>(
     payload: &'a mut Map<String, Value>,
     position: usize,
@@ -859,7 +803,6 @@ fn row_mut<'a>(
         .get_mut("asset")
 }
 
-/// The id attribute of a value of a `rows` array.
 fn row_id(value: &Value) -> Option<&str> {
     value
         .get("asset")?
@@ -868,7 +811,6 @@ fn row_id(value: &Value) -> Option<&str> {
         .as_str()
 }
 
-/// The members of the table at `position` of the `tables` array.
 fn table_mut(payload: &mut Map<String, Value>, position: usize) -> Option<&mut Map<String, Value>> {
     payload
         .get_mut("tables")?
@@ -877,8 +819,6 @@ fn table_mut(payload: &mut Map<String, Value>, position: usize) -> Option<&mut M
         .as_object_mut()
 }
 
-/// Rewrite the id `id.0` of `asset` to `id.1` in its attribute `attribute`
-/// and in the `id` of its component `definition`.
 fn rename_asset(asset: &mut Value, attribute: &str, definition: &str, id: (&str, &str)) {
     let Some(stated) = asset
         .get_mut("attributes")
@@ -897,7 +837,6 @@ fn rename_asset(asset: &mut Value, attribute: &str, definition: &str, id: (&str,
     }
 }
 
-/// The properties of the first component of `asset` named `name`.
 fn component_mut<'a>(asset: &'a mut Value, name: &str) -> Option<&'a mut Value> {
     asset
         .get_mut("components")?
@@ -1014,8 +953,6 @@ fn cell_value(target: &ColumnTarget, data: &Value) -> Option<ConfiguredValue> {
     }
 }
 
-/// Source expression and evaluated value of an expression cell whose
-/// evaluated value is a number.
 fn expression(data: &Value) -> Option<(String, FiniteReal)> {
     let value = typed_component(data, "variant.expression-1.0.0")?;
     let evaluated = typed_component(value.get("value")?, "variant.float64-1.0.0")?;

@@ -17,7 +17,6 @@ use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::decode::View;
 use std::collections::{HashMap, HashSet};
 
-/// Join each face recipe's persistent Design reference to active solved faces.
 pub(crate) fn bind_face_operand_candidates(
     operands: &mut [DesignFaceOperand],
     recipes: &[ConstructionRecipe],
@@ -131,7 +130,6 @@ pub(crate) fn bind_past_datum_faces(
     }
 }
 
-/// Join each edge recipe's persistent Design reference to active solved faces.
 pub(crate) fn bind_edge_operand_candidates(
     operands: &mut [DesignEdgeOperand],
     recipes: &[ConstructionRecipe],
@@ -161,9 +159,6 @@ pub(crate) fn bind_edge_operand_candidates(
     }
 }
 
-/// The offset of the selection record of the sketch-profile operand with record
-/// index `N`, whose paired header is at `paired_at`: record `N+3`, or `N+2` when
-/// the tail marker is a separate record.
 fn sketch_profile_selection_at(
     bytes: &[u8],
     profile_record_index: u32,
@@ -184,9 +179,6 @@ fn sketch_profile_selection_at(
     Some(selection_at)
 }
 
-/// What the selection record of the sketch-profile operand with record index `N`
-/// holds, where it is no region selection: the Sketch text record index that a
-/// text selection names, and whether the record is unread.
 pub(super) fn sketch_profile_other_selection(
     bytes: &[u8],
     profile_record_index: u32,
@@ -202,8 +194,6 @@ pub(super) fn sketch_profile_other_selection(
     (text, text.is_none())
 }
 
-/// The Sketch text record index that the text selection at `selection_at`
-/// names.
 fn sketch_profile_text_target(bytes: &[u8], selection_at: usize) -> Option<u32> {
     let zeros_at = selection_at.checked_add(text_selection::ZERO_RUN_10)?;
     let text_at = selection_at.checked_add(text_selection::TEXT_RECORD_INDEX)?;
@@ -220,8 +210,6 @@ fn sketch_profile_text_target(bytes: &[u8], selection_at: usize) -> Option<u32> 
     u32::try_from(text_record).ok()
 }
 
-/// The text picks of an Extrude whose every sketch-profile operand carries a
-/// text selection, in operand order.
 pub(super) fn sketch_profile_text_picks(
     profiles: &[DesignSketchProfileOperand],
 ) -> Option<Vec<crate::design::sketch_text_extrude::SketchTextPick>> {

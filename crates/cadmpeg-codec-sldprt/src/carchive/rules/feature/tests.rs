@@ -28,8 +28,6 @@ use std::sync::Arc;
 
 const LIST: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
 
-/// The prefix of a dimension handle in a file from 13000: 42 bytes, sixteen `ff` bytes, 20 bytes, the optional version
-/// word, 14 bytes, a zero byte, i32 `-1` and six zero bytes.
 fn handle_prefix(with_version: Option<u32>) -> Vec<u8> {
     let mut bytes = vec![0x05; 42];
     bytes.extend([0xff; 16]);
@@ -151,7 +149,6 @@ fn a_full_handle_block_tail_after_a_version_and_zeros_is_read_whole() {
     assert_axis_tail(&bytes, start, tail, end);
 }
 
-/// The scale tail read from the start of `bytes`, and the position after it.
 fn read_scale_tail(bytes: &[u8]) -> (Result<(), crate::carchive::reader::Stop>, usize) {
     read_with(bytes, None, |reader| {
         let result = scaled_bodies(reader);
@@ -232,7 +229,6 @@ fn a_scale_with_two_bodies_reads_each_body_and_the_gap_between_them() {
     assert_eq!(read_scale_tail(&bytes), (Ok(()), end));
 }
 
-/// The bytes of a scale after its mark record, with the factors `factors`.
 fn scale_tail_bytes(factors: [f64; 3]) -> Vec<u8> {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     for factor in factors {
@@ -265,8 +261,6 @@ fn a_scale_tail_records_its_three_factors_under_the_feature_name() {
     });
 }
 
-/// The bytes of a scale after its mark record: center word `center` and
-/// `bodies` scaled bodies, each with an empty identifier list.
 fn scale_tail_of_bodies(center: u32, bodies: u16) -> Vec<u8> {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     for factor in [2.5_f64; 3] {
@@ -329,7 +323,6 @@ fn a_scale_tail_with_nonzero_bytes_after_its_factors_records_nothing() {
     });
 }
 
-/// A cut-list folder tail whose word at +8 is `word`.
 fn cut_list_tail(word: u32) -> Vec<u8> {
     cut_list_tail_with_flag(word, 1)
 }
@@ -361,9 +354,6 @@ fn a_cut_list_tail_cut_short_by_the_stream_end_is_not_a_tail() {
     assert!(!with_reader(&bytes, at_cut_list_tail));
 }
 
-/// A `moSolidBodyFolder_c` feature with an empty block: an inline `moNodeName_c`
-/// name, the named fields, the block head, twelve zero bytes, the 35 fixed bytes,
-/// the empty +55 string and its 64-byte tail, the block u32 and the folder u32 0.
 fn solid_body_folder_feature() -> Vec<u8> {
     let mut bytes = b"\xff\xff\x01\x00\x0c\x00moNodeName_c\xff\xfe\xff\x01A\x00".to_vec();
     bytes.extend([0; 4]);
@@ -385,8 +375,6 @@ fn solid_body_folder_feature() -> Vec<u8> {
 
 const WELDMENT: &[u8] = b"\xff\xff\x01\x00\x13\x00moWeldmentFeature_c";
 
-/// A `moWeldmentFeature_c` feature with an empty block, then `zero` and `one` as its own
-/// two u32.
 fn weldment_feature(zero: u32, one: u32) -> Vec<u8> {
     let mut bytes = solid_body_folder_feature();
     bytes.truncate(bytes.len() - 8);
@@ -441,9 +429,6 @@ fn a_weldment_feature_ends_where_the_next_object_starts() {
     assert!(read_weldment(&bytes).is_err());
 }
 
-/// The body of a per-body box up to its tail: u32 `1`, four f64, two zero
-/// words, a u16 `2`, the identifiers `1` and `0`, u32 `0`, the reference
-/// `0x06a6`, a zero continuation u16, u32 `1` and the tail words `0` and `1`.
 fn per_body_box_head() -> Vec<u8> {
     let mut bytes = Vec::new();
     put_u32(&mut bytes, 1);
@@ -461,8 +446,6 @@ fn per_body_box_head() -> Vec<u8> {
     bytes
 }
 
-/// An in-place mark record up to its first face: 38 zero bytes, the
-/// identifier `0`, the face count `1` and a `moCompFace_c` declaration.
 fn inplace_mark_record_head() -> Vec<u8> {
     let mut bytes = vec![0; 38];
     put_u32(&mut bytes, 0);
@@ -532,11 +515,8 @@ fn a_box_with_a_descending_index_list_reads_to_its_tail() {
     });
 }
 
-/// The first of a feature block's fixed bytes.
 const BLOCK_FIXED_FIRST: u8 = 0x65;
 
-/// A feature block's zero run, fixed bytes, empty tail string and 64-byte
-/// tail.
 fn put_block_tail(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&[0; 12]);
     bytes.push(BLOCK_FIXED_FIRST);
@@ -672,8 +652,6 @@ fn a_plane_flag_tail_ends_before_the_next_object() {
     });
 }
 
-/// A faceless in-place mark record's lead: u16 `0`, the flag word, twelve zero bytes and the two
-/// identifier lists, the first with `pairs`.
 fn bare_pmark_lead(pairs: &[(u32, u32)]) -> Vec<u8> {
     let mut bytes = vec![0; 18];
     put_u32(&mut bytes, u32::try_from(pairs.len()).expect("few pairs"));
@@ -687,8 +665,6 @@ fn bare_pmark_lead(pairs: &[(u32, u32)]) -> Vec<u8> {
     bytes
 }
 
-/// Reads a faceless in-place mark record from `bytes` and checks that it ends before the
-/// `moEndSpec_c` declaration at `end`.
 fn read_bare_pmark(bytes: &[u8], end: usize) -> super::V {
     read_with(bytes, None, |reader| {
         assert_eq!(super::inplace_pmark_at(reader, 0), Ok(true));
@@ -856,7 +832,6 @@ fn a_face_geometry_marker_holds_a_small_negative_word() {
     assert!(!super::geo_tail_words(&words));
 }
 
-/// A cut-list folder tail whose word at +8 is `word` and whose u32 after the zero bytes is `flag`.
 fn cut_list_tail_with_flag(word: u32, flag: u32) -> Vec<u8> {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     bytes.extend([0xff; 4]);
@@ -883,8 +858,6 @@ fn a_cut_list_tail_holds_u32_zero_or_one_after_its_zero_bytes() {
     }
 }
 
-/// Reads the named feature object in `bytes` as a file of `version` and
-/// returns its name and the offset the read ended at.
 fn read_named_feature(bytes: &[u8], version: Option<u32>) -> Result<(String, usize), Stop> {
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
     read_with_classes(bytes, known, 2, version, |reader| {
@@ -939,8 +912,6 @@ fn a_named_object_without_a_header_string_selects_a_64_byte_tail_before_a_name_o
     }
 }
 
-/// A `moHistoryFeatItemData_c` body: u16 `0`, four u32, the `CString` when
-/// `string`, and a null feature pointer.
 fn history_item(string: bool) -> Vec<u8> {
     let mut bytes = vec![0, 0];
     for word in [1_u32, 0x4000_0000, u32::MAX, 0] {
@@ -990,8 +961,6 @@ fn a_history_item_from_10000_without_a_string_stops() {
     }
 }
 
-/// A named feature object as a file of `version` writes it, without the
-/// bytes after it.
 fn feature_bytes(version: u32) -> Vec<u8> {
     let mut bytes = if version < 10000 {
         named_feature_object(false, false)
@@ -1002,7 +971,6 @@ fn feature_bytes(version: u32) -> Vec<u8> {
     bytes
 }
 
-/// `LIST`, a declared object that follows a folder.
 fn next_object() -> Vec<u8> {
     LIST.to_vec()
 }
@@ -1103,8 +1071,6 @@ fn a_solid_body_folder_before_10000_holds_a_flag_one_in_its_first_word() {
     assert_eq!(end, folder_end);
 }
 
-/// A block's fixed bytes, then the tail's empty string and marks: `zeros` zero bytes, `fixed`
-/// bytes, the empty `CString`, the marks and the tail's `02 00` mark 54 bytes after them.
 fn zero_run_then_fixed_bytes_and_tail(zeros: usize, fixed: usize) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     bytes.resize(zeros + fixed, 1);
@@ -1186,8 +1152,6 @@ fn a_solid_body_folder_before_10000_ends_in_ten_zero_bytes_and_a_word() {
     assert_eq!(end, folder_end);
 }
 
-/// A cut-list folder of a file of `version`: the feature, `zeros` zero bytes, an empty body
-/// list and the folder tail.
 fn cut_list_folder(version: u32, zeros: usize) -> Vec<u8> {
     let mut bytes = feature_bytes(version);
     bytes.extend(std::iter::repeat_n(0, zeros));
@@ -1228,8 +1192,6 @@ fn a_cut_list_folder_from_10000_with_ten_zero_bytes_stops() {
     assert!(matches!(result, Err(Stop::Bad(_))));
 }
 
-/// A `moFromEndSpec_c` body that starts on the sketch plane: the start type `0`, `stamp`, the u32 flag when `flag`,
-/// an f64 offset and an i32.
 fn from_end_start(stamp: [u8; 16], flag: bool) -> Vec<u8> {
     let mut bytes = vec![0; 4];
     bytes.extend(stamp);
@@ -1241,7 +1203,6 @@ fn from_end_start(stamp: [u8; 16], flag: bool) -> Vec<u8> {
     bytes
 }
 
-/// The offset a `moFromEndSpec_c` read of `bytes` as a file of `version` returns, and where the read ended.
 fn read_from_end(bytes: &[u8], version: u32) -> Result<(V, usize), Stop> {
     read_with(bytes, Some(version), |reader| {
         let offset = fromendspec(reader)?;
@@ -1279,7 +1240,6 @@ fn a_sketch_plane_start_with_another_start_type_or_too_few_bytes_is_refused() {
     assert!(read_from_end(&bytes[..10], 16000).is_err());
 }
 
-/// The flag words of a sheet-metal feature, then four bytes that the read leaves.
 fn sheet_flag_words(flag: u32, zero: u32) -> Vec<u8> {
     let mut bytes = flag.to_le_bytes().to_vec();
     bytes.extend(zero.to_le_bytes());
@@ -1322,7 +1282,6 @@ fn a_base_flange_tail_is_one_of_five_lengths() {
     }
 }
 
-/// The 67-byte trailer that ends a bend's block.
 fn bend_trailer() -> Vec<u8> {
     let mut bytes = 1.0_f64.to_le_bytes().to_vec();
     bytes.push(0);
@@ -1334,8 +1293,6 @@ fn bend_trailer() -> Vec<u8> {
     bytes
 }
 
-/// A bend's block of `length` bytes (a head, filler and the trailer), the flange's feature-object block (twelve zero
-/// bytes, 35 bytes and a block tail whose +55 string is empty), then `after` filler bytes.
 fn bend_block_and_flange_block(length: usize, after: usize) -> (Vec<u8>, usize) {
     let trailer = bend_trailer();
     let mut bytes = vec![0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 1];
@@ -1419,7 +1376,6 @@ fn a_bend_block_with_a_wrong_head_or_flange_block_has_no_later_form() {
     assert_eq!(with_reader(&odd, |r| bend_displays_at(r, 0)), Ok(None));
 }
 
-/// A name `CString` of `name`, the eight bytes after it and the object identifier `id`.
 fn name_and_id(name: &str, id: u32) -> Vec<u8> {
     let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(name.len()).expect("length")];
     for unit in name.encode_utf16() {
@@ -1431,7 +1387,6 @@ fn name_and_id(name: &str, id: u32) -> Vec<u8> {
     bytes
 }
 
-/// The class map with `moNodeName_c` at index 4.
 fn node_name_known() -> HashMap<u32, Arc<str>> {
     HashMap::from([(4, Arc::from("moNodeName_c")), (5, Arc::from("Other_c"))])
 }
@@ -1546,7 +1501,6 @@ fn the_next_named_object_after_a_bend_skips_parameter_objects() {
         with_known_reader(&bytes, |r| named_object_within(r, 0, 60, true)),
         Ok(None)
     );
-    // The earlier form accepts the parameter object's known class tag and skips the declaration.
     assert_eq!(
         with_known_reader(&bytes, |r| named_object_within(r, 0, 1024, false)),
         Ok(Some(7))
@@ -1612,9 +1566,6 @@ fn the_next_display_object_is_the_first_one_within_the_window() {
     );
 }
 
-/// A bend's block and flange block, then three display objects (the first followed by 24 bytes of its favourite
-/// handle's view block, the second by 157 bytes, the third by 590 bytes of other data), and the next named object,
-/// which opens with a class declaration and has the object identifier `next_id`.
 fn bend_tail_with_gaps(next_id: u32) -> (Vec<u8>, usize) {
     let (mut bytes, _) = bend_block_and_flange_block(215, 0);
     bytes.extend(flange_display());
@@ -1639,7 +1590,6 @@ fn the_flange_displays_of_a_bend_are_read_across_the_view_blocks_between_them() 
         (bend_later_tail(r, &mut dims), (r.p, dims.len()))
     });
     assert_eq!(end, Ok(wanted));
-    // The three flange display objects were read, and the read stood after the third.
     assert_eq!(read_at.1, 3);
     assert_eq!(read_at.0, wanted - 590);
 }
@@ -1674,8 +1624,6 @@ fn a_bend_whose_next_named_object_is_a_parameter_object_has_no_later_tail() {
     assert!(matches!(end, Err(Stop::Bad(_))));
 }
 
-/// A plane by references: its class declaration, the 145 bytes of its plane data, a null first reference and `tail`,
-/// then a `moNodeName_c` tag and zero bytes.
 fn plane_by_references(tail: &[u8]) -> Vec<u8> {
     let mut bytes = declaration("moPerLinePtRefPlnData_c");
     bytes.extend([0; 48]);
@@ -1694,7 +1642,6 @@ fn plane_by_references(tail: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The position after the plane by references in `bytes`, read through its class declaration.
 fn read_plane_by_references(bytes: &[u8]) -> Result<usize, Stop> {
     read_with_classes(bytes, node_name_known(), 0, None, |reader| {
         reader.ptr(None).map(|_| reader.p)
@@ -1709,8 +1656,6 @@ fn a_plane_by_references_ends_with_the_tail_of_a_reference_curve() {
     assert_eq!(read_plane_by_references(&bytes), Ok(end));
 }
 
-/// A tail that opens with u16 `0` and ends with u16 `0` before the next object holds values that
-/// the plane keeps; a tail that ends with another word is refused.
 #[test]
 fn a_plane_by_references_keeps_values_between_zero_words_and_refuses_another_tail() {
     for (changed, kept) in [(4, true), (8, true), (13, false)] {
@@ -1726,8 +1671,6 @@ fn a_plane_by_references_keeps_values_between_zero_words_and_refuses_another_tai
     }
 }
 
-/// `lead` bytes, the 72-byte short extrusion block (u32 `0x10000`, `00 01 00 00`, zero bytes and
-/// u32 `1` at +64) and a declared `suObList`.
 fn short_extrusion_block(lead: usize) -> Vec<u8> {
     let mut bytes = vec![7; lead];
     bytes.extend([0, 0, 1, 0, 0, 1, 0, 0]);
@@ -1737,8 +1680,6 @@ fn short_extrusion_block(lead: usize) -> Vec<u8> {
     bytes
 }
 
-/// The reader's position after `short_block_behind` at position `at` of `bytes`, with whether it
-/// found a block.
 fn short_block_end(bytes: &[u8], at: usize) -> (bool, usize) {
     read_with(bytes, None, |reader| {
         reader.p = at;
@@ -1829,8 +1770,6 @@ mod mark_record;
 mod owner_tail;
 mod profile_instance;
 
-/// A `moDetailFolder_c` with an empty block whose 64-byte tail is followed by `tail`, then a
-/// declared `suObList`.
 fn detail_folder_with_tail(tail: &[u8]) -> Vec<u8> {
     let mut bytes = solid_body_folder_feature();
     bytes.truncate(bytes.len() - 8);
@@ -1887,10 +1826,8 @@ fn extrusion_block(lead: [u8; 4]) -> Vec<u8> {
 fn an_extrusion_block_can_follow_four_zero_bytes() {
     let zeros = extrusion_block([0; 4]);
     assert!(with_reader(&zeros, block_after_zero_word));
-    // Polarity control: four nonzero bytes in front of the block are not the later form.
     let nonzero = extrusion_block([1, 2, 3, 4]);
     assert!(!with_reader(&nonzero, block_after_zero_word));
-    // The block at the reader itself is the ordinary form.
     let mut plain = extrusion_block([0; 4]);
     plain.drain(..4);
     plain.extend([0; 8]);

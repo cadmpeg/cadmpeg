@@ -41,18 +41,13 @@ fn an_inactive_direction_keeps_its_stored_record_out_of_the_direction_list() {
             .map(|record| record.record_index)
             .collect::<Vec<_>>()
     };
-    // Direction two with count one keeps its distance.
     assert_eq!(records(construction(1, 0.5)), [20]);
-    // Direction two with a zero distance is coincident.
     assert_eq!(records(construction(3, 0.0)), [20]);
     assert_eq!(records(construction(3, 0.5)), [20, 30]);
     let one = super::super::active_direction_records(&construction(1, 0.5), vec![x]);
     assert_eq!(one.len(), 1);
 }
 
-/// A persistent entity selection `23` whose nested reference names record
-/// `nested`, with the identity record `26` holding `identity` and record `27`
-/// after it; `paired` headers with index `23` close the selection.
 fn selection_stream(nested: u32, identity: &[u8], paired: usize) -> Vec<u8> {
     use crate::test_support::indexed_header;
     let mut bytes = selection_envelope_head(
@@ -106,7 +101,6 @@ fn a_direction_selection_names_the_identity_of_its_compact_identity_record() {
         Some((39, u64::try_from(at + 21).unwrap()))
     );
     let stream = || selection_stream(26, &compact(39), 1);
-    // Each record has its registered type and version.
     for (selection, tracked) in [
         (other, tracked),
         ((selection.0, 0), tracked),
@@ -115,8 +109,6 @@ fn a_direction_selection_names_the_identity_of_its_compact_identity_record() {
     ] {
         assert_eq!(identity(stream(), types(selection, tracked)), None);
     }
-    // The nested reference names record 26, the selection has one paired
-    // header, and the identity is the compact form.
     assert_eq!(
         identity(
             selection_stream(30, &compact(39), 1),

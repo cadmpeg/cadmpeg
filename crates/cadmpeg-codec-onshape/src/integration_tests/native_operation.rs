@@ -19,8 +19,6 @@ fn native(report: &Report) -> Vec<&Loss> {
         .collect()
 }
 
-/// Asserts that the derived feature stayed native and that its one loss states
-/// `reason`.
 #[track_caller]
 fn assert_left_native(model: &Model, report: &Report, reason: &str) {
     assert_eq!(design_kinds(model)[2], "native", "{:?}", report.losses());

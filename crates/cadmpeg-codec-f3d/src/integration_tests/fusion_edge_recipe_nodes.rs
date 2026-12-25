@@ -11,10 +11,8 @@ use crate::history_records::AsmHistoricalTopology;
 use crate::test_support::design_facts::source_histories;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
 
-/// Millimetres between the midpoint of an edge and its position in the design.
 const POSITION_TOLERANCE: f64 = 1.0e-6;
 
-/// The edges that bound `face`.
 fn boundary(topology: &AsmHistoricalTopology, face: i64) -> BTreeSet<i64> {
     let loops = topology
         .face_loops
@@ -30,8 +28,6 @@ fn boundary(topology: &AsmHistoricalTopology, face: i64) -> BTreeSet<i64> {
         .collect()
 }
 
-/// A face at a vertex, with the edge by which its loop arrives there and the
-/// edge by which it leaves.
 struct Corner {
     face: i64,
     arriving: i64,
@@ -69,8 +65,6 @@ fn corners(topology: &AsmHistoricalTopology, vertex: i64) -> Vec<Corner> {
         .collect()
 }
 
-/// Whether `clause` lists each face around `vertex` once, against the coedges
-/// of the loops.
 fn lists_fan(topology: &AsmHistoricalTopology, vertex: i64, clause: &[i64]) -> bool {
     let corners = corners(topology, vertex);
     let corner = |face: i64| corners.iter().find(|corner| corner.face == face);
@@ -101,10 +95,6 @@ fn position(topology: &AsmHistoricalTopology, vertex: i64) -> Point3 {
         .position
 }
 
-/// Checks that the edges of the treatment in `bytes` have the midpoints
-/// `expected`, and that the recipe of each member names its edge: operands
-/// zero and one are the faces of the edge, and each clause lists the faces
-/// around one end vertex by zero-based ordinals, against their loops.
 fn assert_nodes(bytes: &[u8], expected: &[[f64; 3]]) {
     let result = decode_full(bytes);
     for loss in &result.report().losses {
@@ -192,12 +182,10 @@ fn assert_nodes(bytes: &[u8], expected: &[[f64; 3]]) {
 
 #[test]
 fn each_clause_lists_the_faces_around_one_end_against_their_loops() {
-    // Three edges in one set that meet at the corner (40, 0, 10).
     assert_nodes(
         include_bytes!("../../../../corpus/f3d/fillet_three_edges_at_corner.f3d"),
         &[[20.0, 0.0, 10.0], [40.0, 15.0, 10.0], [40.0, 0.0, 5.0]],
     );
-    // Three vertical edges in three sets.
     assert_nodes(
         include_bytes!("../../../../corpus/f3d/chamfer_mixed_sets.f3d"),
         &[[0.0, 0.0, 5.0], [40.0, 0.0, 5.0], [40.0, 30.0, 5.0]],

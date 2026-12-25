@@ -15,9 +15,6 @@ use crate::parameter::ParameterRecord;
 use crate::parameter::TrailingPointerAnalysis;
 use std::collections::BTreeMap;
 
-/// Analyzes the Type 422 instance `record` with its definition record under the
-/// 5.x entity table, where the candidate count and the valid candidate count
-/// must both be `count`.
 #[track_caller]
 fn analyzed_instance(
     definition: &ParameterRecord,

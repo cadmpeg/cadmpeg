@@ -4,7 +4,6 @@
 use super::IdentityMap;
 use cadmpeg_core::CodecError;
 
-/// Native link fields preserve their string wire shape while owning identity semantics.
 pub(crate) trait FullFidelityReference: Sized {
     fn rewrite(self, map: &mut IdentityMap<'_>) -> Result<Self, CodecError>;
 

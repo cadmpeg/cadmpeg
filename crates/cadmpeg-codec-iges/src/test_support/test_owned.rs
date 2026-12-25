@@ -15,7 +15,6 @@ pub(crate) struct OwnedTestEntity {
 }
 
 impl OwnedTestEntity {
-    /// An entity from its type, form, label, status number and parameter record.
     pub(crate) fn new(
         entity_type: i64,
         form: i64,
@@ -37,10 +36,8 @@ impl OwnedTestEntity {
 /// The Global record of most fixtures: millimetres, IGES 5.3 and 32-bit integers.
 pub(crate) const FIXTURE_GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
 
-/// [`FIXTURE_GLOBAL`] with 64-bit integers, the record of [`owned_test_file`].
 const INT64_GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
 
-/// Directory fields that are not zero, as (Directory sequence, value).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DirectoryFields<'a> {
     pub(crate) colors: &'a [(u32, i64)],
@@ -202,8 +199,6 @@ pub(crate) fn owned_test_file_with_directory_fields(
     )
 }
 
-/// A file of one entity whose Directory Entry states a color, a line font, a
-/// level, a line weight and a structure.
 pub(crate) fn owned_test_file_with_every_display_field(entity: OwnedTestEntity) -> Vec<u8> {
     owned_test_file_with_directory_fields(
         &[entity],

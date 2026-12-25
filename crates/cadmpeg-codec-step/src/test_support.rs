@@ -11,8 +11,6 @@ pub(crate) mod validated_part;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
-/// A desktop-limit context for a test that drives the writer without an
-/// encode plan.
 pub(crate) fn write_context() -> &'static DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
     Box::leak(Box::new(DecodeContext::new(
@@ -40,7 +38,6 @@ pub(crate) fn with_policy_context<T>(
     use_context(bytes, &ctx)
 }
 
-/// Tokenize one complete clear-text exchange structure.
 pub(crate) fn lex(
     input: &[u8],
     ctx: &DecodeContext<'_>,
@@ -55,7 +52,6 @@ pub(crate) fn lex(
 
 pub(crate) mod pmi_limits;
 
-/// The `name` attribute the decoder states for the carrier `id`.
 pub(crate) fn carrier_name<'a>(ir: &'a cadmpeg_ir::document::CadIr, id: &str) -> Option<&'a str> {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
     ir.model.attributes.iter().find_map(|attribute| {
@@ -75,12 +71,10 @@ pub(crate) fn carrier_name<'a>(ir: &'a cadmpeg_ir::document::CadIr, id: &str) ->
     })
 }
 
-/// Whether a loss message of the decode report contains `text`.
 pub(crate) fn reports_loss(report: &cadmpeg_ir::report::decode::DecodeReport, text: &str) -> bool {
     report.losses.iter().any(|loss| loss.message.contains(text))
 }
 
-/// Whether the decode keeps the STEP record `id` as unknown.
 #[track_caller]
 pub(crate) fn retains_record(ir: &cadmpeg_ir::CadIr, id: &str) -> bool {
     ir.native_unknowns("step")
@@ -89,8 +83,6 @@ pub(crate) fn retains_record(ir: &cadmpeg_ir::CadIr, id: &str) -> bool {
         .any(|record| record.id.as_str() == id)
 }
 
-/// Whether the decode keeps a STEP record numbered `number`, of any entity, as
-/// unknown.
 #[track_caller]
 pub(crate) fn retains_record_number(ir: &cadmpeg_ir::CadIr, number: u64) -> bool {
     let suffix = format!("#{number}");
@@ -100,14 +92,12 @@ pub(crate) fn retains_record_number(ir: &cadmpeg_ir::CadIr, number: u64) -> bool
         .any(|record| record.id.as_str().ends_with(&suffix))
 }
 
-/// Fail unless the neutral model validates.
 #[track_caller]
 pub(crate) fn assert_valid(ir: &cadmpeg_ir::CadIr) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
-/// Fail if neutral validation finds the carrier `id` unreachable.
 #[track_caller]
 pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
@@ -117,7 +107,6 @@ pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
     }));
 }
 
-/// Fail unless the decode keeps each STEP record of `ids` as unknown.
 #[track_caller]
 pub(crate) fn assert_retains(ir: &cadmpeg_ir::CadIr, ids: &[&str]) {
     for id in ids {
@@ -125,7 +114,6 @@ pub(crate) fn assert_retains(ir: &cadmpeg_ir::CadIr, ids: &[&str]) {
     }
 }
 
-/// Fail unless an unknown STEP record retains the source of each of `statements`.
 #[track_caller]
 pub(crate) fn assert_retains_source(
     result: &cadmpeg_test_support::EditableDecodeResult,
@@ -188,8 +176,6 @@ pub(crate) fn assert_recursion_limit(error: cadmpeg_core::CodecError, operation:
     );
 }
 
-/// The error that `walk` returns on the exchange of `source` under the
-/// recursion depth limit `depth_limit`.
 #[track_caller]
 pub(crate) fn depth_refusal<T>(
     source: &[u8],
@@ -222,7 +208,6 @@ pub(crate) fn assert_depth_refusal<T>(
     assert_recursion_limit(depth_refusal(source, depth_limit, walk), operation);
 }
 
-/// Whether a loss of kind `code` has a message with each of `fragments`.
 pub(crate) fn has_loss(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     code: cadmpeg_ir::report::loss::LossKind,
@@ -236,7 +221,6 @@ pub(crate) fn has_loss(
     })
 }
 
-/// The reflection in the plane x = 0 followed by the move by (`tx`, `ty`, `tz`).
 pub(crate) fn mirror_x_with_translation(
     tx: f64,
     ty: f64,
@@ -250,8 +234,6 @@ pub(crate) fn mirror_x_with_translation(
     .expect("finite mirror")
 }
 
-/// The root definition `id`, stored in the root file, that places
-/// `occurrences`.
 pub(crate) fn root_definition(
     id: &str,
     occurrences: &[&str],

@@ -100,8 +100,6 @@ fn parser_resolves_cyclic_local_references_to_null_values() {
     );
 }
 
-/// The anchor values and the parameters of instance `#1` of an exchange with
-/// the given ANCHOR entries and instance parameters.
 fn resolved_anchors(anchors: &str, parameters: &str) -> (Vec<Value>, Vec<Value>) {
     let (exchange, _) = parse_exchange(
         "4;2",
@@ -283,8 +281,6 @@ fn parser_resolves_anchor_and_reference_chain_before_name_recovery() {
         "ANCHOR;<named>='anchored line';<number>=2.;ENDSEC;REFERENCE;@10=<#named>;@11=<#number>;@12=<#missing>;ENDSEC;DATA;#1=LINE('literal',#6,#7);#2=LINE(<#named>,#6,#7);#3=LINE(@10,#6,#7);#4=LINE(@11,#6,#7);#5=LINE(@12,#6,#7);#6=KNOWN();#7=KNOWN();ENDSEC;",
     );
 
-    // The numeric anchor is not a name. The missing local anchor resolves to
-    // an omitted value, which keeps its slot without a type diagnostic.
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].offset, exchange.records()[&4].span.start);
     assert!(diagnostics.iter().all(

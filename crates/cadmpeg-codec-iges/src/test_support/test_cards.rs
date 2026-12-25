@@ -5,8 +5,6 @@ use crate::card::write::{lay_out, FreeFormat};
 use cadmpeg_core::CodecError;
 use std::fmt::Write as _;
 
-// A card is columns 1-72 of data, the section letter in column 73, the
-// right-aligned sequence in columns 74-80, and then the line ending.
 pub(crate) const CARD_COLUMNS: usize = 80;
 pub(crate) const CARD_DATA_COLUMNS: usize = 72;
 pub(crate) const CARD_LINE_BYTES: usize = CARD_COLUMNS + 1;
@@ -25,7 +23,6 @@ pub(crate) fn card_with_ending(data: &[u8], section: u8, sequence: u32, ending: 
     card
 }
 
-/// The card payloads that the writer gives the fields of `section`.
 pub(crate) fn laid_out(
     section: FreeFormat,
     bytes: &[u8],
@@ -39,7 +36,6 @@ pub(crate) fn laid_out(
     Ok(cards)
 }
 
-/// The parameter and record delimiters that a Global record states.
 fn stated_delimiters(global: &[u8]) -> Option<(u8, u8)> {
     let (parameter, record) = match global {
         [b',', record @ ..] => (b',', record),
@@ -53,8 +49,6 @@ fn stated_delimiters(global: &[u8]) -> Option<(u8, u8)> {
     }
 }
 
-/// The payloads of the Global cards of `global`, laid out as the writer lays
-/// them out. A record that has no layout fills each card.
 pub(crate) fn global_payloads(global: &[u8]) -> Vec<Vec<u8>> {
     stated_delimiters(global)
         .and_then(|delimiters| laid_out(FreeFormat::Global, global, delimiters).ok())
@@ -104,7 +98,6 @@ pub(crate) fn parameter_card(data: &[u8], directory_sequence: u32, sequence: u32
     card(&payload, b'P', sequence)
 }
 
-/// One Parameter Data card for each fragment, numbered from `first_sequence`.
 fn numbered_parameter_cards<'a>(
     fragments: impl IntoIterator<Item = &'a [u8]>,
     directory_sequence: u32,

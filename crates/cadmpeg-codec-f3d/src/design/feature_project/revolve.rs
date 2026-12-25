@@ -20,7 +20,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
 
-/// The records that show which line an axis operand names.
 pub(crate) struct AxisSources<'a> {
     pub(crate) edges: &'a [DesignEdgeOperand],
     pub(crate) entities:
@@ -44,8 +43,6 @@ fn scope_edges<'a>(
     })
 }
 
-/// The line that the edge, the sketch line or the origin axis of an axis
-/// operand lies on, and the operand that names it.
 pub(crate) fn record_axis(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -104,8 +101,6 @@ pub(super) fn revolve_face_axis_operand<'a>(
     .then_some(operand)
 }
 
-/// A curve that bounds a profile, and the parameters of the part of it that
-/// does so. `None` states the whole curve.
 type ProfilePart<'a> = (
     &'a cadmpeg_ir::design::ids::SketchEntityId,
     Option<[f64; 2]>,
@@ -260,9 +255,6 @@ fn turns_against(side: Side, reversed: bool) -> Option<bool> {
     }
 }
 
-/// Whether `axis` runs against the turn of a profile that lies on the side of
-/// the axis where most of `curves` lie. `None` when neither side has more
-/// curves or the axis is not parallel to the sketch plane.
 pub(crate) fn leans_against<'a>(
     axis: (Point3, Vector3),
     sketch: &crate::design::sketches::Sketch,
@@ -300,7 +292,6 @@ pub(crate) fn runs_against_plane(
     if direction.dot(normal).abs() > angular_tolerance {
         return None;
     }
-    // In-plane and perpendicular to the axis: its sign names the profile side.
     let across = normal.cross(direction);
     let side = points
         .into_iter()
@@ -310,7 +301,6 @@ pub(crate) fn runs_against_plane(
     turns_against(side, reversed)
 }
 
-/// The axis of the analytic face that an axis operand selects in the history.
 pub(crate) fn face_axis(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -498,7 +488,6 @@ pub(super) fn resolve_sketch_axis_selection(
     Some((axis, selection.id.clone()))
 }
 
-/// The revolution axis along a sketch line, in model space.
 pub(super) fn sketch_line_axis(
     placement: &DesignSketchPlacement,
     foot_origin: bool,

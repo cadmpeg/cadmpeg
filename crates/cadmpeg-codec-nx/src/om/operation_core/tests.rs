@@ -17,7 +17,6 @@ fn result(bytes: &mut Vec<u8>, association: u8) {
 }
 fn cylinder(mode: [u8; 3], null: bool) -> Vec<u8> {
     let mut bytes = b"\x01\0\0\x01\0\x05".to_vec();
-    // Six atoms: signed cardinals and both finite shifted widths.
     bytes.extend(b"\0\x80\x01\x81\x50\x40\0\0\x30\x10\0\0\0\0\0\0");
     for i in 0..9 {
         bytes.extend([0xf0, i]);
