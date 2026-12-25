@@ -26,7 +26,7 @@ fn unprojected_active_cells(
         &[],
         &[
             ProductDefinition::new(
-                crate::ids::archive_product_definition_id(),
+                cadmpeg_f3d_native::ids::archive_product_definition_id(),
                 cadmpeg_ir::products::Storage::Embedded,
             ),
             definition,

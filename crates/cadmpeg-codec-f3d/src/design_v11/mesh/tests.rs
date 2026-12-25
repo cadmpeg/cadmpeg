@@ -5,10 +5,10 @@ use crate::design_v11::body::tests::{
     datum, entity, group, names, picks, place_last_parameter, reference, scope, work_plane,
     Document, Stated,
 };
-use crate::records::feature::mesh_sources::DesignMeshSource;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::real;
+use cadmpeg_f3d_native::records::feature::mesh_sources::DesignMeshSource;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 
 const BODY: u32 = 80;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
-use crate::records::feature::extrude::DesignExtrudeStart;
 use crate::test_support::extrusion::prologue;
+use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeStart;
 
 const OPERATION: usize = 28;
 

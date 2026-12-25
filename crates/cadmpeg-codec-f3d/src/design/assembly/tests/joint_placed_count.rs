@@ -2,7 +2,7 @@
 
 use cadmpeg_core::text::NonBlankString;
 
-use crate::records::feature::scope_joint::OperandContainer;
+use cadmpeg_f3d_native::records::feature::scope_joint::OperandContainer;
 
 #[test]
 fn joint_placed_identity_occurrences_count_each_inserted_design_once() {

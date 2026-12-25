@@ -2,19 +2,19 @@
 
 use super::deleted_group::named_by_references;
 use super::prior_feature::{transition_between, without_face};
-use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignConstructionOperandRole,
-};
-use crate::records::topology::extrude_selection::{
-    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
-};
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{
     changed_boundary_operand, tetrahedron_topology, two_tetrahedra_topology,
 };
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
     let mut group = super::group(0x10_0000_0000, 21, 10);
@@ -27,7 +27,7 @@ fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
 
 pub(super) fn change_boundary(operand: &mut DesignFaceOperand, candidate: i64) {
     *operand = changed_boundary_operand();
-    operand.candidate_faces = vec![crate::ids::brep_face_id(candidate)];
+    operand.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(candidate)];
     operand.unreferenced_candidate_faces = operand.candidate_faces.clone();
 }
 
@@ -50,7 +50,7 @@ fn limit_by_references(
         (true, linked),
         |operand| {
             *operand = named;
-            operand.candidate_faces = vec![crate::ids::brep_face_id(candidate)];
+            operand.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(candidate)];
             operand.unreferenced_candidate_faces = operand.candidate_faces.clone();
         },
     );

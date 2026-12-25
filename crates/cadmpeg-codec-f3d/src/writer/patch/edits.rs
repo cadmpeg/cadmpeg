@@ -7,15 +7,17 @@ use cadmpeg_asm::brep::records::{EndpointSlot, EvaluatedToleranceSlot};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Display;
 
-use crate::history_records::{AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmHistory};
-use crate::records::{
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::{
+    AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmHistory,
+};
+use cadmpeg_f3d_native::records::{
     act::{ActComponentLink, ActEntity},
     entity_header::SegmentType,
     identity::RecordedValue,
     references::{DesignMaterialAssignment, LostEdgeReference},
     sketch_geometry::SketchCurveGeometry,
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::record_edits::{edited_records, EditedRecords, UnwritableEdit};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
@@ -31,11 +33,11 @@ use cadmpeg_ir::transform::Transform;
 
 use super::records::native_stream;
 use crate::materials::appearance_index::AppearanceIndex;
-use crate::native::F3dNative;
 use crate::writer::generate::native_geometry::native_support_pcurve;
 use crate::writer::generate::pcurve_supports::PcurveSupports;
 use crate::writer::primitives::normalized_face_sense_to_native;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_f3d_native::native::F3dNative;
 
 fn restore_value<T: Clone>(rest: Option<&mut RecordedValue<T>>, before: Option<&RecordedValue<T>>) {
     if let (Some(rest), Some(before)) = (rest, before) {
@@ -1284,8 +1286,8 @@ fn validate_fixed_design_string(id: &str, before: &str, after: &str) -> Result<(
 }
 
 pub(super) fn validate_configuration_edits(
-    baseline: &[crate::records::configuration::DesignConfiguration],
-    target: &[crate::records::configuration::DesignConfiguration],
+    baseline: &[cadmpeg_f3d_native::records::configuration::DesignConfiguration],
+    target: &[cadmpeg_f3d_native::records::configuration::DesignConfiguration],
 ) -> Result<BTreeMap<String, Vec<u8>>, CodecError> {
     let mut edits = BTreeMap::new();
     for (name, before, after) in paired_by_id(
@@ -1307,7 +1309,7 @@ pub(super) fn validate_configuration_edits(
         if before != after {
             edits.insert(
                 name.to_owned(),
-                crate::records::configuration::encode_configuration_payload(
+                cadmpeg_f3d_native::records::configuration::encode_configuration_payload(
                     after.entry_name(),
                     after.payload(),
                 )?,
@@ -1408,7 +1410,7 @@ pub(super) fn validate_body_member_edits(
 
 pub(super) struct BodyVisibilityEdit {
     pub(super) hidden_flag: u64,
-    pub(super) display: Option<crate::records::bodies::BodyDisplay>,
+    pub(super) display: Option<cadmpeg_f3d_native::records::bodies::BodyDisplay>,
     pub(super) visible: bool,
 }
 
@@ -1426,7 +1428,7 @@ pub(super) fn assumed_body_display_loss(
     (assumed != 0).then(|| {
         crate::loss::F3dLossCode::WriterBodyDisplayAssumed.note(format!(
             "F3D writes the visibility of {assumed} body or bodies to the browser node and to the display flag of a body-presentation record of a type version other than {}; the flag is assumed to mean what it means in that version (DR-4238).",
-            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION
         ))
     })
 }
@@ -2073,7 +2075,7 @@ pub(super) fn validate_sketch_relation_edits(
 }
 
 fn collect_sketch_reference_edits(
-    relation: &crate::records::sketch_relations::SketchRelation,
+    relation: &cadmpeg_f3d_native::records::sketch_relations::SketchRelation,
     before: impl ExactSizeIterator<Item = u32>,
     after: impl ExactSizeIterator<Item = (u32, u32)>,
     edits: &mut Vec<ByteEdit>,

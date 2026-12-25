@@ -14,9 +14,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::ids;
 use crate::loss::F3dLossCode;
 use crate::writer::KeptArchive;
+use cadmpeg_f3d_native::ids;
 
 const LABEL: &str = "F3D";
 
@@ -159,15 +159,15 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
     let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
     let needs_history_children =
         arena_len("asm_histories") != 0 && arena_len("asm_history_records") == 0;
-    let maybe_compacted = crate::native::F3dNative::is_namespace_compacted(namespace);
+    let maybe_compacted = cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(namespace);
     if !needs_history_children && !maybe_compacted {
         return Ok(None);
     }
-    let headers_only = |native: &crate::native::F3dNative| {
+    let headers_only = |native: &cadmpeg_f3d_native::native::F3dNative| {
         native
             .asm_histories
             .iter()
-            .all(crate::history_records::AsmHistory::holds_state_headers_only)
+            .all(cadmpeg_f3d_native::history_records::AsmHistory::holds_state_headers_only)
     };
     if maybe_compacted {
         let baseline = match source.decoded(ctx, token) {
@@ -179,8 +179,9 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
         else {
             return Ok(None);
         };
-        let compacted = crate::native::F3dNative::is_source_image_compacted(&baseline, namespace);
-        let mut native = crate::native::F3dNative::load_inner(ctx, namespace)?;
+        let compacted =
+            cadmpeg_f3d_native::native::F3dNative::is_source_image_compacted(&baseline, namespace);
+        let mut native = cadmpeg_f3d_native::native::F3dNative::load_inner(ctx, namespace)?;
         if compacted {
             native.merge_missing_source_backed(&baseline);
         }
@@ -203,7 +204,7 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(None),
     };
-    let mut native = crate::native::F3dNative::load_inner(ctx, namespace)?;
+    let mut native = cadmpeg_f3d_native::native::F3dNative::load_inner(ctx, namespace)?;
     crate::history::restore_state_children(ctx, scan, &mut native.asm_histories)?;
     if headers_only(&native) {
         return Ok(None);

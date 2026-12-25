@@ -66,8 +66,8 @@ fn combine_oversized_count_keeps_the_declared_count_and_readable_prefix() {
 #[test]
 fn combine_registered_versions_select_their_own_grammar() {
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
     for version in [1, 2, 3] {
         let mut bytes = scope(version, false);
         bytes[..4].copy_from_slice(&3u32.to_le_bytes());

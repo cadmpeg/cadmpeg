@@ -3,10 +3,6 @@
 //! The writer reads the full child records from the source image on demand.
 
 use super::state_at;
-use crate::history_records::framing::{
-    delta_state_from_header, delta_state_record_id, HistoryFraming,
-};
-use crate::history_records::AsmDeltaState;
 use cadmpeg_asm::history::{
     frame_state_records, snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader,
     DeltaStateView, StateRecords,
@@ -14,6 +10,10 @@ use cadmpeg_asm::history::{
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::framing::{
+    delta_state_from_header, delta_state_record_id, HistoryFraming,
+};
+use cadmpeg_f3d_native::history_records::AsmDeltaState;
 
 pub(super) struct Compact {
     pub headers: Vec<AsmDeltaState>,
@@ -205,7 +205,7 @@ impl Compact {
         ctx: &DecodeContext<'_>,
         bytes: &[u8],
         width: RefWidth,
-    ) -> Result<Option<crate::history_records::CachedRecordArchive>, CodecError> {
+    ) -> Result<Option<cadmpeg_f3d_native::history_records::CachedRecordArchive>, CodecError> {
         let Some(records) = cadmpeg_asm::history::dense_record_archive_with_prefix(
             ctx,
             bytes,
@@ -224,12 +224,17 @@ impl Compact {
             .with_save_format_version(version);
         let active_count = i64::try_from(records.len() - self.revisions.len())
             .map_err(|_| CodecError::malformed("active revision count exceeds i64"))?;
-        Ok(Some(crate::history_records::CachedRecordArchive {
-            archive: crate::history_records::archive::HistoricalRecordArchive::from_rows(records),
-            active_count,
-            archived_ids: std::mem::take(&mut self.revisions),
-            subtypes,
-        }))
+        Ok(Some(
+            cadmpeg_f3d_native::history_records::CachedRecordArchive {
+                archive:
+                    cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive::from_rows(
+                        records,
+                    ),
+                active_count,
+                archived_ids: std::mem::take(&mut self.revisions),
+                subtypes,
+            },
+        ))
     }
 }
 

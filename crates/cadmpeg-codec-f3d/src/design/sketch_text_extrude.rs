@@ -4,8 +4,8 @@
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::SketchEntity;
-use crate::ids::native_stream;
-use crate::records::sketch_geometry::SketchText;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
 use cadmpeg_ir::report::loss::LossNote;
 
 #[derive(Debug, Clone, Copy)]

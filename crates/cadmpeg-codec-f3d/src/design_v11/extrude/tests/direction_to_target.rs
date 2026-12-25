@@ -7,8 +7,8 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use super::*;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 
@@ -377,13 +377,13 @@ fn the_wall_of_a_side_follows_its_target() {
         stored.extrude_walls = Some(DesignExtrudeWalls {
             thin: true,
             thin_offset: 0,
-            sides: [20, 30].map(
-                |owner| crate::records::feature::extrude::DesignExtrudeWall {
+            sides: [20, 30].map(|owner| {
+                cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeWall {
                     location: DesignExtrudeWallLocation::Center,
                     location_offset: 0,
                     owner: Some(owner),
-                },
-            ),
+                }
+            }),
         });
         let document = wall(document, "Side1WallThickness", 20, 1.0);
         let stated = wall(document, "Side2WallThickness", 30, 2.0).stated();

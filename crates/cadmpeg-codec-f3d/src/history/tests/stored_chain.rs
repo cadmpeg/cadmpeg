@@ -7,7 +7,7 @@ use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 
-use crate::history_records::framing::PREAMBLE;
+use cadmpeg_f3d_native::history_records::framing::PREAMBLE;
 
 fn history_stream(archive: &'static [u8]) -> Vec<u8> {
     crate::test_support::with_decode_context(|ctx| {

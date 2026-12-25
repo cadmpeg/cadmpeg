@@ -3,27 +3,28 @@
 
 use super::{append_header, append_transform_record};
 use crate::design::decode::scopes::pattern::{exact_rectangular_pattern_instances, InstanceSearch};
-use crate::records::feature::patterns::RectangularPatternSearchCap;
-use crate::records::feature::patterns::MAX_RECTANGULAR_PATTERN_INSTANCES;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::patterns::RectangularPatternSearchCap;
+use cadmpeg_f3d_native::records::feature::patterns::MAX_RECTANGULAR_PATTERN_INSTANCES;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 fn rectangular_instance_fixture() -> (
     Vec<u8>,
     crate::metastream::IndexedRecordOffsets,
     DesignParameterScope,
-    crate::records::feature::patterns::DesignRectangularPatternConstruction,
+    cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction,
 ) {
     let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
-        crate::records::feature::scope::DesignFeatureKind::RPattern,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::RPattern,
         0,
     )
     .unwrap();
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                100, 50, 51, 52, 53, 110, 120, 130, 140,
-            ]);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    100, 50, 51, 52, 53, 110, 120, 130, 140,
+                ]);
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -38,8 +39,8 @@ fn rectangular_instance_fixture() -> (
     append_header(&mut bytes, 140);
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let construction =
-        crate::records::feature::patterns::DesignRectangularPatternConstruction::try_from(
-            crate::records::feature::patterns::DesignRectangularPatternConstructionWire {
+        cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction::try_from(
+            cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstructionWire {
                 u_count: 3,
                 v_count: 1,
                 u_extent: 1e200,
@@ -60,7 +61,7 @@ fn rectangular_instance_fixture() -> (
 fn instance_search(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    construction: &crate::records::feature::patterns::DesignRectangularPatternConstruction,
+    construction: &cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction,
     limit: fn(RectangularPatternSearchCap) -> usize,
 ) -> InstanceSearch {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
@@ -76,12 +77,12 @@ fn rectangular_pattern_local_search_ceilings_cap_the_search() {
     };
     let (bytes, _, scope, construction) = rectangular_instance_fixture();
     let mut wire =
-        crate::records::feature::patterns::DesignRectangularPatternConstructionWire::from(
+        cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstructionWire::from(
             construction,
         );
     wire.u_count = u32::try_from(MAX_RECTANGULAR_PATTERN_INSTANCES + 1).unwrap();
     let construction =
-        crate::records::feature::patterns::DesignRectangularPatternConstruction::try_from(wire)
+        cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction::try_from(wire)
             .unwrap();
     assert_eq!(
         instance_search(
@@ -134,12 +135,12 @@ fn rectangular_pattern_run_search_stops_at_its_work_cap() {
     let decoyed_instances = |decoys: u32, limit: fn(RectangularPatternSearchCap) -> usize| {
         let (_, _, scope, construction) = rectangular_instance_fixture();
         let mut wire =
-            crate::records::feature::patterns::DesignRectangularPatternConstructionWire::from(
+            cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstructionWire::from(
                 construction,
             );
         wire.u_extent = 2.0;
         let construction =
-            crate::records::feature::patterns::DesignRectangularPatternConstruction::try_from(wire)
+            cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction::try_from(wire)
                 .unwrap();
         let mut bytes = Vec::new();
         append_transform_record(&mut bytes, 100, [0., 0., 0.]);
@@ -185,7 +186,8 @@ fn rectangular_pattern_aggregate_search_span_caps_the_search() {
     references.push(2000);
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(references);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(references);
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -203,12 +205,12 @@ fn rectangular_pattern_aggregate_search_span_caps_the_search() {
     }
     append_header(&mut bytes, 2000);
     let mut wire =
-        crate::records::feature::patterns::DesignRectangularPatternConstructionWire::from(
+        cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstructionWire::from(
             construction,
         );
     wire.u_count = INSTANCE_COUNT;
     let construction =
-        crate::records::feature::patterns::DesignRectangularPatternConstruction::try_from(wire)
+        cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction::try_from(wire)
             .unwrap();
     assert_eq!(
         instance_search(&bytes, &scope, &construction, |cap| match cap {

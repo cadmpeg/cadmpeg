@@ -2,10 +2,8 @@
 //! Entity selection operands and work point sketch point frames.
 
 use super::face_sources::indexed_operand_headers;
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
 use crate::design::decode::text::{design_record_id, unbraced_guid};
-use crate::ids::native_stream;
 use crate::layout::{
     coil_compact_face_selection_prefix as coil_face_sel,
     coil_compact_persistent_selection_prefix as coil_persist_sel,
@@ -16,19 +14,23 @@ use crate::layout::{
     work_point_sketch_point_identity as sketch_point_identity,
 };
 use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignParameterScope, DesignWorkPlaneInputSelection};
-use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
-};
-use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, SelectionSerializationForm,
-};
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignWorkPlaneInputSelection,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, SelectionSerializationForm,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 pub(crate) fn tracking_path_record_indices(
     identities: &[DesignConstructionOperandIdentity],
@@ -147,7 +149,7 @@ pub(super) fn parse_entity_selection_operand_with(
         )
     })?;
     DesignEntitySelectionOperand::try_new(
-        crate::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
+        cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
             id: String::new(),
             scope_record_index: group.scope_record_index,
             group_record_index: group.record_index,
@@ -179,7 +181,7 @@ pub(super) fn parse_entity_selection_operand_with(
 pub(in crate::design::decode) struct EntitySelectionFrame {
     pub(in crate::design::decode) record_index: u32,
     pub(in crate::design::decode) byte_offset: u64,
-    pub(super) class_tag: crate::records::references::DesignClassTag,
+    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(in crate::design::decode) asset_id: String,
     pub(in crate::design::decode) asset_id_offset: u64,
     pub(in crate::design::decode) context_id: String,
@@ -190,7 +192,9 @@ pub(in crate::design::decode) struct EntitySelectionFrame {
     pub(in crate::design::decode) primary_identity: u64,
     pub(in crate::design::decode) primary_identity_offset: u64,
     pub(in crate::design::decode) secondary: Option<
-        crate::records::identity::DesignSecondaryIdentity<crate::records::identity::Located<u64>>,
+        cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity<
+            cadmpeg_f3d_native::records::identity::Located<u64>,
+        >,
     >,
     pub(in crate::design::decode) next_record_index: u32,
     pub(in crate::design::decode) next_byte_offset: u64,
@@ -247,7 +251,7 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
     } else if bytes
         .get(start + typed_persist_sel::ZERO_RUN_10..start + typed_persist_sel::NESTED_REFERENCE)?
         == [0; 10]
-        && crate::bytes::typed_local_reference_target(
+        && cadmpeg_f3d_native::bytes::typed_local_reference_target(
             bytes,
             start + typed_persist_sel::NESTED_REFERENCE,
         ) == Some(record_index.checked_add(3)?)
@@ -527,16 +531,18 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         (
             identity_at.checked_add(marked_curve::OWNER_RECORD_INDEX)?,
             primary_identity,
-            Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: secondary_identity,
-                    offset: u64::try_from(
-                        identity_at.checked_add(marked_curve::CURVE_PERSISTENT_ID)?,
-                    )
-                    .ok()?,
+            Some(
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: cadmpeg_f3d_native::records::identity::Located {
+                        value: secondary_identity,
+                        offset: u64::try_from(
+                            identity_at.checked_add(marked_curve::CURVE_PERSISTENT_ID)?,
+                        )
+                        .ok()?,
+                    },
+                    curve_identity: None,
                 },
-                curve_identity: None,
-            }),
+            ),
         )
     } else if bytes.get(identity_at + 11..identity_at + 21)? == [0; 10]
         && identity_at.checked_add(45)? == next_at
@@ -547,17 +553,19 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         (
             primary_identity_offset,
             View::u64_le_at(bytes, primary_identity_offset)?,
-            Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: View::u64_le_at(bytes, secondary_identity_offset)?,
-                    offset: u64::try_from(secondary_identity_offset).ok()?,
+            Some(
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: cadmpeg_f3d_native::records::identity::Located {
+                        value: View::u64_le_at(bytes, secondary_identity_offset)?,
+                        offset: u64::try_from(secondary_identity_offset).ok()?,
+                    },
+                    curve_identity: Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: View::u64_le_at(bytes, curve_secondary_identity_offset)?,
+                        offset: u64::try_from(curve_secondary_identity_offset).ok()?,
+                    })
+                    .filter(|identity| identity.value != 0),
                 },
-                curve_identity: Some(crate::records::identity::Located {
-                    value: View::u64_le_at(bytes, curve_secondary_identity_offset)?,
-                    offset: u64::try_from(curve_secondary_identity_offset).ok()?,
-                })
-                .filter(|identity| identity.value != 0),
-            }),
+            ),
         )
     } else if sketch_point
         && bytes.get(identity_at + 11..identity_at + compact_identity::SKETCH_RECORD_INDEX)?
@@ -571,13 +579,15 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         (
             primary_identity_offset,
             View::u64_le_at(bytes, primary_identity_offset)?,
-            Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: View::u64_le_at(bytes, secondary_identity_offset)?,
-                    offset: u64::try_from(secondary_identity_offset).ok()?,
+            Some(
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: cadmpeg_f3d_native::records::identity::Located {
+                        value: View::u64_le_at(bytes, secondary_identity_offset)?,
+                        offset: u64::try_from(secondary_identity_offset).ok()?,
+                    },
+                    curve_identity: None,
                 },
-                curve_identity: None,
-            }),
+            ),
         )
     } else if bytes.get(identity_at + 11..identity_at + 21)? == [0; 10]
         && identity_at.checked_add(29)? == next_at

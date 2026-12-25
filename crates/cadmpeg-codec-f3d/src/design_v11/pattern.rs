@@ -28,12 +28,12 @@ use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::mesh_operation::DesignMeshSettings;
-use crate::records::feature::patterns::{
+use cadmpeg_f3d_native::records::feature::mesh_operation::DesignMeshSettings;
+use cadmpeg_f3d_native::records::feature::patterns::{
     suppressed_instance_position, DesignRectangularPatternConstruction,
     DesignRectangularPatternDirection, DesignRectangularPatternInstances,
 };
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 const EPS_DIRECTION_AGREEMENT: f64 = 1e-9;
 
@@ -59,7 +59,7 @@ pub(crate) fn type_counts<'a>(
         else {
             continue;
         };
-        let Some(stream) = crate::ids::native_stream(&scope.id) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
             continue;
         };
         let rectangular = scope

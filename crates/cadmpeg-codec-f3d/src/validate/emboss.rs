@@ -2,10 +2,14 @@
 //! Validate Emboss scalar ownership and construction-group membership.
 
 use super::{design_stream, Ctx};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::{DesignParameter, DesignParameterKind, DesignParameterOwner};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::{DesignExtrudeSelectionGroup, DesignOperandRole};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameter, DesignParameterKind, DesignParameterOwner,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeSelectionGroup, DesignOperandRole,
+};
 use cadmpeg_ir::report::check::{Check, Finding};
 
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
@@ -23,7 +27,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                             && Some(&operand.record_index())
                                 == scope.reference_members().values().nth(3)
                             && operand.recipe_kind
-                                == crate::records::recipes::ConstructionRecipeKind::BoundedFace
+                                == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
                     })
             });
         if scope
