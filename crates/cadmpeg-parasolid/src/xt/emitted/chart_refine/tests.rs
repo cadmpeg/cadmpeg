@@ -416,6 +416,40 @@ fn a_point_beside_the_end_of_a_support_is_no_intersection() {
 }
 
 #[test]
+fn a_point_far_from_the_origin_converges_to_its_rounding() {
+    let center = Point3::new(1.0e6, -2.0e6, 3.0e6);
+    let axis = Vector3::new(2.0 / 7.0, 3.0 / 7.0, 6.0 / 7.0);
+    let reference = Vector3::new(6.0 / 7.0, 2.0 / 7.0, -3.0 / 7.0);
+    let across = axis.cross(reference);
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(center, axis, reference).unwrap(),
+    ));
+    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(center, axis, reference, 10.0).unwrap(),
+    ));
+    let supports = [Support::Analytic(&plane), Support::Analytic(&cylinder)];
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refiner = super::Refiner {
+        ctx: &ctx,
+        supports,
+        hoisted_feet: super::hoist_feet(supports),
+        seeds: std::cell::RefCell::new([None, None]),
+        span_hints: std::cell::RefCell::new([None, None]),
+        refusal: std::cell::RefCell::new(None),
+    };
+    for index in 0..360_u16 {
+        let angle = f64::from(index).to_radians();
+        let radial = reference.scale(angle.cos()) + across.scale(angle.sin());
+        let on = center.translated(radial, 10.0);
+        let (found, _) = super::project(&refiner, on.translated(radial + axis, 1.0e-3))
+            .unwrap_or_else(|| panic!("the point at {index} degrees converges"));
+        assert!(found.distance(on) < 1.0e-8, "{found:?}");
+    }
+}
+
+#[test]
 fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
     let (plane, surface) = (ribbon::plane(), ribbon::surface());
     let chart = ribbon::chart();
