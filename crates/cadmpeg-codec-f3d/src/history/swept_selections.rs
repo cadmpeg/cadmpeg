@@ -33,7 +33,6 @@ use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
 };
-use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 
@@ -246,9 +245,7 @@ fn limits(
             _ if group.extrude_face_role().is_none() => {
                 body_recipe_faces(scope, group, sources.bodies)
             }
-            Some(target)
-                if group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination) =>
-            {
+            Some(target) if target.group == group.id => {
                 target.face.map(|(state_id, slot)| (state_id, vec![slot]))
             }
             _ => group_faces(scope, group, sources.faces),

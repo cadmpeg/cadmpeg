@@ -1166,6 +1166,36 @@ fn reading_of(stated: &Stated) -> Option<String> {
 }
 
 #[test]
+fn a_start_offset_reads_the_face_in_the_state_that_its_group_selects() {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    let mut start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+    start.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Face,
+        state_id: 2,
+        member_slots: vec![Some(7)],
+        slots: vec![7],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let mut document = over_face(form, UP, false).groups([start]);
+    document.records.design_parameter_scopes[0].input_states[0].state_id = 2;
+    let document = length(document, "ProfileOffset", 2.0);
+    let stated = length(document, "AlongDistance", 8.0).stated();
+    let assumed = F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed;
+    assert!(!charged(&stated, assumed));
+    let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude(&stated).origin else {
+        panic!("expected start faces")
+    };
+    let Picks::Named(members) = &faces.picks else {
+        panic!("expected a named face")
+    };
+    assert!(members.as_slice()[0].witness.is_some());
+}
+
+#[test]
 fn a_start_that_the_records_do_not_settle_is_charged() {
     let absent = F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed;
     let form = |start| Form {

@@ -2635,8 +2635,12 @@ impl<'a> Read<'a> {
         let [slot] = self.face(scope, member.value)?.resolved_face_slots[..] else {
             return None;
         };
-        let state = scope.previous_history_state_id()?;
-        plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
+        let input = |state: i64| Self::input(scope, state, DesignGroupEntity::Face, slot);
+        let selected = group.selected.as_ref().map(|selected| selected.state_id);
+        let face = selected
+            .and_then(input)
+            .or_else(|| input(scope.previous_history_state_id()?))?;
+        plane_outward(face)
     }
 
     pub(super) fn input(
