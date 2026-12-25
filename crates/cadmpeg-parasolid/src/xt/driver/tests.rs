@@ -550,3 +550,68 @@ fn the_charts_that_something_reads_are_searched_first() {
         ["trimmed", "spine", "unread", "other"]
     );
 }
+
+/// A trimmed curve states native parameters. A turned chart that keeps its
+/// chords as parameters does not hold them, so the curve is cut at its points.
+#[test]
+fn a_trimmed_curve_on_a_turned_chart_with_chord_parameters_is_its_own_curve() {
+    use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
+
+    let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]
+        .map(|[x, y]| Point3::new(x, y, 0.0));
+    let knots = vec![0.0, 0.0, 0.01, 0.02, 0.03, 0.04, 0.04];
+    let chart = NurbsCurve::from_lanes(1, knots, corners.to_vec(), None, false).expect("a chart");
+    let basis = CurveId::mint("xt:s0:curve#7").expect("a curve id");
+    let construction = ProceduralCurveId::mint("xt:s0:intersection#7").expect("a construction id");
+    let state = serde_json::from_str(
+        r#"{"basis_xmt":7,"points":[[5.0,0.0,0.0],[10.0,5.0,0.0]],"parameters":[0.00502,0.01502]}"#,
+    )
+    .expect("a trim state");
+    let (_, mut view, _) = surface_curve_fixture();
+    view.trimmed_curves = vec![crate::xt::topology::TrimmedCurve {
+        xmt: 8,
+        state,
+        pos: 0,
+    }];
+    let bounded = |turned: BTreeSet<CurveId>| {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        ir.geometry.curves.push(Curve {
+            id: basis.clone(),
+            geometry: CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: Some(SolvedCurveGeometry::Nurbs(chart.clone())),
+            },
+            parameter_range: None,
+            source_object: None,
+        });
+        let side = || IntcurveSupportSide {
+            surface: None,
+            pcurve: None,
+        };
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            construction.clone(),
+            ProceduralCurveDefinition::Intersection {
+                context: IntcurveSupportContext::without_discontinuities(
+                    [side(), side()],
+                    [0.0, 0.04],
+                )
+                .expect("a context"),
+                asm: None,
+                cache: Some(LegacyCache::try_new(0.1).expect("a fit tolerance")),
+            },
+        ));
+        let mut curves = BTreeMap::from([(7, basis.clone()), (8, basis.clone())]);
+        super::bound_chart_trims(
+            &mut ir,
+            &view,
+            &mut curves,
+            &mut BTreeMap::new(),
+            &turned,
+            |xmt| Ok(CurveId::mint(format!("xt:s0:curve#{xmt}")).expect("a curve id")),
+        )
+        .expect("a bounded chart")
+        .len()
+    };
+    assert_eq!(bounded(BTreeSet::new()), 0);
+    assert_eq!(bounded(BTreeSet::from([basis.clone()])), 1);
+}

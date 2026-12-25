@@ -640,7 +640,13 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             return Ok(self.budget.charge_by(work).then_some(jet).flatten());
         }
         let before = self.budget.consumed();
-        let jet = model_surface_jet(self.index, surface, at, domain, self.budget)?;
+        let jet = match self.past_directrix(surface, at) {
+            Some((end, past)) => {
+                let jet = model_surface_jet(self.index, surface, end, domain, self.budget)?;
+                jet.and_then(|jet| extended_jet(&jet, past))
+            }
+            None => model_surface_jet(self.index, surface, at, domain, self.budget)?,
+        };
         if self.budget.exhausted() {
             return Ok(jet);
         }
@@ -658,6 +664,50 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             });
         }
         Ok(jet)
+    }
+
+    /// The end of the directrix that `at` lies past on the linear sweep
+    /// `surface`, and how far. The sweep goes on there along the tangent of
+    /// the directrix (`parasolid.md` §6.3).
+    fn past_directrix(&self, surface: &SurfaceId, at: Point2) -> Option<(Point2, f64)> {
+        let ends = self.directrix_ends(surface)?;
+        let end = at.u.clamp(ends[0], ends[1]);
+        (end != at.u).then(|| (Point2::new(end, at.v), at.u - end))
+    }
+
+    /// The parameters at which the B-spline directrix of the linear sweep
+    /// `surface` ends. A periodic one has no end.
+    fn directrix_ends(&self, surface: &SurfaceId) -> Option<[f64; 2]> {
+        let ProceduralSurfaceDefinition::LinearSweep(sweep) = self.definition(surface)? else {
+            return None;
+        };
+        let directrix = self
+            .index
+            .curves(sweep.directrix().as_str(), StandardIndex)?;
+        match directrix.geometry.solved()? {
+            SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
+                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
+                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            }
+            _ => None,
+        }
+    }
+
+    /// The place of `target` on the ruling at the nearer end of the directrix
+    /// of the linear sweep `surface`.
+    fn start_at_end(&self, surface: &SurfaceId, target: Point3) -> Found<Point2> {
+        let mut nearest = None::<(f64, Point2)>;
+        for end in some!(self.directrix_ends(surface)) {
+            let jet = some!(self.jet(surface, Point2::new(end, 0.0), None)?);
+            let [_, ruling] = some!(jet.partials).map(FiniteVector3::get);
+            let way = target.vector_from(jet.point.get());
+            let along = way.dot(ruling) / ruling.dot(ruling);
+            let miss = (way - ruling.scale(along)).norm();
+            if nearest.is_none_or(|(least, _)| miss < least) {
+                nearest = Some((miss, Point2::new(end, along)));
+            }
+        }
+        Ok(nearest.map(|(_, start)| start))
     }
 
     /// The foot of `target` on `surface`, which is about `distance` away.
@@ -810,14 +860,18 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             }
         }
         let slice = self.budget.charging_slice(START_SEARCH_WORK);
-        surface_parameters_for_fit_with_index_and_budget(
+        let start = surface_parameters_for_fit_with_index_and_budget(
             self.index,
             surface,
             target,
             None,
             distance * (1.0 + REACH_SLACK) + LINEAR_RESOLUTION_MM,
             &slice,
-        )
+        )?;
+        match start {
+            Some(start) => Ok(Some(start)),
+            None => self.start_at_end(surface, target),
+        }
     }
 
     fn definition(&self, surface: &SurfaceId) -> Option<&'a ProceduralSurfaceDefinition> {
@@ -947,6 +1001,15 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             }
         })
     }
+}
+
+/// `jet` moved by `past` along its first partial.
+fn extended_jet(jet: &FootJet<2>, past: f64) -> Option<FootJet<2>> {
+    let along = jet.partials?[0].get();
+    Some(FootJet {
+        point: FinitePoint3::new(jet.point.get().translated(along, past))?,
+        partials: jet.partials,
+    })
 }
 
 /// The points of one spine in blocks of consecutive chords, each with a ball
@@ -1125,6 +1188,10 @@ impl PointChart {
             *past = distance_past(beside.get(), stored.get(), limit);
         }
         self
+    }
+
+    pub(crate) const fn is_turned(&self) -> bool {
+        self.seam != 0
     }
 
     /// The closed chart read from its point `seam`.

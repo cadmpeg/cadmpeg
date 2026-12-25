@@ -753,3 +753,30 @@ fn a_spine_search_reads_past_the_block_with_the_nearest_ball() {
     let found = found.expect("no evaluation").expect("a point");
     assert!(found.distance(Point3::new(30.0, 0.0, 0.0)) <= 1.0e-12);
 }
+
+#[test]
+fn a_linear_sweep_goes_on_straight_past_its_directrix() {
+    let mut model = Model::new();
+    let poles = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.5), (3.0, 1.5)]
+        .map(|(y, z)| Point3::new(0.0, y, z))
+        .to_vec();
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let curve = NurbsCurve::from_lanes(3, knots, poles, None, false).expect("a curve");
+    let directrix = model.directrix(SolvedCurveGeometry::Nurbs(curve));
+    let sweep = LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(1.0, 0.0, 0.0))
+        .expect("a sweep");
+    let swept = model.constructed("swept", ProceduralSurfaceDefinition::LinearSweep(sweep));
+
+    model.evaluated(|index, budget| {
+        for past in [
+            Point3::new(4.0, 3.0 + 0.7, 1.5 + 0.7),
+            Point3::new(4.0, -0.7, 0.0),
+        ] {
+            let foot = super::SupportTangents::new(index, budget)
+                .foot(&swept, past, 0.0, 0)
+                .expect("within the limits")
+                .expect("a foot");
+            assert!(foot.point.distance(past) < 1.0e-9, "{:?}", foot.point);
+        }
+    });
+}

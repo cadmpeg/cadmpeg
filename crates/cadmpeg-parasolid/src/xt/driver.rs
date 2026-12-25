@@ -594,6 +594,9 @@ struct StreamCarriers {
     pending_intersection_supports: Vec<(ProceduralCurveId, usize, u32)>,
     /// The charts that store points alone (`xyz3`).
     point_charts: Vec<StreamPointChart>,
+    /// The closed charts that start at another point than the stored one and
+    /// keep the chord parameters, on which a trimmed curve is not to be read.
+    turned_chord_charts: BTreeSet<CurveId>,
     normalized_pcurves: BTreeSet<PcurveId>,
     invalid_pcurves: BTreeSet<PcurveId>,
 }
@@ -2617,6 +2620,11 @@ fn set_point_chart_parameters(
             match parameters {
                 Some(parameters) => stated.push((stream_chart, parameters)),
                 None => {
+                    if stream_chart.chart.is_turned() {
+                        carriers
+                            .turned_chord_charts
+                            .insert(stream_chart.curve.clone());
+                    }
                     if budgets.point_chart_geometry_budget.exhausted()
                         && read.contains(&stream_chart.curve)
                     {
@@ -3108,6 +3116,7 @@ fn settle_stream_carriers(
         chart_fit_tolerances,
         pending_intersection_supports,
         invalid_pcurves,
+        turned_chord_charts,
         ..
     } = carriers;
     if !invalid_pcurves.is_empty() {
@@ -3127,9 +3136,16 @@ fn settle_stream_carriers(
             count: extended_pcurves,
         });
     }
-    let bounded_charts = bound_chart_trims(ir, view, curves_by_xmt, trim_ranges, |xmt| {
-        scope.id_from_display_kind(host.profiles.identity.kind(XtIdentityKind::Curve), xmt)
-    })?;
+    let mint =
+        |xmt| scope.id_from_display_kind(host.profiles.identity.kind(XtIdentityKind::Curve), xmt);
+    let bounded_charts = bound_chart_trims(
+        ir,
+        view,
+        curves_by_xmt,
+        trim_ranges,
+        turned_chord_charts,
+        mint,
+    )?;
     if !bounded_charts.is_empty() {
         native_facts.push(XtLoss::ChartTrimBounded {
             stream: si,
@@ -4103,6 +4119,7 @@ fn bound_chart_trims(
     view: &crate::xt::graph::StreamView<'_>,
     curves: &mut BTreeMap<u32, CurveId>,
     trim_ranges: &mut BTreeMap<u32, [f64; 2]>,
+    turned_chord_charts: &BTreeSet<CurveId>,
     mint: impl Fn(u32) -> Result<CurveId, CodecError>,
 ) -> Result<Vec<(CurveId, ProceduralCurveId, f64, usize)>, CodecError> {
     use crate::xt::emitted::carrier::{
@@ -4157,7 +4174,7 @@ fn bound_chart_trims(
             continue;
         }
         let parameters = trim.state.parameters();
-        if ends_on_chart(chart, parameters) {
+        if !turned_chord_charts.contains(basis_id) && ends_on_chart(chart, parameters) {
             continue;
         }
         let Some(fit_tolerance) = constructions
