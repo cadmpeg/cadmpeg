@@ -4243,7 +4243,7 @@ A start group with one bounded-face member and a 123-byte primary frame has zero
 
 The 13-node member has one empty prefix-face lane. The 62-node member has 63 prefix operands, each with a nonempty face lane, and its selected-face candidate lane is empty.
 
-The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. Such a slot keeps its native pick and historical witness. The decoder assumes that a historical slot selects the unique model face with that slot in the BREP source of the bound ASM history. It applies this assumption to bounded-face extent picks and selected-face start picks, retains their native identities and historical witnesses, and charges `history.face-slot-identity-assumed`. The relation between these slots and model faces requires a state-qualified identity proof.
+The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. The decoder keeps the native identity and the historical witness of bounded-face extent picks and selected-face start picks, and resolves each pick only against the stored evaluation at its anchor. It selects no model face from a historical slot. The relation between these slots and model faces requires a state-qualified identity proof.
 
 **Need.** An `Extrude` that starts at one of two faces with the same names, saved before and after an earlier item changes the boundary of each face, with the names of operand zero and the tags of both faces. An `Extrude` to a face of another component that a later item of that component changes, saved before and after a new pick of the face. The binding of empty prefix-face lanes (DR-170).
 
