@@ -746,43 +746,43 @@ fn arc_loop_containment_rejects_crossing_and_touching_segments() {
 
 #[test]
 fn historical_edge_positions_require_a_complete_state_chain() {
-    let mut topology = crate::history_records::AsmHistoricalTopology {
+    let mut topology = cadmpeg_f3d_native::history_records::AsmHistoricalTopology {
         edges: vec![7].into(),
         vertices: vec![8, 9].into(),
         points: vec![18, 19].into(),
-        edge_vertices: vec![crate::history_records::AsmHistoricalEdge {
+        edge_vertices: vec![cadmpeg_f3d_native::history_records::AsmHistoricalEdge {
             edge: 7,
             start_vertex: 8,
             end_vertex: 9,
         }]
         .into(),
         vertex_points: vec![
-            crate::history_records::AsmHistoricalCarrierBinding {
+            cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding {
                 entity: 8,
                 carrier: 18,
             },
-            crate::history_records::AsmHistoricalCarrierBinding {
+            cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding {
                 entity: 9,
                 carrier: 19,
             },
         ]
         .into(),
         point_positions: vec![
-            crate::history_records::AsmHistoricalPoint {
+            cadmpeg_f3d_native::history_records::AsmHistoricalPoint {
                 point: 18,
                 position: Point3::new(1.0, 2.0, 3.0),
             },
-            crate::history_records::AsmHistoricalPoint {
+            cadmpeg_f3d_native::history_records::AsmHistoricalPoint {
                 point: 19,
                 position: Point3::new(4.0, 5.0, 6.0),
             },
         ]
         .into(),
-        ..crate::history_records::AsmHistoricalTopology::default()
+        ..cadmpeg_f3d_native::history_records::AsmHistoricalTopology::default()
     };
     assert_eq!(
         crate::design::geometry::historical_entity_positions(
-            crate::records::topology::body_recipe::AsmHistoricalEntityKind::Edge,
+            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Edge,
             7,
             &topology,
         ),
@@ -791,7 +791,7 @@ fn historical_edge_positions_require_a_complete_state_chain() {
     topology.point_positions.pop();
     assert_eq!(
         crate::design::geometry::historical_entity_positions(
-            crate::records::topology::body_recipe::AsmHistoricalEntityKind::Edge,
+            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Edge,
             7,
             &topology,
         ),
@@ -801,8 +801,8 @@ fn historical_edge_positions_require_a_complete_state_chain() {
 
 #[test]
 fn historical_region_faces_follow_complete_ownership_hierarchy() {
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let topology = AsmHistoricalTopology {
         body_regions: vec![AsmHistoricalRelation {

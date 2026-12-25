@@ -1,6 +1,8 @@
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
 use crate::test_support::placement_construction::{placement, primitive_scope};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+};
 
 fn scope() -> DesignParameterScope {
     let sphere = json::from_value(cadmpeg_core::json!({
@@ -15,7 +17,7 @@ fn scope() -> DesignParameterScope {
         "f3d:Design/BulkStream.dat:scope#1",
         DesignFeatureKind::SpherePrimitive,
         vec![251, 255, 259, 264],
-        crate::records::feature::primitives::DesignSolidPrimitive::Sphere(sphere),
+        cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive::Sphere(sphere),
     )
 }
 
@@ -47,7 +49,7 @@ fn sphere_retains_dimensions_with_missing_duplicate_foreign_or_unusable_placemen
         assert_eq!(sphere.diameter.get(), 1.7);
         assert_eq!(
             sphere.transform,
-            crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+            cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
         );
     }
 }
@@ -58,8 +60,9 @@ fn sphere_keeps_stored_frame_with_unresolved_flags_and_names_scalar_assumptions(
     placement.fields.inferred_x_axis.value = 1;
     placement.fields.z_flip.value = 1;
     let mut scope = scope();
-    if let crate::records::feature::scope::DesignScopePayloadMut::SpherePrimitive(Some(sphere)) =
-        scope.payload_mut()
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::SpherePrimitive(
+        Some(sphere),
+    ) = scope.payload_mut()
     {
         sphere.diameter_owner_assumed = true;
         sphere.diameter_source_assumed = true;
@@ -81,7 +84,7 @@ fn sphere_keeps_stored_frame_with_unresolved_flags_and_names_scalar_assumptions(
 
 #[test]
 fn sphere_local_pose_assumptions_have_distinct_loss_codes() {
-    use crate::records::feature::primitives::DesignSphereLocalFrameAssumption;
+    use cadmpeg_f3d_native::records::feature::primitives::DesignSphereLocalFrameAssumption;
     for (assumption, code) in [
         (
             DesignSphereLocalFrameAssumption::Framing,
@@ -93,9 +96,9 @@ fn sphere_local_pose_assumptions_have_distinct_loss_codes() {
         ),
     ] {
         let mut scope = scope();
-        if let crate::records::feature::scope::DesignScopePayloadMut::SpherePrimitive(Some(
-            sphere,
-        )) = scope.payload_mut()
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::SpherePrimitive(
+            Some(sphere),
+        ) = scope.payload_mut()
         {
             sphere.local_frame_assumption = Some(assumption);
         }
@@ -108,8 +111,9 @@ fn sphere_local_pose_assumptions_have_distinct_loss_codes() {
 #[test]
 fn sphere_short_typed_prefix_has_a_distinct_loss_code() {
     let mut scope = scope();
-    if let crate::records::feature::scope::DesignScopePayloadMut::SpherePrimitive(Some(sphere)) =
-        scope.payload_mut()
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::SpherePrimitive(
+        Some(sphere),
+    ) = scope.payload_mut()
     {
         sphere.prefix_framing_assumed = true;
     }

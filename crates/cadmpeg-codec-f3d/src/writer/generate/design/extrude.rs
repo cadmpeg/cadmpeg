@@ -478,10 +478,10 @@ const BODY_REFERENCE: i64 = 1;
 pub(super) fn stamp(
     plan: &ExtrudePlan<'_>,
     sketches: &[PlannedSketch<'_>],
-    native: &mut crate::native::F3dNative,
+    native: &mut cadmpeg_f3d_native::native::F3dNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use crate::records::sketch_links::{SketchCurveLink, SketchLinkSense};
     use cadmpeg_core::CodecError;
+    use cadmpeg_f3d_native::records::sketch_links::{SketchCurveLink, SketchLinkSense};
     use cadmpeg_ir::attributes::AttributeTarget;
     let result = plan
         .result
@@ -527,12 +527,12 @@ pub(super) fn name_result<'f>(
     preceding: usize,
     body: &BodyId,
     faces: impl Iterator<Item = (u64, &'f FaceId)>,
-    native: &mut crate::native::F3dNative,
+    native: &mut cadmpeg_f3d_native::native::F3dNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use crate::records::sketch_links::{
+    use cadmpeg_core::CodecError;
+    use cadmpeg_f3d_native::records::sketch_links::{
         DesignPersistentIdText, PersistentDesignLink, PersistentSubentityTag,
     };
-    use cadmpeg_core::CodecError;
     use cadmpeg_ir::attributes::AttributeTarget;
     let identity = super::base_feature::persistent_id(preceding)?;
     let reference = i64::try_from(identity)

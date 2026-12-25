@@ -4,11 +4,11 @@ use std::collections::HashMap;
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::sketches::{Sketch, SketchEntity};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 use super::super::{
     bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
@@ -20,7 +20,7 @@ pub(super) fn circle_region_scope(
     op_idx: u32,
     region_idx: u32,
     curve_primary: u32,
-) -> crate::records::feature::scope::DesignParameterScope {
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
     let operand: DesignSketchProfileOperand =
         cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
             "scope_reference_ordinal": 0,
@@ -55,12 +55,12 @@ pub(super) fn circle_region_scope(
             }
         }))
         .unwrap();
-    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:scope#{scope_idx}"),
-        crate::records::feature::scope::DesignScopePayload::Extrude(Some(
-            crate::records::feature::scope::DesignExtrudeScope {
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Extrude(Some(
+            cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope {
                 extrude_profile: Some(operand),
-                ..crate::records::feature::scope::DesignExtrudeScope::default()
+                ..cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope::default()
             },
         )),
         scope_idx,
@@ -138,7 +138,7 @@ pub(in crate::design::profile_select) fn loop_selection(
         identity_end_offset: 0,
         lost_reference_records: Vec::new(),
         groups: vec![
-            crate::records::topology::entity_selection::DesignProfileRegionGroup {
+            cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup {
                 region: vec![DesignProfileCurveLoop {
                     outer,
                     entries: primaries

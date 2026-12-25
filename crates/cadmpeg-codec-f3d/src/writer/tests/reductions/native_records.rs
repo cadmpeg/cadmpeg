@@ -10,10 +10,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::ExportReport;
 
 use super::assert_valid;
-use crate::records::sketch_links::{SketchCurveLink, SketchLinkSense};
 use crate::test_support::assert_written_with_loss;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::test_support::round_trip::into_source_less;
+use cadmpeg_f3d_native::records::sketch_links::{SketchCurveLink, SketchLinkSense};
 
 const OMITTED: &str = "export/native.records-omitted";
 
@@ -65,7 +65,7 @@ fn assert_no_loss_naming(report: &ExportReport, fragment: &str) {
 
 fn continuity(ir: &CadIr, edge: usize, record_index: u32, token: &str) -> EdgeContinuity {
     EdgeContinuity {
-        source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
+        source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
         edge: ir.geometry.edges[edge].id.clone(),
         record_index,
         sense: cadmpeg_ir::topology::Sense::Forward,
@@ -126,19 +126,21 @@ fn body_visibility(
     ir: &CadIr,
     asm_body_key: u64,
     visible: bool,
-) -> crate::records::bodies::BodyVisibility {
-    crate::records::bodies::BodyVisibility::try_from(crate::records::bodies::BodyVisibilityWire {
-        id: format!("f3d:generated:body-visibility#{asm_body_key}"),
-        body: ir.geometry.bodies[0].id.clone(),
-        stream: "generated/Design1/BulkStream.dat".into(),
-        byte_offset: 0,
-        asm_body_key_offset: 0,
-        asm_body_key,
-        entity_suffix: 985,
-        browser_node_entity: 986,
-        visible,
-        display: None,
-    })
+) -> cadmpeg_f3d_native::records::bodies::BodyVisibility {
+    cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(
+        cadmpeg_f3d_native::records::bodies::BodyVisibilityWire {
+            id: format!("f3d:generated:body-visibility#{asm_body_key}"),
+            body: ir.geometry.bodies[0].id.clone(),
+            stream: "generated/Design1/BulkStream.dat".into(),
+            byte_offset: 0,
+            asm_body_key_offset: 0,
+            asm_body_key,
+            entity_suffix: 985,
+            browser_node_entity: 986,
+            visible,
+            display: None,
+        },
+    )
     .expect("a body visibility")
 }
 
@@ -158,9 +160,12 @@ fn a_body_visibility_that_disagrees_with_its_body_is_written_from_the_body() {
     assert_eq!(rows[0].entity_suffix, 985);
 }
 
-fn body_member(ordinal: u64, entity_suffix: u64) -> crate::records::bodies::DesignBodyMember {
-    crate::records::bodies::DesignBodyMember::try_from(
-        crate::records::bodies::DesignBodyMemberWire {
+fn body_member(
+    ordinal: u64,
+    entity_suffix: u64,
+) -> cadmpeg_f3d_native::records::bodies::DesignBodyMember {
+    cadmpeg_f3d_native::records::bodies::DesignBodyMember::try_from(
+        cadmpeg_f3d_native::records::bodies::DesignBodyMemberWire {
             id: format!("f3d:generated/Design1/BulkStream.dat:design-body-member#{ordinal}"),
             byte_offset: ordinal,
             entity_suffix,
@@ -210,9 +215,12 @@ fn a_second_visibility_of_a_body_is_dropped_with_the_bodies_root_member_of_its_e
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].visible = Some(true);
     let first = body_visibility(&ir, 1, true);
-    let mut wire = crate::records::bodies::BodyVisibilityWire::from(body_visibility(&ir, 7, true));
+    let mut wire = cadmpeg_f3d_native::records::bodies::BodyVisibilityWire::from(body_visibility(
+        &ir, 7, true,
+    ));
     wire.entity_suffix = 986;
-    let second = crate::records::bodies::BodyVisibility::try_from(wire).expect("a body visibility");
+    let second = cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(wire)
+        .expect("a body visibility");
     let mut native = f3d_native_mut(&mut ir);
     native.body_visibilities = vec![first, second];
     native.design_body_members = vec![body_member(0, 985), body_member(1, 986)];
@@ -251,9 +259,12 @@ fn a_visibility_that_shares_a_design_entity_is_dropped_and_the_entity_stays_with
         body.visible = Some(true);
     }
     let first = body_visibility(&ir, 1, true);
-    let mut wire = crate::records::bodies::BodyVisibilityWire::from(body_visibility(&ir, 2, true));
+    let mut wire = cadmpeg_f3d_native::records::bodies::BodyVisibilityWire::from(body_visibility(
+        &ir, 2, true,
+    ));
     wire.body = second_body.id.clone();
-    let second = crate::records::bodies::BodyVisibility::try_from(wire).expect("a body visibility");
+    let second = cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(wire)
+        .expect("a body visibility");
     let mut native = f3d_native_mut(&mut ir);
     native.body_visibilities = vec![first, second];
     native.design_body_members = vec![body_member(0, 985)];
@@ -279,13 +290,13 @@ fn a_visibility_that_shares_a_design_entity_is_dropped_and_the_entity_stays_with
 
 #[test]
 fn a_record_header_outside_the_sketch_graph_is_dropped_alone() {
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::entity_header::{
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::entity_header::{
         DesignEntityHeader, DesignEntityRegistration, SegmentType, SegmentTypeData,
         SketchHeaderReferences, DESIGN_MODULE_SKETCH,
     };
-    use crate::records::identity::{DesignEntityId, Located, ReferenceRun};
-    use crate::records::references::DesignClassTag;
+    use cadmpeg_f3d_native::records::identity::{DesignEntityId, Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
 
     let header = |ordinal: u32, record_index: u32, class_tag: &str| DesignRecordHeader {
         id: format!("f3d:generated:record-header#{ordinal}"),
@@ -306,7 +317,7 @@ fn a_record_header_outside_the_sketch_graph_is_dropped_alone() {
                 .try_into()
                 .expect("type GUID"),
             type_guid_offset: 0,
-            base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+            base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
             version: 4,
             version_offset: 0,
         },
@@ -358,14 +369,14 @@ fn a_record_header_outside_the_sketch_graph_is_dropped_alone() {
     assert_eq!(indices, [33]);
 }
 
-fn sketch_container(native: &mut crate::native::F3dNative, references: &[u32]) {
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::entity_header::{
+fn sketch_container(native: &mut cadmpeg_f3d_native::native::F3dNative, references: &[u32]) {
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::entity_header::{
         DesignEntityHeader, DesignEntityRegistration, SegmentType, SegmentTypeData,
         SketchHeaderReferences, DESIGN_MODULE_SKETCH,
     };
-    use crate::records::identity::{DesignEntityId, Located, ReferenceRun};
-    use crate::records::references::DesignClassTag;
+    use cadmpeg_f3d_native::records::identity::{DesignEntityId, Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
 
     native.design_types = vec![SegmentType::try_new(
         "f3d:generated/MetaStream.dat:design-type#0".into(),
@@ -378,7 +389,7 @@ fn sketch_container(native: &mut crate::native::F3dNative, references: &[u32]) {
                 .try_into()
                 .expect("type GUID"),
             type_guid_offset: 0,
-            base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+            base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
             version: 4,
             version_offset: 0,
         },
@@ -415,8 +426,8 @@ fn sketch_container(native: &mut crate::native::F3dNative, references: &[u32]) {
 fn sketch_point(
     owner: Option<u32>,
     incident_curves: Vec<u32>,
-) -> crate::records::sketch_geometry::SketchPoint {
-    use crate::records::sketch_geometry::{
+) -> cadmpeg_f3d_native::records::sketch_geometry::SketchPoint {
+    use cadmpeg_f3d_native::records::sketch_geometry::{
         SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft,
         SketchPointRecordForm,
     };
@@ -426,8 +437,10 @@ fn sketch_point(
         record_index: 700,
         owner_reference: owner,
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("258".to_owned())
-            .expect("class tag"),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "258".to_owned(),
+        )
+        .expect("class tag"),
         byte_offset: 0,
         coordinate_offset: 89,
         companion: SketchPointCompanion { incident_curves },
@@ -452,7 +465,7 @@ fn dropped_for_naming_a_dropped_record(report: &ExportReport) -> Vec<&str> {
 
 #[test]
 fn a_relation_that_names_a_dropped_point_is_dropped_with_it() {
-    use crate::records::sketch_relations::{
+    use cadmpeg_f3d_native::records::sketch_relations::{
         SketchRelation, SketchRelationDefinition, SketchRelationDraft, SketchRelationMember,
         SketchRelationReturnMember,
     };
@@ -464,14 +477,18 @@ fn a_relation_that_names_a_dropped_point_is_dropped_with_it() {
     native.sketch_relations = vec![SketchRelation::try_new(SketchRelationDraft {
         id: "f3d:generated:sketch-relation#0".into(),
         record_index: 40,
-        class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-            .expect("class tag"),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "257".to_owned(),
+        )
+        .expect("class tag"),
         byte_offset: 0,
         state_offset: 0,
         owner_reference: 277,
         owner_entity_id: None,
         owner_reference_offset: 0,
-        auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+            Vec::new(),
+        ),
         rectangular_counted_reference_count: None,
         members: vec![SketchRelationMember {
             relation_ordinal: Some(0),
@@ -536,8 +553,8 @@ fn type_registrations_of_a_bodiless_design_are_written_with_their_bulk_stream() 
 
 #[test]
 fn a_record_header_named_by_the_base_record_slot_is_written_with_its_sketch() {
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::references::DesignClassTag;
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let mut native = f3d_native_mut(&mut ir);
@@ -561,7 +578,7 @@ fn a_record_header_named_by_the_base_record_slot_is_written_with_its_sketch() {
         .sketch_references()
         .and_then(|list| list.record_reference);
     assert_eq!(base, Some(584));
-    let scope = crate::ids::native_stream(&header.id)
+    let scope = cadmpeg_f3d_native::ids::native_stream(&header.id)
         .expect("a stream-scoped header id")
         .to_owned();
     let written = crate::test_support::zip_fixture::with_scan(&bytes, |scan| {
@@ -577,7 +594,7 @@ fn a_record_header_named_by_the_base_record_slot_is_written_with_its_sketch() {
 
 #[test]
 fn a_sketch_curve_link_that_names_a_dropped_curve_is_dropped_with_it() {
-    use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+    use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
@@ -589,8 +606,10 @@ fn a_sketch_curve_link_that_names_a_dropped_curve_is_dropped_with_it() {
         record_index: 600,
         owner_reference: None,
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .expect("class tag"),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
+        )
+        .expect("class tag"),
         byte_offset: 0,
         geometry_offset: 133,
         entity_genesis: None,
@@ -650,7 +669,7 @@ fn a_sketch_curve_link_that_names_a_dropped_curve_is_dropped_with_it() {
 
 #[test]
 fn several_asm_histories_are_dropped_and_the_design_stream_is_written() {
-    use crate::history_records::AsmHistory;
+    use cadmpeg_f3d_native::history_records::AsmHistory;
 
     let source = crate::test_support::zip_fixture::f3d_with_smbh(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
@@ -713,7 +732,7 @@ fn tolerant_coedge_cube(record_range: [f64; 2]) -> (CadIr, String) {
             .expect("an interval"),
     });
     let record = TolerantCoedgeParameters {
-        source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
+        source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
         coedge: ir.geometry.coedges[0].id.clone(),
         record_index: 0,
         parameter_range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite interval"),
@@ -849,7 +868,7 @@ fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
     }];
     assert_valid(&ir);
     f3d_native_mut(&mut ir).tolerant_coedge_parameters = vec![TolerantCoedgeParameters {
-        source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
+        source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
         coedge: ir.geometry.coedges[0].id.clone(),
         record_index: 0,
         parameter_range: cadmpeg_ir::units::FiniteVector::new([2.0, 3.0]).expect("finite interval"),
@@ -884,7 +903,7 @@ fn an_unset_tolerant_vertex_tail_on_a_vertex_with_a_tolerance_is_dropped_alone()
     let tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.025).expect("a length");
     ir.geometry.vertices[0].tolerance = Some(tolerance);
     let tail = TolerantVertexTail {
-        source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
+        source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
         record_index: 0,
         vertex: ir.geometry.vertices[0].id.clone(),
         leading_tolerances: [-1.0, -1.0]
@@ -966,7 +985,7 @@ fn a_body_with_no_record_form_is_omitted_alone_beside_native_records() {
         .id
         .clone();
     f3d_native_mut(&mut ir).edge_ownerships = vec![EdgeOwnership {
-        source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
+        source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
         edge,
         record_index: 0,
         owner_coedge: None,
@@ -1181,11 +1200,11 @@ fn persistent_references_are_stable_across_repeated_writes() {
 
 #[test]
 fn unframed_design_records_precede_the_first_primary_record() {
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::recipes::{
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::recipes::{
         ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
     };
-    use crate::records::references::DesignClassTag;
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].visible = Some(true);
@@ -1203,14 +1222,14 @@ fn unframed_design_records_precede_the_first_primary_record() {
             byte_offset: 0,
             kind: ConstructionRecipeKind::Edge,
             design: Some(ConstructionRecipeDesign {
-                id: crate::records::identity::RecordedValue {
+                id: cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: "320".to_owned(),
                     offset: 0,
                 },
                 selector: None,
             }),
             recipe_index: 0,
-            record_index: Some(crate::records::identity::RecordedValue {
+            record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: 100,
                 offset: 0,
             }),

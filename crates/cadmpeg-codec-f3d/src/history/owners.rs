@@ -28,12 +28,12 @@ use crate::design::sketches::Sketches;
 use crate::design::stored_results;
 use crate::history::brep_source::historical_brep_source;
 use crate::history::scope_graph::{sole_component, ComponentHistoryNamespace, ScopeHistoryGraph};
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::{
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::{
     ids::{native_scope_matches, native_stream},
-    loss::F3dLossCode,
     native::F3dNative,
 };
 
@@ -129,7 +129,7 @@ fn changed_histories(
             insert_consistent(&mut holders, body, &definition.id);
         }
     }
-    let document = crate::ids::archive_product_definition_id();
+    let document = cadmpeg_f3d_native::ids::archive_product_definition_id();
     let mut blobs = HashMap::<(&str, &str), BlobOwner<'_>>::new();
     for binding in &native.design_body_bindings {
         let (Some(stream), Some(blob)) = (
@@ -185,7 +185,7 @@ fn changed_histories(
                 scope.id.clone(),
                 HistoryOwner {
                     definition: if !defined && implicit_roots.contains(definition) {
-                        crate::ids::archive_product_definition_id()
+                        cadmpeg_f3d_native::ids::archive_product_definition_id()
                     } else {
                         definition.clone()
                     },
@@ -293,7 +293,7 @@ pub(crate) fn attach(
 }
 
 fn state(owned: &[Owned], scopes: &mut [DesignParameterScope]) {
-    let document = crate::ids::archive_product_definition_id();
+    let document = cadmpeg_f3d_native::ids::archive_product_definition_id();
     for scope in scopes.iter_mut() {
         scope.product_owner = None;
     }
@@ -473,7 +473,7 @@ fn read(
         .collect::<HashMap<_, _>>();
     let history_moved =
         follow_body_histories(native, sources.components, scope_histories, &mut owners);
-    let member_root = crate::ids::archive_product_definition_id();
+    let member_root = cadmpeg_f3d_native::ids::archive_product_definition_id();
     let held = sources
         .definitions
         .iter()
@@ -738,7 +738,7 @@ fn follow_consumed_inputs(
                 || row.stated
                 || row.changes_history
                 || scope.kind() == DesignFeatureKind::BaseFeature
-                || crate::records::feature::derived_base::is_derived_base(scope)
+                || cadmpeg_f3d_native::records::feature::derived_base::is_derived_base(scope)
                 || component_context::is_joint(scope)
                 || scope.kind_name() == "CutPaste"
                 || names_component(sources.components.get(&scope.id))
@@ -899,14 +899,16 @@ fn stored_frame_group<'a>(
     sources
         .definitions
         .iter()
-        .filter(|definition| crate::ids::is_stored_frame_group(&definition.id))
+        .filter(|definition| cadmpeg_f3d_native::ids::is_stored_frame_group(&definition.id))
         .find(|definition| holds_outputs(definition, feature))
         .map(|definition| &definition.id)
 }
 
 fn record_definition(sources: &Sources<'_>, id: &str, record: u32) -> Option<ProductDefinitionId> {
     native_stream(id)
-        .map(|stream| crate::ids::neutral_component_record_id(stream, u64::from(record)))
+        .map(|stream| {
+            cadmpeg_f3d_native::ids::neutral_component_record_id(stream, u64::from(record))
+        })
         .filter(|owner| {
             sources
                 .definitions
@@ -1017,7 +1019,7 @@ fn resolve(
         Some(StoredOwner::Root(record)) => {
             return Some(
                 record_definition(sources, id, *record)
-                    .unwrap_or_else(crate::ids::archive_product_definition_id),
+                    .unwrap_or_else(cadmpeg_f3d_native::ids::archive_product_definition_id),
             )
         }
         Some(StoredOwner::Unbound(record)) => {
@@ -1063,13 +1065,13 @@ fn resolve(
                     {
                         candidates.insert(id);
                     } else if sources.implicit_roots.contains(&id) {
-                        candidates.insert(crate::ids::archive_product_definition_id());
+                        candidates.insert(cadmpeg_f3d_native::ids::archive_product_definition_id());
                     }
                 }
             }
         }
         Some(ComponentHistoryNamespace::Aggregate) => {
-            candidates.insert(crate::ids::archive_product_definition_id());
+            candidates.insert(cadmpeg_f3d_native::ids::archive_product_definition_id());
         }
         None => return None,
     }

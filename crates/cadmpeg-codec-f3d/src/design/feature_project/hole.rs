@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole projection.
 
-use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 pub(crate) const HOLE_TAP_SIMPLE: u32 = 0;
 
@@ -15,7 +15,7 @@ pub(crate) fn hole_start_faces_only(
     face_operands: &[DesignFaceOperand],
     skipped: Option<u32>,
 ) -> Option<bool> {
-    use crate::records::recipes::ConstructionRecipeKind;
+    use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
     let stream = native_stream(&scope.id)?;
     if scope.hole_construction().is_some_and(|construction| {
         construction.face_selection.is_some() && !construction.placed_by_sketch_points()
@@ -55,7 +55,7 @@ pub(crate) fn hole_start_faces_only(
         }
         [first, .., last] if faces.len() == 4 => {
             scope.hole_construction().is_some_and(
-                crate::records::feature::hole::DesignHoleConstruction::placed_at_face_point,
+                cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction::placed_at_face_point,
             ) && last
                 .scope_reference_ordinal
                 .checked_sub(first.scope_reference_ordinal)

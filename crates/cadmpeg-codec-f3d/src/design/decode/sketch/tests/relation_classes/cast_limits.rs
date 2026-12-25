@@ -5,8 +5,8 @@ fn refuses_wrapped_offset(
     mutate: impl FnOnce(&mut crate::design::decode::sketch::ParsedSketchRelation),
     operation: &str,
 ) {
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::sketch_relations::SketchRelationDefinition;
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition;
 
     let payload = super::relation_record(&[(300, 0)], &[], 201, 1, &[300]);
     let mut parsed =

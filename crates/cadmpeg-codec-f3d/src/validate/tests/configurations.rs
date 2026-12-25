@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use crate::test_support::configuration_table::{property_target, string_cell, table_document};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 
 const FINDING: &str = "Fusion Design configurations have no single authored table order";
 
@@ -34,7 +34,7 @@ fn scoped_document(scope: &str, name: &str, rows: bool) -> DesignConfiguration {
 
 fn configuration_messages(documents: Vec<DesignConfiguration>) -> Vec<String> {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let native = crate::native::F3dNative {
+    let native = cadmpeg_f3d_native::native::F3dNative {
         design_configurations: documents,
         ..Default::default()
     };

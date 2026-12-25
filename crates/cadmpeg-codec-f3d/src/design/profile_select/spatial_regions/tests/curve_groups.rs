@@ -13,10 +13,10 @@ use crate::design::profile_select::{
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::topology::construction::DesignConstructionOperandRole;
-use crate::records::topology::entity_selection::DesignProfileCurveSelection;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const SCOPE: u32 = 7;
 const GROUP: u32 = 99;

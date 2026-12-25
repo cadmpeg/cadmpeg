@@ -208,12 +208,13 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
         let mut table = external_owner_table(owner.unwrap_or(DOCUMENT_ROOT));
         let reference = &mut table.references[0];
         reference.owned_poses = [chain(700, 4.0), chain(701, 5.0)][..chains].to_vec();
-        reference.current_pose = alone.then(|| crate::records::xref::XrefCurrentPose {
-            carrier_record_index: 98,
-            frame_bytes: Vec::new().into(),
-            transform: Some(rows(6.0).try_into().unwrap()),
-            superseded: false,
-        });
+        reference.current_pose =
+            alone.then(|| cadmpeg_f3d_native::records::xref::XrefCurrentPose {
+                carrier_record_index: 98,
+                frame_bytes: Vec::new().into(),
+                transform: Some(rows(6.0).try_into().unwrap()),
+                superseded: false,
+            });
         if owner.is_none() {
             reference.placement_source.as_mut().unwrap().owner = None;
         }
@@ -229,7 +230,10 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
     }
 }
 
-fn history_only(offset: u64, suffix: u64) -> crate::records::bodies::DesignBodyBinding {
+fn history_only(
+    offset: u64,
+    suffix: u64,
+) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "id": format!("{}:design-body-binding#{offset}", super::STREAM),
         "stream": "Design/BulkStream.dat",
@@ -305,7 +309,7 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
 
 fn fallback_beside_owned_body(
     placement: DesignComponentOccurrencePlacement,
-    owned_binding: crate::records::bodies::DesignBodyBinding,
+    owned_binding: cadmpeg_f3d_native::records::bodies::DesignBodyBinding,
 ) -> super::super::LocalComponentProjection {
     let components = two_component_stream(Some(276));
     let fallback = cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap();
@@ -380,21 +384,21 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
     let comp_id = crate::record_ids::neutral_component_id(&super::guid(super::COMPONENT_CONTEXT));
     let root_id = crate::record_ids::neutral_component_id(&super::guid(super::ROOT_CONTEXT));
     let history_only = |offset: u64, suffix: u64| {
-        cadmpeg_core::serde_erase::json::from_value::<crate::records::bodies::DesignBodyBinding>(
-            cadmpeg_core::json!({
-                "id": format!("{}:design-body-binding#{offset}", super::STREAM),
-                "stream": super::STREAM.strip_prefix("f3d:").unwrap_or(super::STREAM),
-                "pair_count": 1,
-                "pair_ordinal": 0,
-                "asm_body_key": 0,
-                "asm_body_key_offset": offset,
-                "entity_suffix": suffix,
-                "entity_suffix_offset": offset + 8,
-                "blob_name": "BREP.synthetic.smb",
-                "blob_name_offset": offset + 40,
-                "history_only": true
-            }),
-        )
+        cadmpeg_core::serde_erase::json::from_value::<
+            cadmpeg_f3d_native::records::bodies::DesignBodyBinding,
+        >(cadmpeg_core::json!({
+            "id": format!("{}:design-body-binding#{offset}", super::STREAM),
+            "stream": super::STREAM.strip_prefix("f3d:").unwrap_or(super::STREAM),
+            "pair_count": 1,
+            "pair_ordinal": 0,
+            "asm_body_key": 0,
+            "asm_body_key_offset": offset,
+            "entity_suffix": suffix,
+            "entity_suffix_offset": offset + 8,
+            "blob_name": "BREP.synthetic.smb",
+            "blob_name_offset": offset + 40,
+            "history_only": true
+        }))
         .unwrap()
     };
     let back = BTreeMap::from([
@@ -521,9 +525,9 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
 }
 
 fn through_roster(
-    mut binding: crate::records::bodies::DesignBodyBinding,
+    mut binding: cadmpeg_f3d_native::records::bodies::DesignBodyBinding,
     component: Option<u64>,
-) -> crate::records::bodies::DesignBodyBinding {
+) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
     let reference = |target: u64| {
         let mut bytes = [0; 11];
         bytes[0] = 1;
@@ -538,21 +542,24 @@ fn through_roster(
             .and_then(|owner| owner.component_for(body))
             .unwrap()
     });
-    binding.component_owner = Some(crate::records::body_ownership::BodyOwnership {
+    binding.component_owner = Some(cadmpeg_f3d_native::records::body_ownership::BodyOwnership {
         container_record_index: 900,
         byte_offset: 0,
         byte_end: 26,
         body_count: 1,
         body_ordinal: 0,
-        references: crate::records::body_ownership::BodyOwnershipReferences::LocalSingle {
-            body: reference(body),
-            owner: reference(950),
-        },
-        roster: Some(crate::records::body_ownership::roster::OwnerRoster {
-            record_index: 960,
-            owner: reference(950),
-            component: reference(component),
-        }),
+        references:
+            cadmpeg_f3d_native::records::body_ownership::BodyOwnershipReferences::LocalSingle {
+                body: reference(body),
+                owner: reference(950),
+            },
+        roster: Some(
+            cadmpeg_f3d_native::records::body_ownership::roster::OwnerRoster {
+                record_index: 960,
+                owner: reference(950),
+                component: reference(component),
+            },
+        ),
     });
     binding
 }
@@ -587,7 +594,7 @@ fn a_body_owned_through_a_roster_takes_its_definition_with_an_assumed_owner() {
         super::placed(1, transform),
         DOCUMENT_ROOT,
     )];
-    let project = |binding: crate::records::bodies::DesignBodyBinding| {
+    let project = |binding: cadmpeg_f3d_native::records::bodies::DesignBodyBinding| {
         super::super::project_local_components(&super::super::LocalComponentSources {
             hidden_bodies: None,
             scopes: &[],

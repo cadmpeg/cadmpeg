@@ -44,13 +44,15 @@ use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
-use crate::history_records::fast_map::FastSet;
-use crate::history_records::keyed_rows::Several;
-use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::{DesignExtrudeOperation, DesignExtrudePrologue};
-use crate::records::topology::{
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::history_records::keyed_rows::Several;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeOperation, DesignExtrudePrologue,
+};
+use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, extrude_selection::DesignExtrudeOperandRole,
     face::DesignFaceOperand,
 };
@@ -285,13 +287,13 @@ fn bind_one(
     else {
         return Ok(Vec::new());
     };
-    let histories = crate::history_records::states::histories_of_scope(
+    let histories = cadmpeg_f3d_native::history_records::states::histories_of_scope(
         &scope.id,
         resolution.scope_histories,
         resolution.histories,
     );
     let Some((history, state, previous_state)) =
-        crate::history_records::states::unique_history_state_pair(
+        cadmpeg_f3d_native::history_records::states::unique_history_state_pair(
             histories,
             state_id,
             previous_state_id,

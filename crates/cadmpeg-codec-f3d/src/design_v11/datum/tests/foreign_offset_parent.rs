@@ -8,10 +8,14 @@ use crate::design_v11::body::tests::mirror_plane_placement::{
 };
 use crate::design_v11::body::tests::STREAM;
 use crate::design_v11::parameters::OwnerPlace;
-use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneInputSelection};
-use crate::records::placement_construction::{DesignPlacementConstruction, PlacementReference};
 use crate::test_support::origin_types::persistent_selection_row;
 use crate::test_support::work_plane::{placements, scope_named};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignWorkPlaneInput, DesignWorkPlaneInputSelection,
+};
+use cadmpeg_f3d_native::records::placement_construction::{
+    DesignPlacementConstruction, PlacementReference,
+};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickContext, PrincipalEntity};
 use cadmpeg_ir::scalar::FiniteReal;

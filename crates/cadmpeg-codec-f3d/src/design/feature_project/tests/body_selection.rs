@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 pub(in crate::design::feature_project) fn fixture() -> (DesignParameterScope, DesignBodyBinding) {
     let scope = DesignParameterScope::try_empty(
