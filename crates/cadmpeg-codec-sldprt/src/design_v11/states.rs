@@ -52,30 +52,21 @@ use crate::history::project::neutral_configuration_id;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::FeatureHistory;
 
-/// The scope whose configurations' states are stated.
 pub(super) struct Scope<'a> {
     pub(super) resolver: &'a CadIr,
     pub(super) definition: &'a ProductDefinitionId,
     pub(super) timeline: &'a ContainerId,
-    /// The timeline's features, in member order.
     pub(super) features: &'a [Feature],
     pub(super) configurations: &'a [DesignConfiguration],
     pub(super) active: Option<&'a ConfigurationId>,
-    /// What the decode read of the configurations.
     pub(super) stored: &'a [Configuration],
-    /// The bodies of the current state.
     pub(super) current: &'a [BodyId],
-    /// The native ids of the configurations whose partition was given up.
     pub(super) given_up: &'a BTreeSet<String>,
 }
 
-/// The states of the configurations that are not active.
 #[derive(Default)]
 pub(super) struct States {
-    /// The evaluation of each configuration whose state the source stores
-    /// or flags.
     pub(super) evaluations: Vec<Evaluation>,
-    /// The number of records the evaluations hold.
     pub(super) records: usize,
     /// The geometry records that only those states hold, by id, with the
     /// configuration whose state holds each: no current body reaches them,
@@ -272,9 +263,6 @@ pub(super) fn retired_records(
     Ok(inactive.retired(current))
 }
 
-/// The id of each record of `geometry` that the state of a body of `bodies`
-/// holds and the state of `kept` does not, with the position in `bodies` of
-/// the first body whose state holds it.
 pub(crate) fn unstated_records(
     ctx: &DecodeContext<'_>,
     geometry: &Topology,
@@ -294,9 +282,6 @@ pub(crate) fn unstated_records(
     Ok(records)
 }
 
-/// The note of the bodies, of the current state `current` and of the states
-/// of `evaluations`, whose last modifying feature in `modifiers` no name of
-/// their faces states.
 pub(super) fn modifiers_unstated(
     names: &Names<'_>,
     modifiers: &[(String, u32)],
@@ -344,10 +329,6 @@ pub(super) fn modifiers_unstated(
     })
 }
 
-/// The loss of a configuration that is not active and whose partition the
-/// decode does not hold: the file stores none, or `given_up` where the
-/// stored partition was given up; `stale` where the file flags it as needing
-/// a rebuild.
 fn not_stored(configuration: &DesignConfiguration, stale: bool, given_up: bool) -> LossNote {
     let (code, partition, flagged) = if given_up {
         (
@@ -403,8 +384,6 @@ fn resolved_stateless(
         .map_err(|error| CodecError::malformed(error.to_string()))
 }
 
-/// The evaluation id of a configuration's state, in the configuration id's
-/// key.
 fn evaluation_id(configuration: &ConfigurationId) -> EvaluationId {
     EvaluationId::from(Identity::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "model", "evaluation"),
@@ -412,17 +391,12 @@ fn evaluation_id(configuration: &ConfigurationId) -> EvaluationId {
     ))
 }
 
-/// The arena kind of a record slice.
 fn kind_of<T: EntitySchema>(_: &[T]) -> EntityKind {
     T::KIND
 }
 
 macro_rules! topology_arenas {
     ($($field:ident),* $(,)?) => {
-        /// The records of a `Topology` by id, the records each references,
-        /// and the records that reference each of them. A record is known by
-        /// its slot: the position of its id among the distinct ids, in arena
-        /// order.
         struct Reach<'g> {
             geometry: &'g Topology,
             slots: HashMap<&'g str, usize>,
@@ -483,8 +457,6 @@ macro_rules! topology_arenas {
                 })
             }
 
-            /// Whether each slot holds a record whose parent pointers lead to
-            /// a body in `bodies`, or one that such a record references.
             fn held(&self, bodies: &[BodyId]) -> Vec<bool> {
                 let mut owned = vec![false; self.ids.len()];
                 let mut pending = bodies
@@ -508,8 +480,6 @@ macro_rules! topology_arenas {
                 held
             }
 
-            /// The records whose parent pointers lead to a body in `bodies`,
-            /// and every record those reference.
             fn state_ids(&self, bodies: &[BodyId]) -> HashSet<&'g str> {
                 let held = self.held(bodies);
                 self.ids
@@ -519,8 +489,6 @@ macro_rules! topology_arenas {
                     .collect()
             }
 
-            /// The records that belong to the state of `bodies`, each arena
-            /// sorted by id.
             fn state(&self, bodies: &[BodyId]) -> Topology {
                 let held = self.held(bodies);
                 let mut slots = self.of_record.iter();
@@ -572,14 +540,12 @@ macro_rules! topology_arenas {
             0 $(+ topology.$field.len())*
         }
 
-        /// Calls `visit` with the id of every record of `topology`.
         pub(crate) fn topology_ids<'a>(topology: &'a Topology, mut visit: impl FnMut(&'a Identity)) {
             $(for record in &topology.$field {
                 visit(record.id.as_ref());
             })*
         }
 
-        /// Removes from `geometry` every record whose id `ids` holds.
         pub(crate) fn remove_records<V>(geometry: &mut Topology, ids: &BTreeMap<String, V>) {
             $(geometry.$field.retain(|record| !ids.contains_key(record.identity()));)*
         }

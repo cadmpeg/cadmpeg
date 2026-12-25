@@ -38,12 +38,8 @@ fn a_nested_external_feature_ends_with_its_minus_one() {
     });
 }
 
-/// The empty Unicode `CString`.
 const EMPTY_STRING: [u8; 4] = [0xff, 0xfe, 0xff, 0];
 
-/// A history item of `class` whose pointer opens a `moChainComponent_c` that
-/// names a `moReferenceChain_c` holding an empty `moExtFeatureList_c`,
-/// followed by `number`.
 fn chain_item(class: &str, number: u32) -> Vec<u8> {
     let mut bytes = declaration(class);
     bytes.extend_from_slice(&[0, 0]);
@@ -64,8 +60,6 @@ fn chain_item(class: &str, number: u32) -> Vec<u8> {
     bytes
 }
 
-/// The reader position after the object `class` at the start of `bytes`, or
-/// the reader's error.
 fn read_object(bytes: &[u8], class: &str) -> Result<usize, String> {
     read_with(bytes, Some(10000), |reader| {
         reader
@@ -118,10 +112,6 @@ fn the_component_and_feature_items_share_one_layout() {
 use super::extfeature;
 use crate::carchive::reader::Stop;
 
-/// A `moExtFeature_c` object with null path and title pointers: the three
-/// bytes, the time stamp, three strings, `byte_and_string` (the zero byte and
-/// the `CString` before the i32 `-1`, when a file writes them), i32 `-1`, a
-/// zero byte, a u32, a null instance pointer, u16 `0` and `last`.
 fn ext_feature_bytes(byte_and_string: bool, last: u32) -> Vec<u8> {
     let mut bytes = vec![0; 4];
     bytes.extend_from_slice(&[3, 0, 0]);
@@ -142,13 +132,10 @@ fn ext_feature_bytes(byte_and_string: bool, last: u32) -> Vec<u8> {
     bytes
 }
 
-/// Reads the `moExtFeature_c` object at the start of `bytes`; returns its
-/// last word and where the read ended.
 fn read_ext_feature(bytes: &[u8]) -> Result<(i64, usize), Stop> {
     read_ext_feature_of(bytes, 11000)
 }
 
-/// [`read_ext_feature`] in a file of swVersion `version`.
 fn read_ext_feature_of(bytes: &[u8], version: u32) -> Result<(i64, usize), Stop> {
     read_with(bytes, Some(version), |reader| {
         let object = extfeature(reader)?;
@@ -198,7 +185,6 @@ fn a_two_string_ext_feature_requires_the_minus_one_sentinel() {
     assert!(matches!(read_ext_feature(&bytes), Err(Stop::Bad(_))));
 }
 
-/// [`two_string_ext_feature`] without its second, empty string.
 fn one_string_ext_feature(last: u32) -> Vec<u8> {
     let mut bytes = two_string_ext_feature(last);
     let second = 4 + 3 + 4 + cstring("a").len();
@@ -227,8 +213,6 @@ fn a_one_string_ext_feature_from_9000_stops() {
     ));
 }
 
-/// The head of a `moContextChainComponent_c` body: u16 `2`, null chain and component pointers, u16
-/// `0`, kind `4`, u32 `1`, flag `0`, identifier `0x6a` twice and the u32 after it.
 fn context_head() -> Vec<u8> {
     let mut bytes = vec![2, 0, 0, 0, 0, 0, 0, 0, 4, 0];
     put_u32(&mut bytes, 1);
@@ -239,7 +223,6 @@ fn context_head() -> Vec<u8> {
     bytes
 }
 
-/// A form A body: the head, 24 bytes (u32 `1` at +4), sixteen `ff` bytes and `tail` zero bytes.
 fn form_a_context(tail: usize) -> Vec<u8> {
     let mut bytes = context_head();
     put_u32(&mut bytes, 0);
@@ -250,16 +233,12 @@ fn form_a_context(tail: usize) -> Vec<u8> {
     bytes
 }
 
-/// An old-form context component body with `flag` in its lead that holds a `moCStringHandle_c`
-/// in place.
 fn old_form_context(flag: u32) -> Vec<u8> {
     let mut entity = inline_declaration("moCStringHandle_c");
     put_cstring(&mut entity, "e");
     old_context_component(4, flag, &entity)
 }
 
-/// Reads the context component body at the start of `bytes` in a file of `swVersion` `version`;
-/// returns its value and where the read ended.
 fn read_context(bytes: &[u8], version: u32) -> Result<(V, usize), Stop> {
     read_with(bytes, Some(version), |reader| {
         let value = super::contextcomp(reader)?;
@@ -272,7 +251,6 @@ fn form_a_ends_eight_zero_bytes_after_its_ff_run_at_11000_and_sixteen_at_12000()
     for (version, tail) in [(11000, 8), (12000, 16)] {
         let mut bytes = form_a_context(tail);
         let end = bytes.len();
-        // The owner's zero byte and a class declaration.
         bytes.extend_from_slice(&[0, 0xff, 0xff]);
         assert_eq!(
             read_context(&bytes, version).map(|(_, end)| end),
@@ -343,8 +321,6 @@ fn an_ext_feature_with_a_byte_and_a_string_after_a_fourth_string_is_refused() {
     assert!(matches!(read_ext_feature(&bytes), Err(Stop::Bad(_))));
 }
 
-/// An external feature with a fourth `CString` after its three strings, then, when `extra`, a zero
-/// byte and a further `CString` before its i32 `-1`.
 fn four_string_ext_feature(extra: bool) -> Vec<u8> {
     let mut bytes = ext_feature_bytes(extra, 9);
     let fourth = 4 + 3 + 4 + cstring("a").len() + cstring("").len() + cstring("b").len();
@@ -354,8 +330,6 @@ fn four_string_ext_feature(extra: bool) -> Vec<u8> {
     bytes
 }
 
-/// A component of `class` whose context component (class tag `0x8002` once declared) holds
-/// `entity` in place, then `after`; and where the context component ends.
 fn component_with_entity_in_place(class: &str, entity: &[u8], after: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = declaration(class);
     bytes.extend(declaration("moContextChainComponent_c"));
@@ -365,21 +339,18 @@ fn component_with_entity_in_place(class: &str, entity: &[u8], after: &[u8]) -> (
     (bytes, end)
 }
 
-/// `lead` and the tag of a further context component.
 fn next_context(lead: &[u8]) -> Vec<u8> {
     let mut bytes = lead.to_vec();
     bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
     bytes
 }
 
-/// A declared `moCStringHandle_c`.
 fn string_handle() -> Vec<u8> {
     let mut bytes = declaration("moCStringHandle_c");
     put_cstring(&mut bytes, "e");
     bytes
 }
 
-/// A declared `moEdgeRef_c` with no hops and its eight-byte trailer.
 fn edge_reference() -> Vec<u8> {
     let mut bytes = declaration("moEdgeRef_c");
     for value in [1, 0, 0, 0x200, 7] {
@@ -393,7 +364,6 @@ fn edge_reference() -> Vec<u8> {
     bytes
 }
 
-/// Where the read of the object of `class` at the start of `bytes` ends in a file of `version`.
 fn read_object_at(bytes: &[u8], class: &str, version: u32) -> Result<usize, Stop> {
     read_with(bytes, Some(version), |reader| {
         reader.ptr(Some(&[class]))?;
@@ -454,8 +424,6 @@ fn a_loop_whose_context_component_holds_its_entity_keeps_its_byte_and_null_point
     assert_eq!(read_object_at(&bytes, "moCompLoop_c", 10000), Ok(end + 3));
 }
 
-/// A `moReferenceChain_c` object of one level: the document pointer `document`, the instance name
-/// `instance` and the configuration name `configuration`.
 fn reference_chain(document: &[u8], instance: &str, configuration: &str) -> Vec<u8> {
     let mut bytes = declaration("moReferenceChain_c");
     bytes.extend([0, 0]);
@@ -482,12 +450,10 @@ fn reference_chain(document: &[u8], instance: &str, configuration: &str) -> Vec<
     bytes
 }
 
-/// A `moContextChainComponent_c` object with `chain`: of form A, or of form B where `own`.
 fn context_component(chain: &[u8], own: bool) -> Vec<u8> {
     let mut bytes = declaration("moContextChainComponent_c");
     bytes.extend([2, 0]);
     bytes.extend(chain);
-    // The component is a back-reference; u16 0 and the kind 4 follow it.
     bytes.extend([1, 0, 0, 0, 4, 0]);
     for word in [1, 0, 157] {
         put_u32(&mut bytes, word);
@@ -514,7 +480,6 @@ fn a_context_component_gives_the_place_of_its_entity_or_of_the_part() {
     let mut document = declaration("moCStringHandle_c");
     put_cstring(&mut document, "C:\\work\\Rig.SLDASM");
     let mut bytes = context_component(&reference_chain(&document, "Plate-2", "Default"), false);
-    // The five declarations before the document's object take two indices each.
     let shared = 9_u16;
     bytes.extend(context_component(
         &reference_chain(&shared.to_le_bytes(), "Belt-1", ""),
@@ -552,7 +517,6 @@ fn a_component_path_takes_a_level_that_an_earlier_path_wrote() {
     let mut document = declaration("moCStringHandle_c");
     put_cstring(&mut document, "C:\\work\\Rig.SLDASM");
     let mut bytes = context_component(&reference_chain(&document, "Frame-1", "Default"), true);
-    // The external feature is the object of the fourth declaration, the document of the fifth.
     let (upper, shared) = (7_u16, 9_u16);
     let mut chain = reference_chain(&shared.to_le_bytes(), "Plate-2", "Default");
     let count =

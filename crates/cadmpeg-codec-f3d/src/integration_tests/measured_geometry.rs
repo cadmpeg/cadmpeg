@@ -7,15 +7,12 @@ use crate::test_support::round_trip::write_and_decode;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
 
-/// `ir` written as a source-less F3D archive and decoded again.
 fn round_tripped(ir: &CadIr) -> CadIr {
     write_and_decode(ir, "source-less encode", "decode the written archive")
         .ir()
         .clone()
 }
 
-/// A solid cylinder with radius 10 and height 30 whose closed circle edges
-/// store no parameter range.
 #[test]
 fn source_less_solid_cylinder_keeps_measured_geometry() {
     let ir = cadmpeg_test_support::solids::solid_cylinder();
@@ -24,7 +21,6 @@ fn source_less_solid_cylinder_keeps_measured_geometry() {
     measures_agree("cylinder", &ir, &written).expect("the round trip keeps its measured geometry");
 }
 
-/// The 10 mm cube under a rigid placement.
 #[test]
 fn source_less_placed_cube_keeps_measured_geometry() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");

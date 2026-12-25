@@ -23,8 +23,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use std::collections::HashMap;
 
-/// A Sketch with a triangle at the origin, of the curves 100 to 102, and one
-/// beside it, of the curves 200 to 202.
 fn two_triangles(sketch_id: &SpatialSketchId) -> (SpatialSketch, [SpatialSketchEntity; 6]) {
     let entities = [
         spatial_line(
@@ -77,7 +75,6 @@ fn two_triangles(sketch_id: &SpatialSketchId) -> (SpatialSketch, [SpatialSketchE
     (sketch, entities)
 }
 
-/// The topology of one triangular face.
 fn triangular_face(corners: [Point3; 3]) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
         faces: vec![1].into(),
@@ -328,7 +325,6 @@ fn spatial_transition_skips_an_elliptical_profile_that_cannot_hold_the_face() {
         ]),
         Some(0)
     );
-    // Points in the box of the ellipse, whose major axis is along y.
     assert_eq!(
         selected(&[
             Point3::new(10.0, 12.5, 0.0),
@@ -339,8 +335,6 @@ fn spatial_transition_skips_an_elliptical_profile_that_cannot_hold_the_face() {
     );
 }
 
-/// Members that name two profiles contradict their group. The transition alone
-/// selects the first profile here, and it does not settle the contradiction.
 #[test]
 fn members_that_name_two_profiles_select_none_beside_an_unresolved_member() {
     crate::test_support::with_decode_context(|ctx| {
@@ -394,7 +388,6 @@ fn members_that_name_two_profiles_select_none_beside_an_unresolved_member() {
             .unwrap()
         };
         let (first, second) = (Some(100), Some(200));
-        // One curve of no profile, and one member without geometry.
         for unresolved in [Some(300), None] {
             assert_eq!(selected([first, unresolved, first]), Some(0));
             assert_eq!(selected([first, second, unresolved]), None);

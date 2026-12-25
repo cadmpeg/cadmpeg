@@ -18,7 +18,6 @@ use super::wire_nurbs;
 use crate::brep::convert::evaluate;
 use crate::brep::NurbsCurveRecord;
 
-/// Distance within which an exact rational form reproduces its conic.
 const EXACT: f64 = 1e-12;
 
 const QUARTER: f64 = std::f64::consts::FRAC_PI_2;
@@ -39,7 +38,6 @@ fn unit_circle() -> SolvedCurveGeometry {
     SolvedCurveGeometry::Circle(CircleCurve::try_new(origin(), z(), x(), 1.0).unwrap())
 }
 
-/// Points of `curve` at seventeen even steps of `range`, ends included.
 fn samples(curve: &NurbsCurveRecord<3>, range: [f64; 2]) -> Vec<[f64; 3]> {
     (0..=16)
         .map(|step| {
@@ -67,7 +65,6 @@ fn a_circle_arc_keeps_its_stated_range() {
     assert!(on_unit_circle(&points));
 }
 
-/// The samples of the NURBS form of `geometry` over `range`.
 fn arc_samples(geometry: &SolvedCurveGeometry, range: [f64; 2]) -> Vec<[f64; 3]> {
     let (curve, range) = wire_nurbs(geometry, range).unwrap();
     samples(&curve, range)

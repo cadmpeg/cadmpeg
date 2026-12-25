@@ -3,10 +3,6 @@
 
 use super::*;
 
-/// The outcome of the timeline `names` over the history `BREP.x` with the
-/// stored states 1, 2 and 3, whose current state holds the body `kept`. The
-/// item at each position of `removers` removes the body of its key, which is
-/// `10` plus the position, and each state holds the bodies of its keys.
 fn run_removing(names: &[&str], kinds: Vec<Kind>, removers: &[usize]) -> Outcome {
     let last = names[names.len() - 1];
     let design = design(names, last, vec![body("kept", None)]);
@@ -70,7 +66,6 @@ fn run_removing(names: &[&str], kinds: Vec<Kind>, removers: &[usize]) -> Outcome
     )
 }
 
-/// The bodies that the evaluation `evaluation` adds to its base.
 fn added(evaluation: &Evaluation) -> Vec<&str> {
     let (_, delta) = content(evaluation);
     assert!(delta.removed.is_empty(), "{:#?}", delta.removed);
@@ -104,7 +99,6 @@ fn each_body_removal_between_items_whose_states_meet_holds_the_state_without_its
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
 }
 
-/// The one loss of `outcome` that names the state after `item` as unread.
 #[track_caller]
 fn assert_unread(outcome: &Outcome, item: &str) {
     assert!(outcome
@@ -186,8 +180,6 @@ fn a_body_removal_is_marked_only_where_each_body_that_it_selects_leaves_the_stat
     }
 }
 
-/// The consumed bodies of one history: the body of the key `10` plus the
-/// position leaves the states at the item at each of `positions`.
 fn leaving_at(positions: &[usize]) -> Consumed {
     let bodies = positions
         .iter()
@@ -242,11 +234,6 @@ fn a_body_in_two_histories_counts_as_one_selected_body() {
     }
 }
 
-/// The positions of the body removals of `names` that keep the states of a
-/// history with the states 1 to 5, where the item at each of `removers`
-/// removes a body of that history. The item at position `n` deletes bodies of
-/// the history `deleted[n]`, and `others` holds the positions of the members
-/// with no entry.
 fn removals_before_the_first_item(
     names: &[&str],
     kinds: Vec<Kind>,
@@ -309,25 +296,16 @@ fn a_body_removal_before_the_first_item_of_a_history_needs_each_state_before_tha
     assert_eq!(run(Kind::Unresolved("unread".to_owned()), &[], &[]), none);
     assert_eq!(run(ambiguous(vec![0]), &[], &[]), none);
     assert_eq!(run(Kind::NoState, &[], &[0]), none);
-    // The second removal can hold a state that the first one precedes.
     assert_eq!(run(Kind::NoState, &[], &[]), [2]);
     assert_eq!(run(ambiguous(vec![1]), &[], &[]), [2]);
-    // A removal of bodies of another history holds no state of this one.
     assert_eq!(run(Kind::NoState, &[None, None, Some(1)], &[]), [1, 2]);
-    // The state of an earlier item of the history settles both.
     assert_eq!(run(bound(0, 3, None), &[], &[0]), [1, 2]);
 }
 
-/// A history of a removal whose later states are not compared: the stored
-/// state ids settle the place of the removal, or leave it open.
 fn never_kept(history: usize, state: i64) -> Result<bool, cadmpeg_core::CodecError> {
     panic!("the states after state {state} of history {history} are compared");
 }
 
-/// The states of the history `BREP.x`, which stores `states`, at each of the
-/// body removals `remove1` and `remove2` after its last item, whose state is
-/// 1, and the state from which each comparison starts. A comparison gives
-/// `kept`.
 fn after_the_last_item(states: &'static [i64], kept: bool) -> (Vec<Option<i64>>, Vec<i64>) {
     let design = design(&["a", "remove1", "remove2", "place1"], "place1", Vec::new());
     let stored = [Stored {
@@ -401,10 +379,6 @@ fn a_comparison_that_fails_ends_the_walk() {
     assert_eq!(entries[1].moves, Moves::No);
 }
 
-/// The plan of a removal of a body of the history `BREP.x`, whose stored
-/// states meet, between the items `b` and `c` of the history `BREP.y`: `b`
-/// stores the state `earlier`, and `c` the state 4 and the preceding state
-/// `previous`.
 fn plan_beside_another_history(earlier: i64, previous: i64) -> Plan {
     let design = design(&["a", "b", "remove", "c", "d"], "d", Vec::new());
     let stored = [

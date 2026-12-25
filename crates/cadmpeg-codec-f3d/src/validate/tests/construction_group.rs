@@ -141,8 +141,6 @@ pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
     native
 }
 
-/// [`native`] whose scope is an empty scope of `kind` that references
-/// `members`.
 pub(super) fn native_with_scope(
     kind: crate::records::feature::scope::DesignFeatureKind,
     members: Vec<u32>,
@@ -163,7 +161,6 @@ pub(super) fn native_with_scope(
     native
 }
 
-/// The one construction group of a mesh plane cut selects its plane.
 #[test]
 fn a_mesh_plane_cut_admits_the_group_of_its_plane_alone() {
     use crate::records::feature::mesh_operation::{
@@ -194,7 +191,6 @@ fn a_mesh_plane_cut_admits_the_group_of_its_plane_alone() {
     }
 }
 
-/// The group findings for `native` beside an empty document.
 pub(super) fn group_findings(
     native: &crate::native::F3dNative,
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
@@ -210,8 +206,6 @@ pub(super) fn group_findings(
     })
 }
 
-/// Moves the fixture group of `native` so that its member count is `prefix`
-/// bytes after the group header, and gives it `role`.
 fn shift_group(
     native: &mut crate::native::F3dNative,
     prefix: u64,
@@ -703,8 +697,6 @@ fn revolve_target_group_requires_a_scope_without_an_angle_construction() {
     }
 }
 
-/// A pattern scope with a first group of role `first` over reference one and,
-/// when given, a second group of role `second` over reference three.
 fn pattern_native(
     kind: crate::records::feature::scope::DesignFeatureKind,
     first: crate::records::topology::extrude_selection::DesignOperandRole,
@@ -807,9 +799,6 @@ fn a_selected_face_group_stays_refused_outside_the_patterns() {
     assert_eq!(invalid_group_records(&native).len(), 1);
 }
 
-/// A pattern scope whose only group is a path-carried seed: no member, two
-/// auxiliary references that `paths` of which decode as construction-operand
-/// paths, and one trailing reference.
 fn path_seed_native(
     kind: crate::records::feature::scope::DesignFeatureKind,
     paths: usize,
@@ -1053,8 +1042,6 @@ fn a_path_pattern_group_role_matches_its_scope_reference_ordinal() {
     assert_eq!(findings(seed_table(), 1, DesignOperandRole::ROLE_0X5), 1);
     assert_eq!(findings(path_table(), 3, DesignOperandRole::ROLE_0X5), 0);
     assert_eq!(findings(path_table(), 3, DesignOperandRole::BODIES_B), 1);
-    // A seed group moves to reference three when references one and two
-    // name the count and distance owners of the scope.
     let owned_table = || vec![300, 301, 304, 100, 101];
     for role in [DesignOperandRole::BODIES_B, DesignOperandRole::ROLE_0X10] {
         assert_eq!(
@@ -1132,9 +1119,6 @@ fn sheet_metal_fold_and_line_bend_groups_validate_their_source_roles() {
     }
 }
 
-/// Findings for the fixture group under a scope of `kind` with role `role`,
-/// its member count `prefix` bytes after the group header, and the scope
-/// payload set by `payload`.
 fn scoped_group_findings(
     kind: crate::records::feature::scope::DesignFeatureKind,
     role: crate::records::topology::extrude_selection::DesignOperandRole,

@@ -31,9 +31,7 @@ use super::make;
 /// The entities of a sketch's points and curves, by index.
 #[derive(Debug)]
 pub(super) struct Loci {
-    /// The point entity of each point.
     pub(super) points: BTreeMap<u64, SketchEntityId>,
-    /// The entity of each curve.
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
     /// The class of each curve.
     pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
@@ -137,37 +135,23 @@ pub(super) struct DimensionParameter {
     pub(super) driven: bool,
 }
 
-/// The relations of one sketch.
 #[derive(Debug, Default)]
 pub(super) struct Relations {
-    /// The neutral and native constraints.
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
-    /// The parameters of dimensions without a design parameter.
     pub(super) parameters: Vec<DimensionParameter>,
-    /// The design parameters that a dimension binds.
     pub(super) driven: Vec<String>,
-    /// The count of native relations.
     pub(super) native: usize,
-    /// The count of relations that neither a neutral nor a native record
-    /// admits.
     pub(super) dropped: usize,
-    /// The native relations with fields that no option states, by name.
     pub(super) omitted: Vec<(String, Vec<String>)>,
 }
 
-/// The sketch whose relations are decoded.
 pub(super) struct SketchScope<'s> {
-    /// The key of the sketch feature.
     pub(super) key: &'s str,
-    /// The neutral sketch id.
     pub(super) sketch: &'s SketchId,
-    /// The entities of the sketch.
     pub(super) loci: &'s Loci,
-    /// The parameter scope.
     pub(super) scope: &'s Scope,
 }
 
-/// Dimensions whose value is an angle.
 const ANGULAR: &[&str] = &["angle", "line_angle", "arc_sweep"];
 
 impl SketchScope<'_> {
@@ -272,8 +256,6 @@ impl SketchScope<'_> {
         }
     }
 
-    /// The parameter a dimension binds: the design parameter its `param`
-    /// names, where that is of the dimension's quantity, or one of its own.
     fn bind(
         &self,
         record: &Value,
@@ -314,8 +296,6 @@ impl SketchScope<'_> {
         ScalarDimension::bound(parameter, quantity)
     }
 
-    /// A native relation of `kind`: the operands its fields index, its bound
-    /// value, and its other scalar fields.
     fn native(
         &self,
         kind: cadmpeg_core::text::NonBlankString,
@@ -333,7 +313,6 @@ impl SketchScope<'_> {
             } else {
                 self.loci.curves.get(&index)
             };
-            // An index that names no entity stays a scalar field.
             if let Some(operand) = operand {
                 operands.push(self.loci.entity(operand));
                 skip.push(field);

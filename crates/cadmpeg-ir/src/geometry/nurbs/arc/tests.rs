@@ -105,8 +105,6 @@ fn the_spline_parameter_is_the_angle_only_at_the_joints() {
         let angle = f64::from(joint) * FRAC_PI_2;
         assert_eq!(arc.parameter(angle), angle);
     }
-    // At a quarter of a span the angle and the spline parameter differ by
-    // 0.90 degrees.
     let point = unit_curve_point(arc, PI / 8.0);
     let reached = point.y.atan2(point.x);
     assert!((PI / 8.0 - reached - 0.0157).abs() < 1.0e-4);
@@ -197,7 +195,6 @@ fn a_parabola_segment_keeps_the_parabola_parameter() {
     let axes = [[0.6, 0.8], [-0.8, 0.6]];
     let focal = 0.75;
     let extent = [-1.25, 2.5];
-    // vertex + t² / (4 focal) x + t y
     let [start, middle, end] = parabola_poles(
         vertex,
         axes[0].map(|x| x / (4.0 * focal)),

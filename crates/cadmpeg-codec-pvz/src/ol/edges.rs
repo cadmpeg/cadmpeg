@@ -15,30 +15,23 @@ use crate::read::{at, f32x3, record};
 /// Tag of the edge header that opens an edge group (§7.2); the singular-use
 /// record of the exact stream (§8.13) has the same tag.
 const EDGE_HEADER: u32 = token::EXACT_SINGULAR_USE;
-/// Vertex layout of an edge vertex block: positions only.
 const LAYOUT_POSITION: u8 = 0;
-/// Bytes of one edge vertex.
 const VERTEX_LEN: usize = 12;
-/// Bytes of one primitive vertex index.
 const INDEX_LEN: usize = 4;
 
-/// The sample polyline of one exact edge, in stored metres.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EdgePolyline {
     /// Index of the exact edge record (§8.15).
     pub(crate) edge: u32,
     pub(crate) points: Vec<[f32; 3]>,
-    /// Segments as index pairs into `points`.
     pub(crate) segments: Vec<[u32; 2]>,
 }
 
-/// The edge group being read.
 struct Group {
     polyline: EdgePolyline,
     has_block: bool,
 }
 
-/// Reads the edge tessellation stream.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     mut stream: View<'_>,
@@ -109,7 +102,6 @@ pub(super) fn read(
     Ok(polylines)
 }
 
-/// The open edge group, or a refusal for a record outside every group.
 fn open<'g>(group: Option<&'g mut Group>, payload: View<'_>) -> Result<&'g mut Group, CodecError> {
     group.ok_or_else(|| {
         CodecError::malformed(format_args!(

@@ -28,7 +28,6 @@ use crate::xref::operation_pose::agree;
 use crate::xref::{self, XrefTable};
 use crate::xref_compose::own_path::{own_pose, path_pose, OwnPlaced, OwnPoseCounts, PathPose};
 
-/// The name that a merge message gives the member path `path`.
 fn member_message_name<'a>(
     archive: &super::archive::ArchiveSession,
     table: Option<&XrefTable>,
@@ -41,20 +40,14 @@ fn member_message_name<'a>(
     )
 }
 
-/// What the merge states beside the merged document.
 #[derive(Default)]
 pub(super) struct Stated {
     pub(super) instance_scopes: InstanceScopes,
     pub(super) histories: std::collections::BTreeMap<String, (String, super::session::RootWalk)>,
     pub(super) joints: Vec<ScopeJoint>,
-    /// The linear tolerance of each member by its identity prefix, in
-    /// millimetres.
     pub(super) linear_tolerances: std::collections::HashMap<String, f64>,
 }
 
-/// Merges the root document's recursively reachable members in archive scope.
-/// Where the root, whose decode `report` holds, delivers design, so does every
-/// member.
 pub(super) fn merge_archive(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
@@ -116,7 +109,6 @@ pub(super) fn merge_archive(
     ))
 }
 
-/// The identity scope of the member instance each merged occurrence places.
 pub(super) type InstanceScopes = std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>;
 
 fn xref_table_from_ir(
@@ -218,7 +210,6 @@ struct MemberDefinition {
     table: XrefTable,
 }
 
-/// The names of an archive member.
 struct MemberNames<'n> {
     /// The path of the member in the archive.
     path: &'n str,
@@ -230,7 +221,6 @@ struct MemberNames<'n> {
     message: &'n str,
 }
 
-/// State shared by recursive F3Z reference traversal.
 struct MergeSession<'r, 'a> {
     ctx: &'r DecodeContext<'a>,
     scan: &'r ContainerScan<'a>,
@@ -334,8 +324,6 @@ impl MergeSession<'_, '_> {
             &posed,
             &mut parent_report.losses,
         );
-        // A document that a member definition now stands for at every
-        // placement was read.
         let placed = self::placed_documents(&parent_ir.model);
         parent_ir.model.product_definitions.retain(|definition| {
             !placed_documents.contains(&definition.id) || placed.contains(&definition.id)
@@ -349,8 +337,6 @@ impl MergeSession<'_, '_> {
         Ok(merged)
     }
 
-    /// Take the losses that say that `document` places designs outside it out
-    /// of its report, until its references are merged.
     fn hold_external(&mut self, document: &str, losses: &mut Vec<LossNote>) {
         let external = F3dLossCode::AssemblyComponentsExternal.kind();
         let (held, kept) = std::mem::take(losses)
@@ -361,8 +347,6 @@ impl MergeSession<'_, '_> {
             .extend(held.into_iter().map(|loss| (document.to_owned(), loss)));
     }
 
-    /// Merge the members that `placements` name into the document at the top
-    /// of the stack, whose references `table` holds.
     fn merge_placements(
         &mut self,
         parent_ir: &mut cadmpeg_ir::CadIr,
@@ -435,7 +419,6 @@ impl MergeSession<'_, '_> {
                 );
                 self.poses
                     .merge(component_poses, message_label, &occurrence)?;
-                // A CAM record keeps the id that its archive member gave it.
                 crate::cam::project::merge_native(
                     self.session.token,
                     &mut parent_ir.native,
@@ -465,9 +448,6 @@ impl MergeSession<'_, '_> {
             )?;
             self.joints.extend(joints);
             let child_placements = member_placements(&instance, &member.table, Some(&occurrence));
-            // Each instance's occurrences sit in the definitions that hold
-            // the first instance's, the member definition holding its top
-            // level, which the placing occurrence places.
             let first = format!("f3d:{}@", member.scope);
             let this = format!("f3d:{occurrence}@");
             let mut counterparts = Vec::with_capacity(instance.occurrences.len());
@@ -527,7 +507,6 @@ impl MergeSession<'_, '_> {
         Ok(merged)
     }
 
-    /// Merges each followed derive source as a member definition.
     fn merge_derive_sources(
         &mut self,
         parent_ir: &mut cadmpeg_ir::CadIr,
@@ -547,8 +526,6 @@ impl MergeSession<'_, '_> {
         Ok(())
     }
 
-    /// Merges the archive member `path`, the source of a derive, as a member
-    /// definition that no occurrence places. Its records take the scope `scope`.
     fn merge_derive_source(
         &mut self,
         parent_ir: &mut cadmpeg_ir::CadIr,
@@ -591,8 +568,6 @@ impl MergeSession<'_, '_> {
             &names,
             scope,
         )?;
-        // No occurrence places a derive source, so its definitions list no
-        // occurrence of the member.
         let unplaced = member
             .occurrences
             .iter()
@@ -606,9 +581,6 @@ impl MergeSession<'_, '_> {
         Ok(Some(member))
     }
 
-    /// The decode of the archive member that `names` names. `None` where the
-    /// member is missing or given up, which one loss of `parent_report`
-    /// states.
     fn open_member(
         &mut self,
         parent_ir: &mut cadmpeg_ir::CadIr,
@@ -666,8 +638,6 @@ impl MergeSession<'_, '_> {
         Ok(None)
     }
 
-    /// Moves the decode of the archive member that `names` names into the
-    /// document of the archive, with its records in the scope `occurrence`.
     fn absorb_member(
         &mut self,
         parent_ir: &mut cadmpeg_ir::CadIr,
@@ -779,7 +749,6 @@ impl MergeSession<'_, '_> {
                 true,
             );
         }
-        // A part that a record of the member contains keeps that link.
         for (_, stub) in targets
             .iter()
             .filter(|(id, stub)| id.contains(":source:part#") && member_parts.contains(stub))
@@ -809,12 +778,6 @@ impl MergeSession<'_, '_> {
     }
 }
 
-/// Projects the operation poses before and after `place_parents` places the
-/// boundary and contained parents. The occurrences that either projection
-/// places join `protected` only after the second projection, so that the
-/// second projection places them under their parents' final poses. Returns the
-/// result of `place_parents` and the second projection, with the occurrences
-/// that either projection places.
 fn project_operation_poses_around(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -870,7 +833,6 @@ fn project_operation_poses_around(
     Ok((placed, second))
 }
 
-/// The external document definitions that an occurrence of `model` places.
 fn placed_documents(
     model: &Model,
 ) -> std::collections::BTreeSet<cadmpeg_ir::ids::ProductDefinitionId> {
@@ -942,10 +904,6 @@ fn omit_unbound_member_joints(
     }
 }
 
-/// Charges a loss for each joint of an archive member that names an operand
-/// of the member's root through an occurrence that places the member, where
-/// other occurrences place the member too: a joint operand can name the root
-/// of the document only, so those placements do not state the joint.
 pub(super) fn charge_placement_bound_joints(
     model: &Model,
     joints: &[ScopeJoint],
@@ -1012,7 +970,6 @@ pub(super) fn charge_placement_bound_joints(
     losses
 }
 
-/// The joint that a joint feature of each scope binds.
 fn bound_joints(
     joints: &[ScopeJoint],
 ) -> std::collections::BTreeMap<String, cadmpeg_ir::products::JointId> {
@@ -1061,10 +1018,6 @@ fn place_contained_poses(
     Ok(ordered + nested)
 }
 
-/// The carrier forms that one placement pass reads. Carriers of a nested
-/// design state the nested occurrence's pose against its final placement below
-/// the external occurrence, so they place after the operation tables have
-/// posed the occurrences inside it; all other carriers place before.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ContainedPass {
     Ordered,
@@ -1072,7 +1025,6 @@ enum ContainedPass {
 }
 
 impl ContainedPass {
-    /// Whether this pass reads one contained carrier of a reference.
     fn reads(
         self,
         reference: &XrefReference,
@@ -1099,8 +1051,6 @@ impl ContainedPass {
         }
     }
 
-    /// Whether this pass answers for one contained carrier of a reference,
-    /// which stays native when the pass does not bind it.
     fn owns(self, reference: &XrefReference) -> bool {
         match self {
             Self::Ordered => !nested_contained_only(reference) || !reference.owned_poses.is_empty(),
@@ -1114,7 +1064,6 @@ impl ContainedPass {
         }
     }
 
-    /// Whether this pass places the reference's instances.
     fn places(self, reference: &XrefReference) -> bool {
         match self {
             Self::Ordered => {
@@ -1135,7 +1084,6 @@ impl ContainedPass {
     }
 }
 
-/// Whether every contained carrier of the reference is of a nested design.
 fn nested_contained_only(reference: &XrefReference) -> bool {
     !reference.contained_poses.is_empty()
         && reference
@@ -1195,12 +1143,6 @@ fn place_member_boundary_poses(
     )
 }
 
-/// Places the occurrences inside each archive member placement by the
-/// component-path carriers of the member's own design (`tables`, each with
-/// the occurrence that places the member). A carrier states its pose in the
-/// frame of that placement. The occurrences of a nested member that several
-/// occurrences place sit in the placement whose instance scope (`scope`) they
-/// are in.
 fn place_member_boundary_poses_cached(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1308,9 +1250,6 @@ impl MemberPoseIndex {
     }
 }
 
-/// Whether the component paths of a reference place it before the operation
-/// tables place its owners. An own pose whose chain names every owner is a pose
-/// below the final pose of those owners.
 fn places_before_operation_tables(reference: &XrefReference) -> bool {
     reference
         .contained_poses
@@ -1322,9 +1261,6 @@ fn places_before_operation_tables(reference: &XrefReference) -> bool {
         })
 }
 
-/// The reference without the own poses whose chain names every owner of an
-/// instance and matches none of the `instances`, which are given by their
-/// complete owner lists, innermost first.
 fn without_superseded(
     reference: &XrefReference,
     instances: impl FnOnce() -> Vec<Vec<u64>>,
@@ -1353,8 +1289,6 @@ fn without_superseded(
     Cow::Owned(current)
 }
 
-/// Which carriers one placement pass reads and how it resolves the placement
-/// of an occurrence.
 #[derive(Clone, Copy)]
 struct PoseScope<'a> {
     token: NativeToken,
@@ -1378,9 +1312,6 @@ fn place_contained_poses_in_members(
     place_contained_poses_in_members_cached(ctx, ir, table, losses, protected, scope, &mut cached)
 }
 
-/// [`place_contained_poses_with_protected`] for a model that places archive
-/// member instances, whose `instance_scopes` name the placement each member
-/// occurrence sits in.
 fn place_contained_poses_in_members_cached(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -1501,7 +1432,6 @@ fn place_contained_poses_in_members_cached(
                     })
                     .collect()
             });
-            // The only chain can place its occurrence at the document root.
             let removed = reference.owned_poses.len() - current.owned_poses.len();
             superseded += match removed {
                 0 => 0,
@@ -1580,7 +1510,6 @@ fn place_contained_poses_in_members_cached(
             } else {
                 None
             };
-            // The merged occurrences inside this instance, by their record.
             let mut inside = BTreeMap::<u64, Vec<(usize, Transform)>>::new();
             let mut stack = vec![(instance, Transform::identity())];
             while let Some((position, below)) = stack.pop() {
@@ -1595,8 +1524,6 @@ fn place_contained_poses_in_members_cached(
                                 "F3Z contained occurrence transform is not finite",
                             )
                         })?;
-                    // Only the referenced design's own records: a member nested
-                    // inside it has its own record indices.
                     let own = occurrence
                         .native_ref
                         .as_ref()
@@ -1630,8 +1557,6 @@ fn place_contained_poses_in_members_cached(
                 .unwrap_or(0);
             let mut target_poses = BTreeMap::<usize, Vec<(usize, Transform)>>::new();
             for (ordinal, pose) in reference.contained_poses.iter().enumerate() {
-                // A carrier lists the instance's owners from the innermost out, as
-                // far as it goes.
                 if !pass.reads(reference, pose)
                     || !owners.starts_with(&pose.owner_record_indices)
                     || (independent
@@ -1857,10 +1782,6 @@ fn place_contained_poses_in_members_cached(
     Ok(left_identity)
 }
 
-/// Pairs each instance occurrence with the definition that owns its
-/// first-instance `counterpart`, ordered as the owner lists the
-/// counterparts. A definition lists its children in source order; the
-/// instance's own arena order is by identity and must not decide it.
 fn in_owner_order<T>(
     definitions: &[cadmpeg_ir::products::ProductDefinition],
     counterparts: Vec<(cadmpeg_ir::ids::OccurrenceId, T)>,
@@ -1910,8 +1831,6 @@ impl MemberDefinition {
                 cadmpeg_ir::schema::rewrite::identities(ctx, occurrence.clone(), rewrite)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        // A member's joints are records of its file, so only the placement
-        // the member is read at states them.
         let joints = if scope == self.scope {
             self.joints.as_slice()
         } else {
@@ -1950,9 +1869,6 @@ fn define_member(
 ) -> Result<cadmpeg_ir::ids::ProductDefinitionId, CodecError> {
     use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
-    // A member without occurrences has no placement for a Design stream's
-    // stored-frame group, so its bodies belong to the member definition that
-    // the inserting occurrence instances.
     if ir.model.occurrences.is_empty() {
         ir.model.product_definitions.retain(|definition| {
             !definition
@@ -2030,8 +1946,6 @@ fn define_member(
     Ok(id)
 }
 
-/// Moves the source metadata of the member merged at `occurrence` into the
-/// scope of that placement.
 fn rescope_fidelity(
     mut fidelity: SourceFidelity,
     occurrence: &str,
@@ -2042,16 +1956,12 @@ fn rescope_fidelity(
     Ok(fidelity)
 }
 
-/// The name of the stream `stream` of the member merged at `occurrence`.
 fn rescope_stream(stream: &str, occurrence: &str) -> String {
     format!("f3d:{occurrence}@{stream}")
 }
 
 fn occurrence_key(reference: &XrefReference) -> String {
     let role = EscapedOccurrenceComponent(&reference.neutron_role);
-    // `occurrence_ordinal` restarts for each Redirections reference. Keep the
-    // source reference ordinal in the scope so two admitted rows carrying the
-    // same role cannot merge their model or fidelity identities.
     format!(
         "role-{role}/reference-{}/occurrence-{}",
         reference.ordinal, reference.occurrence_ordinal
@@ -2076,10 +1986,6 @@ impl std::fmt::Display for EscapedOccurrenceComponent<'_> {
     }
 }
 
-/// `text` read from the member merged at `occurrence`, qualified by that
-/// placement scope until `member_keys` gives the member its definition key.
-/// The member's own root definition becomes its `File` definition, a record
-/// of the file that places it.
 pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
     if text == crate::ids::ARCHIVE_PRODUCT_DEFINITION_ID {
         let placing = occurrence.rsplit_once("/xref/").map(|(placing, _)| placing);
@@ -2090,9 +1996,6 @@ pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
     crate::ids::qualify(text, occurrence)
 }
 
-/// `text`, a message of the member merged at `occurrence`, with each id it
-/// names rescoped as [`rescope`] rescopes the id. A CAM record keeps the id
-/// that its archive member gave it.
 fn rescope_text(text: &str, occurrence: &str) -> String {
     use crate::ids::{ARCHIVE_PRODUCT_DEFINITION_ID, SCHEME_PREFIX};
     let mut out = String::with_capacity(text.len());
@@ -2140,7 +2043,6 @@ fn native_record_targets(
         .collect()
 }
 
-/// Rewrites every `f3d:` identity in one model entity into occurrence scope.
 struct OccurrenceScope<'r, 'a> {
     native_text: &'r TextReplacements<'r>,
     ctx: &'r DecodeContext<'a>,
@@ -2164,7 +2066,6 @@ impl EntityRewrite for OccurrenceScope<'_, '_> {
     }
 }
 
-/// Appends all known component-native arenas after occurrence-local rescoping.
 fn extend_native(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -2215,9 +2116,6 @@ fn extend_native(
     Ok(())
 }
 
-/// Runs `run` of the name and each chunk of the records of `arenas` on forks
-/// of `ctx` ([`DecodeContext::try_map_ordered_with`]). Returns each result
-/// with the position of its arena, in the order of the records.
 pub(super) fn map_arena_chunks<T: Send>(
     ctx: &DecodeContext<'_>,
     arenas: &[(&str, &[NativeRecord])],
@@ -2296,7 +2194,6 @@ mod tests {
 
     use super::define_member;
 
-    /// The source of an archive member file.
     fn member_source() -> cadmpeg_ir::SourceMeta {
         cadmpeg_ir::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(
@@ -2319,7 +2216,6 @@ mod tests {
             ProductDefinitionId::mint("f3d:test:component#owner").unwrap(),
             Storage::Embedded,
         );
-        // Source order differs from identity order.
         owner.occurrences = vec![
             occurrence("d"),
             occurrence("b"),

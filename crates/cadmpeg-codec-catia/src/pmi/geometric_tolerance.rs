@@ -473,9 +473,6 @@ impl<'a> Graph<'a, '_> {
         (classes == 1).then_some(entity)
     }
 
-    /// The `LENGTH` magnitude of a parameter that `owner` holds, `None` where
-    /// its value is not read, and the exactness of its encoding: a stored
-    /// binary64 is byte-exact, and an `E7` or `E8` control is derived.
     fn magnitude(
         &self,
         id: u32,
@@ -568,9 +565,6 @@ impl<'a> Graph<'a, '_> {
         (matches.count() == 1).then_some(())
     }
 
-    /// Whether exactly one distinct member of the field carries the stored
-    /// key, with every entity member resolved. A field without a stored key
-    /// needs no carrier.
     fn field_key(&self, field: &Field<'_>, expected: Option<u32>) -> bool {
         let Some(expected) = expected else {
             return true;

@@ -19,9 +19,6 @@ fn end_count(payload: &[u8], resolved_count: Option<u32>) -> i64 {
         .end
 }
 
-/// `moPart_c` and `moNodeName_c` declared, then one more name object. The
-/// name tag `04 80 ff fe ff` puts the name class at 4 and the map's first
-/// index at 2: the part takes 2 and 3, the name class 4 and 5, the object 6.
 fn named_part() -> Vec<u8> {
     part_named_at(4)
 }
@@ -162,9 +159,6 @@ fn a_high_bit_data_word_can_open_an_object_at_its_anchor() {
     assert_eq!(end_count(&stream, Some(12)), 12);
 }
 
-/// `moColour_c`'s body opens with a small word and has a `CString` at body
-/// offset 4, its anchor. A tag whose next word is data opens an object only
-/// when a `CString` lies at that anchor.
 #[test]
 fn a_data_led_body_opens_an_object_at_its_anchor() {
     let mut stream = declaration("moPart_c");
@@ -175,7 +169,6 @@ fn a_data_led_body_opens_an_object_at_its_anchor() {
     stream.extend_from_slice(&[0x22, 0x33, 0x00, 0x00, 0xff, 0xfe, 0xff, 0x00]);
     stream.extend_from_slice(&tag(4));
     stream.extend_from_slice(&[0x22, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-    // moPart_c 2, 3; moColour_c 4, 5; the anchored object 6.
     assert_eq!(end_count(&stream, None), 7);
 }
 
@@ -188,7 +181,6 @@ fn an_extended_handle_cell_opens_an_object() {
     stream.extend_from_slice(&tag(4));
     stream.extend_from_slice(&[0x7f, 0x77, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
     stream.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
-    // moPart_c 2, 3; sgLineHandle 4, 5; the cell 6.
     assert_eq!(end_count(&stream, None), 7);
 }
 
@@ -235,16 +227,11 @@ fn a_resolved_features_stream_that_opens_with_a_declaration_carries_no_count() {
 
 #[test]
 fn a_name_tag_above_the_name_tag_range_starts_the_map_from_its_declaration() {
-    // The name tag `14 80` puts the name class at 0x14 and the map's first
-    // index at 0x12: the part takes 0x12 and 0x13, the name class 0x14 and
-    // 0x15, the object 0x16.
     assert_eq!(end_count(&part_named_at(0x14), Some(0x17)), 0x17);
 }
 
 #[test]
 fn the_walk_keeps_the_first_index_that_reaches_the_resolved_count() {
-    // From the declaration the map starts at 0x2e and the tag `30 80` opens a
-    // name object; from the fallback index the tag names no class.
     let stream = part_named_at(0x30);
     assert_eq!(end_count(&stream, Some(0x33)), 0x33);
     assert_eq!(end_count(&stream, Some(6)), 6);
@@ -252,8 +239,6 @@ fn the_walk_keeps_the_first_index_that_reaches_the_resolved_count() {
 
 #[test]
 fn a_reference_site_counts_the_objects_its_class_opened_before_it() {
-    // `moThing_c` takes 7 at its declaration; its tags name 9. The tag
-    // before the two reference sites opens an object the walk passed.
     let mut stream = named_part();
     stream.extend(declaration("moThing_c"));
     let opening = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
@@ -269,9 +254,6 @@ fn a_reference_site_counts_the_objects_its_class_opened_before_it() {
 
 #[test]
 fn a_map_with_two_classes_one_index_apart_does_not_reconcile() {
-    // `moFirst_c` takes 7 and `moThing_c` 9. The reference sites move
-    // `moThing_c` down to 8, one above `moFirst_c`: no declaration takes a
-    // single index, so the map is wrong although its count reaches 12.
     let mut stream = named_part();
     stream.extend(declaration("moFirst_c"));
     stream.extend(declaration("moThing_c"));
@@ -311,8 +293,6 @@ fn a_seeded_walk_takes_the_seed_counter_and_map() {
     );
 }
 
-/// A `ResolvedFeatures` stream: a map count, a u16, and one object for each entry, a class
-/// tag and the object's opening.
 fn features_with(objects: &[(u16, [u8; 6])]) -> Vec<u8> {
     let mut stream = 0_u32.to_le_bytes().to_vec();
     stream.extend_from_slice(&[0, 0]);
@@ -329,10 +309,6 @@ fn end_with_features(payload: &[u8], features: &[u8]) -> i64 {
 
 #[test]
 fn a_feature_object_of_the_declared_index_keeps_the_declaration_there() {
-    // `moThing_c` takes 7 at its declaration. Three tags of 12 follow the opening in the
-    // object stream, which moves the class to 12 and opens three objects. A tag of 7
-    // before the opening in the feature stream shows that the class holds 7: the tags of
-    // 12 name no class.
     let opening = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
     let mut stream = named_part();
     stream.extend(declaration("moThing_c"));
@@ -350,9 +326,6 @@ fn a_feature_object_of_the_declared_index_keeps_the_declaration_there() {
 
 #[test]
 fn a_reference_site_does_not_move_a_class_the_feature_stream_holds_at_its_index() {
-    // The tags of 9 move `moThing_c` from 7 to 9 and open four objects. Two tags of 13
-    // follow the opening: without feature evidence they move the class again. The
-    // feature stream holds five objects of the class at 9 and one at 13.
     let opening = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
     let mut stream = named_part();
     stream.extend(declaration("moThing_c"));
@@ -376,7 +349,6 @@ fn the_index_holds_only_the_whole_openings_of_the_streams() {
     stream.extend_from_slice(&opening_a);
     stream.extend(declaration("moBeta_c"));
     stream.extend_from_slice(&opening_b);
-    // Distractor sharing only the first byte of both openings.
     stream.extend_from_slice(&[0x11, 0x00, 0x33, 0x44, 0x55, 0x66]);
     for _ in 0..3 {
         stream.extend_from_slice(&tag(12));

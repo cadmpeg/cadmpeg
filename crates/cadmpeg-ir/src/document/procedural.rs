@@ -99,8 +99,6 @@ struct FamilyIndex {
 }
 
 impl FamilyIndex {
-    /// Index the carriers and constructions appended since the last call.
-    /// `carrier` reads a carrier's owner identity and construction.
     fn sync<'text, C, P>(
         &mut self,
         carriers: &'text [C],
@@ -163,10 +161,6 @@ impl FamilyIndex {
     }
 }
 
-/// The slot of the carrier that takes a new construction. `exists` states that
-/// the model already holds the construction. `carriers` returns the slot of the
-/// carrier with the identity `owner`, or else the identity of another carrier
-/// that the construction already owns.
 pub(super) fn owner_slot<'text>(
     noun: &str,
     owner: &str,
@@ -397,7 +391,6 @@ impl Topology {
     }
 }
 
-/// The text of an attachment that is refused.
 pub(super) fn refusal(
     attached: Result<Result<(), ProceduralCarrierError>, CodecError>,
 ) -> Option<String> {

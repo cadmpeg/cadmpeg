@@ -41,8 +41,6 @@ fn group_at(
     }
 }
 
-/// A `TangencyWeight` owner at each given record index and a `Radius` owner
-/// ten records after it, in owner-local order.
 fn set_parameters(sets: &[(u32, f64)]) -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
     let mut parameters = Vec::new();
     let mut owners = Vec::new();
@@ -124,7 +122,6 @@ fn a_group_after_the_last_radius_keeps_the_edge_group_pairing() {
 
 #[test]
 fn the_reference_order_of_the_sets_decides_over_the_owner_local_order() {
-    // Owner-local order lists the second set first.
     let references = [100, 200, 30, 40, 101, 201, 10, 20];
     let scope = scope_with_references(&references);
     let groups = [

@@ -32,17 +32,12 @@ fn configuration_property_key(
         .ok_or_else(|| CodecError::malformed("configuration property key is blank"))
 }
 
-/// Configuration documents and the count of root records that no table
-/// document receives.
 #[derive(Debug, Default)]
 pub(crate) struct DecodedConfigurations {
     pub(crate) documents: Vec<DesignConfiguration>,
     pub(crate) unbound_roots: usize,
 }
 
-/// Decode every JSON design-configuration table and rule entry, and attach the
-/// active row of the Design root record to its table document. An entry that
-/// does not decode is given up as an archive-entry part into `given_up`.
 pub(crate) fn decode_configurations(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -91,8 +86,6 @@ fn decode_configuration_document(
     DesignConfiguration::try_new(name.to_owned(), kind, payload)
 }
 
-/// Attach the active row of the one root record to its table document, and
-/// count the root records that no table document receives.
 fn attach_roots(
     documents: &mut [DesignConfiguration],
     rows: Vec<crate::records::configuration::DesignConfigurationActiveRow>,
@@ -110,8 +103,6 @@ fn attach_roots(
     Ok(unbound)
 }
 
-/// The table document that holds `table_id`; with no such document, the only
-/// table document.
 pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -> Option<usize> {
     let table_documents = || {
         documents
@@ -129,17 +120,13 @@ pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -
     candidates.is_empty().then_some(index)
 }
 
-/// The stored records that configured objects name by indexed-record index.
 pub(crate) struct ConfigurationTargets<'a> {
     pub(crate) parameters: &'a [crate::records::parameters::DesignParameter],
     pub(crate) owners: &'a [crate::records::parameters::DesignParameterOwner],
     pub(crate) scopes: &'a [crate::records::feature::scope::DesignParameterScope],
-    /// The prefix of the one document whose records the columns name, or
-    /// `None` where the records are of one document.
     pub(crate) document: Option<&'a str>,
 }
 
-/// The first of `values`, where all of them have one `key`.
 fn unique<T, K: PartialEq>(
     mut values: impl Iterator<Item = T>,
     key: impl Fn(&T) -> K,
@@ -155,8 +142,6 @@ impl<'a> ConfigurationTargets<'a> {
             .is_none_or(|document| crate::ids::document_prefix(id) == document)
     }
 
-    /// The parameter record `record_index`, limited to `stream` when it is
-    /// stated.
     fn parameter_in(
         &self,
         record_index: u32,
@@ -174,7 +159,6 @@ impl<'a> ConfigurationTargets<'a> {
         )
     }
 
-    /// The parameter record that a column of `target` names.
     pub(crate) fn parameter(
         &self,
         target: &ColumnTarget,
@@ -202,7 +186,6 @@ impl<'a> ConfigurationTargets<'a> {
         }
     }
 
-    /// The parameter scope record `record_index`.
     pub(crate) fn scope(
         &self,
         record_index: u32,
@@ -216,8 +199,6 @@ impl<'a> ConfigurationTargets<'a> {
     }
 }
 
-/// What the columns of a configuration table name, each column by its id and
-/// target.
 pub(crate) trait ColumnRecords {
     /// A parameter and the quantity of its number, where it has one.
     fn parameter(
@@ -229,8 +210,6 @@ pub(crate) trait ColumnRecords {
     fn feature(&self, column: &str, scope: u32) -> Option<FeatureId>;
 }
 
-/// What the columns name of the features and the parameters that the records
-/// state.
 pub(crate) struct StatedTargets<'a> {
     pub(crate) targets: ConfigurationTargets<'a>,
     pub(crate) parameters: &'a HashMap<&'a ParameterId, &'a Parameter>,
@@ -254,22 +233,18 @@ impl ColumnRecords for StatedTargets<'_> {
     }
 }
 
-/// A row of a configuration table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Configuration {
     pub(crate) id: ConfigurationId,
-    /// The id of the document that holds the table.
     pub(crate) document: String,
     pub(crate) ordinal: u32,
     pub(crate) active: bool,
     pub(crate) name: Option<String>,
     pub(crate) properties: BTreeMap<NonBlankString, String>,
     pub(crate) parameters: BTreeMap<ParameterId, ParameterCell>,
-    /// Whether the row computes each feature that it toggles.
     pub(crate) features: BTreeMap<FeatureId, bool>,
 }
 
-/// The expression and the value that a row gives a parameter.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ParameterCell {
     pub(crate) expression: String,
@@ -290,7 +265,6 @@ pub(crate) enum CellValue {
 }
 
 impl CellValue {
-    /// The number `value` of `quantity`, in mm, in rad, or without a unit.
     fn of(quantity: Quantity, value: FiniteReal) -> Option<Self> {
         match quantity {
             Quantity::LENGTH => Length::new(value.get()).map(Self::Length),
@@ -299,7 +273,6 @@ impl CellValue {
         }
     }
 
-    /// The number of a length, an angle or a real, with its quantity.
     pub(crate) fn number(&self) -> Option<Value> {
         let (value, quantity) = match self {
             Self::Length(value) => (FiniteReal::new(value.get())?, Quantity::LENGTH),
@@ -310,8 +283,6 @@ impl CellValue {
         Some(Value::Number { value, quantity })
     }
 
-    /// `value` of a design parameter of `kind`. A value of no stated kind has
-    /// none.
     pub(crate) fn stated(value: &ParameterValue, kind: Option<&ValueKind>) -> Option<Self> {
         let kind = kind?;
         match value {
@@ -332,7 +303,6 @@ impl CellValue {
         }
     }
 
-    /// The value as a design parameter states it.
     pub(crate) fn design(&self) -> Option<ParameterValue> {
         match self {
             Self::Length(length) => FiniteReal::new(length.get()).map(ParameterValue::Number),
@@ -344,7 +314,6 @@ impl CellValue {
         }
     }
 
-    /// The quantity of the value, where it is a number.
     pub(crate) fn quantity(&self) -> Option<Quantity> {
         match self {
             Self::Length(_) => Some(Quantity::LENGTH),
@@ -354,8 +323,6 @@ impl CellValue {
         }
     }
 
-    /// The value of the same quantity whose number in database units is
-    /// `evaluated`.
     pub(crate) fn evaluated(&self, evaluated: FiniteReal) -> Option<Self> {
         Self::of(
             self.quantity()?,
@@ -367,14 +334,12 @@ impl CellValue {
     }
 }
 
-/// A parameter in a row that has no cell for it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OwnParameter {
     pub(crate) name: String,
     pub(crate) cell: ParameterCell,
 }
 
-/// A feature in a row that has no cell for it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OwnFeature {
     pub(crate) name: Option<String>,
@@ -387,8 +352,6 @@ impl OwnFeature {
     }
 }
 
-/// The one table whose rows the configurations state, the only
-/// table of `native` that holds rows, with the position of its document.
 fn projected_table<'a>(
     native: &[&'a DesignConfiguration],
 ) -> Result<Option<(usize, &'a ConfigurationTable)>, CodecError> {
@@ -412,9 +375,6 @@ fn projected_table<'a>(
     Ok(first)
 }
 
-/// The table at `table`, the position of a document of `documents` and of
-/// the table in the document's `tables` array, with the position of its
-/// document.
 pub(crate) fn table_at(
     documents: &[DesignConfiguration],
     table: Option<(usize, usize)>,
@@ -428,18 +388,12 @@ pub(crate) fn table_at(
     Some((document, table))
 }
 
-/// The configurations of configuration documents, and the table whose rows
-/// state them.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct TableRows {
-    /// The position of the table's document, and of the table in the
-    /// document's `tables` array.
     pub(crate) table: Option<(usize, usize)>,
     pub(crate) configurations: Vec<Configuration>,
 }
 
-/// Read the rows of the one populated table. Rule documents remain native
-/// because a rule is a selector, not a model variant.
 pub(crate) fn read(
     native: &[&DesignConfiguration],
     targets: &impl ColumnRecords,

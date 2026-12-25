@@ -202,7 +202,6 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
             FaceId::mint("test:model:face#same-stream").expect("identity grammar")
         ]
     );
-    // A clause takes no face of an attribute that holds a nonzero discriminator.
     let mut discriminated_tags = candidate_tags;
     discriminated_tags[0].discriminator = 0x0400_0200;
     let mut discriminated = operand.clone();
@@ -217,9 +216,6 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
         [FaceId::mint("test:model:face#other-selector").expect("identity grammar")]
     );
 
-    // A legacy Combine tool keeps the same identity envelope with no
-    // persistent Design-reference clauses. The marker therefore follows the
-    // zero count at the ordinary reference-table cursor.
     let mut empty_bytes = bytes[..25].to_vec();
     empty_bytes[21..25].fill(0);
     empty_bytes.extend_from_slice(&bytes[49..]);
@@ -549,10 +545,6 @@ fn body_recipe_envelope_uses_its_structural_record_boundary() {
     assert_eq!(unique_body_recipe(&bytes, &header, &[&early, &late]), None);
 }
 
-/// A whole-body member `100` through `103` with no record `104`, its recipe
-/// record, and the indexed header `next_index` that follows `gap` bytes after
-/// the family name. Returns the bytes, the family-name offset, and the header
-/// offset.
 fn member_without_successor(
     recipe_records: &[([u8; 3], u32)],
     gap: usize,
@@ -682,9 +674,6 @@ fn body_recipe_operand_without_a_successor_record_refuses_another_frame() {
     assert_eq!(unique_body_recipe(&bytes, &header, &[&recipe]), None);
 }
 
-/// A member `100` through `103` whose last record holds the recipe `entries`
-/// and `further` as the count of further items, with the header `1739` at the
-/// recipe end.
 fn member_with_recipe_entries(entries: &[(&str, u32)], further: u32) -> (Vec<u8>, usize, usize) {
     let (mut bytes, name_at, _) = member_without_successor(&[], 0, 1739);
     bytes.truncate(name_at);
@@ -709,8 +698,6 @@ fn member_with_recipe_entries(entries: &[(&str, u32)], further: u32) -> (Vec<u8>
     (bytes, recipe_at, next_at)
 }
 
-/// An entry with a three-digit identity has the bytes of an indexed header. An
-/// entry with another number of digits has not.
 #[test]
 fn a_recipe_of_several_entries_without_a_successor_record_closes_at_its_end() {
     let header = member_header();

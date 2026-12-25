@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, HashSet};
 const EPS_VALUE: f64 = 1.0e-9;
 const EPS_COORD: f64 = 1.0e-9;
 
-/// The record that names the face `0x4c41ac95` of the feature `owner`.
 fn face_alias(owner: u32) -> Vec<u8> {
     let mut body = vec![0; 115];
     body[..2].copy_from_slice(&0x802d_u16.to_le_bytes());
@@ -187,8 +186,6 @@ fn frame_only_offset_plane_reference_does_not_use_feature_order() {
     assert_eq!(unanimous(["first", "second"]), None);
 }
 
-/// The sketch-plane frame of an offset plane 3 mm above the Top plane that
-/// stores `stored` as its own `Normal` and `UAxis`.
 fn top_offset_plane_frame(
     stored: Option<(&str, &str)>,
 ) -> Option<crate::resolved_features::curves::SketchPlaneFrame> {
@@ -367,8 +364,6 @@ fn offset_plane_lane(point: [f64; 3], stored: Option<f64>) -> FeatureInputLane {
     }
 }
 
-/// The plane that `lane` stores for one `Plane9` record whose `D1` displays
-/// `display`, and the distance that the record's `D1` states after it.
 fn stored_offset_plane(
     lane: FeatureInputLane,
     display: &str,
@@ -461,10 +456,6 @@ fn a_face_alias_names_the_one_feature_that_states_its_owner() {
     assert_eq!(owner(&[cut, sketch]), None);
 }
 
-/// The stored metres of the `D1` parameter object give the distance in an
-/// inch document, whose display is an inch number, and in a millimetre
-/// document whose display is rounded; the data head's point and normal are
-/// kept.
 #[test]
 fn offset_plane_takes_the_distance_its_d1_object_stores() {
     use cadmpeg_ir::design::units::UnitSymbol;
@@ -481,8 +472,6 @@ fn offset_plane_takes_the_distance_its_d1_object_stores() {
     }
 }
 
-/// Without a `D1` parameter object the bare display is read in the
-/// document's length unit, and the plane says that its distance is the display's.
 #[test]
 fn offset_plane_without_a_stored_distance_reads_its_display_in_the_document_unit() {
     let lane = offset_plane_lane([0.0, 0.0, 0.0127], None);
@@ -493,8 +482,6 @@ fn offset_plane_without_a_stored_distance_reads_its_display_in_the_document_unit
     assert!(plane.displayed);
 }
 
-/// A value the `D1` parameter object holds that the display does not show is
-/// not the plane's distance: the plane reads its display.
 #[test]
 fn offset_plane_rejects_a_stored_value_its_display_does_not_show() {
     let lane = offset_plane_lane([0.0, 0.0, 0.006], Some(0.02));

@@ -92,8 +92,6 @@ pub(super) fn projection_point(
         .geometry
         .solved()
         .ok_or(EvaluationFailure::NoValue)?;
-    // Past the apex of a cone the nearest point is on the other nappe, and the
-    // projection of a curve cannot change to it.
     if solved.nappe_at(point.get()) == Some(Nappe::Negative) {
         return Err(EvaluationFailure::NoValue);
     }
@@ -111,8 +109,6 @@ pub(super) fn offset_point(
     offset_differential(admission, index, curve, parameter).map(|offset| offset.point)
 }
 
-/// The point of an offset and its tangent. The acceleration reads the third
-/// derivative of the source, so it has no value.
 pub(super) fn offset_differential(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'_>,

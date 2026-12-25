@@ -152,9 +152,6 @@ pub(crate) fn transfer(
     Ok(output)
 }
 
-/// The angle, in radians, that `FreeCAD`'s solver holds for an angle stored
-/// as `degrees`: the solver holds the cosine of its magnitude, so the angle
-/// is that magnitude reflected into a half turn.
 pub(crate) fn solved_angle(degrees: f64) -> f64 {
     let turn = degrees.abs().to_radians() % TAU;
     if turn > PI {

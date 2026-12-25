@@ -16,9 +16,6 @@ fn with_bodies(names: &[&str]) -> Topology {
     }
 }
 
-/// [`run`] of the history `BREP.x`, which stores `x_states` and reads `x`,
-/// beside the history `BREP.y`, whose states 1 and 2 hold the point `y` at the
-/// place of their state id. The items consume `x_consumed` of `BREP.x`.
 fn run_beside_y(
     design: &Design,
     kinds: Vec<Kind>,
@@ -235,9 +232,6 @@ fn a_working_body_charges_one_loss_with_and_without_an_owner() {
     }
 }
 
-/// Whether a null key can be that of a body of the Design in the histories
-/// `BREP.x` and `BREP.y`. The state of a Base Feature with the one body
-/// entity suffix 50 lies in `BREP.y`, whose body map holds `binding`.
 fn null_keys_beside_a_base_feature(binding: Option<(u64, bool)>) -> Vec<bool> {
     let mut design = design(&["a"], "a", Vec::new());
     let suffix = NativeOption::Integer(Dimension::Literal(50));
@@ -373,12 +367,8 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
     );
 }
 
-/// The Design stream of the body map of [`consumed_pair`].
 const PAIR_STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// The scope records `consumers` select the body of a history-only pair, and
-/// the timeline holds the records 10 and 11. A body without a known owner is
-/// in no state.
 #[test]
 fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_loss() {
     const REMOVAL: u64 = 40;
@@ -651,8 +641,6 @@ fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its
     );
 }
 
-/// The result of `read` on a reader of `design` with `workers` workers, which
-/// has no tail, pair, binding or body state and adds its losses to `losses`.
 fn with_reader<T>(
     ctx: &DecodeContext<'_>,
     design: &Design,
@@ -683,8 +671,6 @@ fn with_reader<T>(
     })
 }
 
-/// The reads of the history `stored`, whose current bodies are `held`,
-/// where each of two items wants its head state.
 fn head_reads(
     design: &Design,
     stored: &Stored,
@@ -745,8 +731,6 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
     );
 }
 
-/// The head is read for the hidden bodies that no body-map pair names, also
-/// where a timeline item owns the scope that selects the consumed body.
 #[test]
 fn a_history_with_a_body_that_an_unlisted_scope_selects_is_read() {
     let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
@@ -915,7 +899,6 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     let count = histories.len();
     let held = vec![BTreeSet::new(); count];
     let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
-    // History 1 stops at the first want (head mismatch), shrinking `reach` inside the wave.
     let mut heads = vec![Some(5); count];
     heads[1] = Some(999);
     let wants = vec![

@@ -73,7 +73,6 @@ struct StoredRule<'a> {
     values_assumed: bool,
 }
 
-/// The rules that the settings records and the conversions name.
 pub(super) fn rules(
     ctx: &DecodeContext<'_>,
     records: &Records,
@@ -192,14 +191,12 @@ pub(super) fn rules(
     Ok(rules.into_values().collect())
 }
 
-/// The rule thickness that `settings` states, as a length.
 fn rule_thickness(settings: &DesignSheetMetalSettings) -> Option<PositiveLength> {
     settings
         .rule_thickness
         .and_then(|value| positive(value.get()))
 }
 
-/// The inside bend radius that the rule of `settings` states.
 fn rule_bend_radius(settings: &DesignSheetMetalSettings) -> Option<NonNegativeLength> {
     NonNegativeLength::new(settings.rule_bend_radius?.value.get() * MM_PER_CM)
 }
@@ -213,8 +210,6 @@ fn sheet_metal(kind: SheetMetalKind, native_options: NativeOptions) -> FeatureOp
     }))
 }
 
-/// The rule that the settings record at `record` names, else the one that the
-/// settings record of the scope names.
 fn rule(record: Option<u32>, source: &mut Source<'_>) -> Option<SheetMetalRuleId> {
     let rule = source
         .read
@@ -230,19 +225,16 @@ fn positive(value: f64) -> Option<PositiveLength> {
     PositiveLength::new(value * MM_PER_CM)
 }
 
-/// The positive length whose owner record is `record`.
 fn length(record: u32, source: &mut Source<'_>) -> Option<Dimension<PositiveLength>> {
     source.scalar(record, Quantity::LENGTH, positive)
 }
 
-/// The length that has the stored role `role`.
 fn role_length(role: &str, source: &Source<'_>) -> Option<Dimension<PositiveLength>> {
     source
         .role(role, &ValueKind::Quantity(Quantity::LENGTH))
         .map(|parameter| Dimension::Parameter(parameter.id.clone()))
 }
 
-/// The thickness of a wall that no rule gives one.
 fn wall_thickness(
     settings: Option<u32>,
     stored: Option<(f64, u32)>,
@@ -276,7 +268,6 @@ fn wall_thickness(
     thickness
 }
 
-/// The side of the profile's normal that a stored flange side selects.
 fn normal_side(stored: DesignFlangeSide) -> NormalSide {
     match stored {
         DesignFlangeSide::SideOne => NormalSide::Along,
@@ -309,9 +300,6 @@ fn selection_has_resolved_target<O: MemberOrder>(selection: &Selection<O>) -> bo
     )
 }
 
-/// A base flange: a flat sheet from a closed profile. The scope states its
-/// side when its frame stores an admitted side pair; otherwise a base flange
-/// whose operation frame is read lies on the profile's normal.
 pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
     let stored = source.scope.base_flange_operation();
     let group = source.group(DesignOperandRole::PROFILE);
@@ -361,9 +349,6 @@ pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
     )
 }
 
-/// A Face feature: a flat sheet from the regions that its source pairs name.
-/// The sketch-profile operand of a pair selects its regions; a pair without a
-/// readable operand keeps its source identity.
 pub(super) fn face(source: &mut Source<'_>) -> FeatureOperation {
     let mut picks: Vec<Picked> = Vec::new();
     for (record, profile) in source.read.face_sources(source.scope) {
@@ -409,8 +394,6 @@ pub(super) fn face(source: &mut Source<'_>) -> FeatureOperation {
     )
 }
 
-/// The stored role of the offset of a height up to an object. A flange that
-/// owns this parameter does not use its `FlangeHeight`.
 const TO_OBJECT_OFFSET: &str = "ToObjectOffset";
 
 fn height_offset(owner: u32, source: &mut Source<'_>) -> Option<Dimension<Length>> {
@@ -423,7 +406,6 @@ fn height_offset(owner: u32, source: &mut Source<'_>) -> Option<Dimension<Length
     offset
 }
 
-/// What an Edge Flange scope stores, whichever of its two frames holds it.
 struct EdgeFlange<'a> {
     edges: Vec<u32>,
     /// Whether the scope stores an edge whose group is unread.
@@ -444,7 +426,6 @@ struct EdgeFlange<'a> {
     frame: Frame<'a>,
 }
 
-/// The stored roles of the parameters of a partial width.
 const EDGE_WIDTHS: [&str; 3] = ["EdgeWidth", "EdgeWidth_1", "EdgeWidth_2"];
 
 enum Frame<'a> {
@@ -476,7 +457,6 @@ impl<'a> EdgeFlange<'a> {
         }
     }
 
-    /// The scalar of a frame of two edges in these classes is no bend radius.
     fn classed(stored: &'a DesignEdgeFlangeOperation, class: &str) -> Self {
         let edges = stored
             .selection
@@ -594,8 +574,6 @@ impl<'a> EdgeFlange<'a> {
         angle
     }
 
-    /// The width, and the offsets and boundaries of a flange that two
-    /// boundaries bound at each edge.
     fn width(
         &self,
         native_options: &mut NativeOptions,
@@ -675,7 +653,6 @@ fn classed_width(
     })
 }
 
-/// The signed offsets of the boundaries of each edge, in edge order.
 fn offset_option(
     owners: Vec<Option<u32>>,
     native_options: &mut NativeOptions,
@@ -734,8 +711,6 @@ fn bounded_width(
     }
 }
 
-/// Whether `copy`, the scalar of a flange or hem scope in millimetres, is the
-/// thickness of the rule that `settings` names. Another thickness is charged.
 fn is_rule_thickness(copy: f64, settings: Option<u32>, source: &mut Source<'_>) -> bool {
     let thickness = source
         .read
@@ -756,9 +731,6 @@ fn is_rule_thickness(copy: f64, settings: Option<u32>, source: &mut Source<'_>) 
     equal
 }
 
-/// The inside bend radius: the parameter of the feature, else that of its
-/// rule, which the feature leaves unstated, else `stored` in millimetres.
-/// A parameter of 0 has no typed form.
 fn bend_radius(
     stored: Option<f64>,
     ruled: bool,
@@ -785,8 +757,6 @@ fn bend_radius(
     Ok(radius)
 }
 
-/// The typed part of `radius`. A native option keeps a radius of 0, and marks
-/// an override of the rule's radius whose own value is unread.
 fn typed_bend_radius(
     radius: Result<Option<Dimension<NonNegativeLength>>, ParameterId>,
     overridden: bool,
@@ -843,7 +813,6 @@ pub(super) fn edge_flange(
     let angle = stored.angle(source);
     let width = stored.width(&mut native_options, source);
     let height_datum = match stored.datum {
-        // The datum measures a distance. It has no typed form beside another height.
         Some(datum) if !matches!(height, Some(FlangeHeight::Distance(_))) => {
             let code = match datum {
                 DesignSheetMetalHeightDatum::InnerFaces => 1,
@@ -951,7 +920,6 @@ pub(super) fn edge_flange(
     )
 }
 
-/// A hem. The edge group holds its picked edge.
 pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> FeatureOperation {
     let edges = source.listed([stored.edge_group_record_index.get()], "the edges");
     let mut native_options = NativeOptions::new();
@@ -1024,7 +992,6 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
     if shown.is_some() {
         source.mark("value.kind.value.form", Exactness::Derived);
     }
-    // A flat or open hem runs from the outer apex of its fold to its free end.
     let length_basis = Some(HemLengthBasis::OuterApex);
     let form = match form {
         DesignHemForm::Flat => HemForm::Flat {
@@ -1323,8 +1290,6 @@ pub(super) fn contour_flange(
     )
 }
 
-/// A selection with no read picks whose native reference is the group at
-/// `record`.
 fn unread_group<O: MemberOrder>(
     record: Option<u32>,
     operand: &'static str,
@@ -1345,8 +1310,6 @@ fn unread_group<O: MemberOrder>(
     }
 }
 
-/// An unfold. Which of its references are its bends and which its stationary
-/// face is assumed, so both are unread.
 pub(super) fn unfold(
     stored: Option<&DesignUnfoldOperation>,
     source: &mut Source<'_>,
@@ -1406,8 +1369,6 @@ pub(super) fn unfold(
     )
 }
 
-/// A refold. Its group names the operations between it and the unfold that it
-/// folds back.
 pub(super) fn refold(
     stored: Option<&DesignRefoldOperation>,
     source: &mut Source<'_>,
@@ -1437,7 +1398,6 @@ pub(super) fn refold(
     sheet_metal(SheetMetalKind::Refold { bends: None }, native_options)
 }
 
-/// The bend-line record that names the line group `line`.
 fn bend_line_of<'a>(
     line: &DesignConstructionOperandGroup,
     links: &'a [DesignBendLine],
@@ -1447,8 +1407,6 @@ fn bend_line_of<'a>(
         .find(|link| link.line_group.value == line.record_index)
 }
 
-/// Where the bend lies against its lines, where the bend-line record of every
-/// line stores the same known position.
 fn bend_zone(lines: &[&DesignConstructionOperandGroup], source: &Source<'_>) -> Option<BendZone> {
     let links = &source.scope.bend_operation()?.lines;
     let mut zones = lines.iter().map(|line| {
@@ -1463,8 +1421,6 @@ fn bend_zone(lines: &[&DesignConstructionOperandGroup], source: &Source<'_>) -> 
     zones.all(|zone| zone == Some(first)).then_some(first)
 }
 
-/// The angle that the bend-line record of each line names, where every line has
-/// one member and one record.
 fn linked_angles<'a>(
     lines: &[&DesignConstructionOperandGroup],
     source: &Source<'a>,
@@ -1488,8 +1444,6 @@ fn linked_angles<'a>(
         .collect()
 }
 
-/// The angle of each line of the bend, where every line group has one member and
-/// is followed by one angle owner before the next line group.
 fn tabled_angles<'a>(
     lines: &[&DesignConstructionOperandGroup],
     source: &Source<'a>,
@@ -1515,9 +1469,6 @@ fn tabled_angles<'a>(
         .collect()
 }
 
-/// The angle of each of several lines, one of `angles` for each. The bend-line
-/// records name it. Where they do not, or where the reference table shows
-/// another one, the table gives it.
 fn line_angles<'a>(
     lines: &[&DesignConstructionOperandGroup],
     angles: &[&DesignParameter],
@@ -1541,9 +1492,6 @@ fn line_angles<'a>(
     Some(tabled)
 }
 
-/// A bend along the lines of its line groups. The angle of one line is typed
-/// where it is positive. The angles of several lines are listed in the order of
-/// `f3d:bend_lines`, because the typed selection has no order.
 pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
     let is_line = |role| role == DesignOperandRole::ROLE_0X21;
@@ -1627,8 +1575,6 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
     )
 }
 
-/// A thin solid turned into sheet metal. Its first face group is the face that
-/// stays in place. The scope stores neither its body nor its rule.
 pub(super) fn convert(
     stored: Option<&DesignConvertOperation>,
     source: &mut Source<'_>,

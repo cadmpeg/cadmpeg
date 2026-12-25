@@ -10,14 +10,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Run a test with a decode context that has the default resource policy.
 pub(crate) fn with_test_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
     f(&ctx)
 }
 
-/// An empty sketch `id` on the XY plane at the origin.
 pub(crate) fn empty_sketch(id: SketchId) -> Sketch {
     Sketch {
         id,
@@ -35,7 +33,6 @@ pub(crate) fn empty_sketch(id: SketchId) -> Sketch {
     }
 }
 
-/// The frame of the plane z = 0 whose `u` axis is x.
 pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
     use cadmpeg_ir::math::{Point3, Vector3};
     crate::design::sketches::SketchFrame::new(
@@ -46,7 +43,6 @@ pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
     .unwrap()
 }
 
-/// A sketch on the plane z = 0 whose profiles are `loops`, each use forward.
 pub(crate) fn sketch_of_loops(
     id: cadmpeg_ir::design::ids::SketchId,
     loops: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
@@ -74,7 +70,6 @@ pub(crate) fn sketch_of_loops(
     }
 }
 
-/// [`sketch_of_loops`] over the entities of `loops`.
 pub(crate) fn sketch_with_loops(
     id: cadmpeg_ir::design::ids::SketchId,
     loops: &[&[crate::design::sketches::SketchEntity]],
@@ -86,7 +81,6 @@ pub(crate) fn sketch_with_loops(
     sketch_of_loops(id, loops)
 }
 
-/// The planar sketches of `inputs` with their profiles closed.
 pub(crate) fn project_sketch_design(
     ctx: &DecodeContext<'_>,
     inputs: &crate::design::sketch_project::SketchProjectInputs<'_>,
@@ -104,14 +98,12 @@ pub(crate) fn project_sketch_design(
     Ok((sketches, entities))
 }
 
-/// Build a record index under the default test decode policy.
 pub(crate) fn indexed_record_offsets_for_test(
     bytes: &[u8],
 ) -> crate::metastream::IndexedRecordOffsets {
     crate::metastream::IndexedRecordOffsets::build(bytes)
 }
 
-/// The parameter scope `record_index` of class `class_tag` at `byte_offset`.
 #[track_caller]
 pub(crate) fn parse_scope_record(
     bytes: &[u8],
@@ -129,7 +121,6 @@ pub(crate) fn parse_scope_record(
     .unwrap()
 }
 
-/// A `Fusion` segment type row of the design metadata stream.
 pub(crate) fn fusion_segment_type(
     guid: &str,
     version: u32,
@@ -245,9 +236,6 @@ pub(super) fn primary_record(
     }
 }
 
-/// Appends a class `282` point record that spans 208 bytes and reads `inputs`,
-/// then the second header that closes it. Returns the offsets of the point
-/// record, its position, and its input count.
 pub(super) fn append_point_data(
     bytes: &mut Vec<u8>,
     record_index: u32,
@@ -342,8 +330,6 @@ pub(super) fn assembly_operand_frame_fixture(scope_record_index: u32) -> Vec<u8>
     bytes
 }
 
-/// The placement of the sketch `suffix` by the Sketch scope `scope`, and the
-/// planar sketch that it places.
 pub(crate) fn placed_sketch(
     record_index: u32,
     scope: u32,
@@ -385,7 +371,6 @@ pub(crate) fn placed_sketch(
     (placement, sketch)
 }
 
-/// A timeline that lists the item records `items`.
 pub(crate) fn timeline_of(items: &[u64]) -> crate::records::entity_header::DesignFeatureTimeline {
     crate::records::entity_header::DesignFeatureTimeline::try_new(
         crate::ids::native_design_feature_timeline_id_in_stream(
@@ -407,7 +392,6 @@ pub(crate) fn timeline_of(items: &[u64]) -> crate::records::entity_header::Desig
     .unwrap()
 }
 
-/// Build exact timeline frames for fixture scopes in their supplied order.
 pub(crate) fn synthetic_feature_timelines(
     scopes: &[crate::records::feature::scope::DesignParameterScope],
 ) -> Vec<crate::records::entity_header::DesignFeatureTimeline> {
@@ -443,8 +427,6 @@ pub(crate) fn synthetic_feature_timelines(
         .collect::<Vec<_>>()
 }
 
-/// Lengthen a synthetic scope's frame to `frame_length`, keeping its
-/// reference table, kind, and ordinal at their distance from the frame end.
 pub(crate) fn lengthen_scope_frame(
     draft: &mut crate::records::feature::scope::DesignParameterScopeDraft,
     frame_length: u64,
@@ -467,8 +449,6 @@ pub(crate) fn lengthen_scope_frame(
     draft.paired_byte_offset += shift;
 }
 
-/// Append `records` to the ordered reference table of `scope`, as a scope
-/// names the parameter owners that belong to it.
 pub(crate) fn name_scope_references(
     scope: &mut crate::records::feature::scope::DesignParameterScope,
     records: impl IntoIterator<Item = u32>,
@@ -487,18 +467,14 @@ pub(crate) fn name_scope_references(
         .expect("the scope fixture admits its extended reference table");
 }
 
-/// The references and counterparts of one synthetic dimension annotation
-/// frame with the null locus and one measured member.
 pub(crate) struct AnnotationFrameSpec<'a> {
     pub(crate) stream: &'a str,
     /// The frame stores 51-byte typed references in place of eleven-byte
     /// references.
     pub(crate) typed: bool,
-    /// The companion whose payload holds the frame.
     pub(crate) container: u32,
     pub(crate) governed_companion: u32,
     pub(crate) governing_owner: u32,
-    /// The Sketch container that the paired part names.
     pub(crate) sketch: u32,
     pub(crate) member: u32,
 }
@@ -562,9 +538,6 @@ pub(crate) fn annotation_frame(
     }
 }
 
-/// A `BaseFeature` scope of `frame_length` bytes whose one-entry reference
-/// table names `metadata_record`. `classes` are the class tag and the paired
-/// class tag.
 pub(crate) fn base_feature_scope(
     id: &str,
     record_index: u32,
@@ -598,8 +571,6 @@ pub(crate) fn base_feature_scope(
     scope
 }
 
-/// A result-body frame of `body_count` bodies with entities `101..`, passive
-/// references `201..`, metadata record 301 and results `401..`, and its scope.
 pub(crate) fn base_feature_result_body_frame(
     body_count: usize,
     id: &str,
@@ -651,8 +622,6 @@ pub(crate) fn base_feature_result_body_frame(
     (bytes, scope)
 }
 
-/// The history-state lanes of a named scope tail: three marked lanes that share
-/// one ordinal. The first lane stores the preceding state and repeats the epoch.
 pub(crate) fn push_named_tail_lanes(
     bytes: &mut Vec<u8>,
     [first, second, third]: [u8; 3],
@@ -729,7 +698,6 @@ pub(crate) fn typed_annotation_of(
 
 pub(crate) mod typed_dimension_frame;
 
-/// An unnamed component naming space at `record` for the context `uuid`.
 pub(crate) fn component_naming_space(
     record: u64,
     uuid: &str,
@@ -746,9 +714,6 @@ pub(crate) fn component_naming_space(
     }
 }
 
-/// The head of a typed selection record: the indexed header, the record it
-/// targets, the optional type identifier, the presence word and the two context
-/// identifiers. The child records follow it.
 pub(crate) fn selection_envelope_head(
     class_tag: [u8; 3],
     record_index: u32,
