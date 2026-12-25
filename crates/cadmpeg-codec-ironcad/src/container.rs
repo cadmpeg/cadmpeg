@@ -22,7 +22,7 @@ pub(crate) const PUBLIC_ACCESS: &str = "Public Access";
 
 pub(crate) const SHAPE_CONTENTS: &str = "Shape Contents";
 
-const SHAPE_DATA: &str = "Shape Data";
+pub(crate) const SHAPE_DATA: &str = "Shape Data";
 pub(crate) const DOCUMENT_DATA: &str = "Document Data";
 
 pub(crate) const SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
@@ -33,7 +33,10 @@ pub(crate) const SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
 );
 
 fn evidence(has: impl Fn(&str) -> bool, class: CompoundClassId) -> bool {
-    class == SCENE_CLASS && has(BREP_DATA) && has(SHAPE_DATA) && has(DOCUMENT_DATA)
+    class == SCENE_CLASS
+        && has(SHAPE_DATA)
+        && has(DOCUMENT_DATA)
+        && (has(BREP_DATA) || has(SHAPE_CONTENTS))
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
