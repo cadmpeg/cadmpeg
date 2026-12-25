@@ -1022,25 +1022,31 @@ fn drop_unmoved_face<'a>(
     transition: &FaceOperandTransition<'a>,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) {
+    operand
+        .resolved_face_slots
+        .retain(|&face| !stays_unmoved(face, transition, topology_queries));
+}
+
+/// Whether the operation moves faces and leaves `face` unchanged.
+fn stays_unmoved<'a>(
+    face: i64,
+    transition: &FaceOperandTransition<'a>,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> bool {
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-    if !matches!(
+    matches!(
         transition.scope.kind(),
         DesignFeatureKind::MoveFace | DesignFeatureKind::OffsetFaces
-    ) {
-        return;
-    }
-    operand.resolved_face_slots.retain(|&face| {
-        !super::face_boundaries::leaves_face_unchanged(
-            (
-                transition.history,
-                transition.state,
-                transition.previous.state_id,
-            ),
-            transition.topology,
-            topology_queries,
-            face,
-        )
-    });
+    ) && super::face_boundaries::leaves_face_unchanged(
+        (
+            transition.history,
+            transition.state,
+            transition.previous.state_id,
+        ),
+        transition.topology,
+        topology_queries,
+        face,
+    )
 }
 
 fn bind_offset_face_motion(
@@ -1231,12 +1237,10 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             recipe_face = stale_reference_face(operand, topology, recipe_index)?;
             reading = RecipeReading::StaleReference;
         }
-        if recipe_face.is_none()
-            && (has_extrude_face_group
-                || scope.kind()
-                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace)
-        {
-            recipe_face = recipe_index.resolve_every_name(operand);
+        if recipe_face.is_none() {
+            recipe_face = recipe_index
+                .resolve_every_name(operand)
+                .filter(|&face| !stays_unmoved(face, transition, topology_queries));
             reading = RecipeReading::EveryName;
         }
         if recipe_face.is_none()

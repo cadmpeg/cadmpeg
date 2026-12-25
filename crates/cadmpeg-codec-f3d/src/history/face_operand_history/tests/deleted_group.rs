@@ -30,7 +30,7 @@ fn bind_between(
         &[],
     )
 }
-fn bind_operation(
+pub(super) fn bind_operation(
     kind: DesignFeatureKind,
     operand: DesignFaceOperand,
     (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
