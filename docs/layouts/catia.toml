@@ -7437,30 +7437,6 @@ note = "Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 field
 # --- §3.7 Product structure ------------------------------------------------
 
 [[record]]
-name = "constraint_type_name"
-parsed_by = "crates/cadmpeg-codec-catia/src/product/constraints.rs"
-kind = "byte"
-section = "3.7.7"
-anchor = "The other form is a name of 18 bytes"
-size = 18
-note = "The record is the name of a stored identity (section 7.3.4)."
-
-[[record.field]]
-name = "prefix"
-offset = 0
-type = "bytes[16]"
-source = "spec"
-anchor = "| `+0` | `02 10 80 94 19 D2 00 00 42 8A 37 80 BB 56 00 04` | type prefix |"
-value = [0x02, 0x10, 0x80, 0x94, 0x19, 0xd2, 0x00, 0x00, 0x42, 0x8a, 0x37, 0x80, 0xbb, 0x56, 0x00, 0x04]
-
-[[record.field]]
-name = "type"
-offset = 16
-type = "bytes[2]"
-source = "spec"
-anchor = "| `+16` | 2 bytes | constraint type |"
-
-[[record]]
 name = "connector_proxy_point"
 parsed_by = "crates/cadmpeg-codec-catia/src/product/connectors.rs"
 kind = "byte"
@@ -7674,6 +7650,39 @@ offset = 12
 type = "u32"
 source = "spec"
 anchor = "| `+12` | `u32le` | time of the document, in seconds since 1970-01-01 |"
+
+[[record]]
+name = "stored_identity_prefixed_name"
+parsed_by = "crates/cadmpeg-codec-catia/src/wire/stored_identity.rs"
+kind = "byte"
+section = "7.3.4"
+anchor = "A prefixed name has 18 bytes"
+size = 18
+endianness = "big"
+note = "The record is the name of a stored identity (section 7.3.4)."
+
+[[record.field]]
+name = "opening"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "| `+0` | `02 10` | opening |"
+value = [0x02, 0x10]
+
+[[record.field]]
+name = "prefix"
+offset = 2
+type = "bytes[12]"
+source = "spec"
+anchor = "| `+2` | 12 bytes | prefix of the number sequence |"
+
+[[record.field]]
+name = "number"
+offset = 14
+type = "u32"
+endianness = "big"
+source = "spec"
+anchor = "| `+14` | `u32be` | number |"
 
 [[record]]
 name = "naming_report_row"

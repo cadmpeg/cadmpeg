@@ -43,6 +43,27 @@ const HORIZONTAL: u32 = 49;
 const VERTICAL: u32 = 50;
 const MIDPOINT: u32 = 51;
 
+/// The document that defines the compact sketch constraint types.
+const CONSTRAINT_DOCUMENT: [u8; 16] = [
+    0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa1, 0x00, 0x00, 0x00, 0x01,
+];
+/// The prefix of the prefixed names that state compact sketch constraint types.
+const CONSTRAINT_TYPE_PREFIX: [u8; 12] = [
+    0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa9,
+];
+/// Fixed offset from the constraint type identity to its prefixed-name number.
+const CONSTRAINT_TYPE_OFFSET: u32 = 3;
+
+fn constraint_type(identity: &[u8]) -> Option<u32> {
+    let identity = StoredIdentity::read(identity)?;
+    if let Some(entity) = identity.entity() {
+        return Some(entity);
+    }
+    (identity.document == CONSTRAINT_DOCUMENT).then_some(())?;
+    let (prefix, number) = identity.prefixed_name()?;
+    (prefix == CONSTRAINT_TYPE_PREFIX).then(|| number.checked_sub(CONSTRAINT_TYPE_OFFSET))?
+}
+
 /// Transfer compact sketch constraints whose type and operands close.
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
@@ -262,7 +283,7 @@ impl StoredConstraint {
             None
         };
         Some(Self {
-            kind: StoredIdentity::read(fields.identity("ftype")?)?.entity()?,
+            kind: constraint_type(fields.identity("ftype")?)?,
             operands: fields.list("elts")?.to_vec(),
             value,
         })

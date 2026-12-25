@@ -389,25 +389,20 @@ The persistent identity slot of a connector on a nested instance has the same tw
 
 The constraint records are in another object graph of the document. The catalog of that graph names the class `ConstraintASM` or `AsmBloc`. The `_ShapeConnector` field holds a stored identity (§7.3.4). Its entity name is the entity identity of the constraint record. In a legacy run, constraint records can also reside in the product graph itself.
 
-The `ftype` field of a `ConstraintASM` record holds a stored identity (§7.3.4) that names the constraint type. The document of that identity is `09 DC 64 11 00 00 01 0B 35 DC 49 EA 00 00 00 01`. The name has two forms. An entity name is the number of the type. The other form is a name of 18 bytes:
+The `ftype` field of a `ConstraintASM` record holds a stored identity (§7.3.4) that names the constraint type. The document of that identity is `09 DC 64 11 00 00 01 0B 35 DC 49 EA 00 00 00 01`. The name has two forms. An entity name is the number of the type. A prefixed name (§7.3.4) has the prefix `80 94 19 D2 00 00 42 8A 37 80 BB 56`, and its number names the type:
 
-| Offset | Bytes | Meaning |
+| Number | Prefixed name number | Constraint |
 |---|---|---|
-| `+0` | `02 10 80 94 19 D2 00 00 42 8A 37 80 BB 56 00 04` | type prefix |
-| `+16` | 2 bytes | constraint type |
-
-| Number | Bytes at `+16` | Constraint |
-|---|---|---|
-| 2 | `CE 21` | offset |
-| 4 | `D3 D6` | coincidence |
-| 6 | `D7 CF` | surface contact of curved faces |
-| 7 | `DA 02` | surface contact of planes |
+| 2 | `0x0004CE21` | offset |
+| 4 | `0x0004D3D6` | coincidence |
+| 6 | `0x0004D7CF` | surface contact of curved faces |
+| 7 | `0x0004DA02` | surface contact of planes |
 | 9 | unknown | point contact |
 | 10 | unknown | line contact |
 | 11 | unknown | angle |
 | 13 | unknown | parallelism |
 | 15 | unknown | perpendicularity |
-| 16 | `FC 88` | fix |
+| 16 | `0x0004FC88` | fix |
 | 17 | unknown | annular contact |
 
 The relation of the types 6, 9, 15, and 17 is the most likely reading: coincidence for type 6, tangency for the types 9 and 17, and perpendicularity for type 15 (CN-4565G). The decode charges `assembly.constraint-kind-assumed` once with the number of these constraints, and each joint keeps the stored type number as the option `catia:constraint-type`. Type 10 is a tangency. The relation of type 14 is unknown.
@@ -2779,13 +2774,13 @@ An element of an unbounded source can have the bounds `-1000000` and `1000000` m
 One axis-aligned form of the `DataBloc` property uses only `E7` and `E8` scalar controls. Its complete token production is `82 86 E8 E0 07 37 8A 81 <H[3]> <V[3]> <O[3]> FE`. The nine components start at program offset eight; the terminator is at offset seventeen. They encode the horizontal axis, vertical axis, and origin, in that order.
 
 
-The `ftype` field of a compact `ConstraintDYS` object payload holds a stored identity (§7.3.4). Its entity name is the number of the constraint type.
+The `ftype` field of a compact `ConstraintDYS` object payload holds a stored identity (§7.3.4) that names the constraint type. An entity name is the number of the constraint type. A prefixed name (§7.3.4) of document `09 DC 64 11 00 00 01 1E 35 DC 47 A1 00 00 00 01` with prefix `09 DC 64 11 00 00 01 1E 35 DC 47 A9` stores a number that is three greater than the constraint type number. A prefixed name of any other document or prefix stays unread.
 
 The payload is a run of the tagged segments of §7.3.2. The blob is the descriptor of the entity token that is the value of the `ftype` field. The catalog entry of a segment's field names the operand role. The stored order of the fields is not fixed, so a field is selected by its name and not by its position:
 
 | Field | Value | Role |
 |---|---|---|
-| `ftype` | persistent identity | the 46-byte blob |
+| `ftype` | persistent identity | the stored identity (46 bytes for an entity name, 59 bytes for a prefixed name) |
 | `elts` | list | the ordered operands |
 | `values` | list of one entity | the value record of a dimension |
 
@@ -3328,6 +3323,16 @@ name     := <n:u16le> <bytes[n]>
 | `+22` | `u16le` | length of the first name |
 
 The name ends where its stored length ends, also when a time follows it. A name of the five bytes `09 <entity:u32le>` is an entity name: the entity has that entity identity in the document. An identity with two or more names has no entity name.
+
+A prefixed name has 18 bytes:
+
+| Offset | Bytes | Meaning |
+|---|---|---|
+| `+0` | `02 10` | opening |
+| `+2` | 12 bytes | prefix of the number sequence |
+| `+14` | `u32be` | number |
+
+The prefix names a sequence of numbers, and the number is one entry in that sequence. An identity with two or more names has no prefixed name.
 
 The string between the names and the time is the application string. It is not empty when another container of the same document stores the entity, and it is empty when another document stores the entity.
 
