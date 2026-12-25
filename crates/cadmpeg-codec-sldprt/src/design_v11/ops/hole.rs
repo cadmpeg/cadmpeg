@@ -1090,7 +1090,8 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
         if !context.precedes(feature, &reader.feature.id) {
             return None;
         }
-        let makes = match source_boolean(record) {
+        let stored = context.read.objects.operations.get(maker).cloned();
+        let makes = match source_boolean(record).or(stored.map(SourceBoolean::Apply)) {
             Some(SourceBoolean::NewBody) => true,
             // A cut makes no body, so the feature that made it is missing.
             Some(SourceBoolean::Apply(BooleanOp::Cut | BooleanOp::Intersect)) if last => {
@@ -1098,7 +1099,6 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
             }
             _ if last => true,
             Some(SourceBoolean::Apply(_)) => false,
-            None if context.read.objects.operations.contains_key(maker) => false,
             None => return None,
         };
         if makes {
