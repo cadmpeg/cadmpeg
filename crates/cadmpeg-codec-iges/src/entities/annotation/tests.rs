@@ -20,7 +20,9 @@ use crate::test_support::test_drawing_and_trimming::{
     dimension_forms_file_with_note_form, inverted_sectioned_area_file,
     out_of_table_sectioned_area_pattern_file, symbol_and_sectioned_area_file,
 };
-use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
+use crate::test_support::test_owned::{
+    owned_test_file, owned_test_file_with_global, OwnedTestEntity,
+};
 use crate::test_support::test_solids_and_structure::test_annotation_variants::out_of_table_annotation_font_values_file;
 use crate::test_support::test_solids_and_structure::{
     defaulted_new_general_note_file, malformed_general_note_parameter_types_file,
@@ -524,4 +526,54 @@ fn decode_type230_form1_preserves_inverted_crosshatching() {
         "iges:entity:directory#1"
     );
     assert_lossless(&result);
+}
+
+#[test]
+fn type212_with_valid_noncanonical_use_flag_retains_note_and_refuses_undefined_flag() {
+    for status in ["00000000", "00000200"] {
+        let bytes = owned_test_file(&[OwnedTestEntity::new(
+            212,
+            0,
+            "NOTE",
+            status,
+            "212,1,4,20.0,4.0,1,1.5707963267948966,0.0,0,0,0.0,0.0,0.0,4HTEST;",
+        )]);
+        let result = decode(bytes);
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::EntityNotProjected),
+            0,
+            "status={status}: {:#?}",
+            result.report().losses
+        );
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::DirectoryMetadataNoncanonical),
+            1,
+            "status={status}: {:#?}",
+            result.report().losses
+        );
+        assert_eq!(iges_arena(&result, "annotations").len(), 1);
+        assert_eq!(result.ir().model.pmi.len(), 1);
+    }
+
+    // Undefined use flag (06 in IGES 4.0) remains refused
+    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
+    let invalid = decode(owned_test_file_with_global(
+        &[OwnedTestEntity::new(
+            212,
+            0,
+            "NOTE",
+            "00000600",
+            "212,1,4,20.0,4.0,1,1.5707963267948966,0.0,0,0,0.0,0.0,0.0,4HTEST;",
+        )],
+        global_v4,
+    ));
+    assert!(
+        invalid.report().losses.iter().any(|loss| {
+            loss.message
+                .contains("Entity Use Flag 06 is outside the effective specification family")
+        }),
+        "{:#?}",
+        invalid.report().losses
+    );
+    assert!(invalid.ir().model.pmi.is_empty());
 }
