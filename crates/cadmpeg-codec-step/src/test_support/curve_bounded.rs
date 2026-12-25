@@ -2,7 +2,7 @@
 //! A sheet face whose curve-bounded surface leaves its outer boundary
 //! implicit and states one square hole.
 
-use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -27,14 +27,7 @@ pub(crate) const HOLE_SIDE: f64 = 0.5;
 const HOLE: [[f64; 2]; 4] = [[0.25, 0.25], [0.25, 0.75], [0.75, 0.75], [0.75, 0.25]];
 
 pub(crate) fn unbounded_plane() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
-    )
+    cadmpeg_test_support::model::xy_plane()
 }
 
 pub(crate) fn unit_square_patch() -> SolvedSurfaceGeometry {
