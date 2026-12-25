@@ -442,27 +442,21 @@ pub(super) fn project(
         let mut offset_source_id = source_id.clone();
         let mut offset_source_geometry = Cow::Borrowed(source_geometry);
         if entry.transform != 0 {
-            let transform = match entry_transform(
-                entry,
-                &entries,
-                &records,
-                factor,
-                global.real_precision(),
-                ctx,
-            ) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+            let transform =
+                match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                    Ok(transform) => transform,
+                    Err(error) => {
+                        let message = error.non_resource()?;
+                        super::push_geometry_loss_needing(
+                            &mut losses,
+                            entry,
+                            message.needs(),
+                            message.cause(),
+                            format_args!("{message}"),
+                        );
+                        continue;
+                    }
+                };
             let Some(placed_source_geometry) = placed_offset_source(source_geometry, transform)
             else {
                 super::push_geometry_loss(
