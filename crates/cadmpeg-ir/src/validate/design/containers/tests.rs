@@ -141,8 +141,6 @@ fn a_scope_holds_something() {
     assert!(!empty(&ir));
 }
 
-/// The design of an unread container and an unread scope: no rule reads the
-/// order of the container's members, or what the scope does not state.
 #[test]
 fn an_unstated_container_and_a_marked_scope_state_no_order_and_no_current_state() {
     let mut ir = document();

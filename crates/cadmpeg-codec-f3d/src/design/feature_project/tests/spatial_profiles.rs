@@ -81,8 +81,6 @@ fn an_elliptical_arc_closes_a_spatial_profile_loop() {
             geometry.unwrap(),
         )
     };
-    // The quarter from the end of the major axis to the end of the minor axis,
-    // and the two semi-axes.
     let origin = Point3::new(0.0, 0.0, 0.0);
     let major_end = Point3::new(2.0, 0.0, 0.0);
     let minor_end = Point3::new(0.0, 1.0, 0.0);
@@ -122,7 +120,6 @@ fn an_elliptical_arc_closes_a_spatial_profile_loop() {
     assert_eq!(profile.boundary.len(), 3);
 }
 
-/// The profiles of `curves`, which are named in order.
 fn profiles_of(curves: &[SpatialSketchGeometry]) -> Vec<SpatialSketchProfile> {
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-profile#sketch").unwrap();
     let entities = curves

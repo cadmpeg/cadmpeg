@@ -32,7 +32,6 @@ fn malformed(what: &str) -> StopReason {
     StopReason::Malformed(what.into())
 }
 
-/// The bytes of a ZIP, charged to a scan.
 struct ScanBytes<'a, 'b> {
     reader: ScanReader<'a, 'b>,
     start: usize,
@@ -52,7 +51,6 @@ impl<'a, 'b> ScanBytes<'a, 'b> {
         }
     }
 
-    /// The `length` bytes at `start`, from the first byte of the ZIP.
     fn take(&mut self, start: u64, length: usize) -> Result<&'a [u8], StopReason> {
         let at = usize::try_from(start)
             .ok()
@@ -78,7 +76,6 @@ impl ZipBytes for ScanBytes<'_, '_> {
     }
 }
 
-/// The members that a directory lists.
 struct Directory {
     /// Offset of the first central header.
     start: u64,
@@ -103,7 +100,6 @@ impl<'a, 'b> ScanZip<'a, 'b> {
     ) -> Result<Self, StopReason> {
         budget.check()?;
         let mut bytes = ScanBytes::new(source, budget, physical);
-        // Most ZIP files have no comment, so their last bytes are the end record.
         let (start, tail) = bytes.tail(zip64_locator::LEN + end_record::LEN)?;
         let (mut ends, mut records) = candidates(tail, start);
         ends.retain(|end| end.end + u64_from_index(end_record::LEN) == bytes.length);
@@ -226,8 +222,6 @@ impl<'a, 'b> ScanZip<'a, 'b> {
 }
 
 impl Directory {
-    /// Reads the directory of `claim`, after admitting the storage of its
-    /// members.
     fn read(
         bytes: &mut ScanBytes<'_, '_>,
         budget: &ScanBudget<'_>,
@@ -294,8 +288,6 @@ impl Directory {
         })
     }
 
-    /// The start and the end of the entries of `claim`, which start at `start`
-    /// unless a signature follows them.
     fn extent(
         bytes: &mut ScanBytes<'_, '_>,
         claim: &DirectoryClaim,
@@ -304,8 +296,6 @@ impl Directory {
         if claim.entries == 0 || bytes.take(start, 4)? == b"PK\x01\x02" {
             return Ok((start, claim.end));
         }
-        // The signature has a length of its own, so a search for it reads 64 KiB.
-        // A scan reads it only where the stated position puts it.
         let signature = claim.position.checked_add(claim.size);
         if let Some(at) = signature.filter(|at| *at < claim.end) {
             let length = directory_signature_len(bytes.take(at, digital_signature::LEN)?);

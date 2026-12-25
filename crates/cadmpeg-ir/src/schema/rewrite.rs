@@ -22,12 +22,9 @@ pub fn identities<T: RewriteIdentities>(
     rewritten
 }
 
-/// Fewest records of one arena that worker threads rewrite.
 const PARALLEL_RECORDS: usize = 256;
-/// Fewest and most records that one task rewrites.
 const TASK_RECORDS: [usize; 2] = [128, 2048];
 
-/// The records of one task, before or after their rewrite.
 enum Task<T> {
     Waiting(Vec<T>),
     Finished(Result<Vec<T>, CodecError>),

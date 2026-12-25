@@ -43,7 +43,6 @@ impl RecordPayload for StylePayload {
     const KIND: &'static str = "sheet-metal-style";
 }
 
-/// The count of raw words between the option and the transition form.
 const fn values_len(version: u8) -> usize {
     match version {
         17..=19 => 8,

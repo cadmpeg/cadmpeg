@@ -18,8 +18,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) type SketchPoint = (f64, f64);
 
-/// A rectangle of 4 by 3, its divider, and a line across the part left of the
-/// divider that no ring names.
 pub(super) const SEGMENTS: [(u64, SketchPoint, SketchPoint); 6] = [
     (103, (0.0, 0.0), (4.0, 0.0)),
     (106, (4.0, 0.0), (4.0, 3.0)),
@@ -29,11 +27,8 @@ pub(super) const SEGMENTS: [(u64, SketchPoint, SketchPoint); 6] = [
     (118, (0.0, 1.5), (2.0, 1.5)),
 ];
 
-/// A member of a stored ring: its curve, its traversal flag, its piece, and the
-/// number of pieces of its curve.
 pub(super) type Member = (u64, u32, [u32; 2]);
 
-/// The curves around the part left of the divider.
 const LEFT_PART: [Member; 4] = [
     (103, 0, [1, 2]),
     (115, 0, [1, 1]),
@@ -41,8 +36,6 @@ const LEFT_PART: [Member; 4] = [
     (112, 0, [1, 1]),
 ];
 
-/// The scope stores `ring` for two regions, so no reading of one exterior ring
-/// in the complete Sketch takes it.
 fn scope(ring: &[Member]) -> DesignParameterScope {
     let members = ring
         .iter()
@@ -92,16 +85,12 @@ fn scope(ring: &[Member]) -> DesignParameterScope {
     scope
 }
 
-/// The bound profile and its losses.
 pub(super) struct Bound {
     pub(super) profile: ProfileRef,
     pub(super) inferred: bool,
     pub(super) losses: Vec<LossNote>,
 }
 
-/// Bind an Extrude that stores `ring` in a Sketch of `shapes`, of which
-/// `profile` is the profile loop. With `cap` the state after it has a cap on
-/// the left half of a rectangle of 4 by 3.
 pub(super) fn bind(
     shapes: &[(u64, SketchGeometry)],
     profile: &[u64],
@@ -202,8 +191,6 @@ pub(super) fn line(start: SketchPoint, end: SketchPoint) -> SketchGeometry {
     SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
 }
 
-/// The rings state the picked area, so the cap does not divide it and adds no
-/// assumption.
 #[test]
 fn a_closed_ring_comes_before_the_cap_of_the_state_after_it() {
     let shapes = SEGMENTS.map(|(id, start, end)| (id, line(start, end)));

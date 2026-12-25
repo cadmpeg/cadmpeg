@@ -9,7 +9,6 @@ use cadmpeg_test_support::model::bilinear_surface;
 use super::*;
 use crate::xt::emitted::project::tests::test_nurbs_curve;
 
-/// The fit sampler's smallest test parameter domain.
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
 
 fn with_test_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
@@ -49,8 +48,6 @@ fn test_nurbs_surface(
     .expect("valid test NURBS surface")
 }
 
-/// The one affine line pcurve of the ruling through `point` along
-/// `direction`.
 #[track_caller]
 fn ruled_line_pcurve(
     surface: &NurbsSurface,
@@ -163,7 +160,6 @@ fn interior_linear_axis_rational_nurbs_isocurve_has_exact_pcurve() {
     assert!(direction.v.abs() < 1.0e-12);
 }
 
-/// The unit span of `curve` is the isocurve of `surface` at `u = 0.5`.
 #[track_caller]
 fn assert_clamped_curve_is_isocurve(
     ctx: &DecodeContext<'_>,
@@ -491,7 +487,6 @@ fn degree_one_nurbs_cache_pcurve_continues_across_a_periodic_seam() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("test context");
-    // A closed ring in v whose seam at v = 0 lies inside the flat side x = 1.
     let ring = [(1.0, 0.0), (1.0, 1.0), (-1.0, 0.0), (1.0, -1.0), (1.0, 0.0)];
     let rows = [0.0, 1.0].map(|z| {
         ring.map(|(x, y)| cadmpeg_ir::math::Point3::new(x, y, z))
@@ -596,11 +591,8 @@ fn numerical_0922_wide_domain_keeps_distinct_roots() {
     ));
 }
 
-/// Model-space distance within which a derived pcurve reproduces its edge.
 const PCURVE_REPRODUCTION_TOLERANCE_MM: f64 = 1e-9;
 
-/// Asserts that the surface image of `pcurve` equals `curve` at evenly spaced
-/// edge parameters of `range`.
 fn assert_pcurve_reproduces_curve(
     ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
@@ -638,8 +630,6 @@ fn exact_line(
     }
 }
 
-/// The edge pcurve of `curve` on `surface` over `range` is an exact line that
-/// reproduces the curve.
 #[track_caller]
 fn assert_isocurve_pcurve_reproduces_curve(
     surface: &NurbsSurface,
@@ -814,8 +804,6 @@ fn pcurve_vertex_miss_pairs_the_ends_with_the_nearer_vertex_order() {
         )
         .expect("degree-one pcurve"),
     };
-    // The vertices run against the pcurve; the end vertex is 1e-3 mm off
-    // the surface image of the pcurve start.
     let vertices = [Point3::new(7.0, 6.0, 0.0), Point3::new(2.0, 3.0, 1.0e-3)];
     let miss = with_test_context(|ctx| {
         super::pcurve_vertex_miss(ctx, &surface, &pcurve, [0.0, 1.0], vertices)

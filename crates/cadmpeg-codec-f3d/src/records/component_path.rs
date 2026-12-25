@@ -21,7 +21,6 @@ const EPS_PATH_ORTHONORMAL: f64 = 1.0e-8;
 pub(crate) struct ComponentPathTransform(DesignAffineTransform);
 
 impl ComponentPathTransform {
-    /// Four row-major rows.
     pub(crate) fn rows(self) -> [[f64; 4]; 4] {
         self.0.rows()
     }

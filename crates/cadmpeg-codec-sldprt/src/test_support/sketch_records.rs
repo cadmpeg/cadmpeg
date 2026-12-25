@@ -6,8 +6,6 @@ use crate::layout::current_terminal_relation_carrier as terminal;
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks};
 use crate::test_support::put_class_declaration;
 
-/// The marker `id` of the feature `feature` in the lane `"lane"`, at `ordinal`
-/// and `offset`, with state value `1`.
 pub(crate) fn lane_marker(
     id: &str,
     feature: &str,
@@ -23,8 +21,6 @@ pub(crate) fn lane_marker(
     marker
 }
 
-/// The marker `id` of the feature `feature` in the lane `"lane"`, with no
-/// state value and no links.
 pub(crate) fn unstated_marker(
     id: &str,
     feature: &str,
@@ -38,8 +34,6 @@ pub(crate) fn unstated_marker(
     marker
 }
 
-/// Appends a point record with the +17 value `code` at `u`, `v` and returns its
-/// offset.
 pub(crate) fn coded_point_record(out: &mut Vec<u8>, code: u32, u: f64, v: f64) -> usize {
     let at = out.len();
     coded_record_head(out, code, 4);
@@ -52,7 +46,6 @@ pub(crate) fn coded_point_record(out: &mut Vec<u8>, code: u32, u: f64, v: f64) -
     at
 }
 
-/// The marker links of selector `selector`, one to each `(local_id, entity_ref)`.
 pub(crate) fn marker_links(selector: u16, links: &[(u16, &str)]) -> Option<SketchInputLinks> {
     SketchInputLinks::new(
         selector,
@@ -66,30 +59,24 @@ pub(crate) fn marker_links(selector: u16, links: &[(u16, &str)]) -> Option<Sketc
     )
 }
 
-/// Writes the head of a sketch marker record at `at`: `marker`, eight `ff`
-/// bytes and the f32 `-1`.
 pub(crate) fn put_marker_head(payload: &mut [u8], at: usize, marker: &[u8]) {
     payload[at..at + marker.len()].copy_from_slice(marker);
     payload[at + 5..at + 13].fill(0xff);
     payload[at + 13..at + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
 }
 
-/// A zeroed payload of `len` bytes that opens with [`put_marker_head`].
 pub(crate) fn marker_payload(marker: &[u8], len: usize) -> Vec<u8> {
     let mut payload = vec![0; len];
     put_marker_head(&mut payload, 0, marker);
     payload
 }
 
-/// Writes a coordinate record at `at`: the tag `1e 00`, then u and v as f64.
 pub(crate) fn put_marker_point(payload: &mut [u8], at: usize, [u, v]: [f64; 2]) {
     payload[at..at + 2].copy_from_slice(&[0x1e, 0x00]);
     payload[at + 2..at + 10].copy_from_slice(&u.to_le_bytes());
     payload[at + 10..at + 18].copy_from_slice(&v.to_le_bytes());
 }
 
-/// Writes a spatial coordinate record at `at`: the tag `0e 00`, then x, y and z
-/// as f64.
 pub(crate) fn put_spatial_point(payload: &mut [u8], at: usize, coordinates: [f64; 3]) {
     payload[at..at + 2].copy_from_slice(&[0x0e, 0x00]);
     for (index, value) in coordinates.into_iter().enumerate() {
@@ -98,8 +85,6 @@ pub(crate) fn put_spatial_point(payload: &mut [u8], at: usize, coordinates: [f64
     }
 }
 
-/// Writes an operand link cell at `at`: the u16 `tag`, the u16 `local_id`, then
-/// four `ff` bytes.
 pub(crate) fn put_link_cell(payload: &mut [u8], at: usize, tag: u16, local_id: u16) {
     payload[at..at + 2].copy_from_slice(&tag.to_le_bytes());
     payload[at + 2..at + 4].copy_from_slice(&local_id.to_le_bytes());
@@ -124,7 +109,6 @@ pub(crate) fn coded_record_head(out: &mut Vec<u8>, code: u32, selector: u16) {
     out.extend_from_slice(&[0; 8]);
 }
 
-/// [`coded_record_head`] with code `1` and selector `4`.
 pub(crate) fn sketch_record_head(out: &mut Vec<u8>) {
     coded_record_head(out, 1, 4);
 }
@@ -186,15 +170,9 @@ pub(crate) fn spline_record(
 
 /// Where a record writes its u16 state.
 const STATE: usize = 29;
-/// Where a record writes its u16 selector.
 const SELECTOR: usize = 37;
-/// The selector bit of a construction curve.
 const SELECTOR_CONSTRUCTION_BIT: u16 = 8;
 
-/// A lane payload holding one `sgSketch` object with point records at
-/// `points` (metres) and curve records `(start, end, selector)` that are
-/// lines, each of state `1`, or `0` for a construction line. Returns the
-/// payload and the record offsets.
 pub(crate) fn framed_line_sketch(
     points: &[[f64; 2]],
     lines: &[(u16, u16, u16)],
@@ -209,8 +187,6 @@ pub(crate) fn framed_line_sketch(
     framed_line_sketch_with_states(points, &lines)
 }
 
-/// [`framed_line_sketch`] with curve records `(start, end, selector, state)`.
-/// The u32 after a record's endpoint indices repeats its state.
 pub(crate) fn framed_line_sketch_with_states(
     points: &[[f64; 2]],
     lines: &[(u16, u16, u16, u16)],
@@ -249,7 +225,6 @@ pub(crate) fn framed_line_sketch_with_states(
     (payload, point_offsets, line_offsets)
 }
 
-/// A component edge and its named handle tail. Returns the bytes and the component end.
 pub(crate) fn named_edge_reference(
     version: u32,
     short: bool,
@@ -278,7 +253,6 @@ pub(crate) fn named_edge_reference(
     (out, component_end)
 }
 
-/// A linear sketch-pattern direction, its optional word, and a counted member list.
 pub(crate) fn linear_sketch_pattern(
     version: u32,
     tail_word: bool,
@@ -344,8 +318,6 @@ pub(crate) enum ShorterHead {
     Bytes42,
 }
 
-/// A shorter record head with kind `kind` at +13, state `state` at +25 and
-/// selector `selector` at +29 (48-byte head) or +31 (42-byte head).
 pub(crate) fn shorter_record_head(
     out: &mut Vec<u8>,
     form: ShorterHead,
@@ -375,15 +347,12 @@ pub(crate) fn shorter_record_head(
     }
 }
 
-/// The 14-byte `sgSketch` header before `count` point records.
 pub(crate) fn sgsketch_header(out: &mut Vec<u8>, count: u32) {
     out.extend_from_slice(&count.to_le_bytes());
     out.extend_from_slice(&[0; 6]);
     out.extend_from_slice(&1u32.to_le_bytes());
 }
 
-/// A point record of point type `0` at `[u, v]` metres after a shorter head of
-/// kind `kind` and selector `selector`. Returns its offset.
 pub(crate) fn shorter_point_record(
     out: &mut Vec<u8>,
     form: ShorterHead,
@@ -402,10 +371,6 @@ pub(crate) fn shorter_point_record(
     at
 }
 
-/// A line record of kind `2` and state `1` between the point records at
-/// `indices`. After the 48-byte head its curve type `0` follows its f64 `-1`;
-/// after the 42-byte head no curve type stands there, and the u16 `tail`
-/// opens the ten bytes that end the record. Returns its offset.
 pub(crate) fn shorter_line_record(
     out: &mut Vec<u8>,
     form: ShorterHead,
@@ -427,9 +392,6 @@ pub(crate) fn shorter_line_record(
     at
 }
 
-/// A counterclockwise arc record of kind `1`, state `1` and selector `4` from
-/// the point record at `indices[0]` to `indices[1]` about `center`; a full
-/// circle when the two are equal. Returns its offset.
 pub(crate) fn shorter_arc_record(
     out: &mut Vec<u8>,
     form: ShorterHead,
@@ -451,8 +413,6 @@ pub(crate) fn shorter_arc_record(
     at
 }
 
-/// A current terminal relation carrier of the sketch marker `marker`, followed
-/// by its `sgCircleDim` class declaration.
 pub(crate) fn current_terminal_relation_payload(marker: &[u8]) -> Vec<u8> {
     const CLASS: &str = "sgCircleDim";
     let mut payload = vec![0; terminal::LEN];

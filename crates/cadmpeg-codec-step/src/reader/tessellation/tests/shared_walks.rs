@@ -13,9 +13,6 @@ use crate::loss::StepLossCode;
 
 const LEAF: &str = "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n#2=TRIANGULATED_SURFACE_SET('',#1,3,$,$,((1,2,3)));\n#90=DIRECTION('',(0.,0.,1.));\n#91=DIRECTION('',(1.,0.,0.));\n";
 
-/// Nested sets in which level `k` holds the level below once in place and
-/// once moved by `2^k` along x, so the leaf `#2` is reached through
-/// `2^levels - 1` distinct placements and once unmoved.
 fn repositioned_levels(levels: u32) -> String {
     let mut records = String::from(LEAF);
     let mut below = 2;

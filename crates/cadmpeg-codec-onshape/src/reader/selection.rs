@@ -4,20 +4,17 @@
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::TrimmedUse;
 
-/// Curves or points of one sketch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Entities {
     pub(super) sketch: SketchId,
     pub(super) entities: Vec<SketchEntityId>,
 }
 
-/// Faces or edges of a stored state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Picked {
     pub(super) ids: Vec<String>,
 }
 
-/// The profile of a feature.
 #[derive(Debug, Clone)]
 pub(super) enum Profile {
     Sketch(SketchId),
@@ -29,7 +26,6 @@ pub(super) enum Profile {
     },
 }
 
-/// A region of a sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct TrimmedRegion {
     pub(super) outer: Vec<RingUse>,
@@ -56,11 +52,9 @@ impl<'a> From<&'a RingUse> for TrimmedUse<'a> {
     }
 }
 
-/// A line in model space, in millimetres.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Axis {
     pub(super) origin: [f64; 3],
     pub(super) direction: [f64; 3],
-    /// The sketch line it is read from.
     pub(super) line: Option<(SketchId, SketchEntityId)>,
 }

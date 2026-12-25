@@ -98,8 +98,6 @@ mod tests {
     use super::resource_limit_at;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 
-    /// The refusal of the entity charge `target` that `charge` makes in a new
-    /// session, under the ceilings that `resource_limit_at` tries.
     fn refuse_entity_target(
         mut charge: impl FnMut(&DecodeContext<'_>) -> Result<(), cadmpeg_core::CodecError>,
     ) -> cadmpeg_core::CodecError {

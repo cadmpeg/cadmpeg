@@ -41,7 +41,6 @@ use structure::{Component, DocumentLink, Instance, Placement, Structure, Texts};
 
 const DOCUMENT_EXTENSIONS: [&str; 4] = [".catpart", ".catproduct", ".catshape", ".cgr"];
 
-/// What a product document contributed to the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProductAdmission {
     /// The document states no product structure that this decode reads.
@@ -50,7 +49,6 @@ pub(crate) enum ProductAdmission {
     Transferred(ProductLosses),
 }
 
-/// What a transferred product structure leaves out or assumes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProductLosses {
     placements: PlacementLosses,
@@ -68,8 +66,6 @@ pub(crate) struct ProductLosses {
     connections: ConnectionLosses,
 }
 
-/// How many connections, and elements of connections, do not transfer as the
-/// document states them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct ConnectionLosses {
     /// Stored constraints between components that were not transferred.
@@ -163,7 +159,6 @@ struct PlacementLosses {
     unread_contextual: u64,
 }
 
-/// Add the non-part, instance, and placement losses of `admission`.
 pub(crate) fn record_losses(
     losses: &mut Vec<LossNote>,
     admission: ProductAdmission,
@@ -255,8 +250,6 @@ pub(crate) fn record_losses(
     }
 }
 
-/// The containers of a product whose graphs or runs this decode reads, and the
-/// container of the standard views, which each document has.
 const READ_CONTAINERS: [&str; 6] = [
     "CATProdCont",
     "CATMechProdCont",
@@ -265,11 +258,8 @@ const READ_CONTAINERS: [&str; 6] = [
     "CATMaterialCont",
     "CameraStartupContainer",
 ];
-/// The records of a container without data: its root and one empty list.
 const EMPTY_CONTAINER: usize = 2;
 
-/// The loss of the data that other applications store in the containers of a
-/// product.
 pub(crate) fn application_data_loss(native: &CatiaNative) -> Option<LossNote> {
     let graphs = native
         .object_graphs
@@ -297,8 +287,6 @@ pub(crate) fn application_data_loss(native: &CatiaNative) -> Option<LossNote> {
     })
 }
 
-/// What the product structure of `data` leaves out or assumes, without a
-/// decode of the model.
 pub(crate) fn admission(
     ctx: &DecodeContext<'_>,
     kind: V5DocumentKind,
@@ -324,7 +312,6 @@ pub(crate) fn admission(
         .map_or(ProductAdmission::NotTransferred, admitted))
 }
 
-/// The structure that a product document stores.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     kind: V5DocumentKind,
@@ -338,7 +325,6 @@ pub(crate) fn read(
     graph::read(ctx, data, named, displays)
 }
 
-/// Transfer `structure` into `ir`.
 pub(crate) fn apply(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -412,7 +398,6 @@ fn occurrence_id(instance: u32) -> OccurrenceId {
     )
 }
 
-/// The identity of the product definition that the record `entity_id` stores.
 fn definition_id(
     structure: &Structure,
     root: &ProductDefinitionId,
@@ -431,14 +416,11 @@ fn definition_id(
     )
 }
 
-/// The object that a product record gives a color.
 pub(crate) struct ColorTarget {
     pub(crate) target: InstanceTarget<AppearanceTarget>,
-    /// The content of the object can have colors of its own in the product.
     pub(crate) ordered: bool,
 }
 
-/// The objects of the records of one product graph.
 pub(crate) struct ColorTargets<'s> {
     graph: &'s str,
     targets: HashMap<u32, ColorTarget>,
@@ -447,8 +429,6 @@ pub(crate) struct ColorTargets<'s> {
 }
 
 impl<'s> ColorTargets<'s> {
-    /// The occurrences and the definitions of `structure`, whose first
-    /// definition is `root`. `None` for a legacy run.
     pub(crate) fn of(structure: &'s Structure, root: &ProductDefinitionId) -> Option<Self> {
         let graph = structure.graph()?;
         let mut targets = HashMap::new();
@@ -496,8 +476,6 @@ impl<'s> ColorTargets<'s> {
         })
     }
 
-    /// Whether the record is an instance inside a component of another
-    /// document, which no object of this document stands for.
     pub(crate) fn is_inner(&self, graph: &str, entity_id: u32) -> bool {
         graph == self.graph && self.inner.contains(&entity_id)
     }
@@ -509,8 +487,6 @@ impl<'s> ColorTargets<'s> {
     }
 }
 
-/// Write `structure` below the root definition of `ir`. The result is the
-/// product definition of each stored definition.
 fn emit(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -598,8 +574,6 @@ fn state_texts(definition: &mut ProductDefinition, texts: &Texts) {
         }));
 }
 
-/// What the graph states for one place of the instances inside a component, by
-/// the outermost instance.
 fn overrides(
     ctx: &DecodeContext<'_>,
     structure: &Structure,
@@ -647,10 +621,6 @@ fn emit_attributes(
     Ok(())
 }
 
-/// One definition for each component that is not stored in the document.
-///
-/// Instances of one component can record different part numbers. The last
-/// inserted instance recorded the latest one.
 fn emit_documents<'s>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -726,8 +696,6 @@ fn emit_documents<'s>(
     Ok((ids, assumed_paths))
 }
 
-/// The document identity and the time in hexadecimal. Copies of one document
-/// keep its identity and differ in the time.
 fn document_id(link: &DocumentLink) -> String {
     let document = link
         .document

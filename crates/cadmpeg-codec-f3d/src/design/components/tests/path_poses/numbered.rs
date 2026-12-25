@@ -11,7 +11,6 @@ const LEAF_NUMBER: u32 = 3;
 const UNKNOWN_NUMBER: u32 = 9;
 const SECOND_MODULE: u64 = 400;
 
-/// `path` with a closing run of no reference and `numbers`.
 pub(super) fn numbered_frame(path: DesignComponentPath, numbers: &[u32]) -> DesignComponentPath {
     let (mut path, count_at) = closing_frame(path, &[]);
     let mut run = vec![3];
@@ -31,7 +30,6 @@ pub(super) fn numbered_frame(path: DesignComponentPath, numbers: &[u32]) -> Desi
     path
 }
 
-/// [`fixture`] with one module and the numbers of its occurrences.
 pub(super) fn numbered_fixture() -> (
     Vec<DesignComponentOccurrence>,
     BTreeMap<String, StreamComponents>,
@@ -219,10 +217,8 @@ fn a_pose_with_a_superseded_chain_of_numbers_is_marked_and_passes_validation() {
     };
     let mut numbered = |numbers: &[u32]| state(numbered_frame(path(900, &elements, rows), numbers));
     assert_eq!(numbered(&[MODULE_NUMBER, SECOND_NUMBER]), (true, true));
-    // The path does not show which occurrence a number names.
     assert_eq!(numbered(&[SECOND_NUMBER]), (false, true));
     assert_eq!(numbered(&[UNKNOWN_NUMBER]), (false, true));
-    // Neither an empty run nor a run to another occurrence is a chain of the pose.
     assert_eq!(numbered(&[]), (false, false));
     let referenced = closing_frame(path(900, &elements, rows), &[MODULE]).0;
     assert_eq!(state(referenced), (false, false));

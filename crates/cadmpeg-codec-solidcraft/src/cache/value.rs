@@ -14,41 +14,26 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use serde_json::{Map, Number, Value};
 
-/// The signature of a native B-rep body slice.
 pub(super) const SIGNATURE: &[u8; 8] = b"SCBREP05";
-/// Deepest nesting of one slice.
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 48;
-/// Most values in one slice.
 // resource-cap: MAX_VALUES = 2
 const MAX_VALUES: usize = 20_000_000;
-/// Most entries in one collection.
 // resource-cap: MAX_ITEMS = 2
 const MAX_ITEMS: usize = 1_000_000;
-/// Most bytes in one string.
 // resource-cap: MAX_STRING = 2
 const MAX_STRING: usize = 1 << 20;
 
-/// Tag: null.
 const TAG_NULL: u8 = 0;
-/// Tag: false.
 const TAG_FALSE: u8 = 1;
-/// Tag: true.
 const TAG_TRUE: u8 = 2;
-/// Tag: signed 64-bit integer.
 const TAG_SIGNED: u8 = 3;
-/// Tag: unsigned 64-bit integer.
 const TAG_UNSIGNED: u8 = 4;
-/// Tag: binary64.
 const TAG_FLOAT: u8 = 5;
-/// Tag: UTF-8 string.
 const TAG_STRING: u8 = 6;
-/// Tag: array.
 const TAG_ARRAY: u8 = 7;
-/// Tag: object.
 const TAG_OBJECT: u8 = 8;
 
-/// Reads the tagged value of a body slice that starts with [`SIGNATURE`].
 pub(super) fn read(slice: View<'_>) -> Result<Value, CodecError> {
     let mut view = slice;
     if view.take(SIGNATURE.len()) != Some(SIGNATURE.as_slice()) {
@@ -80,8 +65,6 @@ impl Reader<'_> {
         let length = self.view.u32_le().ok_or_else(truncated)?;
         let length = usize::try_from(length)
             .map_err(|_| CodecError::malformed(format_args!("body slice {what} length")))?;
-        // Every entry takes at least one byte, so a count past the bytes left
-        // is refused before anything is allocated for it.
         if length > limit || length > self.view.remaining() {
             return Err(CodecError::malformed(format_args!(
                 "body slice {what} of {length} entries exceeds its limit or the slice"

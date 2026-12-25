@@ -28,8 +28,6 @@ pub(super) fn datum(element: DatumElement, native_options: NativeOptions) -> Fea
     }))
 }
 
-/// An origin plane's construction: one `Coincident` input on the matching
-/// principal plane.
 pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, CodecError> {
     let pick = Picked::new(PickTarget::Principal {
         entity: match plane {
@@ -68,7 +66,6 @@ const fn construction<K: ConstructionKind>(
     }
 }
 
-/// State `definition` as the construction of `element`.
 pub(super) fn define(
     element: &mut DatumElement,
     definition: &Definition,
@@ -87,7 +84,6 @@ pub(super) fn define(
     Ok(())
 }
 
-/// State `definition` as the construction of the line `curve`.
 pub(super) fn define_line(
     curve: &mut CurveDefinition,
     definition: &Definition,
@@ -99,8 +95,6 @@ pub(super) fn define_line(
     }
 }
 
-/// State the inputs and the value of `definition` in `target`, which stays as
-/// it is where the definition states neither.
 fn fill<K: ConstructionKind>(
     target: &mut Construction<K>,
     definition: &Definition,
@@ -150,7 +144,6 @@ fn reference(stated: &Reference, reach: Reach<'_>) -> Result<InputReference, Cod
     })
 }
 
-/// The input that lays a sketch on `support`.
 pub(super) fn on_support(
     support: &Target,
     reach: Reach<'_>,

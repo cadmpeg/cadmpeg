@@ -17,7 +17,6 @@ use super::{curves, PlannedView, Writer};
 use crate::geometry;
 use crate::writer::{refs, string, Emitter, Ref};
 
-/// The classes that `camera_model_d3_with_hlhsr` removes.
 const HIDDEN: [EdgeClass; 4] = [
     EdgeClass::HiddenHard,
     EdgeClass::HiddenSmooth,
@@ -25,7 +24,6 @@ const HIDDEN: [EdgeClass; 4] = [
     EdgeClass::HiddenIso,
 ];
 
-/// The name of a camera whose model point at the view origin is made up.
 const ORIGIN_ASSUMED: &str = "origin assumed";
 
 const NO_AXES: &str = "its camera, of which the document does not state the axes";
@@ -35,7 +33,6 @@ const NO_EXTENT: &str = "its camera; the extent of what it shows is not known";
 const NO_SCALE: &str = "its camera; the document does not state its scale";
 const NO_PLANE: &str = "its camera; the document does not state the plane of its section";
 
-/// What a camera shows.
 enum Shown<'a> {
     /// All that a product, or a document with none, holds.
     Whole(Option<&'a ProductDefinition>),
@@ -43,7 +40,6 @@ enum Shown<'a> {
     Bodies(BTreeSet<&'a str>),
 }
 
-/// The part of the view frame that a camera shows.
 struct Window {
     /// The model point at the origin of the view frame.
     origin: Point3,
@@ -55,11 +51,9 @@ struct Window {
     heights: Option<[f64; 2]>,
 }
 
-/// A section plane: a point on it, and the side that is kept.
 type Plane = (Point3, UnitVector3);
 
 impl<'a> Writer<'_, 'a> {
-    /// The image of a view's camera, or what the view is written without.
     pub(super) fn camera(
         &mut self,
         planned: &PlannedView<'a>,
@@ -143,7 +137,6 @@ impl<'a> Writer<'_, 'a> {
         ))
     }
 
-    /// The shape representation of a product.
     fn representation(&self, definition: Option<&ProductDefinition>) -> Option<Ref> {
         let shape = match definition {
             Some(definition) => self
@@ -156,8 +149,6 @@ impl<'a> Writer<'_, 'a> {
         self.b.shape_representations.get(&shape?).copied()
     }
 
-    /// A shape representation of `bodies`. It is in no relationship to the
-    /// product, which holds the same items.
     fn bodies_alone(&mut self, bodies: &BTreeSet<&'a str>) -> Ref {
         let items = bodies
             .iter()
@@ -251,8 +242,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// What a view shows: its own entries, or those of its group, or those of
-    /// the view that it is derived from.
     fn shows(
         &self,
         planned: &PlannedView<'a>,
@@ -279,8 +268,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The definition in whose coordinates the entries of `shows` are: the one
-    /// that they name, and otherwise the root.
     fn definition(&self, shows: &[InstanceTarget<PmiTarget>]) -> Option<&'a ProductDefinition> {
         let mut named = shows.iter().map(|shown| self.contexts.of_target(shown));
         let first = named.next().flatten();
@@ -290,8 +277,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// What `shows` names, where its items are in the shape representation of
-    /// one product. An occurrence, and what is in one, has none there.
     fn shown(&self, shows: &'a [InstanceTarget<PmiTarget>]) -> Option<Shown<'a>> {
         let definition = self.definition(shows);
         let product = definition.filter(|_| !self.b.definition_shapes.is_empty());
@@ -342,22 +327,17 @@ impl<'a> Writer<'_, 'a> {
     }
 }
 
-/// The plane of a section, where the view is one.
 fn section_plane(view: &View) -> Result<Option<Plane>, &'static str> {
     let Some(ViewDerivation::Section { origin, normal, .. }) = &view.derivation else {
         return Ok(None);
     };
     let plane = (*origin).zip(*normal).and_then(|(origin, removed)| {
-        // The clipping keeps the side that its normal points to.
         let kept = Vector3::from(*removed.as_raw()).unit()?.scale(-1.0);
         Some((origin.get(), UnitVector3::new(kept)?))
     });
     plane.map(Some).ok_or(NO_PLANE)
 }
 
-/// The part of the view frame that holds what the view shows. A model point at
-/// the origin that the document does not state is the centre of what the view
-/// shows.
 fn window(
     planned: &PlannedView<'_>,
     axes: [Vector3; 3],
@@ -395,7 +375,6 @@ fn window(
     };
     let extents = bounds.map(|bounds| bounds.hull.along(origin, axes));
     let heights = extents.map(|[_, _, heights]| heights);
-    // What is nearer to the eye than the view plane is drawn larger.
     let nearer = match (view.perspective, heights) {
         (Some(eye), Some([_, high])) if high > 0.0 && high < eye.get() => {
             eye.get() / (eye.get() - high)
@@ -412,7 +391,6 @@ fn window(
             half[1].max(reach(y) * nearer),
         ];
     }
-    // A window has an extent along both axes.
     let least = half[0].max(half[1]);
     let half = half.map(|half| if half > 0.0 { half } else { least });
     (least > 0.0 && least.is_finite()).then_some(Window {
@@ -423,7 +401,6 @@ fn window(
     })
 }
 
-/// The name, the extents and the placement of a box of twice the half extents.
 fn planar_box(across: f64, up: f64, corner: Ref) -> String {
     format!(
         "'',{},{},{corner}",

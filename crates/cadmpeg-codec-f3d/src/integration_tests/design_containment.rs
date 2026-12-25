@@ -29,7 +29,6 @@ fn unread_design_form() -> CodecError {
     CodecError::NotImplemented("injected design-intent form".into())
 }
 
-/// Whether `loss` reports dropped design intent, for either cause.
 fn design_intent_dropped(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     loss.code == F3dLossCode::DesignIntentUnreadable.kind()
         || loss.code == F3dLossCode::DesignIntentUndecoded.kind()
@@ -88,9 +87,6 @@ fn a_design_intent_failure_keeps_geometry_and_reports_one_error_loss() {
     assert_valid(&contained);
 }
 
-/// A design-intent failure gives up the history partition from where the
-/// history decode starts, the history preamble, as a failed history decode
-/// gives it up.
 #[test]
 fn a_design_intent_failure_gives_up_the_history_partition_from_its_preamble() {
     let smbh = synthetic_geometry_with_history_smbh();
@@ -240,7 +236,6 @@ fn a_bodyless_design_intent_failure_keeps_the_xref_product_structure() {
     assert_valid(&contained);
 }
 
-/// The count of `record.unreadable` losses in `result`'s report.
 fn unreadable_records(result: &EditableDecodeResult) -> usize {
     result
         .report()
@@ -259,9 +254,6 @@ fn native_findings(ir: &cadmpeg_ir::document::CadIr) -> Vec<String> {
     .collect()
 }
 
-/// A full decode whose design intent fails keeps the product scopes and
-/// owners that design intent binds. Its failure record tells native
-/// validation that the bindings are absent rather than broken.
 #[test]
 fn native_validation_skips_design_intent_links_after_a_contained_failure() {
     let source =
@@ -350,8 +342,6 @@ fn an_unread_configuration_keeps_timeline_sketches_and_geometry() {
 const SKETCH_CONSTRAINTS: &[u8] =
     include_bytes!("../../tests/golden/fixtures/design_sketch_constraints.f3d");
 
-/// The sketch-constraints archive plus a Design stream whose first primary
-/// record has an unreadable header and whose second is intact.
 fn with_unread_primary_header() -> Vec<u8> {
     use std::io::Write;
     let source = SKETCH_CONSTRAINTS.to_vec();
@@ -648,9 +638,6 @@ fn generated_feature_designs_give_up_no_record() {
     }
 }
 
-/// The sketch-constraints archive plus a secondary Design stream holding a
-/// failing `BodyReferenceTail` record (`record_index == 0`) that would abort
-/// phase-2 design-intent decoding unless converted to a per-record loss.
 fn with_failing_body_reference_tail_record() -> Vec<u8> {
     use std::io::Write;
     let source = SKETCH_CONSTRAINTS.to_vec();

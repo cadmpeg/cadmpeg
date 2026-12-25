@@ -17,7 +17,6 @@ use crate::records::topology::extrude_selection::{
 };
 use std::collections::HashSet;
 
-/// The face groups that end the extent.
 fn terminations(extent: DesignExtrudeExtent) -> usize {
     match extent {
         DesignExtrudeExtent::OneSidedToFace

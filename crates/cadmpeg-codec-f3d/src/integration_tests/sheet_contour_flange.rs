@@ -25,8 +25,6 @@ use crate::F3dCodec;
 const RULE_RADIUS_ASSUMED: &str = "feature.contour-rule-radius-assumed";
 const VECTOR_ASSUMED: &str = "feature.contour-owner-vector-direction-assumed";
 
-/// The native operation of `flange`, the options of its feature, and the codes
-/// of the losses.
 fn decode(
     version: u32,
     flange: ContourFlange,

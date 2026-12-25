@@ -95,8 +95,6 @@ fn decode(
         .expect("mesh archive")
 }
 
-/// Asserts the corners of the one triangle of a placed mesh, in the order that
-/// states its outside.
 fn assert_vertices(result: &cadmpeg_ir::DecodeResult, index: usize, expected: [[f64; 3]; 3]) {
     let meshes = &result.ir().model.tessellations;
     let is_source = |mesh: &&cadmpeg_ir::tessellation::Tessellation| {
@@ -581,8 +579,6 @@ fn a_link_to_a_mesh_places_after_the_mesh_occurrence() {
         &[],
     );
     let ir = result.ir();
-    // The mesh is in its object's frame (§6.7): the object's own appearance is
-    // an occurrence at its `Placement`.
     let own = ir
         .model
         .occurrences

@@ -34,8 +34,6 @@ fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
 }
 
 /// One rational pole in parameter space: its position and its weight.
-// A source states a raw position; a `PcurveNurbs` holds the admitted row,
-// whose position is a `FinitePoint2`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -47,8 +45,6 @@ pub struct WeightedPole2<P = Point2> {
 }
 
 /// The poles of a parameter-space NURBS curve.
-// A source states raw positions; a `PcurveNurbs` holds the admitted poles,
-// whose positions are `FinitePoint2` values.
 #[derive(
     Debug,
     Clone,
@@ -87,10 +83,6 @@ impl PcurveNurbsPoles {
         Ok(())
     }
 
-    /// Edit every pole position in place, keeping every accepted edit.
-    ///
-    /// A refusal leaves the lane partly edited, so the caller owns the copy
-    /// that states the prior positions.
     fn apply_points(
         &mut self,
         mut edit: impl FnMut(&mut Point2) -> Result<(), NurbsError>,
@@ -195,7 +187,6 @@ impl<P> PcurveNurbsPoles<P> {
         }
     }
 
-    /// Map every pole position in parameter order, keeping the weights.
     fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
@@ -1465,9 +1456,6 @@ pub enum PcurveGeometry {
 }
 
 /// One paired radial and axial pole of a polar parameter-space NURBS.
-// A source states raw values; a `PolarPcurveNurbs` holds the admitted row,
-// whose radial pole is a `FinitePoint2` and whose axial pole is a
-// `FiniteReal`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -1501,7 +1489,6 @@ pub struct WeightedPolarNurbsPole<P = Point2, S = f64> {
 }
 
 /// The poles of a polar parameter-space NURBS curve.
-// A source states raw values; a `PolarPcurveNurbs` holds the admitted poles.
 #[derive(
     Debug,
     Clone,
@@ -1595,8 +1582,6 @@ impl<P, S> PolarNurbsPoles<P, S> {
         }
     }
 
-    /// Map the radial and axial halves of every pole in parameter order,
-    /// keeping the weights.
     fn try_map_poles<Q, T, E>(
         self,
         mut pole: impl FnMut(P, S) -> Result<(Q, T), E>,
@@ -2233,13 +2218,6 @@ impl<'de> Deserialize<'de> for PcurveNurbs {
     }
 }
 
-/// The depth a new nesting carrier over `basis` would hold, or `None` when
-/// that is past [`MAX_GEOMETRY_NESTING`].
-///
-/// A pcurve nests through three wrappers rather than one: [`PlacedPcurve`],
-/// [`TrimmedPcurve`] and [`OffsetPcurve`] each hold one inline basis, and the
-/// admitted depth counts all three together. Each stores its own depth, so
-/// this reads one field.
 fn nesting_depth_over(basis: &PcurveGeometry) -> Option<usize> {
     basis
         .nesting_depth()
@@ -2356,7 +2334,6 @@ impl PcurveGeometry {
         }
     }
 
-    /// Nesting carriers enclosing the leaf of this carrier's inline chain.
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {
@@ -2788,7 +2765,6 @@ impl PcurveInlineForm {
         }
     }
 
-    /// Admit finite native UV components and a finite non-negative tolerance.
     pub(crate) fn try_new(
         wrapper_reversed: bool,
         native_tail_flags: [bool; 4],
@@ -2909,8 +2885,6 @@ impl PcurveGeneralForm {
         }
     }
 
-    /// Admit general metadata read from the wire, refusing a non-finite
-    /// endpoint and then a tolerance that is not finite and non-negative.
     pub(crate) fn try_new(
         wrapper_reversed: Option<bool>,
         parameter_range: Option<[f64; 2]>,
@@ -2943,7 +2917,6 @@ impl PcurveGeneralForm {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_support_surface, SurfaceId, "support_surface");
 cadmpeg_core::named_optional_field!(deserialize_uv_offset, [f64; 2], "uv_offset");
 cadmpeg_core::named_optional_field!(deserialize_wrapper_reversed, bool, "wrapper_reversed");

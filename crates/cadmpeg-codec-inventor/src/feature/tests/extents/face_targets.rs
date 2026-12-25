@@ -29,8 +29,6 @@ pub(super) fn native_face_targets(operation: &Operation) -> usize {
     )
 }
 
-/// Asserts that `feature` extrudes one side from its profile plane to the
-/// native face of `face`, which `source` selects.
 #[track_caller]
 pub(super) fn assert_native_face_termination(
     feature: &Operation,

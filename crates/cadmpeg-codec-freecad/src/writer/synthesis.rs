@@ -23,8 +23,6 @@ pub(super) fn dropped(losses: &mut Vec<LossNote>, id: &str, reason: &str) {
     );
 }
 
-/// Notes each text of `builder` that the document holds without its control
-/// characters.
 pub(super) fn note_shortened_texts(losses: &mut Vec<LossNote>, builder: &FcstdDocumentBuilder) {
     for (object, property) in builder.shortened_texts() {
         let id = format!("control characters in {object}.{property}");
@@ -144,7 +142,6 @@ pub(super) fn placement(
     Ok(())
 }
 
-/// A document constructed from neutral bodies and product structure.
 struct Synthesis {
     body: ExportBody,
     /// The document holds at least one body.
@@ -157,7 +154,6 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     synthesize(input).map(|written| written.body)
 }
 
-/// Writes a document of which `FreeCAD` can hold each body.
 pub(super) fn plan_every_body(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let written = synthesize(input)?;
     match written.first_refused {
@@ -166,9 +162,6 @@ pub(super) fn plan_every_body(input: EncodeInput<'_>) -> Result<ExportBody, Code
     }
 }
 
-/// Writes the evaluated bodies of a design whose history has no `FreeCAD`
-/// form for `reason`, and reports the history as lost. A document with no
-/// body that `FreeCAD` can hold keeps the refusal of its history.
 pub(super) fn plan_without_history(
     input: EncodeInput<'_>,
     reason: &str,

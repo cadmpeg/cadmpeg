@@ -11,7 +11,6 @@ use cadmpeg_ir::{CadIr, DecodeFailure};
 use crate::export::write_step;
 use crate::{StepCodec, StepSchema, StepWriteOptions};
 
-/// Write `ir` as `schema` under default options: the document and its report.
 #[track_caller]
 pub(crate) fn written_step(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
     let mut output = Vec::new();
@@ -19,7 +18,6 @@ pub(crate) fn written_step(ir: &CadIr, schema: StepSchema) -> (String, ExportRep
     (String::from_utf8(output).expect("utf8"), report)
 }
 
-/// Write `ir` as `schema`: the document and the losses of its report.
 #[track_caller]
 pub(crate) fn written_with_losses(ir: &CadIr, schema: StepSchema) -> (String, Vec<LossNote>) {
     let (output, report) = written_step(ir, schema);
@@ -40,7 +38,6 @@ pub(crate) fn export(ir: &CadIr) -> String {
     written_step(ir, StepSchema::Ap214).0
 }
 
-/// Decode one complete exchange structure under default options.
 #[track_caller]
 pub(crate) fn decode_source(source: impl AsRef<[u8]>) -> DecodeResult {
     StepCodec::default()
@@ -81,8 +78,6 @@ pub(crate) fn equivalent_seam_source() -> String {
         )
 }
 
-/// The text of `ir` written as `schema`, the export report, and the model that
-/// the text decodes to.
 #[track_caller]
 pub(crate) fn written_and_decoded(ir: &CadIr, schema: StepSchema) -> (String, ExportReport, CadIr) {
     let (text, report) = written_step(ir, schema);
@@ -90,8 +85,6 @@ pub(crate) fn written_and_decoded(ir: &CadIr, schema: StepSchema) -> (String, Ex
     (text, report, decoded)
 }
 
-/// The line and instance number of the first `entity` record of `source`, and
-/// the first instance number above every one that `source` uses.
 #[track_caller]
 pub(crate) fn written_record<'a>(source: &'a str, entity: &str) -> (&'a str, u64, u64) {
     fn instance(line: &str) -> Option<u64> {

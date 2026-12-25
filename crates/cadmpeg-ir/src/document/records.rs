@@ -24,37 +24,24 @@ use serde::Serialize;
 #[cfg(test)]
 mod tests;
 
-/// The fewest records an arena holds before its records render on workers.
 const PARALLEL_RECORDS: usize = 256;
 
-/// The most and the fewest records one worker renders into one chunk of
-/// text. An arena of few records splits into chunks of fewer records, so
-/// that a few large records do not render on one worker.
 const CHUNK_RECORDS: usize = 512;
 const MIN_CHUNK_RECORDS: usize = 4;
 
-/// Thresholds for arenas holding large per-record payloads (such as
-/// `design.evaluations` and `process.states`).
 const HEAVY_PARALLEL_RECORDS: usize = 4;
 const HEAVY_CHUNK_RECORDS: usize = 16;
 const HEAVY_MIN_CHUNK_RECORDS: usize = 1;
 
-/// Relative weight packed into one worker chunk.
 const STD_CHUNK_WEIGHT_LIMIT: usize = 2048;
 const HEAVY_CHUNK_WEIGHT_LIMIT: usize = 2048;
 
-/// Heavy records at or above this weight emit on the calling thread after
-/// flushing prior parallel chunks so all pool workers are free to parallelize
-/// their inner arenas.
 pub(crate) const INTRA_PARALLEL_WEIGHT: usize = 4096;
 
-/// The chunks per worker that an arena of few records splits into.
 const CHUNKS_PER_WORKER: usize = 8;
 
-/// The most bytes of rendered text that wait for the walk.
 const WAITING_BYTES: usize = 32 << 20;
 
-/// Capacity retained by a recycled chunk buffer.
 const POOLED_CHUNK_BYTES_LIMIT: usize = 4 << 20;
 
 pub(crate) trait RecordWeight {
@@ -98,8 +85,6 @@ const HEAVY_ARENA: ArenaConfig = ArenaConfig {
     max_chunk_weight: HEAVY_CHUNK_WEIGHT_LIMIT,
 };
 
-/// Serializes `records` as the JSON array of its records, as `collect_seq`
-/// does, rendering a large arena on worker threads inside a pretty walk.
 pub(crate) fn records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
 where
     V: AsRef<[T]> + ?Sized,
@@ -119,8 +104,6 @@ where
     }
 }
 
-/// Serializes heavy-record arenas (`design.evaluations`, `process.states`) in
-/// parallel starting at 4 records.
 pub(crate) fn heavy_records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
 where
     V: AsRef<[T]> + ?Sized,
@@ -136,7 +119,6 @@ where
     )
 }
 
-/// [`records`] on up to `workers` threads.
 #[cfg(test)]
 fn records_on<T, S>(records: &[T], serializer: S, workers: usize) -> Result<S::Ok, S::Error>
 where
@@ -324,7 +306,6 @@ where
     let entered = walk.depth();
     let mut seq = serializer.serialize_seq(Some(records.len()))?;
     if walk.depth() != entered + 1 {
-        // Another serializer, inside a value of the walk, opened the array.
         for record in records {
             seq.serialize_element(record)?;
         }
@@ -344,7 +325,6 @@ where
                         &weight_of,
                     )?;
                 }
-                // Run with all pool workers free so inner arenas parallelize.
                 seq.serialize_element(record)?;
                 run_start = at + 1;
             }
@@ -365,16 +345,11 @@ where
     seq.end()
 }
 
-/// A chunk of records as pretty JSON text, and the deepest nesting of one of
-/// them.
 struct Rendered {
     text: String,
     nesting: usize,
 }
 
-/// Renders `records` as the elements of an array written at `level`,
-/// separated as the walk separates them. `None` where a record does not
-/// render, or notes an expression past its bound.
 fn render<T: Serialize>(
     records: &[T],
     level: usize,
@@ -404,9 +379,6 @@ fn render<T: Serialize>(
     })
 }
 
-/// Writes one chunk: its rendered text where the walk admits its depth, and
-/// its records one by one otherwise. Returns the chunk's backing buffer for
-/// recycling when present.
 fn write<Q: SerializeSeq, T: Serialize>(
     seq: &mut Q,
     walk: &CurrentWalkView,
@@ -414,8 +386,6 @@ fn write<Q: SerializeSeq, T: Serialize>(
     rendered: Option<Rendered>,
 ) -> (Result<(), Q::Error>, Option<Vec<u8>>) {
     match rendered {
-        // Raw text enters two levels (its struct and its string); a record
-        // that nests less is written by the walk.
         Some(rendered) if rendered.nesting >= 2 && walk.admits(rendered.nesting) => {
             walk.charge_next(rendered.nesting - 1);
             crate::bounds::note_records(rendered.text.len(), rendered.nesting, records.len());

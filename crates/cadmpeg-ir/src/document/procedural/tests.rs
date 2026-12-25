@@ -201,9 +201,6 @@ fn procedural_batches_link_every_carrier_to_its_construction() {
     }
 }
 
-/// A carrier whose geometry nothing states has no cache once a construction
-/// defines it. A stated geometry, the link to a native record, and a cache
-/// whose fit the construction states stay.
 #[test]
 fn an_attached_construction_caches_only_what_its_carrier_states() {
     use crate::geometry::legacy_cache::{FitTolerance, LegacyCache};
