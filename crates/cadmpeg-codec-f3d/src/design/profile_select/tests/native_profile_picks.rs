@@ -285,6 +285,7 @@ fn bind_face(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &super::super::ProfileGeometryWork::new(),
             std::slice::from_ref(&face),
+            &[],
             &resolution,
         )
         .unwrap()

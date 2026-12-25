@@ -1751,6 +1751,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             ctx,
             &profile_work,
             &design.design_face_source_groups,
+            &design.design_parameter_scopes,
             &sketch_resolution,
         )?,
         crate::design::profile_select::bind_sheet_metal_sketch_profiles(
