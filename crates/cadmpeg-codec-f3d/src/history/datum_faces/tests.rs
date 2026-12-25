@@ -250,3 +250,23 @@ fn a_face_of_the_input_state_names_the_blob_of_its_history_where_the_design_name
         assert_eq!(bound.unreferenced_candidate_faces, expected[1..]);
     }
 }
+
+#[test]
+fn a_face_of_the_input_state_carries_the_plain_name_of_its_blob() {
+    let mut operand = operand();
+    operand.candidate_faces = Vec::new();
+    let bound = bind_in_blobs(
+        operand,
+        (DesignFeatureKind::WorkPlane, None),
+        [100, 200],
+        tagged_history(
+            "f3d:BREP.part%251.smbh:asm-history#0",
+            vec![tag(10, "4", i64::from(REFERENCE))],
+        ),
+        true,
+    );
+    assert_eq!(
+        bound.candidate_faces,
+        [FaceId::mint("f3d:brep/part%1.smbh/brep:entity#10").expect("identity grammar")]
+    );
+}

@@ -42,11 +42,11 @@ pub(super) fn entity_in_brep_source(id: &str, source: &str) -> bool {
         .is_some_and(|name| name == source || encoded_identity_key_component_matches(source, name))
 }
 
-/// The identity of `face` in the blob `source`.
-pub(super) fn face_in_brep_source(face: &FaceId, source: &str) -> Result<FaceId, CodecError> {
+/// The identity of `face` in the blob with the plain name `name`.
+pub(super) fn face_in_brep_source(face: &FaceId, name: &str) -> Result<FaceId, CodecError> {
     let id = face.as_str();
     let id = match id.strip_prefix("f3d:brep:") {
-        Some(entity) => format!("{SCHEME_PREFIX}brep/{source}/brep:{entity}"),
+        Some(entity) => format!("{SCHEME_PREFIX}brep/{name}/brep:{entity}"),
         None => id.to_owned(),
     };
     FaceId::mint(id).map_err(CodecError::malformed)

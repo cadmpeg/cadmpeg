@@ -64,7 +64,7 @@ use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::brep_source::{entity_brep_source, historical_brep_source};
-use crate::ids::native_stream;
+use crate::ids::{encoded_identity_key_component_matches, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
 use crate::records::topology::construction::{
@@ -3029,7 +3029,9 @@ fn entity_matches_slot(id: &str, prefix: &str, brep_source: Option<&str>, slot: 
     else {
         return false;
     };
-    brep_source.is_none_or(|expected| source == expected)
+    brep_source.is_none_or(|expected| {
+        source == expected || encoded_identity_key_component_matches(expected, source)
+    })
 }
 
 fn merge_bits(target: &mut Arc<PagedBits>, source: &Arc<PagedBits>) {

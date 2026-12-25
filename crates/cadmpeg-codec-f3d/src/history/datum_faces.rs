@@ -108,9 +108,10 @@ pub(crate) fn bind_datum_face_history(
             let source = histories
                 .get(history)
                 .filter(|_| named_blobs)
-                .and_then(|held| historical_brep_source(&held.id));
+                .and_then(|held| historical_brep_source(&held.id))
+                .and_then(crate::ids::decode_identity_key_component);
             let in_blob = |faces: Vec<FaceId>| -> Result<Vec<FaceId>, CodecError> {
-                let Some(source) = source else {
+                let Some(source) = &source else {
                     return Ok(faces);
                 };
                 let named = faces.iter().map(|face| face_in_brep_source(face, source));
