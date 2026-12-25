@@ -33,7 +33,6 @@ struct FaceOutline<'a> {
     id: &'a FaceId,
     surface_id: &'a SurfaceId,
     surface: &'a SurfaceGeometry,
-    /// Indices into the points of the body.
     corners: BTreeSet<usize>,
 }
 
@@ -46,9 +45,6 @@ pub(crate) fn group_vertices(triangles: impl Iterator<Item = [usize; 3]>) -> Vec
 
 type ShownBody = (BodyId, Vec<FaceId>);
 
-/// Bind each unresolved mesh, then direct the shells and nest the void shells.
-/// A binding names the faces of the triangle groups, and those faces give the
-/// shell its direction.
 pub(crate) fn bind_and_orient(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,

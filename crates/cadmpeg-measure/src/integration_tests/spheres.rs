@@ -600,14 +600,6 @@ fn a_negative_radius_lune_sweeps_from_the_stored_reference_direction() {
     }
 }
 
-/// The geodesic triangle of the sphere `R = 10` about the origin with the
-/// corners at longitude 40° and latitude 60°, near the north pole, and at
-/// longitude 0 and latitude 30°. The middle corner lies `3e-3` from the pole,
-/// inside the allowance `0.01`, at longitude 90°. Both great-circle arcs to
-/// it miss the pole by about that distance, so their longitude turns by
-/// about 17° between the edge of the allowance and the corner. The area is
-/// `R²·E` with the spherical excess `E` of the three corners, within the
-/// model uncertainty that the path inside the allowance adds.
 #[test]
 fn a_geodesic_triangle_with_a_corner_inside_the_pole_allowance() {
     fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

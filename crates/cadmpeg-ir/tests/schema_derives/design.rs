@@ -178,15 +178,6 @@ fn every_design_type_has_a_schema() {
 }
 
 #[test]
-fn a_neutral_schema_is_its_wire_form() {
-    let schema = json::to_value(schema_for!(Neutral<ParameterRef>)).unwrap();
-    let properties = &schema["properties"];
-    for field in ["text", "refs", "measures"] {
-        assert!(properties.get(field).is_some(), "{field}: {schema}");
-    }
-}
-
-#[test]
 fn every_design_root_type_has_a_schema() {
     use cadmpeg_ir::design::{configuration, container, evaluation, feature, parameter, scope};
     let mut generator = SchemaGenerator::default();

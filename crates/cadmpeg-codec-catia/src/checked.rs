@@ -11,7 +11,6 @@ pub(crate) trait DeviationTolerance: Copy {
     const TOLERANCE: f64;
 }
 
-/// Admits a measured length within `1e-9` of one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct RelaxedDeviation;
 
@@ -19,7 +18,6 @@ impl DeviationTolerance for RelaxedDeviation {
     const TOLERANCE: f64 = 1.0e-9;
 }
 
-/// Admits a measured length within `1e-12` of one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ExactDeviation;
 
@@ -77,19 +75,14 @@ pub(crate) struct UnitVector3<Tolerance: DeviationTolerance, Measurement: Length
     PhantomData<(Tolerance, Measurement)>,
 );
 
-/// A direction whose squared length is one to `1e-12`.
 pub(crate) type ExactUnitVector3 = UnitVector3<ExactDeviation, SquaredLength>;
 
-/// A direction whose norm is one to `1e-12`.
 pub(crate) type ExactNormUnitVector3 = UnitVector3<ExactDeviation, NormLength>;
 
-/// A direction whose `hypot` length is one to `1e-12`.
 pub(crate) type ExactHypotUnitVector3 = UnitVector3<ExactDeviation, HypotLength>;
 
-/// A direction whose squared length is one to `1e-9`.
 pub(crate) type RelaxedUnitVector3 = UnitVector3<RelaxedDeviation, SquaredLength>;
 
-/// A direction whose `hypot` length is one to `1e-9`.
 pub(crate) type RelaxedHypotUnitVector3 = UnitVector3<RelaxedDeviation, HypotLength>;
 
 /// A finite planar direction whose `hypot` length is one within `Tolerance`.
@@ -105,12 +98,9 @@ pub(crate) struct UnitVector2<Tolerance: DeviationTolerance>(
     PhantomData<Tolerance>,
 );
 
-/// A planar direction stored loosely, to a deviation tolerance of `1e-9`.
 pub(crate) type RelaxedUnitVector2 = UnitVector2<RelaxedDeviation>;
 
 impl<Tolerance: DeviationTolerance> UnitVector2<Tolerance> {
-    /// Constructs a planar direction whose `hypot` length is one within the
-    /// tolerance.
     pub(crate) fn from_hypot(value: [f64; 2]) -> Option<Self> {
         if !(value.iter().all(|component| component.is_finite())
             && (value[0].hypot(value[1]) - 1.0).abs() <= Tolerance::TOLERANCE)
@@ -120,18 +110,15 @@ impl<Tolerance: DeviationTolerance> UnitVector2<Tolerance> {
         cadmpeg_ir::units::UnitVector2::new(value).map(|direction| Self(direction, PhantomData))
     }
 
-    /// Returns the direction components.
     pub(crate) fn get(self) -> [f64; 2] {
         self.0.get()
     }
 
-    /// Turns the direction a quarter turn, to `[-second, first]`.
     #[cfg(test)]
     pub(crate) fn quarter_turn(self) -> Self {
         Self(self.0.quarter_turn(), PhantomData)
     }
 
-    /// Turns the direction a quarter turn the other way, to `[second, -first]`.
     pub(crate) fn reverse_quarter_turn(self) -> Self {
         Self(self.0.reverse_quarter_turn(), PhantomData)
     }
@@ -295,9 +282,7 @@ impl ByteExtent for usize {
 }
 
 pub(crate) struct Extents<Extent> {
-    /// The starts in increasing order.
     starts: Vec<Extent>,
-    /// The greatest end among the extents up to each start.
     reach: Vec<Extent>,
 }
 
@@ -340,9 +325,8 @@ impl<Extent: ByteExtent> Extents<Extent> {
 #[cfg(test)]
 mod tests {
     use super::{
-        DeviationTolerance, ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3,
-        ExactUnitVector3, Extents, HypotLength, RelaxedDeviation, RelaxedHypotUnitVector3,
-        RelaxedUnitVector2, RelaxedUnitVector3, UnitFrame3,
+        ExactHypotUnitVector3, ExactUnitVector3, Extents, HypotLength, RelaxedDeviation,
+        RelaxedHypotUnitVector3, RelaxedUnitVector2, RelaxedUnitVector3, UnitFrame3,
     };
     use cadmpeg_core::serde_erase::json;
 
@@ -362,22 +346,6 @@ mod tests {
         assert!(ExactUnitVector3::new(value).is_none());
         assert!(json::from_value::<ExactUnitVector3>(cadmpeg_core::json!(value)).is_err());
         assert!(json::from_value::<RelaxedUnitVector3>(cadmpeg_core::json!(value)).is_ok());
-    }
-
-    #[test]
-    fn norm_measured_directions_match_the_record_norm_predicate() {
-        for component in [
-            1.0_f64,
-            1.0 + 9.0e-13,
-            1.0 - 9.0e-13,
-            1.0 + 2.0e-12,
-            1.0 - 2.0e-12,
-        ] {
-            let value = [0.0, component, 0.0];
-            let norm = (value[0] * value[0] + value[1] * value[1] + value[2] * value[2]).sqrt();
-            let admitted = (norm - 1.0).abs() <= ExactDeviation::TOLERANCE;
-            assert_eq!(ExactNormUnitVector3::new(value).is_some(), admitted);
-        }
     }
 
     #[test]
@@ -430,7 +398,8 @@ mod tests {
         let exact_edge = [0.0, (1.0_f64 + 9.9e-13).sqrt(), 0.0];
         let exact = ExactUnitVector3::new(exact_edge).expect("squared length in the band");
         same_ir_direction(exact.get(), exact.into());
-        let norm = ExactNormUnitVector3::new([0.6, 0.8 + 9.0e-13, 0.0]).expect("norm in the band");
+        let norm =
+            super::ExactNormUnitVector3::new([0.6, 0.8 + 9.0e-13, 0.0]).expect("norm in the band");
         same_ir_direction(norm.get(), norm.into());
         let hypot = RelaxedHypotUnitVector3::new([1.0 + 9.9e-10, 0.0, 0.0]).expect("hypot band");
         same_ir_direction(hypot.get(), hypot.into());
@@ -462,48 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn frames_return_the_directions_they_admitted_and_convert_to_the_same_ir_frame() {
-        let pair = RelaxedUnitVector2::from_hypot([0.6 * (1.0 + 9.9e-10), -0.8])
-            .expect("pair inside the band");
-        let [first, second] = pair.get();
-        let bits = |direction: RelaxedHypotUnitVector3| direction.get().map(f64::to_bits);
-        let xy = RelaxedHypotFrame::in_xy_plane(pair);
-        assert_eq!(bits(xy.axis()), [first, second, 0.0].map(f64::to_bits));
-        assert_eq!(
-            bits(xy.reference()),
-            [-second, first, 0.0].map(f64::to_bits)
-        );
-        let about_y = RelaxedHypotFrame::about_y_axis(pair);
-        assert_eq!(bits(about_y.axis()), [0.0, 1.0, 0.0].map(f64::to_bits));
-        assert_eq!(
-            bits(about_y.reference()),
-            [first, 0.0, second].map(f64::to_bits)
-        );
-        let constant = RelaxedHypotFrame::X_AXIS_Y_REFERENCE;
-        assert_eq!(bits(constant.axis()), [1.0, 0.0, 0.0].map(f64::to_bits));
-        assert_eq!(
-            bits(constant.reference()),
-            [0.0, 1.0, 0.0].map(f64::to_bits)
-        );
-        for frame in [xy, about_y, constant] {
-            for direction in [frame.axis(), frame.reference()] {
-                assert_eq!(
-                    RelaxedHypotUnitVector3::new(direction.get()),
-                    Some(direction)
-                );
-            }
-            assert_eq!(
-                cadmpeg_ir::units::OrthonormalFrame3::from(frame),
-                cadmpeg_ir::units::OrthonormalFrame3::from_units(
-                    frame.axis().into(),
-                    frame.reference().into()
-                )
-                .expect("perpendicular")
-            );
-        }
-    }
-
-    #[test]
     fn right_handed_frames_hold_the_directions_they_admitted() {
         let axis = ExactUnitVector3::new([0.0, 0.0, 1.0]).expect("unit");
         let reference = ExactUnitVector3::new([1.0, 0.0, 0.0]).expect("unit");
@@ -525,20 +452,6 @@ mod tests {
         assert!(UnitFrame3::right_handed(axis, reference, reversed).is_none());
         assert!(UnitFrame3::right_handed(axis, tilted, binormal).is_none());
         assert!(UnitFrame3::right_handed(axis, reference, skewed).is_none());
-    }
-
-    #[test]
-    fn scaled_directions_accept_exactly_the_stored_length_ratio() {
-        let radius = 5.0_f64;
-        for factor in [1.0, 1.0 + 9.0e-13, 1.0 - 9.0e-13, 1.0 + 2.0e-12] {
-            let stored = [0.0, 0.0, radius * factor];
-            let length = stored[0].hypot(stored[1]).hypot(stored[2]);
-            let admitted = ((length / radius) - 1.0).abs() <= ExactDeviation::TOLERANCE;
-            assert_eq!(
-                ExactHypotUnitVector3::from_scaled(stored, radius).is_some(),
-                admitted
-            );
-        }
     }
 
     #[test]

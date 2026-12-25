@@ -32,17 +32,13 @@ pub(super) struct Proxy {
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Proxies {
-    /// By entity identity. An identity that two graphs give to different
-    /// proxies has `None`.
     stored: HashMap<u32, Option<Proxy>>,
-    /// The carrier that the row of each proxy identity names.
     carriers: HashMap<u32, NamedCarrier>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Linked<'p> {
     Proxy(&'p Proxy),
-    /// The document stores the row of the proxy without the proxy.
     Row(NamedCarrier),
 }
 

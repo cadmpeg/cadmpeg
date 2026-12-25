@@ -124,9 +124,7 @@ fn result(
 }
 
 enum Refusal {
-    /// The loft stays native.
     Native(NativeReason),
-    /// The decode fails.
     Codec(CodecError),
 }
 

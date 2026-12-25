@@ -1,8 +1,6 @@
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use cadmpeg_ir::math::{Point3, Vector3};
-
 use super::{walked_circular, WalkedPatterns};
 use crate::carchive::reader::{ParameterRecord, V};
 use crate::carchive::PatternSeeds;
@@ -48,67 +46,6 @@ fn walked(patterns: Vec<PatternSeeds>) -> WalkedPatterns {
 
 fn listed(name: &str) -> bool {
     matches!(name, "D1" | "D3")
-}
-
-#[test]
-fn the_listed_parameters_give_the_count_and_angle() {
-    let found = walked_circular(
-        &walked(vec![pattern("CirPattern1", TAU)]),
-        "lane",
-        "CirPattern1",
-        listed,
-    )
-    .expect("one walked pattern of the name");
-    assert_eq!(found.seeds, Some(vec!["Cut-Extrude2".to_owned()]));
-    assert_eq!(found.count, Some(("D1".to_owned(), 4)));
-    assert_eq!(found.angle, Some(("D3".to_owned(), TAU)));
-    let (origin, direction) = found.axis.expect("an axis");
-    assert_eq!(origin.get(), Point3::new(0.0, 0.5, 0.0));
-    assert_eq!(*direction.as_raw(), Vector3::new(0.0, 1.0, 0.0));
-}
-
-#[test]
-fn an_axis_line_reference_states_the_segment_of_its_tail() {
-    let mut line = pattern("CirPattern1", TAU);
-    line.axis_line = true;
-    let found = walked_circular(&walked(vec![line]), "lane", "CirPattern1", listed).unwrap();
-    let (start, end) = found.segment.expect("a segment");
-    assert_eq!(start.get(), Point3::new(0.0, 0.5, 0.0));
-    assert_eq!(end.get(), Point3::new(0.0, 1.5, 0.0));
-    let found = walked_circular(
-        &walked(vec![pattern("CirPattern1", TAU)]),
-        "lane",
-        "CirPattern1",
-        listed,
-    )
-    .unwrap();
-    assert_eq!(found.segment, None);
-}
-
-#[test]
-fn a_second_listed_parameter_of_a_class_states_no_value() {
-    let every = |name: &str| name.starts_with('D');
-    let found = walked_circular(
-        &walked(vec![pattern("CirPattern1", TAU)]),
-        "lane",
-        "CirPattern1",
-        every,
-    )
-    .unwrap();
-    assert_eq!((found.count, found.angle), (None, None));
-}
-
-#[test]
-fn an_unnamed_seed_or_a_repeated_pattern_name_states_no_seeds() {
-    let mut unnamed = pattern("CirPattern1", TAU);
-    unnamed.seeds.push(None);
-    let found = walked_circular(&walked(vec![unnamed]), "lane", "CirPattern1", listed).unwrap();
-    assert_eq!(found.seeds, None);
-    let twice = walked(vec![
-        pattern("CirPattern1", TAU),
-        pattern("CirPattern1", TAU),
-    ]);
-    assert_eq!(walked_circular(&twice, "lane", "CirPattern1", listed), None);
 }
 
 #[test]

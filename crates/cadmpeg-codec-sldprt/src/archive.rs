@@ -96,10 +96,7 @@ const CLASS_MAP_INDEX_BYTES_PER_CHARGE: usize = 1024;
 pub(crate) struct ClassMap {
     /// The map count after the stream's last object.
     end: i64,
-    /// Class declarations read.
     declarations: usize,
-    /// Whether each class lies at least two indices above the class declared
-    /// before it.
     consistent: bool,
 }
 
@@ -234,11 +231,7 @@ pub(crate) fn class_index_scan(
 }
 
 pub(crate) enum ClassIndexScan {
-    /// The scan ends at that count.
     Reconciled(ClassIndexMap),
-    /// The scan ends at `reached`, and `classes` holds the classes it declared
-    /// before that counter. A class declared before the stop takes the index
-    /// the scan gave it: the map assigns its entries in declaration order.
     Ended {
         reached: i64,
         classes: std::collections::BTreeMap<u32, String>,
@@ -388,7 +381,6 @@ struct Class {
     opening: Word,
     /// Bit `s` set: an archive event lies at body offset `s`.
     anchors: u32,
-    /// Whether the anchors were read at the class's first declaration.
     anchored: bool,
     samples: u8,
 }
@@ -442,13 +434,9 @@ struct StreamIndex<'p> {
     declarations: Vec<Declaration<'p>>,
     /// Occurrences of each class tag word, by 15-bit index, in stream order.
     tags: Vec<Vec<usize>>,
-    /// Occurrences of each unique body opening, in stream order.
     openings: FastMap<&'p [u8], Vec<usize>>,
-    /// Occurrences of each unique body opening in the feature stream, in stream order.
     feature_openings: FastMap<&'p [u8], Vec<usize>>,
-    /// How many declarations open with each body opening.
     opening_counts: FastMap<&'p [u8], usize>,
-    /// Unique body openings that a reference site reads, by class.
     site_openings: FastMap<&'p [u8], &'p str>,
 }
 
@@ -526,23 +514,16 @@ struct Walker<'p, 'a, 'c> {
     fit_order: bool,
     assumptions: Vec<String>,
     payload: &'p [u8],
-    /// The configuration's `ResolvedFeatures` stream.
     features: &'p [u8],
-    /// Charges the class-map work and its retained index.
     ctx: &'c DecodeContext<'a>,
     index: &'c StreamIndex<'p>,
     bound: Option<i64>,
     next: i64,
-    /// Map index to class name.
     known: FastMap<i64, &'p str>,
     classes: FastMap<&'p str, Class>,
-    /// Class names in declaration order.
     order: Vec<&'p str>,
-    /// Classes declared since the last confirmed declaration.
     since: Vec<&'p str>,
-    /// For each index a class left, the offset at which it left.
     released: FastMap<i64, usize>,
-    /// The exact map and counter at an offset, applied when the walk reaches it.
     seed: Option<Seed>,
 }
 

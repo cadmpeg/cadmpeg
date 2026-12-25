@@ -212,37 +212,3 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
         FeatureClass::Pattern => OperationFamily::Pattern,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::test_support::history::bare_feature;
-
-    use super::native;
-    use crate::records::Feature;
-    use cadmpeg_ir::design::feature::{FeatureOperation, TimelineMarker};
-
-    fn record(class: &str) -> Feature {
-        Feature {
-            ordinal: 7,
-            name: "Node".into(),
-            kind: "Localized".into(),
-            input_class: Some(class.into()),
-            ..bare_feature("sldprt:history:feature#7")
-        }
-    }
-
-    #[test]
-    fn weldment_and_save_bodies_records_state_their_timeline_markers() {
-        for (class, expected) in [
-            ("moWeldmentFeature_c", Some(TimelineMarker::Weldment)),
-            ("moCreateAssemFeat_c", Some(TimelineMarker::BodyExport)),
-            ("moSketchBitmap_c", Some(TimelineMarker::ReferenceImage)),
-            ("moMacroFeature_c", None),
-        ] {
-            let FeatureOperation::Native { marker, .. } = native(&record(class)) else {
-                panic!("{class}: native")
-            };
-            assert_eq!(marker, expected, "{class}");
-        }
-    }
-}

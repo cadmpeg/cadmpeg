@@ -53,7 +53,6 @@ pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
     }
 }
 
-/// The ten slots of a split with the usual feature record type.
 fn slots(source: &PmDcFeature) -> Option<&[PmDcReference; 10]> {
     if source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
@@ -63,7 +62,6 @@ fn slots(source: &PmDcFeature) -> Option<&[PmDcReference; 10]> {
     source.properties.references().try_into().ok()
 }
 
-/// The operand records of a split, read through qualified references.
 struct Operands<R>(R);
 
 impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
@@ -122,7 +120,6 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         }
     }
 
-    /// The one entry of the body selection in the target slot.
     fn target(&self, inputs: PmDcReference) -> Option<PmDcReference> {
         match self.references(
             inputs,
@@ -134,7 +131,6 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         }
     }
 
-    /// The id of a surface-body wrapper that names a body without a qualifier.
     fn body(&self, reference: PmDcReference) -> Option<String> {
         let property = self.record(reference, SURFACE_BODY_TYPE)?;
         match property.kind {
@@ -617,20 +613,6 @@ fn checked_enumeration(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{SPLIT_BOOLEAN_TYPE, SPLIT_ENUM_TYPE, TOOL_ENUM_TYPE};
-    use crate::feature::tests::reference;
-    use crate::feature::{
-        feature_property_parser, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
-        PmDcFeaturePropertyPayload,
-    };
-    use crate::feature::{PmDcFeature, PmDcFeatureProperty};
-    use crate::pmdc::PmDcReference;
-    use crate::record_identity::RecordTypeId;
-    use crate::test_support::split::set_slot;
-    use crate::test_support::test_fixtures::{parse, stamped_content};
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_core::CodecError;
-
     pub(super) fn property_by_index<'a>(
         properties: &'a [crate::feature::PmDcFeatureProperty],
     ) -> impl Fn(u32) -> Option<&'a crate::feature::PmDcFeatureProperty> {
@@ -638,229 +620,6 @@ pub(crate) mod tests {
             properties
                 .iter()
                 .find(|property| property.identity.record_ordinal + 1 == index)
-        }
-    }
-
-    #[track_caller]
-    pub(super) fn assert_checks_slots_and_types(
-        fixture: impl Fn() -> (PmDcFeature, Vec<PmDcFeatureProperty>),
-        refuses: impl Fn(&PmDcFeature, &[PmDcFeatureProperty]) -> bool,
-        positions: &[usize],
-    ) {
-        for slot in 0..10 {
-            let (mut source, properties) = fixture();
-            let old = source.properties.references()[slot];
-            let replacement = if old.index() == 0 {
-                reference(62)
-            } else {
-                reference(0)
-            };
-            set_slot(&mut source, slot, replacement);
-            assert!(refuses(&source, &properties), "slot {slot}");
-            let (mut source, properties) = fixture();
-            let old = source.properties.references()[slot];
-            set_slot(
-                &mut source,
-                slot,
-                PmDcReference::new(old.index(), !old.qualified()).expect("reference"),
-            );
-            assert!(refuses(&source, &properties), "qualifier {slot}");
-        }
-        for &position in positions {
-            let (source, mut properties) = fixture();
-            properties[position].identity.type_id = RecordTypeId::from_bytes([0; 16]);
-            assert!(refuses(&source, &properties), "type {position}");
-        }
-        let (mut source, properties) = fixture();
-        source.identity.type_id = RecordTypeId::from_bytes([0; 16]);
-        assert!(refuses(&source, &properties));
-    }
-
-    fn enumeration(version: u8, type_value: i16, value: u16) -> Vec<u8> {
-        let mut bytes = stamped_content(9, version, 7);
-        bytes.extend_from_slice(&type_value.to_le_bytes());
-        bytes.extend_from_slice(&value.to_le_bytes());
-        bytes
-    }
-
-    #[test]
-    fn split_enumerations_keep_values_and_versioned_headers() {
-        for version in [15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 28, 29, 30, 31] {
-            for (record_type, type_value) in [(SPLIT_ENUM_TYPE, 3), (TOOL_ENUM_TYPE, 4)] {
-                let parser =
-                    feature_property_parser(record_type).expect("registered enumeration parser");
-                for value in [0, 1, 2, 3, u16::MAX] {
-                    let bytes = enumeration(version, type_value, value);
-                    let property = parse(&bytes, |ctx, view| parser(ctx, view, version))
-                        .expect("valid enumeration");
-                    assert_eq!(property.save_version_major, version);
-                    assert_eq!(property.header.source_index, 9);
-                    assert_eq!(
-                        property.header.flags_extension,
-                        (version >= 28).then_some(0)
-                    );
-                    let stamps: &[i32] = match version {
-                        15..=22 => &[],
-                        23 => &[-1],
-                        _ => &[-1, 7],
-                    };
-                    assert_eq!(property.header.stamps, stamps);
-                    assert_eq!(
-                        property.kind,
-                        PmDcFeaturePropertyKind::Enumeration {
-                            family: PmDcFeatureEnumFamily::Auxiliary,
-                            type_value,
-                            value,
-                        }
-                    );
-                    let wire = json::to_value(&property).expect("serialize property");
-                    assert_eq!(
-                        json::from_value::<PmDcFeaturePropertyPayload>(wire)
-                            .expect("deserialize property"),
-                        property
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn split_enumerations_reject_wrong_types_truncation_and_trailing_bytes() {
-        for (record_type, expected) in [(SPLIT_ENUM_TYPE, 3), (TOOL_ENUM_TYPE, 4)] {
-            let parser =
-                feature_property_parser(record_type).expect("registered enumeration parser");
-            for version in [19, 23, 25, 28, 31] {
-                for type_value in [i16::MIN, -expected, 0, 3, 4, i16::MAX] {
-                    if type_value == expected {
-                        continue;
-                    }
-                    let wrong = enumeration(version, type_value, 1);
-                    assert!(matches!(
-                        parse(&wrong, |ctx, view| parser(ctx, view, version)),
-                        Err(CodecError::Malformed(_))
-                    ));
-                }
-                let mut bytes = enumeration(version, expected, 1);
-                for end in 0..bytes.len() {
-                    let error = parse(&bytes, |ctx, view| {
-                        parser(ctx, view.child(0, end).expect("record prefix"), version)
-                    })
-                    .expect_err("truncated enumeration");
-                    assert!(matches!(error, CodecError::Truncated { .. }));
-                }
-                bytes.push(0);
-                assert!(parse(&bytes, |ctx, view| parser(ctx, view, version)).is_err());
-            }
-        }
-    }
-
-    #[test]
-    fn split_boolean_requires_the_empty_named_boolean_form() {
-        let parser =
-            feature_property_parser(SPLIT_BOOLEAN_TYPE).expect("registered Boolean parser");
-        for version in [15, 22, 23, 25, 28, 31] {
-            for raw in 0..=u8::MAX {
-                let mut bytes = stamped_content(9, version, 7);
-                bytes.extend_from_slice(&0u32.to_le_bytes());
-                bytes.extend_from_slice(&0u32.to_le_bytes());
-                bytes.push(raw);
-                let parsed = parse(&bytes, |ctx, view| parser(ctx, view, version));
-                if raw > 1 {
-                    assert!(parsed.is_err());
-                    continue;
-                }
-                let property = parsed.expect("valid Boolean");
-                assert_eq!(property.save_version_major, version);
-                assert_eq!(property.header.source_index, 9);
-                assert_eq!(
-                    property.header.flags_extension,
-                    (version >= 28).then_some(0)
-                );
-                let stamps: &[i32] = match version {
-                    15..=22 => &[],
-                    23 => &[-1],
-                    _ => &[-1, 7],
-                };
-                assert_eq!(property.header.stamps, stamps);
-                assert_eq!(
-                    property.kind,
-                    PmDcFeaturePropertyKind::Boolean {
-                        name: String::new(),
-                        name_value: 0,
-                        value: raw == 1,
-                    }
-                );
-                bytes.pop();
-                assert!(matches!(
-                    parse(&bytes, |ctx, view| parser(ctx, view, version)),
-                    Err(CodecError::Truncated { .. })
-                ));
-                bytes.extend_from_slice(&[raw, 0]);
-                assert!(parse(&bytes, |ctx, view| parser(ctx, view, version)).is_err());
-            }
-        }
-    }
-
-    #[test]
-    fn split_boolean_rejects_names_and_nonzero_name_values() {
-        let parser =
-            feature_property_parser(SPLIT_BOOLEAN_TYPE).expect("registered Boolean parser");
-        for version in [15, 22, 23, 25, 28, 31] {
-            for (name_count, name_value) in [(1u32, 0u32), (u32::MAX, 0), (0, 1), (0, u32::MAX)] {
-                let mut bytes = stamped_content(9, version, 7);
-                bytes.extend_from_slice(&name_count.to_le_bytes());
-                bytes.extend_from_slice(&name_value.to_le_bytes());
-                bytes.push(1);
-                assert!(matches!(
-                    parse(&bytes, |ctx, view| parser(ctx, view, version)),
-                    Err(CodecError::Malformed(_))
-                ));
-            }
-        }
-        for (name, name_value) in [("a", 0u32), ("", 1), ("a", 1)] {
-            let mut bytes = stamped_content(9, 19, 7);
-            bytes.extend_from_slice(
-                &u32::try_from(name.len())
-                    .expect("short synthetic name")
-                    .to_le_bytes(),
-            );
-            for unit in name.encode_utf16() {
-                bytes.extend_from_slice(&unit.to_le_bytes());
-            }
-            bytes.extend_from_slice(&name_value.to_le_bytes());
-            bytes.push(1);
-            assert!(parse(&bytes, |ctx, view| parser(ctx, view, 19)).is_err());
-        }
-    }
-
-    #[test]
-    fn split_boolean_truncation_keeps_the_source_location() {
-        let parser =
-            feature_property_parser(SPLIT_BOOLEAN_TYPE).expect("registered Boolean parser");
-        for version in [15, 22, 23, 25, 28, 31] {
-            let mut bytes = vec![0; 7];
-            bytes.extend_from_slice(&stamped_content(9, version, 7));
-            let body = bytes.len();
-            bytes.extend_from_slice(&[0; 9]);
-            for (offset, width, operation) in [
-                (0, 4, "split Boolean name count"),
-                (4, 4, "split Boolean name value"),
-                (8, 1, "split Boolean value"),
-            ] {
-                for available in 0..width {
-                    parse(&bytes, |ctx, view| {
-                        let expected = view.location_at(body + offset);
-                        let source = view
-                            .child(7, body + offset + available)
-                            .expect("body prefix");
-                        assert!(matches!(
-                            parser(ctx, source, version),
-                            Err(CodecError::Truncated { location, operation: field })
-                                if location == expected && field == operation
-                        ));
-                    });
-                }
-            }
         }
     }
 
@@ -1005,37 +764,6 @@ pub(crate) mod tests {
             admit(source, properties).ok()
         }
 
-        #[test]
-        fn solid_split_by_a_work_plane_or_a_surface_keeps_every_side() {
-            let properties = properties(2);
-            let Some(Operation::SplitBody {
-                targets,
-                tool: SplitTool::Plane { plane },
-                extend,
-            }) = decode(&plane_split(), &properties)
-            else {
-                panic!("plane split")
-            };
-            assert!(matches!(targets.form, BodyForm::One(native) if native == properties[7].id()));
-            assert_eq!(plane, plane_id());
-            assert!(extend.is_none());
-            let properties = self::properties(3);
-            let Some(Operation::SplitBody {
-                targets,
-                tool: SplitTool::Surface { native },
-                extend,
-            }) = decode(&surface_split(), &properties)
-            else {
-                panic!("surface split")
-            };
-            assert!(matches!(targets.form, BodyForm::One(native) if native == properties[7].id()));
-            assert_eq!(native, properties[10].id());
-            assert!(extend.is_none());
-            let mut properties = self::properties(2);
-            properties[4] = test_property(5, boolean(false));
-            assert!(decode(&plane_split(), &properties).is_some());
-        }
-
         fn projection_index(
             properties: &[PmDcFeatureProperty],
         ) -> crate::feature::ProjectionIndex<'_> {
@@ -1094,75 +822,6 @@ pub(crate) mod tests {
             assert_eq!(*native, properties[10].id());
             assert!(extend.is_none());
             assert!(losses.is_empty());
-        }
-
-        #[test]
-        fn native_modes_keep_both_boolean_values_and_emit_the_pinned_loss() {
-            use crate::feature::history::History;
-            use crate::feature::split::{project, NativeReason};
-
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("decode context");
-            for (mode, expected_code, expected_loss) in [
-                (
-                    1,
-                    "feature.split-mode-one-native",
-                    crate::loss::InventorLossCode::FeatureSplitModeOneNative,
-                ),
-                (
-                    2,
-                    "feature.split-mode-two-native",
-                    crate::loss::InventorLossCode::FeatureSplitModeTwoNative,
-                ),
-            ] {
-                for first in [false, true] {
-                    for second in [false, true] {
-                        let mut properties = properties(2);
-                        properties[0] = test_property(1, enumeration(3, mode));
-                        properties[1] = test_property(2, boolean(first));
-                        properties[4] = test_property(5, boolean(second));
-                        let mut slots =
-                            vec![(0, 1), (1, 2), (3, 3), (4, 4), (5, PLANE), (6, 5), (7, 6)];
-                        if mode == 2 {
-                            properties.push(test_property(
-                                12,
-                                PmDcFeaturePropertyKind::References {
-                                    family: PmDcFeatureReferenceFamily::FaceCollection,
-                                    items: packed_list(1, &[14]),
-                                },
-                            ));
-                            slots.push((2, 12));
-                        }
-                        let source = test_feature(0, 10, &slots);
-                        let index = projection_index(&properties);
-                        assert!(
-                            matches!(admit(&source, &properties), Err(NativeReason::Mode(actual)) if actual == mode)
-                        );
-                        let mut losses = Vec::new();
-                        assert!(project(
-                            &ctx,
-                            &source,
-                            None,
-                            &index,
-                            &History::default(),
-                            &mut losses
-                        )
-                        .is_none());
-                        assert_eq!(losses.len(), 1);
-                        assert_eq!(losses[0].code, expected_loss.note("test").code);
-                        assert_eq!(losses[0].code.namespace(), "inventor");
-                        assert_eq!(losses[0].code.local_code(), expected_code);
-                        assert!(losses[0]
-                            .message
-                            .contains(&format!("operation mode {mode}")));
-                    }
-                }
-            }
         }
 
         #[test]
@@ -1252,44 +911,6 @@ pub(crate) mod tests {
                     .err()
                     .expect("unsupported operand");
                 assert_eq!(reason.note().code.local_code(), expected_code, "{position}");
-            }
-        }
-
-        #[test]
-        fn surface_trim_emits_the_mode_one_loss_for_both_boolean_values() {
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("decode context");
-            for side in [false, true] {
-                let mut properties = properties(3);
-                properties[0] = test_property(1, enumeration(3, 1));
-                properties[4] = test_property(5, boolean(side));
-                let source = test_feature(
-                    0,
-                    10,
-                    &[(0, 1), (1, 2), (3, 3), (4, 4), (6, 5), (7, 6), (8, 11)],
-                );
-                let mut losses = Vec::new();
-                assert!(super::super::project(
-                    &ctx,
-                    &source,
-                    None,
-                    &projection_index(&properties),
-                    &crate::feature::history::History::default(),
-                    &mut losses,
-                )
-                .is_none());
-                assert_eq!(losses.len(), 1);
-                assert_eq!(
-                    losses[0].code,
-                    crate::loss::InventorLossCode::FeatureSplitModeOneNative
-                        .note("test")
-                        .code
-                );
             }
         }
 

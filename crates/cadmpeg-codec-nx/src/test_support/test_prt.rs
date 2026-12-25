@@ -23,17 +23,6 @@ pub(crate) fn composed_feature_history_prt() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-pub(crate) fn composed_feature_history_prt_over_sort_scratch() -> Vec<u8> {
-    let (operations, block1, block2, block3, block4, block5, block6) =
-        composed_feature_history_inputs();
-    let store_records: Vec<&[u8]> = vec![&block1, &block2, &block3, &block4, &block5, &block6];
-    let payload = super::test_om::composed_feature_history_payload_over_sort_scratch(
-        &operations,
-        &store_records,
-    );
-    prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
-}
-
 pub(crate) fn extract_body_feature_history_prt() -> Vec<u8> {
     let input_slots: &'static [u8] = &[1, 0xff, 0xff, 0xff];
     let body_reference = vec![0x01, 0x02, 0x10, 0x01, 0xff];
@@ -43,10 +32,6 @@ pub(crate) fn extract_body_feature_history_prt() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// A synthetic history whose two body writers select the same exact
-/// offset-store block. The source record order is newest first, so the
-/// decoder must attach the older operation as the writer dependency of the
-/// newer operation without using the integer block suffix alone.
 pub(crate) fn offset_store_primary_body_lineage_prt() -> Vec<u8> {
     let input_slots: &'static [u8] = &[1, 0xff, 0xff, 0xff];
     let primary_body = || vec![0x01, 0x02, 0x10, 0x02, 0xff];
@@ -82,12 +67,6 @@ pub(crate) fn single_part_prt() -> Vec<u8> {
 
 pub(crate) fn ug_part_prt(payload: Vec<u8>) -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
-}
-
-#[track_caller]
-pub(crate) fn composed_history_container() -> crate::container::Container<'static> {
-    crate::container::scan_bytes(composed_feature_history_prt())
-        .expect("composed feature-history container")
 }
 
 #[track_caller]
@@ -148,7 +127,6 @@ pub(crate) fn prt_with_arrangement_attribute(active_name: Option<&str>) -> Vec<u
     prt_with_arrangements_over(active_name, &topology_partition_stream())
 }
 
-/// A part whose arrangement table is `arrangements`.
 pub(crate) fn prt_with_arrangement_table(arrangements: &[u8]) -> Vec<u8> {
     prt_with_named_payloads(&[
         (
@@ -159,8 +137,6 @@ pub(crate) fn prt_with_arrangement_table(arrangements: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// A part with two arrangements, `active_name` the active one, over the
-/// partition `stream`.
 pub(crate) fn prt_with_arrangements_over(active_name: Option<&str>, stream: &[u8]) -> Vec<u8> {
     let mut arrangements = br#"<Arrangements><Arrangement Default="YES" Name="Model"/><Arrangement Default="NO" Name="Exploded"/></Arrangements>"#.to_vec();
     arrangements.push(0);
@@ -344,16 +320,6 @@ pub(crate) fn prt_with_two_terminal_bodies() -> Vec<u8> {
         }
     }
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
-}
-
-pub(crate) fn prt_with_indexed_section_tail(tail: &[u8]) -> Vec<u8> {
-    let mut section = super::test_om::offset_only_indexed_om_section();
-    section.extend_from_slice(tail);
-    let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
-    let end_at = index_start + 3 * 4;
-    let section_len = u32::try_from(section.len()).expect("test section length");
-    section[end_at..end_at + 4].copy_from_slice(&section_len.to_le_bytes());
-    prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)])
 }
 
 fn two_body_prt_with_rmfastload(object_ids: impl IntoIterator<Item = u32>) -> Vec<u8> {

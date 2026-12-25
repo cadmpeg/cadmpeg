@@ -117,7 +117,6 @@ fn first_exact_store(data: &[u8]) -> Option<InnerDir> {
     parse_directory_region(data, store, catalog, word(header::DIRECTORY_LENGTH)?)
 }
 
-/// The entry-0 value of a catalog.
 fn entry0(catalog: &[u8]) -> Option<u32> {
     let at = catalog_entry0::ENTRY0;
     if !catalog.starts_with(DIR_MAGIC) || catalog.get(at) != Some(&0x01) {

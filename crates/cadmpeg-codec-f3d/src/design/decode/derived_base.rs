@@ -93,10 +93,6 @@ pub(crate) fn mark_derived_base_owners(
     Ok(())
 }
 
-/// Record the body run of each `Derived Base Feature` scope that a
-/// component-mirror item owns and whose result bodies its owner and source
-/// pair do not name. A scope that changes its history and whose frame names
-/// such an item in another form is marked as unread.
 pub(crate) fn mark_derived_base_runs(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],

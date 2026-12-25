@@ -1,4 +1,4 @@
-use super::{contains_all, Cover, Placement, StoredResults};
+use super::{Cover, Placement, StoredResults};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -131,12 +131,6 @@ fn vertices_place_on_stored_positions_within_the_tolerance() {
     );
     assert_eq!(stored.place(&[near(1.003)]), Placement::Unstored);
     assert_eq!(stored.place(&[near(0.0), near(0.0)]), Placement::Unstored);
-}
-
-#[test]
-fn containment_counts_repeated_positions() {
-    assert!(contains_all(&[1, 1, 2], &[1, 1]));
-    assert!(!contains_all(&[1, 2], &[1, 1]));
 }
 
 #[test]

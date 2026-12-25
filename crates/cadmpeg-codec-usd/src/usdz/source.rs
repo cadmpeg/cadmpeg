@@ -23,8 +23,6 @@ fn layer_header(bytes: &[u8]) -> Result<Header, CodecError> {
         .ok_or_else(|| CodecError::WrongFormat("no OpenUSD layer header".to_owned()))
 }
 
-/// Classifies `root` as a layer or a package. `asset` is the path that another
-/// layer names it by.
 pub(crate) fn source<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,

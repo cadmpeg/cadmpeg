@@ -40,9 +40,7 @@ impl<'a> Stored<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Bottom<'a> {
-    /// Nothing.
     Empty,
-    /// The extent of a scope's current state at a position.
     Current(&'a str, PositionKey<'a>),
 }
 

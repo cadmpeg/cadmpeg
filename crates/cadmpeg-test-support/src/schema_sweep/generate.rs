@@ -476,7 +476,6 @@ enum Outcome {
 
 struct Progress {
     budget: usize,
-    /// Every failure a kept move has met at the value it failed in.
     seen: BTreeSet<Failure>,
 }
 

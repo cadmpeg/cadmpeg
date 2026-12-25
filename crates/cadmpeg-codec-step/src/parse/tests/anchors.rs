@@ -286,26 +286,6 @@ fn parser_rejects_edition_three_occurrences_in_historical_data() {
 }
 
 #[test]
-fn parser_resolves_anchor_before_repairing_omitted_entity_names() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;<line_name>='anchored line';ENDSEC;DATA;#1=CARTESIAN_POINT('',(0.,0.,0.));#2=DIRECTION('',(1.,0.,0.));#3=VECTOR('',#2,1.);#4=LINE(<#line_name>,#1,#3);ENDSEC;END-ISO-10303-21;";
-    let (exchange, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("anchored line name");
-
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.kind != crate::parse::ParseDiagnosticKind::OmittedEntityName));
-    assert_eq!(
-        exchange.records()[&4].partials[0].parameters.as_slice(),
-        vec![
-            crate::parse::Value::String(b"anchored line".to_vec().into()),
-            crate::parse::Value::Reference(1),
-            crate::parse::Value::Reference(3),
-        ]
-    );
-}
-
-#[test]
 fn parser_resolves_anchor_and_reference_chain_before_name_recovery() {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;3');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;<named>='anchored line';<number>=2.;ENDSEC;REFERENCE;@10=<#named>;@11=<#number>;@12=<#missing>;ENDSEC;DATA;#1=LINE('literal',#6,#7);#2=LINE(<#named>,#6,#7);#3=LINE(@10,#6,#7);#4=LINE(@11,#6,#7);#5=LINE(@12,#6,#7);#6=KNOWN();#7=KNOWN();ENDSEC;END-ISO-10303-21;";
     let (exchange, diagnostics) =

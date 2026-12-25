@@ -243,8 +243,6 @@ fn a_bound_offset_follows_a_sketch_dimension_to_a_cell() {
     assert_offsets_held(&result);
 }
 
-/// Asserts that the operation of `object` holds the option `key` of its field
-/// `options` as the parameter `id`.
 fn assert_option_names(ir: &CadIr, object: &str, [options, key]: [&str; 2], id: &ParameterId) {
     let wire = cadmpeg_core::serde_erase::json::to_value(operation(ir, object)).unwrap();
     let option = &wire["value"][options][key];
@@ -253,8 +251,6 @@ fn assert_option_names(ir: &CadIr, object: &str, [options, key]: [&str; 2], id: 
     assert_eq!(option["value"]["value"], id.as_str(), "{wire}");
 }
 
-/// The segment length of a Part helix is a number of turns, and the tolerance
-/// of a coil is a plain number.
 #[test]
 fn a_bound_helix_setting_is_a_plain_number_that_the_operation_names() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -302,7 +298,6 @@ fn a_bound_helix_setting_is_a_plain_number_that_the_operation_names() {
     assert!(messages(&result, FreecadLossCode::ParameterBindingUnheld).is_empty());
 }
 
-/// A setting that no expression binds has no parameter.
 #[test]
 fn a_literal_helix_tolerance_has_no_parameter() {
     let result = recipe("1.1.4-F13b");
@@ -317,7 +312,6 @@ fn a_literal_helix_tolerance_has_no_parameter() {
     );
 }
 
-/// The rotation about the axis `x`, `y`, `z` by `angle`.
 fn rotation([x, y, z]: [f64; 3], angle: f64) -> Transform {
     let length = (x * x + y * y + z * z).sqrt();
     let (sine, cosine) = (angle / 2.0).portable_sin_cos();
@@ -327,9 +321,6 @@ fn rotation([x, y, z]: [f64; 3], angle: f64) -> Transform {
         .transform()
 }
 
-/// `FreeCAD` stores the bound angle as it is, about the axis the offset had
-/// before. The steps of each plane, with the value of the parameter that they
-/// name, give the rotation about that axis.
 #[test]
 fn a_bound_offset_angle_turns_about_each_stored_axis() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -394,8 +385,6 @@ fn a_bound_offset_angle_turns_about_each_stored_axis() {
     assert_offsets_held(&result);
 }
 
-/// Each offset of 30 degrees here stores its rotation as a quaternion alone,
-/// which does not give the axis that a bound angle turns about.
 #[test]
 fn a_bound_offset_angle_without_a_stored_axis_is_charged() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

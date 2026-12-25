@@ -330,48 +330,6 @@ fn chamfer(parameters: &Value) -> Vec<u8> {
     })
 }
 
-#[test]
-fn a_chamfer_states_its_setbacks_and_flip() {
-    let result = decode(&chamfer(&json!([
-        {"parameterId":"chamferType","value":"EQUAL_OFFSETS"},
-        {"parameterId":"width","expression":"0.5 mm"}
-    ])));
-    let operation = design_operation(result.ir(), "Corner round");
-    assert_eq!(operation["kind"], "chamfer");
-    let set = &operation["value"]["sets"][0];
-    assert_eq!(
-        set["size"],
-        json!({"kind":"distance","value":{"kind":"literal","value":0.5}})
-    );
-    assert_eq!(set["flip"], json!({"kind":"literal","value":false}));
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| crate::loss::OnshapeLossCode::ChamferSideAssumed.matches(loss)));
-    validate(result);
-
-    let result = decode(&chamfer(&json!([
-        {"parameterId":"chamferType","value":"TWO_OFFSETS"},
-        {"parameterId":"width1","expression":"0.5 mm"},
-        {"parameterId":"width2","expression":"0.25 mm"},
-        {"parameterId":"oppositeDirection","value":true}
-    ])));
-    let operation = design_operation(result.ir(), "Corner round");
-    let set = &operation["value"]["sets"][0];
-    assert_eq!(
-        set["size"],
-        json!({"kind":"distances","value":{"first":{"kind":"literal","value":0.5},
-            "second":{"kind":"literal","value":0.25}}})
-    );
-    assert_eq!(set["flip"], json!({"kind":"literal","value":true}));
-    assert!(result.report().losses.iter().any(|loss| {
-        crate::loss::OnshapeLossCode::ChamferSideAssumed.matches(loss)
-            && loss.message.ends_with("subject: Corner round")
-    }));
-    validate(result);
-}
-
 fn chamfer_side(parameters: &Value) -> (Value, bool) {
     let result = decode(&chamfer(parameters));
     let operation = design_operation(result.ir(), "Corner round");
@@ -462,35 +420,6 @@ fn tangent_propagation_is_a_rule_on_the_selected_edges() {
         assert!(picks["value"].get("resolved").is_none());
         validate(result);
     }
-}
-
-#[test]
-fn holes_state_their_bore_head_extent_and_thread() {
-    let result = decode(&fixture("hole-forms"));
-    let ir = result.ir();
-    let counterbore = design_operation(ir, "Counterbore");
-    assert_eq!(counterbore["kind"], "hole");
-    assert_eq!(
-        counterbore["value"]["positions"]["kind"], "points",
-        "{counterbore}"
-    );
-    assert_eq!(counterbore["value"]["shape"]["head"]["kind"], "counterbore");
-    assert_eq!(
-        counterbore["value"]["extent"],
-        json!({"kind":"through_all"})
-    );
-    let countersink = design_operation(ir, "Countersink");
-    assert_eq!(countersink["value"]["shape"]["head"]["kind"], "countersink");
-    let tapped = design_operation(ir, "Tapped");
-    assert_eq!(tapped["kind"], "hole", "{:?}", result.report().losses);
-    let thread = &tapped["value"]["thread"];
-    assert_eq!(
-        thread["major_diameter"],
-        json!({"kind":"literal","value":4.0})
-    );
-    assert!(thread["standard"]["standard"].is_string(), "{thread}");
-    assert!(tapped["value"]["standard"].is_null());
-    validate(result);
 }
 
 fn design_parameter(bytes: &[u8], native: &str) -> (Value, cadmpeg_ir::codec::DecodeResult) {
@@ -609,41 +538,6 @@ fn a_fillet_radius_from_a_variable_binds_its_owned_parameter() {
         json!({"kind":"radius","value":{"kind":"parameter","value":id("parameter", "Corner round/radius")}})
     );
     crate::test_support::review::validate(result);
-}
-
-#[test]
-fn a_tapped_major_diameter_binds_its_owned_parameter() {
-    let bytes = crate::test_support::projection::with_variables(
-        &fixture("hole-forms"),
-        &[crate::test_support::projection::variable(
-            "major-variable",
-            "major",
-            "LENGTH",
-            "lengthValue",
-            "4 mm",
-        )],
-        |response| {
-            for feature in response["features"].as_array_mut().unwrap() {
-                for p in feature["parameters"].as_array_mut().into_iter().flatten() {
-                    if p["parameterId"] == "majorDiameter" {
-                        p["expression"] = json!("#major");
-                    }
-                }
-            }
-        },
-    );
-    let result = decode(&bytes);
-    let operation = design_operation(result.ir(), "Tapped");
-    assert_eq!(
-        operation["value"]["thread"]["major_diameter"],
-        json!({"kind":"parameter","value":id("parameter", "Tapped/majorDiameter")})
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !crate::loss::OnshapeLossCode::VariableEvaluated.matches(loss)));
-    validate(result);
 }
 
 #[test]

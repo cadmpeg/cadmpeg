@@ -15,8 +15,10 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Segment {
-    /// A straight segment.
-    Line { start: Point3, end: Point3 },
+    Line {
+        start: Point3,
+        end: Point3,
+    },
     /// A circular arc that turns counterclockwise about `normal` through
     /// `sweep` radians, in `(0, 2π]`, from `start`.
     Arc {
@@ -391,8 +393,6 @@ fn simple_parameters<'a>(
 
 struct ReadSegment {
     segment: Segment,
-    /// Whether the segment's ends are stated points (a line, or a trim by
-    /// Cartesian points) rather than parameters on a circle.
     exact_ends: bool,
 }
 

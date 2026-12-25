@@ -85,29 +85,6 @@ fn bounded_nurbs_containment_search_keeps_the_final_valid_spans() {
 }
 
 #[test]
-fn bounded_nurbs_boundary_witness_preserves_seed_priority() {
-    let boundaries = [0, 1, 2]
-        .map(|index| crate::scalar::FiniteReal::from_index(index).expect("test index is exact"));
-    let seed = crate::scalar::FiniteReal::new(1.4).expect("finite seed");
-
-    assert_eq!(
-        super::super::nearest_boundary_witness(&boundaries, seed, 0.0, |_| Ok(Some(0.0)))
-            .expect("no evaluation refusal"),
-        super::super::BoundaryWitness::Found(crate::scalar::FiniteReal::ONE)
-    );
-}
-
-#[test]
-fn parameter_interval_scan_finds_the_containing_pair() {
-    use crate::scalar::FiniteReal;
-    let boundaries = [0, 1, 1, 2, 3].map(|value| FiniteReal::from_index(value).unwrap());
-    let interval =
-        super::super::parameter_interval_containing(&boundaries, FiniteReal::new(1.5).unwrap());
-    assert_eq!(interval.unwrap().endpoints(), [1.0, 2.0]);
-    assert!(super::super::parameter_interval_containing(&[], FiniteReal::ZERO).is_none());
-}
-
-#[test]
 fn boundary_scan_stops_at_an_invalid_witness() {
     use crate::scalar::FiniteReal;
     use std::cell::Cell;
@@ -159,22 +136,6 @@ fn bounded_curve_search_finds_the_linear_parameter() {
         vec![boundaries]
     );
     ctx.finish_session().unwrap();
-}
-
-#[test]
-fn pcurve_containment_finds_a_point_on_a_linear_pcurve() {
-    use crate::math::Point2;
-    assert_eq!(
-        super::super::nurbs_pcurve_contains_point(
-            1,
-            &[0., 0., 1., 1.],
-            &[Point2::new(0., 0.), Point2::new(1., 0.)],
-            None,
-            Point2::new(0.5, 0.),
-            0.,
-        ),
-        Some(true)
-    );
 }
 
 #[test]

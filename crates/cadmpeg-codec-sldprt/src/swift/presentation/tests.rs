@@ -13,6 +13,7 @@ use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiTarget,
 };
 use cadmpeg_ir::scalar::NonNegativeReal;
+use cadmpeg_test_support::bytes::push_fields;
 
 const FEATURE_REFERENCE_TAG: u16 = 0x8040;
 const OTHER_FEATURE_REFERENCE_TAG: u16 = 0x8041;
@@ -77,9 +78,7 @@ fn gtol(first: bool, display: &Gtol<'_>) -> Vec<u8> {
         bytes.extend_from_slice(&[0; 16]);
         bytes.extend(declaration("moGtolData_c"));
     } else {
-        bytes.extend_from_slice(&0x800au16.to_le_bytes());
-        bytes.extend_from_slice(&[0; 16]);
-        bytes.extend_from_slice(&0x800cu16.to_le_bytes());
+        push_fields(&mut bytes, "u16:0x800a 00*16 u16:0x800c");
     }
     bytes.extend(name(display.name, NO_ID));
     for path in &display.paths {

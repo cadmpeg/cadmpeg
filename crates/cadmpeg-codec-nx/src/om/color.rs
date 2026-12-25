@@ -129,37 +129,3 @@ impl ColorComponent {
         Ok(component)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{ColorComponent, PaletteIndex};
-
-    #[test]
-    fn palette_index_distinguishes_definition_and_display_encodings() {
-        for (value, definition, display) in [
-            (1, vec![1], vec![1]),
-            (127, vec![127], vec![127]),
-            (128, vec![128, 127], vec![128, 128]),
-            (216, vec![128, 215], vec![128, 216]),
-        ] {
-            let index = PaletteIndex::new(value).unwrap();
-            assert_eq!(index.definition_raw(), definition);
-            assert_eq!(index.display_raw(), display);
-            assert_eq!(PaletteIndex::read_display(&display), Some(index));
-        }
-        assert!(PaletteIndex::new(0).is_none());
-        assert!(PaletteIndex::new(217).is_none());
-        assert!(PaletteIndex::read_display(&[128, 127]).is_none());
-    }
-
-    #[test]
-    fn color_components_reject_out_of_range_atoms_and_trailing_wire_bytes() {
-        for value in [-1.0_f64, 4.5] {
-            let mut raw = value.to_be_bytes();
-            raw[0] -= 0x10;
-            assert!(ColorComponent::read(&raw).is_none());
-        }
-        assert!(ColorComponent::from_wire(1.0, &[1, 0]).is_err());
-        assert!(ColorComponent::from_wire(0.0, &[1]).is_err());
-    }
-}

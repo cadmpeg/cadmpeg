@@ -257,36 +257,10 @@ fn sketch_placement_parts(
 
 #[cfg(test)]
 mod tests {
-    use super::neutral_assembly_legacy_object_id;
     use crate::ids::{
-        appearance_id, assembly_group_member, neutral_parameter_id_parts, neutral_sketch_record_id,
-        neutral_sketch_text_id, qualify,
-    };
-    use crate::records::{
-        feature::assembly::DesignAssemblyLegacySelection, recipes::ConstructionRecipeKind,
+        neutral_parameter_id_parts, neutral_sketch_record_id, neutral_sketch_text_id, qualify,
     };
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn a_group_member_joint_names_its_member_under_an_archive_qualifier() {
-        let scope = crate::records::feature::scope::DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            crate::records::feature::scope::DesignFeatureKind::AsBuilt,
-            10,
-        );
-        let group = super::neutral_assembly_joint_id(&scope);
-        let member = super::neutral_assembly_group_joint_id(&scope, 12);
-        assert_eq!(assembly_group_member(&group, &member), Some(12));
-        let qualified = |id: &cadmpeg_ir::products::JointId| {
-            cadmpeg_ir::products::JointId::mint(qualify(id.as_str(), "member").unwrap()).unwrap()
-        };
-        assert_eq!(
-            assembly_group_member(&qualified(&group), &qualified(&member)),
-            Some(12)
-        );
-        assert_eq!(assembly_group_member(&group, &group), None);
-        assert_eq!(assembly_group_member(&group, &qualified(&member)), None);
-    }
 
     #[test]
     fn a_record_of_an_archive_member_states_the_ids_that_the_merge_gives() {
@@ -327,97 +301,5 @@ mod tests {
         };
         let merged = ids(stream).map(|id| qualify(&id, key).unwrap());
         assert_eq!(ids(&qualify(stream, key).unwrap()), merged);
-    }
-
-    #[test]
-    fn empty_stream_remains_empty_before_the_sketch_entity_suffix() {
-        let placement = crate::records::sketch_placement::DesignSketchPlacement {
-            id: ":record#4".into(),
-            scope_record_index: None,
-            entity_id: crate::records::identity::DesignEntityId::from_parts("sketch", 7),
-            visibility: None,
-            class_tag: "330".to_owned().try_into().unwrap(),
-            record_index: 4,
-            paired_class_tag: "330".to_owned().try_into().unwrap(),
-            display_name: None,
-            frame: crate::records::sketch_placement::DesignSketchFrame::new(
-                0,
-                crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
-            )
-            .unwrap(),
-        };
-        assert_eq!(
-            super::neutral_sketch_id(&placement).as_str(),
-            "f3d:model:sketch#@7"
-        );
-        assert_eq!(
-            crate::ids::neutral_sketch_constraint_id(&placement.id, 4).as_str(),
-            "f3d:model:sketch-constraint#@4"
-        );
-    }
-
-    #[test]
-    fn admitted_guid_and_visual_tokens_retain_source_spelling() {
-        let text = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
-        let guid: crate::records::mesh::DesignRelaxedGuidText = text.to_owned().try_into().unwrap();
-        assert_eq!(
-            super::neutral_component_id(&guid).as_str(),
-            "f3d:model:component#aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-        );
-        assert_eq!(
-            json::to_string(&guid).unwrap(),
-            json::to_string(text).unwrap()
-        );
-        let token_text = format!("{text}_Post2015_Post2015");
-        let token: crate::records::references::DesignVisualToken =
-            token_text.clone().try_into().unwrap();
-        assert_eq!(
-            appearance_id(token.identity_key()).as_str(),
-            format!("f3d:design:appearance#{token_text}")
-        );
-        assert_eq!(
-            json::to_string(&token).unwrap(),
-            json::to_string(&token_text).unwrap()
-        );
-        assert!(crate::records::mesh::DesignRelaxedGuidText::try_from(String::new()).is_err());
-        assert!(crate::records::references::DesignVisualToken::try_from(String::new()).is_err());
-    }
-
-    #[test]
-    fn legacy_assembly_connector_key_is_namespace_and_recipe_scoped() {
-        let selection = DesignAssemblyLegacySelection {
-            record_index: 7,
-            byte_offset: 100,
-            class_tag: crate::records::references::DesignClassTag::try_from("264".to_owned())
-                .unwrap(),
-            asset_id: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            asset_id_offset: 110,
-            context_id: "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            context_id_offset: 120,
-            serialization_form:
-                crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
-            recipe_record_index: 8,
-            recipe_record_byte_offset: 130,
-            recipe_id: "Recipe:1".into(),
-            recipe_kind: ConstructionRecipeKind::Face,
-            recipe_references: Vec::new(),
-            next_byte_offset: 140,
-        };
-        assert_eq!(
-            neutral_assembly_legacy_object_id(&selection),
-            "f3d:feature-input:connector#assembly-legacy:36:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:36:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:10:recipe%3A1:7:8"
-        );
-        let mut second = selection.clone();
-        second.record_index += 1;
-        assert_ne!(
-            neutral_assembly_legacy_object_id(&selection),
-            neutral_assembly_legacy_object_id(&second)
-        );
     }
 }

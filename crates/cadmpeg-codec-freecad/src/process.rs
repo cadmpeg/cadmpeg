@@ -152,15 +152,12 @@ enum StepRef<'a> {
 
 struct Inputs<'a> {
     operations: Vec<&'a ObjectRecord>,
-    /// An input is no operation of the modifier's setup.
     lost: bool,
 }
 
 #[derive(Default)]
 struct Steps<'a> {
-    /// The job of each step.
     claimed: HashMap<&'a str, &'a str>,
-    /// The inputs of each modifier.
     inputs: HashMap<&'a str, Inputs<'a>>,
 }
 
@@ -304,9 +301,7 @@ struct Job<'a> {
     setup: SetupId,
     program: ProgramId,
     steps: Vec<StepRef<'a>>,
-    /// The operations, each after its inputs.
     operations: Vec<&'a ObjectRecord>,
-    /// The setup sheet, the stock, and the clones that no other job holds.
     held: HashSet<&'a str>,
     unstated: bool,
 }

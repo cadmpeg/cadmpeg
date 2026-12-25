@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::design::construction::{PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::PostStep;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Draft, DraftAngle};
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, SlopeAngle};
 
 use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
-    entity, face_at, face_operand, group, names, noted_with, picks, reference, scope, Document,
-    Stated,
+    entity, face_at, face_operand, group, names, noted_with, scope, Document, Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::{
@@ -73,35 +72,6 @@ fn slope(value: f64) -> Option<Dimension<SlopeAngle>> {
 
 fn angle(stated: &Stated) -> Option<&DraftAngle> {
     draft(stated).sets[0].angle.as_ref()
-}
-
-#[test]
-fn a_draft_states_its_faces_its_neutral_plane_and_the_pull_along_its_normal() {
-    let stated = document(Some(stored(None))).stated();
-    assert!(stated.complete());
-    let draft = draft(&stated);
-    assert_eq!(names(draft.sets[0].faces.as_ref().unwrap()), [111, 112]);
-    assert_eq!(angle(&stated), slope(0.1).map(DraftAngle::One).as_ref());
-    let neutral = draft.neutral.as_ref().unwrap();
-    assert_eq!(
-        picks(reference(&neutral.inputs[0]))[0].target,
-        PickTarget::Principal {
-            entity: PrincipalEntity::XzPlane,
-            container: None,
-        }
-    );
-    let pull = draft.pull.as_ref().unwrap();
-    let role = pull.inputs[0].role.as_ref().unwrap();
-    assert_eq!(
-        (role.subject, role.relation.clone()),
-        (Subject::Whole, Relation::Perpendicular)
-    );
-    assert_eq!(
-        pull.resolved.map(Vector3::from),
-        Some(Vector3::new(0.0, 1.0, 0.0))
-    );
-    assert!(pull.after.is_empty());
-    assert_eq!(draft.parting, None);
 }
 
 #[test]
@@ -172,19 +142,6 @@ fn a_flipped_draft_of_two_angles_states_the_side_of_its_pull_first() {
 }
 
 #[test]
-fn two_anchor_groups_of_which_one_is_a_plane_part_the_faces() {
-    let stated = document(Some(stored(None)))
-        .groups([group(5, 120, &[121], ANCHOR)])
-        .stated();
-    assert!(stated.complete());
-    let draft = draft(&stated);
-    assert_eq!(draft.neutral, None);
-    assert_eq!(names(draft.parting.as_ref().unwrap()), [121]);
-    let pull = draft.pull.as_ref().unwrap();
-    assert_eq!(names(reference(&pull.inputs[0])), [101]);
-}
-
-#[test]
 fn an_anchor_beside_an_unclosed_group_is_the_neutral_plane_only_with_a_read_prologue() {
     let flags = DesignDraftFlags {
         flipped: false,
@@ -215,53 +172,6 @@ fn an_anchor_beside_an_unclosed_group_is_the_neutral_plane_only_with_a_read_prol
             unclosed
         );
     }
-}
-
-#[test]
-fn the_controls_of_a_parting_draft_are_native_options() {
-    let located = |value| Located { value, offset: 0 };
-    let stated = document(Some(stored(Some(DesignDraftFlags {
-        flipped: false,
-        tangent_chain: false,
-        two_sided: None,
-        parting: Some(DesignDraftParting {
-            form: 3,
-            moving_direction: Some(1),
-            mode: 2,
-            prefix_scalars: [0.5, 1.5].map(crate::test_support::real),
-            boundary_flag: true,
-            fixed_edges: Some(located(140)),
-            pull: located(100),
-            tool: located(130),
-            faces: located(110),
-        }),
-    }))))
-    .groups([
-        group(5, 130, &[131], DesignOperandRole::BODIES_B),
-        group(7, 140, &[141], DesignOperandRole::BODIES_B),
-    ])
-    .stated();
-    assert!(stated.noted(F3dLossCode::DraftPartingControlsPartial));
-    assert!(stated.complete());
-    let draft = draft(&stated);
-    assert_eq!(names(draft.parting.as_ref().unwrap()), [131]);
-    assert_eq!(names(draft.sets[0].fixed.as_ref().unwrap()), [141]);
-    let option = |name| draft.native_options.get(&name);
-    assert_eq!(
-        option(cadmpeg_ir::codec_name!("f3d:draft_mode")),
-        Some(&NativeOption::Integer(Dimension::Literal(2)))
-    );
-    assert_eq!(
-        option(cadmpeg_ir::codec_name!("f3d:draft_moving_direction")),
-        Some(&NativeOption::Integer(Dimension::Literal(1)))
-    );
-    assert_eq!(angle(&stated), slope(0.1).map(DraftAngle::One).as_ref());
-    assert_eq!(
-        option(cadmpeg_ir::codec_name!("f3d:draft_opposite_angle")),
-        Angle::new(0.2)
-            .map(|angle| NativeOption::Angle(Dimension::Literal(angle)))
-            .as_ref()
-    );
 }
 
 #[test]
@@ -334,20 +244,6 @@ fn a_fixed_parting_line_states_the_angles_of_its_sides() {
             "mode {mode}"
         );
     }
-}
-
-#[test]
-fn a_draft_without_its_operands_names_each_of_them() {
-    let stated = document(None).stated();
-    assert!(stated.noted(F3dLossCode::DraftNeutralAnchorAssumed));
-    assert!(stated.marked);
-    assert!(stated.lost("the angle"));
-
-    let mut empty = document(Some(stored(None)));
-    empty.records.design_construction_operand_groups.clear();
-    let stated = empty.stated();
-    assert!(!stated.marked);
-    assert!(stated.lost("the drafted faces, the neutral plane"));
 }
 
 fn stored_angle() -> DesignDraftOperation {

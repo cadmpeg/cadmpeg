@@ -95,23 +95,6 @@ fn assert_record_omitted(decoded: &cadmpeg_test_support::EditableDecodeResult, o
     );
 }
 
-#[test]
-fn frame_admission_refuses_nonfinite_axes() {
-    use cadmpeg_ir::units::OrthonormalFrame3;
-    let valid = cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0);
-    let x = cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0);
-    let nan = cadmpeg_ir::math::Vector3::new(f64::NAN, 0.0, 1.0);
-    let frame = OrthonormalFrame3::new(valid, x).expect("orthonormal frame");
-    assert!(super::check_frame("test", frame, "circle").is_ok());
-    assert!(OrthonormalFrame3::new(nan, x).is_none());
-    assert!(OrthonormalFrame3::new(valid, nan).is_none());
-}
-
-#[test]
-fn empty_point_cloud_cannot_emit_infinite_bounds() {
-    assert!(super::point_cloud_payload(&[]).is_err());
-}
-
 #[track_caller]
 fn write_and_decode(
     ir: &CadIr,

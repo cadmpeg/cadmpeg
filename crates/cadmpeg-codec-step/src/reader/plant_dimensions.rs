@@ -25,17 +25,12 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 const RATIO_AGREEMENT_RELATIVE_TOLERANCE: f64 = 1.0e-6;
 
-/// A common ratio contradicts the declared unit when it lies beyond this
-/// factor of one. The closest pair of common length units, the inch and the
-/// centimetre, differs by 2.54; dimension rounding stays far below 10%.
 const CONTRADICTION_MIN_FACTOR: f64 = 1.1;
 
 const CLEAR_MAJORITY_FRACTION: f64 = 0.75;
 
 struct Comparison {
-    /// The length in millimetres by its own unit.
     length_mm: f64,
-    /// The connector distance in the context's declared unit, in millimetres.
     distance_mm: f64,
 }
 
@@ -251,8 +246,6 @@ fn shape_contexts(exchange: &Exchange) -> BTreeMap<u64, Option<u64>> {
     contexts
 }
 
-/// The length unit a context assigns, the first one with a scale, and that
-/// scale in millimetres.
 fn context_length_unit(
     exchange: &Exchange,
     context: u64,

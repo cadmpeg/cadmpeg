@@ -4,6 +4,7 @@ use super::blend_history::primary_partition;
 use super::test_bytes::zlib_compress;
 use super::test_om::composed_feature_history_section;
 use super::test_prt::prt_with_named_payloads;
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn prt() -> Vec<u8> {
     let operations = (0..2_u8)
@@ -19,9 +20,7 @@ pub(crate) fn prt() -> Vec<u8> {
                 branch.extend([1, 3, 0, 1, 0, 1, 0, 0]);
                 branch.extend([0xff, 1, 2, 0xf0, 4, 0]);
             } else {
-                branch.extend([0, 18, 1, 2, 0xf0, 1]);
-                branch.extend([0; 5]);
-                branch.extend([0xff, 1, 2, 0xf0, 2, 0]);
+                push_fields(&mut branch, "00 12 01 02 f0 01 00*5 ff 01 02 f0 02 00");
             }
             branch.extend([1, 2, 17, 49 + index, 0x97, 0x75, 1, 2, 16, 65, 0xff]);
             ([0xff; 4], "SWP104", branch)

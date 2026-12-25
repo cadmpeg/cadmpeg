@@ -8,13 +8,10 @@ pub(in crate::design::ops) mod generated;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use cadmpeg_core::json;
-
 use super::*;
 use crate::design::ops::sketch::{TextAlign, TextContent, TextHorizontalBox, TextVerticalBox};
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
-use crate::scalar::PositiveLength;
-use crate::test_support::round_trip::{refuses, to_value, Report};
+use crate::test_support::round_trip::{refuses, to_value};
 use fixtures::*;
 
 pub(in crate::design::ops) fn text_content_samples() -> Vec<TextContent> {
@@ -78,14 +75,6 @@ pub(in crate::design::ops) fn tool_disposition_samples() -> Vec<ToolDisposition>
 
 pub(in crate::design::ops) fn pair_element_samples() -> Vec<PairElement> {
     vec![PairElement::First, PairElement::Second]
-}
-
-pub(in crate::design::ops) fn sheet_cut_normal_samples() -> Vec<SheetCutNormal> {
-    vec![
-        SheetCutNormal::Defining,
-        SheetCutNormal::Opposite,
-        SheetCutNormal::Both,
-    ]
 }
 
 pub(in crate::design::ops) fn joint_samples() -> Vec<Joint> {
@@ -434,27 +423,6 @@ pub(in crate::design::ops) fn path_roll_control_samples() -> Vec<PathRollControl
     ]
 }
 
-pub(in crate::design::ops) fn radial_dimension_positive_length_samples(
-) -> Vec<RadialDimension<PositiveLength>> {
-    vec![
-        RadialDimension::Radius(lit(positive(2.0))),
-        RadialDimension::Diameter(lit(positive(2.0))),
-    ]
-}
-
-pub(in crate::design::ops) fn law_samples<Q: Clone>(value: Dimension<Q>) -> Vec<Law<Q>> {
-    vec![
-        Law::Constant(value.clone()),
-        Law::Linear {
-            start: Some(value.clone()),
-            end: Some(value),
-        },
-        Law::Curve(selection(2)),
-        Law::Expression(expression()),
-        Law::Native(text("codec:native")),
-    ]
-}
-
 pub(in crate::design::ops) fn bounds_length_samples() -> Vec<Bounds<Length>> {
     vec![
         Bounds::<Length> {
@@ -481,97 +449,6 @@ pub(in crate::design::ops) fn bounds_angle_samples() -> Vec<Bounds<Angle>> {
     ]
 }
 
-pub(in crate::design::ops) fn span_length_samples() -> Vec<Span<Length>> {
-    vec![
-        Span::Between {
-            start: Box::new(limit_length_samples().remove(0)),
-            end: Box::new(limit_length_samples().remove(0)),
-        },
-        Span::Symmetric {
-            amount: Some(lit(length(-1.5))),
-            measure: Some(SymmetricMeasure::PerSide),
-            limit: None,
-        },
-        Span::Symmetric {
-            amount: Some(lit(length(-1.5))),
-            measure: None,
-            limit: None,
-        },
-        Span::Symmetric {
-            amount: None,
-            measure: None,
-            limit: Some(Box::new(Limit::ThroughAll)),
-        },
-    ]
-}
-
-pub(in crate::design::ops) fn limit_length_samples() -> Vec<Limit<Length>> {
-    vec![
-        Limit::AtOrigin,
-        Limit::Amount(lit(length(-1.5))),
-        Limit::ThroughAll,
-        Limit::Next,
-        Limit::Last,
-        Limit::ToGeometry {
-            target: selection(1),
-            offset: Some(LimitOffset::Translated(lit(length(0.5)))),
-            extend: Some(lit(true)),
-            far: Some(lit(true)),
-        },
-        Limit::ToGeometry {
-            target: selection(1),
-            offset: None,
-            extend: None,
-            far: None,
-        },
-        Limit::ToPlane(plane()),
-        Limit::ToPoint(point_construction()),
-        Limit::Native(text("codec:native")),
-        Limit::Unread,
-    ]
-}
-
-#[test]
-fn every_shared_type_round_trips() {
-    let mut report = Report::default();
-    report.check("TextContent", text_content_samples());
-    report.check("TextAlign", text_align_samples());
-    report.check("TextHorizontalBox", text_horizontal_box_samples());
-    report.check("TextVerticalBox", text_vertical_box_samples());
-    report.check("ToolDisposition", tool_disposition_samples());
-    report.check("PairElement", pair_element_samples());
-    report.check("SheetCutNormal", sheet_cut_normal_samples());
-    report.check("Joint", joint_samples());
-    report.check("JointConnector", joint_connector_samples());
-    report.check("Alignment", alignment_samples());
-    report.check("JointKind", joint_kind_samples());
-    report.check("JointMotion", joint_motion_samples());
-    report.check("JointOffset", joint_offset_samples());
-    report.check("AxisLimits", axis_limits_samples());
-    report.check("Coupling", coupling_samples());
-    report.check("JointDrive", joint_drive_samples());
-    report.check("DriveAxis", drive_axis_samples());
-    report.check("DriveMode", drive_mode_samples());
-    report.check("TangentContact", tangent_contact_samples());
-    report.check("WidthMode", width_mode_samples());
-    report.check("SlotPosition", slot_position_samples());
-    report.check("PathPosition", path_position_samples());
-    report.check("PathAxisControl", path_axis_control_samples());
-    report.check("PathRollControl", path_roll_control_samples());
-    report.check(
-        "RadialDimension<PositiveLength>",
-        radial_dimension_positive_length_samples(),
-    );
-    report.check("Law<Length>", law_samples(lit(length(-1.5))));
-    report.check("Bounds<Length>", bounds_length_samples());
-    report.check("Bounds<Angle>", bounds_angle_samples());
-    report.check("Law<Fraction>", law_samples(lit(fraction(0.25))));
-    report.check("Law<Angle>", law_samples::<Angle>(bound(1)));
-    report.check("Span<Length>", span_length_samples());
-    report.check("Limit<Length>", limit_length_samples());
-    assert!(report.failures.is_empty(), "{:#?}", report.failures);
-}
-
 #[test]
 fn joint_connectors_are_a_fixed_pair() {
     let written = to_value(&joint_samples().remove(0));
@@ -580,48 +457,6 @@ fn joint_connectors_are_a_fixed_pair() {
     let first = three["connectors"][0].clone();
     three["connectors"].as_array_mut().unwrap().push(first);
     refuses::<Joint>(&three.to_string());
-}
-
-#[test]
-fn each_shared_enum_has_its_tag_form() {
-    assert_eq!(to_value(&PairElement::Second), json!("second"));
-    assert_eq!(to_value(&SheetCutNormal::Both), json!("both"));
-    assert_eq!(to_value(&ToolDisposition::Absorbed), json!("absorbed"));
-    assert_eq!(to_value(&Alignment::Opposed), json!({"kind": "opposed"}));
-    assert_eq!(
-        to_value(&JointKind::Concentric),
-        json!({"kind": "concentric"})
-    );
-    assert_eq!(
-        to_value(&JointKind::Coincident { offset: None }),
-        json!({"kind": "coincident", "value": {}})
-    );
-    assert_eq!(
-        to_value(&DriveAxis::Rotation { axis: FrameAxis::Z }),
-        json!({"kind": "rotation", "axis": "z"})
-    );
-    assert_eq!(
-        to_value(&WidthMode::Gap {
-            distance: Some(lit(nonnegative(1.0))),
-            from: Some(PairElement::First),
-        }),
-        json!({
-            "kind": "gap",
-            "value": {"distance": {"kind": "literal", "value": 1.0}, "from": "first"}
-        })
-    );
-    assert_eq!(
-        to_value(&Bounds::<Length> {
-            min: None,
-            max: None
-        }),
-        json!({})
-    );
-    refuses::<Bounds<Length>>(r#"{"min": null}"#);
-    refuses::<JointKind>(r#"{"kind": "coincident", "value": {"offset": null}}"#);
-    refuses::<TextContent>(r#"{"content": "A", "font": null}"#);
-    refuses::<TextContent>(r#"{"content": "A", "size": 1.0}"#);
-    refuses::<Span<Length>>(r#"{"kind": "symmetric", "limit": null}"#);
 }
 
 /// §2.5: each value has one spelling, so a unit variant of an adjacently

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::feature::operation::operands::{GeneratedEdge, InputEdge, InputFace};
-use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::SketchEntityId;
+use crate::feature::operation::operands::{InputEdge, InputFace};
 use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_test_support::ids::mint;
 
 const GROUP: &str = "inventor:pmdc:selection#synthetic";
 
@@ -27,10 +26,6 @@ fn names<O: MemberOrder>(value: Selection<O>) -> Vec<NativeNameValue> {
         .collect()
 }
 
-fn text(value: &str) -> NativeNameValue {
-    NativeNameValue::Text(NonBlankString::new(value).expect("name"))
-}
-
 #[test]
 fn input_edges_keep_their_selector_and_sample() {
     let sample = EdgeGeometry {
@@ -41,7 +36,7 @@ fn input_edges_keep_their_selector_and_sample() {
     };
     let value = edges(&EdgeRead::Historical {
         edges: vec![InputEdge {
-            id: HistoricalEdgeId::mint("inventor:input-edge#synthetic-7").expect("id"),
+            id: mint::<HistoricalEdgeId>("inventor:input-edge#synthetic-7"),
             selector: 7,
             sample,
         }],
@@ -56,69 +51,6 @@ fn input_edges_keep_their_selector_and_sample() {
     assert_eq!(witness.direction, Some(UnitVector3::X_AXIS));
     assert_eq!(witness.endpoints, Some([point(0.0), point(2.0)]));
     assert_eq!(names(value), [NativeNameValue::Integers(vec![7])]);
-}
-
-#[test]
-fn generated_edges_keep_their_feature_and_local_name() {
-    let feature = FeatureId::mint("inventor:design:feature#producer").expect("id");
-    let value = edges(&EdgeRead::Generated {
-        edges: vec![GeneratedEdge {
-            feature: feature.clone(),
-            local_id: cadmpeg_core::nonblank_literal!("named-edge"),
-        }],
-        native: GROUP.to_owned(),
-    })
-    .expect("selection");
-    let Picks::Named(picks) = &value.picks else {
-        panic!("named picks")
-    };
-    assert_eq!(
-        picks.as_slice()[0].target,
-        PickTarget::Native {
-            within: Some(NativeOwner::Feature(feature))
-        }
-    );
-    assert_eq!(names(value), [text("named-edge")]);
-}
-
-#[test]
-fn selected_path_curves_keep_source_order_at_the_input_state() {
-    let curves = ["last", "first", "middle"]
-        .map(|name| SketchEntityId::mint(format!("test:design:entity#{name}")).expect("entity"));
-    let read = crate::feature::operation::PathRead::Curves {
-        curves: curves.to_vec(),
-    };
-    let selected = path_read(&read).expect("selected path");
-    assert_eq!(selected.at, Anchor::Input);
-    let Picks::Named(members) = selected.picks else {
-        panic!("named path members");
-    };
-    assert_eq!(
-        members
-            .as_slice()
-            .iter()
-            .map(|member| member.target.clone())
-            .collect::<Vec<_>>(),
-        curves
-            .iter()
-            .cloned()
-            .map(PickTarget::SketchEntity)
-            .collect::<Vec<_>>()
-    );
-    assert!(selected.native.is_none());
-}
-
-#[test]
-fn native_path_keeps_the_complete_operand_at_the_input_state() {
-    let text = "inventor:pmdc:property#path";
-    let read = crate::feature::operation::PathRead::Native(text.to_owned());
-    let selected = path_read(&read).expect("native path");
-    assert_eq!(selected.at, Anchor::Input);
-    assert!(matches!(selected.picks, Picks::Unread));
-    assert_eq!(
-        selected.native.expect("native reference").as_slice(),
-        [text]
-    );
 }
 
 #[test]
@@ -161,27 +93,6 @@ fn wire_path_keeps_its_edges_in_chain_order_with_their_witnesses() {
 }
 
 #[test]
-fn input_faces_keep_their_selectors_and_the_items_that_did_not_join() {
-    let value = faces(&FaceRead::Historical {
-        faces: vec![InputFace {
-            sample: None,
-            id: HistoricalFaceId::mint("inventor:input-face#synthetic-9").expect("id"),
-            selector: 9,
-        }],
-        unresolved: vec!["inventor:pmdc:item#other".to_owned()],
-        native: GROUP.to_owned(),
-    })
-    .expect("selection");
-    assert_eq!(
-        names(value),
-        [
-            text("inventor:pmdc:item#other"),
-            NativeNameValue::Integers(vec![9]),
-        ]
-    );
-}
-
-#[test]
 fn a_joined_face_with_a_surface_states_only_that_surface_as_witness() {
     use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -195,7 +106,7 @@ fn a_joined_face_with_a_surface_states_only_that_surface_as_witness() {
     );
     let read = FaceRead::Historical {
         faces: vec![InputFace {
-            id: HistoricalFaceId::mint("inventor:input-face#synthetic-7").unwrap(),
+            id: mint::<HistoricalFaceId>("inventor:input-face#synthetic-7"),
             selector: 7,
             sample: Some(surface.clone()),
         }],

@@ -55,11 +55,8 @@ const DENSITY_AGREEMENT: f64 = 1.0e-6;
 
 #[derive(Debug, Default)]
 struct Stored {
-    /// The material name; empty where the document selects no material.
     name: String,
-    /// The other named properties, in stored order.
     properties: Vec<(u32, &'static str, AttributeValue)>,
-    /// The named properties whose value does not read.
     unread: Vec<&'static str>,
 }
 

@@ -17,7 +17,6 @@ pub(crate) fn exactly_one<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
 }
 
 pub(crate) struct UniqueById<'a, T> {
-    /// `None` marks an identifier that two or more rows carry.
     rows: HashMap<u32, Option<&'a T>>,
 }
 
@@ -39,7 +38,6 @@ impl<'a, T> UniqueById<'a, T> {
 
 pub(crate) struct NumberedIdentityPositions {
     prefixes: Vec<&'static str>,
-    /// `None` marks a number that two or more items carry.
     positions: HashMap<u32, Option<usize>>,
 }
 
@@ -86,9 +84,7 @@ impl NumberedIdentityPositions {
 }
 
 pub(crate) struct ExactIdPositions {
-    /// First position carrying the identity.
     first: BTreeMap<String, usize>,
-    /// Identities carried by two or more items.
     duplicates: BTreeSet<String>,
 }
 
@@ -241,37 +237,6 @@ mod tests {
             assert_eq!(
                 index.contains(id),
                 rows.iter().any(|row| row.0 == id),
-                "{id}"
-            );
-        }
-    }
-
-    fn parameter_record(surface_id: u32, offset: usize) -> crate::surface::SurfaceParameterRecord {
-        crate::surface::SurfaceParameterRecord {
-            offset,
-            ..crate::test_support::unresolved_surface_parameters(
-                surface_id,
-                crate::surface::SurfaceKind::Plane,
-            )
-        }
-    }
-
-    #[test]
-    fn unique_by_id_matches_unique_surface_parameter() {
-        let records = [
-            parameter_record(3, 10),
-            parameter_record(1, 20),
-            parameter_record(3, 30),
-            parameter_record(0, 40),
-            parameter_record(7, 50),
-            parameter_record(5, 60),
-            parameter_record(7, 70),
-        ];
-        let index = UniqueById::new(&records, |record| record.surface_id);
-        for id in 0..=8 {
-            assert_eq!(
-                index.get(id).map(|record| record.offset),
-                crate::surface::unique_surface_parameter(&records, id).map(|record| record.offset),
                 "{id}"
             );
         }

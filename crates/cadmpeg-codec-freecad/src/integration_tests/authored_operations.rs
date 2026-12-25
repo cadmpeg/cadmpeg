@@ -219,7 +219,6 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
     for (name, pointer, expected) in [
         ("Revolution", "/value/span/kind", "symmetric"),
         ("Revolution", "/value/output/body/kind", "sheet"),
-        // Only its forward half has a taper.
         ("SymmetricExtrusion", "/value/span/kind", "between"),
         ("SymmetricExtrusion", "/value/draft/end/kind", "negated"),
         ("SymmetricExtrusion", "/value/output/body/kind", "solid"),

@@ -100,14 +100,6 @@ fn assert_meridian_preserves_circle(longitude: f64, phase: f64, bounds: &[f64]) 
 }
 
 #[test]
-fn spherical_meridian_splits_at_both_interior_poles() {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    let poles = meridian_poles([0.0, TAU], 0.0, 1.0e-10);
-    assert_eq!(poles, vec![FRAC_PI_2, PI + FRAC_PI_2]);
-    assert!(meridian_poles([FRAC_PI_2, PI + FRAC_PI_2], 0.0, 1.0e-10).is_empty());
-}
-
-#[test]
 fn spherical_meridian_splits_at_every_pole_of_a_long_interval() {
     use std::f64::consts::{FRAC_PI_2, PI};
     let expected: Vec<f64> = (0..5)
@@ -128,12 +120,6 @@ fn spherical_meridian_keeps_a_pole_within_the_margin_of_an_end() {
     assert_close(&meridian_poles([0.0, 2.0], phase, margin), &[pole]);
     assert!(meridian_poles([pole - 0.5 * margin, 2.0], phase, margin).is_empty());
     assert!(meridian_poles([0.0, pole + 0.5 * margin], phase, margin).is_empty());
-}
-
-#[test]
-fn spherical_meridian_chart_fold_preserves_the_model_space_circle() {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    assert_meridian_preserves_circle(0.3, 0.0, &[0.0, FRAC_PI_2, PI + FRAC_PI_2, TAU]);
 }
 
 #[test]

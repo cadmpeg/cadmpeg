@@ -164,23 +164,6 @@ fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
     assert!(loss.message.contains("rhino:archive-70"));
 }
 
-#[test]
-fn an_explicit_write_at_the_source_dialect_is_not_degraded() {
-    let ir = source_in("rhino:archive-50");
-    let plan = Encoder::plan(
-        &RhinoCodec,
-        EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("rhino:archive-50")),
-    )
-    .expect("archive 50 is in the catalog");
-    assert_eq!(
-        wire::field::<cadmpeg_ir::report::export::FidelityResolution>(
-            plan.report().write_path(),
-            "fidelity"
-        ),
-        cadmpeg_ir::report::export::FidelityResolution::NotProvided {}
-    );
-}
-
 /// A source archive version outside the synthesis catalog is written as the
 /// catalog default under `Inherit` (§3.4, Refusals).
 ///

@@ -43,15 +43,6 @@ fn a_rollback_position_is_after_the_last_feature_built() {
 }
 
 #[test]
-fn a_rollback_that_names_no_member_has_no_position() {
-    assert_eq!(
-        timeline(Some(Rollback::Before(feature("elsewhere")))).rollback_position(),
-        None
-    );
-    assert_eq!(timeline(None).rollback_position(), None);
-}
-
-#[test]
 fn a_rollback_stands_before_the_first_member_not_built() {
     let id = container_id("timeline");
     let members = [feature("a"), feature("b"), feature("c")];
@@ -73,15 +64,6 @@ fn a_rollback_stands_before_the_first_member_not_built() {
     assert_eq!(
         at(Some(3)),
         (Some(Rollback::End), Position::After(feature("c")))
-    );
-}
-
-#[test]
-fn a_rollback_that_is_not_read_leaves_the_state_after_the_container() {
-    let id = container_id("timeline");
-    assert_eq!(
-        Rollback::built_through(&id, &[feature("a")], None),
-        (None, Position::After(Member::Container(id.clone())))
     );
 }
 

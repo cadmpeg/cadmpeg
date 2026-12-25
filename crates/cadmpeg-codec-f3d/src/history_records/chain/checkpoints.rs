@@ -4,9 +4,6 @@
 use crate::history_records::AsmHistory;
 use std::sync::{Condvar, Mutex, PoisonError};
 
-/// The newest checkpoint of a history that work can start from. Checkpoints
-/// count from the oldest state in steps of
-/// [`checkpoint_spacing`](super::checkpoint_spacing).
 pub(crate) struct Checkpoints {
     stored: Mutex<usize>,
     changed: Condvar,
@@ -26,7 +23,6 @@ impl Checkpoints {
         self.changed.notify_all();
     }
 
-    /// Block until the history holds `checkpoint`, or stores no more.
     pub(crate) fn wait(&self, checkpoint: usize) {
         let mut stored = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
         while *stored < checkpoint {
@@ -39,9 +35,6 @@ impl Checkpoints {
 }
 
 impl AsmHistory {
-    /// Run `work`. Meanwhile a thread stores the checkpoints up to the state of
-    /// rank `max_rank`, counted from the oldest, if the history has not all of
-    /// them.
     pub(crate) fn with_checkpoints<R>(
         &self,
         max_rank: usize,

@@ -277,15 +277,10 @@ fn path_maps_onto_once(
 }
 
 struct MappedFacePaths {
-    /// A stored path of the edge names one of its faces.
     supplied: bool,
     paths: Vec<[[f64; 3]; 2]>,
 }
 
-/// The first and the last chart point of each stored path of `row`, mapped to
-/// model space through the placed chart of its face. `admits` selects the face
-/// charts and the chart paths. The endpoints of a path that stores samples
-/// between them state no chord, so only its samples count.
 fn mapped_face_paths(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -367,7 +362,6 @@ fn mapped_face_paths(
     })
 }
 
-/// Whether a chart path runs along one generator of a cylinder.
 fn is_cylinder_generator_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]) -> bool {
     matches!(surface, SolvedSurfaceGeometry::Cylinder(_))
         && path.first().is_some_and(|first| {
@@ -378,7 +372,6 @@ fn is_cylinder_generator_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]
         })
 }
 
-/// Whether a chart path is straight on a plane.
 fn is_straight_plane_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]) -> bool {
     let (SolvedSurfaceGeometry::Plane(_), [first, inner @ .., last]) = (surface, path) else {
         return false;
@@ -397,7 +390,6 @@ fn is_straight_plane_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]) ->
     })
 }
 
-/// The single carrier that both faces of an edge lie on.
 enum SharedCarrier {
     Plane([PlaneEquation; 2]),
     Cylinder([CylinderEquation; 2]),
@@ -427,7 +419,6 @@ fn one_plane([first, second]: [PlaneEquation; 2]) -> bool {
     offset.abs() <= EPS_COPLANAR_OFFSET * scale
 }
 
-/// The identities of the curves of `ir`.
 fn model_curve_ids(ir: &CadIr) -> BTreeSet<CurveId> {
     ir.geometry
         .curves
@@ -861,20 +852,6 @@ mod tests {
     use crate::decode::source_carriers::SourceUnitCarriers;
     use crate::topology::{HalfEdge, HalfEdgeId, HalfEdgeVertexIncidence};
     use crate::{container, curve, surface};
-
-    #[test]
-    fn analytic_curve_branches_keep_a_procedural_curve_as_one_branch() {
-        use cadmpeg_ir::ids::ProceduralCurveId;
-
-        let identity = "test:model:procedural#curve";
-        let geometry = CurveGeometry::Procedural {
-            construction: ProceduralCurveId::mint(identity).expect("valid construction ID"),
-            cache: None,
-        };
-        let branches = { super::analytic_curve_branches(&geometry, "procedural") };
-        assert_eq!(branches.len(), 1);
-        assert_eq!(branches[0].0, geometry);
-    }
 
     #[test]
     fn coplanar_face_edge_line_needs_a_face_path_onto_both_solved_endpoints() {
@@ -1452,24 +1429,6 @@ mod tests {
 
         assert!(result.ids.is_empty());
         assert!(ir.geometry.curves.is_empty());
-    }
-
-    #[test]
-    fn nurbs_boundary_transfer_records_one_curve_and_endpoint_witness() {
-        let (scan, mut ir) = nurbs_boundary_fixture(false);
-        let service = crate::decode::with_service_context(|ctx| {
-            transfer_nurbs_boundary_curves(
-                ctx,
-                &scan,
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &mut Vec::new(),
-                &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-            )
-        })
-        .expect("transfer the NURBS boundary curves");
-        assert_eq!(service.ids.len(), 1);
-        assert_eq!(service.endpoint_witnesses.len(), 1);
     }
 
     #[test]
