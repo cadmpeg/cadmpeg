@@ -3724,16 +3724,6 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result.dedup_by_key(|row| row.offset);
-    let mut id_counts = std::collections::BTreeMap::<u32, usize>::new();
-    for row in &result {
-        match id_counts.entry(row.id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
-    result.retain(|row| id_counts.get(&row.id) == Some(&1));
     let mut prototype_parameter_spans = Vec::new();
     let mut prototype_parameter_gap_spans = Vec::new();
     for frame in named_prototype_frames(payload) {
@@ -3753,6 +3743,18 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
     // named field that match a row header by accident. Retire those candidates
     // only when the containing counted frame would otherwise be overfull (which
     // makes framed_rows discard the whole frame); a normal frame keeps them.
+    // Bytes inside a parameter value are no row, so they leave before the
+    // identifiers of the rows are compared.
+    let mut id_counts = std::collections::BTreeMap::<u32, usize>::new();
+    for row in &result {
+        match id_counts.entry(row.id) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(1);
+            }
+        }
+    }
+    result.retain(|row| id_counts.get(&row.id) == Some(&1));
     if !prototype_parameter_gap_spans.is_empty() {
         let mut retire = vec![false; result.len()];
         for frame in &frames {
