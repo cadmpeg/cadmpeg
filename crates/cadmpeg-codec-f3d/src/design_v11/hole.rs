@@ -264,6 +264,9 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     };
     let frames = point.map_or_else(Vec::new, DesignHoleConstruction::entry_frames);
     source.assume_frames(frames, "a position");
+    if let Some(frame) = point.and_then(DesignHoleConstruction::plane_frame) {
+        source.assume_plane_frame(frame);
+    }
     let references = references(source);
     match placed.as_mut_slice() {
         [entry] => {

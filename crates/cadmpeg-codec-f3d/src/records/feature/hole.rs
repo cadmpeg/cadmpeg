@@ -413,6 +413,19 @@ impl DesignHoleConstruction {
             .collect()
     }
 
+    /// The frame of the point record whose point places the Hole because it lies
+    /// on the reconstructed plane that the record names.
+    pub(crate) fn plane_frame(&self) -> Option<&DesignDirectionFrame> {
+        let [location] = self.locations.as_slice() else {
+            return None;
+        };
+        let entries = self.stored_entries()?;
+        let [(point, frame)] = entries.as_slice() else {
+            return None;
+        };
+        (location.plane.is_some() && std::ptr::eq(*point, &location.position)).then_some(*frame)
+    }
+
     /// The stored point of each placed Hole, with its frame.
     fn stored_entries(&self) -> Option<Vec<StoredEntry<'_>>> {
         if self.locations.is_empty() {

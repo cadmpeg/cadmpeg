@@ -222,6 +222,17 @@ impl<'a> Source<'a> {
         }
     }
 
+    /// Charge a position on a reconstructed plane whose point-data record has the
+    /// stated frame `frame`: that the plane has this frame too is assumed.
+    pub(super) fn assume_plane_frame(&mut self, frame: &DesignDirectionFrame) {
+        if matches!(frame, DesignDirectionFrame::Located { assumed: false, .. }) && frame.moves() {
+            self.assume_reading(
+                "a position",
+                "is on a reconstructed plane, which is read in the frame of the component that the point-data record names",
+            );
+        }
+    }
+
     /// Other stored facts than the record of `field`, a path in the operation,
     /// determine its value with `exactness`.
     pub(super) fn mark(&mut self, field: &'static str, exactness: Exactness) {

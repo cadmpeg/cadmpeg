@@ -7,7 +7,9 @@ use crate::design_v11::body::tests::{
 };
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::direction_frame::DesignDirectionFrame;
-use crate::records::feature::hole::{DesignHoleEdge, DesignHoleExtent, DesignHoleStandard};
+use crate::records::feature::hole::{
+    DesignHoleEdge, DesignHoleExtent, DesignHolePlane, DesignHoleStandard,
+};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -1736,6 +1738,42 @@ fn a_hole_at_an_entity_of_another_component_has_the_frame_of_its_own() {
         {
             assert!((value - expected).abs() < 1.0e-9, "{frame:?} {at:?}");
         }
+        assert_eq!(losses, charged, "{frame:?}");
+    }
+}
+
+/// The point record names a reconstructed plane, and the carrier has another
+/// position, so the plane decides that the point places the hole.
+#[test]
+fn a_hole_on_a_reconstructed_plane_of_another_component_is_charged() {
+    use crate::test_support::direction_frame::{
+        assumed_direction, located_direction, own_direction,
+    };
+    let reals = crate::test_support::reals::<3>;
+    for (frame, charged) in [
+        (DesignDirectionFrame::Owner, 0),
+        (own_direction(), 0),
+        (located_direction(), 1),
+        // The frames of the direction and of the position are assumed.
+        (assumed_direction(), 2),
+    ] {
+        let mut document = document(extent());
+        let DesignScopePayloadMut::Hole(slot) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("hole scope")
+        };
+        let point = slot.point.as_mut().unwrap();
+        point.position = reals([4.0, 5.0, 6.0]);
+        point.locations[0].plane = Some(DesignHolePlane {
+            selection_record_index: 60,
+            record_index: 61,
+            origin: reals([0.0, 0.0, 3.0]),
+            origin_offset: 62,
+            u_axis: reals([1.0, 0.0, 0.0]),
+            v_axis: reals([0.0, 1.0, 0.0]),
+        });
+        let (_, _, losses) = framed(&mut document, &frame);
         assert_eq!(losses, charged, "{frame:?}");
     }
 }
