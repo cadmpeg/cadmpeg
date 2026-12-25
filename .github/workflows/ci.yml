@@ -599,8 +599,19 @@ jobs:
 
       - name: Single-codec CLI feature gate
         if: needs.changes.outputs.sldprt_cli == 'true'
-        # Per-codec optional deps must keep a one-feature binary compiling.
-        run: cargo check -q -p cadmpeg --no-default-features --features sldprt
+        # Per-codec optional deps must keep single-codec binaries and tests compiling.
+        shell: bash
+        run: |
+          set -euo pipefail
+          lock_dir="$(mktemp -d)"
+          trap 'rm -rf "$lock_dir"' EXIT
+          memory_gib="$(python3 -c 'import os; ram = int(os.environ.get("CI_RUNNER_RAM_GIB") or 15); print(max(1.0, ram - 3.25))')"
+          export RUSTC_WRAPPER="$PWD/scripts/ci_rustc_lock.py"
+          export CI_RUSTC_LOCK_FILE="$lock_dir/budget"
+          export CI_RUSTC_MEMORY_GIB="$memory_gib"
+          for codec in f3d sldprt; do
+            cargo check -q -p cadmpeg -p cadmpeg-registry --no-default-features --features "cadmpeg/${codec},cadmpeg-registry/${codec}" --tests
+          done
 
       - name: STEP-only low-confidence regression
         if: needs.changes.outputs.step_cli == 'true'

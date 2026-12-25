@@ -3,7 +3,6 @@
 //! its edge at y = 60, z = 2, which runs from x = 100 to x = 0.
 
 use std::io::{Cursor, Read};
-use std::path::Path;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -16,6 +15,7 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::recipe;
 use crate::test_support::test_archive::archive_entries;
 use crate::FcstdCodec;
 
@@ -25,13 +25,6 @@ const NATIVE_WALL: &str = "feature.sheet-metal-wall-not-transferred";
 struct Decoded {
     ir: CadIr,
     refused: Vec<String>,
-}
-
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
 }
 
 fn recipe_with(file: &str, from: &str, to: &str) -> Vec<u8> {
