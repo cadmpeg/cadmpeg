@@ -31,18 +31,19 @@ use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{
     BesideOperation, Feature, FeatureOperation, FuzzyTolerance, TimelineMarker,
 };
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
+use cadmpeg_ir::scalar::PositiveLength;
 use serde_json::{Map, Value};
 use zip::{CompressionMethod, ZipWriter};
 
@@ -164,27 +165,17 @@ fn radius_expression<T: Copy>(
 
 /// The `SolidCraft` boolean of a primitive. A record names no targets.
 fn operation(primitive: &Primitive, label: &str) -> Result<&'static str, CodecError> {
-    let unstated = Targets::unread(Anchor::Input);
-    let unnamed =
-        |targets: &Option<Targets>| targets.as_ref().is_none_or(|targets| *targets == unstated);
-    Ok(match &primitive.output.boolean {
-        Some(Boolean::NewBody) => "new_body",
-        Some(Boolean::Apply { op, targets }) if unnamed(targets) => match op {
-            BooleanOp::Join => "join",
-            BooleanOp::Cut => "cut",
-            BooleanOp::Intersect => "intersect",
-            _ => {
-                return Err(refuse(format!(
-                    "{label} has a primitive operation which has no serializer"
-                )))
-            }
-        },
-        _ => {
-            return Err(refuse(format!(
+    let boolean = primitive.output.boolean.as_ref();
+    let named = matches!(boolean, Some(Boolean::Apply { targets: Some(targets), .. })
+        if *targets != Targets::unread(Anchor::Input));
+    (!named)
+        .then(|| super::extrude::operation(boolean).ok())
+        .flatten()
+        .ok_or_else(|| {
+            refuse(format!(
                 "{label} has a primitive operation which has no serializer"
-            )))
-        }
-    })
+            ))
+        })
 }
 
 /// The `SolidCraft` feature record of one neutral feature.
@@ -806,21 +797,6 @@ impl FeatureWrite<'_> {
     }
 }
 
-fn effective_numbers(ir: &CadIr) -> Result<BTreeMap<ParameterId, f64>, CodecError> {
-    let mut values = BTreeMap::new();
-    for scope in &ir.design.scopes {
-        let configured = ir
-            .configured_parameters(&scope.definition, scope.active_configuration.as_ref())
-            .map_err(|error| refuse(error.to_string()))?;
-        for (id, parameter) in configured {
-            if let Some(ParameterValue::Number(number)) = parameter.value {
-                values.insert(id, number.get());
-            }
-        }
-    }
-    Ok(values)
-}
-
 fn serialize_features(
     ir: &CadIr,
     lowered: &mut LoweredDesign,
@@ -836,13 +812,6 @@ fn serialize_features(
         .collect();
     let sketches = super::sketch::SketchSource::new(ir);
     let total_features = lowered.features.len();
-    let numbers = if lowered.features.iter().skip(write.start).any(|item| {
-        matches!(&item.feature.definition.operation, FeatureOperation::Primitive(p) if matches!(p.shape, PrimitiveShape::Box { .. }))
-    }) {
-        effective_numbers(ir)?
-    } else {
-        BTreeMap::new()
-    };
     let mut blobs = Vec::new();
     let mut stored_imports = 0usize;
     let mut sources = Vec::new();
@@ -1239,12 +1208,11 @@ fn serialize_features(
                                 corner[1].ok_or_else(|| refuse("primitive frame missing"))?,
                                 corner[2].ok_or_else(|| refuse("primitive frame missing"))?,
                             ];
-                        let size = size
+                            let size = size
                                 .iter()
-                                .map(|dimension| match dimension.as_ref()? {
-                                    Dimension::Literal(value) => Some(value.get()),
-                                    Dimension::Parameter(id) => numbers.get(id).copied(),
-                                    Dimension::Negated(_) => None,
+                                .map(|dimension| {
+                                    let value = ir.dimension_value(dimension.as_ref()?);
+                                    value.ok().flatten().map(PositiveLength::get)
                                 })
                                 .collect::<Option<Vec<_>>>()
                                 .and_then(|values| <[f64; 3]>::try_from(values).ok());
