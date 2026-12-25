@@ -6,7 +6,6 @@ use cadmpeg_test_support::bytes::put_u32;
 
 const EPS_BEND_RADIUS: f64 = 1.0e-12;
 
-/// Field values written into a synthetic single-edge `EdgeFlange` frame.
 struct EdgeFlangeFixture {
     header_shift: usize,
     /// Width-distance parameter owners the edge-width mode adds to the table.
@@ -24,14 +23,12 @@ struct EdgeFlangeFixture {
     edge_group: u32,
 }
 
-/// A synthetic frame plus the offsets the reader is expected to derive.
 struct EdgeFlangeFrame {
     bytes: Vec<u8>,
     paired_at: usize,
     thickness_copy_offset: u64,
 }
 
-/// Record indices that an `EdgeFlange` frame resolves, with one entry per edge.
 #[derive(Clone, Copy)]
 struct EdgeRecords<const N: usize> {
     wrappers: [u32; N],
@@ -99,7 +96,6 @@ fn assert_edge_records<const N: usize>(
     assert_eq!(operation.settings_record_index, expected.settings);
 }
 
-/// Write the result rows at their 15-byte stride.
 fn write_result_rows(
     bytes: &mut [u8],
     first_reference: usize,
@@ -154,7 +150,6 @@ fn base_flange_scope_has_exact_profile_and_thickness_fields() {
 
 #[test]
 fn edge_flange_scope_resolves_every_role_from_its_marked_slot() {
-    // Settings before edge/aggregate groups; roles come from marked slots, not table position.
     let references = [201, 204, 207, 218, 221, 240, 243, 251, 254];
     let frame = edge_flange_frame(&EdgeFlangeFixture {
         header_shift: 0,
@@ -201,8 +196,6 @@ fn edge_flange_scope_resolves_every_role_from_its_marked_slot() {
         operation.height_datum,
         crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum::InnerFaces
     );
-    // The one table entry no slot claims is the width-distance owner, which
-    // makes this the symmetric edge-width mode.
     assert_eq!(
         operation
             .selection
@@ -652,10 +645,6 @@ fn edge_flange_scope_refuses_a_to_object_frame_with_a_table_reference_pair() {
     );
 }
 
-/// Build a single-edge `EdgeFlange` frame from the settled fixed-section layout.
-///
-/// Every offset is computed from the layout rather than counted by hand, so the
-/// fixture stays correct when a field width changes.
 fn edge_flange_frame(fixture: &EdgeFlangeFixture) -> EdgeFlangeFrame {
     let common = 85 + fixture.header_shift;
     let wrapper_at = common + 8;

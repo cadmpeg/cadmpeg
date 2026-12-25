@@ -66,8 +66,6 @@ fn a_closed_chart_refines_to_a_curve_with_one_closure_point() {
 
 #[test]
 fn a_chart_where_its_supports_touch_stays_on_both() {
-    // The floor z = 0 and a plane tilted 1e-5 from it about the y axis
-    // touch along the y axis.
     let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -125,8 +123,6 @@ fn a_chart_where_its_supports_touch_stays_on_both() {
 
 #[test]
 fn a_node_without_a_tangent_takes_the_arc_through_its_neighbour() {
-    // On the unit circle about the origin, the arc leaving (1, 0, 0)
-    // along +y reaches (0, 1, 0) heading along -x.
     let tangent = super::arc_tangent(
         Point3::new(0.0, 1.0, 0.0),
         Point3::new(1.0, 0.0, 0.0),
@@ -159,8 +155,6 @@ fn tube() -> SurfaceGeometry {
     ))
 }
 
-/// Assert that `curve` lies within `tolerance` of the circle of radius 10
-/// in z = 0 at `samples` parameters, and return its two ends.
 fn assert_on_circle(curve: NurbsCurve, samples: u32, tolerance: f64) -> [Point3; 2] {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -184,8 +178,6 @@ fn assert_on_circle(curve: NurbsCurve, samples: u32, tolerance: f64) -> [Point3;
 
 #[test]
 fn a_chart_on_a_plane_and_a_cylinder_refines_onto_their_circle() {
-    // Chart points lie near the circle of radius 10 in z = 0, off it by
-    // the chord sag of a coarse polyline.
     let points = (0..=8)
         .map(|k| {
             let angle = std::f64::consts::FRAC_PI_2 * f64::from(k) / 8.0;
@@ -294,8 +286,6 @@ fn a_nurbs_and_plane_intersection_refines_onto_both() {
     assert!(end.distance(Point3::new(0.0, 10.0, 0.0)) < 1.0e-9);
 }
 
-/// A ribbon along the axis that winds three times round the cylinder of radius
-/// 10 and falls by `PITCH` per turn, and a plane that crosses it.
 mod ribbon {
     use super::{
         CurveGeometry, NurbsCurve, NurbsPoles3, PlaneSurface, Point3, SolvedCurveGeometry,
@@ -307,11 +297,8 @@ mod ribbon {
     const PITCH: f64 = 4.0;
     const WIDTH: f64 = 3.8;
     const QUARTERS: u32 = 12;
-    /// The height of the crossing plane.
     pub(super) const HEIGHT: f64 = -0.4;
 
-    /// The ribbon starts at angle zero with its lower side at height zero.
-    /// `u` runs from the lower to the upper side, `v` counts quarter turns.
     pub(super) fn surface() -> SurfaceGeometry {
         let drop = PITCH / 4.0;
         let row = |side: f64| {
@@ -367,10 +354,6 @@ mod ribbon {
         ))
     }
 
-    /// The degree-one chart of the crossing, 338 degrees from the ribbon's
-    /// upper side at angle 378 back to angle 40. The height of a rational
-    /// quarter turn is not linear in its angle: at 36 degrees the lower side
-    /// of the ribbon passes 0.01 above the plane, so the chart ends at 40.
     pub(super) fn chart() -> CurveGeometry {
         let (from, to) = (TAU * (WIDTH - HEIGHT) / PITCH, 40.0_f64.to_radians());
         let points = (0..=18)
@@ -390,8 +373,6 @@ mod ribbon {
 
 #[test]
 fn a_point_beside_the_end_of_a_support_is_no_intersection() {
-    // The chart starts 18 degrees into the ribbon's second turn. The start of
-    // the ribbon passes the same angle 0.2 above the plane.
     let (plane, surface) = (ribbon::plane(), ribbon::surface());
     let supports = [Support::Analytic(&plane), Support::Analytic(&surface)];
     let angle = 18.0_f64.to_radians();
@@ -433,7 +414,6 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(band)) = &surface else {
         panic!("the ribbon is a B-spline surface");
     };
-    // Near the first stored point: the second turn of the ribbon.
     let mut near = Point2::new(1.0, 4.2);
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
     for sample in 0..=360 {
@@ -445,7 +425,6 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
                 .get()
         };
         let (stored, refined) = (on(&chart), on(&solved));
-        // The sag of a 19 degree chord on a radius of 10 is 0.137.
         assert!(stored.distance(refined) < 0.14, "{at}: {refined:?}");
         assert!(
             (refined.z - ribbon::HEIGHT).abs() <= super::REFINED_CHORD_TOLERANCE_MM,
@@ -464,10 +443,6 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
     }
 }
 
-/// The flank of a thread: a ruled B-spline band from radius 8 to radius 10
-/// that rises `RISE` across its width and `PITCH` per turn, 24 turns long.
-/// The coarse grid of an unseeded foot search has its `v` nodes three turns
-/// apart, all at angle zero.
 mod flank {
     use super::{Point3, SolvedSurfaceGeometry, SurfaceGeometry, Vector3};
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -478,7 +453,6 @@ mod flank {
     const RISE: f64 = 1.0;
     const QUARTERS: u32 = 96;
 
-    /// `u` runs from radius 8 to radius 10, `v` counts quarter turns.
     pub(super) fn surface() -> SurfaceGeometry {
         let drop = PITCH / 4.0;
         let row = |radius: f64, lift: f64| {
@@ -523,8 +497,6 @@ mod flank {
         ))
     }
 
-    /// The point of the flank at `(u, v)`; for `v` past the last quarter turn,
-    /// the point the winding would reach there.
     pub(super) fn point(u: f64, v: f64) -> Point3 {
         let quarter = v.floor();
         let part = v - quarter;
@@ -534,7 +506,6 @@ mod flank {
             part * part,
         ];
         let weight: f64 = basis.iter().sum();
-        // The middle pole is `(radius, radius)` in the frame of the quarter.
         let ahead = (basis[0] + basis[1]) / weight;
         let aside = (basis[1] + basis[2]) / weight;
         let start = quarter * FRAC_PI_2;
@@ -547,7 +518,6 @@ mod flank {
         )
     }
 
-    /// The cylinder of radius 9, which the flank crosses at `u = 0.5`.
     pub(super) fn cylinder() -> SurfaceGeometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(
@@ -560,7 +530,6 @@ mod flank {
         ))
     }
 
-    /// The plane through the axis that holds the ruling of the flank at `v`.
     pub(super) fn meridian(v: f64) -> SurfaceGeometry {
         let on = point(0.0, v);
         let (x, y) = (on.x / 8.0, on.y / 8.0);
@@ -575,7 +544,6 @@ mod flank {
     }
 }
 
-/// The degree-one chart through `points`, one parameter unit apart.
 fn polyline(points: Vec<Point3>) -> NurbsCurve {
     let last = f64::from(u32::try_from(points.len() - 1).unwrap());
     let mut knots = vec![0.0];
@@ -594,7 +562,6 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    // The search with no start misses the first point by a turn or more.
     let (missed, _, _) =
         evaluate::nurbs_surface_foot_seeded_hinted(&ctx, &surface, points[0], None, &mut None)
             .unwrap()
@@ -612,7 +579,6 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
             .unwrap()
             .get();
         assert!((p.x.hypot(p.y) - 9.0).abs() < 2.0e-5, "{at}: {p:?}");
-        // Half a turn from the first point to the last, on that turn.
         let height = flank::point(0.5, 29.3 + at / 4.0).z;
         assert!((p.z - height).abs() < 0.05, "{at}: {p:?}");
     }

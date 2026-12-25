@@ -3,7 +3,6 @@
 
 use super::*;
 
-/// A topology that holds one helix procedural curve named `name`.
 fn helix(name: &str) -> Topology {
     use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;

@@ -72,7 +72,6 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
             } => (construction_branches, 8),
         };
         let blocks = wire.content.blocks();
-        // Every counted branch has at least one member and one terminal.
         if blocks.len() < 14 + branches.0.len() * 2 + post_count {
             return Err(serde::de::Error::custom(
                 "data_blocks cannot omit envelope, branch or Studio post-branch storage",
@@ -113,7 +112,6 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
     }
 }
 
-/// Reconstruct ordered logical payloads from complete surface-construction graphs.
 pub(in crate::native) fn feature_surface_construction_payloads(
     _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -328,7 +326,6 @@ pub(in crate::native) fn feature_surface_construction_payloads(
     Ok(output)
 }
 
-/// Admit complete allocation ownership against the retained native records.
 pub(in crate::native) fn admit_surface_allocations(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
@@ -597,8 +594,6 @@ mod tests {
             let original =
                 json::to_value(&namespace.arenas()["feature_surface_construction_payloads"][0])
                     .unwrap();
-            // A surplus contiguous block passes local column/size checks, but
-            // the complete graph has exactly 28 referenced blocks.
             let mut surplus = original.clone();
             let start = surplus["block_source_offsets"][27].as_u64().unwrap();
             for (field, value) in [

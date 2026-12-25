@@ -8,7 +8,6 @@ use crate::geometry::{PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry}
 use crate::math::{Point2, Point3, Vector3};
 use crate::transform::{Transform, Transform2};
 
-/// A quarter turn about +Z followed by the translation `(10, 20, 30)`.
 fn quarter_turn() -> Transform {
     Transform::affine([
         [0.0, -1.0, 0.0, 10.0],
@@ -18,7 +17,6 @@ fn quarter_turn() -> Transform {
     .expect("a finite placement")
 }
 
-/// The scaling `x -> 2x`.
 fn stretch() -> Transform {
     Transform::affine([
         [2.0, 0.0, 0.0, 0.0],

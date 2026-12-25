@@ -22,7 +22,6 @@ use crate::design_read::spatial_sketches::{
 use crate::resolved_features::sketch_write::patch_line_profile;
 use crate::resolved_features::write_prepare::patch_spatial_sketch;
 
-/// Replaces the solved curve of an entity.
 fn set_curve<S: SketchSpace>(definition: &mut EntityDefinition<S>, value: S::Curve) {
     match definition {
         EntityDefinition::Free(curve) => *curve = value,
@@ -31,8 +30,6 @@ fn set_curve<S: SketchSpace>(definition: &mut EntityDefinition<S>, value: S::Cur
 }
 
 impl Patcher<'_> {
-    /// The curves that differ, sketch by sketch: a sketch's records carry
-    /// all of its edited curves or none.
     pub(super) fn sketches(&mut self) -> Result<(), CodecError> {
         let (read, stored) = (&self.read.design, &self.stored.design);
         let planar_read = read
@@ -137,7 +134,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes `curves` to the records of the planar sketch `sketch`.
     fn write_planar(
         &mut self,
         sketch: &SketchId,
@@ -174,9 +170,6 @@ impl Patcher<'_> {
         Ok(result?)
     }
 
-    /// Whether `point`, the edited point `id`, is where the document has the
-    /// end or the center of each curve it defines. A record that only curves
-    /// name holds no entity, and moves with them.
     fn ends_curve(
         &self,
         id: &SketchEntityId,
@@ -200,7 +193,6 @@ impl Patcher<'_> {
             })
     }
 
-    /// Writes `curves` to the records of the spatial sketch `sketch`.
     fn write_spatial(
         &mut self,
         sketch: &SpatialSketchId,
@@ -223,7 +215,6 @@ impl Patcher<'_> {
                 geometry,
             );
         }
-        // The patcher validates all lanes before applying any writes.
         let result = patch_spatial_sketch(&self.source, sketch, &mut self.native);
         for (at, geometry) in changes.into_iter().rev() {
             self.source.spatial_sketch_entities[at].geometry = geometry;
@@ -232,7 +223,6 @@ impl Patcher<'_> {
     }
 }
 
-/// The relative distance up to which two points are one.
 const COINCIDENT: f64 = 1.0e-9;
 
 fn near(left: Point2, right: Point2) -> bool {
@@ -242,7 +232,6 @@ fn near(left: Point2, right: Point2) -> bool {
     (left.u - right.u).abs() <= COINCIDENT * scale && (left.v - right.v).abs() <= COINCIDENT * scale
 }
 
-/// The decoder's form of a planar curve the stored records hold.
 fn planar_geometry(curve: &PlanarCurve) -> Option<SketchGeometry> {
     use SketchGeometryDefinition as Definition;
     let definition = match curve {
@@ -293,7 +282,6 @@ fn planar_geometry(curve: &PlanarCurve) -> Option<SketchGeometry> {
     SketchGeometry::from_parts(definition).ok()
 }
 
-/// The decoder's form of a spatial curve the stored records hold.
 fn spatial_geometry(curve: &SpatialCurve) -> Option<SpatialSketchGeometry> {
     match curve {
         SpatialCurve::Point(position) => {

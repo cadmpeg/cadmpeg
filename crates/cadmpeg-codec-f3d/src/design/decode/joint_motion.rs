@@ -39,32 +39,24 @@ pub(in crate::design::decode) mod entries;
 const FREEDOM_ENTRY_PREFIX: [u8; 17] = [
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0x18, 0x2d, 0x44, 0x54, 0xfb, 0x21, 0x09, 0x40,
 ];
-/// [`FREEDOM_ENTRY_PREFIX`] with the lock byte of a locked joint.
 const LOCKED_FREEDOM_ENTRY_PREFIX: [u8; 17] = {
     let mut prefix = FREEDOM_ENTRY_PREFIX;
     prefix[entry::LOCKED] = 1;
     prefix
 };
-/// The bytes of a marked same-segment reference without an inline type.
 const PLAIN_REFERENCE_LEN: usize = 11;
-/// The word of a freedom entry whose joint is not driven to a value.
 const UNDRIVEN_WORD: u32 = 3;
-/// A word-`1` freedom entry whose second f64 is `0` rather than π.
 const ZERO_LANE_FREEDOM_ENTRY_PREFIX: [u8; 17] =
     [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-/// The words a freedom entry stores before its code.
 const FREEDOM_ENTRY_WORDS: [u32; 2] = [1, 3];
-/// One freedom entry: its code with its word, and its lock byte.
 #[derive(Debug, Clone, PartialEq)]
 struct FreedomEntry {
     code: Located<u32>,
     word: DesignJointFreedomWord,
     locked: Located<bool>,
 }
-/// The freedom entries of one record.
 type FreedomEntries = Vec<FreedomEntry>;
 
-/// A record holding freedom entries.
 struct EntryRecord {
     start: usize,
     index: u32,
@@ -72,7 +64,6 @@ struct EntryRecord {
     source: EntrySource,
 }
 
-/// How the freedom entries of a record were found.
 #[derive(Clone, Copy, PartialEq)]
 enum EntrySource {
     /// By the grammar of a registered motion record, which names `joint` and
@@ -90,25 +81,18 @@ enum EntrySource {
     /// By a search for the bytes of an entry.
     Search,
 }
-/// Offset of the joint reference in a current-generation motion record.
 const MOTION_JOINT_REFERENCE: usize = 24;
-/// Offsets after the joint record's self-reference marker.
 const LIMIT_FLAGS_AFTER_SELF_REFERENCE: usize = 11;
 const LIMIT_VALUES_AFTER_SELF_REFERENCE: usize = 23;
-/// The rest flag follows the two limit flags; the rest value follows the
-/// minimum.
 const REST_FLAG_AFTER_SELF_REFERENCE: usize = 13;
 const REST_VALUE_AFTER_SELF_REFERENCE: usize = 39;
-/// A joint record's freedom lane stores its u32 code after the rest value.
 const LANE_CODE_AFTER_SELF_REFERENCE: usize = 47;
-/// The largest freedom code a lane stores.
 const MAXIMUM_LANE_CODE: u32 = 8;
 
 pub(crate) const JOINT_TYPE_GUID: &str = "7F5A0426-1D2A-4DC4-9F06-58631F69D2F5";
 const MOTION_TYPE_GUID: &str = "8C188F11-5D1B-4E1C-8E87-AF7214CA3C83";
 const OCCURRENCE_TYPE_GUID: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
-/// The type version of the joint record before `scope`.
 pub(crate) fn joint_record_version(
     scope: &DesignParameterScope,
     types: &[SegmentType],
@@ -128,27 +112,17 @@ pub(crate) fn joint_record_version(
         .map(|row| row.version)
 }
 
-/// The joint motions of a design, and the motion records that are not read
-/// whole.
 #[derive(Debug, Default)]
 pub(crate) struct JointMotions {
     pub(crate) motions: Vec<DesignJointMotion>,
-    /// The records of freedom entries that bind no joint record.
     pub(crate) unbound: Vec<SkippedMotion>,
-    /// The registered motion records that do not follow the member grammar.
     pub(crate) ungrammatical: Vec<SkippedMotion>,
-    /// The registered motion records that bind no joint and that no other
-    /// record replaces.
     pub(crate) unnamed: Vec<SkippedMotion>,
-    /// The registered motion records that store a state, a limit or a freedom
-    /// value for a joint of another document.
     pub(crate) external: Vec<SkippedMotion>,
 }
 
-/// A motion record that is not read whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkippedMotion {
-    /// The native scope of its stream.
     pub(crate) stream: String,
     pub(crate) record_index: u32,
 }
@@ -162,8 +136,6 @@ struct AsBuiltJoints<'a> {
     separate: HashMap<u32, u32>,
 }
 
-/// Decode the motion of every joint whose motion record carries freedom
-/// entries, in every Design `BulkStream`.
 pub(crate) fn decode_joint_motions(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
@@ -263,8 +235,6 @@ pub(crate) fn unnamed_motion_loss(unnamed: &[SkippedMotion]) -> Option<LossNote>
     )
 }
 
-/// The loss of the registered motion records that store a state, a limit or a
-/// freedom value for a joint of another document.
 pub(crate) fn external_motion_loss(external: &[SkippedMotion]) -> Option<LossNote> {
     skipped_loss(
         external,
@@ -319,8 +289,6 @@ pub(crate) fn assumed_motion_loss(
     })
 }
 
-/// The scopes of `stream` that hold a joint alignment and no rigid-group
-/// layout, and that no motion of `motions` binds.
 fn scopes_without_motion<'s>(
     scopes: &'s [DesignParameterScope],
     stream: &str,
@@ -338,7 +306,6 @@ fn scopes_without_motion<'s>(
         .collect()
 }
 
-/// The motions of one stream.
 struct StreamMotions {
     motions: Vec<DesignJointMotion>,
     /// The index of each record of π freedom entries that binds no joint record.
@@ -353,8 +320,6 @@ struct StreamMotions {
     external: Vec<u32>,
 }
 
-/// The motions of one stream. `assemble_scopes` names the decoded
-/// scopes of the stream and whether each is an `Assemble` scope.
 fn decode_stream(
     bytes: &[u8],
     entry_name: &str,
@@ -362,15 +327,11 @@ fn decode_stream(
     assemble_scopes: &HashMap<u32, bool>,
     as_built: &AsBuiltJoints<'_>,
 ) -> StreamMotions {
-    // A record ends at the next indexed header of any record.
     let record_end = |start: usize| records.next_offset(start + 1).unwrap_or(bytes.len());
     let (mut by_record, ungrammatical) = registered_records(bytes, records, &record_end, as_built);
     let (unnamed, external) = take_unnamed(&mut by_record);
-    // A registered record is read by its grammar and is not searched.
     let registered: crate::history_records::fast_map::FastSet<usize> =
         by_record.iter().map(|record| record.start).collect();
-    // Freedom entries of the other records, grouped by the record that holds
-    // them.
     let mut starts = memchr::memmem::find_iter(bytes, &FREEDOM_ENTRY_PREFIX)
         .chain(memchr::memmem::find_iter(
             bytes,
@@ -392,7 +353,6 @@ fn decode_stream(
         if registered.contains(&record_start) {
             continue;
         }
-        // An entry lies inside the record that holds it.
         let Some(record) = bytes.get(..record_end(record_start)) else {
             continue;
         };
@@ -443,8 +403,6 @@ fn decode_stream(
     }
     by_record.sort_by_key(|record| record.start);
     let mut out = Vec::new();
-    // Records of π entries that bind no joint, with their extents: a partner
-    // of a bound motion record is not one of them.
     let mut unbound = Vec::new();
     for record in by_record {
         let EntryRecord {
@@ -459,8 +417,6 @@ fn decode_stream(
             end: record_end(motion_start),
             index: motion_index,
         };
-        // A record found by its bytes that holds π entries stores no zero-lane
-        // entry, and none of its locked entries is read.
         let full = !searched || entries.iter().any(|entry| entry.word.maximum.is_none());
         let entries = entries
             .into_iter()
@@ -481,11 +437,8 @@ fn decode_stream(
                     false,
                 ),
             };
-            // The base level names the joint of a compact `As-built` scope too.
             joint.filter(|joint| unparented || !as_built.joints.contains(joint))
         });
-        // The state of the record belongs to the joint of an `Assemble` or
-        // `As-built` scope.
         let activation = match source {
             EntrySource::Grammar { activation, .. } => activation,
             EntrySource::Search => None,
@@ -499,7 +452,6 @@ fn decode_stream(
                 .is_some_and(|scope| assemble_scopes.get(&scope) == Some(&true))
         });
         let Some(joint_index) = joint else {
-            // A partner record repeats the entries and names a scope.
             let partner = marked_record_reference(bytes, motion.start + MOTION_JOINT_REFERENCE)
                 .is_some_and(|scope| assemble_scopes.contains_key(&scope));
             if full && !partner && !entries.is_empty() {
@@ -519,7 +471,6 @@ fn decode_stream(
         });
         let joint = JointRecord::read(bytes, joint_start, record_end(joint_start), joint_index);
         let lanes = joint.freedom_lanes(&freedoms);
-        // Only a freedom has limits.
         let limits = if freedoms.is_empty() {
             None
         } else {
@@ -559,8 +510,6 @@ fn decode_stream(
         })
         .map(|(_, _, index)| index)
         .collect();
-    // A joint record with no motion record states its freedoms in lanes. A
-    // scope whose stated joint record is withheld takes the record before it.
     let covered: HashSet<u32> = out.iter().map(|motion| motion.joint_record_index).collect();
     let mut joints: Vec<u32> = assemble_scopes
         .iter()
@@ -607,10 +556,8 @@ fn decode_stream(
     }
 }
 
-/// The freedom codes and the state that a motion record stores.
 type StoredValues = (Vec<u32>, Option<(Option<bool>, bool, bool)>);
 
-/// The lock, the suppression, and the light bulb of `activation`.
 fn state_values(activation: Option<DesignJointActivation>) -> Option<(Option<bool>, bool, bool)> {
     activation.map(|activation| {
         (
@@ -743,9 +690,6 @@ fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
     });
 }
 
-/// The registered motion records of a stream, in record order, and the index of
-/// each registered record that does not follow the grammar, which is left to the
-/// search for its entries.
 fn registered_records(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -790,13 +734,11 @@ fn registered_records(
     (registered, ungrammatical)
 }
 
-/// One freedom lane of a joint record that stores its freedoms itself.
 struct JointLane {
     code: Located<u32>,
     limits: DesignJointLimitLanes,
 }
 
-/// A marked reference of a joint record to itself.
 struct SelfReference {
     /// Eleven bytes before the first byte after the reference, where the lane
     /// fields start.
@@ -817,8 +759,6 @@ struct JointRecord<'a> {
 }
 
 impl<'a> JointRecord<'a> {
-    /// The record `index` in `start..end`. A record out of bounds has no
-    /// self-reference.
     fn read(stream: &'a [u8], start: usize, end: usize, index: u32) -> Self {
         let first = start + 11;
         let bytes = stream.get(..end).unwrap_or_default();
@@ -879,8 +819,6 @@ impl<'a> JointRecord<'a> {
             .collect()
     }
 
-    /// The limits after the first self-reference that opens a lane, or after
-    /// the first self-reference of a record that opens none.
     fn first_limits(&self) -> Option<DesignJointLimitLanes> {
         let reference = self
             .references
@@ -891,9 +829,6 @@ impl<'a> JointRecord<'a> {
     }
 }
 
-/// The lane whose self-reference ends eleven bytes after `marker`, when its flags are
-/// `0` or `1`, its values are finite, its code is at most
-/// [`MAXIMUM_LANE_CODE`], and it lies within `bytes`.
 fn joint_lane(bytes: &[u8], marker: usize) -> Option<JointLane> {
     let flags = bytes.get(
         marker + LIMIT_FLAGS_AFTER_SELF_REFERENCE..marker + REST_FLAG_AFTER_SELF_REFERENCE + 1,
@@ -919,7 +854,6 @@ fn joint_lane(bytes: &[u8], marker: usize) -> Option<JointLane> {
     })
 }
 
-/// A record holding freedom entries: its header offset, end, and index.
 struct MotionRecord {
     start: usize,
     end: usize,
@@ -1021,9 +955,6 @@ fn contains_reference(bytes: &[u8], start: usize, end: usize, target: u32) -> bo
         .any(|at| marked_record_reference(window, at) == Some(target))
 }
 
-/// Whether the record in `start..end` is a partner of the motion record
-/// `target`: a marked reference to `target` is preceded by two marked
-/// references to the same `Assemble` scope.
 fn partner_of(
     bytes: &[u8],
     start: usize,
@@ -1054,9 +985,6 @@ fn partner_of(
     })
 }
 
-/// The bytes that the reference to `joint_index` at `at` is longer than the
-/// plain reference: zero, or the inline type of a typed one. The lane fields
-/// follow the reference.
 fn self_reference(window: &[u8], at: usize, joint_index: u32) -> Option<usize> {
     if marked_record_reference(window, at) == Some(joint_index) {
         return Some(0);
@@ -1065,8 +993,6 @@ fn self_reference(window: &[u8], at: usize, joint_index: u32) -> Option<usize> {
         .then_some(TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN)
 }
 
-/// The limit lanes after the self-reference that ends eleven bytes after
-/// `marker`, in the joint record that ends `bytes`.
 fn limits_at(bytes: &[u8], marker: usize) -> Option<DesignJointLimitLanes> {
     let flags_at = marker + LIMIT_FLAGS_AFTER_SELF_REFERENCE;
     let mut fields = View::over_retained(bytes);

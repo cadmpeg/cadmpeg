@@ -24,8 +24,6 @@ impl<'a> ActiveBodies<'a> {
         }
     }
 
-    /// Whether `body` belongs to `source`. An unqualified solid identity joins
-    /// every source. An unqualified saved edge joins the primary BREP only.
     fn in_source(&self, body: &BodyId, source: Option<&str>) -> bool {
         let Some(source) = source else {
             return true;
@@ -40,8 +38,6 @@ impl<'a> ActiveBodies<'a> {
         }
     }
 
-    /// The one identity at `slot` in `source`. Several identities leave the
-    /// slot unresolved, whatever their kinds.
     fn unique_member(&self, slot: i64, source: Option<&str>) -> Option<&'a BodyId> {
         let mut matches = self
             .by_slot
@@ -53,7 +49,6 @@ impl<'a> ActiveBodies<'a> {
         (!matches.any(|candidate| candidate != body)).then_some(body)
     }
 
-    /// Whether the only body at `slot` in `source` is a saved free edge.
     pub(super) fn is_saved_edge(&self, slot: i64, source: Option<&str>) -> bool {
         source.is_some()
             && self
@@ -61,7 +56,6 @@ impl<'a> ActiveBodies<'a> {
                 .is_some_and(cadmpeg_asm::brep::emit::is_saved_free_edge_body)
     }
 
-    /// The result bodies at `slots`. A saved free edge is not a result body.
     pub(super) fn resolve(
         &self,
         slots: &[i64],

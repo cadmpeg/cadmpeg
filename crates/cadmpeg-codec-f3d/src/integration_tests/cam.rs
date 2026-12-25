@@ -23,13 +23,11 @@ fn with_cam(bytes: Vec<u8>, name: &str, xml: &[u8]) -> Vec<u8> {
 const XML: &[u8] = br#"<document><model><tool id="t1"/><object id="s" displayName="Synthetic" strategy="setup"/><object id="o" parent="s" strategy="face" toolId="t1" valid="true"/></model></document>"#;
 const MEMBER: &str = "Toolpath/Iron.Document/synthetic.irondoc";
 
-/// The full decode of a generated document whose CAM member holds `xml`.
 fn decode_cam(xml: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
     crate::test_support::native_fixture::decode_full(&part)
 }
 
-/// Whether `result` reports the tool unit as assumed and as unread.
 #[track_caller]
 fn assert_tool_unit_losses(result: &cadmpeg_ir::codec::DecodeResult, assumed: bool, unread: bool) {
     for (code, expected) in [

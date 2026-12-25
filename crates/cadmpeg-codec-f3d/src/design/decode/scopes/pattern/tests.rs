@@ -607,7 +607,6 @@ fn run_pattern_constructions_fixture() {
         [4.0, 9.0, 14.0]
     );
 
-    // A count-one direction keeps the distance Fusion stores for it.
     let mut inactive_spacing = rectangular_owners.clone();
     {
         let mut wire =
@@ -1384,8 +1383,6 @@ fn circular_pattern_historical_wrappers_resolve_an_edge_axis() {
             bytes[at..at + 4].copy_from_slice(&7u32.to_le_bytes());
         }
         bytes[81..89].copy_from_slice(&0.5f64.to_le_bytes());
-        // The 130-byte form stores `u8 1` and two zero bytes between the
-        // references to the axis-record indexes plus two and plus one.
         if separator {
             bytes.insert(104, 1);
         }
@@ -1674,9 +1671,6 @@ fn rectangular_pattern_payload_binds_secondary_vector_to_owners_and_seed() {
     }
 }
 
-/// A pattern payload of a 5 by 3 pattern with a distribution block: a prefix
-/// with the given symmetric byte, the optional V-direction reference, the
-/// distance-type byte, two instance entries, and fifteen instance references.
 fn distribution_payload(symmetric: u8, v_direction: Option<u32>, distance_type: u8) -> Vec<u8> {
     let mut bytes = spacing_payload();
     bytes.truncate(133);
@@ -1707,8 +1701,6 @@ fn distribution_payload(symmetric: u8, v_direction: Option<u32>, distance_type: 
     bytes
 }
 
-/// The scope, the 5 by 3 construction, and the U direction that
-/// `distribution_payload` belongs to.
 fn distribution_inputs() -> (
     DesignParameterScope,
     crate::records::feature::patterns::DesignRectangularPatternConstruction,
@@ -1783,8 +1775,6 @@ fn rectangular_pattern_payload_distribution_reads_symmetric_and_distance_type() 
     );
 
     let bytes = distribution_payload(0, None, 0);
-    // The mark byte, the zero run, the fixed word, the sentinel, the distance
-    // type, the entry count, and the instance count.
     for (offset, value) in [
         (133, 2),
         (134, 1),

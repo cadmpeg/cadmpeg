@@ -19,8 +19,6 @@ use crate::test_support::history::{
 };
 use std::collections::HashMap;
 
-/// The faces of the one member of a `DeleteFace` that deletes face `deleted`,
-/// and the loss codes.
 fn bind(
     operand: DesignFaceOperand,
     deleted: i64,
@@ -28,7 +26,6 @@ fn bind(
     bind_tagged(operand, deleted, &[])
 }
 
-/// [`bind`] where the preceding state also holds `tags`.
 fn bind_tagged(
     operand: DesignFaceOperand,
     deleted: i64,
@@ -44,7 +41,6 @@ fn bind_tagged(
     bind_between(operand, previous, result)
 }
 
-/// [`bind`] for an operation that turns `previous` into `result`.
 fn bind_between(
     operand: DesignFaceOperand,
     previous: AsmHistoricalTopology,
@@ -58,8 +54,6 @@ fn bind_between(
     )
 }
 
-/// [`bind_between`] for an operation of `kind` that also gives each entity of
-/// `updated` another record.
 fn bind_operation(
     kind: DesignFeatureKind,
     operand: DesignFaceOperand,
@@ -149,8 +143,6 @@ fn a_member_whose_own_name_is_kept_takes_no_deleted_face() {
     assert_eq!(bind(operand(), 101), (vec![], vec![]));
 }
 
-/// A recipe that no node binds to a face, and whose own-face name each face of
-/// `faces` carries in part.
 fn named_in_part(faces: &[i64]) -> (DesignFaceOperand, Vec<AsmHistoricalPersistentSubentityTag>) {
     let mut operand = face_operand_21(1, &[0, -1, 3]);
     change_boundary(&mut operand, 103);
@@ -191,7 +183,6 @@ fn a_member_whose_own_name_a_deleted_face_carries_too_takes_that_face() {
 
 #[test]
 fn a_member_whose_grouped_references_name_a_kept_face_takes_no_deleted_face() {
-    // The operation leaves face 102 unchanged.
     let mut operand = four_face_bounded_operand();
     operand.recipe_nodes.pop();
     operand.recipe_prefix_bytes = grouped_prefix(102).into();
@@ -201,10 +192,6 @@ fn a_member_whose_grouped_references_name_a_kept_face_takes_no_deleted_face() {
     assert_eq!(bind(operand, 100), (vec![], vec![]));
 }
 
-/// Two equal bodies of faces 100 to 103 and 104 to 107. A face of the first
-/// body carries the names of Design references `n` and 9, and its copy in the
-/// second body carries the name of `n`. The recipe names face 100 in full, and
-/// its nodes bind a unique complete boundary on the copy, face 104, alone.
 fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
     let mut topology = two_tetrahedra_topology();
     let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
@@ -233,7 +220,6 @@ fn a_member_whose_boundary_binds_a_kept_copy_takes_its_deleted_own_face() {
         bind_between(operand.clone(), previous.clone(), result.clone()),
         (vec![100], vec![own_name.clone()])
     );
-    // Healing deletes the neighbour face 101 too.
     let healed = without_face(&result, 101);
     assert_eq!(
         bind_between(operand, previous, healed),
@@ -273,11 +259,9 @@ fn a_move_selects_no_bound_face_that_it_leaves_unchanged() {
             )
         };
         assert_eq!(bind(&[100]), (vec![], vec![]), "{kind:?}");
-        // The operation changes the bound face, its edge 20 or its surface.
         for updated in [&[104][..], &[20, 100], &[50, 100]] {
             assert_eq!(bind(updated), (vec![104], vec![]), "{kind:?} {updated:?}");
         }
-        // No face changes, so the state change states nothing.
         assert_eq!(bind(&[]), (vec![104], vec![]), "{kind:?}");
     }
 }
@@ -286,7 +270,6 @@ fn a_move_selects_no_bound_face_that_it_leaves_unchanged() {
 fn a_recipe_with_the_ordinal_tag_one_binds_its_face() {
     let mut operand = four_face_bounded_operand();
     for node in &mut operand.recipe_nodes {
-        // The tags after the root and the first prelude word.
         node.program[4] = 1;
         node.program[6] = 1;
         node.recipe_structure = crate::test_support::with_decode_context(|ctx| {

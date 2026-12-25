@@ -330,9 +330,6 @@ fn parses_and_projects_semantic_graph() {
     );
 }
 
-/// Projects [`semantic_root`] with a second position tolerance `A21` that
-/// `edit` changes. Returns the datum system count and the datum system of `A20`
-/// and of `A21`.
 fn project_two_positions(edit: impl FnOnce(&mut Entity)) -> (usize, [Option<String>; 2]) {
     let mut root = semantic_root();
     let mut second_position = root
@@ -467,8 +464,6 @@ fn swift_serialized_entity_depth_cap_leaves_the_root_unresolved() {
     let mut payload = Vec::new();
     encode_entity(&nested, &mut payload);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    // The outer root exceeds the nesting cap; each inner candidate is a
-    // second root, so no unique root remains.
     assert!(parse_unique_root(&ctx, &payload).unwrap().is_none());
     assert!(ctx.finish_session().is_ok());
 }
@@ -603,24 +598,20 @@ fn a_swift_tolerance_without_a_read_magnitude_keeps_the_rest() {
     }
 }
 
-/// The datum feature of `root`.
 fn datum_feature(root: &mut Entity) -> &mut Entity {
     root.annotations.entities.first_mut().expect("datum")
 }
 
-/// The datum collections of the position of `root`.
 fn collections(root: &mut Entity) -> &mut Vec<super::RelatedObject> {
     let position = root.annotations.entities.get_mut(1).expect("position");
     &mut position.related
 }
 
-/// The applied datum of `collection`.
 fn applied_datum(collection: &mut super::RelatedObject) -> &mut Entity {
     let applied = collection.entity.related.first_mut();
     &mut applied.expect("applied datum").entity
 }
 
-/// Makes the first reference of `section` name `id`.
 fn retarget(section: &mut ObjectSection, id: &str) {
     section.references.first_mut().expect("reference").id = id.into();
 }

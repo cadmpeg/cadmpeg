@@ -4,7 +4,6 @@
 
 use super::super::{BorrowedField, DataType};
 
-/// The schema-30100 field list of `kind`.
 pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     Some(match kind {
         10 => &ASSEMBLY,
@@ -28,7 +27,6 @@ pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     })
 }
 
-/// The greatest node type of the schema-30100 field lists.
 pub(super) const MAXIMUM: u16 = 204;
 
 pub(super) const fn pointer(name: &'static str, class: u16) -> BorrowedField<'static> {

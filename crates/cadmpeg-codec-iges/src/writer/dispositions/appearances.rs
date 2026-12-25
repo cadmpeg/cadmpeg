@@ -47,11 +47,8 @@ const APPEARANCE_OPACITY: &str =
     "whose colour states an opacity, which a Directory colour does not state";
 const APPEARANCE_NAME: &str = "whose name no written colour definition states";
 
-/// The schema of the appearances the IGES decoder states.
 const IGES_SCHEMA: &str = "IGES color";
 
-/// The appearances and the appearance bindings the written file does not
-/// state, each with its reasons, by id.
 #[derive(Default)]
 pub(in crate::writer) struct AppearanceDrops {
     pub(in crate::writer) appearances: BTreeMap<String, String>,
@@ -150,7 +147,6 @@ impl AppearanceDrops {
         drops
     }
 
-    /// One loss for each arena and reason, naming every record it charges.
     pub(in crate::writer) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for (arena, drops) in [
@@ -173,12 +169,10 @@ impl AppearanceDrops {
     }
 }
 
-/// Whether `binding` names no instance and no state.
 fn holds_everywhere(binding: &AppearanceBinding) -> bool {
     binding.target.path.is_none() && binding.target.state.is_none()
 }
 
-/// Why the written file does not state `binding`, or `None` when it does.
 fn binding_drop(
     binding: &AppearanceBinding,
     appearance: Option<&Appearance>,
@@ -212,7 +206,6 @@ fn binding_drop(
     None
 }
 
-/// Whether `appearance` states more than a colour and a name.
 fn states_more_than_a_colour(appearance: &Appearance) -> bool {
     appearance.asset_guid.is_some()
         || appearance.library_id.is_some()

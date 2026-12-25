@@ -39,16 +39,10 @@ use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Relative bound under which a linear map counts as a similarity: the bound
-/// that `Transform::is_proper_rigid` applies to a rigid motion.
 const SIMILARITY_TOLERANCE: f64 = 1.0e-9;
 
-/// Bound on the determinant of a linear map, relative to the product of its
-/// column lengths, under which the map is singular.
 const SINGULARITY_TOLERANCE: f64 = 1.0e-12;
 
-/// The transform that the writer places into the geometry of `body`. A solid
-/// keeps a rigid transform as the Type 124 of its Type 186.
 fn placed_transform(body: &Body) -> Option<Transform> {
     let transform = body
         .transform
@@ -59,10 +53,6 @@ fn placed_transform(body: &Body) -> Option<Transform> {
     (!kept).then_some(transform)
 }
 
-/// The document with a copy, for each body, of each point, surface,
-/// parameter curve, curve, vertex and edge that the body shares with a body
-/// under another transform ([`BodyCopies`]). Each copy is keyed by its body, so
-/// a copy that has no placed image names only the faces of that body.
 pub(super) fn separated_bodies<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
@@ -83,9 +73,6 @@ pub(super) fn separated_bodies<'ir>(
     Ok(Cow::Owned(separated))
 }
 
-/// The cylinder, cone, sphere and torus supports of bodies that the writer
-/// places under a transform that is not a similarity. The exact image of
-/// each is a rational B-spline surface.
 pub(super) fn dissimilar_supports(ir: &CadIr) -> BTreeSet<String> {
     let dissimilar = placed_records(&ir.geometry, |body| {
         placed_transform(body).filter(|transform| Linear::of(*transform).similarity.is_none())
@@ -112,11 +99,6 @@ pub(super) fn dissimilar_supports(ir: &CadIr) -> BTreeSet<String> {
         .collect()
 }
 
-/// The document with the transform of each body that IGES does not state on
-/// the body placed into the geometry that the body owns, and a
-/// `procedural.reduced` note for each procedural carrier that the placement
-/// states by its solved form. Geometry that a body shares with a body under
-/// another transform is placed as a copy for each body.
 pub(super) fn placed_bodies<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
@@ -150,8 +132,6 @@ fn placed(
              transform is singular, so the geometry has no image of its dimension"
         ))));
     }
-    // A record of the separated document may be a copy for one body, so a
-    // failure names the faces that use it, else its body.
     let failure = |record: &str, body: &str, reason: String| {
         let faces = face_users(ir, record);
         Unwritten::of(
@@ -382,8 +362,6 @@ fn placed(
         .procedural_surfaces
         .retain(|procedural| !reduced.contains(procedural.id.as_str()));
 
-    // A reflection turns each loop against its face's placed normal, so the
-    // writer reverses the loops of a reflected face.
     let mut reflected_loops = BTreeMap::new();
     let mut pcurve_maps = BTreeMap::<String, (UvMap, &str)>::new();
     for face in &mut placed.geometry.faces {
@@ -483,7 +461,6 @@ fn placed(
     Ok(Some((placed, losses)))
 }
 
-/// The parameter curves that `loop_` uses.
 fn loop_pcurves<'ir>(
     index: &TopologyIndex<'ir>,
     loop_: &'ir cadmpeg_ir::topology::Loop,
@@ -507,9 +484,6 @@ fn loop_pcurves<'ir>(
     }
 }
 
-/// The reversed coedges of `loops` whose parameter curve chain runs in the
-/// coedge's traversal, against its edge curve. A reflection makes each such
-/// coedge forward, so its chain must then run along the edge curve.
 fn against_edge_chains<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
@@ -572,8 +546,6 @@ fn against_edge_chains<'a>(
     Ok(against)
 }
 
-/// The placed composite parameter of each composite parameter, which runs
-/// over the reference spans of the children in turn.
 fn composite_map(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -606,7 +578,6 @@ fn composite_map(
     Ok(ParameterMap::Piecewise(breaks))
 }
 
-/// `value`, or `target` where the two agree within the similarity bound.
 fn snapped(value: f64, target: f64) -> f64 {
     if (value - target).abs() <= SIMILARITY_TOLERANCE * target.abs().max(1.0) {
         target
@@ -615,7 +586,6 @@ fn snapped(value: f64, target: f64) -> f64 {
     }
 }
 
-/// The linear part of a transform, by the images of the unit axes.
 struct Linear {
     columns: [Vector3; 3],
     determinant: f64,
@@ -635,7 +605,6 @@ impl Linear {
         }
     }
 
-    /// Whether the map collapses a direction.
     fn singular(&self) -> bool {
         let bound = self.columns.iter().map(Vector3::norm).product::<f64>();
         self.determinant.abs() <= SINGULARITY_TOLERANCE * bound
@@ -648,7 +617,6 @@ impl Linear {
     }
 }
 
-/// The placed curve parameter of a curve parameter.
 #[derive(Clone)]
 enum ParameterMap {
     /// `scale t + shift`.
@@ -683,7 +651,6 @@ impl ParameterMap {
     }
 }
 
-/// The placed surface parameters `(a u + b v, c u + d v)` of `(u, v)`.
 #[derive(Clone, Copy, PartialEq)]
 struct UvMap {
     a: f64,
@@ -725,8 +692,6 @@ impl UvMap {
     }
 }
 
-/// The unit axis along `axis` and the unit reference in its normal plane
-/// nearest `reference`.
 fn unit_frame(axis: Vector3, reference: Vector3) -> Result<(Vector3, Vector3), String> {
     let axis = UnitVector3::normalized(axis).ok_or("has a degenerate placed axis")?;
     let axis = *axis.as_raw();
@@ -932,17 +897,12 @@ fn placed_solved_curve(
     }
 }
 
-/// Whether the linear map takes the conjugate semi-axes `x`, `y` of radii
-/// `radii` to perpendicular images in the same ratio, so that the placed
-/// conic keeps its parameter.
 fn similar_in_plane(x_image: Vector3, y_image: Vector3, radii: [f64; 2]) -> bool {
     let [x, y] = [x_image.norm(), y_image.norm()];
     x_image.dot(y_image).abs() <= SIMILARITY_TOLERANCE * x * y
         && (x * radii[1] - y * radii[0]).abs() <= SIMILARITY_TOLERANCE * x * radii[1]
 }
 
-/// The placed circle or ellipse `C + A cos t + B sin t` with `A`, `B` the
-/// images of the scaled frame reference and binormal.
 fn elliptic(
     center: Point3,
     reference_image: Vector3,
@@ -1006,11 +966,6 @@ fn placed_surface(
     }
 }
 
-/// `ir` with each surface stated as a basis under a placement restated as the
-/// surface the placement maps its basis to, where that surface keeps the
-/// parameters of the basis, so that the parameter curves of its faces stay
-/// as they are. A placement that changes the parameters, or that is
-/// singular, stays for the writer to refuse.
 pub(super) fn resolve_placed_surfaces(ir: &CadIr) -> Cow<'_, CadIr> {
     let resolved = ir
         .geometry
@@ -1041,9 +996,6 @@ pub(super) fn resolve_placed_surfaces(ir: &CadIr) -> Cow<'_, CadIr> {
     Cow::Owned(owned)
 }
 
-/// The solved surface that `basis` placed by `transform` is, with the
-/// parameters of `basis`; or why the writer does not restate it. A basis that
-/// is itself placed is placed by the composed transform.
 pub(super) fn restated_placed_surface(
     basis: &SolvedSurfaceGeometry,
     transform: Transform,
@@ -1065,8 +1017,6 @@ fn placed_solved_surface(
 ) -> Result<(SolvedSurfaceGeometry, UvMap), String> {
     let linear = Linear::of(transform);
     let invalid = |error: &str| format!("has no valid placed form: {error}");
-    // A circular carrier keeps its parameters under a similarity of scale
-    // `s`; a reflection turns the azimuth.
     let revolved = |frame: &cadmpeg_ir::units::OrthonormalFrame3| {
         let scale = linear.similarity.ok_or(
             "a cylinder, cone, sphere or torus under a transform that is not a similarity is \
@@ -1193,8 +1143,6 @@ fn placed_solved_surface(
                     Ok(())
                 })
                 .map_err(failure)?;
-            // The image of a deviation is at most the largest singular value
-            // of the map times as long.
             let stretch = linear
                 .similarity
                 .unwrap_or_else(|| transform.largest_stretch());
@@ -1211,7 +1159,6 @@ fn placed_solved_surface(
     }
 }
 
-/// `pcurve` under the support parameter map `map`.
 fn mapped_pcurve(pcurve: &Pcurve, map: UvMap) -> Result<Pcurve, String> {
     if pcurve.uv_offset().is_some() {
         return Err("states a support chart offset".to_owned());

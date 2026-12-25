@@ -9,23 +9,15 @@ use cadmpeg_core::decode::View;
 use crate::layout::file_header;
 use crate::layout::token;
 
-/// The fixed ASCII prefix of a 3DM file header.
 pub(crate) const MAGIC: &[u8; 24] = &file_header::MAGIC_VALUE;
-/// The end-of-file chunk typecode.
 pub(crate) const TCODE_ENDOFFILE: u32 = token::END_OF_FILE;
-/// The short table terminator typecode.
 pub(crate) const TCODE_ENDOFTABLE: u32 = token::END_OF_TABLE;
-/// The legacy summary chunk typecode.
 const TCODE_SUMMARY: u32 = 0x0200_0013;
 const TCODE_V1_OPENNURBS_CLASS_UUID: u32 = 0x0002_fffd;
-/// The bit marking a short chunk.
 pub(crate) const TCODE_SHORT: u32 = token::TCODE_SHORT;
-/// The bit marking a CRC-bearing chunk.
 pub(crate) const TCODE_CRC: u32 = token::TCODE_CRC;
-/// The short marker that terminates an `OpenNURBS` class child stream.
 pub(crate) const TCODE_CLASS_END: u32 = 0x8002_7fff;
 
-/// The most nested chunks that one class-end checksum stream frames.
 pub(crate) const CHECKSUM_CHILD_CAP: usize = 1 << 20;
 
 // The first strict boolean reader version in the encoded openNURBS version
@@ -33,7 +25,6 @@ pub(crate) const CHECKSUM_CHILD_CAP: usize = 1 << 20;
 const STRICT_BOOLEAN_VERSION_ENCODED: i64 = 2_348_836_140;
 const STRICT_BOOLEAN_VERSION_DATE: i64 = 201_708_240;
 
-/// Archive versions understood by the chunk layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArchiveVersion {
     /// Archive version 1.
@@ -61,8 +52,6 @@ pub(crate) enum ArchiveVersion {
 }
 
 impl ArchiveVersion {
-    /// Partitions the archive-version word. The sole read discriminant of this
-    /// format; `crate::dialect` assigns the result its registry identity.
     pub(crate) fn from_word(value: u64) -> Self {
         match value {
             1 => Self::V1,
@@ -79,7 +68,6 @@ impl ArchiveVersion {
         }
     }
 
-    /// Returns the decimal archive version.
     pub(crate) fn value(self) -> u64 {
         match self {
             Self::V1 => 1,
@@ -96,17 +84,14 @@ impl ArchiveVersion {
         }
     }
 
-    /// Returns whether chunks use eight-byte values.
     pub(crate) fn uses_eight_byte_values(self) -> bool {
         self.value() >= 50
     }
 
-    /// Returns whether the archive word selects the chunked grammar.
     pub(crate) const fn is_chunked(self) -> bool {
         !matches!(self, Self::V1)
     }
 
-    /// Returns whether V1's optional EOF marker is allowed.
     fn allows_optional_eof(self) -> bool {
         matches!(self, Self::V1)
     }
@@ -115,13 +100,10 @@ impl ArchiveVersion {
 /// A validated 32-byte 3DM header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Header {
-    /// Byte offset of the 32-byte start section.
     pub(crate) start_offset: usize,
-    /// Decimal archive version.
     pub(crate) archive_version: ArchiveVersion,
 }
 
-/// Errors that mean the byte stream cannot be safely framed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FramingError {
     /// The input ended before a required field.
@@ -185,7 +167,6 @@ impl FramingError {
         }
     }
 
-    /// The cause of a give-up that this error ends.
     pub(crate) const fn cause(&self) -> cadmpeg_ir::unknown::part::Cause {
         match self {
             Self::Resource(_) | Self::Unsupported { .. } | Self::Unbound { .. } => {
@@ -234,7 +215,6 @@ impl crate::wire::DecoderBound for FramingError {
     }
 }
 
-/// Parses the exact 32-byte file header.
 pub(crate) fn parse_header(bytes: &[u8]) -> Result<Header, FramingError> {
     // resource-cap: MAX_HEADER_SEARCH = 1
     const MAX_HEADER_SEARCH: usize = 33_554_432 + MAGIC.len();
@@ -280,7 +260,6 @@ pub(crate) fn parse_header(bytes: &[u8]) -> Result<Header, FramingError> {
     })
 }
 
-/// A reader whose cursor and end are explicit offsets in an in-memory buffer.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BoundedReader<'a> {
     bytes: &'a [u8],
@@ -288,7 +267,6 @@ pub(crate) struct BoundedReader<'a> {
 }
 
 impl<'a> BoundedReader<'a> {
-    /// Creates a reader over `start..end`.
     pub(crate) fn new(bytes: &'a [u8], start: usize, end: usize) -> Result<Self, FramingError> {
         let view =
             View::over_retained(bytes)
@@ -301,58 +279,40 @@ impl<'a> BoundedReader<'a> {
         Ok(Self { bytes, view })
     }
 
-    /// Returns the absolute cursor offset.
     pub(crate) fn position(&self) -> usize {
         self.view.position()
     }
 
-    /// Returns the absolute end offset.
     pub(crate) fn end(&self) -> usize {
         self.view.end()
     }
 
-    /// Returns the complete backing byte slice.
     pub(crate) fn backing_bytes(&self) -> &'a [u8] {
         self.bytes
     }
 
-    /// Returns a reader over the unread bounded bytes.
     pub(crate) fn unread(&self) -> Result<Self, FramingError> {
         Self::new(self.bytes, self.view.position(), self.view.end())
     }
 
-    /// Returns the unread byte count.
     pub(crate) fn remaining(&self) -> usize {
         self.view.remaining()
     }
 
-    /// Skips exactly `count` bytes.
     pub(crate) fn skip(&mut self, count: usize) -> Result<(), FramingError> {
         self.take(count).map(|_| ())
     }
 
-    /// Skips the unread suffix of this bounded payload.
-    ///
-    /// The chunk boundary has already been validated by [`chunk_at`].  A
-    /// parser that has consumed all fields known to its payload version must
-    /// therefore advance to that boundary instead of treating later fields
-    /// as a framing failure.  Truncation and overrun still fail at the field
-    /// read that reaches beyond the bound.
     pub(crate) fn skip_remaining(&mut self) -> Result<usize, FramingError> {
         let count = self.remaining();
         self.skip(count)?;
         Ok(count)
     }
 
-    /// Reads an archive boolean encoded as one byte.
     pub(crate) fn bool(&mut self) -> Result<bool, FramingError> {
         Ok(self.u8()? != 0)
     }
 
-    /// Reads an archive boolean with the writer-version validation rule.
-    ///
-    /// A missing writer version keeps the historical permissive behavior. Raw
-    /// character fields must call [`BoundedReader::u8`] instead.
     pub(crate) fn bool_with_writer_version(
         &mut self,
         writer_version: Option<i64>,
@@ -372,10 +332,6 @@ impl<'a> BoundedReader<'a> {
         Ok(value != 0)
     }
 
-    /// Returns a bounded slice and advances the cursor.
-    ///
-    /// The read is the bound: the slice it answers is `count` bytes long, so
-    /// no caller restates the length it already asked for.
     pub(crate) fn take(&mut self, count: usize) -> Result<&'a [u8], FramingError> {
         let offset = self.view.position();
         match self.view.take(count) {
@@ -384,7 +340,6 @@ impl<'a> BoundedReader<'a> {
         }
     }
 
-    /// Reads a fixed-width byte array.
     pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], FramingError> {
         let offset = self.view.position();
         match self.view.array() {
@@ -393,8 +348,6 @@ impl<'a> BoundedReader<'a> {
         }
     }
 
-    /// The framing failure for a read of `count` bytes at `offset` that does
-    /// not fit this reader's bound.
     fn short_read(&self, offset: usize, count: usize) -> FramingError {
         match offset.checked_add(count) {
             Some(end) => FramingError::OutOfBounds {
@@ -442,7 +395,6 @@ bounded_readers!(
     (f64, f64_le, f64, 8),
 );
 
-/// Checks an untrusted signed count before converting it or allocating.
 pub(crate) fn checked_count_bytes(
     count: i32,
     element_size: usize,
@@ -478,7 +430,6 @@ pub(crate) fn checked_count_bytes(
     Ok(bytes)
 }
 
-/// Trailing checksum algorithm selected for a long chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChecksumKind {
     /// V1 CRC-CCITT checksum, stored in two bytes.
@@ -512,7 +463,6 @@ fn checksum_kind(archive: ArchiveVersion, typecode: u32, class_uuid: bool) -> Op
     }
 }
 
-/// Short inline value, or long body plus optional trailing checksum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ChunkBody {
     /// Short chunk: the inline value, and no payload bytes.
@@ -526,29 +476,23 @@ enum ChunkBody {
     },
 }
 
-/// A parsed chunk header and all ranges derived from its declared boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Chunk {
-    /// Offset of the chunk typecode.
     pub(crate) header_start: usize,
-    /// Raw typecode.
     pub(crate) typecode: u32,
     /// Short value or long payload.
     form: ChunkBody,
 }
 
 impl Chunk {
-    /// Returns the complete chunk range, including header and checksum.
     pub(crate) fn range(&self) -> std::ops::Range<usize> {
         self.header_start..self.next_offset()
     }
 
-    /// Returns whether this chunk carries an inline short value.
     pub(crate) fn short(&self) -> bool {
         matches!(self.form, ChunkBody::Short { .. })
     }
 
-    /// Returns the inline value of a short chunk.
     pub(crate) fn short_value(&self) -> Option<i64> {
         match self.form {
             ChunkBody::Short { value, .. } => Some(value),
@@ -556,12 +500,10 @@ impl Chunk {
         }
     }
 
-    /// Returns the short value, or the declared long-body length.
     pub(crate) fn value(&self) -> Result<i64, FramingError> {
         match &self.form {
             ChunkBody::Short { value, .. } => Ok(*value),
             ChunkBody::Long { body, checksum } => {
-                // chunk_at derives this span from a nonnegative i64 length.
                 i64::try_from(body.len() + checksum.map_or(0, ChecksumKind::width)).map_err(|_| {
                     FramingError::structural(self.header_start, "chunk length exceeds i64")
                 })
@@ -569,7 +511,6 @@ impl Chunk {
         }
     }
 
-    /// Returns the payload range. Short chunks have an empty range at the header end.
     pub(crate) fn body(&self) -> std::ops::Range<usize> {
         match &self.form {
             ChunkBody::Short { end, .. } => *end..*end,
@@ -577,12 +518,10 @@ impl Chunk {
         }
     }
 
-    /// Returns the exclusive end of the declared span.
     pub(crate) fn declared_end(&self) -> usize {
         self.next_offset()
     }
 
-    /// Returns the offset of the next chunk.
     pub(crate) fn next_offset(&self) -> usize {
         match &self.form {
             ChunkBody::Short { end, .. } => *end,
@@ -593,7 +532,6 @@ impl Chunk {
     }
 }
 
-/// Parses a chunk at `offset`, constrained by `parent_end`.
 pub(crate) fn chunk_at(
     bytes: &[u8],
     offset: usize,
@@ -668,7 +606,6 @@ pub(crate) fn chunk_at(
     })
 }
 
-/// Result of validating a selected trailing checksum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChecksumStatus {
     /// No checksum was selected.
@@ -679,7 +616,6 @@ pub(crate) enum ChecksumStatus {
     Mismatch { expected: u32, actual: u32 },
 }
 
-/// Computes the augmented non-reflected V1 CRC-CCITT variant.
 pub(crate) fn crc16(seed: u16, bytes: &[u8]) -> u16 {
     let mut crc = seed;
     for byte in bytes {
@@ -696,7 +632,6 @@ pub(crate) fn crc16(seed: u16, bytes: &[u8]) -> u16 {
     crc
 }
 
-/// Checks a chunk and records an integrity diagnostic for a checksum mismatch.
 pub(crate) fn warn_checksum(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -741,7 +676,6 @@ where
     Ok(())
 }
 
-/// Describes the checksum mismatch of a chunk, if it has one.
 pub(crate) fn checksum_note(data: &[u8], chunk: &Chunk) -> Result<Option<String>, FramingError> {
     checksum_note_ranges(data, chunk, std::iter::once(chunk.body()))
 }
@@ -756,7 +690,6 @@ pub(crate) fn direct_checksum_note(
     checksum_note_ranges(data, chunk, &direct)
 }
 
-/// [`checksum_note`] over the direct byte ranges of a container chunk.
 fn checksum_note_ranges<I, R>(
     data: &[u8],
     chunk: &Chunk,
@@ -775,7 +708,6 @@ where
     }
 }
 
-/// Reports the bytes of an anonymous chunk that its reader did not read.
 pub(crate) fn warn_unread_bytes(
     child: &BoundedReader<'_>,
     family: &str,
@@ -789,8 +721,6 @@ pub(crate) fn warn_unread_bytes(
     }
 }
 
-/// Closes an anonymous chunk that `child` read: reports the unread bytes and a
-/// checksum mismatch over `ranges`, then moves `parent` past the chunk.
 pub(crate) fn finish_anonymous_chunk<I, R>(
     parent: &mut BoundedReader<'_>,
     chunk: &Chunk,
@@ -814,16 +744,11 @@ where
     parent.skip(chunk.next_offset() - parent.position())
 }
 
-/// Verifies a parsed chunk's checksum without changing its recoverable boundary.
 pub(crate) fn verify_checksum(bytes: &[u8], chunk: &Chunk) -> Result<ChecksumStatus, FramingError> {
     let body = chunk.body();
     verify_checksum_ranges(bytes, chunk, std::iter::once(body))
 }
 
-/// Verifies a chunk checksum over its direct byte ranges.
-///
-/// Container checksums exclude complete nested chunks. Callers pass the
-/// ordered ranges written directly at the container's nesting level.
 pub(crate) fn verify_checksum_ranges<I, R>(
     bytes: &[u8],
     chunk: &Chunk,
@@ -904,7 +829,6 @@ where
     }
 }
 
-/// Validated parent-level checksum bytes with ordered child ranges.
 pub(crate) struct DirectChecksumRanges<'a> {
     body: std::ops::Range<usize>,
     children: Cow<'a, [std::ops::Range<usize>]>,
@@ -951,7 +875,6 @@ impl<'a> IntoIterator for &'a DirectChecksumRanges<'_> {
     }
 }
 
-/// Returns the parent-level byte ranges after complete child chunks are removed.
 pub(crate) fn direct_checksum_ranges<'a>(
     body: &std::ops::Range<usize>,
     children: &'a [std::ops::Range<usize>],
@@ -979,8 +902,6 @@ pub(crate) fn direct_checksum_ranges<'a>(
     })
 }
 
-/// Frames at most `child_cap` complete nested chunks through a short zero
-/// class-end marker.
 pub(crate) fn checksum_children_through_class_end(
     data: &[u8],
     body: std::ops::Range<usize>,
@@ -999,7 +920,6 @@ pub(crate) fn checksum_children_through_class_end(
         }
         let start = reader.position();
         let child = chunk_at(data, start, reader.end(), archive, false)?;
-        // The child cap leaves this checksum unverified; the caller reports it.
         if children.len() >= child_cap {
             return Err(FramingError::InvalidLength {
                 offset: start,
@@ -1021,7 +941,6 @@ pub(crate) fn checksum_children_through_class_end(
     }
 }
 
-/// Decodes a packed one-byte payload version.
 #[cfg(test)]
 fn packed_version(value: u8) -> (i32, i32) {
     (i32::from(value >> 4), i32::from(value & 0x0f))
@@ -1033,7 +952,6 @@ fn anonymous_version(reader: &mut BoundedReader<'_>) -> Result<(i32, i32), Frami
     Ok((reader.i32()?, reader.i32()?))
 }
 
-/// Validates EOF framing for a complete input buffer.
 pub(crate) fn validate_eof(
     bytes: &[u8],
     offset: usize,

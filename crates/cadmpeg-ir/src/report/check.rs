@@ -230,9 +230,6 @@ impl RuleName {
     }
 }
 
-/// `[<codec>/]<area>.<detail>`: an optional kebab-case codec and `/`, an
-/// area of lower-case letters, digits, and `_` that starts with a letter, a
-/// `.`, and kebab-case words of lower-case letters and digits.
 const fn is_rule_name(bytes: &[u8]) -> bool {
     const fn word(byte: u8) -> bool {
         byte.is_ascii_lowercase() || byte.is_ascii_digit()
@@ -509,7 +506,6 @@ impl ValidationReport {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_entity, String, "entity");
 
 #[cfg(test)]

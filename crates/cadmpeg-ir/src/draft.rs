@@ -111,17 +111,12 @@ macro_rules! impl_arena_entities {
 
 crate::document::arena_registry!(impl_arena_entities);
 
-/// One neutral identity location. The arena owns the identity string; the
-/// index stores only its stable slot, so transaction checks do not allocate a
-/// second copy of every model identity.
 #[derive(Debug, Clone, Copy)]
 struct IdentitySlot {
     kind: EntityKind,
     index: usize,
 }
 
-/// Values stored under 64-bit identity hashes. The first value of each hash
-/// is held inline in `first`, so only a hash shared by two values allocates.
 #[derive(Debug)]
 struct HashIndex<T> {
     first: HashMap<u64, T, FastBuildHasher>,
@@ -153,7 +148,6 @@ impl<T> HashIndex<T> {
         }
     }
 
-    /// The values stored under `hash`, in insertion order.
     fn get(&self, hash: u64) -> impl Iterator<Item = &T> {
         self.first
             .get(&hash)
@@ -161,7 +155,6 @@ impl<T> HashIndex<T> {
             .chain(self.later.get(&hash).into_iter().flatten())
     }
 
-    /// The values stored under `hash`, mutably, in insertion order.
     fn get_mut(&mut self, hash: u64) -> impl Iterator<Item = &mut T> {
         self.first
             .get_mut(&hash)
@@ -169,8 +162,6 @@ impl<T> HashIndex<T> {
             .chain(self.later.get_mut(&hash).into_iter().flatten())
     }
 
-    /// Removes the values under `hash` that `keep` rejects, keeping the
-    /// insertion order of the rest.
     fn retain(&mut self, hash: u64, mut keep: impl FnMut(&T) -> bool) {
         let mut rest = self.later.remove(&hash).unwrap_or_default();
         rest.retain(&mut keep);
@@ -434,9 +425,6 @@ impl<A> ModelDraft<A> {
         self.staged.entity_count()
     }
 
-    /// Checks staged identities and references against the staged entities and
-    /// `contains`, which looks a hashed identity up among committed identities.
-    /// Returns each staged identity's hash with its arena slot in the draft.
     fn validate_with_contains(
         &mut self,
         contains: impl Fn(u64, &str) -> bool,
@@ -535,9 +523,6 @@ enum CommittedIdentity {
 }
 
 impl CommittedIdentity {
-    /// The identity of the neutral entity at `index` of the arena of `kind`.
-    /// The arena macros call it, so the source census, which does not expand
-    /// them, sees no use of the expression type `Neutral` in their bodies.
     const fn entity(kind: EntityKind, index: usize) -> Self {
         Self::Neutral(IdentitySlot { kind, index })
     }
@@ -964,7 +949,6 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
                 Ok(accepted)
             },
         );
-        // A rejected candidate rolls back to the model these facts describe.
         match &result {
             Ok(Ok(_)) => self.state.admission = state,
             Ok(Err(_)) => self.state.admission = state.or(unused),
@@ -1234,8 +1218,6 @@ fn stage_committed_identities(
 }
 
 impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
-    /// Forget the cached positions of the entities appended after `checkpoint` and
-    /// mark them for re-indexing. The cache of the entities before it stays.
     fn forget_appended(&mut self, checkpoint: &ModelCheckpoint) {
         let Some(identities) = self.identities.as_mut() else {
             self.unindexed_start = None;
@@ -1304,10 +1286,6 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
         Ok(())
     }
 
-    /// Validates and commits a model draft.
-    ///
-    /// The inner result reports a rejected candidate without changing the
-    /// committed model.
     fn commit_draft<T>(
         &mut self,
         mut draft: ModelDraft,
@@ -1607,7 +1585,6 @@ mod tests {
             .unwrap()
             .expect("suffix commit");
 
-        // Rolling the suffix back through an edit must forget exactly the suffix.
         let document = session.edit_appended_model(&checkpoint).unwrap();
         checkpoint.discard_appended(document).unwrap();
         assert!(session.contains(prefix).unwrap());

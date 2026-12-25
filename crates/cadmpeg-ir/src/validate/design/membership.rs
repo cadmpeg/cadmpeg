@@ -18,9 +18,6 @@ use super::index::{DesignIndex, StateAt};
 use super::records::MemberKey;
 use super::states::States;
 
-/// Member entries and pose paths of a state name occurrences existing in it;
-/// a resolved state's instance-body and pose paths resolve their first step
-/// against the state's membership.
 pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut Vec<Finding>) {
     let ir = index.records.ir;
     let creators: BTreeMap<&str, Vec<&str>> = creating_features(&ir.design.features)
@@ -109,7 +106,6 @@ pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut
     }
 }
 
-/// A pose path's first occurrence exists in the state.
 fn check_pose(
     path: &OccurrencePath,
     exists: impl Fn(&str) -> bool,
@@ -128,7 +124,6 @@ fn check_pose(
     }
 }
 
-/// The occurrence a path's first step names.
 fn first_occurrence(path: &OccurrencePath) -> Option<&str> {
     match &path.0.first()?.occurrence {
         StepRef::Occurrence(occurrence) => Some(occurrence.as_str()),

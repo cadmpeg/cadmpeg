@@ -35,8 +35,6 @@ fn timeline(ir: &mut CadIr) -> &mut Vec<Member> {
     members
 }
 
-/// Make `owner` keep the sketch `name` inside its definition: the sketch
-/// has no feature of its own.
 fn keep(ir: &mut CadIr, name: &str, owner: &FeatureId) {
     let own = feature_id(name);
     ir.design.features.retain(|feature| feature.id != own);
@@ -50,14 +48,12 @@ fn keep(ir: &mut CadIr, name: &str, owner: &FeatureId) {
     sketch.owner = owner.clone();
 }
 
-/// The cube's extrude with its profile sketch kept inside it.
 fn owned_profile() -> CadIr {
     let mut ir = sketch_and_extrude(blind(), false);
     keep(&mut ir, "profile", &extrude_id());
     ir
 }
 
-/// A sketch of one line on the `XY` plane.
 fn line(name: &'static str) -> Source {
     let mut source = Source::new(
         name,
@@ -75,7 +71,6 @@ fn line(name: &'static str) -> Source {
     source
 }
 
-/// Move the feature `name` from the timeline to a root group beside it.
 fn group(ir: &mut CadIr, name: &str) -> ContainerId {
     let member = Member::Feature(feature_id(name));
     timeline(ir).retain(|candidate| *candidate != member);
@@ -90,8 +85,6 @@ fn group(ir: &mut CadIr, name: &str) -> ContainerId {
     id
 }
 
-/// The sketch each decoded extrude's profile picks, with whether its
-/// feature stands before the extrude, in timeline order.
 fn profiles(decoded: &CadIr) -> Vec<(SketchId, bool)> {
     let (_, members) = decoded_rollback(decoded);
     let at = |id: &FeatureId| {

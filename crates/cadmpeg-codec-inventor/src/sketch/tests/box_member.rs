@@ -18,23 +18,17 @@ use crate::test_support::test_fixtures::{set_segment_version, with_first_record}
 use cadmpeg_core::decode::{DecodePolicy, View};
 use cadmpeg_core::CodecError;
 
-/// Record type of a box frame.
 const FRAME: [u8; 16] = [
     0x08, 0xdb, 0x93, 0xdc, 0xc1, 0x49, 0xf2, 0x6f, 0xf2, 0x29, 0xec, 0xb1, 0x80, 0x4d, 0x97, 0x84,
 ];
-/// Record type of a box group.
 const GROUP: [u8; 16] = [
     0x5f, 0x33, 0xec, 0x8f, 0x6c, 0x4f, 0xb6, 0xbe, 0x9f, 0xcc, 0x71, 0x96, 0x3a, 0xd1, 0xb9, 0xdf,
 ];
-/// Record type of the group of box entities of a text.
 const TEXT_GROUP: [u8; 16] = [
     0x0e, 0xad, 0x98, 0x7a, 0xb9, 0x49, 0x5c, 0xee, 0xfc, 0x18, 0x67, 0x87, 0xa2, 0xa2, 0x06, 0x43,
 ];
-/// The segment major version of the admitted body grammar.
 const VERSION: u8 = 19;
 
-/// The inventory of one record placed in the first segment of the envelope
-/// fixture, with the segment major version replaced by `version`.
 fn inventory_with_record_at(
     type_id: [u8; 16],
     payload: &[u8],
@@ -60,8 +54,6 @@ fn reference(index: u32) -> [u8; 4] {
     (0x8000_0000 | index).to_le_bytes()
 }
 
-/// A box frame body: sketch reference, width, height, corner, a u32 value, a
-/// placement matrix with explicit cells 3 and 7, and the fixed tail.
 fn frame(width: f64, height: f64, sketch: u32) -> Vec<u8> {
     let mut bytes = content(0);
     bytes.extend_from_slice(&reference(sketch));
@@ -81,7 +73,6 @@ fn frame(width: f64, height: f64, sketch: u32) -> Vec<u8> {
     bytes
 }
 
-/// A box group body: a u32 value and `count` references.
 fn group(count: u32) -> Vec<u8> {
     let mut bytes = content(0);
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
@@ -180,7 +171,6 @@ fn the_inventory_keeps_a_malformed_or_other_version_box_member_unresolved() {
             inventory_with_record_at(type_id, &bytes, DecodePolicy::service(), Some(version))
                 .expect("inventory");
         assert!(inventory.text_members.is_empty());
-        // Version 22 is a form that is not read, not a damaged record.
         assert_eq!(inventory.issues.len(), usize::from(version != 22));
     }
 }
@@ -192,21 +182,13 @@ fn admitted_box_members_report_a_pinned_loss_and_unadmitted_ones_keep_theirs() {
     assert_eq!(member_loss(2).message, boxed.message);
 }
 
-/// Record ordinal of the frame in the synthetic sketch.
 const FRAME_ORDINAL: u32 = 20;
-/// Record ordinal of the group in the synthetic sketch.
 const GROUP_ORDINAL: u32 = 21;
-/// Reference index of the frame record.
 const FRAME_INDEX: u32 = FRAME_ORDINAL + 1;
-/// Reference index of the sketch record of the square.
 const SKETCH_INDEX: u32 = 3;
-/// Reference index that no record of the synthetic sketch holds.
 const OTHER_SKETCH_INDEX: u32 = 99;
-/// Reference indices of the four corner points of the square.
 const POINTS: [u32; 4] = [4, 5, 6, 7];
-/// Reference indices of the four lines of the square.
 const LINES: [u32; 4] = [8, 9, 10, 11];
-/// Entity-flag bit of a box line.
 const BOX_LINE_BIT: u32 = 0x8_0000;
 
 fn reference_to(index: u32) -> PmDcReference {
@@ -229,9 +211,6 @@ fn replace_entity(
     );
 }
 
-/// The square with box lines, a frame, and a group, all listed by the sketch.
-/// `frame_sketch` is the frame sketch reference and `group` the seven group
-/// references.
 fn box_inventory(frame_sketch: u32, group: [u32; 7]) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     for index in 4..8 {
@@ -273,7 +252,6 @@ fn good_group() -> [u32; 7] {
     ]
 }
 
-/// The failed roles of the frame and of the group after the role check.
 fn failures(mut inventory: SketchInventory) -> (Vec<BoxRole>, Vec<BoxRole>) {
     check_roles(&mut inventory);
     assert_eq!(inventory.text_members.len(), 2);

@@ -41,9 +41,6 @@ pub(super) fn check_definition_general_tolerances(
     }
 }
 
-/// A definition's general tolerance states `linear` or `angular`, a
-/// `ByDecimals` map is not empty, and each of its `Deviations` has `lower`
-/// below `upper`.
 fn check_general_rule(entity: &str, general: &GeneralTolerance, findings: &mut Vec<Finding>) {
     if general.linear.is_none() && general.angular.is_none() {
         super::error(
@@ -100,13 +97,11 @@ fn check_general_rule(entity: &str, general: &GeneralTolerance, findings: &mut V
     }
 }
 
-/// The deviations a general rule states.
 enum Entries<'a> {
     ByDecimals(&'a BTreeMap<u8, Deviations>),
     Uniform(&'a Deviations),
 }
 
-/// A designation's `form_variance` holds capital letters only.
 fn check_designation(
     entity: &str,
     what: &str,
@@ -126,11 +121,6 @@ fn check_designation(
     }
 }
 
-/// `Tolerance::General` occurs only where the parameter's definition states
-/// a general tolerance with the rule for its quantity, `linear` for a length
-/// and `angular` for an angle, and that rule states an entry for it: under
-/// `ByDecimals` one at its `decimals`, under `Iso2768` a class range that
-/// holds the absolute value of its `Number` value.
 fn check_general(
     index: &DesignRecords<'_>,
     parameter: &DesignParameter,

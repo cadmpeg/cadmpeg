@@ -10,8 +10,6 @@ use crate::records::recipes::ConstructionRecipe;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The state pair of the one history whose BREP holds every candidate face of
-/// `operand`, when several histories store the pair.
 pub(super) fn operand_brep_history_state_pair<'a>(
     operand: &DesignBodyRecipeOperand,
     histories: &'a [AsmHistory],
@@ -48,9 +46,6 @@ pub(super) fn operand_brep_history_state_pair<'a>(
     None
 }
 
-/// One loss for each body-recipe operand whose history the BREP of its
-/// candidate faces selects, with the position of the operand. An operand whose
-/// recipe names the last link of one body in that same history has no loss.
 pub(crate) fn inferred_history_losses(
     operands: &[DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],

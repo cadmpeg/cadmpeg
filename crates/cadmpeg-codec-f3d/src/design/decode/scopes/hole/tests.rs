@@ -150,7 +150,6 @@ fn assert_f64_array<const N: usize>(actual: [f64; N], expected: [f64; N]) {
     }
 }
 
-/// The fields that every hole point stream states, in any point record version.
 #[track_caller]
 fn assert_hole_point_carrier(
     construction: &crate::records::feature::hole::DesignHoleConstruction,
@@ -333,8 +332,6 @@ fn hole_construction_reads_the_legacy_point_and_direction_carrier_without_tangen
     );
 }
 
-/// The bytes that a version-four carrier stores after its counted reference
-/// run: two zero bytes and one more counted marked reference.
 const VERSION_FOUR_CLASS_TAIL: [u8; 17] = [0, 0, 1, 0, 0, 0, 1, 132, 1, 0, 0, 0, 0, 0, 0, 0, 0];
 
 #[test]
@@ -381,7 +378,6 @@ fn hole_construction_refuses_another_record_before_its_paired_header() {
     }
 }
 
-/// One version-three point-data record frame with a single input reference.
 fn point_data_frame(
     bytes: &mut Vec<u8>,
     record_index: u32,
@@ -524,7 +520,6 @@ fn hole_locations_read_the_edge_of_a_center_and_of_a_point_on_an_edge() {
         .expect("hole carrier with its point records")
         .locations
     };
-    // The two f64 parameters end one null reference before the position.
     let fraction_at = usize::try_from(read(&bytes)[1].position_offset).unwrap() - 17;
     bytes[fraction_at..fraction_at + 8].copy_from_slice(&0.5_f64.to_le_bytes());
     let edges: Vec<_> = read(&bytes)
@@ -547,9 +542,6 @@ fn hole_locations_read_the_edge_of_a_center_and_of_a_point_on_an_edge() {
     );
 }
 
-/// One reconstructed plane record, which has one indexed header: an empty
-/// record name, the extent minima, a zero byte, the origin, the u axis, the v
-/// axis, and the extent maxima.
 fn reconstructed_plane_frame(bytes: &mut Vec<u8>, record_index: u32, frame: [[f64; 3]; 3]) {
     indexed_header(bytes, *b"385", record_index);
     bytes.extend_from_slice(&[0; 4]);
@@ -632,16 +624,12 @@ fn hole_location_reads_the_reconstructed_plane_of_its_selection() {
 
 #[test]
 fn hole_location_reads_no_plane_for_another_plane_record_form() {
-    // Another type version is another record form.
     assert_eq!(plane_location(&plane_location_types(93, 1), &[93]), None);
-    // A plane record beyond the selection chain belongs to no selection.
     assert_eq!(
         plane_location(&plane_location_types(91 + 16, 0), &[91 + 16]),
         None
     );
-    // A selection without a plane record in its chain reads no plane.
     assert_eq!(plane_location(&plane_location_types(93, 0), &[]), None);
-    // Two plane records in one chain are ambiguous.
     let mut types = plane_location_types(93, 0);
     types.insert(94, (super::RECONSTRUCTED_PLANE_TYPE_GUID, 0));
     assert_eq!(plane_location(&types, &[93, 94]), None);
@@ -681,10 +669,6 @@ fn hole_locations_drop_the_run_when_one_point_record_does_not_read() {
     assert!(construction.locations.is_empty());
 }
 
-/// Append the direct persistent selection envelope at `record`, whose
-/// identity record `record + 3` stores `identity`, and the header of
-/// `record + 4`. Returns the offsets of the identity record, of the primary
-/// identity, and of the next header.
 fn push_face_selection(bytes: &mut Vec<u8>, record: u32, identity: u64) -> [usize; 3] {
     indexed_header(bytes, *b"333", record);
     bytes.extend_from_slice(&[0; 10]);
@@ -1030,7 +1014,6 @@ fn hole_extent_reads_the_shared_absent_property_prologue() {
     assert!(extent.saved_non_distance_depth.is_none());
 }
 
-/// Extent controls, saved-depth property, Hole type version, expected control.
 type ExtentForm = (&'static [u8], bool, Option<u32>, Option<Option<u8>>);
 
 #[test]

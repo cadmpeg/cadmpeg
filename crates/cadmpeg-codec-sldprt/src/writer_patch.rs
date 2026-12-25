@@ -17,10 +17,6 @@ use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId};
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::Annotations;
 
-/// The active partition of the retained source with the edits of `ir`, where
-/// a partition that this writer makes cannot hold the carriers of `ir`.
-/// `source` is the retained image and the document that its decode gives.
-/// `None` where the edit changes more of the B-rep than the patch writes.
 pub(crate) fn patch_partition(
     ir: &CadIr,
     annotations: &Annotations,
@@ -143,8 +139,6 @@ pub(crate) fn patch_partition(
     )))
 }
 
-/// The records whose stored values an edit replaces, each with its id and its
-/// source record.
 struct CarrierEdits<'a> {
     points: EditedRecords<'a, &'a PointId, Point>,
     surfaces: EditedRecords<'a, &'a SurfaceId, Surface>,
@@ -152,7 +146,6 @@ struct CarrierEdits<'a> {
 }
 
 impl CarrierEdits<'_> {
-    /// Whether the decoder read each edited record at a position of `section`.
     fn are_located(&self, annotations: &Annotations, section: &str) -> Result<bool, CodecError> {
         let ids = self
             .points
@@ -169,11 +162,6 @@ impl CarrierEdits<'_> {
     }
 }
 
-/// The edits of positions and of carrier values that turn the B-rep of
-/// `stored` into `edited`, or `None` where another part of it changed. The
-/// writer states the names and the colours of the bodies, and that it shows a
-/// hidden one, outside the partition, and has baked their placements into the
-/// geometry.
 fn carrier_edits<'a>(edited: &'a Topology, stored: &'a Topology) -> Option<CarrierEdits<'a>> {
     changed(
         &stored.bodies,
@@ -248,8 +236,6 @@ fn carrier_edits<'a>(edited: &'a Topology, stored: &'a Topology) -> Option<Carri
     })
 }
 
-/// The records that the edit changed, or `None` where it changed more of one
-/// than `restore` puts back.
 fn changed<'a, T: Clone + PartialEq, K: Ord>(
     stored: &'a [T],
     edited: &'a [T],
@@ -271,7 +257,6 @@ fn unchanged<'a, T: Clone + PartialEq, K: Ord>(
     changed(stored, edited, id, |_, _| ()).is_some()
 }
 
-/// Whether the decode of the partition gives every record of `stored`.
 fn holds_records(native: &crate::brep::site::Brep, stored: &Topology) -> bool {
     [
         (native.bodies.len(), stored.bodies.len()),
@@ -286,9 +271,6 @@ fn holds_records(native: &crate::brep::site::Brep, stored: &Topology) -> bool {
     .all(|(native, stored)| native == stored)
 }
 
-/// Where the changed carrier `id` was read in `section`, or `None` where the
-/// decoder holds no position for it (a carrier it built itself): the patch
-/// cannot write it, and the writer rebuilds the BREP instead.
 fn annotation_offset(
     annotations: &Annotations,
     id: impl std::fmt::Display,
@@ -359,8 +341,6 @@ fn same_pcurves(ir: &CadIr, native: &crate::brep::site::Brep) -> bool {
         })
 }
 
-/// Whether both carriers are of the one kind of partition record whose values
-/// the patch replaces.
 fn same_surface_record(edited: &SurfaceGeometry, stored: &SurfaceGeometry) -> bool {
     match (edited, stored) {
         (SurfaceGeometry::Solved(edited), SurfaceGeometry::Solved(stored)) => {
@@ -379,7 +359,6 @@ fn same_surface_record(edited: &SurfaceGeometry, stored: &SurfaceGeometry) -> bo
     }
 }
 
-/// As [`same_surface_record`], for a curve.
 fn same_curve_record(edited: &CurveGeometry, stored: &CurveGeometry) -> bool {
     match (edited, stored) {
         (CurveGeometry::Solved(edited), CurveGeometry::Solved(stored)) => {
@@ -483,8 +462,6 @@ fn patch_curves(
     Ok(Some(()))
 }
 
-/// Overwrites the trailing `values` of the record at `offset`. `None` where
-/// the record or its values do not lie in `payload`.
 fn patch_record_values(
     payload: &mut [u8],
     record_ends: &HashMap<usize, usize>,

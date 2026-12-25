@@ -17,7 +17,6 @@ pub(crate) enum Representation {
 }
 
 impl Representation {
-    /// The physical container kind.
     pub(crate) const fn container_kind(self) -> cadmpeg_ir::ContainerKind {
         match self {
             Self::FixedAscii => cadmpeg_ir::ContainerKind::FixedAscii,

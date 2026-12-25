@@ -157,8 +157,6 @@ fn thru_curve_payload_branch(
     ))
 }
 
-/// Decode the exact counted branch group after a bounded `THRU_CURVE`
-/// reference envelope.
 pub(crate) fn thru_curve_payload_branch_group(
     record: OperationPayload<'_>,
 ) -> Option<ThruCurveGroup<()>> {

@@ -24,8 +24,6 @@ fn read_back(first: u32) -> CadIr {
         .clone()
 }
 
-/// What a reader can observe of the B-rep, independent of the node indices
-/// that the decoded identities carry.
 #[derive(Debug, PartialEq)]
 struct Observed {
     counts: [usize; 8],
@@ -84,10 +82,6 @@ fn observed(ir: &CadIr) -> Observed {
 
 #[test]
 fn a_part_whose_attributes_cross_the_short_pointer_range_reads_back_as_written_below_it() {
-    // 0x7fff - 40 crosses the boundary inside the topology records; 0x8000
-    // makes every index wide; 65 500 crosses the largest one-quotient value
-    // (65 534) and 0x1_0000; 33 150 writes remainder words whose low byte is
-    // below 0x80.
     let narrow = observed(&read_back(2));
     assert_ne!(narrow.counts[3], 0, "the narrow stream keeps its face");
     for first in [0x7fff - 40, 0x8000, 33_150, 65_500] {

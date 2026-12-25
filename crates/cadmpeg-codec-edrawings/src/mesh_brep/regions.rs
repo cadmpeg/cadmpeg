@@ -9,18 +9,13 @@ use super::geom::{dot, sub, to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{MeshBrepError, PLANE_DISTANCE_TOLERANCE_MM};
 
-/// One planar region of triangles.
 pub(super) struct Region {
-    /// A point on the region plane.
     pub(super) origin: V3,
-    /// Unit normal, equal to the normal of the reference triangle.
     pub(super) normal: V3,
 }
 
-/// Region table and triangle membership.
 pub(super) struct Regions {
     pub(super) list: Vec<Region>,
-    /// Region index per triangle, or [`NONE`].
     pub(super) region_of: Vec<u32>,
 }
 
@@ -32,8 +27,6 @@ struct Grower<'a> {
 }
 
 impl Grower<'_> {
-    /// Whether triangle `t` lies on the plane `(origin, normal)`: every vertex
-    /// within the distance tolerance and the normal within its angular bound.
     fn fits(&self, t: usize, origin: V3, normal: V3) -> Result<bool, MeshBrepError> {
         if dot(normal, *self.mesh.normal.slot(t)?) < *self.mesh.min_cos.slot(t)? {
             return Ok(false);
@@ -47,8 +40,6 @@ impl Grower<'_> {
         Ok(true)
     }
 
-    /// Collect the unassigned triangles reachable from `start` across paired
-    /// edges that all fit the plane. `start` is accepted without a test.
     fn grow(
         &mut self,
         region_of: &[u32],
@@ -97,8 +88,6 @@ impl Grower<'_> {
 }
 
 impl Regions {
-    /// Replace each listed region by one region per triangle. The first
-    /// triangle keeps the region's index.
     pub(super) fn split_into_triangles(
         &mut self,
         mesh: &Mesh,
@@ -148,20 +137,9 @@ fn centroid(mesh: &Mesh, t: usize) -> Result<V3, MeshBrepError> {
     Ok([sum[0] / 3.0, sum[1] / 3.0, sum[2] / 3.0])
 }
 
-/// Maximum re-growth attempts from a larger neighbour before keeping the seed
-/// as its own region so a curved chain cannot trigger quadratic regrowth.
 // resource-cap: MAX_SEED_REGROWS = 4
 const MAX_SEED_REGROWS: usize = 8;
 
-/// Partition the triangles into planar regions.
-///
-/// Seeds are taken in triangle order. A first growth uses the seed's plane to
-/// find the region's largest triangle; when that is not the seed, the region
-/// is grown again from the largest triangle's plane, which is better
-/// conditioned than a sliver's. Every triangle is tested against the region
-/// plane itself, never against its neighbour, so a finely tessellated
-/// cylinder cannot drift into one region. After `MAX_SEED_REGROWS` misses on
-/// one seed, the seed becomes its own single-triangle region.
 pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError> {
     let count = mesh.tris.len();
     let mut grower = Grower {
@@ -176,9 +154,6 @@ pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError>
     };
     for seed in 0..count {
         let mut retries = 0_usize;
-        // The seed stays unassigned when it misses the plane of the largest
-        // triangle of its first growth; the next round then excludes the
-        // triangles taken, so each round makes progress.
         while *regions.region_of.slot(seed)? == NONE {
             if retries >= MAX_SEED_REGROWS {
                 let index = to_u32(regions.list.len())?;

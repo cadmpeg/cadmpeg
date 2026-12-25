@@ -11,8 +11,6 @@ use crate::test_support::assembly_fixture::redirections_json;
 use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
 
-/// A malformed `ComponentReferenceData.json` gives up that entry alone, and
-/// the Redirections table decodes.
 #[test]
 fn malformed_component_reference_data_gives_up_its_own_entry() {
     let part = [("part.f3d", "aaaabbbb-cccc-dddd-eeee-ffff00001111")];
@@ -53,9 +51,6 @@ fn malformed_component_reference_data_gives_up_its_own_entry() {
     crate::test_support::assert_pinned_refusal(document, head);
 }
 
-/// A Design stream whose metastream does not read binds no occurrence: the
-/// table keeps its reference unbound, and the metastream entry alone is
-/// unread.
 #[test]
 fn an_unreadable_design_metastream_keeps_the_table_and_names_its_own_entry() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
@@ -90,9 +85,6 @@ fn an_unreadable_design_metastream_keeps_the_table_and_names_its_own_entry() {
     );
 }
 
-/// The occurrence binding and the Design decode admit an occurrence header by
-/// its class tag and u32 record index. A nonzero byte after that index gives
-/// up no entry.
 #[test]
 fn an_occurrence_header_admitted_by_the_design_decode_gives_up_no_entry() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";

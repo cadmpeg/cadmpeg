@@ -18,7 +18,6 @@ fn listed_of(features: &[Feature<'_>]) -> Vec<Listed> {
     }
 }
 
-/// The PSM streams of a document built by `feature_document`.
 fn streams(file: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     use cadmpeg_container::compound::CompoundSnapshot;
     let arena = DecodeArena::new();
@@ -53,8 +52,6 @@ fn kinds(navigator: Navigator) -> Vec<Kind> {
     }
 }
 
-/// The result of `read` on the cluster that holds `objects`, with `classes`
-/// as its type table.
 fn with_cluster<T>(
     objects: &[Object],
     classes: &[&str],
@@ -68,14 +65,12 @@ fn with_cluster<T>(
     read(&cluster, &types)
 }
 
-/// The kinds that the navigator of such a cluster lists.
 fn kinds_of(objects: &[Object], classes: &[&str]) -> Vec<Kind> {
     with_cluster(objects, classes, |cluster, types| {
         kinds(navigator(cluster, types))
     })
 }
 
-/// A reference plane object, as a part stores its principal planes.
 fn plane(id: u32) -> Object {
     Object {
         id,
@@ -195,7 +190,6 @@ fn function_names_map_to_families() {
 
 #[test]
 fn unreadable_function_block_leaves_the_kind_unread() {
-    // A function block whose name count runs past the object.
     let mut body = part_body("JMHoleFunction");
     let count_at = 132 - 8 + 4 + 6;
     body[count_at..count_at + 4].copy_from_slice(&900_u32.to_le_bytes());
@@ -241,30 +235,21 @@ fn damaged(edit: impl FnOnce(&mut Vec<u8>)) -> Navigator {
 
 #[test]
 fn malformed_navigators_are_unread_not_absent() {
-    // The name differs at its grammar position: after the frame, the flag word,
-    // the GUID, two lists of 2 and 1 identifiers, the 147-byte block and the
-    // length word.
-    // An object with the navigator GUID and another name is not a part
-    // navigator.
     let name_at = 8 + 4 + 16 + (4 + 8) + (4 + 4) + 147 + 4;
     assert_eq!(damaged(|object| object[name_at] ^= 1), Navigator::Absent);
-    // The entry list runs past the object.
     assert_eq!(
         damaged(|object| object.truncate(object.len() - 12)),
         Navigator::Unread
     );
-    // An entry pair does not start with zero.
     let last = |object: &mut Vec<u8>| {
         let at = object.len() - 4 - 8;
         object[at] = 1;
     };
     assert_eq!(damaged(last), Navigator::Unread);
-    // More than one word after the final word.
     assert_eq!(
         damaged(|object| object.extend_from_slice(&[0; 8])),
         Navigator::Unread
     );
-    // One more word after the final word is admitted.
     assert!(matches!(
         damaged(|object| object.extend_from_slice(&[0; 4])),
         Navigator::Features { .. }
@@ -273,7 +258,6 @@ fn malformed_navigators_are_unread_not_absent() {
 
 #[test]
 fn final_word_value_does_not_change_the_listed_features() {
-    // The final word is not a feature count: any value leaves the list as is.
     let plain = damaged(|_| {});
     for value in [0_u32, 2, 7, u32::MAX] {
         let changed = damaged(|object| {
@@ -376,7 +360,6 @@ fn item_names_drops_an_object_that_two_records_name_differently() {
 
 #[test]
 fn item_names_ignores_a_name_without_its_zero_unit() {
-    // The count claims three units; the last is not zero.
     let mut stream = 3_u32.to_le_bytes().to_vec();
     for unit in [0x41_u16, 0x42, 0x43] {
         stream.extend_from_slice(&unit.to_le_bytes());
@@ -429,7 +412,6 @@ fn folder_with_a_pair_marker_other_than_one_is_unread() {
 
 #[test]
 fn folder_count_beyond_its_bytes_is_unread() {
-    // The count claims two pairs; one pair follows.
     let mut body = 2_u32.to_le_bytes().to_vec();
     body.extend_from_slice(&1_u32.to_le_bytes());
     body.extend_from_slice(&11_u32.to_le_bytes());
@@ -692,7 +674,6 @@ fn rollback_uses_decoded_object_order_across_unreadable_features() {
     }
 }
 
-/// The entries of the first section, base planes included.
 fn listed_objects(entries: &super::Entries) -> Vec<u32> {
     let entries = &entries.sections[0].entries;
     entries.iter().map(|(_, object)| *object).collect()
@@ -757,8 +738,6 @@ fn predecessor_chain_rejects_incomplete_or_ambiguous_order() {
     }
 }
 
-/// The navigator result of three older part objects in the chain 90, 7, 31.
-/// Object 7 has the state word `state`; `last` is the owner's rollback word.
 fn older_chain(state: u32, last: Option<u32>) -> Navigator {
     use crate::layout::{feature_predecessor, part_owner_rollback};
     let mut objects: Vec<Object> = [(7, 90), (31, 7), (90, 0)]
@@ -900,8 +879,6 @@ fn predecessor_chain_reports_the_failed_rule() {
     }
 }
 
-/// The object of class `form` with the counted function name `function` and
-/// the predecessor `previous`.
 fn chained(id: u32, form: u16, function: &str, previous: u32) -> Object {
     let mut body = part_body(function);
     let at = body.len() + crate::layout::feature_predecessor::PREVIOUS;
@@ -996,8 +973,6 @@ fn predecessor_of_another_class_stays_unread() {
     assert_eq!(construction_chain(&objects), Navigator::Absent);
 }
 
-/// Build a single-section navigator with explicit `(link, object_id)` pairs
-/// after the three base planes, `last`, and trailing bytes after `final`.
 fn single_nav(pairs: &[(u32, u32)], last: u32, tail: &[u8]) -> Vec<u8> {
     let mut entries: Vec<u32> = vec![1, 2, 3];
     entries.extend(pairs.iter().map(|&(_, id)| id));
@@ -1092,7 +1067,6 @@ fn single_section_link_one_region_profile_is_skipped_and_moves_rollback() {
         assert_eq!(sections.built, None);
     });
 
-    // A base plane entry with link=1 stays unread.
     let mut bad_plane = base();
     let mut nav = single_nav(&[(0, 10)], 10, &[]);
     let first_pair = super::sections_offset(&[vec![0; 8], nav.clone()].concat()).unwrap() - 8 + 20;

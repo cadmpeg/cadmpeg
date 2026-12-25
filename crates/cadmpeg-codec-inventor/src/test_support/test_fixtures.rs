@@ -118,8 +118,6 @@ pub(crate) fn paged_instance(record: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Renames the fourth directory entry, the `UFRxDoc` stream of
-/// [`fixture_with_ufrx`].
 pub(crate) fn rename_root_stream(bytes: &mut [u8], name: &str) {
     let entry = 512 + 3 * 128;
     bytes[entry..entry + 64].fill(0);
@@ -139,25 +137,13 @@ fn sector_mut(file: &mut [u8], id: usize) -> &mut [u8] {
     &mut file[start..start + SECTOR_SIZE]
 }
 
-/// The `RSe` version declarations a synthetic primary envelope carries.
-///
-/// [`Default`] is the pair this codec implements. A test that needs an
-/// unimplemented declaration changes one field, so the rest of the document
-/// stays byte-identical and the classification is the only difference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EnvelopeDeclarations {
-    /// The `RSeDb` schema word.
     pub(crate) schema: u32,
-    /// The `RSe` metadata stream marker.
     pub(crate) meta_marker: &'static str,
-    /// The `RSe` metadata stream version word.
     pub(crate) meta_version: u16,
     pub(crate) design_version: u8,
-    /// The segment major version of the B-rep segment registry entry. Old
-    /// saves stamp every segment registry entry with the save major version.
     pub(crate) brep_version: u8,
-    /// The selector that every B-rep segment record stores, in place of its
-    /// paged index.
     pub(crate) brep_selector: Option<u32>,
     /// Whether each block table starts with a block that is not stored.
     pub(crate) unstored_first_block: bool,
@@ -177,8 +163,6 @@ impl Default for EnvelopeDeclarations {
     }
 }
 
-/// Runs `read` over the framed `envelope` after `edit` changes its first segment
-/// and the first record of that segment takes `type_id` and `payload`.
 pub(crate) fn with_first_record<T>(
     envelope: &[u8],
     type_id: [u8; 16],
@@ -207,9 +191,6 @@ pub(crate) fn with_first_record<T>(
     read(&ctx, &container.rse)
 }
 
-/// Asserts that a zero entity limit refuses the record issue at `operation`,
-/// and that the service policy counts it once. `issues` decodes under the policy
-/// and counts the issues.
 #[track_caller]
 pub(crate) fn assert_issue_refused_before_push(
     operation: &str,
@@ -228,7 +209,6 @@ pub(crate) fn assert_issue_refused_before_push(
     );
 }
 
-/// Replaces the major version of the registry entry that `segment` joins.
 pub(crate) fn set_segment_version(segment: &mut SegmentDescriptor<'_>, version: u8) {
     segment
         .registry
@@ -289,7 +269,6 @@ pub(crate) fn primary_envelope_fixture_with_kernel(
     primary_envelope_fixture_with_kernel_and_failures(declarations, kernel, false, false)
 }
 
-/// A part envelope whose typed kernel-carrier record is too short to select.
 pub(crate) fn primary_envelope_fixture_with_unavailable_carrier() -> Vec<u8> {
     primary_envelope_fixture_with_carrier_and_failures(
         EnvelopeDeclarations::default(),
@@ -302,9 +281,6 @@ pub(crate) fn primary_envelope_fixture_with_unavailable_carrier() -> Vec<u8> {
     )
 }
 
-/// The primary envelope carrying `kernel` beside a second, `PmDc` segment
-/// whose records are `design`, framed in order at ordinals 0, 1, ... and each
-/// under its own type index.
 pub(crate) fn primary_envelope_fixture_with_design(
     kernel: &[u8],
     design: &[([u8; 16], Vec<u8>)],
@@ -332,14 +308,12 @@ pub(crate) fn primary_envelope_fixture_with_design_version(
     )
 }
 
-/// The assembly's own design segment identity.
 const AMDC_SEGMENT: SegmentIdentity = SegmentIdentity {
     display_name: "AmDcSegment",
     segment_id: [0x5c; 16],
     type_name: "AmDcSegmentType",
 };
 
-/// The assembly's kernel segment identity.
 const AM_BREP_SEGMENT: SegmentIdentity = SegmentIdentity {
     display_name: "AmBREPSegment",
     segment_id: [0x5a; 16],
@@ -399,9 +373,6 @@ pub(crate) fn primary_envelope_fixture_with_amdc_design_version(
     )
 }
 
-/// The primary envelope whose `PmBRep` segment carries `brep` records beside
-/// the kernel carrier and whose design segment carries `design`, with both
-/// segment registries at major version `design_version`.
 pub(crate) fn primary_envelope_fixture_with_brep_records(
     kernel: &[u8],
     design: &[([u8; 16], Vec<u8>)],
@@ -433,8 +404,6 @@ pub(crate) fn primary_envelope_fixture_with_brep_records(
     )
 }
 
-/// The primary envelope carrying `kernel` beside a second, drawing document
-/// segment whose records are `drawing`, framed in order at ordinals 0, 1, ...
 pub(crate) fn primary_envelope_fixture_with_drawing(
     kernel: &[u8],
     drawing: &[([u8; 16], Vec<u8>)],
@@ -451,9 +420,6 @@ pub(crate) fn primary_envelope_fixture_with_drawing(
     )
 }
 
-/// A drawing envelope whose drawing segment stores the segment-pair,
-/// revision, and external-reference tables of `tables` in metadata
-/// sections 7, 8, and 10.
 pub(crate) fn primary_envelope_fixture_with_drawing_tables(
     kernel: &[u8],
     drawing: &[([u8; 16], Vec<u8>)],
@@ -474,8 +440,6 @@ pub(crate) struct BaseEnvelopeRecords {
     pub(crate) design_version: u8,
     pub(crate) brep: Vec<([u8; 16], Vec<u8>)>,
     pub(crate) pairs: Vec<u8>,
-    /// The stored count of the segment-pair section, in place of the count
-    /// of whole 32-byte entries in `pairs`.
     pub(crate) pair_count: Option<u32>,
     pub(crate) revision_count: Option<u32>,
     pub(crate) revisions: Vec<u8>,
@@ -514,7 +478,6 @@ pub(crate) fn stored_kernel_body_fixture(kernel: &[u8], reference: u32) -> Vec<u
     bytes
 }
 
-/// One `RSe` segment's registry and metadata identity.
 struct SegmentIdentity {
     display_name: &'static str,
     segment_id: [u8; 16],
@@ -539,7 +502,6 @@ const DRAWING_SEGMENT: SegmentIdentity = SegmentIdentity {
     type_name: "DlDocDcSegmentType",
 };
 
-/// The type id the kernel-carrier record is framed under.
 const CARRIER_TYPE_ID: [u8; 16] = [
     0x5c, 0x59, 0x45, 0xf6, 0xd5, 0x11, 0x33, 0x13, 0x10, 0x00, 0x60, 0xa6, 0xbb, 0xa6, 0x47, 0xb5,
 ];
@@ -958,8 +920,6 @@ fn revision_fixture() -> Vec<u8> {
     [3_u32, 0].into_iter().flat_map(u32::to_le_bytes).collect()
 }
 
-/// One segment's metadata stream; `records` are the type id and payload
-/// length of each stored record, in bulk order.
 fn meta_stream_fixture(
     segment: &SegmentIdentity,
     records: &[([u8; 16], usize)],
@@ -1072,7 +1032,6 @@ fn bulk_stream_fixture_at_version(payloads: &[&[u8]], method: u8, version: u8) -
     bulk_stream_fixture_with_selectors(payloads, &selectors, method, version)
 }
 
-/// One segment's bulk stream whose record `n` stores selector `selectors[n]`.
 fn bulk_stream_fixture_with_selectors(
     payloads: &[&[u8]],
     selectors: &[u32],
@@ -1098,7 +1057,6 @@ fn bulk_stream_fixture_with_selectors(
     bytes
 }
 
-/// The `ASM BinaryFile4` stream the primary envelope carries by default.
 fn asm_kernel_stream() -> Vec<u8> {
     let mut kernel = b"ASM BinaryFile4".to_vec();
     kernel.extend_from_slice(&700_u32.to_le_bytes());
@@ -1222,14 +1180,12 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
 
-    // asmheader (index 0)
     ident(bytes, 0x0d, "asmheader");
     reference(bytes, -1);
     long(bytes, -1);
     bytes.extend_from_slice(&[0x07, 13]);
     bytes.extend_from_slice(b"232.4.0.65535");
     bytes.push(0x11);
-    // body (1) -> lump 2
     ident(bytes, 0x0d, "body");
     reference(bytes, -1);
     long(bytes, body_key);
@@ -1237,7 +1193,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.push(0x11);
-    // lump (2) -> shell 3, owner 1
     ident(bytes, 0x0d, "lump");
     reference(bytes, -1);
     long(bytes, -1);
@@ -1245,7 +1200,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.push(0x11);
-    // shell (3) -> face 4, owner 2
     ident(bytes, 0x0d, "shell");
     reference(bytes, -1);
     long(bytes, -1);
@@ -1253,7 +1207,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.push(0x11);
-    // face (4) -> shell 3, surface 5, loopless
     ident(bytes, 0x0d, "face");
     reference(bytes, -1);
     long(bytes, -1);
@@ -1261,7 +1214,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
         reference(bytes, value);
     }
     bytes.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-    // sphere-surface (5): centre, radius 2.5 cm, two axes, uv sense, bounds
     ident(bytes, 0x0e, "sphere");
     ident(bytes, 0x0d, "surface");
     reference(bytes, -1);
@@ -1283,7 +1235,6 @@ fn append_sphere_records(bytes: &mut Vec<u8>, body_key: i32) {
     bytes.push(0x11);
 }
 
-/// The product strings and the scale/tolerance triple both headers end with.
 fn kernel_trailer(kernel: &mut Vec<u8>, product: &str) {
     for value in ["Inventor", product, "2000-01-01"] {
         kernel.push(0x07);
@@ -1357,7 +1308,6 @@ fn push_counted_section(bytes: &mut Vec<u8>, values: &[u32], item_size: usize) {
     );
 }
 
-/// Append an eight-byte version stamp carrying `major` in its third byte.
 pub(crate) fn push_version(bytes: &mut Vec<u8>, major: u8) {
     bytes.extend_from_slice(&[1, 2, major, 4, 5, 6, 7, 8]);
 }
@@ -1372,7 +1322,6 @@ pub(crate) fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Build a `PmDc` entity content header for `index`.
 pub(crate) fn content(index: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -1384,8 +1333,6 @@ pub(crate) fn content(index: u32) -> Vec<u8> {
     bytes
 }
 
-/// Build a `PmDc` content header for `index` in segment major `version`,
-/// ending with `stamps`.
 pub(crate) fn content_at(index: u32, version: u8, stamps: &[i32]) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -1403,8 +1350,6 @@ pub(crate) fn content_at(index: u32, version: u8, stamps: &[i32]) -> Vec<u8> {
     bytes
 }
 
-/// [`content_at`] with the stamps of segment major `version`: none up to 22,
-/// `-1` at 23, then `-1` and `last`.
 pub(crate) fn stamped_content(index: u32, version: u8, last: i32) -> Vec<u8> {
     let stamps = [-1, last];
     let stored = match version {
@@ -1415,7 +1360,6 @@ pub(crate) fn stamped_content(index: u32, version: u8, last: i32) -> Vec<u8> {
     content_at(index, version, &stamps[..stored])
 }
 
-/// Run `parser` over `bytes` in a default-policy decode context.
 pub(crate) fn parse<T>(bytes: &[u8], parser: impl FnOnce(&DecodeContext<'_>, View<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
@@ -1423,8 +1367,6 @@ pub(crate) fn parse<T>(bytes: &[u8], parser: impl FnOnce(&DecodeContext<'_>, Vie
     parser(&ctx, source)
 }
 
-/// Asserts that `rejects` holds for `bytes` with one byte more and with one
-/// byte less.
 #[track_caller]
 pub(crate) fn assert_rejects_other_lengths(
     mut bytes: Vec<u8>,

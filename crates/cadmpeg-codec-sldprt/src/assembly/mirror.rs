@@ -30,7 +30,6 @@ use super::METRES_TO_MILLIMETRES;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 
-/// The `KeyWords` feature type of a component mirror.
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
 const FEATURE_CLASS: &str = "moMirrorCompFeat_c";
@@ -42,33 +41,22 @@ const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
 /// The tag that opens a class declaration. A u16 class schema, the u16 name
 /// length, and the name follow it.
 const DECLARATION: [u8; 2] = [0xff, 0xff];
-/// The opening of a Unicode `CString`.
 const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// Largest admitted error of a stored unit vector or orthonormal frame.
 const EPS_PLANE_FRAME: f64 = 1e-9;
-/// Largest admitted distance in metres of the frame origin from the plane.
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
-/// Largest admitted distance between a stored axis of a result placement and
-/// the derived one, as a fraction of its length.
 const EPS_RESULT_ROTATION: f64 = 1e-9;
-/// Largest admitted distance in millimetres of a stored result translation
-/// from the derived one.
 const EPS_RESULT_TRANSLATION: f64 = 1e-6;
 
-/// A component instance that the root model places.
 #[derive(Debug, Clone)]
 pub(super) struct RootInstance {
-    /// `swReference/@swID`.
     pub(super) component: Option<u32>,
-    /// `swReference/@swTransformStamp`.
     pub(super) stamp: Option<u32>,
     pub(super) occurrence: OccurrenceId,
-    /// `swReference/@swModelRef`.
     pub(super) model: String,
     pub(super) transform: Transform,
 }
 
-/// A mirror feature that `KeyWords` lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ListedMirror {
     pub(super) id: u32,
@@ -76,7 +64,6 @@ pub(super) struct ListedMirror {
     pub(super) suppressed: bool,
 }
 
-/// The mirror feature record of a `ResolvedFeatures` stream.
 #[derive(Debug, Clone, PartialEq)]
 struct Record {
     feature: u32,
@@ -85,7 +72,6 @@ struct Record {
     seed_stamps: Vec<u32>,
 }
 
-/// Why a mirror has no operands.
 enum Untyped {
     /// Its seed or its result does not join to a placed component.
     Unjoined(&'static str),
@@ -93,27 +79,21 @@ enum Untyped {
     Unread(&'static str),
 }
 
-/// A mirror feature, and why it has no operands, where it has none.
 #[derive(Debug)]
 pub(super) struct ProjectedMirror {
     pub(super) feature: Feature,
     pub(super) untyped: Option<&'static str>,
 }
 
-/// The streams of the active configuration, where the document holds one
-/// reading of each.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Streams<'a> {
     pub(super) resolved_features: Option<&'a [u8]>,
     pub(super) configuration: Option<&'a [u8]>,
 }
 
-/// The offsets of the first declaration of `class` at or after `from`: its
-/// start and the end of its name.
 fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)> {
     let mut name = u16::try_from(class.len()).ok()?.to_le_bytes().to_vec();
     name.extend_from_slice(class.as_bytes());
-    // The tag and the schema before the name length.
     let head = DECLARATION.len() + 2;
     bytes
         .get(from..)?
@@ -122,7 +102,6 @@ fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)>
         .map(|at| (from + at, from + at + head + name.len()))
 }
 
-/// The encoded form of a `CString` shorter than 255 code units.
 fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
     let count = u8::try_from(units.len())
         .ok()
@@ -226,14 +205,12 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     })
 }
 
-/// The only plane in `bytes`, or `None` where none or several read.
 fn only_plane(bytes: &[u8]) -> Option<PlaneValue> {
     let mut planes = (0..bytes.len()).filter_map(|at| plane_at(bytes, at));
     let plane = planes.next()?;
     planes.next().is_none().then_some(plane)
 }
 
-/// The mirror feature record that declares its classes.
 fn record(bytes: &[u8]) -> Option<Record> {
     let (_, feature_class) = declaration(bytes, FEATURE_CLASS, 0)?;
     let (_, feature, header) = named_object(bytes, feature_class)?;
@@ -241,7 +218,6 @@ fn record(bytes: &[u8]) -> Option<Record> {
     let plane = declaration(bytes, PLANE_CLASS, header)
         .filter(|(start, _)| *start < data)
         .and_then(|(_, end)| only_plane(bytes.get(end..data)?));
-    // A word of unestablished meaning precedes the orientation code.
     let code = View::u16_le_at(bytes, data_class.checked_add(2)?)?;
     let (_, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
     let count = usize::from(View::u16_le_at(bytes, words)?);
@@ -256,10 +232,6 @@ fn record(bytes: &[u8]) -> Option<Record> {
     })
 }
 
-/// The first pattern component of a `Config-N` stream that declares its
-/// classes: the identifier of the feature that made it and its component
-/// identifier. The item record after the component names the feature, and the
-/// component's instance name before it names the same feature.
 fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     let (_, class) = declaration(bytes, PATTERN_COMPONENT_CLASS, 0)?;
     let (name, component, header) = named_object(bytes, class)?;
@@ -289,8 +261,6 @@ fn reversal_of(code: u16) -> Option<MirrorReversal> {
     }
 }
 
-/// Whether `result` is the copy of `seed` that `orientation` states across
-/// `plane`.
 fn is_mirror_copy(
     plane: &PlaneValue,
     orientation: &MirrorOrientation,
@@ -302,9 +272,6 @@ fn is_mirror_copy(
     })
 }
 
-/// The operands of the mirror `listed`, or why they are not stated. A result
-/// of another component model is an opposite-hand result, which has no
-/// orientation.
 fn operands(
     listed: &ListedMirror,
     record: Option<&Record>,
@@ -366,7 +333,6 @@ fn operands(
     })
 }
 
-/// The design feature of each listed mirror, in the order of `listed`.
 pub(super) fn project(
     listed: &[ListedMirror],
     streams: Streams<'_>,
@@ -397,7 +363,6 @@ pub(super) fn project(
                     Some(why),
                 ),
             };
-            // A copy does not state the centre of its reversal.
             let unstated = matches!(
                 &operation,
                 FeatureOperation::MirrorComponents(mirror)

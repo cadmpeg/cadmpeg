@@ -31,31 +31,14 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use crate::face::Refusal;
 use crate::plane::{angle, cross, distance, dot, length, scaled, sub, Uv};
 
-/// Ratio of a parameter's distance from a periodic domain end to the domain
-/// span within which a projection stopped at the seam.
 const SEAM_RATIO: f64 = 1e-9;
-/// Ratio of an unseeded NURBS projection's distance from its point to the
-/// surface size above which the projection missed.
 const MISS_RATIO: f64 = 1e-6;
-/// Ratio of a seeded NURBS projection's distance from its point to the
-/// surface size above which the projection stopped short. A seed on the
-/// right turn of a wound surface keeps a smaller gap from an edge that lies
-/// off the surface.
 const SEEDED_MISS_RATIO: f64 = 1e-3;
-/// Grid steps per parameter of the search that restarts a missed
-/// projection.
 const DENSE_GRID: u16 = 64;
-/// Gauss-Newton steps of one point projection.
 const PROJECTION_STEPS: usize = 32;
-/// Trials of one step of a point projection: the full step and its halvings.
 const PROJECTION_TRIALS: usize = 8;
-/// Grid steps per parameter of the search that seeds a projection.
 const SEED_GRID: u8 = 16;
-/// Share of a face's parameter span across which finite-difference curvature
-/// measures the turn of the unit normal.
 const CURVATURE_STEP: f64 = 1e-3;
-/// Ratio of a partial derivative's length to the surface size below which
-/// the parameter is singular at a point.
 const SINGULAR_RATIO: f64 = 1e-9;
 
 pub(crate) struct VertexSample {
@@ -74,29 +57,19 @@ fn rigid_basis(geometry: &SolvedSurfaceGeometry) -> Option<&SolvedSurfaceGeometr
     }
 }
 
-/// The evaluation state shared by one face.
 pub(crate) struct Carrier<'t, 'ir> {
     pub(crate) index: &'t ModelIndex<'ir>,
     pub(crate) work: &'t WorkBudget,
-    /// The admission each evaluation of the carrier runs under.
     pub(crate) admission: EvaluationAdmission<'t, 't>,
     evaluator: ModelSurfaceEvaluator<'t, 'ir>,
     /// The solved geometry, when the carrier has one.
     solved: Option<&'ir SolvedSurfaceGeometry>,
     analytic: Option<&'ir SolvedSurfaceGeometry>,
-    /// The period of each parameter.
     pub(crate) periods: [Option<f64>; 2],
-    /// The parameter domain of the whole carrier, when it is bounded.
     pub(crate) domain: Option<[[f64; 2]; 2]>,
-    /// A length that sets the scale of the surface.
     pub(crate) size: f64,
-    /// `1` when the carrier's oriented normal is `∂S/∂u × ∂S/∂v`, `-1` when it
-    /// is the opposite.
     pub(crate) normal_sign: f64,
-    /// The `v` of a cone apex.
     pub(crate) apex: Option<f64>,
-    /// The `v` of each pole circle, where a self-intersecting torus meets
-    /// its axis and the whole `u` circle collapses to one point.
     pub(crate) pole_circles: Vec<f64>,
     /// The swept directrix of a procedural carrier with no bounded domain.
     sweep: Option<Sweep<'ir>>,
@@ -106,7 +79,6 @@ pub(crate) struct Carrier<'t, 'ir> {
     partials: RefCell<HashMap<[u64; 2], Option<SurfacePartials>, FastBuildHasher>>,
 }
 
-/// `partials` for a point projection, absent where a lane is not finite.
 fn foot_jet(partials: SurfacePartials) -> Option<FootJet<2>> {
     Some(FootJet {
         point: FinitePoint3::new(partials.point)?,
@@ -117,13 +89,11 @@ fn foot_jet(partials: SurfacePartials) -> Option<FootJet<2>> {
     })
 }
 
-/// The cache key of the parameters `uv`.
 fn bits(uv: Uv) -> [u64; 2] {
     uv.map(f64::to_bits)
 }
 
 impl Sweep<'_> {
-    /// The surface parameter that runs along the directrix.
     const fn directrix_axis(&self) -> usize {
         match self.motion {
             Motion::Linear { .. } => 0,
@@ -132,7 +102,6 @@ impl Sweep<'_> {
     }
 }
 
-/// How a procedural carrier moves its directrix `C`.
 #[derive(Clone, Copy)]
 enum Motion {
     /// `S(u, v) = C(u) + v·direction`.
@@ -141,7 +110,6 @@ enum Motion {
     Revolution { origin: Point3, axis: Vector3 },
 }
 
-/// A directrix, its parameter domain, and its motion.
 #[derive(Clone, Copy)]
 struct Sweep<'ir> {
     directrix: &'ir CurveId,
@@ -155,11 +123,6 @@ fn resource(limit: impl std::fmt::Debug) -> Refusal {
     ))
 }
 
-/// The parameters of `point` on `geometry` from the closed form of its
-/// analytic basis. A placement evaluates its basis at the same parameters,
-/// and a proper rigid placement keeps distances, so the basis point nearest
-/// the image of `point` under the inverse placement is the image of the
-/// placed point nearest `point`. Another placement gives none.
 fn placed_parameters(geometry: &SolvedSurfaceGeometry, point: Point3) -> Option<Uv> {
     match geometry {
         SolvedSurfaceGeometry::Transformed(placed) => {
@@ -175,7 +138,6 @@ fn placed_parameters(geometry: &SolvedSurfaceGeometry, point: Point3) -> Option<
     }
 }
 
-/// The solved form of a carrier, looking through placements.
 fn basis(geometry: &SolvedSurfaceGeometry) -> &SolvedSurfaceGeometry {
     match geometry {
         SolvedSurfaceGeometry::Transformed(placed) => basis(placed.basis()),
@@ -343,8 +305,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(carrier)
     }
 
-    /// Marks each parameter of `nurbs` periodic whose two domain ends are one
-    /// curve.
     fn detect_closure(&mut self, nurbs: &NurbsSurface) -> Result<(), Refusal> {
         let Some(domain) = self.domain else {
             return Ok(());
@@ -375,8 +335,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(())
     }
 
-    /// Whether the carrier is a plane, which a boundary triangulation
-    /// already meets with no interior vertex.
     pub(crate) fn planar(&self) -> bool {
         matches!(
             self.solved.map(basis),
@@ -384,9 +342,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         )
     }
 
-    /// `uv` with each periodic parameter of a NURBS carrier moved by whole
-    /// periods into the knot domain, outside which the carrier extrapolates
-    /// instead of repeating. A trace past the seam lies on another branch.
     fn in_domain(&self, uv: Uv) -> Uv {
         let (Some(SolvedSurfaceGeometry::Nurbs(_)), Some(domain)) =
             (self.solved.map(basis), self.domain)
@@ -498,7 +453,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         }))
     }
 
-    /// The unnormalized surface normal `∂S/∂u × ∂S/∂v` at `uv`.
     pub(crate) fn normal(&self, uv: Uv) -> Result<Option<cadmpeg_ir::math::Vector3>, Refusal> {
         if self.apex.is_some_and(|apex| floats_agree(uv[1], apex)) {
             return Ok(None);
@@ -508,8 +462,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             .map(|partials| cross(partials.du, partials.dv)))
     }
 
-    /// Whether parameter `axis` is singular at `uv`: its partial derivative
-    /// vanishes, as on a pole or an apex.
     pub(crate) fn singular(&self, uv: Uv, axis: usize) -> Result<bool, Refusal> {
         let Some(partials) = self.partials(uv)? else {
             return Ok(false);
@@ -518,20 +470,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(length(derivative) <= self.size * SINGULAR_RATIO)
     }
 
-    /// Whether the carrier point at `uv` lies within `MISS_RATIO` of the
-    /// size of `point`.
     fn lands_on(&self, uv: Uv, point: Point3) -> Result<bool, Refusal> {
         Ok(self
             .point(uv)?
             .is_some_and(|on| distance(on, point) <= MISS_RATIO * self.size))
     }
 
-    /// The parameters of the surface point nearest `point`, from the closed
-    /// form of an analytic carrier, the NURBS projection, or a projection
-    /// that starts at `seed`. The closed form of a placed carrier stands only
-    /// where the carrier's own point at its parameters lands on `point`.
     pub(crate) fn invert(&self, point: Point3, seed: Option<Uv>) -> Result<Option<Uv>, Refusal> {
-        // A projection that starts on a pole cannot leave it.
         let seed = match seed {
             Some(uv) if self.at_pole(uv)? => None,
             seed => seed,
@@ -558,11 +503,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         }
     }
 
-    /// The parameters of the NURBS point nearest `point` from the bounded
-    /// projection, on the branch of each periodic parameter nearest `seed`.
-    /// The projection stays inside the knot domain, so a projection that
-    /// stops at a periodic seam also starts from the other side, and the
-    /// nearer result stands.
     fn invert_nurbs(
         &self,
         nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -600,10 +540,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 .point(uv)?
                 .map_or(f64::INFINITY, |on| distance(on, point)))
         };
-        // A projection can stop short of its point: from its seed in a local
-        // minimum, or with no seed from a coarse grid in the wrong turn of a
-        // surface wound many times. A miss starts again from the nearest
-        // point of a dense grid.
         let miss = if seed.is_some() {
             SEEDED_MISS_RATIO
         } else {
@@ -671,7 +607,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(Some(found))
     }
 
-    /// Whether a partial derivative vanishes at `uv`.
     fn at_pole(&self, uv: Uv) -> Result<bool, Refusal> {
         let Some(partials) = self.partials(uv)? else {
             return Ok(false);
@@ -680,7 +615,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(length(partials.du) <= limit || length(partials.dv) <= limit)
     }
 
-    /// Whether `point` is the apex of a cone carrier.
     fn at_apex(&self, point: Point3) -> Result<bool, Refusal> {
         let Some(apex) = self.apex else {
             return Ok(false);
@@ -690,7 +624,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             .is_some_and(|on| distance(on, point) <= self.size * SINGULAR_RATIO.sqrt()))
     }
 
-    /// The grid point of the carrier domain nearest `point`.
     fn coarse_seed(&self, point: Point3) -> Result<Option<Uv>, Refusal> {
         let Some(domain) = self.domain else {
             return match self.sweep {
@@ -717,8 +650,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(best.map(|(_, uv)| uv))
     }
 
-    /// The parameters nearest `point` among samples of the directrix of
-    /// `sweep`, each moved to the closest place its motion reaches.
     fn sweep_seed(&self, sweep: Sweep<'_>, point: Point3) -> Result<Option<Uv>, Refusal> {
         let mut best: Option<(f64, Uv)> = None;
         let samples = u32::from(SEED_GRID) * u32::from(SEED_GRID);
@@ -760,8 +691,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(best.map(|(_, uv)| uv))
     }
 
-    /// The parameters of the surface point nearest `point` that a search from
-    /// `seed` finds.
     pub(crate) fn project(&self, point: Point3, seed: Uv) -> Result<Option<Uv>, Refusal> {
         let [Some(u), Some(v)] = seed.map(FiniteReal::new) else {
             return Ok(None);
@@ -778,7 +707,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(foot.map(|foot| foot.parameters.map(FiniteReal::get)))
     }
 
-    /// The bounds of a projection along parameter `axis`.
     fn foot_axis(&self, axis: usize) -> FootAxis {
         if self.periods[axis].is_some() {
             return FootAxis::Free;
@@ -791,8 +719,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         bounds.map_or(FootAxis::Free, FootAxis::between)
     }
 
-    /// The distance from `point` to the surface, measured from a projection
-    /// that starts at `seed`, and the projected parameters.
     pub(crate) fn deviation(&self, point: Point3, seed: Uv) -> Result<Option<(f64, Uv)>, Refusal> {
         let Some(uv) = self.project(point, seed)? else {
             return Ok(None);
@@ -800,9 +726,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(self.point(uv)?.map(|on| (distance(on, point), uv)))
     }
 
-    /// Normal curvature along parameter `axis` at `uv`. A plane, sphere,
-    /// circular cylinder, or circular cone uses the closed form; other
-    /// carriers sample the normal across a small share of `span`.
     pub(crate) fn curvature(
         &self,
         uv: Uv,
@@ -871,15 +794,11 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         }
     }
 
-    /// `value` moved by whole periods of parameter `axis` to lie nearest
-    /// `reference`.
     pub(crate) fn nearest_branch(&self, axis: usize, value: f64, reference: f64) -> f64 {
         nearest_lift(value, reference, self.periods[axis])
     }
 }
 
-/// Closed-form normal curvature of a circular cone. The generatrix (`axis`
-/// 1) is a straight line.
 fn circular_cone_normal_curvature(
     axis: usize,
     v: f64,
