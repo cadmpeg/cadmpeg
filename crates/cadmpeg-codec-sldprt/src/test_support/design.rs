@@ -26,19 +26,7 @@ pub(crate) fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
     &feature(ir, name).definition.operation
 }
 
-#[track_caller]
-pub(crate) fn parameter<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stated| stated.as_str() == name)
-        })
-        .unwrap_or_else(|| panic!("missing parameter {name}"))
-}
+pub(crate) use cadmpeg_test_support::design::parameter_named as parameter;
 
 #[track_caller]
 pub(crate) fn owned_parameter<'a>(ir: &'a CadIr, owner: &str, name: &str) -> &'a DesignParameter {

@@ -4,7 +4,6 @@
 //! 20 mm at 90 degrees, inside radius 1 mm, K-factor 0.44.
 
 use std::io::Cursor;
-use std::path::Path;
 
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -15,21 +14,14 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions, DecodeResult, Exactness};
 
-use crate::test_support::of_object;
 use crate::test_support::test_archive::{assert_valid_document, entry_payloads, rewrite_entry};
+use crate::test_support::{of_object, recipe};
 use crate::FcstdCodec;
 
 const DERIVED: &str = "feature.sheet-metal-unfold-derived";
 const NATIVE_WALL: &str = "feature.sheet-metal-wall-not-transferred";
 const NATIVE_FOLD: &str = "feature.sheet-metal-not-transferred";
 const RECIPES: [&str; 3] = ["0.21.2-S12a", "1.0.2-S12a", "1.1.4-S12a"];
-
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
-}
 
 fn decode(bytes: Vec<u8>) -> DecodeResult {
     FcstdCodec
@@ -63,13 +55,7 @@ fn changed(file: &str, object: &str, name: &str, from: &str, to: &str) -> Vec<u8
 }
 
 fn messages<'a>(result: &'a DecodeResult, code: &str) -> Vec<&'a str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(&result.report().losses, code)
 }
 
 fn operation<'a>(ir: &'a CadIr, object: &str) -> (&'a FeatureId, &'a FeatureOperation) {
