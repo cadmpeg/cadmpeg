@@ -119,7 +119,7 @@ pub(super) fn bind_sketch_profiles(
 }
 
 /// A selection of one profile loop over the curve primaries `primaries`.
-pub(super) fn loop_selection(
+pub(in crate::design::profile_select) fn loop_selection(
     record_index: u32,
     ordinal: u32,
     primaries: &[u64],

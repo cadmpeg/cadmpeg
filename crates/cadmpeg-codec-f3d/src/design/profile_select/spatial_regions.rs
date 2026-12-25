@@ -4,19 +4,24 @@
 //!
 //! The candidate profiles come from the stored selection: the frame's nested
 //! region selection, else the scope's selection groups, or every profile when
-//! the frame has neither. Profiles whose boundaries trace the same
+//! the frame has neither. The curve selections of a profile group, which has no
+//! frame, name them too. Profiles whose boundaries trace the same
 //! geometry as an earlier candidate are one region and are named once. When
 //! the far caps of the Extrude transition certify the union of the
 //! candidates, the candidates are stated as certified. Candidates from the
-//! selection groups or the nested region selection, and the one profile of a
-//! Sketch with one profile, are stated as assumed when the transition does
+//! selection groups, the curve selections, or the nested region selection, and
+//! the one profile of a Sketch with one profile, are stated as assumed when the transition does
 //! not certify them. Every profile of a Sketch with more than one profile, an
 //! unresolved ring, and an unresolved group keep the frame native.
 
 use super::cap_regions::spatial::profiles_agree;
-use super::{coincident_spatial_profile_geometry, spatial_profile_member_entity};
+use super::{
+    coincident_spatial_profile_geometry, spatial_curve_entity, spatial_profile_member_entity,
+};
+use crate::design::sketch_curves::CurveName;
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::records::topology::entity_selection::DesignProfileCurveSelection;
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion, DesignSketchProfileRegionSelection,
 };
@@ -25,7 +30,9 @@ use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 /// Inputs that bind one spatial profile frame.
 pub(super) struct SpatialFrame<'a> {
     pub(super) stream: &'a str,
-    pub(super) operand: &'a DesignSketchProfileOperand,
+    /// The operand of the frame. `None` for the curve selections of a profile
+    /// group.
+    pub(super) operand: Option<&'a DesignSketchProfileOperand>,
     pub(super) sketch: &'a SpatialSketch,
     pub(super) curve_identities: &'a [SketchCurveIdentity],
     pub(super) entities: &'a [SpatialSketchEntity],
@@ -48,14 +55,14 @@ pub(super) enum SpatialFrameProfiles {
 }
 
 /// The spatial profile indices of `frame`, from `named` when its stored rings
-/// or the scope's selection groups resolved them. `None` keeps the frame native.
+/// or the scope's selections resolved them. `None` keeps the frame native.
 pub(super) fn certified_profiles(
     frame: &SpatialFrame<'_>,
     named: Option<Vec<u32>>,
 ) -> Option<SpatialFrameProfiles> {
     let (candidates, stored) = match named {
         Some(named) => (named, true),
-        None if frame.operand.region_selection.is_some() => (stored_region_profiles(frame)?, true),
+        None if frame.operand?.region_selection.is_some() => (stored_region_profiles(frame)?, true),
         None => {
             let count = u32::try_from(frame.sketch.profiles.len()).ok()?;
             ((0..count).collect(), count == 1)
@@ -87,8 +94,9 @@ pub(super) fn certified_profiles(
 /// region with hole rings, a member that names no curve of the Sketch, or a
 /// ring that is not one profile boundary leaves the selection unresolved.
 pub(super) fn stored_region_profiles(frame: &SpatialFrame<'_>) -> Option<Vec<u32>> {
-    let selection = frame.operand.region_selection.as_ref()?;
-    let owner = u32::try_from(frame.operand.entity_id.suffix()).ok()?;
+    let operand = frame.operand?;
+    let selection = operand.region_selection.as_ref()?;
+    let owner = u32::try_from(operand.entity_id.suffix()).ok()?;
     let mut ordinals = Vec::new();
     for region in &selection.regions {
         if !ordinals.contains(&region.region_ordinal) {
@@ -141,6 +149,51 @@ pub(super) fn stored_region_profiles(frame: &SpatialFrame<'_>) -> Option<Vec<u32
     (!resolved.is_empty()).then_some(resolved)
 }
 
+/// The profiles that the curve `selections` of a profile group name, in
+/// selection order. `owner` is the record index of the Sketch.
+///
+/// Each selected region must be one outer loop of whole curves that is the
+/// boundary of one profile. A region with a hole, a piece of a curve, and a
+/// union of further regions leave the group unresolved.
+pub(super) fn curve_selection_profiles(
+    frame: &SpatialFrame<'_>,
+    owner: u32,
+    selections: &[&DesignProfileCurveSelection],
+) -> Option<Vec<u32>> {
+    let mut resolved = Vec::new();
+    for selection in selections {
+        if !selection.valid_layout()
+            || selection.reference_lost()
+            || !selection.complete_loop_groups()
+        {
+            return None;
+        }
+        for region in selection.regions() {
+            let [ring] = region.as_slice() else {
+                return None;
+            };
+            let named = ring
+                .entries
+                .iter()
+                .map(|entry| {
+                    let name = CurveName::of_entry(
+                        frame.stream,
+                        owner,
+                        entry.primary_id,
+                        entry.secondary_id,
+                    );
+                    spatial_curve_entity(name, frame.sketch, frame.curve_identities, frame.entities)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let index = boundary_profile(frame, &named)?;
+            if !resolved.contains(&index) {
+                resolved.push(index);
+            }
+        }
+    }
+    (!resolved.is_empty()).then_some(resolved)
+}
+
 /// Whether every selected region of `selection` is one loop, or atomic
 /// regions of one loop each.
 pub(super) fn regions_without_holes(selection: &DesignSketchProfileRegionSelection) -> bool {
@@ -170,8 +223,7 @@ pub(super) fn regions_without_holes(selection: &DesignSketchProfileRegionSelecti
 }
 
 /// The spatial profile whose boundary curves are exactly the curves `ring`
-/// names. A member names a boundary curve directly, or names a curve that
-/// traces the same geometry as that boundary curve.
+/// names.
 fn ring_profile(
     frame: &SpatialFrame<'_>,
     owner: u32,
@@ -188,6 +240,12 @@ fn ring_profile(
             frame.entities,
         )?);
     }
+    boundary_profile(frame, &named)
+}
+
+/// The spatial profile whose boundary curves are exactly the curves `named`.
+/// Each of them is a boundary curve, or traces the same geometry as one.
+fn boundary_profile(frame: &SpatialFrame<'_>, named: &[&SpatialSketchEntity]) -> Option<u32> {
     let first = named.first()?;
     let mut matches = frame
         .sketch

@@ -51,7 +51,7 @@ mod native_profile_picks;
 mod only_profile;
 pub(super) mod resolution_rules;
 mod revolve_axis;
-mod selection_fixtures;
+pub(super) mod selection_fixtures;
 mod spatial_transition;
 mod sweep_paths;
 mod typed_regions;
