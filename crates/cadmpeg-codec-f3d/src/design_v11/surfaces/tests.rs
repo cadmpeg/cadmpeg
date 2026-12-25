@@ -3,8 +3,8 @@
 use super::*;
 use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
-    assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, picks, reference,
-    referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
+    assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, noted_with, picks,
+    reference, referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::direction_frame::DesignDirectionFrame;
@@ -114,14 +114,10 @@ fn unstitch_prologue(
     }))
 }
 
-/// The projection of `payload` with one face group 100 of `members`, of which
-/// the `faces` are face operands.
 fn unstitched(payload: DesignScopePayload, members: &[u32], faces: &[u32]) -> Stated {
     unstitched_with(payload, members, faces, &[])
 }
 
-/// As `unstitched`, with the `extra` records after the members in the
-/// ordered-reference table.
 fn unstitched_with(
     payload: DesignScopePayload,
     members: &[u32],
@@ -467,6 +463,54 @@ fn a_manual_untrim_extends_the_edges_of_its_loops() {
 }
 
 #[test]
+fn an_untrim_names_the_loop_groups_beside_its_choice_of_loops_in_a_loss() {
+    for (groups, assumed) in [(Vec::new(), false), (vec![110], true)] {
+        let stated = untrimmed(Some(DesignSurfaceUntrimOperation {
+            loop_group_record_indices: groups,
+            ..untrimming(DesignSurfaceUntrimLoops::Internal)
+        }));
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::SurfaceUntrimStoredLoopGroupsAssumed,
+                "the loop groups "
+            ),
+            assumed
+        );
+        let FeatureOperation::Extend(extend) = &stated.operation else {
+            panic!("expected an extension")
+        };
+        let rule = SelectionRule::Of {
+            kind: NameKind::Edge,
+        };
+        assert_eq!(seeds(&extend.edges, &rule), [101]);
+    }
+}
+
+#[test]
+fn an_untrim_by_a_negative_distance_keeps_its_sign_with_a_loss() {
+    for (extension, assumed) in [(0.5, false), (-0.5, true)] {
+        let stated = untrimmed(Some(DesignSurfaceUntrimOperation {
+            extension: Some(real(extension)),
+            ..untrimming(DesignSurfaceUntrimLoops::External)
+        }));
+        assert_eq!(
+            stated.noted(F3dLossCode::SurfaceUntrimNegativeExtensionAssumed),
+            assumed
+        );
+        let FeatureOperation::Extend(extend) = &stated.operation else {
+            panic!("expected an extension")
+        };
+        assert_eq!(
+            extend.native_options[&cadmpeg_ir::codec_name!("f3d:untrim_extension")],
+            NativeOption::Length(Dimension::Literal(
+                Length::new(if assumed { -5.0 } else { 5.0 }).unwrap()
+            ))
+        );
+    }
+}
+
+#[test]
 fn an_untrim_with_an_unread_frame_does_not_state_its_loops() {
     let stated = untrimmed(None);
     assert!(stated.noted(F3dLossCode::SurfaceUntrimFrameAssumed));
@@ -503,7 +547,6 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
     }
 }
 
-/// An edge operand whose recipe has `program`.
 fn edge(record: u32, program: &[i32]) -> DesignEdgeOperand {
     json::from_value(cadmpeg_core::json!({
         "id": format!("{STREAM}:design-edge-operand#{record}"),
@@ -893,8 +936,6 @@ fn a_ruled_surface_marks_an_angle_and_a_distance_that_are_not_read() {
     assert!(stated.lost("the angle, the distance") && stated.marked);
 }
 
-/// A trim that removes `pieces`, each by its number and the piece count of its
-/// face.
 fn cells(pieces: &[(u32, Option<u32>)]) -> DesignSurfaceTrimOperation {
     let chain = |record_index, byte_offset| DesignSurfaceTrimChainRecord {
         record_index,
@@ -965,7 +1006,6 @@ fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
     assert_splits_by_the_origin_xz_plane(document);
 }
 
-/// The index and the count of each fragment that `removed` picks.
 fn fragments(removed: &SetSelection) -> Vec<(u32, u32)> {
     picks(removed)
         .iter()
@@ -1031,7 +1071,6 @@ fn a_trim_removes_the_numbered_pieces_of_its_target() {
     assert_eq!(fragments(remove), [(0, 4), (2, 4)]);
 }
 
-/// A trim of two faces, of two pieces and of three pieces.
 #[test]
 fn a_trim_states_each_removed_piece_with_the_piece_count_of_its_face() {
     let mut table = cells(&[(2, Some(2)), (1, Some(3)), (3, Some(3))]);
@@ -1196,7 +1235,6 @@ fn stored_reverse_normal() -> DesignReverseNormalOperation {
     }
 }
 
-/// The members of the native form of a Reverse Normal.
 fn native_reversal(stated: &Stated) -> &SetSelection {
     let FeatureOperation::Native { native_options, .. } = &stated.operation else {
         panic!("expected a native operation")
@@ -1217,8 +1255,6 @@ fn read_reversal() -> DesignParameterScope {
 
 const META: &str = "f3d:Design/MetaStream.dat";
 
-/// A member that names a work plane or an origin plane is no body, and the
-/// other member of its group keeps its note.
 #[test]
 fn a_reverse_normal_of_a_member_that_names_a_datum_stays_native() {
     use crate::test_support::origin_types::{component_row, origin_design_types};
@@ -1263,8 +1299,6 @@ fn a_member_of_a_sketch_is_no_body() {
     assert!(can_be_body(&pick(None)));
 }
 
-/// The type table registers the member under a type other than the whole-body
-/// record.
 #[test]
 fn a_reverse_normal_of_a_member_of_another_type_stays_native() {
     let referring = referring(read_reversal(), &[100, 101]);

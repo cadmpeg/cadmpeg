@@ -11,8 +11,6 @@ use crate::test_support::configuration_table::{
     bool_cell, neutral_feature, object_target, scope, table_document, Natives,
 };
 
-/// A table whose one column names the feature of scope 314, with a
-/// suppressed row and a computed row.
 fn document() -> DesignConfiguration {
     let document = table_document(
         "1",
@@ -31,7 +29,6 @@ fn document() -> DesignConfiguration {
     .unwrap()
 }
 
-/// The states of the features of `natives`.
 fn history(natives: &Natives) -> BTreeMap<FeatureId, OwnFeature> {
     natives
         .own_features()
@@ -40,7 +37,6 @@ fn history(natives: &Natives) -> BTreeMap<FeatureId, OwnFeature> {
         .collect()
 }
 
-/// The configurations of [`document`].
 fn configurations() -> Vec<Configuration> {
     read(&[&document()], &Natives::complete().targets())
         .unwrap()

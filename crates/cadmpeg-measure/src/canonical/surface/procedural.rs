@@ -19,32 +19,20 @@ use crate::tolerance::INVERSION_PARAMETER_RESOLUTION;
 // resource-cap: MAX_PROCEDURAL_INVERSION_STEPS = 4
 const MAX_PROCEDURAL_INVERSION_STEPS: usize = 24;
 
-/// Grid starts, ordered by distance, that an inversion refines before it
-/// gives up.
 // resource-cap: MAX_PROCEDURAL_INVERSION_STARTS = 4
 const MAX_PROCEDURAL_INVERSION_STARTS: usize = 4;
 
-/// A procedural carrier: the IR evaluates `surface` and the chart maps the
-/// result by `placement`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProceduralChart<'ir> {
     pub(crate) surface: &'ir SurfaceId,
     pub(crate) placement: Placement,
     pub(crate) periods: [Option<f64>; 2],
-    /// The parameter box the inversion grid spans, per axis.
     pub(crate) seeds: [[f64; 2]; 2],
-    /// Grid intervals per axis; zero places one start at the lower end.
     pub(crate) seed_counts: [u32; 2],
-    /// The parameter interval an inversion keeps a non-periodic parameter
-    /// in, per axis.
     pub(crate) clamps: [Option<[f64; 2]>; 2],
-    /// Whether the point is affine in `v`, so each `v`-line of a bounded
-    /// face meets the boundary at its extremes.
     pub(crate) linear_v: bool,
 }
 
-/// Whether a failure only states that the chart has no value at the
-/// parameters, so an inversion start there is skipped.
 pub(super) fn skipped(failure: &MeasureFailure) -> bool {
     matches!(
         failure,
@@ -56,7 +44,6 @@ pub(super) fn skipped(failure: &MeasureFailure) -> bool {
 }
 
 impl ProceduralChart<'_> {
-    /// The point and first partials at `(u, v)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         eval.charge(1)?;
         let local = eval.work.evaluate(eval.ctx, |admission| {
@@ -71,8 +58,6 @@ impl ProceduralChart<'_> {
         Ok(self.placement.partials(local.point, local.du, local.dv))
     }
 
-    /// `uv` with each periodic parameter taken into its seed interval and
-    /// each clamped parameter kept in its interval.
     fn normalized(&self, uv: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|axis| {
             if let Some(period) = self.periods[axis] {
@@ -86,8 +71,6 @@ impl ProceduralChart<'_> {
         })
     }
 
-    /// The parameter resolution per axis: a fraction of the period or of the
-    /// seed interval, of one unit when the interval is empty.
     fn resolution(&self) -> [f64; 2] {
         std::array::from_fn(|axis| {
             let width = self.periods[axis].unwrap_or(self.seeds[axis][1] - self.seeds[axis][0]);
@@ -95,7 +78,6 @@ impl ProceduralChart<'_> {
         })
     }
 
-    /// The parameters of `point` refined from `start`, within `tolerance`.
     fn refine(
         &self,
         eval: &Eval<'_, '_>,
@@ -115,8 +97,6 @@ impl ProceduralChart<'_> {
         Ok(found.and_then(|(uv, reached)| (reached.distance(point) <= tolerance).then_some(uv)))
     }
 
-    /// The parameters of a model point within `tolerance`: refined from
-    /// `seed`, else from the nearest starts of the seed grid.
     pub(crate) fn invert(
         &self,
         eval: &Eval<'_, '_>,

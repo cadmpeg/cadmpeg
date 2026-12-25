@@ -84,8 +84,6 @@ fn constraint(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_jso
         .clone()
 }
 
-/// The cubic spline `wave` from the parameter 0 to 2, whose first knot is
-/// `first_knot`.
 fn wave(poles: [f64; 8], first_knot: f64) -> serde_json::Value {
     json!({
         "btType":"BTMSketchCurveSegment-155","entityId":"wave","startPointId":"wave.start","endPointId":"wave.end",
@@ -123,7 +121,6 @@ fn a_relation_at_a_spline_end_names_its_outer_pole() {
 fn a_relation_at_a_spline_end_keeps_its_other_operand_and_its_dimension() {
     let bytes = changed(|response| {
         let sketch = &mut response["features"][0];
-        // The first pole is not the start of a spline whose first knot is below it.
         let poles = [0.0, 0.03, 0.005, 0.035, 0.01, 0.03, 0.015, 0.035];
         sketch["entities"]
             .as_array_mut()
@@ -169,9 +166,9 @@ fn a_relation_at_a_spline_end_keeps_its_other_operand_and_its_dimension() {
 #[test]
 fn stored_length_quantities_and_point_axes_are_typed() {
     for (direction, axis) in [
-        ("MINIMUM", None),
-        ("HORIZONTAL", Some("horizontal")),
-        ("VERTICAL", Some("vertical")),
+        ("MINIMUM", "aligned"),
+        ("HORIZONTAL", "horizontal"),
+        ("VERTICAL", "vertical"),
     ] {
         let bytes = changed(|response| {
             response["features"][0]["constraints"] = json!([
@@ -188,11 +185,7 @@ fn stored_length_quantities_and_point_axes_are_typed() {
         let result = crate::test_support::review::decode(&bytes);
         let distance = constraint(&result, "spacing");
         assert_eq!(distance["relation"]["kind"], "distance");
-        if let Some(axis) = axis {
-            assert_eq!(distance["relation"]["value"]["along"]["kind"], axis);
-        } else {
-            assert!(distance["relation"]["value"].get("along").is_none());
-        }
+        assert_eq!(distance["relation"]["value"]["along"]["kind"], axis);
         assert_eq!(
             constraint(&result, "axis")["relation"]["kind"],
             "horizontal"

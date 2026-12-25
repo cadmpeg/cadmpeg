@@ -23,8 +23,7 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
 use crate::assemble::{
-    annotate, clear_trial_topology, give_up_faces, link_payload_carriers,
-    neutral_model_is_admissible, preserve_raw_payload,
+    annotate, give_up_faces, link_payload_carriers, preserve_raw_payload, try_topology,
 };
 use crate::container::{self, ContainerScan};
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
@@ -167,7 +166,6 @@ fn append_oriented_wire_curve(
         return Ok(());
     };
     admission.charge()?;
-    // A curve that another construction defines gives this one its cache.
     if let CurveGeometry::Procedural { cache, .. } = curve.geometry {
         curve.geometry =
             CurveGeometry::Solved(cache.unwrap_or(SolvedCurveGeometry::Unknown { record: None }));
@@ -224,9 +222,6 @@ fn source_wire_procedural(
         .transpose()
 }
 
-/// Transfer closed face-local boundary wires without assigning unresolved
-/// source physical-edge or face identities. A complete ownership root groups
-/// the wires under its one source shell and body.
 fn transfer_closed_wire_loops(
     admission: &mut FamilyEntityAdmission<'_, '_>,
     ir: &mut CadIr,
@@ -442,11 +437,11 @@ fn transfer_closed_wire_loops(
                             source_curve_procedurals.get(curve).and_then(Option::as_ref);
                         let oriented = if reversed {
                             match source_procedural {
-                                Some(procedural) => crate::nurbs::reverse_helix_definition(
+                                Some(procedural) => crate::nurbs::reverse_procedural_definition(
                                     &procedural.definition,
                                     source_range,
                                     refusal,
-                                    "zero-entity helix edge reversed onto its coedge",
+                                    "zero-entity procedural edge curve reversed onto its coedge",
                                 )
                                 .map(|(definition, edge_range)| {
                                     (
@@ -963,47 +958,30 @@ pub(in crate::families) fn try_decode_zero_entity(
         }
     }
 
-    let topology_counts = if let Some(allocation_topology) = &allocation_topology {
-        let mut candidate_ir = std::mem::replace(&mut ir, CadIr::empty());
-        let mut candidate_annotations = annotations.copy_transaction();
-        let counts = crate::families::zero_entity::topology_transfer::transfer_closed_face_topology(
-            &mut admission,
-            &mut candidate_ir,
-            &mut candidate_annotations,
-            crate::families::zero_entity::topology_transfer::ZeroEntityClosedTopology {
-                allocation_topology,
-                support_runs: &support_runs,
-                surface_ids_by_position: &surface_ids_by_position,
-                support_curve_ids: &support_curve_ids,
-                ownership_root: ownership_root.as_ref(),
+    let topology_counts = match &allocation_topology {
+        Some(allocation_topology) => admitted!(try_topology(
+            ctx,
+            &mut ir,
+            &mut annotations,
+            &unknowns,
+            |trial, trial_annotations| {
+                crate::families::zero_entity::topology_transfer::transfer_closed_face_topology(
+                    &mut admission,
+                    trial,
+                    trial_annotations,
+                    crate::families::zero_entity::topology_transfer::ZeroEntityClosedTopology {
+                        allocation_topology,
+                        support_runs: &support_runs,
+                        surface_ids_by_position: &surface_ids_by_position,
+                        support_curve_ids: &support_curve_ids,
+                        ownership_root: ownership_root.as_ref(),
+                    },
+                    refusal,
+                )
             },
-            refusal,
-        );
-        let admissible = match &counts {
-            Ok(Some(_)) => match neutral_model_is_admissible(ctx, &mut candidate_ir, &unknowns) {
-                Ok(admissible) => admissible,
-                Err(limit) => return Some(Err(limit)),
-            },
-            _ => false,
-        };
-        match counts {
-            Ok(Some(counts)) if admissible => {
-                ir = candidate_ir;
-                annotations = candidate_annotations.into_retained();
-                Some(counts)
-            }
-            Err(error) => return Some(Err(error)),
-            _ => {
-                // Only source carriers precede this transfer. Remove its
-                // speculative topology before the wire fallback uses them.
-                clear_trial_topology(&mut candidate_ir);
-                candidate_ir.geometry.vertices.clear();
-                candidate_ir.geometry.points.clear();
-                ir = candidate_ir;
-                None
-            },
-        }
-    } else { None };
+        )),
+        None => None,
+    };
     let wire_counts = if topology_counts.is_some() {
         WireTransferCounts::default()
     } else {
@@ -1092,9 +1070,6 @@ body
     .transpose()
 }
 
-/// The curve the route mints for `support` on a NURBS carrier when the
-/// support's pcurve bounds a parameter range, and the construction of that
-/// curve unless an exact model curve can replace it.
 fn refused_carrier_support_records(
     support: &crate::families::zero_entity::records::ZeroEntitySupportOccurrence,
 ) -> Result<Vec<cadmpeg_ir::ids::Identity>, cadmpeg_core::CodecError> {
@@ -1502,7 +1477,6 @@ mod tests {
     }
 
     #[test]
-    // These checked constructors must accept the explicit test fixtures.
     fn closed_wire_reverses_helix_construction_and_clones_mixed_orientation() {
         let first = Point3::new(0.0, 0.0, 0.0);
         let corner = Point3::new(1.0, 0.0, 0.0);

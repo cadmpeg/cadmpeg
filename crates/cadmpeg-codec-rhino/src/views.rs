@@ -495,12 +495,10 @@ fn list_loss(offset: usize, tag: &'static str, message: std::fmt::Arguments<'_>)
         )
 }
 
-/// The id of the view record at `index` of a view list of `kind`.
 fn view_record_id(kind: ViewListKind, index: usize) -> String {
     format!("rhino:document:view#{}-{index:04}", kind.as_str())
 }
 
-/// Gives up the view list `record` for `cause` with `message`.
 fn give_up_list(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -522,7 +520,6 @@ fn give_up_list(
     )
 }
 
-/// Gives up the view record `view` of a view list for `cause` with `message`.
 fn give_up_view(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1065,7 +1062,6 @@ fn scan_viewport_userdata(
         }
         let start = reader.position();
         let child = chunk_at(data, start, reader.end(), archive, false)?;
-        // The child cap drops this viewport userdata; the caller reports it.
         if children.len() >= child_cap {
             return Err(FramingError::InvalidLength {
                 offset: start,
@@ -1157,8 +1153,6 @@ fn parse_view(
     Ok(view)
 }
 
-/// Parses the children of a view record: those of a view list, or of a
-/// detail object. Adds the range of each child to `checksum_children`.
 fn parse_view_children(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1427,11 +1421,8 @@ fn parse_view_children(
     })
 }
 
-/// The views of a list, its losses, and its given-up views or the list
-/// itself.
 type ParsedList = (Vec<ViewRecord>, Vec<LossNote>, Vec<GivenUpPart>);
 
-/// Parses the counted view list `record`.
 fn parse_list(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1624,8 +1615,6 @@ fn parse_named_cplanes(
     Ok(values)
 }
 
-/// Gives up the settings record `record` of the table `table_typecode` for
-/// `cause` with `message`, and keeps it as a retained opaque record.
 fn give_up_settings_record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1652,8 +1641,6 @@ fn give_up_settings_record(
     Ok(())
 }
 
-/// Installs saved and active view records with complete child accounting.
-/// The view records of a file, and what reading them cost.
 pub(crate) struct ViewTables {
     views: Vec<ViewRecord>,
     cplanes: Vec<NamedConstructionPlane>,
@@ -1661,7 +1648,6 @@ pub(crate) struct ViewTables {
 }
 
 impl ViewTables {
-    /// Stores the records in their native arenas.
     pub(crate) fn store(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1678,8 +1664,6 @@ impl ViewTables {
         &self.views[index]
     }
 
-    /// Reads the view state of the detail object at `source_order`, and keeps
-    /// it with the views of the file. Returns the index of its record.
     pub(crate) fn read_detail(
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1709,7 +1693,6 @@ impl ViewTables {
     }
 }
 
-/// Reads the named and active views and the named construction planes.
 pub(crate) fn read(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &Scan<'_>,
@@ -1915,9 +1898,6 @@ mod tests {
         .installed
     }
 
-    /// `losses` is empty and `given_up` holds one part of `kind` at `offset`,
-    /// given up for `cause`, whose stub links to no document record and keeps
-    /// only the digest of the part's bytes. Returns the charge of the part.
     fn assert_given_up(
         losses: &[cadmpeg_ir::report::loss::LossNote],
         given_up: &[cadmpeg_ir::unknown::part::GivenUpPart],
@@ -1961,8 +1941,6 @@ mod tests {
         charge
     }
 
-    /// Installs one view list of `typecode`, which the install gives up as a
-    /// table record and retains. Returns the charge of the given-up part.
     #[track_caller]
     fn assert_list_given_up(
         typecode: u32,
@@ -1981,7 +1959,6 @@ mod tests {
         )
     }
 
-    /// Parses `body` as a named-view list record with an identity scale.
     fn parse_named_list(
         body: &[u8],
         archive: ArchiveVersion,
@@ -2287,8 +2264,6 @@ mod tests {
         assert_eq!(json["right"], 0.9);
     }
 
-    /// A version 1.0 window position that stores `coordinates` reads as the
-    /// whole window.
     #[track_caller]
     fn assert_window_position_is_whole(coordinates: [f64; 4]) {
         let mut body = vec![0x10];
@@ -2585,8 +2560,6 @@ mod tests {
         assert!(value.clipping_planes[0].depth_enabled);
     }
 
-    /// The page-settings group is refused at the group's first byte, which is
-    /// the page number's successor and not the byte after the last margin.
     #[test]
     fn nonfinite_page_setting_is_refused_at_the_group_first_byte() {
         let archive = ArchiveVersion::V5;

@@ -19,7 +19,6 @@ fn decoded_names(payload: &[u8]) -> Vec<crate::records::FeatureInputName> {
     object_names(&ctx, payload, "lane").expect("compute the object names")
 }
 
-/// The one scalar of the lane payload `payload`.
 #[track_caller]
 fn only_scalar(payload: &[u8]) -> crate::records::FeatureInputScalar {
     let names = decoded_names(payload);
@@ -122,8 +121,6 @@ fn compact_scalar_header_ends_at_the_value() {
 
 #[test]
 fn an_unclassified_zero_cell_is_not_assumed_to_be_an_f64() {
-    // The same bytes frame either a zero f64 or a zero count after a compact
-    // header. Without the parameter class neither reading is established.
     let mut payload = name_record("D1");
     payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
     payload.extend_from_slice(&0.0f64.to_le_bytes());
@@ -203,9 +200,6 @@ fn a_short_header_witness_recovers_ambiguous_reals() {
     assert_eq!(scalars[2].value, None);
 }
 
-/// A value-only scalar named `D1` whose f64 `value` follows four zero bytes
-/// after its header, with the scalar trailer `object_id` after the value, and
-/// the offset of that value.
 fn padded_value_only_scalar(value: f64, object_id: u32) -> (Vec<u8>, usize) {
     let mut payload = name_record("D1");
     payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
@@ -273,9 +267,6 @@ fn eight_byte_padded_scalar_reads_the_value_and_its_own_identifier() {
     );
 }
 
-/// Appends a value-only scalar named `name` whose 14-byte header is
-/// followed by `padding` zero bytes, the f64 `value`, and a 48-byte trailer
-/// that opens with `opening`; returns the value offset.
 fn push_value_only(
     payload: &mut Vec<u8>,
     name: &str,
@@ -294,15 +285,12 @@ fn push_value_only(
     value_offset
 }
 
-/// The opening of a trailer of the first form: three zero bytes and the
-/// object identifier `id`.
 fn identified(id: u32) -> Vec<u8> {
     let mut opening = vec![0, 0, 0];
     opening.extend_from_slice(&id.to_le_bytes());
     opening
 }
 
-/// The value and offset of each scalar of the lane `payload`.
 fn values(payload: &[u8]) -> Vec<(f64, u64)> {
     let names = decoded_names(payload);
     named_scalars(payload, "lane", &names)
@@ -314,7 +302,6 @@ fn values(payload: &[u8]) -> Vec<(f64, u64)> {
 
 #[test]
 fn an_eight_byte_padded_scalar_whose_trailer_opens_with_a_class_reference_holds_its_f64() {
-    // A class token (`0x8134`) or a class declaration after a zero byte.
     let token = vec![0x00, 0x34, 0x81];
     let mut declaration = vec![0x00, 0xff, 0xff, 0x01, 0x00, 0x05, 0x00];
     declaration.extend_from_slice(b"sgArc");
@@ -330,9 +317,6 @@ fn an_eight_byte_padded_scalar_whose_trailer_opens_with_a_class_reference_holds_
 
 #[test]
 fn a_padded_lane_reads_a_value_whose_low_bytes_open_a_short_count_trailer() {
-    // 0.0821 stores `dc 68 00` in its low bytes: after the zero padding a
-    // count trailer opens four bytes after the 14-byte header. The lane's
-    // other scalar establishes the padded header.
     let mut payload = Vec::new();
     let first = push_value_only(&mut payload, "D1", 8, 0.00762, &identified(48));
     let second = push_value_only(&mut payload, "D2", 8, 0.0821, &identified(49));
@@ -355,8 +339,6 @@ fn an_eighteen_byte_scalar_whose_low_half_is_zero_is_not_padded() {
             [(value, cadmpeg_core::decode::u64_from_index(alone))],
             "{value}"
         );
-        // A small identifier and a nonzero u32 at trailer +7 give the bytes
-        // a padded reading; the lane's other 18-byte scalar excludes it.
         let mut payload = Vec::new();
         let witness = push_value_only(&mut payload, "D1", 4, 0.0127, &identified(0x47));
         let mut opening = identified(0x48);
@@ -406,7 +388,6 @@ fn a_padded_sketch_dimension_trailer_carries_two_operand_cells() {
 
 #[test]
 fn a_padded_value_only_scalar_whose_trailer_opens_with_a_class_reference_holds_its_f64() {
-    // A class token (`0x8134`) or a class declaration after a zero byte.
     let token = [0x00, 0x34, 0x81];
     let mut declaration = vec![0x00, 0xff, 0xff, 0x01, 0x00, 0x05, 0x00];
     declaration.extend_from_slice(b"sgArc");
@@ -626,8 +607,6 @@ fn indexed_feature_objects_match_the_linear_scans() {
     assert!(owned.into_iter().eq(intervals));
 }
 
-/// An object ends at the next object of the set that `ends` it, and a feature
-/// outside the set ends no object.
 #[test]
 fn an_object_ends_at_the_next_one_that_counts() {
     use super::FeatureObjects;

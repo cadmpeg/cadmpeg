@@ -221,8 +221,12 @@ pub enum StatedRelation<'a, S: SketchSpace> {
         along: DistanceAxis<S>,
         /// The value is twice the distance.
         doubled: bool,
+        /// The value has the sign of the coordinate difference from the first
+        /// place to the second. An unsigned value is a magnitude.
+        signed: bool,
     },
-    /// The length of the line.
+    /// The length of the curve. The neutral form of the length of a line is
+    /// the distance of its ends.
     Length(&'a S::Entity),
     /// The radius or the diameter that each of the curves has. The neutral
     /// form is the dimension of the first and the equality of the curves.
@@ -394,10 +398,24 @@ where
                 }
                 return Some(Statement::Relations(radial, further));
             }
-            Self::Length(of) => SketchRelation::Length {
-                of: vec![S::Entity::clone(of)],
-                value: length(value)?,
-            },
+            Self::Length(of) => {
+                let value = length(value)?;
+                let line = places.class(of) == Some(EntityClass::Line);
+                let ends = [CurvePoint::Start, CurvePoint::End].map(|end| (*of, Some(end)));
+                match line.then(|| operands(ends, places)).flatten() {
+                    Some([a, b]) => SketchRelation::Distance {
+                        a,
+                        b,
+                        along: Some(DistanceAxis::Aligned),
+                        doubled: None,
+                        value,
+                    },
+                    None => SketchRelation::Length {
+                        of: vec![S::Entity::clone(of)],
+                        value,
+                    },
+                }
+            }
             Self::Concentric(pair) => {
                 let [a, b] = classed(*pair, places, |class| {
                     matches!(class, EntityClass::Circle | EntityClass::Ellipse)
@@ -473,9 +491,15 @@ where
                 between,
                 along,
                 doubled,
+                signed,
             } => {
                 let value = length(value)?;
-                let [a, b] = operands(ordered(*between, along, places)?, places)?;
+                let between = if *signed {
+                    *between
+                } else {
+                    ordered(*between, along, places)?
+                };
+                let [a, b] = operands(between, places)?;
                 SketchRelation::Distance {
                     a,
                     b,
@@ -546,7 +570,6 @@ fn operands<S: SketchSpace>(
     Some([operand(a, places)?, operand(b, places)?])
 }
 
-/// The class of what `place` names, `None` where it is not read.
 fn class<S: SketchSpace>(
     (entity, point): Place<'_, S::Entity>,
     places: &impl SketchPlaces<S>,
@@ -557,7 +580,6 @@ fn class<S: SketchSpace>(
     }
 }
 
-/// The operands of `members`, where `takes` accepts each class that is read.
 fn classed<S: SketchSpace, const N: usize>(
     members: [Place<'_, S::Entity>; N],
     places: &mut impl SketchPlaces<S>,
@@ -573,7 +595,6 @@ fn classed<S: SketchSpace, const N: usize>(
     found.try_into().ok()
 }
 
-/// One line, or two points.
 fn level<S: SketchSpace>(
     first: Place<'_, S::Entity>,
     second: Option<Place<'_, S::Entity>>,
@@ -587,11 +608,8 @@ fn level<S: SketchSpace>(
     Some((a, Some(b)))
 }
 
-/// Two curves, and where they touch.
 type Touching<S> = ([Operand<S>; 2], Option<Contact<S>>);
 
-/// The curves that a tangency names or whose ends it names, and where they
-/// touch. `None` also where it names points that are not an end of each curve.
 fn touching<S: SketchSpace>(
     pair: [Place<'_, S::Entity>; 2],
     places: &mut impl SketchPlaces<S>,
@@ -612,8 +630,6 @@ fn touching<S: SketchSpace>(
     Some((curves, contact))
 }
 
-/// The places of a distance in the order that makes a distance along an axis
-/// of the sketch not negative.
 fn ordered<'a, S: SketchSpace>(
     [first, second]: [Place<'a, S::Entity>; 2],
     along: &DistanceAxis<S>,
@@ -632,8 +648,6 @@ fn ordered<'a, S: SketchSpace>(
     })
 }
 
-/// `Some` where the entities whose class is read are all lines or all
-/// circles.
 fn equal<S: SketchSpace>(entities: &[&S::Entity], places: &impl SketchPlaces<S>) -> Option<()> {
     let all = |wanted| {
         entities
@@ -661,8 +675,8 @@ where
     let mut distinct = Vec::with_capacity(resolved.len());
     for (operand, class) in &resolved {
         let key = match operand {
-            Operand::Entity(entity) => Some(entity),
-            Operand::Frame(_) => None,
+            Operand::Entity(entity) => Ok(entity),
+            Operand::Frame(part) => Err(*part),
             Operand::Model(_) => return None,
         };
         if seen.insert(key) {
@@ -767,12 +781,28 @@ pub struct StoredOperand<'a> {
 }
 
 impl StoredOperand<'_> {
+    /// The operands of a native relation, in the order of its record: what
+    /// `entity` finds for an operand, else a pick at `at` that carries what the
+    /// record stores of it.
+    pub fn operands<S: SketchSpace>(
+        codec: &CodecId,
+        at: &Anchor,
+        operands: impl IntoIterator<Item = Self>,
+        entity: impl Fn(&Self) -> Option<Operand<S>>,
+    ) -> Vec<Operand<S>> {
+        operands
+            .into_iter()
+            .map(|operand| {
+                entity(&operand).unwrap_or_else(|| operand.unresolved(codec.clone(), at))
+            })
+            .collect()
+    }
+
     /// The operand where no entity of its sketch states it: a pick that
     /// carries the record, else the object index, else the kind. The pick
     /// names no `within`: the sketch of the relation holds it, and no sketch
     /// depends on itself (§5.3).
-    #[must_use]
-    pub fn unresolved<S: SketchSpace>(&self, codec: CodecId, at: &Anchor) -> Operand<S> {
+    fn unresolved<S: SketchSpace>(&self, codec: CodecId, at: &Anchor) -> Operand<S> {
         let value = match (self.record.and_then(NonBlankString::new), self.index) {
             (Some(record), _) => NativeNameValue::Text(record),
             (None, Some(index)) => NativeNameValue::Integers(vec![i64::from(index)]),

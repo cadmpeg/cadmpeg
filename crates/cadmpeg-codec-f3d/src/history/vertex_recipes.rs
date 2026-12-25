@@ -463,7 +463,6 @@ pub(super) fn visit_edge_treatment_vertex_group(
     }
 }
 
-/// Resolve edge-treatment corner recipes in their bound feature-input state.
 pub(crate) fn bind_edge_treatment_vertex_history(
     operands: &mut [crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
     scopes: &[crate::records::feature::scope::DesignParameterScope],

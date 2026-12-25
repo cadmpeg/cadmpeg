@@ -12,10 +12,15 @@ pub(crate) mod test_mixed_sense;
 pub(crate) mod test_surface_domains;
 
 pub(crate) fn dimension_forms_file() -> Vec<u8> {
+    dimension_forms_file_with_note_form(0)
+}
+
+/// Dimensions whose note is a general note of `form` with one string.
+pub(crate) fn dimension_forms_file_with_note_form(form: i64) -> Vec<u8> {
     owned_test_file(&[
         OwnedTestEntity::new(
             212,
-            0,
+            form,
             "DIMNOTE",
             "00010100",
             "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
@@ -205,8 +210,6 @@ pub(crate) fn legacy_perforated_plane_file(global: &[u8]) -> Vec<u8> {
     )
 }
 
-/// [`legacy_perforated_plane_file`] with a second Form 9 child, a Type 116
-/// point at DE 11, beside its Type 108 hole.
 pub(crate) fn legacy_mixed_single_parent_file(global: &[u8]) -> Vec<u8> {
     let mut entities = legacy_perforated_plane_entities();
     entities[4].parameters = "402,1,2,1,3,11;".into();
@@ -220,8 +223,6 @@ pub(crate) fn legacy_mixed_single_parent_file(global: &[u8]) -> Vec<u8> {
     owned_test_file_with_global_and_line_fonts(&entities, global, &[(1, 1), (3, 1), (5, 1), (7, 1)])
 }
 
-/// [`legacy_perforated_plane_file`] with a second Type 108 hole at DE 11,
-/// bounded by the curve at DE 13, whose plane is not the parent's.
 pub(crate) fn legacy_two_hole_single_parent_file(global: &[u8]) -> Vec<u8> {
     owned_test_file_with_global_and_line_fonts(
         &legacy_two_hole_entities(),
@@ -832,7 +833,6 @@ pub(crate) fn explicit_multi_pcurve_loop_file_with_first_edge(first_edge: &str) 
     )
 }
 
-/// The multi-pcurve loop face used through a false Type 514 `OF` logical.
 pub(crate) fn reversed_face_use_multi_pcurve_loop_file() -> Vec<u8> {
     explicit_multi_pcurve_loop_file_with_carriers(
         "126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,0.5,0,0,0,1,0,0,1;",

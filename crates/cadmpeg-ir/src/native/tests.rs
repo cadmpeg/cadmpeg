@@ -98,8 +98,6 @@ fn native_record_text_refuses_the_retained_limit() {
     assert_eq!(json::to_vec(&records[0]).unwrap(), json);
 }
 
-/// A refused record is a finding with its cause. A read that the resource
-/// policy refuses says nothing about the record.
 #[test]
 fn a_conversion_error_is_a_finding_and_a_nested_resource_limit_is_none() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -134,7 +132,6 @@ fn a_conversion_error_is_a_finding_and_a_nested_resource_limit_is_none() {
     ));
 }
 
-/// Two equal identities and one identity that sorts before them.
 fn sort_fixture() -> Vec<serde_json::Value> {
     vec![
         cadmpeg_core::json!({"id":"test:native:record#same","ordinal":1}),
@@ -236,8 +233,6 @@ fn typed_native_read_errors_identify_the_arena_and_stored_record() {
         .unwrap();
     let document: crate::CadIr = json::from_value(json::to_value(document).unwrap()).unwrap();
     let namespace = document.native.namespace_any("future").unwrap();
-    // The iterator borrows the stored arena key, so a temporary lookup name
-    // does not have to survive the iterator.
     let mut records = namespace.arena_iter_as::<Record>(&String::from("records"));
     let record = records.next().unwrap().unwrap();
     assert_eq!(record.id.as_str(), first);
@@ -436,9 +431,6 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
     );
 }
 
-/// The bound belongs to the value, so it is stated where a caller-owned map
-/// enters the record. Every reader of a constructed record — `Serialize`,
-/// `fields`, `field`, `to_typed` and `Drop` — then descends a bounded value.
 #[test]
 fn a_field_nested_past_the_native_bound_never_enters_a_record() {
     use crate::native::{NativeConvertError, MAX_NATIVE_NESTING_DEPTH};
@@ -498,8 +490,6 @@ fn a_field_nested_past_the_native_bound_never_enters_a_record() {
     assert_eq!(offered.as_str(), id);
     assert_eq!(field, "nested");
 
-    // The wire reader builds through the same constructor, so a document
-    // handed in as a value tree cannot state a deeper field either.
     let wire = cadmpeg_core::json!({"id": id, "nested": refused});
     let error = json::from_value::<NativeRecord>(wire).unwrap_err();
     assert!(
@@ -575,8 +565,6 @@ fn native_identity_admission_is_shared_by_all_construction_paths() {
     assert_eq!(record.id(), id);
 }
 
-/// The infallible constructor takes fields that state their own shape, so its
-/// records read back through the fallible one without measurement.
 #[test]
 fn flat_fields_build_a_record_no_reader_has_to_measure() {
     use crate::native::NativeField;
@@ -712,11 +700,6 @@ fn native_records_use_own_ids_for_counts_diff_and_validation() {
         .any(|finding| finding.message == "entity id is not globally unique"));
 }
 
-/// The streaming canonical serializer must render the byte-exact text of the
-/// `serde_json::to_value` route it replaced for a record of finite numbers:
-/// recursively sorted object keys, `f32` widened to `f64`, and externally
-/// tagged enum forms. A non-finite number, which that route wrote as `null`,
-/// is refused by its path.
 #[test]
 fn from_typed_matches_value_tree_canonical_text() {
     #[derive(Serialize)]
@@ -770,8 +753,6 @@ fn from_typed_matches_value_tree_canonical_text() {
         none_at_all: None,
     };
 
-    // The oracle is the replaced route itself: a `Value` tree flattened
-    // behind a leading string `id`.
     let serde_json::Value::Object(mut fields) = json::to_value(&record).unwrap() else {
         panic!("record serializes as an object");
     };
@@ -790,7 +771,6 @@ fn from_typed_matches_value_tree_canonical_text() {
     assert_eq!(json::to_string(&native).unwrap(), expected);
 }
 
-/// The refusal message a typed record holding a non-finite number converts to.
 fn non_finite_refusal<T: Serialize>(record: &T) -> String {
     let error = crate::native::NativeNamespace::default()
         .set_arena(
@@ -990,105 +970,6 @@ fn arena_write_error_names_the_arena() {
 }
 
 #[test]
-fn native_field_rewrite_does_not_require_serde_reconstruction() {
-    use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-    use crate::topology::Face;
-    use cadmpeg_core::decode::DecodeContext;
-    use cadmpeg_core::CodecError;
-
-    struct FieldOwner;
-    impl RewriteIdentities for FieldOwner {
-        fn rewrite_native_value(
-            ctx: &DecodeContext<'_>,
-            value: &mut serde_json::Value,
-            map: &mut IdentityMap<'_>,
-        ) -> Result<(), CodecError> {
-            Face::rewrite_native_value(ctx, value, map)
-        }
-        fn visit_identity_references(
-            &self,
-            _ctx: &DecodeContext<'_>,
-            _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-        ) -> Result<(), CodecError> {
-            Ok(())
-        }
-        fn rewrite_identities(
-            self,
-            _ctx: &DecodeContext<'_>,
-            _map: &mut IdentityMap<'_>,
-        ) -> Result<Self, CodecError> {
-            Ok(self)
-        }
-    }
-    let record = NativeRecord::new(
-        crate::ids::Identity::new("test:model:face#one").unwrap(),
-        json::from_value(cadmpeg_core::json!({
-            "sense": "forward",
-            "shell": "test:model:shell#one",
-            "name": "test:model:shell#one"
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let ctx = super::test_ctx();
-    let fields = record
-        .rewrite_fields::<FieldOwner, _>(&ctx, |id| {
-            Ok(format!(
-                "test:occurrence:{}",
-                id.strip_prefix("test:model:").unwrap()
-            ))
-        })
-        .unwrap();
-    assert_eq!(
-        fields["shell"],
-        cadmpeg_core::json!("test:occurrence:shell#one")
-    );
-    assert_eq!(fields["name"], cadmpeg_core::json!("test:model:shell#one"));
-    assert!(!fields.contains_key("id"));
-    ctx.finish_session().unwrap();
-}
-
-#[test]
-fn native_attribute_target_rewrite_preserves_every_wire_kind() {
-    use crate::attributes::AttributeTarget;
-    use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-    let ctx = super::test_ctx();
-    for kind in [
-        "body",
-        "face",
-        "shell",
-        "loop",
-        "coedge",
-        "edge",
-        "vertex",
-        "tessellation",
-        "record",
-        "document",
-    ] {
-        let mut value = cadmpeg_core::json!({"kind": kind});
-        if kind == "record" {
-            value["value"] =
-                cadmpeg_core::json!({"arena": "point_clouds", "id": "test:model:cloud#one"});
-        } else if kind != "document" {
-            value["value"] = cadmpeg_core::json!(format!("test:model:{kind}#one"));
-        }
-        let expected: AttributeTarget = json::from_value(value.clone()).unwrap();
-        let remap = |id: &str| {
-            Ok(format!(
-                "test:occurrence:{}",
-                id.strip_prefix("test:model:").unwrap()
-            ))
-        };
-        let mut map = IdentityMap::new(remap);
-        AttributeTarget::rewrite_native_value(&ctx, &mut value, &mut map).unwrap();
-        map.finish().unwrap();
-        let expected = crate::schema::rewrite::identities(&ctx, expected, remap).unwrap();
-        assert_eq!(value, json::to_value(expected).unwrap());
-    }
-    ctx.finish_session().unwrap();
-}
-
-#[test]
 fn native_field_copy_preserves_bits_and_holds_one_zero() {
     let record = NativeRecord::new(
         crate::ids::Identity::new("test:native:record#fields").unwrap(),
@@ -1110,9 +991,7 @@ fn native_field_copy_preserves_bits_and_holds_one_zero() {
 }
 
 #[test]
-fn native_field_copy_and_typed_rewrite_refuse_at_the_depth_limit() {
-    use crate::ids::BodyId;
-    use crate::topology::{Body, BodyKind};
+fn native_field_copy_refuses_at_the_depth_limit() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     let fields = NativeRecord::new(
@@ -1120,48 +999,18 @@ fn native_field_copy_and_typed_rewrite_refuse_at_the_depth_limit() {
         json::from_value(cadmpeg_core::json!({"nested": [{"text": "retained"}]})).unwrap(),
     )
     .unwrap();
-    let body = NativeRecord::from_typed(&Body {
-        unstated: None,
-        id: BodyId::mint("test:model:body#one").unwrap(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: Some("test:model:body#one".into()),
-        color: None,
-        visible: None,
-    })
-    .unwrap();
-    for rewrite in [false, true] {
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = 0;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let error = if rewrite {
-            body.rewrite_fields::<Body, _>(&ctx, |source| Ok(source.to_owned()))
-                .unwrap_err()
-        } else {
-            fields.copy_fields(&ctx).unwrap_err()
-        };
-        let CodecError::ResourceLimit(limit) = CodecError::from(error) else {
-            panic!("native refusal must stay outside serde");
-        };
-        assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-        assert!(
-            matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(sticky)) if sticky == limit)
-        );
-    }
-    let rewritten = body
-        .rewrite_fields::<Body, _>(&super::test_ctx(), |source| {
-            Ok(format!(
-                "test:occurrence:{}",
-                source.strip_prefix("test:model:").unwrap()
-            ))
-        })
-        .unwrap();
-    assert_eq!(
-        rewritten["name"],
-        cadmpeg_core::json!("test:model:body#one")
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_recursion_depth = 0;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let error = fields.copy_fields(&ctx).unwrap_err();
+    let CodecError::ResourceLimit(limit) = CodecError::from(error) else {
+        panic!("native refusal must stay outside serde");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
+    assert!(
+        matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(sticky)) if sticky == limit)
     );
-    assert!(!rewritten.contains_key("id"));
 }
 
 #[test]

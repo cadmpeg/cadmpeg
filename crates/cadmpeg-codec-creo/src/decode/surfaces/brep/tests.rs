@@ -536,11 +536,6 @@ fn legacy_brep_admission_excludes_nonvisible_face_references() {
 #[test]
 fn partitions_face_shells_and_retains_unattached_wire_curves() {
     let faces = [1.into(), 2.into(), 3.into()];
-    let face_adjacency = BTreeMap::from([
-        (1.into(), BTreeSet::from([2.into()])),
-        (2.into(), BTreeSet::from([1.into()])),
-        (3.into(), BTreeSet::new()),
-    ]);
     let face_vertices = BTreeMap::from([
         (1.into(), BTreeSet::from([10, 11])),
         (2.into(), BTreeSet::from([11, 12])),
@@ -551,7 +546,6 @@ fn partitions_face_shells_and_retains_unattached_wire_curves() {
     let shells = split_neutral_component_shells(
         &faces,
         &BTreeSet::from([100, 101]),
-        &face_adjacency,
         &face_vertices,
         &edge_vertices,
     );
@@ -569,7 +563,6 @@ fn partitions_face_shells_and_retains_unattached_wire_curves() {
 #[test]
 fn retains_wire_curve_when_shell_attachment_is_ambiguous() {
     let faces = [1.into(), 2.into()];
-    let face_adjacency = BTreeMap::from([(1.into(), BTreeSet::new()), (2.into(), BTreeSet::new())]);
     let face_vertices = BTreeMap::from([
         (1.into(), BTreeSet::from([10, 11])),
         (2.into(), BTreeSet::from([20, 21])),
@@ -580,7 +573,6 @@ fn retains_wire_curve_when_shell_attachment_is_ambiguous() {
         split_neutral_component_shells(
             &faces,
             &BTreeSet::from([100]),
-            &face_adjacency,
             &face_vertices,
             &edge_vertices,
         ),
@@ -705,12 +697,10 @@ fn a_curve_with_no_proved_interval_withholds_only_the_faces_it_bounds() {
         &BTreeSet::from([10]),
         &mut losses,
     );
-    // Face 2 shares curve 11 with face 1, and none of its curves is refused.
     assert_eq!(eligible.keys().copied().collect::<Vec<_>>(), [2]);
     assert_eq!(losses.len(), 1);
 }
 
-/// A loop on face 5 that traverses side zero of each curve.
 fn side_zero_loop(curve_ids: impl IntoIterator<Item = u32>) -> crate::topology::Loop {
     crate::test_support::closed_loop(
         std::num::NonZeroU32::new(5),
@@ -718,7 +708,6 @@ fn side_zero_loop(curve_ids: impl IntoIterator<Item = u32>) -> crate::topology::
     )
 }
 
-/// Side-zero vertex incidences from `(curve, start vertex, end vertex)`.
 fn side_zero_bindings(
     ends: impl IntoIterator<Item = (u32, u32, u32)>,
 ) -> Vec<crate::topology::HalfEdgeVertexIncidence> {
@@ -734,7 +723,6 @@ fn side_zero_bindings(
         .collect()
 }
 
-/// A model circle about the Z axis at the origin.
 fn z_circle_curve(id: u32, radius: f64) -> Curve {
     Curve {
         parameter_range: None,
@@ -749,8 +737,6 @@ fn z_circle_curve(id: u32, radius: f64) -> Curve {
     }
 }
 
-/// Two four-edge face-5 boundaries on a cylinder of radius 2, with their
-/// vertices and parameter lines.
 struct CylinderBoundaries {
     surface: SurfaceGeometry,
     bindings: Vec<crate::topology::HalfEdgeVertexIncidence>,

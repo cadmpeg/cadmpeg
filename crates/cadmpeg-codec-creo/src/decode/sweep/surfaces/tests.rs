@@ -307,6 +307,36 @@ fn saved_spline_extrusion_transfers_one_surface() {
 }
 
 #[test]
+fn different_ends_at_one_angle_bound_no_arc() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let circle = cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0., 0., 0.),
+                Vector3::new(0., 0., 1.),
+                Vector3::new(1., 0., 0.),
+                3.,
+            )
+            .expect("circle"),
+        ),
+    );
+    let around = |last: [f64; 3]| {
+        let samples = [
+            [3., 0., 0.],
+            [0., 3., 0.],
+            [-3., 0., 0.],
+            [0., -3., 0.],
+            last,
+        ];
+        super::orient_sampled_circle(&circle, &samples, [samples[0], last])
+    };
+    // On the circle within its tolerance, but another point than the start.
+    assert!(around([3. + 1.0e-7, 0., 0.]).is_none());
+    let (_, range) = around([3., 0., 0.]).expect("a whole turn");
+    assert_eq!(range, [0., std::f64::consts::TAU]);
+}
+
+#[test]
 fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
     use cadmpeg_ir::geometry::{
         analytic::{CylinderSurface, TorusSurface},
@@ -659,8 +689,6 @@ fn hole_circle_intervals_require_owned_paired_samples() {
     .expect("sampled hole interval proof");
 }
 
-/// A protrusion edge, curve 9, between a cylinder (face 7) and a plane
-/// (face 8) that share one circle, with the paired chart samples given.
 fn sampled_circle_fixture(
     samples: Vec<[[f64; 2]; 2]>,
 ) -> (crate::container::ContainerScan<'static>, CadIr) {
@@ -740,8 +768,6 @@ fn sampled_circle_fixture(
     (scan, ir)
 }
 
-/// The sample at angle `theta` on the radius-3 circle, one chart point on the
-/// cylinder and one on the plane.
 fn circle_sample(theta: f64) -> [[f64; 2]; 2] {
     [[theta, 0.], [3. * theta.cos(), 3. * theta.sin()]]
 }
@@ -845,9 +871,6 @@ const CYLINDER_ENVELOPE_BODY: [u8; 18] = [
     0x10, 0x00,
 ];
 
-/// A new-layout part whose protrusion feature 3 states cylinder rows at the
-/// given offsets from its section start, one cylinder prototype record at
-/// each of `prototypes`, and an envelope body for the last row.
 fn envelope_replay_scan(
     rows: &[(u32, usize)],
     prototypes: &[usize],

@@ -13,7 +13,6 @@ use cadmpeg_ir::ContainerSummary;
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
 
-/// Identity owner of a decoded F3D member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportScope {
     /// The member is the decoded document and owns its classified layers.
@@ -27,7 +26,6 @@ pub(crate) enum ReportScope {
     },
 }
 
-/// Record source body counts independently of geometry transfer.
 pub(crate) fn record_body_inventory(
     report: &mut DecodeBody,
     mesh: Option<usize>,
@@ -46,8 +44,6 @@ pub(crate) fn record_body_inventory(
     }
 }
 
-/// Build a decode body from route-owned losses. Identity is authored once, on
-/// the document, by [`classify_document`].
 pub(crate) fn build_decode_report(
     scan: &ContainerScan<'_>,
     transfer: cadmpeg_ir::report::decode::DecodeTransfer,
@@ -69,9 +65,6 @@ pub(crate) fn build_decode_report(
     })
 }
 
-/// Classify the document and every kernel carrier without refusing on a layer
-/// identity collision. Returns the layer set and any recoverable
-/// classification loss.
 pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> (DialectLayers, Vec<LossNote>) {
     let primary = scan.kind.dialect().clone();
     let mut layers = DialectLayers::of(primary);
@@ -112,11 +105,6 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> (DialectLayers, Vec<L
     (layers, losses)
 }
 
-/// Constructs the document's source metadata once from route-owned identity.
-///
-/// A standalone document classifies its own layers and charges classification
-/// and dialect losses ahead of route losses. An archive member uses the outer
-/// archive layers already classified by the F3Z session.
 pub(crate) fn classify_document(
     scan: &ContainerScan<'_>,
     scope: ReportScope,
@@ -139,8 +127,6 @@ pub(crate) fn classify_document(
     ))
 }
 
-/// Build a single-document inspection summary with the same dialect facts that
-/// decode projects into losses.
 pub(crate) fn build_inspection_summary(
     scan: &ContainerScan<'_>,
 ) -> Result<ContainerSummary, cadmpeg_core::CodecError> {
@@ -152,11 +138,15 @@ pub(crate) fn build_inspection_summary(
     Ok(summary)
 }
 
-/// Preserve per-entry recovery diagnostics on all inspection and decode routes.
 pub(crate) fn header_losses(
     scan: &ContainerScan<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    losses.extend(
+        scan.directory_recovery
+            .as_deref()
+            .map(|note| crate::loss::F3dLossCode::ContainerDirectoryRecovered.note(note)),
+    );
     losses.extend(scan.given_up.iter().map(GivenUpPart::loss));
     for (name, run, stored) in &scan.unindexed_record_runs {
         let retained = stored.checked_sub(run.start).ok_or_else(|| {
@@ -269,7 +259,6 @@ pub(crate) fn header_losses(
     Ok(())
 }
 
-/// Interpret only positive finite tolerances in the canonical document units.
 fn kernel_tolerance_losses(
     name: &str,
     linear_cm: Option<f64>,
@@ -324,6 +313,52 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(report.coverage, expected);
+    }
+
+    #[test]
+    fn a_shadowed_asset_folder_is_a_loss_that_names_both_folders() {
+        let bytes = synthetic_f3d(true);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let mut scan = crate::container::scan(&ctx, root).unwrap();
+        let inferred = |scan: &crate::container::ContainerScan<'_>| {
+            build_decode_report(
+                scan,
+                cadmpeg_ir::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                    true,
+                ),
+                Vec::new(),
+            )
+            .unwrap()
+            .losses
+            .into_iter()
+            .filter(|loss| {
+                loss.code == crate::loss::F3dLossCode::ManifestAssetFolderInferred.kind()
+            })
+            .collect::<Vec<_>>()
+        };
+        assert!(inferred(&scan).is_empty());
+        let crate::container::F3dContainerKind::Document {
+            shadowed_asset_folder,
+            ..
+        } = &mut scan.kind
+        else {
+            panic!("the fixture is one document");
+        };
+        *shadowed_asset_folder = Some("FusionAssetName".to_owned());
+        let losses = inferred(&scan);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert!(
+            loss.message.contains(
+                "resolves to \"FusionAssetName[Active]\" and \"FusionAssetName\"; the folder"
+            ),
+            "{}",
+            loss.message
+        );
     }
 
     #[test]

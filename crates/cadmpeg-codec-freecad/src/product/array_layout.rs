@@ -10,21 +10,16 @@ use super::single_value;
 use crate::native::frame::FiniteFrame;
 use crate::native::{ProductNodeRecord, PropertyRecord};
 
-/// Slack on a stored full turn, for an angle a unit conversion rounds.
 const EPS_FULL_TURN_DEGREES: f64 = 1.0e-9;
 
-/// The index in `ArrayType` of an array along three directions.
 const ORTHO: &str = "0";
-/// The index in `ArrayType` of an array about an axis.
 const POLAR: &str = "1";
 
-/// An array whose numbers give the stored placement of each of its copies.
 pub(crate) struct CopyPattern {
     pub(crate) object: String,
     pub(crate) layout: CopyLayout,
 }
 
-/// The numbers of an array, with the first copy as the start.
 pub(crate) enum CopyLayout {
     /// The directions that place copies, in the order X, Y, Z. The last one
     /// varies fastest in the order of the copies.
@@ -38,15 +33,12 @@ pub(crate) enum CopyLayout {
     },
 }
 
-/// One direction of an array.
 pub(crate) struct CopyRun {
-    /// `X`, `Y`, or `Z`, the end of its property names.
     pub(crate) name: &'static str,
     pub(crate) count: u32,
     pub(crate) interval: Vector3,
 }
 
-/// The layout of the array `record`, whose properties are `owned`.
 pub(super) fn read(
     record: &ProductNodeRecord,
     owned: &[&PropertyRecord],
@@ -73,7 +65,6 @@ pub(super) fn read(
         _ => return Err("its ArrayType is neither ortho nor polar".into()),
     };
     agree(&layout, record.element_transforms())?;
-    // The numbers give these copies, but no circular layout states them.
     if layout.turns_back_a_full_turn() {
         return Err("its Angle of -360 degrees places the last copy on the first, and a circular pattern reads a span of a full turn as equal steps".into());
     }
@@ -83,17 +74,9 @@ pub(super) fn read(
     })
 }
 
-/// Whether the expression engine of `owned` binds `path`.
 fn is_bound(owned: &[&PropertyRecord], path: &str) -> bool {
-    property(owned, "ExpressionEngine").is_some_and(|engine| {
-        engine.values().iter().any(|value| {
-            value.tag == "Expression"
-                && value
-                    .attributes
-                    .get("path")
-                    .is_some_and(|stored| stored.strip_prefix('.').unwrap_or(stored) == path)
-        })
-    })
+    property(owned, "ExpressionEngine")
+        .is_some_and(|engine| engine.bindings().any(|binding| binding.path == path))
 }
 
 fn property<'a>(owned: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
@@ -170,8 +153,6 @@ fn stored_vector(owned: &[&PropertyRecord], name: &str) -> Result<Vector3, Refus
         .ok_or_else(|| Refusal::Reason(format!("{name} does not read")))
 }
 
-/// Refuses `layout` where it does not give each of `copies`, in order, from
-/// the first.
 fn agree(layout: &CopyLayout, copies: &[FiniteFrame]) -> Result<(), Refusal> {
     let numbers = match layout {
         CopyLayout::Ortho(runs) => runs.iter().try_fold(1_usize, |total, run| {
@@ -203,20 +184,16 @@ fn agree(layout: &CopyLayout, copies: &[FiniteFrame]) -> Result<(), Refusal> {
 }
 
 impl CopyLayout {
-    /// Whether `Angle` is 360, which `Draft` divides into `count` equal steps.
-    /// It divides any other angle, -360 included, into `count - 1` steps.
     fn is_full_turn(&self) -> bool {
         matches!(self, Self::Polar { degrees, .. }
             if (degrees - 360.0).abs() <= EPS_FULL_TURN_DEGREES)
     }
 
-    /// Whether `Angle` is -360.
     fn turns_back_a_full_turn(&self) -> bool {
         matches!(self, Self::Polar { degrees, .. }
             if (degrees + 360.0).abs() <= EPS_FULL_TURN_DEGREES)
     }
 
-    /// The coordinate of copy `position` along each run.
     pub(crate) fn index(&self, position: usize) -> Option<Vec<i32>> {
         match self {
             Self::Polar { .. } => Some(vec![i32::try_from(position).ok()?]),
@@ -234,7 +211,6 @@ impl CopyLayout {
         }
     }
 
-    /// The motion that takes the first copy to copy `position`.
     fn motion(&self, position: usize) -> Option<Transform> {
         let index = self.index(position)?;
         match self {

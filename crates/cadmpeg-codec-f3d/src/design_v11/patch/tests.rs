@@ -7,7 +7,8 @@ use cadmpeg_ir::design::options::{Boolean, NativeOption, SectionCondition, Sheet
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::scalar::PositiveReal;
 
-use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
+use crate::design_v11::body::tests::{group, names, noted_with, scope, Document, Stated};
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -53,7 +54,6 @@ fn settings(
     }
 }
 
-/// A patch with a fixed path of two segments and its tool body last.
 fn fixed(
     boundaries: Vec<DesignSurfacePatchBoundary>,
     normal: Option<DesignSurfacePatchNormalState>,
@@ -265,6 +265,67 @@ fn interior_groups_are_passed_through() {
     let patch = patch(&stated);
     assert_eq!(names(&outer(patch)[0].curve), [111]);
     assert_eq!(names(patch.passing.as_ref().unwrap()), [101, 102]);
+}
+
+/// A patch whose group runs follow the reference table `references`: the
+/// interior group 100, the boundary group 110, and the group 130 of the
+/// interior role that the interior list does not name.
+fn with_interior_groups(references: &[u32]) -> Stated {
+    let position = |record| {
+        let position = references.iter().position(|other| *other == record);
+        position.map(|position| u32::try_from(position).unwrap())
+    };
+    let mut scope = patch_scope(references, 400);
+    if let DesignScopePayloadMut::SurfacePatch(patch) = scope.payload_mut() {
+        patch.boundaries = vec![settings(
+            position(112).unwrap(),
+            110,
+            DesignPatchContinuity::Connected,
+            -1.0,
+        )];
+        patch.selection = Some(DesignSurfacePatchSelection {
+            settings: vec![112],
+            interior_groups: vec![100],
+            tool_body: 103,
+        });
+    }
+    let groups = [
+        (100, &[101, 102][..], INTERIOR),
+        (110, &[111][..], BOUNDARY),
+        (130, &[131][..], INTERIOR),
+    ];
+    Document::new([scope])
+        .groups(groups.into_iter().filter_map(|(record, members, role)| {
+            Some(group(position(record)?, record, members, role))
+        }))
+        .stated()
+}
+
+#[test]
+fn each_assumption_on_the_interior_groups_of_a_patch_is_a_loss() {
+    let unordered = F3dLossCode::SurfacePatchUnorderedReferenceRunsAssumed;
+    let interior = F3dLossCode::SurfacePatchInteriorConstraintAssumed;
+    let unnamed = F3dLossCode::SurfacePatchUnnamedGroupsAssumedInactive;
+    for (references, out_of_order, inactive) in [
+        (&[100, 101, 102, 103, 110, 111, 112][..], false, false),
+        (&[110, 111, 112, 100, 101, 102, 103][..], true, false),
+        (
+            &[100, 101, 102, 103, 110, 111, 112, 130, 131][..],
+            false,
+            true,
+        ),
+    ] {
+        let stated = with_interior_groups(references);
+        assert!(noted_with(&stated, interior, " 1 interior groups "));
+        assert_eq!(stated.noted(unordered), out_of_order, "{references:?}");
+        assert_eq!(
+            noted_with(&stated, unnamed, " 1 interior-role groups "),
+            inactive
+        );
+        let patch = patch(&stated);
+        assert_eq!(names(&outer(patch)[0].curve), [111]);
+        assert_eq!(names(patch.passing.as_ref().unwrap()), [101, 102]);
+    }
 }
 
 #[test]

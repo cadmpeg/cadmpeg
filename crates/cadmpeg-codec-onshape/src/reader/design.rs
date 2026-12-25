@@ -44,7 +44,6 @@ mod options;
 pub(super) mod parameters;
 mod sketches;
 
-/// What the reader reads of a feature record.
 #[derive(Debug)]
 pub(super) enum Read {
     Refused,
@@ -55,7 +54,6 @@ pub(super) enum Read {
     Stated,
 }
 
-/// The loss of a feature whose history form is refused.
 #[derive(Debug)]
 pub(super) struct Legacy {
     pub(super) note: LossNote,
@@ -64,7 +62,6 @@ pub(super) struct Legacy {
 }
 
 impl Legacy {
-    /// Whether the loss names the cause `cause`.
     fn covers(&self, cause: &Cause) -> bool {
         self.cause == *cause && !matches!(cause, Cause::Other | Cause::Form)
     }
@@ -82,17 +79,13 @@ impl DependencyIdentities {
     }
 }
 
-/// One feature record, with its quantities evaluated in the preceding
-/// variable environment.
 #[derive(Debug)]
 pub(super) struct Source<'a> {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) record: &'a Value,
     ordinal: usize,
-    /// The suppression the record states.
     pub(super) suppressed: Option<bool>,
-    /// The final bodies the record of the feature makes.
     pub(super) outputs: Vec<BodyId>,
     pub(super) read: Read,
     pub(super) usage: ParameterUsage<'a>,
@@ -104,17 +97,14 @@ pub(super) struct Source<'a> {
     pub(super) derived: Option<super::derived::Captured>,
 }
 
-/// The feature records of a Part Studio, in history order.
 #[derive(Debug, Default)]
 pub(super) struct Sources<'a> {
     pub(super) features: Vec<Source<'a>>,
-    /// The variable assignments without an id, by their position.
     pub(super) unidentified: Vec<(usize, &'a Value)>,
     /// Variable names that take no readable binding at a given timeline slot.
     pub(super) unbound_variables: BTreeMap<String, Option<usize>>,
     /// The row of each variable the captured local variable table names once.
     pub(super) variable_rows: BTreeMap<String, usize>,
-    /// External Variable Studios registered for `RefTarget::External`.
     pub(super) external_variable_studios: Vec<super::variables::ExternalVariableStudio>,
 }
 
@@ -213,13 +203,11 @@ impl<'a> Source<'a> {
             )
     }
 
-    /// Whether `operation` states the control that its history form refuses.
     fn states(&self, operation: &FeatureOperation, control: Control) -> bool {
         use cadmpeg_ir::design::ops::shared::{Limit, Span};
         match (control, operation) {
             (Control::PeerCombine, FeatureOperation::Combine(combine)) => combine.target.is_none(),
-            (Control::HollowShell | Control::OutwardShell, FeatureOperation::Shell(_))
-            | (Control::SweepBoolean, FeatureOperation::Sweep(_)) => true,
+            (Control::SweepBoolean, FeatureOperation::Sweep(_)) => true,
             (Control::LimitOffset, FeatureOperation::Extrude(extrude)) => {
                 matches!(extrude.span.as_ref(), Some(Span::Between { end, .. })
                     if matches!(end.as_ref(), Limit::ToGeometry { offset: Some(_), .. }))
@@ -246,7 +234,6 @@ impl<'a> Source<'a> {
         }
     }
 
-    /// The stored parameters that no design field states.
     fn unread(&self) -> NativeOptions {
         options::stored(
             super::rows(self.record, "parameters")
@@ -260,7 +247,6 @@ impl<'a> Source<'a> {
         )
     }
 
-    /// The stored parameters.
     fn stored(&self) -> NativeOptions {
         options::stored(super::rows(self.record, "parameters").unwrap_or_default())
     }
@@ -431,6 +417,33 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
 }
 
 impl Source<'_> {
+    /// The table row that names the standard of a hole.
+    fn hole_standard(&self) -> Option<(&str, &Value)> {
+        features::standard_row(self.record).or_else(|| {
+            let row = features::parameter(self.record, "isoHoleTableEx").ok()?;
+            let value = row.get("value").filter(|value| !value.is_null())?;
+            Some(("isoHoleTableEx", value))
+        })
+    }
+
+    fn tapped_hole(&self) -> bool {
+        self.hole_standard()
+            .is_some_and(|(_, standard)| standard["type"] == "Tapped")
+    }
+
+    /// The parameter that holds the bore diameter of a hole.
+    fn hole_diameter_key(&self) -> &'static str {
+        if self.tapped_hole()
+            && features::parameter(self.record, self.hole_key("tapDrillDiameter")).is_ok()
+        {
+            "tapDrillDiameter"
+        } else {
+            "holeDiameter"
+        }
+    }
+
+    /// Whether the stored options of the feature give the quantity `key` an
+    /// effect.
     fn quantity_active(&self, key: &str) -> bool {
         let tag = |key| self.peek_tag(key);
         let flag = |key| self.peek_flag(key) == Ok(true);
@@ -485,21 +498,10 @@ impl Source<'_> {
                 tag("endStyle") == Some("BLIND")
                     && features::tip_angle_preset(self.record).is_none()
             }
-            (Some("hole"), "majorDiameter" | "tapDrillDiameter") => {
-                features::tapped_standard(self.record)
-                    || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped")
-            }
-            (Some("hole"), "holeDiameter") => {
-                !(features::tapped_standard(self.record)
-                    || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
-                    || features::parameter(self.record, self.hole_key("tapDrillDiameter")).is_err()
-            }
+            (Some("hole"), "majorDiameter") => self.tapped_hole(),
+            (Some("hole"), "tapDrillDiameter" | "holeDiameter") => key == self.hole_diameter_key(),
             (Some("hole"), "tappedDepth") => {
-                (features::tapped_standard(self.record)
-                    || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
+                self.tapped_hole()
                     && !(matches!(tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"))
                         && flag("isTappedThrough"))
             }
@@ -522,6 +524,51 @@ impl Source<'_> {
             }
             _ => true,
         }
+    }
+
+    /// Charge each row in use that reads a Part Studio variable and has no
+    /// design parameter.
+    pub(super) fn report_evaluated_variables(
+        &self,
+        history: &History,
+        report: &mut super::Report,
+    ) -> Reading<()> {
+        let native = super::text(self.record, "featureId")?;
+        for row in super::rows(self.record, "parameters").unwrap_or_default() {
+            let Some(key) = row.get("parameterId").and_then(Value::as_str) else {
+                continue;
+            };
+            let reads_variable = row
+                .get("expression")
+                .and_then(Value::as_str)
+                .is_some_and(|expression| expression.contains('#'));
+            if !reads_variable
+                || !features::stated_parameter(self.record, key)
+                    .is_some_and(|parameter| self.quantity_active(parameter))
+            {
+                continue;
+            }
+            let id = super::id("parameter", &format!("{native}/{key}"));
+            let driven = history
+                .parameters
+                .iter()
+                .chain(&self.parameters)
+                .any(|parameter| {
+                    parameter
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.as_str() == self.id)
+                        && parameter.id.as_str() == id
+                });
+            if !driven {
+                report.push_coded(
+                    &self.name,
+                    OnshapeLossCode::VariableEvaluated,
+                    format!("{key} uses Part Studio variables; kept as its evaluated value, since driving this value from a parameter is not supported yet"),
+                );
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn prepare_quantities(&mut self, history: &History) -> Reading<()> {
@@ -556,14 +603,6 @@ fn note(notes: &mut Vec<LossNote>, code: OnshapeLossCode, subject: &str, detail:
     notes.push(code.note(format!("{detail}; subject: {subject}")));
 }
 
-/// Project the design layer of the Part Studio `ir` from its feature records
-/// `sources` and their `history`, with `bar` its rollback bar. The
-/// result names the thin extrudes whose design feature fell back to their
-/// family, with the reason.
-///
-/// # Errors
-///
-/// A resource refusal, or a design record the IR refuses.
 pub(super) fn project<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -593,7 +632,6 @@ pub(super) fn project<'a>(
             &format!("{reason}; the design states the constraint native"),
         );
     }
-    // The STEP export states the root definition, or none.
     let part_studio = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
         cadmpeg_ir::identity_key!("part-studio"),
@@ -1029,8 +1067,6 @@ fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
     ir.design.names = entries.into();
 }
 
-/// State the Part Studio's timeline and scope over its design features, and
-/// give the number of members before the rollback bar.
 fn install_scope(
     ir: &mut CadIr,
     bar: &RollbackBar,
@@ -1043,8 +1079,6 @@ fn install_scope(
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    // The bar stands before the first kept member at or after the stored
-    // rollback feature. The current state is the state before the bar.
     let barred = bar.0.iter().find_map(|native| {
         let member = id("feature", native);
         ir.design

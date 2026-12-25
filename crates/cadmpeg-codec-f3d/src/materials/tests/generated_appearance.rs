@@ -684,8 +684,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
     );
 
-    // Case 1: owner has a BodyMap entry pointing to missing ASM body key 999
-    // (native assignment is kept, nothing is bound, and loss is charged).
     let f3d_missing_body = synthetic_rgba_f3d(
         &[(999, 985)],
         &[RgbaOwnerSpec {
@@ -719,7 +717,6 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .iter()
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 
-    // Case 2: owner has no BodyMap entry at all.
     let f3d_no_map = synthetic_rgba_f3d(
         &[],
         &[RgbaOwnerSpec {
@@ -747,6 +744,37 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
+}
+
+/// A body whose physical material no library states keeps its appearance, and
+/// the report names the material.
+#[test]
+fn a_physical_material_that_no_library_states_charges_a_loss() {
+    let vis = "11111111-2222-3333-4444-555555555521";
+    let protein = synthetic_rgba_protein_zip(&[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])], &[]);
+    let f3d = synthetic_rgba_f3d(
+        &[(42, 985)],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: "22222222-2222-3333-4444-555555555521",
+            phys_token: "PrismMaterial-018",
+            body_name: "LeftPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
+    assert!(result.ir().model.mass_properties.is_empty());
+    let charges = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::BodyPhysicalMaterialUnresolved.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(charges.len(), 1);
+    assert!(charges[0].message.contains("PrismMaterial-018"));
 }
 
 /// The report names a history-only body once, with its presentation.
@@ -802,8 +830,6 @@ fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
     assert_eq!(unresolved(&bindings), 0);
 }
 
-/// The token of a material of a user library leaves the material members of the
-/// record unread. A body outside the model takes no name.
 #[test]
 fn a_body_with_unread_material_members_takes_its_stored_name() {
     let vis = "11111111-2222-3333-4444-555555555511";
@@ -835,8 +861,6 @@ fn a_body_with_unread_material_members_takes_its_stored_name() {
     }
 }
 
-/// Two body-map entries with the entity of one body-presentation record do not
-/// say which body it describes.
 #[test]
 fn an_owner_with_two_body_map_entries_charges_loss_and_binds_nothing() {
     let vis = "11111111-2222-3333-4444-555555555511";

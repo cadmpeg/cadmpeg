@@ -8,6 +8,7 @@ use crate::test_support::{
 use cadmpeg_core::serde_erase::json;
 
 mod assemble_tail;
+mod unread_constructions;
 
 fn marked_named_combine(
     label: &str,
@@ -254,8 +255,6 @@ fn sketch_scope_reference_offsets_admit_typed_container_references() {
     assert!(first_marked_reference_offsets(&frame).is_empty());
 }
 
-/// Parses scope record 12 of class `300` whose bytes are `prefix`, `tail`, and
-/// the paired header of class `260`.
 fn parse_class_300_scope(prefix: &[u8], tail: &[u8]) -> Option<super::DesignParameterScope> {
     let mut bytes = prefix.to_vec();
     bytes.extend_from_slice(tail);
@@ -436,14 +435,11 @@ fn thread_bound_hole_scope_requires_reciprocal_tail_and_history() {
     }
 }
 
-/// A reciprocal Hole tail of scope 12 listing `members`, with or without the
-/// further reference after the first companion.
 fn reciprocal_hole_tail(members: &[u32], further: bool, suppressed: bool) -> Vec<u8> {
     let flag = u8::from(suppressed);
     reciprocal_hole_tail_with_flags(members, further, [flag, flag])
 }
 
-/// A reciprocal Hole tail of scope 12 with its two suppression flag bytes.
 fn reciprocal_hole_tail_with_flags(members: &[u32], further: bool, flags: [u8; 2]) -> Vec<u8> {
     let first = members.get(1).map_or(99, |thread| thread - 1);
     let mut tail = Vec::new();
@@ -487,8 +483,6 @@ fn parse_hole_frame(bytes: &[u8]) -> Option<crate::records::feature::scope::Desi
     crate::design::test_support::parse_scope_record(bytes, 12, "300", 0)
 }
 
-/// Hole scope 12 in `history_state` with `tail`, followed by its paired
-/// record header.
 fn hole_scope_frame(tail: &[u8], history_state: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"300", 12);
@@ -527,7 +521,6 @@ fn reciprocal_hole_tail_length_follows_its_members_and_further_reference() {
     }
 }
 
-/// `tail` with byte `marker` before its second suppression flag.
 fn marked_reciprocal_hole_tail(mut tail: Vec<u8>, marker: u8) -> Vec<u8> {
     let second_flag = tail.len() - 25;
     tail.insert(second_flag, marker);
@@ -578,13 +571,10 @@ fn a_two_member_reciprocal_hole_tail_reads_its_second_flag_after_a_marker_byte()
     assert!(parse_hole_scope(&one_member).is_none());
 }
 
-/// The 88-byte companion tail of Thread scope 12, which owns Hole 5.
 fn thread_companion_tail(suppressed: bool) -> Vec<u8> {
     thread_companion_tail_with([u8::from(suppressed), 0, 0], 5)
 }
 
-/// An 88-byte Thread companion tail with the three flag-run bytes `flags`,
-/// which names Hole `hole`.
 fn thread_companion_tail_with(flags: [u8; 3], hole: u32) -> Vec<u8> {
     use crate::layout::thread_hole_companion_tail as companion;
     let marked = |tail: &mut [u8], at: usize, record_index: u32| {
@@ -605,14 +595,10 @@ fn thread_companion_tail_with(flags: [u8; 3], hole: u32) -> Vec<u8> {
     tail
 }
 
-/// A Thread scope 12 with current state 9 and two references, ending in
-/// `tail`; returns the frame and the end of the feature-family name.
 fn thread_scope_frame(tail: &[u8]) -> (Vec<u8>, usize) {
     thread_scope_frame_for(12, tail)
 }
 
-/// A Thread scope `record` with current state 9 and two references, ending in
-/// `tail`; returns the frame and the end of the feature-family name.
 fn thread_scope_frame_for(record: u32, tail: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"344", record);
@@ -634,9 +620,6 @@ fn parse_thread_scope(
     crate::design::test_support::parse_scope_record(bytes, 12, "344", 0)
 }
 
-/// The suppression flag of a Thread companion tail decodes as the Thread's
-/// suppression, with its location, and the tail stores no item tail state:
-/// the flag byte sits where an item tail stores its `01` marker.
 #[test]
 fn a_thread_companion_tail_decodes_its_suppression_flag() {
     use crate::layout::thread_hole_companion_tail as companion;
@@ -789,8 +772,6 @@ fn an_ambiguous_thread_flag_run_reads_active_only_under_a_marked_hole() {
     }
 }
 
-/// Hole scope `record` in history state 9 with `tail`, followed by its paired
-/// record header.
 fn hole_scope_frame_for(record: u32, tail: &[u8]) -> Vec<u8> {
     let mut frame = hole_scope_frame(tail, 9);
     let end = frame.len();
@@ -799,10 +780,6 @@ fn hole_scope_frame_for(record: u32, tail: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// Parses the Hole frames `holes` (record and frame each) and the Thread 100
-/// frame ending in `thread_tail` from one stream and binds them; returns the
-/// stream, the Thread frame start, the end of its kind, the scopes, and the
-/// notes.
 fn bind_thread_under_holes(
     holes: &[(u32, Vec<u8>)],
     thread_tail: &[u8],
@@ -941,9 +918,6 @@ fn an_unresolved_thread_flag_run_keeps_the_first_form_with_a_note() {
     }));
 }
 
-/// Two envelopes of one Thread that differ only in the suppression flag of
-/// their companion tail keep the later envelope with its own flag,
-/// whichever envelope is primary-indexed, and one note names both flags.
 #[test]
 fn thread_envelopes_that_differ_only_in_the_companion_flag_keep_the_later() {
     use super::{admit_history_bound_scope_variants, SupersededScopeEnvelopes};
@@ -1039,9 +1013,6 @@ fn named_reciprocal_hole_retains_its_label_preceding_state_and_suppression() {
     assert!(parse_hole_scope(&tail).is_none());
 }
 
-/// The named form of `reciprocal`, a two-member reciprocal Hole tail: the
-/// label follows the four zero bytes, and a zero byte follows the second
-/// suppression flag.
 fn named_reciprocal_hole_tail(mut reciprocal: Vec<u8>, label: &str) -> Vec<u8> {
     let closing_references_width = 2 * 11 + 1;
     reciprocal.insert(reciprocal.len() - closing_references_width, 0);
@@ -1138,8 +1109,6 @@ fn a_threaded_reciprocal_hole_reads_only_its_first_flag() {
     }
 }
 
-/// Without a Thread member both flags store the Hole state, so either flag
-/// can locate it.
 #[test]
 fn a_one_member_reciprocal_hole_reads_either_flag() {
     for (first, second) in [(1, 0), (0, 1)] {
@@ -1166,8 +1135,6 @@ fn a_one_member_reciprocal_hole_reads_either_flag() {
     }
 }
 
-/// Thread scope `record` with no stored suppression, whose frame starts at
-/// `byte_offset`.
 fn stateless_thread_scope(
     record: u32,
     byte_offset: u64,
@@ -1555,13 +1522,9 @@ fn unassigned_extrude_extent_retains_scope_with_a_loss() {
 
 #[test]
 fn a_scanned_count_whose_table_overflows_is_rejected_not_fatal() {
-    // An exact table: four count bytes, then two 11-byte entries.
     assert!(reference_table_ends_at(100, 2, 11, 126));
     assert!(!reference_table_ends_at(100, 3, 11, 126));
     assert!(!reference_table_ends_at(100, 0, 11, 104));
-    // Arbitrary bytes read as a count overflow `count * stride` (on a 32-bit
-    // target, any u32 above `usize::MAX / stride`): that offset is not the
-    // table, so the scan goes on instead of abandoning the scope.
     assert!(!reference_table_ends_at(100, usize::MAX, 11, 126));
     assert!(!reference_table_ends_at(usize::MAX - 2, 1, 11, 126));
     let wide = usize::MAX / 11 + 1;
@@ -1775,10 +1738,6 @@ fn reciprocal_hole_envelopes_compare_their_suppression_flags() {
     }
 }
 
-/// Two envelopes of one reciprocal Hole that differ only in their suppression
-/// flags keep the later envelope with its own flag and its location, whichever
-/// envelope is primary-indexed and also where both bind to one ASM transition,
-/// and one note names both flags.
 #[test]
 fn reciprocal_hole_envelopes_that_differ_only_in_their_flags_keep_the_later() {
     use super::{admit_history_bound_scope_variants, SupersededScopeEnvelopes};

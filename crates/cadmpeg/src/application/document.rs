@@ -19,7 +19,6 @@ pub(crate) struct LoadReports<'a> {
     pub(crate) sidecar_stale: Option<&'a LossNote>,
 }
 
-/// Owned load reports retained by a refusal after the document is dropped.
 #[derive(Debug)]
 pub(crate) struct OwnedLoadReports {
     decode_report: Option<DecodeReport>,
@@ -47,7 +46,6 @@ impl From<LoadReports<'_>> for OwnedLoadReports {
     }
 }
 
-/// A change to a document after its decode, which a write must persist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DocumentEdit {
     /// `edit --set` of these parameters.
@@ -69,28 +67,19 @@ impl DocumentEdit {
     }
 }
 
-/// A neutral document and the source information available for later export.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoadedDocument {
-    /// The format-neutral document.
     pub(crate) ir: CadIr,
-    /// Whether the document came from neutral JSON or a native decoder.
     pub(crate) origin: LoadOrigin,
-    /// Physical byte length measured while loading the input artifact.
     pub(crate) input_bytes: u64,
-    /// The `sidecar.stale` loss of a decode sidecar the load ignored.
     pub(crate) stale_sidecar: Option<LossNote>,
-    /// The report of the CADIR read that loaded the document.
     pub(crate) read_report: Option<DecodeReport>,
-    /// The rendering of `ir` that its decode left in the load's spool.
     pub(crate) rendering: Option<Rendering>,
-    /// Whether the decode already proved `ir` within canonical bounds.
     pub(crate) bounds_clean: bool,
     /// The change a command made to `ir` after the load.
     edit: Option<DocumentEdit>,
 }
 
-/// Source information attached to a loaded document.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum LoadOrigin {
     /// The document was loaded without native decode metadata.
@@ -122,7 +111,6 @@ pub(crate) enum LoadOrigin {
 }
 
 impl LoadedDocument {
-    /// Creates a document from a neutral CADIR payload.
     pub(crate) const fn neutral(ir: CadIr, input_bytes: u64) -> Self {
         Self {
             ir,
@@ -136,9 +124,6 @@ impl LoadedDocument {
         }
     }
 
-    /// Creates a document from a CADIR read without a matching sidecar: a
-    /// neutral document, or a read one where the read retained the text of
-    /// a part it gave up.
     pub(crate) fn read(read: CadirRead, input_bytes: u64, stale_sidecar: Option<LossNote>) -> Self {
         let (document, mut report, fidelity) = read.without_sidecar();
         let mut loaded = Self::neutral(document, input_bytes);
@@ -153,7 +138,6 @@ impl LoadedDocument {
         loaded.with_read_report(report)
     }
 
-    /// Creates a document from a native decode result.
     pub(crate) fn decoded(result: DecodeResult, selection: Selection, input_bytes: u64) -> Self {
         let rendering = result.rendering().cloned();
         let bounds_clean = result.bounds_clean();
@@ -174,7 +158,6 @@ impl LoadedDocument {
         }
     }
 
-    /// Creates a neutral load whose matching sidecar restores decode origin.
     pub(crate) fn restored(
         ir: CadIr,
         report: SidecarReport,
@@ -196,14 +179,12 @@ impl LoadedDocument {
         }
     }
 
-    /// Records the report of the CADIR read that loaded the document.
     #[must_use]
     pub(crate) fn with_read_report(mut self, report: Vec<LossNote>) -> Self {
         self.read_report = Some(DecodeReport::of_cadir_read(report, self.ir.scope().depth()));
         self
     }
 
-    /// The decode report for a command, including a nonempty CADIR read report.
     pub(crate) fn reported_decode(&self) -> Option<&DecodeReport> {
         self.decode_report().or_else(|| {
             self.read_report
@@ -212,7 +193,6 @@ impl LoadedDocument {
         })
     }
 
-    /// The current read's report when a sidecar supplies an earlier decode report.
     pub(crate) fn reported_read(&self) -> Option<&DecodeReport> {
         self.decode_report()
             .and(self.read_report.as_ref())
@@ -227,7 +207,6 @@ impl LoadedDocument {
         }
     }
 
-    /// Returns the native decode report, when this document has decoded origin.
     pub(crate) fn decode_report(&self) -> Option<&DecodeReport> {
         match &self.origin {
             LoadOrigin::Neutral | LoadOrigin::Read { .. } => None,
@@ -236,9 +215,6 @@ impl LoadedDocument {
         }
     }
 
-    /// Replaces the document with `edit` of it. The decode's rendering no
-    /// longer describes the document, and the encode input no longer states
-    /// it unedited.
     pub(crate) fn replace_edited(&mut self, ir: CadIr, edit: DocumentEdit) {
         self.ir = ir;
         self.rendering = None;
@@ -275,9 +251,6 @@ impl LoadedDocument {
             .then_some(DocumentEdit::Recorded))
     }
 
-    /// The encode input of this document with its source fidelity. A
-    /// document decoded in this process and not edited since is stated
-    /// unedited.
     pub(crate) fn encode_input(&self) -> EncodeInput<'_> {
         let input = EncodeInput::new(&self.ir, self.fidelity());
         match self.origin {
@@ -289,14 +262,12 @@ impl LoadedDocument {
         }
     }
 
-    /// Returns source fidelity, when this document has decoded origin.
     pub(crate) const fn fidelity(&self) -> Option<&SourceFidelity> {
         self.origin.fidelity()
     }
 }
 
 impl LoadOrigin {
-    /// Returns source fidelity, when this origin carries it.
     pub(crate) const fn fidelity(&self) -> Option<&SourceFidelity> {
         match self {
             LoadOrigin::Neutral => None,

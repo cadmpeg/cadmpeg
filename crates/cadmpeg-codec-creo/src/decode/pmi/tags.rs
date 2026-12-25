@@ -2,12 +2,13 @@
 //! Datum tags and their bounded leader references.
 
 use cadmpeg_ir::design::options::NativeOptions;
+use std::cell::LazyCell;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{PmiId, SurfaceId};
+use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, PmiTarget};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -16,7 +17,8 @@ use crate::container::ContainerScan;
 use crate::feature::pmi_datums::{datum_tags, DatumTagIdentity, DatumTagOutcome};
 use crate::loss::CreoLossCode;
 
-const SURFACE_LEADER: u32 = 0x25;
+use super::targets::{attached_face, TargetIndex, SURFACE_ATTACHMENT};
+
 const DIMENSION_LEADER: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +97,8 @@ pub(in crate::decode) fn transfer(
         }
     }
 
+    let geometry = &ir.geometry;
+    let index = LazyCell::new(|| TargetIndex::new(geometry));
     let mut decoded_tags = 0usize;
     let mut definition_slot_joins = 0usize;
     let mut target_counts = TargetCounts::default();
@@ -123,7 +127,7 @@ pub(in crate::decode) fn transfer(
                 }
                 for tag in &tags {
                     definition_slot_joins += usize::from(tag.definition_slot.is_some());
-                    let selected = datum_target(tag, ir, dimension_targets);
+                    let selected = datum_target(tag, &index, dimension_targets, losses);
                     target_counts.record(&selected);
                     let target = selected.faces();
                     let join = datum_join(
@@ -206,7 +210,6 @@ pub(in crate::decode) fn transfer(
     Ok(())
 }
 
-/// The target that a datum tag's definition leader selects.
 #[derive(Debug, Clone, PartialEq)]
 enum DatumTarget {
     Unresolved,
@@ -228,18 +231,23 @@ impl DatumTarget {
 
 fn datum_target(
     tag: &DatumTagIdentity,
-    ir: &CadIr,
+    index: &TargetIndex<'_>,
     dimension_targets: &BTreeMap<u32, Vec<PmiTarget>>,
+    losses: &mut Vec<LossNote>,
 ) -> DatumTarget {
-    let Some(attachment) = tag
-        .attachment
-        .filter(|_| tag.definition_id.is_some() && tag.definition_slot.is_some())
+    let (Some(attachment), Some(definition), Some(_)) =
+        (tag.attachment, tag.definition_id, tag.definition_slot)
     else {
         return DatumTarget::Unresolved;
     };
     match attachment.reference_type {
-        SURFACE_LEADER => unique_surface_face(ir, attachment.id)
-            .map_or(DatumTarget::Unresolved, DatumTarget::Surface),
+        SURFACE_ATTACHMENT => {
+            let (face, note) = attached_face(index, attachment.id, || {
+                format!("Datum definition {definition}")
+            });
+            losses.extend(note);
+            face.map_or(DatumTarget::Unresolved, DatumTarget::Surface)
+        }
         DIMENSION_LEADER => match dimension_targets.get(&attachment.id) {
             Some(faces) if !faces.is_empty() => DatumTarget::Dimension(faces.clone()),
             _ => DatumTarget::Unresolved,
@@ -248,7 +256,6 @@ fn datum_target(
     }
 }
 
-/// Counts of the datum targets of one decode, by selection rule.
 #[derive(Debug, Default)]
 struct TargetCounts {
     surface: usize,
@@ -287,22 +294,4 @@ impl TargetCounts {
         }
         notes
     }
-}
-
-/// The unique bounded face of visible surface `id`.
-fn unique_surface_face(ir: &CadIr, id: u32) -> Option<PmiTarget> {
-    let surface =
-        crate::identity::compose_checked::<SurfaceId>(&crate::identity::VISIBGEOM_SURFACE, id)
-            .ok()?;
-    let mut faces = ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| face.surface == surface);
-    let (Some(face), None) = (faces.next(), faces.next()) else {
-        return None;
-    };
-    Some(PmiTarget::Face {
-        face: face.id.clone(),
-    })
 }

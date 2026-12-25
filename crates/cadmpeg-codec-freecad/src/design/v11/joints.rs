@@ -42,24 +42,14 @@ use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 mod distance;
 mod saved;
 
-/// The joint records of a document as design records.
 pub(super) struct Joints {
-    /// One `Joint` feature for each paired joint.
     pub(super) features: Vec<Feature>,
-    /// One unordered `Group` for each `JointGroup` that lists a joint feature.
     pub(super) groups: Vec<Container>,
-    /// The joint features no `JointGroup` lists.
     pub(super) loose: BTreeSet<Member>,
-    /// The occurrences a grounded joint fixes.
     pub(super) grounded: BTreeMap<OccurrenceId, OccurrenceDesign>,
-    /// One parameter, owned by the joint feature, for each length or angle
-    /// property of a joint that an `ExpressionEngine` entry drives.
     pub(super) parameters: Vec<StoredParameter>,
 }
 
-/// The design records of the joint records of `assembly` in the scope of
-/// definition `root`. A joint whose operand the scope cannot name is stated by
-/// no record, with a loss in `losses`.
 pub(super) fn project(
     ir: &CadIr,
     root: &ProductDefinitionId,
@@ -350,17 +340,6 @@ pub(super) fn project(
     joints
 }
 
-/// The joint of family `label` with parameters `parameters` between
-/// connectors `connectors`, whose detached connectors keep `native_options`.
-/// `bindings` names the parameter of each driven length or angle.
-/// `float_distance` states that the joint stores `Distance` as a float, the
-/// form in which an Angle joint stores its angle there in degrees.
-/// `classified` is the form of a `Distance` joint, whose connectors are
-/// already in the order `FreeCAD` solves them. Each parameter the joint does not hold is a source setting
-/// under its own name, and a native option of a family the decoder does not
-/// read. The code is the loss a `Distance` joint charges, and the set holds
-/// each property whose stated value binds its parameter. `None` where the
-/// family is blank.
 fn joint(
     label: &str,
     parameters: &JointParameters,
@@ -438,8 +417,6 @@ fn joint(
                 });
             match restated {
                 Ok(restatement) => {
-                    // A restated value other than the stored one leaves the
-                    // stored one a source setting.
                     if restatement.exact {
                         read.used.insert("Distance");
                         if bindings.contains_key("Distance") {
@@ -538,7 +515,6 @@ fn joint(
     ))
 }
 
-/// The properties from which a joint states its connectors.
 const CONNECTOR_PROPERTIES: [&str; 7] = [
     "JointType",
     "Reference1",
@@ -549,16 +525,11 @@ const CONNECTOR_PROPERTIES: [&str; 7] = [
     "Offset2",
 ];
 
-/// The names of the properties that the `ExpressionEngine` of `held`, the
-/// properties of one object, drives: the first component of each entry's
-/// path.
 fn driven(held: &[&PropertyRecord]) -> BTreeSet<String> {
     held.iter()
         .filter(|property| property.name == "ExpressionEngine")
-        .flat_map(|engine| engine.values())
-        .filter(|value| value.tag == "Expression")
-        .filter_map(|value| value.attributes.get("path"))
-        .filter_map(|path| path.trim_start_matches('.').split('.').next())
+        .flat_map(|engine| engine.bindings())
+        .filter_map(|binding| binding.path.split('.').next())
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .collect()
@@ -597,8 +568,6 @@ fn mint(
         .collect()
 }
 
-/// Frame `placement`, which `FreeCAD` built with offset `from`, rebuilt with
-/// offset `to` (`updateJCSPlacements` after `swapJCS`).
 fn reslotted(placement: FiniteFrame, from: FiniteFrame, to: FiniteFrame) -> FiniteFrame {
     if from == to {
         return placement;
@@ -612,17 +581,12 @@ fn reslotted(placement: FiniteFrame, from: FiniteFrame, to: FiniteFrame) -> Fini
         .unwrap_or(placement)
 }
 
-/// `Precision::Confusion()`, the tolerance of `FreeCAD`'s joint cases: an
-/// Angle joint within it of a multiple of a full turn is a parallel joint, and
-/// a point-to-point distance below it is a coincidence.
 const CONFUSION: f64 = 1e-7;
 
-/// The option key `fcstd:<name>`.
 fn key(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)
 }
 
-/// The parameters of one joint, with the names a typed field holds.
 struct Read<'a> {
     parameters: &'a JointParameters,
     /// The parameter of each driven length and angle.
@@ -638,8 +602,6 @@ struct Read<'a> {
 }
 
 impl Read<'_> {
-    /// Value `value` of `name`, bound to the parameter of `name` where it
-    /// has one.
     fn bind<T>(&mut self, name: &str, value: T) -> Dimension<T> {
         match self.bindings.get(name) {
             Some(parameter) => {
@@ -650,16 +612,12 @@ impl Read<'_> {
         }
     }
 
-    /// Length `name`, in millimetres.
     fn length(&mut self, name: &'static str) -> Option<Dimension<Length>> {
         let value = Length::new(self.parameters.scalar_value(name)?.get())?;
         self.used.insert(name);
         Some(self.bind(name, value))
     }
 
-    /// The angle `FreeCAD` solves for from angle `name`, stored in degrees
-    /// ([`crate::joint::solved_angle`]). A stored value outside a half turn
-    /// stays a parameter the joint does not hold.
     fn magnitude(&mut self, name: &'static str) -> Option<Dimension<Angle>> {
         let stored = self.parameters.scalar_value(name)?.get();
         let value = Angle::new(crate::joint::solved_angle(stored))?;
@@ -671,9 +629,6 @@ impl Read<'_> {
         Some(Dimension::Literal(value))
     }
 
-    /// The range between the limits `names`, each a value and the flag that
-    /// enables it. `FreeCAD` exchanges two enabled limits whose minimum is
-    /// above the maximum before it solves.
     fn range<Q: Copy + PartialOrd>(
         &mut self,
         names: [(&'static str, &'static str); 2],
@@ -696,7 +651,6 @@ impl Read<'_> {
         (min.is_some() || max.is_some()).then_some(Bounds { min, max })
     }
 
-    /// The enabled limits of the rotation about z, stored in degrees.
     fn rotation(&mut self) -> Option<AxisLimits> {
         let limits = self.range(
             [
@@ -712,7 +666,6 @@ impl Read<'_> {
         })
     }
 
-    /// The enabled limits of the translation along z, in millimetres.
     fn translation(&mut self) -> Option<AxisLimits> {
         let limits = self.range(
             [
@@ -728,8 +681,6 @@ impl Read<'_> {
         })
     }
 
-    /// Each parameter no typed field holds, as an option: an angle in
-    /// radians, a length in millimetres, a flag, or the stored text.
     fn rest(&mut self) -> NativeOptions {
         let parameters = self.parameters;
         let unused = parameters
@@ -759,7 +710,6 @@ impl Read<'_> {
     }
 }
 
-/// What the joint projection reads from the product structure.
 struct Products<'a> {
     definitions: HashMap<&'a ProductDefinitionId, &'a ProductDefinition>,
     native: HashMap<&'a str, &'a ProductDefinitionId>,
@@ -816,8 +766,6 @@ impl<'a> Products<'a> {
                 }
             }
         }
-        // A joint that names an array names its own occurrence, not a copy
-        // its definition places.
         let mut copies = BTreeSet::new();
         for d in &ir.model.product_definitions {
             definitions.entry(&d.id).or_insert(d);
@@ -867,7 +815,6 @@ impl<'a> Products<'a> {
         }
     }
 
-    /// The `JointGroup` that lists object `object`.
     fn group_of(&self, object: &str) -> Option<&'a str> {
         self.owners
             .get(object)
@@ -875,8 +822,6 @@ impl<'a> Products<'a> {
             .filter(|owner| self.joint_groups.contains(owner))
     }
 
-    /// The definition of the `Assembly` that lists joint `object`, directly
-    /// or in its `JointGroup`.
     fn definition(&self, object: &str) -> Option<&'a ProductDefinitionId> {
         let owner = self.owners.get(object)?;
         let assembly = match self.group_of(object) {
@@ -886,8 +831,6 @@ impl<'a> Products<'a> {
         self.native.get(*assembly).copied()
     }
 
-    /// The one occurrence of object `object` among `candidates`: an
-    /// occurrence a link places before a `:container` occurrence.
     fn sole<'o>(
         object: &str,
         candidates: impl Iterator<Item = &'o Occurrence>,
@@ -912,11 +855,6 @@ impl<'a> Products<'a> {
         placed.next().is_none().then_some(occurrence)
     }
 
-    /// The occurrences from definition `root` that object `object` and
-    /// sub-name `sub` name, with the rest of `sub`, the element. The object of
-    /// `root` itself names the empty path. Each leading segment of `sub` that
-    /// names an object placed in the prototype reached extends the path.
-    /// `None` where the object has no occurrence.
     fn route<'s>(
         &'s self,
         root: &'s ProductDefinitionId,
@@ -953,8 +891,6 @@ impl<'a> Products<'a> {
         Some((path, rest))
     }
 
-    /// The occurrence path of [`Self::route`] and the element. An object with
-    /// no occurrence names an element of `root` by `object.sub`.
     fn resolve(
         &self,
         root: &ProductDefinitionId,
@@ -978,10 +914,6 @@ impl<'a> Products<'a> {
         )
     }
 
-    /// The saved placement in definition `root` of the occurrence that
-    /// reference `reference` and its first sub-name reach. `None` where they
-    /// reach no occurrence or a placement on the path is unread or no rigid
-    /// motion.
     fn pose(&self, root: &ProductDefinitionId, reference: &LinkTarget) -> Option<Transform> {
         if reference.document().is_some() {
             return None;
@@ -1002,9 +934,6 @@ impl<'a> Products<'a> {
             .filter(Transform::is_proper_rigid)
     }
 
-    /// The saved frames of `connectors`, the slots of one joint in definition
-    /// `root`, for each order of the references. `detached` holds the detach
-    /// flag of each slot.
     fn saved(
         &self,
         root: &ProductDefinitionId,
@@ -1029,9 +958,6 @@ impl<'a> Products<'a> {
         })
     }
 
-    /// The connector of reference `reference`, whose frame is `placement`
-    /// after `offset`, in the coordinates of the definition its picks resolve
-    /// in. `None` where the reference names no object.
     fn connector(
         &self,
         root: &ProductDefinitionId,
@@ -1124,8 +1050,6 @@ impl<'a> Products<'a> {
     }
 }
 
-/// The pick of element `element` in the occurrence at `path`, which picks the
-/// whole occurrence where `element` is empty.
 pub(super) fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
     let context = (!path.is_empty()).then(|| PickContext::Occurrence(path.into_iter().collect()));
     match NonBlankString::new(element) {
@@ -1144,8 +1068,6 @@ pub(super) fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
     }
 }
 
-/// The frame connector on `picks`, moved by `step`, whose frame is
-/// `placement`.
 fn frame(picks: Vec<Picked>, step: Transform, placement: FiniteFrame) -> JointConnector {
     let whole = picks
         .iter()

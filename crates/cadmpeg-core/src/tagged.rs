@@ -205,7 +205,6 @@ pub fn missing_field(field: &'static str) -> String {
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
-/// Writes `text` as a JSON string.
 fn quote(out: &mut String, text: &str) {
     out.push('"');
     for character in text.chars() {
@@ -225,7 +224,6 @@ fn quote(out: &mut String, text: &str) {
     out.push('"');
 }
 
-/// Writes one value as JSON text, after `separator`.
 struct Capture<'o> {
     out: &'o mut String,
     separator: Option<char>,
@@ -242,7 +240,6 @@ impl<'de> DeserializeSeed<'de> for Capture<'_> {
     }
 }
 
-/// Writes one value as JSON text and returns the text.
 struct Captured;
 
 impl<'de> DeserializeSeed<'de> for Captured {
@@ -282,8 +279,6 @@ impl<'de> Visitor<'de> for Text<'_> {
     }
 
     fn visit_f64<E: de::Error>(self, value: f64) -> Result<(), E> {
-        // `serde_json` prints a float with a point or an exponent, so the
-        // text reads back as the same float.
         match serde_json::Number::from_f64(value) {
             Some(number) => write!(self.0, "{number}").map_err(E::custom),
             None => Err(E::invalid_value(Unexpected::Float(value), &self)),
@@ -351,7 +346,6 @@ impl<'de> Visitor<'de> for Text<'_> {
     }
 }
 
-/// Writes one object key as a JSON string, after `separator`.
 struct Key<'o> {
     out: &'o mut String,
     separator: Option<char>,
@@ -443,7 +437,6 @@ impl<'de> Visitor<'de> for EnumTag<'_> {
     }
 }
 
-/// A key of an object read as an enum tagged by `tag` alone.
 enum Member {
     Tag,
     Other,
@@ -559,8 +552,6 @@ impl<'de> Visitor<'de> for Internal<'_> {
     }
 }
 
-/// A key of an object read as an enum tagged by `tag` and `content` that
-/// the reader reads.
 enum Field {
     Tag,
     Content,
@@ -632,8 +623,6 @@ impl Visitor<'_> for FieldKey<'_> {
     }
 }
 
-/// The next key that the reader reads. A key that it skips has its value
-/// skipped.
 fn next_field<'de, A: MapAccess<'de>>(
     map: &mut A,
     form: &Adjacent,
@@ -649,7 +638,6 @@ fn next_field<'de, A: MapAccess<'de>>(
     Ok(None)
 }
 
-/// Refuses a key that restates the tag or the content after both are read.
 fn rest<'de, A: MapAccess<'de>>(map: &mut A, form: &Adjacent) -> Result<(), A::Error> {
     match next_field(map, form)? {
         Some(Field::Tag) => Err(A::Error::duplicate_field(form.tag)),
@@ -721,7 +709,6 @@ impl<'de> Visitor<'de> for AdjacentVisitor<'_, '_> {
     }
 }
 
-/// Reads the content of a unit variant: `null` alone.
 struct UnitContent<'e> {
     expecting: &'e str,
 }

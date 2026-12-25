@@ -324,7 +324,6 @@ fn pcurve_endpoints_place_both_vertices() {
     assert_eq!(result.points.len(), 2);
 }
 
-/// Whether two finite fixture points agree.
 fn agree(first: [f64; 3], second: [f64; 3]) -> bool {
     model_points_agree(
         finite_model_point(first).expect("finite fixture point"),
@@ -395,9 +394,6 @@ fn line_conic_candidates_cover_periodic_and_nonperiodic_families() {
     let tangent = line([-3.0, 2.0, 0.0], [1.0, 0.0, 0.0]);
     let skew = line([-3.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
 
-    // The points are in ascending order of the line parameter. The secant runs
-    // from (-3, 0, 0) along +x, so it meets the circle of radius 2 at the
-    // parameters 1 and 5.
     assert_eq!(
         line_conic_intersections(&secant, &circle),
         [[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]]

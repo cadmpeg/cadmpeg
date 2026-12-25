@@ -57,7 +57,6 @@ fn a_midpoint_sketch_states_each_of_its_records() {
         "sketch"
     );
     let design = &result.ir().design;
-    // Three source points, three midpoint carriers, and their six ends.
     assert_eq!(design.sketch_entities.len(), 12);
     assert_eq!(design.sketch_constraints.len(), 9);
     assert_eq!(design.sketches.len(), 1);
@@ -71,10 +70,6 @@ fn midpoint_expansion_refuses_the_history_budget_before_emission() {
     let bytes = midpoint_sketch();
     let full = crate::test_support::review::decode(&bytes);
     let design = &full.ir().design;
-    // Each bound is the entity count the decode has admitted after one
-    // charge: the history 18; the design timeline its feature, container and
-    // scope; the design sketch the sketch, its entities and its constraints;
-    // the stated root definition 1; and the member assets 3.
     let history = 18;
     let count = |n: usize| u64::try_from(n).unwrap();
     let timeline = history + count(design.features.len()) + 2;
@@ -401,8 +396,14 @@ fn through_bore_and_thread_termination_remain_independent() {
 }
 
 #[test]
-fn through_bores_with_unread_finite_thread_depths_stay_native() {
-    for invalid in [Value::Null, json!("unsupported(1 mm)")] {
+fn through_bores_with_unread_finite_thread_depths_name_a_loss() {
+    for (invalid, code) in [
+        (Value::Null, "onshape/history.design-operation-unresolved"),
+        (
+            json!("unsupported(1 mm)"),
+            "onshape/parameter.expression-text",
+        ),
+    ] {
         let bytes = edit(&fixture("hole-forms"), |path, response| {
             if path.ends_with("features.json") {
                 let hole = &mut response["features"][5];
@@ -411,7 +412,13 @@ fn through_bores_with_unread_finite_thread_depths_stay_native() {
             }
         });
         let result = decode(&bytes);
-        history_unsupported(&result);
+        let losses = &result.report().losses;
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code.to_string() == code && loss.message.contains("tappedDepth")),
+            "{invalid}: {losses:?}"
+        );
         validate(result);
     }
 }

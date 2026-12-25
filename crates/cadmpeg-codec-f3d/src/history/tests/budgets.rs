@@ -12,7 +12,6 @@ use crate::history_records::{
     AsmHistoryRecordFraming,
 };
 
-/// One state of an insert-only chain whose board inserts `inserted`.
 fn insert_only_state(node_index: i64, next_ref: Option<i64>, inserted: &[i64]) -> AsmDeltaState {
     let state_id = format!("state-{node_index}");
     let board_id = format!("board-{node_index}");
@@ -82,7 +81,6 @@ fn history_binding_skips_a_chain_past_its_retained_byte_allowance() {
         .unwrap(),
         HistoryBindingAdmission::Admitted
     );
-    // Three bulletin-board changes and two slots in the tail state.
     let bytes = 5 * HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT;
 
     let mut allowance = bytes;
@@ -147,7 +145,6 @@ fn history_streams_of_one_decode_share_the_remaining_retained_bytes() {
 pub(crate) fn geometry_history(split: bool) -> Vec<u8> {
     use crate::test_support::tokens_fixture::{t_end, t_ident, t_long, t_ref};
     let mut bytes = crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh();
-    // The fixture ends with the first delta_state name, after 19 active records.
     for node in 0..=i64::from(split) {
         if node != 0 {
             t_ident(&mut bytes, "delta_state");
@@ -184,8 +181,6 @@ pub(crate) fn geometry_history(split: bool) -> Vec<u8> {
     bytes
 }
 
-/// The decode of [`geometry_history`] as the stream `stream`, under the
-/// default binding work.
 #[track_caller]
 fn decode_geometry_history(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -209,10 +204,8 @@ fn decode_geometry_history(
 fn skipped_history_does_not_charge_retained_bytes() {
     use cadmpeg_core::decode::DecodePolicy;
     let mut policy = DecodePolicy::desktop();
-    // One state retains 19 tail slots plus 18 changes.
     policy.limits.max_retained_bytes = 37 * HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT;
     crate::test_support::with_decode_policy(&policy, |ctx| {
-        // Use the session remainder, including native text already retained.
         ctx.retain_bytes(1, "earlier native text").unwrap();
         let mut remaining = ctx.retained_bytes_available();
         let available = remaining;
@@ -230,7 +223,6 @@ fn skipped_history_does_not_charge_retained_bytes() {
 fn skipped_history_leaves_room_for_the_next_smaller_stream() {
     use cadmpeg_core::decode::DecodePolicy;
     let mut policy = DecodePolicy::desktop();
-    // Moving the 18 changes to a newer state leaves one slot in the tail.
     policy.limits.max_retained_bytes = 19 * HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT + 1;
     crate::test_support::with_decode_policy(&policy, |ctx| {
         ctx.retain_bytes(1, "earlier native text").unwrap();

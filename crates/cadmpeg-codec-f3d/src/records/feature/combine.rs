@@ -682,7 +682,6 @@ impl Serialize for DesignCombineOperation {
     }
 }
 
-/// Ordered nonempty tools of a Combine operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignCombineTools {
     pub(crate) first: DesignCombineBodySelection,
@@ -794,8 +793,6 @@ pub(crate) enum BooleanKind {
     Cut,
     Intersect,
 }
-
-rewrite_native_scalar!(BooleanKind);
 
 #[cfg(test)]
 mod tests {
@@ -991,5 +988,3 @@ mod tests {
         );
     }
 }
-
-mod identity_rewrite;

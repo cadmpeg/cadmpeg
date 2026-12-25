@@ -51,7 +51,6 @@ fn rolling_ball_jet_admits_sub_tolerance_station_radius_jitter_and_pinched_end()
         .get();
     assert!(at_pinch.distance(Point3::new(base_r, 0.0, 0.0)) < TEST_TOL);
 
-    // Near-zero Hermite parameter where interpolated angle is non-zero but <= 1e-12.
     let near_pinch = rolling_ball_jet_point(&pinched, 1.0e-4, 0.5)
         .expect("near-pinch point")
         .get();

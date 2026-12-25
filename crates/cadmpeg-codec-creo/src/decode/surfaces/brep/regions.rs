@@ -141,7 +141,6 @@ fn segment_arc_crosses(start: [f64; 2], end: [f64; 2], arc: &CircularArc) -> boo
     if !length.is_finite() || length <= 0.0 {
         return true;
     }
-    // The square of the distance from the center has this margin.
     let scale = radius.max(length).max(1.0);
     let contact = EPS_REGION * scale * scale / (2.0 * radius);
     let [start, end, center] = [start, end, center].map(point2);
@@ -269,13 +268,7 @@ fn outer_region(
         return None;
     };
     simple_polygon(polygon).then_some(())?;
-    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
-    for point in polygon {
-        for axis in 0..2 {
-            bounds[0][axis] = bounds[0][axis].min(point[axis]);
-            bounds[1][axis] = bounds[1][axis].max(point[axis]);
-        }
-    }
+    let mut bounds = cadmpeg_ir::math::planar::bounds(polygon);
     let edge_curves: Vec<_> = lp
         .half_edges()
         .iter()
@@ -416,13 +409,7 @@ fn region_strictly_contains_circle(region: &OuterRegion, circle: Circle) -> bool
 fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Option<OuterRegion> {
     crate::decode::sweep::revolution_cap::convex_polygon_contains_circles(polygon, &[])
         .then_some(())?;
-    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
-    for point in conservative {
-        for axis in 0..2 {
-            bounds[0][axis] = bounds[0][axis].min(point[axis]);
-            bounds[1][axis] = bounds[1][axis].max(point[axis]);
-        }
-    }
+    let bounds = cadmpeg_ir::math::planar::bounds(conservative);
     let edges = polygon
         .iter()
         .enumerate()
@@ -434,8 +421,6 @@ fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Op
     Some(OuterRegion { edges, bounds })
 }
 
-/// Splits a planar face whose simple loop polygons are pairwise disjoint into
-/// one region per loop. Curved edges follow their stored two-chart samples.
 pub(super) fn disjoint_planar_regions<'a>(
     two_chart_pcurves: &[crate::curve::TwoChartPcurveSamples],
     loops: &[&'a crate::topology::Loop],

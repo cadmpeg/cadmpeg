@@ -105,9 +105,7 @@ pub enum CarrierFamily {
 /// One procedural carrier stated as its solved cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReducedProcedural {
-    /// The carrier family.
     pub(crate) carrier: CarrierFamily,
-    /// The carrier identity.
     pub(crate) id: String,
     /// The procedural construction kind.
     pub construction: String,
@@ -128,7 +126,6 @@ pub enum OmissionReason {
 pub struct OmittedCarrier {
     /// The carrier family.
     pub carrier: CarrierFamily,
-    /// The carrier identity.
     pub(crate) id: String,
     /// The carrier kind.
     pub kind: String,
@@ -140,9 +137,7 @@ pub struct OmittedCarrier {
 /// omit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PcurveUseRecord {
-    /// The coedge identity.
     pub(crate) coedge: String,
-    /// The parameter-space curve identity.
     pub(crate) pcurve: String,
     /// The parameter-space curve kind.
     pub kind: String,
@@ -255,7 +250,6 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
     })
 }
 
-/// The uses that the coedges of `ir` make of `pcurves`.
 fn uses_of(ir: &CadIr, pcurves: &[PcurveId]) -> Vec<PcurveUseRecord> {
     if pcurves.is_empty() {
         return Vec::new();
@@ -276,13 +270,6 @@ fn uses_of(ir: &CadIr, pcurves: &[PcurveId]) -> Vec<PcurveUseRecord> {
         .collect()
 }
 
-/// The edges with no interval on a degree-1 polynomial B-curve whose domain
-/// ends miss the edge vertices beyond the edge range allowance, and whose
-/// vertices lie on the control polyline within it.
-///
-/// # Errors
-///
-/// Returns [`ResourceLimit`] when a curve evaluation refuses to continue.
 fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
     let curves: BTreeMap<&CurveId, &cadmpeg_ir::geometry::Curve> = ir
         .geometry
@@ -354,8 +341,6 @@ fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
     Ok(edges)
 }
 
-/// `ir` with each edge on a degenerate curve stated without a curve, those
-/// curves removed, and the edge identities.
 fn without_degenerate_edge_curves(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<String>) {
     let degenerate: BTreeSet<CurveId> = ir
         .geometry
@@ -392,17 +377,6 @@ fn without_degenerate_edge_curves(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<St
     (Cow::Owned(owned), edges)
 }
 
-/// `ir` without the pcurve uses whose ends the reader rejects over the
-/// interval that their FIN states, and those uses. The reader admits a FIN
-/// pcurve when the ends of its interval evaluate through the face surface to
-/// the edge vertices within the allowance of
-/// [`pcurve_endpoint_check_with_index_and_budget`]. A use whose surface does
-/// not evaluate at the ends stays, and so does a polar use, which the writers
-/// refuse.
-///
-/// # Errors
-///
-/// Returns [`ResourceLimit`] when an endpoint evaluation refuses to continue.
 fn without_unreached_pcurve_uses(
     ir: Cow<'_, CadIr>,
 ) -> Result<(Cow<'_, CadIr>, Vec<PcurveUseRecord>), ResourceLimit> {
@@ -492,7 +466,6 @@ fn without_unreached_pcurve_uses(
     Ok((Cow::Owned(owned), unreached))
 }
 
-/// The record of one pcurve use.
 fn use_record(coedge: &Coedge, use_: &PcurveUse, pcurve: &Pcurve) -> PcurveUseRecord {
     PcurveUseRecord {
         coedge: coedge.id.to_string(),
@@ -501,7 +474,6 @@ fn use_record(coedge: &Coedge, use_: &PcurveUse, pcurve: &Pcurve) -> PcurveUseRe
     }
 }
 
-/// The polyline curves whose samples carry no source parameters.
 fn indexed_polylines(ir: &CadIr) -> Vec<String> {
     ir.geometry
         .curves
@@ -516,8 +488,6 @@ fn indexed_polylines(ir: &CadIr) -> Vec<String> {
         .collect()
 }
 
-/// The linear sweep constructions of written surfaces whose sweep vector is
-/// not a unit vector.
 fn restated_sweep_vectors(ir: &CadIr) -> Vec<String> {
     let written: BTreeSet<&ProceduralSurfaceId> = ir
         .geometry
@@ -542,8 +512,6 @@ fn restated_sweep_vectors(ir: &CadIr) -> Vec<String> {
         .collect()
 }
 
-/// The offset constructions of written surfaces that end their support at the
-/// support domain and whose recursive support is a B-spline surface.
 fn restated_offset_extensions(ir: &CadIr) -> Vec<String> {
     let definitions: BTreeMap<&ProceduralSurfaceId, &ProceduralSurfaceDefinition> = ir
         .geometry
@@ -586,8 +554,6 @@ fn restated_offset_extensions(ir: &CadIr) -> Vec<String> {
         .collect()
 }
 
-/// The constant-radius blend constructions whose radius sign disagrees with
-/// the offset side of their first support.
 fn restated_blend_radii(ir: &CadIr) -> Vec<String> {
     ir.geometry
         .procedural_surfaces
@@ -609,8 +575,6 @@ fn restated_blend_radii(ir: &CadIr) -> Vec<String> {
         .collect()
 }
 
-/// Whether `geometry` has a polar-angle surface coordinate, which is not a
-/// rational function of any curve parameter, so no B-spline states it.
 const fn polar_pcurve(geometry: &PcurveGeometry) -> bool {
     matches!(
         geometry,
@@ -620,15 +584,10 @@ const fn polar_pcurve(geometry: &PcurveGeometry) -> bool {
     )
 }
 
-/// A model with its polar pcurves fitted or omitted, the omitted uses, and the
-/// fitted uses.
 type PolarUses<'a> = (Cow<'a, CadIr>, Vec<PcurveUseRecord>, Vec<PcurveUseRecord>);
 
-/// The FIN intervals and records of the uses of one fittable polar pcurve.
 type FittableUses = (Vec<FinInterval>, Vec<PcurveUseRecord>);
 
-/// Whether `geometry` is a polar-harmonic or polar-NURBS curve, which the
-/// writers state as a fitted B-spline.
 const fn fittable_polar_pcurve(geometry: &PcurveGeometry) -> bool {
     matches!(
         geometry,
@@ -636,29 +595,12 @@ const fn fittable_polar_pcurve(geometry: &PcurveGeometry) -> bool {
     )
 }
 
-/// `ir` with its fittable polar pcurves stated as fitted B-curves, and then
-/// without the remaining polar uses of coedges whose edge states a 3D curve;
-/// the omitted uses and the fitted uses.
-///
-/// # Errors
-///
-/// Returns [`ResourceLimit`] when an evaluation refuses to continue.
 fn with_fitted_polar_pcurve_uses(ir: Cow<'_, CadIr>) -> Result<PolarUses<'_>, ResourceLimit> {
     let (ir, fitted) = with_fitted_polar_pcurves(ir)?;
     let (ir, omitted) = without_polar_pcurve_uses(ir);
     Ok((ir, omitted, fitted))
 }
 
-/// `ir` with each polar-harmonic or polar-NURBS pcurve stated as its fitted
-/// B-curve on the same parameter, and the uses of the fitted pcurves. A pcurve
-/// is fitted when every use is on a coedge whose edge states a 3D curve and
-/// has a stated or derived FIN interval, over the extent of those intervals.
-/// A derived interval states no trim on a B-curve, so each derived interval
-/// must be that extent.
-///
-/// # Errors
-///
-/// Returns [`ResourceLimit`] when an evaluation refuses to continue.
 fn with_fitted_polar_pcurves(
     ir: Cow<'_, CadIr>,
 ) -> Result<(Cow<'_, CadIr>, Vec<PcurveUseRecord>), ResourceLimit> {
@@ -744,7 +686,6 @@ fn with_fitted_polar_pcurves(
     Ok((Cow::Owned(owned), fitted))
 }
 
-/// The edges of `ir` that state a 3D curve.
 fn curved_edges(ir: &CadIr) -> BTreeSet<&EdgeId> {
     ir.geometry
         .edges
@@ -759,9 +700,6 @@ fn curved_edges(ir: &CadIr) -> BTreeSet<&EdgeId> {
         .collect()
 }
 
-/// `ir` without the polar parameter-space curve uses of coedges whose edge
-/// states a 3D curve, and without the parameter-space curves that only those
-/// uses referenced.
 fn without_polar_pcurve_uses(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseRecord>) {
     let model = &ir.geometry;
     let polar: BTreeMap<&PcurveId, &PcurveGeometry> = model
@@ -813,7 +751,6 @@ fn without_polar_pcurve_uses(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveU
     (Cow::Owned(owned), omitted)
 }
 
-/// [`reduced_model`] of a model that may already be owned.
 fn reduced_model_of(ir: Cow<'_, CadIr>) -> Result<Reduction<'_>, ResourceLimit> {
     match ir {
         Cow::Borrowed(ir) => reduced_model(ir),
@@ -828,20 +765,10 @@ fn reduced_model_of(ir: Cow<'_, CadIr>) -> Result<Reduction<'_>, ResourceLimit> 
     }
 }
 
-/// A model with its reducible carriers reduced, the reduced procedural
-/// carriers, and the edges whose interval a reduction drops.
 type Reduction<'a> = (Cow<'a, CadIr>, Vec<ReducedProcedural>, Vec<String>);
 
-/// The model index of one reduced curve, its written geometry, its
-/// procedural construction kind, and the edges whose interval it drops.
 type ReducedCurve = (usize, SolvedCurveGeometry, Option<String>, Vec<String>);
 
-/// `ir` with placed and cached procedural carriers reduced.
-///
-/// # Errors
-///
-/// Returns [`ResourceLimit`] when an edge-interval evaluation refuses to
-/// continue.
 fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
     let surfaces: Vec<(usize, SolvedSurfaceGeometry, Option<String>)> = ir
         .geometry
@@ -972,11 +899,8 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
     Ok((Cow::Owned(owned), reduced, dropped_edge_intervals))
 }
 
-/// One pcurve use on a blend face: the edge, the blend surface, the pcurve,
-/// and the use interval.
 type BlendPcurveUse<'a> = (&'a EdgeId, &'a SurfaceId, &'a Pcurve, Option<[f64; 2]>);
 
-/// The pcurve uses on the faces of each blend, by blend spine.
 struct SpineUses<'a> {
     ir: &'a CadIr,
     index: OnceCell<ModelIndex<'a>>,
@@ -1053,14 +977,10 @@ impl<'a> SpineUses<'a> {
         }
     }
 
-    /// The pcurve uses on the faces of the blends along `spine`.
     fn on_spine(&self, spine: &CurveId) -> &[BlendPcurveUse<'a>] {
         self.uses.get(spine).map_or(&[], Vec::as_slice)
     }
 
-    /// Whether the reader admits one of `uses` only within the allowance that
-    /// the effective tolerance of its blend spine adds. A B-curve spine adds
-    /// no tolerance.
     fn need_spine_tolerance(
         &self,
         uses: &[BlendPcurveUse<'a>],
@@ -1085,18 +1005,6 @@ impl<'a> SpineUses<'a> {
         Ok(false)
     }
 
-    /// The spines among the curves at `candidates` that stay procedural.
-    ///
-    /// `reduced` states every candidate spine as its chart cache. A spine
-    /// stays procedural when the reader rejects the ends of a pcurve use on a
-    /// face of its blend over `reduced` and admits them over the decoded
-    /// model. The blend evaluates through its spine, and a B-curve spine adds
-    /// no cache fit tolerance to the endpoint allowance.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResourceLimit`] when an endpoint evaluation refuses to
-    /// continue.
     fn spines_kept_procedural(
         &self,
         reduced: &CadIr,
@@ -1150,8 +1058,6 @@ impl<'a> SpineUses<'a> {
     }
 }
 
-/// The bounded edges of a model by carrier, and the vertex positions and
-/// tolerances, built at first use.
 struct EdgeIntervals<'a> {
     ir: &'a CadIr,
     index: Option<EdgeIntervalIndex<'a>>,
@@ -1167,12 +1073,6 @@ impl<'a> EdgeIntervals<'a> {
         Self { ir, index: None }
     }
 
-    /// The bounded edges on `curve` whose interval the reader drops when the
-    /// transmit stream states `curve` as the B-curve `written`. The reader
-    /// keeps an interval that lies in the knot domain up to modeler
-    /// floating-point noise and whose ends reach the edge vertices within the
-    /// edge and vertex tolerances. A cache fit tolerance does not travel with
-    /// a B-curve.
     fn dropped(
         &mut self,
         curve: &CurveId,
@@ -1264,7 +1164,6 @@ impl<'a> EdgeIntervalIndex<'a> {
     }
 }
 
-/// Whether an unreferenced surface `geometry` has no record.
 fn unwritten_surface(geometry: &SurfaceGeometry) -> bool {
     match geometry {
         SurfaceGeometry::Procedural { cache: None, .. } => true,
@@ -1276,8 +1175,6 @@ fn unwritten_surface(geometry: &SurfaceGeometry) -> bool {
     }
 }
 
-/// Whether an unreferenced curve `geometry` has no record. A surface-curve
-/// construction needs a referencing edge.
 const fn unwritten_curve(geometry: &CurveGeometry) -> bool {
     match geometry {
         CurveGeometry::Procedural { cache: None, .. }
@@ -1290,11 +1187,6 @@ const fn unwritten_curve(geometry: &CurveGeometry) -> bool {
     }
 }
 
-/// `ir` without the carriers that no face, edge or coedge references, no
-/// procedural curve carrier names as a support, and no record of a cacheless
-/// procedural carrier names, and that have no written family. A cacheless
-/// procedural surface that the transmit writer states with its whole
-/// construction counts as referenced.
 fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<OmittedCarrier>) {
     let model = &ir.geometry;
     let index = ChartIndex::new(&ir);

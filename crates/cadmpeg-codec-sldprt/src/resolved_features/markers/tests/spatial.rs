@@ -63,7 +63,6 @@ fn current_compact_spatial_point_marker(
     marker
 }
 
-/// An operand of `kind` on entity `entity_index`, with no reference.
 fn bare_operand(kind: FeatureInputOperandKind, entity_index: u16) -> FeatureInputOperand {
     FeatureInputOperand {
         offset: 0,
@@ -74,8 +73,6 @@ fn bare_operand(kind: FeatureInputOperandKind, entity_index: u16) -> FeatureInpu
     }
 }
 
-/// The driving scalar `"scalar"` of the lane `"lane"` and the feature `feature`
-/// at `offset`, of value `1`.
 fn binding_scalar(
     feature: &str,
     offset: u64,
@@ -97,8 +94,6 @@ fn binding_scalar(
     }
 }
 
-/// The 3D-sketch feature `native_ref`, of kind `kind`, projects from `lane`
-/// onto the node `suffix` as one sketch of the points at y = 15 and y = -15.
 #[track_caller]
 fn assert_projects_point_pair(native_ref: &str, kind: &str, suffix: &str, lane: &FeatureInputLane) {
     let history = FeatureHistory {
@@ -136,8 +131,6 @@ fn assert_projects_point_pair(native_ref: &str, kind: &str, suffix: &str, lane: 
     ));
 }
 
-/// A legacy marker record of `len` bytes with its head written, followed by
-/// the marker of the next record.
 fn bounded_legacy_record(len: usize) -> Vec<u8> {
     let mut payload = vec![0; len + LEGACY_SKETCH_MARKER.len()];
     payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
@@ -1404,7 +1397,6 @@ fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
             payload.extend(wide_point_record([0.01, 0.0, 0.0], 3));
             payload.extend(wide_point_record([0.01, 0.02, 0.0], 0));
         }
-        // Replace trailing 4 bytes of point 2 with the 14-byte curve-list header.
         let hdr_start = payload.len() - 4;
         payload.truncate(hdr_start);
         payload.extend_from_slice(&2u32.to_le_bytes());

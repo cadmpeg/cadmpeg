@@ -57,11 +57,9 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
     assert_ne!(other.name, "Mounting holes");
 }
 
-/// A stream that states no order leaves the features of the other streams.
 #[test]
 fn a_stream_without_an_order_states_no_feature() {
     let other = STREAM.replace("Design1", "Design2");
-    // Two scopes of one record state no order.
     let scopes = [
         scope(STREAM, DesignFeatureKind::Extrude, 20),
         scope(&other, DesignFeatureKind::Extrude, 30),
@@ -134,7 +132,6 @@ fn a_scope_without_states_is_suppressed_in_the_families_that_change_a_body() {
     }
 }
 
-/// The name of the feature of `scope` and whether a loss names it composed.
 fn named(scope: DesignParameterScope) -> (String, bool) {
     let scopes = [scope];
     let timelines = synthetic_feature_timelines(&scopes);
@@ -159,10 +156,8 @@ fn an_item_whose_shown_words_are_not_stored_takes_a_composed_name_with_a_loss() 
         (Kind::WorkPoint, "Point1", true),
         (Kind::JointOrigin, "Joint Origin1", true),
         (Kind::CoordinateSystem, "User Coordinate System1", true),
-        // A relation whose record is not read.
         (Kind::Assemble, "Assemble1", true),
         (Kind::MotionLink, "MotionLink1", true),
-        // The images are bound where their records are known.
         (Kind::Canvas, "Canvas1", false),
     ] {
         assert_eq!(named(scope(STREAM, kind, 20)), (name.to_owned(), composed));
@@ -185,4 +180,42 @@ fn an_assembly_item_takes_the_name_of_its_relation_record() {
         offset: 90,
     }));
     assert_eq!(named(joint), ("Hinge".to_owned(), false));
+}
+
+/// The thread companion of a Hole takes a position after the Hole. The items
+/// after it keep their order, also one without a scope.
+#[test]
+fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
+    use crate::records::feature::scope::DesignScopePayload;
+    use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+
+    let mut construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
+        "form": "standard_extended", "class": "6H", "designation_offset": 100,
+        "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+        "profile": "ISO Metric profile", "major_diameter": 0.4,
+        "minor_diameter": 0.33, "pitch_diameter": 0.36, "pitch": 0.07,
+        "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+        "extended": {"external": false, "right_handed": true}
+    }))
+    .unwrap();
+    construction.form = DesignThreadForm::CompactExtended(Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
+    let thread = DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#12"),
+        DesignScopePayload::Thread(Some(construction)),
+        12,
+    );
+    let scopes = [
+        scope(STREAM, DesignFeatureKind::Hole, 10),
+        thread,
+        scope(STREAM, DesignFeatureKind::Extrude, 20),
+    ];
+    let timeline = crate::test_support::reverse_normal::timeline_in(STREAM, &[10, 20, 30]);
+    let order = ordinals(&scopes, &[timeline]);
+    assert_eq!(order.item_position(STREAM, 12), Some(1));
+    assert_eq!(order.item_position(STREAM, 20), Some(2));
+    assert!(order.is_item(STREAM, 20));
+    assert_eq!(order.items[&(STREAM, 30)], 3);
 }

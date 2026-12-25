@@ -21,10 +21,6 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::num::NonZeroU32;
 
-/// Prologue framing of a persistent edge-selection identity.
-///
-/// The three source framings differ only in the length of the zero run before
-/// the presence marker, which fixes where every following field sits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignEdgeIdentityLayout {
     /// Twelve-zero prologue; the presence marker sits at byte 23.
@@ -36,7 +32,6 @@ pub(crate) enum DesignEdgeIdentityLayout {
 }
 
 impl DesignEdgeIdentityLayout {
-    /// Byte offset of the presence marker from the indexed-record header.
     pub(crate) fn marker_offset(self) -> u64 {
         match self {
             Self::Full => 23,
@@ -45,12 +40,10 @@ impl DesignEdgeIdentityLayout {
         }
     }
 
-    /// Byte offset of `local_id` from the indexed-record header.
     pub(crate) fn local_id_offset(self) -> u64 {
         self.marker_offset() + 1
     }
 
-    /// The two shortened framings share the on-wire `compact_layout` flag.
     pub(crate) fn is_compact(self) -> bool {
         !matches!(self, Self::Full)
     }
@@ -273,56 +266,30 @@ impl DesignEdgeIdentityOperand {
     }
 }
 
-/// Unadmitted `DesignEdgeIdentityOperand` fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignEdgeIdentityOperandDraft {
-    /// Globally unique deterministic identifier for this native operand.
     pub(crate) id: String,
-    /// Owning parameter-scope record.
     pub(crate) scope_record_index: u32,
-    /// Owning construction-operand group record.
     pub(crate) group_record_index: u32,
-    /// Zero-based position in the group's ordered member run.
     pub(crate) group_member_ordinal: u32,
-    /// Indexed-record identity named by the construction group.
     pub(crate) record_index: u32,
-    /// Byte offset of the indexed-record header.
     pub(crate) byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Prologue framing, which fixes `local_id_offset` relative to
-    /// `byte_offset`.
     pub(crate) layout: DesignEdgeIdentityLayout,
-    /// Local persistent selection identity preceding the two UUID fields.
     pub(crate) local_id: u64,
-    /// Asset UUID qualifying the local selection identity.
     pub(crate) asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset UUID's UTF-16LE code units.
     pub(crate) asset_id_offset: u64,
-    /// UUID of the local selection-identity context.
     pub(crate) context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
     pub(crate) context_id_offset: u64,
-    /// Stable ASM history family, entity slot, and states carrying `local_id`.
     pub(crate) historical: Option<HistoricalBinding>,
-    /// Complete radius-qualified deleted source-edge set proved by the owning
-    /// feature transition. The transition-scoped set repeats on each operand.
     pub(crate) treatment_radius_candidates: Vec<DesignEdgeTreatmentRadiusCandidate>,
-    /// Complete deleted source-edge chain proved by the owning feature
-    /// transition. The transition-scoped chain repeats on each operand.
     pub(crate) transition_edge_candidates: Vec<i64>,
-    /// Ordered deleted treatment edges selected by an embedded bounded-face
-    /// rule owned by this operand.
     pub(crate) resolved_edge_slots: Vec<i64>,
-    /// Unique edge slot selected in the owning feature's preceding state.
     pub(crate) resolved_edge_slot: Option<i64>,
-    /// Native identity or embedded bounded-face operand proving the resolved
-    /// edge selection.
     pub(crate) resolution_identity_id: Option<String>,
 }
 
 impl DesignEdgeIdentityOperand {
-    /// Byte offset of `local_id`, fixed by the prologue framing.
     pub(super) fn local_id_offset(&self) -> u64 {
         self.byte_offset() + self.layout.local_id_offset()
     }
@@ -436,8 +403,6 @@ impl From<DesignEdgeIdentityOperand> for DesignEdgeIdentityOperandWire {
     }
 }
 
-/// A value that the decode keeps beside a record and does not store. Records
-/// that differ in it alone are equal.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DecodeOnly<T>(pub(crate) T);
 
@@ -1120,7 +1085,6 @@ impl EdgeResolvedAxisWire {
     }
 }
 
-// The wire adapter receives the optional field by reference, including its absence.
 #[cfg(test)]
 #[allow(clippy::ref_option)]
 fn serialize_edge_resolved_axis<S: serde::Serializer>(
@@ -1151,8 +1115,6 @@ fn deserialize_edge_resolved_axis<'de, D: serde::Deserializer<'de>>(
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-/// One radius-qualified historical edge candidate recovered from an inserted
-/// treatment face and its carrier-stable adjacent supports.
 pub(crate) struct DesignEdgeTreatmentRadiusCandidate {
     /// Deleted stable edge slot shared by the preceding support faces.
     pub(crate) edge_slot: i64,
@@ -1208,5 +1170,3 @@ cadmpeg_core::named_optional_field!(
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

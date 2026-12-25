@@ -3,6 +3,7 @@
 //! stays of a page with a missing or unreadable part.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::assets::{AssetContent, AssetId};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::topology::Unstated;
@@ -46,7 +47,6 @@ fn edited(archive: &[u8], edits: &[(&str, &str, &str, &str)]) -> Vec<u8> {
     })
 }
 
-/// Decodes the views fixture with `edits` applied.
 #[track_caller]
 fn decode_edited(edits: &[(&str, &str, &str, &str)]) -> DecodeResult {
     let result = decode(edited(VIEWS, edits));
@@ -65,7 +65,6 @@ fn definition(result: &DecodeResult, name: &str) -> serde_json::Value {
     json::to_value(&drawing(result, name).definition).expect("definition")
 }
 
-/// The option or the setting that states the stored property `property`.
 fn stated(result: &DecodeResult, name: &str, property: &str) -> serde_json::Value {
     let drawing = drawing(result, name);
     let key = format!("fcstd:{property}");
@@ -284,29 +283,81 @@ fn a_view_with_a_value_that_is_not_finite_keeps_the_rest_and_names_the_property(
     }
 }
 
+/// The pictures that the presentation of object `name` shows, with their type.
+fn pictures(result: &DecodeResult, name: &str) -> Vec<(Option<String>, Vec<u8>)> {
+    let (_, shown) = crate::test_support::presentation(result.ir(), name);
+    let picture = |id: &AssetId| {
+        let mut assets = result.ir().model.assets.iter();
+        let asset = assets.find(|asset| asset.id == *id).expect("the asset");
+        let AssetContent::Embedded { data } = &asset.content else {
+            panic!("the picture is {:?}", asset.content);
+        };
+        let media_type = asset.media_type.as_ref();
+        (
+            media_type.map(|media_type| media_type.as_str().to_owned()),
+            data.as_bytes().to_vec(),
+        )
+    };
+    shown.assets.iter().map(picture).collect()
+}
+
 #[test]
-fn a_symbol_text_without_markup_is_an_option_and_a_picture_stays_a_loss() {
+fn a_symbol_text_is_a_picture_an_option_or_a_loss() {
     let fixture =
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw_annotations.FCStd");
-    let markup = edited(
-        fixture,
-        &[("Symbol", "Symbol", "cc0_template.svg", "&lt;svg/&gt;")],
-    );
-    for (bytes, option) in [
-        (fixture.to_vec(), Some(literal("text", "cc0_template.svg"))),
-        (markup, None),
+    let stored = |text| {
+        edited(
+            fixture,
+            &[("Symbol", "Symbol", "\"cc0_template.svg\"", text)],
+        )
+    };
+    let picture = br#"<svg id="a"/>"#.to_vec();
+    for (bytes, option, picture, unstated) in [
+        (
+            fixture.to_vec(),
+            Some(literal("text", "cc0_template.svg")),
+            None,
+            false,
+        ),
+        (
+            stored("\"&lt;svg id=&quot;a&quot;/&gt;\""),
+            None,
+            Some(picture),
+            false,
+        ),
+        (stored("\"&lt;svg&gt;\""), None, None, true),
+        (stored("\"&lt;html/&gt;\""), None, None, true),
     ] {
         let result = decode(bytes);
         assert_valid_document(result.ir());
         let (annotation, _) = crate::test_support::presentation(result.ir(), "Symbol");
         let options = json::to_value(&annotation.native_options).expect("options");
         assert_eq!(options.get("fcstd:Symbol"), option.as_ref());
+        let shown = picture.map(|picture| (Some("image/svg+xml".to_owned()), picture));
+        assert_eq!(pictures(&result, "Symbol"), Vec::from_iter(shown));
         let named = result
             .report()
             .losses
             .iter()
             .any(|loss| loss.message.ends_with("does not state Symbol"));
-        assert_eq!(named, option.is_none());
+        assert_eq!(named, unstated);
+    }
+}
+
+#[test]
+fn each_symbol_of_a_page_has_its_own_picture() {
+    let result = decode(DISTANCES.to_vec());
+    for name in ["MarkPage", "MarkUpright", "MarkTurned"] {
+        let shown = pictures(&result, name);
+        let [(Some(media_type), picture)] = shown.as_slice() else {
+            panic!("{name}: {shown:?}");
+        };
+        assert_eq!(media_type, "image/svg+xml");
+        let text = std::str::from_utf8(picture).expect("SVG text");
+        assert!(
+            text.starts_with("<svg ") && text.ends_with("</svg>"),
+            "{text}"
+        );
     }
 }
 

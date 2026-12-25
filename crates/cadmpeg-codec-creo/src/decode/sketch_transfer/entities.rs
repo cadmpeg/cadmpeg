@@ -77,8 +77,6 @@ fn push_section_entity(
     Ok(())
 }
 
-/// The identity of a section row. A row that a saved entity already states has
-/// none.
 fn section_row_id(
     sketch_id: &SketchId,
     materialized: &BTreeSet<u32>,
@@ -92,7 +90,6 @@ fn section_row_id(
     sketch_entity_id(sketch_id, suffix)
 }
 
-/// One section row as a sketch entity, with the source of its record.
 struct SectionRow {
     offset: usize,
     note: &'static str,
@@ -131,7 +128,6 @@ fn push_section_row(
     )
 }
 
-/// The note and exactness of a row whose geometry is solved or native.
 fn solved_or_native(
     solved: bool,
     solved_note: &'static str,
@@ -158,7 +154,6 @@ fn placed_source_object(
     })
 }
 
-/// Source sketch, resolved geometry, profiles, and destinations for entity transfer.
 pub(super) struct SectionEntityTransfer<'a> {
     pub scan: &'a ContainerScan<'a>,
     pub ir: &'a mut CadIr,
@@ -728,7 +723,7 @@ pub(super) fn transfer_section_entities(
         let unique_internal_id = spline.entity_id.filter(|id| unique_saved_ids.contains(id));
         let suffix = match unique_internal_id {
             Some(id) => format!("{id}"),
-            None => format!("offset{}", spline.offset),
+            None => format!("saved:offset:{}", spline.offset),
         };
         let external_id = unique_internal_id.and_then(|internal_id| {
             definition.order_table.as_ref().and_then(|order| {

@@ -18,11 +18,15 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 
-use crate::design_v11::body::tests::{group, names, reference, referring, scope, Document, Stated};
+use crate::design_v11::body::tests::{
+    group, names, noted_with, reference, referring, scope, Document, Stated,
+};
 use crate::loss::F3dLossCode;
+use crate::records::feature::align::{DesignAlignEnvelope, DesignAlignForm};
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use crate::records::feature::direct_face::{
-    DesignModifyOperation, DesignMoveOperation, DesignOffsetFacesOperation, DesignThickenBoolean,
+    DesignModifyOperation, DesignMoveForm, DesignMoveOperation, DesignMovePrefix,
+    DesignMoveReference, DesignOffsetFacesOperation, DesignThickenBoolean,
     DesignThickenBooleanOperation, DesignThickenOperation,
 };
 use crate::records::feature::scope::{
@@ -40,7 +44,6 @@ const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 const SHEETS: DesignOperandRole = DesignOperandRole::ROLE_0X5;
 const SUPPORT: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 
-/// The scope of `kind` whose payload `set` fills.
 fn holding(
     kind: DesignFeatureKind,
     set: impl FnOnce(DesignScopePayloadMut<'_>),
@@ -50,8 +53,6 @@ fn holding(
     scope
 }
 
-/// The record names of the seeds of a chained selection, and whether the chain
-/// is on.
 fn seeds<O: MemberOrder + Clone>(selection: &Selection<O>) -> (Vec<i64>, bool) {
     let Picks::Rule { terms, .. } = &selection.picks else {
         panic!("expected a rule")
@@ -139,7 +140,6 @@ fn a_thicken_states_the_corner_law_of_its_stored_corner_type() {
     }
 }
 
-/// A one-sided thicken whose parameter holds `value` and owns the thickness.
 fn bound_thicken(signed: f64, value: f64) -> Stated {
     use crate::design_v11::body::tests::{SCOPE, STREAM};
     use cadmpeg_ir::design::parameter::ParameterValue;
@@ -187,7 +187,6 @@ fn a_one_sided_thicken_binds_its_parameter_on_the_side_of_its_sign() {
     assert_eq!(outside.get(), 0.0);
 }
 
-/// The stored set of `selection`, whose tangent chain states no seed.
 fn expanded<O: MemberOrder + Clone>(selection: &Selection<O>, options: &NativeOptions) -> Vec<i64> {
     let Picks::Rule {
         terms,
@@ -305,7 +304,6 @@ fn a_listed_group_that_is_not_read_is_named_by_its_record() {
     );
 }
 
-/// A translation by 10, 20 and 30 millimetres.
 fn motion() -> DesignMoveOperation {
     DesignMoveOperation {
         transform: moved(1.0),
@@ -751,5 +749,233 @@ fn members_of_one_group_bind_to_their_own_bodies() {
                 within: Some(NativeOwner::Feature(id.clone())),
             }
         );
+    }
+}
+
+fn modify_scope(references: &[u32]) -> DesignParameterScope {
+    let scope = holding(DesignFeatureKind::Modify, |payload| {
+        if let DesignScopePayloadMut::Modify(stored) = payload {
+            *stored = Some(DesignModifyOperation {
+                motion: motion(),
+                body_group_record_indices: vec![110],
+                body_count_offset: 0,
+            });
+        }
+    });
+    referring(scope, references)
+}
+
+#[test]
+fn the_body_groups_that_a_modify_does_not_list_are_named_in_a_loss() {
+    let stated = Document::new([modify_scope(&[90, 100, 101, 110, 111])])
+        .groups([group(1, 100, &[101], BODIES), group(3, 110, &[111], BODIES)])
+        .stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureModifyUnlistedGroupsAssumed,
+        "[100]"
+    ));
+    assert!(!stated.noted(F3dLossCode::FeatureModifyTableAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureModifyStateAssumed));
+    let transform = transformed(&stated);
+    assert_eq!(names(&transform.bodies), [111]);
+    assert_eq!(fixed_rows(&transform.transformation.steps[0]), MOVED);
+}
+
+#[test]
+fn a_modify_reference_that_is_no_group_before_its_member_is_named_in_a_loss() {
+    let stated = Document::new([modify_scope(&[90, 100, 105, 110, 111])])
+        .groups([group(1, 100, &[101], BODIES), group(3, 110, &[111], BODIES)])
+        .stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureModifyTableAssumed,
+        "the references [100] "
+    ));
+    let transform = transformed(&stated);
+    assert_eq!(names(&transform.bodies), [111]);
+    assert_eq!(fixed_rows(&transform.transformation.steps[0]), MOVED);
+}
+
+#[test]
+fn a_modify_with_a_history_state_names_the_state_in_a_loss() {
+    let mut scope = modify_scope(&[90, 100, 101, 110, 111]);
+    scope
+        .try_edit(|draft| draft.history_state_id = Some(6))
+        .unwrap();
+    let stated = Document::new([scope])
+        .groups([group(1, 100, &[101], BODIES), group(3, 110, &[111], BODIES)])
+        .stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureModifyStateAssumed,
+        "history state 6 "
+    ));
+    assert_eq!(
+        fixed_rows(&transformed(&stated).transformation.steps[0]),
+        MOVED
+    );
+}
+
+/// An Align whose constructor at record 806 states the motion, or omits its
+/// matrix.
+fn aligned(matrix_omitted: bool) -> Stated {
+    let located = |value| Located { value, offset: 0 };
+    let transform = if matrix_omitted {
+        SketchPlacementMatrix::IDENTITY
+    } else {
+        moved(1.0)
+    };
+    let scope = holding(DesignFeatureKind::Align, |payload| {
+        if let DesignScopePayloadMut::Align(stored) = payload {
+            *stored = Some(DesignAlignEnvelope {
+                form: DesignAlignForm::Compact,
+                first_reference: located(806),
+                source_code: located(7),
+                second_reference: located(100),
+                construction: None,
+                motion: Some(DesignMoveOperation {
+                    transform,
+                    transform_record_index: 806,
+                    form: DesignMoveForm::Form4,
+                    prefix: Some(DesignMovePrefix {
+                        references: std::array::from_fn(|_| DesignMoveReference::Null),
+                        codes: [0; 2],
+                        matrix_omitted,
+                        leading: None,
+                    }),
+                    ..DesignMoveOperation::default()
+                }),
+            });
+        }
+    });
+    Document::new([scope])
+        .groups([group(0, 100, &[101], BODIES)])
+        .stated()
+}
+
+#[test]
+fn an_align_states_the_motion_of_its_constructor_with_a_loss() {
+    let stated = aligned(false);
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureAlignMotionAssumed,
+        "constructor 806 "
+    ));
+    assert!(!stated.noted(F3dLossCode::FeatureAlignIdentityAssumed));
+    let transform = transformed(&stated);
+    assert_eq!(names(&transform.bodies), [101]);
+    assert_eq!(fixed_rows(&transform.transformation.steps[0]), MOVED);
+}
+
+#[test]
+fn an_align_without_a_matrix_is_read_as_no_motion_with_a_loss() {
+    let stated = aligned(true);
+    assert!(stated.noted(F3dLossCode::FeatureAlignMotionAssumed));
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureAlignIdentityAssumed,
+        "constructor 806 "
+    ));
+    let transform = transformed(&stated);
+    assert_eq!(names(&transform.bodies), [101]);
+    assert_eq!(
+        transform.transformation.resolved.unwrap().affine_rows(),
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]
+    );
+}
+
+#[test]
+fn the_body_groups_that_a_matrix_scale_does_not_list_are_named_in_a_loss() {
+    let two = cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap();
+    for (matrix_offset, assumed) in [(None, false), (Some(400), true)] {
+        let scope = holding(DesignFeatureKind::Scale, |payload| {
+            if let DesignScopePayloadMut::Scale(stored) = payload {
+                *stored = Some(DesignScaleOperation {
+                    body_group_record_index: 100,
+                    further_body_group_record_indices: Vec::new(),
+                    center_record_index: 120,
+                    center_position: None,
+                    factors: DesignScaleFactors::Uniform {
+                        factor: two,
+                        offset: 0,
+                    },
+                    matrix_offset,
+                });
+            }
+        });
+        let stated = Document::new([scope])
+            .groups([group(0, 100, &[101], BODIES), group(2, 110, &[111], BODIES)])
+            .stated();
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::FeatureScaleUnlistedGroupsAssumed,
+                "[110]"
+            ),
+            assumed
+        );
+        let transform = transformed(&stated);
+        assert_eq!(names(&transform.bodies), [101]);
+        let [TransformStep::Scale { factors, .. }] = transform.transformation.steps.as_slice()
+        else {
+            panic!("expected one scale")
+        };
+        assert_eq!(
+            factors,
+            &NonZeroReal::new(2.0).map(|factor| ScaleFactors::Uniform(Dimension::Literal(factor)))
+        );
+    }
+}
+
+#[test]
+fn a_replacement_reads_its_groups_beside_an_unread_prefix_word_and_identity() {
+    let cases = [
+        (
+            DesignReplaceFaceOperation {
+                flagged_prefix_word: Some(9),
+                ..replacement(true)
+            },
+            [true, false],
+        ),
+        (
+            DesignReplaceFaceOperation {
+                trailing_identity: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                ..replacement(true)
+            },
+            [false, true],
+        ),
+    ];
+    for (stored, [word, identity]) in cases {
+        let stated = replace(Some(stored));
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::ReplaceFaceFlaggedPrefixWordAssumed,
+                "prefix word 9 "
+            ),
+            word
+        );
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::ReplaceFaceIdentityAssumed,
+                "the trailing identity "
+            ),
+            identity
+        );
+        assert!(stated.complete());
+        let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
+            panic!("expected replaced faces")
+        };
+        assert_eq!(seeds(&replace.faces), (vec![101], true));
+        assert_eq!(names(&replace.replacement), [111]);
     }
 }

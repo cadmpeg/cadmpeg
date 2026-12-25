@@ -20,17 +20,7 @@ pub(crate) struct DesignInlineMesh {
 }
 
 impl crate::records::feature::scope::DesignParameterScope {
-    /// Whether this is a `Mesh` scope, which stores its mesh in its Design
-    /// stream.
     pub(crate) fn stores_inline_mesh(&self) -> bool {
         self.kind_name() == "Mesh"
     }
 }
-
-rewrite_native_record!(DesignInlineMesh, []; {
-    id,
-    scope_record_index,
-    record_index,
-    byte_offset,
-    tessellation_id
-});

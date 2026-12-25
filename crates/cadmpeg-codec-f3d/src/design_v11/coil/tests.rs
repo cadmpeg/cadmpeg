@@ -59,7 +59,6 @@ fn stored() -> DesignCoilScope {
     }
 }
 
-/// The parameters of every coil, in the order of `ROLES`.
 const ROLES: [(&str, Quantity, f64); 6] = [
     ("Diameter", Quantity::LENGTH, 20.0),
     ("SectionSize", Quantity::LENGTH, 2.0),
@@ -78,7 +77,6 @@ fn dimension<T>(role: &str) -> Dimension<T> {
     Dimension::Parameter(id(role))
 }
 
-/// A document of `stored` whose parameter `changed` has another value.
 fn document(stored: DesignCoilScope, changed: Option<(&str, f64)>) -> Document {
     let mut scope = scope(DesignFeatureKind::CoilPrimitive);
     if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
@@ -383,7 +381,6 @@ fn a_new_body_with_a_body_group_names_the_group() {
     assert_eq!(swept(&stated).output.boolean, Some(Boolean::NewBody));
 }
 
-/// The first feature of a design joins its bodies with an empty state.
 #[test]
 fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
     let mut coil = stored();
@@ -458,7 +455,6 @@ fn a_coil_support_names_its_one_registered_origin_plane() {
     use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 
-    // Each frame is given by the images of its x, y and z axes and its origin.
     let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let down = [0.0, 0.0, -1.0];
     let on_xy = ([x, y, z], [1.0, 2.0, 0.0]);
@@ -573,6 +569,54 @@ fn a_coil_support_names_its_one_registered_origin_plane() {
                 .any(|loss| loss.code == F3dLossCode::CoilSupportSelectionAssumed.kind()),
             expected.is_some_and(|(_, agrees)| !agrees)
         );
+    }
+}
+
+#[test]
+fn a_short_compact_coil_is_read_through_the_compact_lanes_with_a_loss() {
+    use crate::layout::{
+        coil_short_ten_reference_compact_scope as short, coil_ten_reference_compact_prologue as ten,
+    };
+    let coil = |length: Option<usize>| {
+        let mut coil = stored();
+        coil.operation = Some(RecordedValue {
+            value: DesignExtrudeOperation::NewBody,
+            offset: cadmpeg_core::decode::u64_from_index(ten::OPERATION),
+        });
+        let mut document = document(coil, None);
+        document.records.design_parameter_scopes[0]
+            .try_edit(|draft| {
+                draft.reference_members =
+                    crate::records::identity::ReferenceRun::unlocated((101..111).collect());
+                if let Some(length) = length {
+                    draft.paired_byte_offset =
+                        draft.byte_offset + cadmpeg_core::decode::u64_from_index(length);
+                }
+                draft.layout_fixture_frame();
+            })
+            .unwrap();
+        document.stated()
+    };
+    for (length, assumed) in [(None, false), (Some(short::LEN), true)] {
+        let stated = coil(length);
+        assert_eq!(
+            stated.noted(F3dLossCode::CoilShortControlsAssumed),
+            assumed,
+            "{length:?}"
+        );
+        assert!(stated.complete(), "{:?}", stated.losses);
+        assert_eq!(
+            section(&stated).0,
+            &SectionShape::Circle {
+                diameter: Some(dimension("SectionSize")),
+                inner_diameter: None,
+            }
+        );
+        assert_eq!(
+            swept(&stated).helix.hand,
+            Some(Dimension::Literal(Hand::Right))
+        );
+        assert_eq!(swept(&stated).output.boolean, Some(Boolean::NewBody));
     }
 }
 

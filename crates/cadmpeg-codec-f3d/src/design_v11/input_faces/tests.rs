@@ -299,7 +299,7 @@ mod validated {
     use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
     use cadmpeg_ir::design::ops::dressup::{Thread, ThreadSpec};
     use cadmpeg_ir::design::options::NativeOptions;
-    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::design::refs::{Member, RecordRef};
     use cadmpeg_ir::design::scope::DesignScope;
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::products::{ProductDefinition, Storage};
@@ -319,10 +319,6 @@ mod validated {
         feature
     }
 
-    /// A Base Feature followed by a Thread whose input pick carries the
-    /// surface witness of a cylinder face of the base body. The state after
-    /// the Base Feature stores that body when `stored`, and only its status
-    /// otherwise.
     fn document(stored: Option<bool>) -> (CadIr, Scope) {
         let (topology, body) = state(1);
         let base = FeatureId::mint("f3d:model:feature#base").unwrap();
@@ -484,5 +480,58 @@ mod validated {
         assert_eq!(findings, 0);
         assert!(picks(&ir)[0].resolved.is_none());
         assert_eq!(losses.len(), 1);
+    }
+
+    /// A state that removes a face of its base and adds it again holds the face
+    /// once, and the witness still selects it.
+    #[test]
+    fn a_face_that_a_state_removes_and_adds_again_counts_once() {
+        let (mut ir, _) = document(Some(true));
+        let body = ir.design.evaluations[0]
+            .content
+            .as_ref()
+            .unwrap()
+            .delta
+            .records
+            .bodies[0]
+            .id
+            .clone();
+        let mut again = ir.design.evaluations[0].clone();
+        again.id = EvaluationId::mint("f3d:eval:evaluation#again").unwrap();
+        let faces = std::mem::take(&mut again.content.as_mut().unwrap().delta.records.faces);
+        again.content = Some(StateContent {
+            base: StateBase::Evaluation(ir.design.evaluations[0].id.clone()),
+            delta: StateDelta {
+                removed: vec![RecordRef::Face(faces[0].id.clone())],
+                records: Topology {
+                    faces,
+                    ..Topology::default()
+                },
+                ..StateDelta::default()
+            },
+        });
+        ir.design.evaluations.push(again);
+
+        let mut states = FaceStates::new(&ir);
+        let state = states.resolve(1, &ResourceLimits::default()).unwrap();
+        assert_eq!(state.faces.len(), 1);
+        let mut pick = pick();
+        let mut losses = Vec::new();
+        let feature = FeatureId::mint("f3d:model:feature#thread").unwrap();
+        assert!(resolve_pick_indexed(
+            &mut pick,
+            Some(&state),
+            &[body],
+            &ir.tolerances,
+            &feature,
+            &mut losses,
+        ));
+        assert_eq!(
+            pick.resolved,
+            Some(vec![EntityRef::Face(
+                FaceId::mint("f3d:test:face#0").unwrap()
+            )])
+        );
+        assert!(losses.is_empty());
     }
 }

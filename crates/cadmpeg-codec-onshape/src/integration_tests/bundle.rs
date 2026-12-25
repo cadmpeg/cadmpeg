@@ -34,7 +34,6 @@ pub(super) fn changed(bytes: &[u8], mut edit: impl FnMut(&str, &mut Value)) -> V
     })
 }
 
-/// The design operation kind of each member of the root timeline, in order.
 pub(super) fn design_kinds(model: &Model) -> Vec<String> {
     use cadmpeg_ir::schema::ArenaRecord;
     let root = model
@@ -320,7 +319,6 @@ fn wrong_magic_schema_and_manifest_identity_are_refused() {
 
 #[test]
 fn consistency_flag_keeps_mixed_snapshots_and_legacy_v1() {
-    // The checked-in v1 fixtures predate the optional consistency/provenance fields.
     let legacy = fixture("revolve");
     let (original, _) = read(&legacy).unwrap();
     let consistent = changed(&legacy, |path, value| {
@@ -361,7 +359,6 @@ fn unsupported_sketch_constraints_keep_exact_curves_with_a_named_loss() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(design_kinds(&model), ["sketch", "revolve"]);
-    // Five source curves plus two point entities for the length constraint.
     assert_eq!(model.ir.design.sketch_entities.len(), 7);
     assert_eq!(model.ir.design.sketch_constraints.len(), 2);
     assert!(report.losses().iter().any(|loss| loss.code.as_deref()
@@ -586,15 +583,23 @@ fn rest_zero_defaults_and_empty_constraints_can_be_omitted() {
 
 #[test]
 fn unsupported_variants_and_unresolved_quantities_get_named_losses() {
-    for (field, expected) in [
-        ("radius", "radius"),
+    for (field, code, expected) in [
+        ("radius", "onshape/parameter.expression-text", "radius"),
         (
             "tangentPropagation",
+            "onshape/history.not-supported",
             "tangent propagation needs complete input vertices and endpoint tangents",
         ),
-        ("isVariable", "isVariable"),
-        ("deterministicIds", "deterministic"),
-        ("crossSection", "circular constant-radius"),
+        (
+            "deterministicIds",
+            "onshape/history.not-supported",
+            "deterministic",
+        ),
+        (
+            "crossSection",
+            "onshape/history.design-operation-unresolved",
+            "outside the circular edge form",
+        ),
     ] {
         let bytes = changed(&fixture("plate-fillet"), |path, value| {
             if path.ends_with("features.json") {
@@ -613,9 +618,10 @@ fn unsupported_variants_and_unresolved_quantities_get_named_losses() {
         });
         let (_, report) = read(&bytes).unwrap();
         assert!(
-            report.losses().iter().any(|loss| loss.code.as_deref()
-                == Some("onshape/history.not-supported")
-                && loss.detail.contains(expected)),
+            report
+                .losses()
+                .iter()
+                .any(|loss| loss.code.as_deref() == Some(code) && loss.detail.contains(expected)),
             "{field}: {:?}",
             report.losses()
         );
@@ -658,8 +664,6 @@ fn boolean_scopes_must_resolve_to_the_sole_rollback_body() {
     }
 }
 
-/// A plate-fillet bundle whose feature 2 is an extrude with a nonempty scope,
-/// and whose rollback state holds a second body.
 fn two_body_scope(operation: &str, scope: &[&str]) -> Vec<u8> {
     changed(&fixture("plate-fillet"), |path, value| {
         if path.ends_with("features.json") {
@@ -846,11 +850,11 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
     for (edit, reason) in [
         (
             json!({"parameterId": "standardTappedOrClearance", "value": {"standard": "ISO", "size": "M4", "type": "Pipe"}}),
-            "hole standard type is not supported yet",
+            "the hole standard is outside the clearance and tapped forms",
         ),
         (
             json!({"parameterId": "tipAngle", "expression": "200 deg"}),
-            "drill point angle is not supported yet",
+            "tipAngle is outside the drill-point range",
         ),
     ] {
         let bytes = changed(&fixture("hole-forms"), |path, value| {
@@ -867,7 +871,6 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
             report.losses()
         );
     }
-    // A flat-bottomed blind hole states a 180 degree tip.
     let bytes = changed(&fixture("hole-forms"), |path, value| {
         if path.ends_with("features.json") {
             let parameters = value["features"][5]["parameters"].as_array_mut().unwrap();
@@ -881,7 +884,6 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
     assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "flat");
 }
 
-/// Replace the parameters of feature `index` in the `hole-forms` fixture.
 fn hole_with(index: usize, drop: &[&str], add: &[Value]) -> Vec<u8> {
     changed(&fixture("hole-forms"), |path, value| {
         if path.ends_with("features.json") {
@@ -1909,7 +1911,6 @@ fn filtered_refusal(report: &Report, detail: &str) -> bool {
 
 #[test]
 fn an_island_inside_a_filtered_hole_keeps_the_extrude_native() {
-    // The island lies inside the hole circle, so it has two containing loops.
     let bytes = filtered_region_bytes(|value| {
         value["features"][0]["entities"]
             .as_array_mut()

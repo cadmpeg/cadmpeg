@@ -17,16 +17,12 @@ fn list(values: &[serde_json::Value]) -> serde_json::Value {
     cadmpeg_core::json!({"kind": "list", "value": values})
 }
 
-/// A document with a view `First` that stores `records` in one list, and a
-/// view `Second` that stores no list.
 fn document(name: &str, tag: &str, records: &str, count: usize) -> String {
     format!(
         r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="TechDraw::DrawViewPart" name="First"/><Object type="TechDraw::DrawViewPart" name="Second"/></Objects><ObjectData Count="2"><Object name="First"><Properties Count="1"><Property name="{name}" type="TechDraw::Property{tag}List"><{tag}List count="{count}">{records}</{tag}List></Property></Properties></Object><Object name="Second"><Properties Count="0"/></Object></ObjectData></Document>"#
     )
 }
 
-/// The curve count and the options of the view that stores the records, and
-/// the losses of the decode.
 fn decoded(document: &str) -> (usize, serde_json::Value, Vec<String>) {
     let result = decode_document(document).expect("a view with cosmetic records");
     assert_valid_document(result.ir());
@@ -152,7 +148,6 @@ fn a_cosmetic_vertex_is_options_of_its_view_and_a_loss() {
             "fcstd:CosmeticVertexes.Tag": list(&[literal("text", tag)])
         })
     );
-    // A point that is not finite keeps its stored text.
     let broken = VERTEX.replace(r#"<Point X="2""#, r#"<Point X="nan""#);
     let (_, options, _) = decoded(&document("CosmeticVertexes", "CosmeticVertex", &broken, 1));
     assert_eq!(

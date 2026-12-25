@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{group, names, Document};
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -87,7 +88,13 @@ fn fixed_surface_delete_faces_project_with_the_wide_prologue() {
         bytes.extend_from_slice(b"258");
         bytes.extend_from_slice(&77u32.to_le_bytes());
         let document = Document::new([parsed(&bytes)]).groups([face_group()]);
-        let FeatureOperation::DeleteFaces(delete) = document.stated().operation else {
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::SurfaceDeleteFaceWidePrologueAssumed),
+            count_offset == 128,
+            "{count_offset}"
+        );
+        let FeatureOperation::DeleteFaces(delete) = stated.operation else {
             panic!("expected a face deletion")
         };
         assert_eq!(names(&delete.faces), [200]);

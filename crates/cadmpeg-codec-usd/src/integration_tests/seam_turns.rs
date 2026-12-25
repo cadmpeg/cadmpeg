@@ -31,11 +31,8 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::UsdCodec;
 
-/// Relative agreement between measured and exact area or volume.
 const MEASURE_RATIO: f64 = 1e-6;
-/// Tolerance for exact `2π` knot span and matching seam control points.
 const SEAM_TOL: f64 = 1e-12;
-/// Tolerance for trim control points inside the written surface domain.
 const TRIM_SLACK: f64 = 1e-10;
 
 fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &str) -> T {
@@ -364,9 +361,6 @@ fn assert_periodic_nurbs_axis(read: &CadIr, face_index: usize, axis: usize, poin
     }
 }
 
-/// A solid of revolution from `z = 0` to `z = h` whose side face on `side`,
-/// of radius `r0` at the bottom and `r1` at the top, uses one seam edge
-/// twice, between two planar discs.
 fn seamed_solid(label: &str, side: SolvedSurfaceGeometry, [r0, r1]: [f64; 2], h: f64) -> CadIr {
     let slant = Vector3::new(r1 - r0, 0.0, h);
     let mut b = IrBuilder::new(BodyKind::Solid, label);
@@ -466,8 +460,6 @@ fn seamed_solid(label: &str, side: SolvedSurfaceGeometry, [r0, r1]: [f64; 2], h:
     b.finish()
 }
 
-/// `ir` read back, its `u` seam closed over one turn, with its area and
-/// volume.
 #[track_caller]
 fn measure_full_turn(ir: &CadIr) -> (f64, f64) {
     let read = round_trip_and_check(ir);
@@ -497,8 +489,6 @@ fn full_turn_cylinder_solid_with_seam_round_trips_and_measures() {
     assert_close(volume, PI * r * r * h, "cylinder volume");
 }
 
-/// A solid cone frustum with a seam edge round-trips with an exact `2π` `u`
-/// span, closed seam control points, and exact area and volume on read-back.
 #[test]
 fn full_turn_cone_frustum_solid_with_seam_round_trips_and_measures() {
     let (r0, r1, h): (f64, f64, f64) = (2.0, 6.0, 8.0);
@@ -522,9 +512,6 @@ fn full_turn_cone_frustum_solid_with_seam_round_trips_and_measures() {
     assert_close(volume, want_vol, "cone volume");
 }
 
-/// A full solid torus with `u` and `v` seam edges and a torus elbow sheet with
-/// partial `u` and full `v` round-trip cleanly and measure exact area and
-/// volume.
 #[test]
 fn full_torus_and_elbow_with_seams_round_trip_and_measure() {
     let (major, minor) = (10.0, 2.0);
@@ -614,7 +601,6 @@ fn full_torus_and_elbow_with_seams_round_trip_and_measure() {
         "torus volume",
     );
 
-    // Torus elbow: u in [0, π/2] (partial), v in [0, 2π] (full turn with seam).
     let mut elbow = IrBuilder::new(BodyKind::Sheet, "Elbow");
     elbow.vertex("a", Point3::new(major + minor, 0.0, 0.0));
     elbow.vertex("b", Point3::new(0.0, major + minor, 0.0));
@@ -723,8 +709,6 @@ fn full_torus_and_elbow_with_seams_round_trip_and_measure() {
     assert_close(elbow_area, PI * PI * major * minor, "elbow area");
 }
 
-/// A partial-turn cylinder patch keeps `BOX_MARGIN` on `u` and measures exact
-/// area on read-back.
 #[test]
 fn partial_turn_cylinder_keeps_margin_and_measures() {
     let (r, h) = (3.0, 5.0);

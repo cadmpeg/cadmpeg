@@ -2,7 +2,7 @@
 //! The default color and size of the lines and points of a view provider.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
@@ -13,6 +13,7 @@ use super::plan::{
 };
 use super::push_gui_appearance_loss;
 use super::shape_index::GuiLookups;
+use super::subelements::Subelement;
 use crate::loss::FreecadLossCode;
 
 #[derive(Clone, Copy)]
@@ -42,7 +43,6 @@ impl PrimitiveSize {
 pub(super) struct PrimitiveAppearanceSource<'a> {
     pub(super) provider_name: &'a str,
     pub(super) object_id: &'a str,
-    /// Absent where the provider stores a size and no color.
     pub(super) base_color: Option<Color>,
     pub(super) style: PrimitiveStyle,
     pub(super) payload_ids: &'a [&'a str],
@@ -64,27 +64,12 @@ pub(super) fn transfer_primitive_appearance(
         payload_ids,
         provenance,
     } = source;
-    let topology = &lookups.topology;
-    let mut targets = Vec::new();
-    match style {
-        PrimitiveStyle::Line(_) => {
-            for index in topology.edges.under(payload_ids) {
-                targets.push(AppearanceTarget::Edge(ir.geometry.edges[index].id.clone()));
-            }
-        }
-        PrimitiveStyle::Point(_) => {
-            for index in topology.vertices.under(payload_ids) {
-                targets.push(AppearanceTarget::Vertex(
-                    ir.geometry.vertices[index].id.clone(),
-                ));
-            }
-        }
-    }
     let kind = match style {
-        PrimitiveStyle::Line(_) => "Edge",
-        PrimitiveStyle::Point(_) => "Vertex",
+        PrimitiveStyle::Line(_) => Subelement::Edge,
+        PrimitiveStyle::Point(_) => Subelement::Vertex,
     };
-    if targets.is_empty() && lookups.unbound_count(object_id, kind) == 0 {
+    let targets = kind.index(&lookups.topology).under(payload_ids);
+    if targets.is_empty() && lookups.unbound_count(object_id, kind.name()) == 0 {
         return Ok(());
     }
     let provider_key = provider_identity_key(provider_name);
@@ -136,17 +121,11 @@ pub(super) fn transfer_primitive_appearance(
             .unwrap_or_default(),
         ..Appearance::new(appearance_id.clone())
     });
-    for (index, target) in targets.into_iter().enumerate() {
-        plan.bindings.push(AppearanceBinding {
-            source_entity_id: Some(object_id.to_owned()),
-            ..AppearanceBinding::new(
-                binding_id(format_args!(
-                    "fcstd:appearance:binding#{binding_key}:{provider_key}:{index}"
-                ))?,
-                target,
-                appearance_id.clone(),
-            )
-        });
+    for (index, position) in targets.into_iter().enumerate() {
+        let id = binding_id(format_args!(
+            "fcstd:appearance:binding#{binding_key}:{provider_key}:{index}"
+        ))?;
+        plan.bind(id, kind.target(ir, position), &appearance_id, object_id);
     }
     Ok(())
 }

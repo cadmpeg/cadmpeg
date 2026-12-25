@@ -10,6 +10,7 @@ use crate::test_support::test_b5::finite;
 use crate::test_support::test_b5::finite_lane;
 use crate::test_support::test_b5::finite_pair;
 use crate::test_support::test_e5::affine_support;
+use crate::test_support::test_geometry::{self};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
@@ -69,7 +70,6 @@ fn e5_native_uv_endpoints_evaluate_a_linear_nurbs_pcurve() {
 
 #[test]
 fn e5_vertices_derive_from_line_pcurve_bounds_on_a_plane() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
     let topology = E5Topology {
         bodies: Vec::new(),
@@ -133,14 +133,7 @@ fn e5_vertices_derive_from_line_pcurve_bounds_on_a_plane() {
     let surface = E5Surface {
         pos: 0,
         record_id: 100,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane fixture"),
-        )),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -312,7 +305,6 @@ fn one_pass_refuses_every_face_whose_pcurve_has_no_position() {
     for record_id in [3, 5] {
         let mut face = topology.faces[0].clone();
         face.record_id = record_id;
-        // No record has the identity of this p-curve.
         face.loops[0].members = e5_loop_members(&[90 + record_id], &[10], &[false]);
         topology.faces.push(face);
     }
@@ -453,7 +445,6 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
             }],
         });
     };
-    // Face 1 (bad, y=0) vs face 2 (y=5): tie refuses both symmetrically.
     add_face(&mut topology, 2, 11, 21, [32, 33], 5.0);
     let carriers = super::super::E5Carriers::new(&[], vec![xy_plane()]);
     let tie = crate::test_support::with_service_context(|ctx| {
@@ -472,7 +463,6 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
         ))
     );
 
-    // Adding face 3 (y=5) makes faces 2 and 3 a strict majority, refusing only face 1.
     add_face(&mut topology, 3, 12, 22, [34, 35], 5.0);
     let majority = crate::test_support::with_service_context(|ctx| {
         super::super::derive_e5_vertices(
@@ -492,19 +482,11 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
 }
 
 fn xy_plane() -> E5Surface {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
     E5Surface {
         pos: 0,
         record_id: 100,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane fixture"),
-        )),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,
@@ -599,7 +581,6 @@ fn e5_plane_carrier_keeps_the_stored_frame() {
     assert_eq!([uv.u, uv.v], [2.0, 3.0]);
 }
 
-/// A result reads its loops again after each refused face, up to a limit.
 #[test]
 fn a_refused_face_charges_one_more_reading_of_the_loops() {
     use super::super::{place_e5_vertices, E5Carriers, MEMBER_REREADS_FLOOR};

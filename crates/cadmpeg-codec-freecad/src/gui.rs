@@ -13,6 +13,7 @@ pub(crate) mod property_value;
 mod schema;
 mod shape_appearance;
 pub(crate) mod shape_index;
+mod subelements;
 mod techdraw;
 mod tip_colors;
 mod topology_colors;
@@ -22,7 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
@@ -50,7 +51,8 @@ use primitive_style::{
 use schema::Admission as GuiSchemaAdmission;
 use shape_appearance::transfer_shape_appearances;
 use shape_index::{bodies_under, unbound_topology, GuiLookups, ShapeIndex, TopologyIndex};
-use topology_colors::{transfer_topology_colors, TopologyColorKind, TopologyColorRequest};
+use subelements::Subelement;
+use topology_colors::{transfer_topology_colors, TopologyColorRequest};
 
 pub(crate) use tip_colors::compared_shape_entries;
 
@@ -60,18 +62,15 @@ pub(crate) struct Graph {
     pub(crate) providers: Vec<GuiViewProviderRecord>,
     pub(crate) properties: Vec<GuiPropertyRecord>,
     pub(crate) losses: Vec<LossNote>,
-    /// `GuiDocument.xml` given up whole, for the caller to commit.
     pub(crate) given_up: Option<GivenUpPart>,
 }
 
 pub(crate) struct GuiSources<'a, 'b> {
     pub(crate) entries: &'a BTreeMap<String, View<'b>>,
-    /// The entries of [`compared_shape_entries`] that `entries` does not hold.
     pub(crate) shapes: &'a BTreeMap<String, Vec<u8>>,
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
     pub(crate) payloads: &'a [ShapePayloadMeta],
-    /// Shape properties skipped with their stored states.
     pub(crate) discarded: &'a [&'a PropertyRecord],
     pub(crate) topology_occurrences: &'a [TopologyOccurrence],
     pub(crate) requires_alpha_conversion: bool,
@@ -83,8 +82,6 @@ pub(crate) fn transfer(
     bytes: &[u8],
     sources: &GuiSources<'_, '_>,
 ) -> Result<Graph, CodecError> {
-    // These errors arise before the transfer changes `ir`: the entry is not
-    // UTF-8 XML, or it passes a bound of the XML reader.
     match transfer_xml(ctx, ir, bytes, sources) {
         Err(error @ (CodecError::Malformed(_) | CodecError::Truncated { .. })) => {
             source_only_graph(ctx, bytes, None, Cause::Unreadable, error)
@@ -96,9 +93,6 @@ pub(crate) fn transfer(
     }
 }
 
-/// The graph of a `GuiDocument.xml` the decoder could not read: one
-/// document record with no state, and the entry given up as a part for
-/// `cause`.
 fn source_only_graph(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -432,7 +426,7 @@ fn transfer_schema_one(
                     provider_start,
                     object_id,
                     entry_name: file,
-                    kind: TopologyColorKind::Face,
+                    kind: Subelement::Face,
                     provenance: property_provenance("DiffuseColor", "App::PropertyColorList"),
                 },
                 sources,
@@ -496,7 +490,7 @@ fn transfer_schema_one(
                     provider_start,
                     object_id,
                     entry_name: file,
-                    kind: TopologyColorKind::Edge,
+                    kind: Subelement::Edge,
                     provenance: property_provenance("LineColorArray", "App::PropertyColorList"),
                 },
                 sources,
@@ -546,7 +540,7 @@ fn transfer_schema_one(
                     provider_start,
                     object_id,
                     entry_name: file,
-                    kind: TopologyColorKind::Vertex,
+                    kind: Subelement::Vertex,
                     provenance: property_provenance("PointColorArray", "App::PropertyColorList"),
                 },
                 sources,
@@ -593,16 +587,10 @@ fn transfer_schema_one(
             )
         });
         for (index, body) in body_ids.into_iter().enumerate() {
-            plan.bindings.push(AppearanceBinding {
-                source_entity_id: Some(object_id.to_owned()),
-                ..AppearanceBinding::new(
-                    binding_id(format_args!(
-                        "fcstd:appearance:binding#{provider_key}:{index}"
-                    ))?,
-                    AppearanceTarget::Body(body.clone()),
-                    appearance_id.clone(),
-                )
-            });
+            let id = binding_id(format_args!(
+                "fcstd:appearance:binding#{provider_key}:{index}"
+            ))?;
+            plan.bind(id, AppearanceTarget::Body(body), &appearance_id, object_id);
         }
     }
     let mut graph = Graph {
@@ -640,7 +628,6 @@ fn transfer_schema_one(
     Ok((graph, plan))
 }
 
-/// The provenance of a stored view-provider property.
 fn property_record_provenance(property: &GuiPropertyRecord) -> SourceProvenance {
     SourceProvenance::in_stream(
         "fcstd",

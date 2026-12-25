@@ -53,8 +53,6 @@ pub(in super::super) fn admitted_feature_recipe(
     }
 }
 
-/// The section-sweep recipe that every `AllFeatur` row of the feature states
-/// through its feature form.
 fn row_form_recipe(
     scan: &ContainerScan,
     feature_id: u32,
@@ -165,12 +163,12 @@ pub(in super::super) fn feature_is_first_material_operation(
     scan: &ContainerScan,
     feature_id: u32,
 ) -> bool {
+    let classes = FeatureSchemaClasses::new(scan);
     let mut target_offset = None;
     let mut earliest_other_offset: Option<usize> = None;
     for operation in &scan.features.operations {
         let candidate = operation.feature_id;
-        let Some(operation) = current_feature_operation(&scan.features.operations, candidate)
-        else {
+        let Some(operation) = classes.operations.get(candidate) else {
             continue;
         };
         let recipe_is_material = operation.recipe.resolved().is_some_and(|recipe| {
@@ -182,7 +180,7 @@ pub(in super::super) fn feature_is_first_material_operation(
         });
         if !recipe_is_material
             && !matches!(
-                feature_schema_class(scan, candidate),
+                classes.get(candidate),
                 Some(SchemaClass::Cut | SchemaClass::Protrusion)
             )
         {
@@ -245,40 +243,11 @@ pub(in super::super) fn current_feature_operation(
     matches.next().is_none().then_some(operation)
 }
 
-pub(in super::super) fn feature_schema_class(
-    scan: &ContainerScan,
-    feature_id: u32,
-) -> Option<SchemaClass> {
-    resolved_feature_schema_class_from_classes(
-        &scan.features.operations,
-        scan.features
-            .rows
-            .iter()
-            .chain(scan.features.depdb_recipe_rows.iter())
-            .filter(|row| row.feature_id == feature_id)
-            .filter_map(|row| row.root_schema_class),
-        feature_id,
-    )
-    .or_else(|| {
-        if matches!(
-            current_feature_operation(&scan.features.operations, feature_id)
-                .and_then(crate::feature::operations::FeatureOperation::root_schema_class),
-            Some(SchemaClass::Cut | SchemaClass::Protrusion)
-        ) {
-            return None;
-        }
-        scan.features
-            .legacy_rounds
-            .iter()
-            .any(|round| round.feature_id == feature_id)
-            .then_some(SchemaClass::Round)
-    })
-}
-
 /// The feature schema classes of a scan, indexed once.
 ///
-/// [`FeatureSchemaClasses::get`] returns what `feature_schema_class` returns,
-/// without scanning the operations and feature rows per lookup.
+/// The class of a feature comes from its one current operation, then from its
+/// rows when they agree, then from a legacy round. A feature whose operation
+/// and rows state different material classes has none.
 pub(in super::super) struct FeatureSchemaClasses<'a> {
     operations: UniqueById<'a, crate::feature::operations::FeatureOperation>,
     /// `None` marks a feature whose rows state two different classes.
@@ -342,27 +311,6 @@ impl<'a> FeatureSchemaClasses<'a> {
                 .then_some(SchemaClass::Round)
         })
     }
-}
-
-pub(in super::super) fn resolved_feature_schema_class_from_classes(
-    operations: &[crate::feature::operations::FeatureOperation],
-    classes: impl IntoIterator<Item = SchemaClass>,
-    feature_id: u32,
-) -> Option<SchemaClass> {
-    let operation_class = current_feature_operation(operations, feature_id)
-        .and_then(crate::feature::operations::FeatureOperation::root_schema_class);
-    let mut row_class = RowClass::Missing;
-    for class in classes {
-        row_class = match row_class {
-            RowClass::Missing => RowClass::Known(class),
-            RowClass::Known(previous) if previous == class => RowClass::Known(class),
-            _ => RowClass::Conflicting,
-        };
-    }
-    if material_schema_disagreement(operation_class, row_class) {
-        return None;
-    }
-    operation_class.or_else(|| row_class.class())
 }
 
 pub(in super::super) fn feature_row_schema_classes(

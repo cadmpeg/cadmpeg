@@ -5,7 +5,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
 
 use crate::ids::Identity;
 
@@ -131,7 +133,64 @@ struct AssetWire {
     native_ref: Option<Identity>,
 }
 
+/// The media type that the extension of the image file `name` states.
+#[must_use]
+pub fn image_media_type(name: &str) -> Option<&'static str> {
+    let (_, extension) = name.rsplit_once('.')?;
+    [
+        ("png", "image/png"),
+        ("jpg", "image/jpeg"),
+        ("jpeg", "image/jpeg"),
+        ("gif", "image/gif"),
+        ("bmp", "image/bmp"),
+        ("tif", "image/tiff"),
+        ("tiff", "image/tiff"),
+        ("svg", "image/svg+xml"),
+        ("webp", "image/webp"),
+        ("tga", "image/x-tga"),
+        ("exr", "image/x-exr"),
+        ("hdr", "image/vnd.radiance"),
+        ("dds", "image/vnd-ms.dds"),
+        ("ktx2", "image/ktx2"),
+    ]
+    .into_iter()
+    .find_map(|(known, media_type)| extension.eq_ignore_ascii_case(known).then_some(media_type))
+}
+
 impl Asset {
+    /// The asset that holds a copy of `bytes`, or `None` for empty bytes. The
+    /// copy counts against the retained bytes of `ctx` as `operation`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a copy above the limit of `ctx`, and a blank `name` or
+    /// `media_type`.
+    pub fn embed(
+        ctx: &DecodeContext<'_>,
+        operation: &'static str,
+        id: AssetId,
+        name: Option<&str>,
+        media_type: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<Option<Self>, CodecError> {
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        ctx.retain_bytes(u64_from_index(bytes.len()), operation)?;
+        let Some(data) = AssetData::new(bytes.to_vec()) else {
+            return Ok(None);
+        };
+        Self::try_new(
+            id,
+            name.map(str::to_owned),
+            media_type.map(str::to_owned),
+            AssetContent::Embedded { data },
+            None,
+        )
+        .map(Some)
+        .map_err(CodecError::Malformed)
+    }
+
     /// Construct an asset with nonempty optional metadata.
     pub fn try_new(
         id: AssetId,
@@ -213,6 +272,48 @@ mod tests {
     }
 
     #[test]
+    fn an_embedded_copy_is_charged_and_empty_bytes_give_no_asset() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+
+        let id = || AssetId::mint("test:assets:asset#embedded").unwrap();
+        for (limit, admitted) in [(3, true), (2, false)] {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_retained_bytes = limit;
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            assert_eq!(
+                Asset::embed(&ctx, "retain a test image", id(), None, None, b"").unwrap(),
+                None
+            );
+            let copy = Asset::embed(
+                &ctx,
+                "retain a test image",
+                id(),
+                Some("a.PNG"),
+                super::image_media_type("a.PNG"),
+                b"PNG",
+            );
+            if admitted {
+                let asset = copy.unwrap().unwrap();
+                assert_eq!(asset.media_type.unwrap().as_str(), "image/png");
+                assert_eq!(
+                    asset.content,
+                    AssetContent::Embedded {
+                        data: AssetData::new(b"PNG".to_vec()).unwrap()
+                    }
+                );
+            } else {
+                assert!(matches!(
+                    copy,
+                    Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+                        if limit.dimension == ResourceDimension::RetainedBytes
+                            && limit.operation == "retain a test image"
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn asset_admission_rejects_empty_content_and_metadata() {
         assert!(AssetData::new(Vec::new()).is_none());
         for (field, content) in [
@@ -261,7 +362,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_asset_wire_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_asset_wire_media_type, String, "media_type");

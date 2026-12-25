@@ -398,7 +398,6 @@ fn mesh_texture_file_derives_basename_and_offset_without_wire_changes() {
         "filename": "é😀.png", "filename_offset": 225,
         "archive_entry_name": "Textures/é😀.png", "asset": "test:model:asset#texture"
     });
-    // The basename has seven UTF-16 code units, including the surrogate pair.
     let table = parse(wire.clone()).unwrap();
     let resource = &table.resources()[0];
     assert_eq!(resource.file.filename(), "é😀.png");
@@ -412,6 +411,19 @@ fn mesh_texture_file_derives_basename_and_offset_without_wire_changes() {
             "other.png".into()
         };
         assert!(parse(bad).is_err());
+    }
+    let mut missing = wire.clone();
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("archive_entry_name");
+    let table = parse(missing.clone()).unwrap();
+    assert_eq!(table.resources()[0].file.archive_entry_name(), None);
+    assert_eq!(json::to_value(&table.into_wire().3[0]).unwrap(), missing);
+    for path in ["C:\\folder\\a.png", "/folder/a.png", " "] {
+        let mut stored = missing.clone();
+        stored["filename"] = path.into();
+        assert!(parse(stored).is_err(), "{path}");
     }
     let mut bad = wire.clone();
     bad["filename_record"]["frame_length"] = 38.into();

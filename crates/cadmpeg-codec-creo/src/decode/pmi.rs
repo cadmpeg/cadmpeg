@@ -189,7 +189,6 @@ pub(super) fn transfer(
         let first_key = format!("{owner_type}:{owner}");
         match owners.get(&(owner, owner_type)) {
             Some(Some(_)) => {}
-            // More than one annotation element claims the owner.
             Some(None) | None => {
                 unformed.push(pmi_record(&first_key));
                 continue;
@@ -291,8 +290,6 @@ pub(super) fn transfer(
                 unformed.push(pmi_record(&second_key));
             }
         }
-        // A decoration attribute of another value type is a partial fact
-        // of a tolerance that transferred.
         unresolved += usize::from(tolerance.invalid_decoration && !semantics.is_empty());
         if let Some((text, offset)) = tolerance.text_below.filter(|(text, _)| !text.is_empty()) {
             match std::str::from_utf8(text) {
@@ -326,8 +323,6 @@ pub(super) fn transfer(
                         source_settings: NativeOptions::new(),
                     });
                 }
-                // The frame text annotates tolerances, none of which
-                // transferred, or is not UTF-8.
                 _ => unformed.push(pmi_record(format_args!("{first_key}:text-below"))),
             }
         }
@@ -419,16 +414,10 @@ pub(super) fn transfer(
     Ok(targets::dimension_targets_by_slot(&dimension_targets))
 }
 
-/// The id a PMI record of `key` takes in the document.
 fn pmi_record(key: impl std::fmt::Display) -> String {
     format!("creo:annotation:pmi#{key}")
 }
 
-/// Gives up `part`, an extent of the `neutral` section, as a part of `kind`.
-/// The passthrough record of the section retains its bytes, so the part
-/// keeps only their length and digest and its stub links to that record.
-/// Each such part breaks the attribute-table grammar or names no owner, so
-/// it is unreadable.
 fn give_up_neutral(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -542,8 +531,6 @@ fn datum_field(name: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-/// The datum system of one tolerance segment, or that its tolerance names a
-/// datum that is not read.
 type SegmentDatums = (Option<PmiId>, Option<Unstated>);
 
 fn datum_system(

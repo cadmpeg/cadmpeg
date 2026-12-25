@@ -50,7 +50,6 @@ impl From<cadmpeg_core::CodecError> for ScalingError {
         Self::Resource(error)
     }
 }
-/// The scaled carrier, or the refusal that stopped its scaling.
 fn settled<T>(
     scaled: T,
     outcome: Result<(), ScalingError>,
@@ -62,7 +61,6 @@ fn settled<T>(
     }
 }
 
-/// `point` times `scale`, refused with `field` when a coordinate overflows.
 fn scaled_point(
     point: FinitePoint3,
     scale: PositiveReal,
@@ -71,8 +69,6 @@ fn scaled_point(
     point.scaled(scale).ok_or(ScaleRefusal::Field(field))
 }
 
-/// `length` times `scale`, refused with `field` when the product overflows or
-/// rounds to zero.
 fn scaled_positive(
     length: PositiveLength,
     scale: PositiveReal,
@@ -81,8 +77,6 @@ fn scaled_positive(
     PositiveLength::new(length.get() * scale.get()).ok_or(ScaleRefusal::Field(field))
 }
 
-/// `length` times `scale`, refused with `field` when the product overflows or
-/// rounds to zero.
 fn scaled_nonzero(
     length: NonZeroLength,
     scale: PositiveReal,
@@ -450,8 +444,6 @@ fn scale_nurbs_surface(value: &mut NurbsSurface, scale: PositiveReal) -> Result<
     Ok(())
 }
 
-// Keep the recursive placement walk separate from the carrier match. Its
-// analytic construction temporaries otherwise occupy every recursive frame.
 impl PlacedCurve {
     fn scale_in_place(
         &mut self,

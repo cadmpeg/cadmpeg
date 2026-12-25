@@ -6,8 +6,6 @@ use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignSweepConstruction;
 use crate::records::feature::scope::DesignSweepScope;
 
-/// `scope` with the ordered references `records`, where the groups at
-/// `unclosed` do not close.
 pub(in crate::design_v11) fn with_unclosed(
     scope: DesignParameterScope,
     records: &[u32],
@@ -44,8 +42,6 @@ fn an_operation_keeps_the_groups_that_close_and_names_the_others_once() {
     }
 }
 
-/// A sweep of the groups `roles`, each with one member after it, and of a
-/// group at 90 that does not close and is the reference at `place`.
 fn sweep(
     operation: DesignExtrudeOperation,
     roles: &[DesignOperandRole],
@@ -102,8 +98,6 @@ fn a_guide_rail_does_not_take_the_place_of_an_unclosed_path_group() {
         assert_eq!(sweep.guides.len(), 1);
         assert_eq!(names(&sweep.guides[0].path).len(), 1);
     }
-    // The group that does not close follows the path, or it can be the profile
-    // or the body group.
     for (operation, roles, place) in [
         (NewBody, &[PROFILE, PATH][..], 4),
         (NewBody, &[PATH][..], 0),

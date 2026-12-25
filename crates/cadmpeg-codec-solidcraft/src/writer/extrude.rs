@@ -52,7 +52,8 @@ pub(super) fn record(
     }
     let (sketch, sketch_id, profiles) = profile(ir, lineage, &extrude.profile, extrude.loops)?;
     let operation = operation(extrude.output.boolean.as_ref())?;
-    let Some(Dimension::Literal(reversed)) = extrude.normal_reversal() else {
+    let normal = super::sketch::fixed_normal(sketch);
+    let Some(Dimension::Literal(reversed)) = extrude.normal_reversal(normal) else {
         return Err(refuse("has an unsupported direction"));
     };
     let side = |against| if against { "negative" } else { "positive" };
@@ -207,6 +208,14 @@ pub(super) fn record(
             .body
             .is_none()
             .then(|| feature.id.to_string()),
+    ));
+    losses.extend(value_unwritable(
+        "SolidCraft",
+        "writes the sketch normal in place of the unread reference of a direction",
+        extrude
+            .direction_inputs()
+            .iter()
+            .map(|_| feature.id.to_string()),
     ));
     drop(losses);
     Ok(result)

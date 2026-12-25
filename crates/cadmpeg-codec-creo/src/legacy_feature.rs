@@ -12,23 +12,16 @@ const ROUND_SCHEMA_CLASS: i32 = 913;
 const DIMENSION_TYPE: i32 = 8;
 const ROUND_DIMENSION_KIND: i32 = 3;
 
-/// A legacy feature record whose schema class identifies a round operation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LegacyRoundFeature {
-    /// Feature identifier from the direct feature node's id field.
     pub(crate) feature_id: u32,
-    /// Radius state joined from `Sld_FullData.dim_array`.
     pub(crate) radius: RoundDimensionRadius,
-    /// Feature-owned visible curve identities when their rows are unique.
     pub(crate) edge_ids: Option<Vec<u32>>,
-    /// Byte offset of the feature node.
     pub(crate) offset: usize,
 }
 
-/// Legacy feature joins needed by the neutral feature transfer.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct LegacyFeatureScan {
-    /// Unique legacy round feature records.
     pub(crate) rounds: Vec<LegacyRoundFeature>,
 }
 
@@ -86,7 +79,6 @@ impl<'a> Index<'a> {
     }
 }
 
-/// Decode feature-owned round records from one legacy persistence graph.
 pub(crate) fn scan(
     persistence: &Persistence,
     topology_rows: &[CurveTopologyRow],

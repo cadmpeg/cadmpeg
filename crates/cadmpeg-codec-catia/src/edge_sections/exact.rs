@@ -13,44 +13,30 @@ use cadmpeg_ir::eval::{
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use super::fit::{SectionPoint, Sides};
 
-/// Largest distance, in millimetres, between an exact curve and its sides.
 const EXACT_MM: f64 = 1.0e-5;
-/// Largest distance, in millimetres, between a surface isoline that is the
-/// contact curve of a blend and the other side.
 const CONTACT_MM: f64 = 1.0e-2;
-/// Largest distance, in millimetres, between a curve and the points it passes.
 const PASSED_MM: f64 = 2.0e-3;
-/// Sine of the angle between two parallel directions.
 const PARALLEL_SINE: f64 = 1.0e-6;
-/// Largest distance, in millimetres, between coincident axes.
 const COAXIAL_MM: f64 = 1.0e-4;
-/// Largest distance, in millimetres, of a planar section from its plane.
 const PLANAR_MM: f64 = 1.0e-6;
-/// Points that measure a curve.
 const MEASURES: usize = 9;
-/// Cosine of the largest turn of one rational quadratic span.
 const LARGEST_TURN_COSINE: f64 = -0.5;
 
-/// A curve with an interval of its parameter.
 type Arc = (SolvedCurveGeometry, [f64; 2]);
-/// The fixed parameter and the running parameter of an isoline.
 type Lanes = fn(Point2) -> [f64; 2];
 
-/// A curve with the interval between the ends of the edge.
 pub(super) struct Section {
     pub(super) curve: SolvedCurveGeometry,
     pub(super) range: [f64; 2],
-    /// The largest measured distance to each side and to the vertices.
     pub(super) distance: f64,
 }
 
-/// The exact curve of the section through `track`, whose first and last points
-/// are the section points at `ends`.
 pub(super) fn section(
     sides: &Sides<'_, '_, '_, '_>,
     track: &[SectionPoint],
@@ -92,7 +78,6 @@ pub(super) fn section(
     Ok(None)
 }
 
-/// The line through `track`, whose points are the section points at `ends`.
 pub(super) fn straight(
     sides: &Sides<'_, '_, '_, '_>,
     track: &[SectionPoint],
@@ -105,9 +90,6 @@ pub(super) fn straight(
     }
 }
 
-/// The border of a NURBS side that passes both `ends` and is nearest to the
-/// other sides. A foot search has no answer where a border collapses to a
-/// point, so the ends are found on the border itself.
 pub(super) fn border(
     sides: &Sides<'_, '_, '_, '_>,
     ends: [Point3; 2],
@@ -169,7 +151,6 @@ pub(super) fn border(
     Ok(nearest)
 }
 
-/// The distinct parameters at which `curve` passes `ends`.
 fn passes(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -196,7 +177,6 @@ fn passes(
     Ok((parameters[0] != parameters[1]).then_some(parameters))
 }
 
-/// The candidate with its distance to the sides, when that is within `limit`.
 fn measured(
     sides: &Sides<'_, '_, '_, '_>,
     curve: SolvedCurveGeometry,
@@ -262,7 +242,6 @@ fn line(points: &[Point3]) -> Option<Arc> {
     ))
 }
 
-/// What fixes the axis of a surface of revolution.
 #[derive(Clone, Copy)]
 enum Axis {
     Line(Point3, Vector3),
@@ -312,7 +291,6 @@ impl Axis {
     }
 }
 
-/// The circle of two surfaces of revolution about one axis.
 fn common_axis_circle(solved: &[&SolvedSurfaceGeometry], points: &[Point3]) -> Option<Arc> {
     let [first, second] = solved else {
         return None;
@@ -348,9 +326,6 @@ fn common_axis_circle(solved: &[&SolvedSurfaceGeometry], points: &[Point3]) -> O
     Some((SolvedCurveGeometry::Circle(circle), [0.0, sweep.abs()]))
 }
 
-/// The turn of an angle along `points`, whose steps are at most a half turn. The
-/// points do not say the direction of a step of exactly a half turn. It counts as
-/// positive, so two such steps make a full circle.
 fn sweep(points: &[Point3], angle: impl Fn(Point3) -> f64) -> Option<f64> {
     let mut total = 0.0;
     for pair in points.windows(2) {
@@ -360,8 +335,6 @@ fn sweep(points: &[Point3], angle: impl Fn(Point3) -> f64) -> Option<f64> {
     (total != 0.0 && total.abs() <= TAU + EXACT_MM).then_some(total)
 }
 
-/// The plane that holds the section: a planar side, or the plane through the
-/// section points where they are coplanar.
 fn section_plane(
     solved: &[&SolvedSurfaceGeometry],
     track: &[SectionPoint],
@@ -375,20 +348,9 @@ fn section_plane(
     if track.iter().any(|at| at.contact) {
         return None;
     }
-    let first = *points.first()?;
-    let far = points
-        .iter()
-        .map(|point| point.vector_from(first))
-        .max_by(|a, b| a.norm().total_cmp(&b.norm()))?;
-    let normal = points
-        .iter()
-        .map(|point| far.cross(point.vector_from(first)))
-        .max_by(|a, b| a.norm().total_cmp(&b.norm()))?
-        .unit()?;
-    points
-        .iter()
-        .all(|point| point.vector_from(first).dot(normal).abs() <= PLANAR_MM)
-        .then_some((first, normal))
+    PointPlane::through(points)
+        .filter(|plane| plane.gap <= PLANAR_MM)
+        .map(|plane| (plane.origin, plane.normal))
 }
 
 fn cylinder_ellipse(
@@ -428,7 +390,6 @@ fn cylinder_ellipse(
     Some((SolvedCurveGeometry::Ellipse(ellipse), range))
 }
 
-/// The planar section of a cone as one rational quadratic span.
 fn cone_conic(
     solved: &[&SolvedSurfaceGeometry],
     track: &[SectionPoint],
@@ -464,7 +425,6 @@ fn cone_conic(
     if leaving.dot(arriving) <= LARGEST_TURN_COSINE {
         return None;
     }
-    // The end tangents meet at the middle pole.
     let turn = leaving.cross(arriving).dot(normal);
     if turn.abs() <= PARALLEL_SINE {
         return None;
@@ -502,7 +462,6 @@ fn cone_conic(
     Some((SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]))
 }
 
-/// The isoline of a NURBS side that passes the section points.
 fn isoline(
     sides: &Sides<'_, '_, '_, '_>,
     side: usize,

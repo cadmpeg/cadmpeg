@@ -18,8 +18,6 @@ use crate::design::body::{
 use crate::records::entity_header::DESIGN_MODULE_BODY;
 use crate::test_support::lp_utf16;
 
-/// One model blob: its archive basename, its bytes, and the selector of the
-/// body the Design body map binds.
 pub(crate) struct ModelBlob<'a> {
     pub(crate) basename: &'a str,
     pub(crate) smbh: &'a [u8],
@@ -29,10 +27,6 @@ pub(crate) struct ModelBlob<'a> {
 const FIRST_CARRIER: u32 = 899;
 const FIRST_ENTITY_SUFFIX: u64 = 985;
 
-/// A Design stream of body-map carriers, one per blob, and its `MetaStream`.
-/// The carrier type is the `MetaStream`'s first type, so its class tag is 256.
-/// `zero_pair_basename` adds a first carrier with zero pairs that names that
-/// basename.
 fn body_map_design(
     blobs: &[ModelBlob<'_>],
     zero_pair_basename: Option<&str>,
@@ -78,8 +72,6 @@ fn body_map_design(
     (bulk, meta)
 }
 
-/// An archive of `blobs`, each a model BREP that one Design body-map carrier
-/// classifies.
 pub(crate) fn f3d_with_model_breps(blobs: &[ModelBlob<'_>]) -> Vec<u8> {
     let (bulk, meta) = body_map_design(blobs, None);
     let breps: Vec<_> = blobs
@@ -89,9 +81,6 @@ pub(crate) fn f3d_with_model_breps(blobs: &[ModelBlob<'_>]) -> Vec<u8> {
     f3d_with_breps_and_design(&breps, &bulk, &meta)
 }
 
-/// [`f3d_with_model_breps`] with one more body-map carrier that stores zero
-/// pairs and names `basename`. `extra_breps` are archive entries beside the
-/// model blobs.
 pub(crate) fn f3d_with_model_breps_and_zero_pair_carrier(
     blobs: &[ModelBlob<'_>],
     basename: &str,
@@ -106,7 +95,6 @@ pub(crate) fn f3d_with_model_breps_and_zero_pair_carrier(
     f3d_with_breps_and_design(&breps, &bulk, &meta)
 }
 
-/// An archive of `(basename, smbh)` BREP blobs and one Design segment.
 pub(crate) fn f3d_with_breps_and_design(
     breps: &[(&str, &[u8])],
     bulk: &[u8],
@@ -115,8 +103,6 @@ pub(crate) fn f3d_with_breps_and_design(
     f3d_with_breps_design_and_assets(breps, bulk, meta, &[])
 }
 
-/// [`f3d_with_breps_and_design`] with `(name, payload)` asset entries ahead
-/// of the BREP blobs.
 pub(crate) fn f3d_with_breps_design_and_assets(
     breps: &[(&str, &[u8])],
     bulk: &[u8],
@@ -147,25 +133,29 @@ pub(crate) fn f3d_with_breps_design_and_assets(
     zip.finish().unwrap().into_inner()
 }
 
-/// An empty modern model map and a named, zero-pair snapshot map.
 pub(crate) fn f3d_with_empty_model_maps(snapshot: &[u8], targets: &[(&str, &str)]) -> Vec<u8> {
-    empty_model_maps_archive(snapshot, targets, false)
+    empty_model_maps_archive(snapshot, targets, None)
 }
 
-/// The archive of [`f3d_with_empty_model_maps`] whose Design stream also holds
-/// one parameter scope of a native feature name, with an owned parameter, its
-/// owner and its companion, and nothing else.
 pub(crate) fn f3d_with_empty_model_maps_and_parameters(
     snapshot: &[u8],
     targets: &[(&str, &str)],
 ) -> Vec<u8> {
-    empty_model_maps_archive(snapshot, targets, true)
+    empty_model_maps_archive(snapshot, targets, Some(&[1, 1, 0]))
 }
 
+/// [`f3d_with_empty_model_maps_and_parameters`] whose parameter owner sets the
+/// final byte of its compact trailer.
+pub(crate) fn f3d_with_a_flagged_parameter_owner(snapshot: &[u8]) -> Vec<u8> {
+    empty_model_maps_archive(snapshot, &[], Some(&[0, 1]))
+}
+
+/// `owner_trailer` holds the bytes between the scope and companion references
+/// of the owner of the one parameter, or is `None` for no parameter.
 fn empty_model_maps_archive(
     snapshot: &[u8],
     targets: &[(&str, &str)],
-    parameters: bool,
+    owner_trailer: Option<&[u8]>,
 ) -> Vec<u8> {
     let mut bulk = Vec::new();
     bulk.extend_from_slice(&3_u32.to_le_bytes());
@@ -217,7 +207,7 @@ fn empty_model_maps_archive(
         ),
     ];
     let mut records = vec![(10, 0), (20, snapshot_offset)];
-    if parameters {
+    if let Some(owner_trailer) = owner_trailer {
         // Type-table rows 4 to 7 give the class tags 260 to 263.
         let scope_record = 1_100_u32;
         super::streams_fixture::append_parameter_scope(
@@ -236,6 +226,8 @@ fn empty_model_maps_archive(
             scope_record,
             0,
         );
+        let trailer = usize::try_from(records.last().unwrap().1).unwrap() + 78;
+        bulk.splice(trailer..trailer + 3, owner_trailer.iter().copied());
         super::streams_fixture::append_parameter(
             &mut bulk,
             &mut records,
@@ -286,7 +278,6 @@ fn empty_model_maps_archive(
     zip.finish().unwrap().into_inner()
 }
 
-/// A body binding of `entity_suffix` that resolved to `body`.
 pub(crate) fn resolved_body_binding(
     stream: &str,
     asm_key_offset: u64,

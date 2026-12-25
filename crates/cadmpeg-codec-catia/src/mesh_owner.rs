@@ -11,17 +11,15 @@ use cadmpeg_ir::ids::{BodyId, FaceId, SurfaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::Annotations;
 
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::{Carriers, FaceCarrier};
 use crate::surface_distance::{point_box, vertex_rounding};
 use crate::surfacic_mesh::{MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
 
-/// Least and greatest number of vertices of one triangle group that stand for
-/// the group on a carrier that a search measures.
 const SEARCH_SAMPLES: [usize; 2] = [4, 16];
 
-/// Number of vertices of one mesh that the searches on such carriers share.
 const SEARCH_MESH_SAMPLES: usize = 4096;
 
 struct Outline<'a> {
@@ -39,7 +37,6 @@ struct FaceOutline<'a> {
     corners: BTreeSet<usize>,
 }
 
-/// The vertices of one triangle group, in increasing order.
 pub(crate) fn group_vertices(triangles: impl Iterator<Item = [usize; 3]>) -> Vec<usize> {
     let mut vertices = triangles.flatten().collect::<Vec<_>>();
     vertices.sort_unstable();
@@ -47,23 +44,22 @@ pub(crate) fn group_vertices(triangles: impl Iterator<Item = [usize; 3]>) -> Vec
     vertices
 }
 
-/// A body and the face of each triangle group that shows it. The faces are
-/// absent when a group shows several faces or two groups show one face.
 type ShownBody = (BodyId, Vec<FaceId>);
 
-/// Bind each unresolved mesh, then direct the shells. A binding names the faces
-/// of the triangle groups, and those faces give the shell its direction.
-pub(crate) fn bind_and_orient(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
+/// Bind each unresolved mesh, then direct the shells and nest the void shells.
+/// A binding names the faces of the triangle groups, and those faces give the
+/// shell its direction.
+pub(crate) fn bind_and_orient(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+) -> Result<(), CodecError> {
     bind(ctx, ir)?;
-    crate::families::standard::shell_gauge::orient_shells(ctx, ir)
+    crate::families::standard::shell_gauge::orient_shells(ctx, ir)?;
+    crate::cavity_shells::nest(ir, annotations);
+    Ok(())
 }
 
-/// Bind each unresolved mesh to the one body that it shows.
-///
-/// A mesh shows a body when each stored vertex of the body is a mesh vertex
-/// and each triangle group holds the loop vertices of a face and lies on its
-/// surface. A mesh that shows several bodies and a body that several meshes
-/// show stay unbound.
 fn bind(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
     if ir.geometry.faces.is_empty()
         || !ir
@@ -115,7 +111,6 @@ fn bind(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// The bodies that no mesh displays and whose faces, loops, and vertices resolve.
 fn outlines<'a>(ir: &'a CadIr, topology: &TopologyIndex<'a>) -> Vec<Outline<'a>> {
     let displayed = ir
         .model
@@ -227,7 +222,6 @@ fn shown_bodies<'a>(
     Ok(shown)
 }
 
-/// The mesh vertices at each point of the body, when each point has one.
 fn sites(outline: &Outline<'_>, index: &MeshIndex<'_>) -> Option<Vec<Vec<usize>>> {
     outline
         .points
@@ -242,8 +236,6 @@ fn sites(outline: &Outline<'_>, index: &MeshIndex<'_>) -> Option<Vec<Vec<usize>>
         .collect()
 }
 
-/// The face of each triangle group when `groups` show the body, or no face
-/// when a group shows several faces or a face has several groups.
 fn shown_faces<'a>(
     ctx: &DecodeContext<'_>,
     carriers: &mut Carriers<'_, 'a>,
@@ -301,8 +293,6 @@ fn shown_faces<'a>(
     }))
 }
 
-/// Whether the vertices of the group lie on `carrier`. When a search measures
-/// the carrier, at most `samples` vertices at equal steps stand for the group.
 fn group_on_carrier(
     ctx: &DecodeContext<'_>,
     carrier: &FaceCarrier<'_>,
@@ -319,7 +309,6 @@ fn group_on_carrier(
     points_on_carrier(ctx, carrier, points, sag)
 }
 
-/// Whether each of `points` lies on `carrier` within `sag`.
 pub(crate) fn points_on_carrier(
     ctx: &DecodeContext<'_>,
     carrier: &FaceCarrier<'_>,
@@ -344,8 +333,8 @@ mod tests {
     use crate::test_support::test_sheet::{add_mesh, add_mesh_turned, add_sheet};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::Annotations;
 
-    /// The body and the group face that each mesh names after the pass.
     fn owners(ir: &mut CadIr) -> Vec<Option<(String, Option<String>)>> {
         crate::test_support::with_service_context(|ctx| bind(ctx, ir)).expect("bind");
         ir.model
@@ -411,8 +400,10 @@ mod tests {
             let mut ir = CadIr::empty();
             add_sheet(&mut ir, "low", 0.0);
             add_mesh_turned(&mut ir, 0.0, 0.0, reversed);
-            crate::test_support::with_service_context(|ctx| super::bind_and_orient(ctx, &mut ir))
-                .expect("bind and orient");
+            crate::test_support::with_service_context(|ctx| {
+                super::bind_and_orient(ctx, &mut ir, &mut Annotations::default())
+            })
+            .expect("bind and orient");
             assert_eq!(ir.geometry.faces[0].sense, expected);
             assert!(ir
                 .geometry

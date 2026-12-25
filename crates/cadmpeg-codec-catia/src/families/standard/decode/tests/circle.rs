@@ -1,6 +1,9 @@
-use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
+use super::edge_curve;
 use crate::families::standard::decode::tests::standard_pcurve_geometry;
 use crate::families::standard::records::StandardCurveSupport;
+use crate::test_support::test_geometry::{
+    circle_curve, cylinder_surface, ellipse_curve, sphere_surface,
+};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::Curve;
@@ -16,7 +19,6 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
-use std::collections::HashMap;
 
 #[test]
 fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() {
@@ -39,15 +41,12 @@ fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() 
             )
         }),
     );
-    let sphere_geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            center,
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("valid SphereSurface fixture"),
-    ));
+    let sphere_geometry = sphere_surface(
+        center,
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
     let surface_ids = [
         SurfaceId::mint("catia:test:surface#sphere-0".to_string()).expect("identity grammar"),
         SurfaceId::mint("catia:test:surface#sphere-1".to_string()).expect("identity grammar"),
@@ -63,7 +62,6 @@ fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() 
         (surface_ids[0].clone(), false, 0),
         (surface_ids[1].clone(), false, 1),
     ];
-    let surface_indices = HashMap::from([(surface_ids[0].clone(), 0), (surface_ids[1].clone(), 1)]);
     let support = StandardCurveSupport {
         pos: 12,
         tag: 7,
@@ -71,27 +69,7 @@ fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() 
         geometry: super::checked_circle(center, radius),
     };
 
-    let (curve, range) = crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        build_standard_edge_curve(
-            ctx,
-            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
-                ir: &mut ir,
-                annotations: &mut AnnotationBuilder::new(),
-                bindings: &bindings,
-                surface_indices: &surface_indices,
-                brep: &[],
-                support: &support,
-                points: [0, 1],
-                face_bounds: &[],
-                native_support: None,
-                limit_curve: None,
-                refusal: &mut crate::nurbs::LaneRefusals::new(),
-                admission: &mut admission,
-            },
-        )
-    })
-    .expect("valid source object identity");
+    let (curve, range) = edge_curve(&mut ir, &support, &bindings, None, None);
     let curve = curve.expect("the serialized circle retains a carrier identity");
     assert_eq!(range, None);
     assert!(matches!(
@@ -110,15 +88,12 @@ fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() 
 fn unknown_standard_circle_carrier_does_not_create_a_sphere_pcurve() {
     let center = Point3::new(0.0, 2.0, 3.0);
     let radius = 2.0;
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            center,
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("valid SphereSurface fixture"),
-    ));
+    let surface = sphere_surface(
+        center,
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
     let support = StandardCurveSupport {
         pos: 12,
         tag: 7,
@@ -143,13 +118,10 @@ fn unknown_standard_circle_carrier_does_not_create_a_sphere_pcurve() {
 fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
     use crate::families::standard::decode::edge_geometry::circle_axis_from_carrier;
     use crate::families::standard::decode::edge_geometry::point_on_surface;
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let axis = Vector3::new(0.0, 0.0, 1.0);
     let x_axis = Vector3::new(1.0, 0.0, 0.0);
-    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(origin, axis, x_axis, 1.0).expect("unit cylinder frame is valid"),
-    ));
+    let cylinder = cylinder_surface(origin, axis, x_axis, 1.0);
     for axial in [0.0, 1e8, 1e200] {
         assert_eq!(
             point_on_surface(
@@ -168,9 +140,7 @@ fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
             Ok(false)
         );
     }
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        SphereSurface::try_new(origin, axis, x_axis, 1.0).expect("unit sphere frame is valid"),
-    ));
+    let sphere = sphere_surface(origin, axis, x_axis, 1.0);
     assert!(circle_axis_from_carrier(Point3::new(1e200, 0.0, 0.0), 1.0, &sphere).is_none());
     assert!(circle_axis_from_carrier(Point3::new(0.0, 0.0, 0.6), 0.8, &sphere).is_some());
 }
@@ -178,15 +148,12 @@ fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
 #[test]
 fn sphere_section_axis_preserves_a_subnormal_center_offset() {
     use crate::families::standard::decode::edge_geometry::circle_axis_from_carrier;
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("unit sphere frame is valid"),
-    ));
+    let sphere = sphere_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    );
     assert_eq!(
         circle_axis_from_carrier(Point3::new(0.0, 0.0, 1e-310), 1.0, &sphere)
             .map(cadmpeg_ir::math::Vector3::from),
@@ -196,23 +163,14 @@ fn sphere_section_axis_preserves_a_subnormal_center_offset() {
 
 #[test]
 fn analytic_curve_angles_preserve_extreme_radii() {
-    use cadmpeg_ir::geometry::{
-        analytic::{CircleCurve, EllipseCurve},
-        CurveGeometry, SolvedCurveGeometry,
-    };
     use cadmpeg_ir::math::{Point3, Vector3};
     for radius in [1e-200, 1.0, 1e200] {
         let center = Point3::new(0.0, 0.0, 0.0);
         let axis = Vector3::new(0.0, 0.0, 1.0);
         let reference = Vector3::new(1.0, 0.0, 0.0);
         for geometry in [
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                CircleCurve::try_new(center, axis, reference, radius).expect("valid test circle"),
-            )),
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                EllipseCurve::try_new(center, axis, reference, radius, 0.5 * radius)
-                    .expect("valid test ellipse"),
-            )),
+            circle_curve(center, axis, reference, radius),
+            ellipse_curve(center, axis, reference, radius, 0.5 * radius),
         ] {
             assert_eq!(
                 crate::families::standard::decode::edge_geometry::standard_analytic_curve_angle(
@@ -224,7 +182,7 @@ fn analytic_curve_angles_preserve_extreme_radii() {
             assert!(
                 crate::families::standard::decode::edge_geometry::standard_analytic_curve_angle(
                     &geometry,
-                    Point3::new(2.0 * radius, 0.0, 0.0)
+                    Point3::new(2.0 * radius.max(1.0), 0.0, 0.0)
                 )
                 .is_none()
             );
@@ -233,16 +191,32 @@ fn analytic_curve_angles_preserve_extreme_radii() {
 }
 
 #[test]
-fn numerical_seventh_short_witnessed_arc_retains_its_sweep() {
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+fn a_point_is_on_a_conic_within_a_length_and_in_its_plane() {
+    use crate::families::standard::decode::edge_geometry::standard_analytic_curve_angle;
+    let angle = |radius: f64, x: f64, z: f64| {
+        let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
-            1.0,
+            radius,
         )
-        .expect("valid test circle"),
-    ));
+        .expect("valid test circle");
+        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+        standard_analytic_curve_angle(&circle, Point3::new(x, 0.0, z))
+    };
+    assert_eq!(angle(500.0, 500.4, 0.0), None);
+    assert_eq!(angle(0.5, 0.501, 0.0), Some(0.0));
+    assert_eq!(angle(5.0, 5.0, 0.1), None);
+}
+
+#[test]
+fn numerical_seventh_short_witnessed_arc_retains_its_sweep() {
+    let geometry = circle_curve(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    );
     let point = |angle: f64| Point3::new(angle.cos(), angle.sin(), 0.0);
     let range =
         crate::families::standard::decode::edge_geometry::standard_analytic_curve_parameter_range;
@@ -285,7 +259,6 @@ fn a_circle_about_the_axis_of_a_torus_passes_its_witness() {
             2.0 * latitude.sin(),
         )
     };
-    // The stored points lie beside the circle by less than the tolerance of a point.
     for noise in [1e-9, -1e-9] {
         let (pcurve, range) = standard_pcurve_geometry(
             &surface,
@@ -312,16 +285,13 @@ fn a_circle_about_the_axis_of_a_torus_passes_its_witness() {
 fn a_closed_ellipse_edge_spans_one_turn_from_its_vertex() {
     use std::f64::consts::{FRAC_PI_2, TAU};
 
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-            1.0,
-        )
-        .expect("valid test ellipse"),
-    ));
+    let geometry = ellipse_curve(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+        1.0,
+    );
     let vertex = Point3::new(0.0, 1.0, 0.0);
     let witness = Point3::new(0.0, -1.0, 0.0);
     assert_eq!(
@@ -341,15 +311,12 @@ fn sphere_section_circle_attaches_one_curve() {
     let surface_id = SurfaceId::mint("catia:test:surface#sphere-0").expect("identity grammar");
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("valid sphere"),
-        )),
+        geometry: sphere_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        ),
         source_object: None,
     });
     let support = StandardCurveSupport {
@@ -379,15 +346,12 @@ fn sphere_section_circle_between_two_points_builds_an_edge_curve() {
     let surface_id = SurfaceId::mint("catia:test:surface#sphere-0").expect("identity grammar");
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("valid sphere"),
-        )),
+        geometry: sphere_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        ),
         source_object: None,
     });
     for (index, position) in [Point3::new(0.8, 0.0, 0.6), Point3::new(0.0, 0.8, 0.6)]
@@ -407,27 +371,6 @@ fn sphere_section_circle_between_two_points_builds_an_edge_curve() {
         geometry: super::checked_circle(Point3::new(0.0, 0.0, 0.6), 0.8),
     };
     let bindings = [(surface_id.clone(), false, 0)];
-    let indices = HashMap::from([(surface_id, 0)]);
-    let (curve, _) = crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-        build_standard_edge_curve(
-            ctx,
-            crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {
-                ir: &mut ir,
-                annotations: &mut AnnotationBuilder::new(),
-                bindings: &bindings,
-                surface_indices: &indices,
-                brep: &[],
-                support: &support,
-                points: [0, 1],
-                face_bounds: &[],
-                native_support: None,
-                limit_curve: None,
-                refusal: &mut crate::nurbs::LaneRefusals::new(),
-                admission: &mut admission,
-            },
-        )
-    })
-    .expect("build standard edge curve");
+    let (curve, _) = edge_curve(&mut ir, &support, &bindings, None, None);
     assert!(curve.is_some());
 }

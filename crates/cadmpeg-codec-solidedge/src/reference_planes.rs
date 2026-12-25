@@ -2,10 +2,9 @@
 //! Resolved reference planes.
 
 use crate::extents::{
-    has_slot_header, is, scalar_object, typed_one_slot, vec3_at, DOUBLE_CLASS, MM_PER_M,
+    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, MM_PER_M,
 };
 use crate::features::{feature_id, feature_indices, Kind, Listed};
-use crate::layout::double_value;
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -78,7 +77,6 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
     }
 }
 
-/// The plane of a `ReferencePlaneObject` as a construction, in millimetres.
 pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, String> {
     let point = vec3_at(object.bytes, reference_plane::POINT).ok_or_else(|| {
         "the reference-plane point slot 13 does not hold a finite value".to_owned()
@@ -235,14 +233,6 @@ pub(crate) fn project(
     }
 }
 
-fn double_selector_value(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    cluster
-        .object(id)
-        .filter(|target| types.class_name(target.form, target.flags) == Some(DOUBLE_CLASS))
-        .and_then(|target| View::f64_le_at(target.bytes, double_value::VALUE))
-        .filter(|value| value.is_finite())
-}
-
 fn slot_scalar_at(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -270,7 +260,7 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
             NativeOption::Integer(Dimension::Literal(i64::from(id))),
         );
     }
-    let selector = selector_id.and_then(|id| double_selector_value(cluster, types, id));
+    let selector = selector_id.and_then(|id| double_object(cluster, types, id));
     if let (Some(value), Some(key)) = (
         selector.and_then(FiniteReal::new),
         key("plane-construction-kind"),
@@ -345,8 +335,6 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
     options
 }
 
-/// The construction slots of a plane object that do not read: a slot that
-/// lies outside the object, or a stored selector object with no finite value.
 fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec<&'static str> {
     let Some(object) = cluster.object(id) else {
         return Vec::new();
@@ -359,7 +347,7 @@ fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec
         None => unread.push("construction selector slot"),
         Some(0) => {}
         Some(selector) => {
-            if double_selector_value(cluster, types, selector).is_none() {
+            if double_object(cluster, types, selector).is_none() {
                 unread.push("construction selector value");
             }
         }

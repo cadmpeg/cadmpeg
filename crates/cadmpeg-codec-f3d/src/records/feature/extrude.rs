@@ -267,8 +267,6 @@ impl DesignExtrudeTargetWords {
     }
 }
 
-/// The nonzero target option of a distance first side that is not an opaque
-/// word.
 const STATED_TARGET_OPTION: u32 = 1;
 
 /// Fields after a distance first side.
@@ -285,7 +283,6 @@ pub(crate) struct DesignExtrudeDistanceTail {
 }
 
 impl DesignExtrudeDistanceTail {
-    /// The target option, when it is an opaque word.
     fn opaque_word(self) -> Option<DesignExtrudeOpaqueDistanceWord> {
         let value = NonZeroU32::new(self.target_option)?;
         (value.get() != STATED_TARGET_OPTION).then_some(DesignExtrudeOpaqueDistanceWord {
@@ -294,7 +291,6 @@ impl DesignExtrudeDistanceTail {
         })
     }
 
-    /// Whether a legacy shifted prologue with extent `extent` keeps this tail.
     pub(crate) fn states(self, extent: Option<DesignExtrudeExtent>) -> bool {
         let sided = self.measurement == DesignExtrudeMeasurement::Sided;
         match extent {
@@ -324,7 +320,6 @@ pub(crate) enum DesignExtrudeMeasurement {
 }
 
 impl DesignExtrudeMeasurement {
-    /// The measurement stored as `value`.
     pub(crate) fn from_raw(value: u32) -> Option<Self> {
         match value {
             0 => Some(Self::Sided),
@@ -348,7 +343,6 @@ pub(crate) enum DesignExtrudeWallLocation {
 }
 
 impl DesignExtrudeWallLocation {
-    /// The location stored as `value`.
     pub(crate) fn from_raw(value: u32) -> Option<Self> {
         match value {
             0 => Some(Self::Side1),
@@ -696,7 +690,6 @@ enum DesignExtrudePrologueWire {
     },
 }
 
-/// The distance tail of a legacy shifted prologue with extent `extent`.
 fn legacy_tail(
     extent: Option<DesignExtrudeExtent>,
     tail: Option<DesignExtrudeDistanceTail>,
@@ -874,7 +867,6 @@ impl From<DesignExtrudePrologue> for DesignExtrudePrologueWire {
 }
 
 impl DesignExtrudePrologue {
-    /// Boolean result operation.
     pub(crate) fn operation(self) -> DesignExtrudeOperation {
         match self {
             Self::LegacyDistance { operation, .. }
@@ -884,7 +876,6 @@ impl DesignExtrudePrologue {
         }
     }
 
-    /// Byte offset of the Boolean result operation.
     pub(crate) fn operation_offset(self) -> u64 {
         match self {
             Self::LegacyDistance {
@@ -902,7 +893,6 @@ impl DesignExtrudePrologue {
         }
     }
 
-    /// Decoded extent form.
     pub(crate) fn extent(self) -> Option<DesignExtrudeExtent> {
         match self {
             Self::LegacyDistance { .. } => Some(DesignExtrudeExtent::OneSidedDistance),
@@ -948,7 +938,6 @@ impl DesignExtrudePrologue {
         })
     }
 
-    /// Shifted legacy profile-plane form whose first side ends at a face.
     pub(crate) fn is_legacy_shifted_to_face(self) -> bool {
         matches!(
             self,
@@ -962,7 +951,6 @@ impl DesignExtrudePrologue {
         )
     }
 
-    /// Target option and measurement of a distance first side.
     pub(crate) fn distance_tail(self) -> Option<DesignExtrudeDistanceTail> {
         match self {
             Self::ReferenceAware { distance_tail, .. }
@@ -985,7 +973,6 @@ impl DesignExtrudePrologue {
         }
     }
 
-    /// Raw travel-direction and face-extension values.
     pub(crate) fn direction_face_extend_values(self) -> Option<[u32; 2]> {
         match self {
             Self::LegacyDistance { .. } => None,
@@ -1004,7 +991,6 @@ impl DesignExtrudePrologue {
         }
     }
 
-    /// Per-side extent values selected by the prologue.
     pub(crate) fn side_extent_discriminators(self) -> Option<[u32; 2]> {
         match self {
             Self::LegacyDistance { .. } => None,
@@ -1023,7 +1009,6 @@ impl DesignExtrudePrologue {
         }
     }
 
-    /// Direction-reversal state.
     pub(crate) fn direction_reversed(self) -> bool {
         match self {
             Self::LegacyDistance {
@@ -1041,7 +1026,6 @@ impl DesignExtrudePrologue {
         }
     }
 
-    /// Whether the operation creates solid rather than sheet geometry.
     pub(crate) fn solid_operation(self) -> bool {
         match self {
             Self::LegacyDistance {
@@ -1059,7 +1043,6 @@ impl DesignExtrudePrologue {
         }
     }
 
-    /// Starting support.
     pub(crate) fn start(self) -> DesignExtrudeStart {
         match self {
             Self::LegacyDistance { .. } => DesignExtrudeStart::ProfilePlane,
@@ -1070,6 +1053,6 @@ impl DesignExtrudePrologue {
     }
 }
 
-mod identity_rewrite;
 pub(crate) mod limit_face;
+pub(crate) mod opposed_normal;
 pub(crate) mod profile_places;

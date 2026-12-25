@@ -59,8 +59,6 @@ fn snapshot(topology: Topology, base: Resolved) -> Snapshot {
     super::snapshot(&ctx, topology, base).unwrap()
 }
 
-/// A body of one region and one shell, and the points `points`, all keyed by
-/// `key`.
 fn state(key: &str, points: &[(&str, f64)]) -> Topology {
     let id = |kind: &str, child: &str| format!("fcstd:model:{kind}#{key}:{child}");
     topology(&cadmpeg_core::json!({
@@ -85,9 +83,6 @@ fn a_state_keeps_its_base_body_by_position_and_shares_equal_records() {
     assert!(first.removed.is_empty());
     let base = first.resolved;
     let second = snapshot(state("Pocket:Shape:B.brp", &[("1", 1.0), ("2", 2.0)]), base);
-    // The body, its region, and its shell keep the base's ids and equal its
-    // records, so they are shared; the point at x = 1 equals the base's
-    // second point and is shared under its id.
     assert!(second.records.bodies.is_empty());
     assert!(second.records.regions.is_empty());
     assert!(second.records.shells.is_empty());
@@ -156,8 +151,6 @@ fn a_record_that_differs_only_in_its_source_object_is_shared() {
     );
 }
 
-/// The cylinder `key:1`, its basis `key:1:basis`, and, where `subset`, the
-/// construction `key:1:construction` that bounds the basis to it.
 fn cylinder(key: &str, subset: bool) -> Topology {
     let surface = |child: &str| format!("fcstd:model:surface#{key}:{child}");
     let geometry = cadmpeg_core::json!({"kind": "solved", "value": {"kind": "cylinder",
@@ -179,8 +172,6 @@ fn cylinder(key: &str, subset: bool) -> Topology {
     }))
 }
 
-/// A carrier matches a base carrier only with the constructions that
-/// produce it, so a shared carrier keeps its construction in the state.
 #[test]
 fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
     let base = || snapshot(cylinder("Pad:Shape:A.brp", true), Resolved::default()).resolved;
@@ -205,8 +196,6 @@ fn a_carrier_is_shared_with_the_constructions_that_produce_it() {
     assert!(surfaces.contains(&"fcstd:model:surface#Pad:Shape:A.brp:1:basis"));
 }
 
-/// The line `key:1`, its offset `key:2`, and the extrusion `key:1` of the
-/// line. Neither the offset nor the extrusion has a solved cache.
 fn cacheless(key: &str) -> Topology {
     let id = |kind: &str, child: &str| format!("fcstd:model:{kind}#{key}:{child}");
     let unknown = cadmpeg_core::json!({"kind": "solved", "value": {"kind": "unknown"}});
@@ -255,8 +244,6 @@ fn cacheless(key: &str) -> Topology {
     state
 }
 
-/// A carrier that only its construction states pairs with its earlier self,
-/// although carrier and construction name each other.
 #[test]
 fn a_carrier_without_a_cache_is_shared_with_its_construction() {
     let first = snapshot(cacheless("Pad:Shape:A.brp"), Resolved::default());
@@ -321,8 +308,6 @@ fn equal_points_take_distinct_base_ids_in_order_and_leave_the_excess_new() {
     assert!(next.removed.is_empty());
 }
 
-/// Two faces, each with one loop of one coedge on one shared edge, keyed
-/// `prefix`; the coedges' radial ring is `radial`, by coedge index.
 fn faces(
     prefix: &str,
     surfaces: [&str; 2],
@@ -383,8 +368,6 @@ fn couple(
         .collect()
 }
 
-/// Loops and coedges of equal shape pair by the records they name: each
-/// new record pairs with the base record whose references pair with its own.
 #[test]
 fn coupled_records_pair_through_the_records_they_name() {
     let pairs = couple(
@@ -403,8 +386,6 @@ fn coupled_records_pair_through_the_records_they_name() {
     assert_eq!(pairs, expected);
 }
 
-/// A coedge whose radial ring differs pairs with nothing, and neither do the
-/// records connected with it through references.
 #[test]
 fn a_changed_reference_leaves_every_connected_record_unpaired() {
     let pairs = couple(
@@ -450,22 +431,17 @@ fn every_stored_body_state_but_the_tip_is_an_evaluation_on_its_nearest_earlier_s
             .iter()
             .find(|evaluation| &evaluation.of == of)
     };
-    // A Body's first stored state is based on `Empty`; the `Tip`'s state is
-    // the current state and has no evaluation.
     let draft_base = evaluation(&after("DraftBase")).expect("DraftBase state");
     assert_eq!(draft_base.content.as_ref().unwrap().base, StateBase::Empty);
     assert!(evaluation(&after("Draft")).is_none());
     assert!(evaluation(&after("Hole")).is_none());
-    // A state after the `Tip` is based on the current state.
     let pattern = evaluation(&after("LinearPattern")).expect("LinearPattern state");
     assert_eq!(
         pattern.content.as_ref().unwrap().base,
         StateBase::Current(Position::After(Member::Feature(feature("PatternBase"))))
     );
-    // A hole's tool body is a state of its own.
     let tool = evaluation(&Evaluated::Tool(feature("Hole"))).expect("Hole tool body");
     assert_eq!(tool.content.as_ref().unwrap().base, StateBase::Empty);
-    // Each state resolves, and no body of the geometry is a Body member's.
     for evaluation in &ir.design.evaluations {
         let state = ir
             .resolved_evaluation_state(
@@ -519,8 +495,6 @@ fn the_appearance_of_a_shape_outside_the_current_geometry_is_a_loss() {
                 .iter()
                 .any(|binding| binding.target.state.is_some())
     );
-    // No binding the decode keeps names a record outside the geometry, but
-    // one that states the state that holds the record.
     let records = super::record_ids(&ir.geometry);
     for binding in &ir.model.appearance_bindings {
         if binding.target.state.is_some() {
@@ -591,7 +565,6 @@ fn a_geometry_decode_builds_no_shape_that_no_definition_lists() {
         .bodies
         .iter()
         .all(|body| listed.contains(&body.id)));
-    // The appearance state of the shapes left out is reported, not bound.
     let code = crate::loss::FreecadLossCode::AppearanceStateNotTransferred
         .note("")
         .code;
@@ -688,7 +661,6 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     }
 }
 
-/// The points `ids` at `x`, sorted by id.
 fn points(ids: impl Iterator<Item = usize>, x: f64) -> Vec<cadmpeg_ir::topology::Point> {
     let mut points = topology(&cadmpeg_core::json!({
         "points": ids

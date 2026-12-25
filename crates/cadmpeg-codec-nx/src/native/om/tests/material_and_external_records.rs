@@ -192,7 +192,6 @@ fn assembly_metadata_lists_external_child_paths() {
     assert!(references[0].source_offset < references[1].source_offset);
 }
 
-/// Run `read` over the scanned external-reference fixture.
 fn with_external_reference_container<T>(
     read: impl FnOnce(&crate::container::Container<'_>) -> T,
 ) -> T {
@@ -335,7 +334,8 @@ fn active_configuration_join_result() -> Vec<crate::native::om::ConfigurationAtt
     let configurations = crate::test_support::with_decode_context(|ctx| {
         super::super::configurations(ctx, &container)
     })
-    .expect("arrangement table");
+    .expect("arrangement table")
+    .expect("readable arrangement table");
     let attributes = crate::test_support::with_decode_context(|ctx| {
         super::super::part_attributes(ctx, &container)
     })
@@ -353,7 +353,8 @@ fn active_configuration_join_route_preserves_relation() {
     assert_eq!(uses[0].name, "Model");
 }
 
-fn arrangement_configuration_result() -> Result<Vec<super::super::Configuration>, CodecError> {
+fn arrangement_configuration_result(
+) -> Result<Result<Vec<super::super::Configuration>, &'static str>, CodecError> {
     let file = prt_with_arrangements();
     let container = crate::container::scan_bytes(file.as_slice()).expect("arrangement container");
 
@@ -362,7 +363,9 @@ fn arrangement_configuration_result() -> Result<Vec<super::super::Configuration>
 
 #[test]
 fn arrangement_configuration_route_preserves_order() {
-    let configurations = arrangement_configuration_result().expect("arrangement table");
+    let configurations = arrangement_configuration_result()
+        .expect("arrangement table")
+        .expect("readable arrangement table");
     assert_eq!(configurations.len(), 2);
     assert_eq!(configurations[0].name, "Model");
     assert_eq!(configurations[1].name, "Exploded");
@@ -640,8 +643,6 @@ fn decode_selects_dominant_rmfastload_body() {
         .all(|surface| surface.id.as_str().starts_with("nx:s0:")));
     let validation =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    // The fixture's FACE records state no loop on a PLANE, so each face is
-    // partial and reported once as such, and nothing else is reported.
     let faces: Vec<&str> = result
         .ir()
         .geometry

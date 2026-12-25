@@ -4,15 +4,13 @@ use super::super::super::own_rings::{resolve_group, Coincident};
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::scalar::Angle;
+use std::f64::consts::FRAC_PI_2;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
-/// The selection records of `group` are 10 and 11.
 const OLDER: u32 = 3;
 const LATER: u32 = 40;
 
-/// A line of the Sketch, a circle given by its centre and radius, or an arc
-/// with its start and end angle.
 #[derive(Clone, Copy)]
 enum Shape {
     Line((f64, f64), (f64, f64)),
@@ -20,7 +18,6 @@ enum Shape {
     Arc((f64, f64), f64, [f64; 2]),
 }
 
-/// The four sides of a rectangle, with identities 1 to 4.
 const SIDES: [Shape; 4] = [
     Shape::Line((0.0, 0.0), (20.0, 0.0)),
     Shape::Line((20.0, 0.0), (20.0, 10.0)),
@@ -38,15 +35,10 @@ fn entry(primary_id: u64, at: u64, entry_fields: [u32; 3]) -> DesignProfileCurve
     }
 }
 
-/// Read a selection of `sides`, given as identity and stored fields, and the
-/// `hole` circle of identity 9, in a Sketch of the rectangle and `extra`
-/// shapes with identities from 5 and the given record indices.
 fn read(sides: [(u64, [u32; 3]); 4], hole: Option<Shape>, extra: &[(Shape, u32)]) -> Option<usize> {
     read_sketch(SIDES, sides, hole.map(|shape| (shape, [1, 1, 1])), extra)
 }
 
-/// [`read`] in a Sketch whose curves 1 to 4 are `outline`, with the stored
-/// fields of the hole.
 fn read_sketch(
     outline: [Shape; 4],
     sides: [(u64, [u32; 3]); 4],
@@ -58,11 +50,8 @@ fn read_sketch(
     read_group(outline, hole.map(|(shape, _)| shape), extra, &rings, &[])
 }
 
-/// The entries of a ring, each given as identity and stored fields.
 type Ring = Vec<(u64, [u32; 3])>;
 
-/// The loops of `rings`, the exterior one first. Their region starts at
-/// `cursor`, which moves to its end.
 fn stored_region(rings: &[Ring], cursor: &mut u64) -> Vec<DesignProfileCurveLoop> {
     *cursor += 4;
     (0..)
@@ -86,8 +75,6 @@ fn stored_region(rings: &[Ring], cursor: &mut u64) -> Vec<DesignProfileCurveLoop
         .collect()
 }
 
-/// Read a region group of `first` and its `further` regions in a Sketch of
-/// `outline`, the `hole` circle, and the `extra` shapes.
 fn read_group(
     outline: [Shape; 4],
     hole: Option<Shape>,
@@ -98,8 +85,6 @@ fn read_group(
     read_group_with(outline, hole, extra, (first, further), Coincident::Refused).0
 }
 
-/// [`read_group`] with a reading of coincident curves, and whether the reading
-/// depends on the flags of such curves.
 fn read_group_with(
     outline: [Shape; 4],
     hole: Option<Shape>,
@@ -111,7 +96,6 @@ fn read_group_with(
     (regions.map(|regions| regions.len()), assumed)
 }
 
-/// The regions that [`read_group_with`] counts.
 fn read_regions(
     outline: [Shape; 4],
     hole: Option<Shape>,
@@ -406,8 +390,6 @@ fn a_curve_along_a_side_of_the_ring_names_its_own_piece() {
     }
 }
 
-/// The number of uses of the exterior loop and of each hole loop of the one
-/// region that `rings` state.
 fn loop_lengths(
     outline: [Shape; 4],
     extra: &[(Shape, u32)],
@@ -548,7 +530,6 @@ fn a_ring_curve_without_an_entry_on_an_edge_still_makes_it_coincident() {
 
 #[test]
 fn hole_loops_that_share_a_node_have_no_reading() {
-    // Two squares, clockwise, the second one moved along its diagonal.
     let squares = |at: f64| {
         [
             Shape::Line((3.0, 2.0), (3.0, 4.0)),
@@ -612,4 +593,69 @@ fn an_arc_along_a_circle_makes_coincident_edges_of_a_hole() {
         loop_lengths(SIDES, &shapes, &rings, Coincident::Assumed),
         (Some(vec![4, 1, 1]), true)
     );
+}
+
+#[test]
+fn few_lines_can_run_against_the_flags_of_a_ring_on_request() {
+    let mut rounded = SIDES;
+    rounded[1] = Shape::Arc((20.0, 5.0), 5.0, [-FRAC_PI_2, FRAC_PI_2]);
+    let flags = Coincident::AssumedWithLinesAgainstFlags;
+    for (outline, against, lengths) in [
+        (SIDES, &[1][..], Some(vec![4])),
+        (SIDES, &[1, 3][..], None),
+        (SIDES, &[1, 2, 3, 4][..], None),
+        (rounded, &[3][..], Some(vec![4])),
+        (rounded, &[2][..], None),
+    ] {
+        let ring = WHOLE_SIDES.map(|(id, _)| (id, [u32::from(against.contains(&id)), 1, 1]));
+        let rings = [ring.to_vec()];
+        assert_eq!(
+            loop_lengths(outline, &[], &rings, flags),
+            (lengths, false),
+            "against {against:?}"
+        );
+        assert_eq!(
+            loop_lengths(outline, &[], &rings, Coincident::Assumed),
+            (None, false),
+            "against {against:?}"
+        );
+    }
+}
+
+/// The arc ends below the top line by more than rounding noise and by less than
+/// the tolerance, so the two have no crossing.
+#[test]
+fn the_end_of_an_arc_that_touches_a_line_cuts_it() {
+    let outline = [
+        Shape::Line((0.0, -1.0), (7.0, -1.0)),
+        Shape::Arc(
+            (10.0, -5.0 - 1.0e-11),
+            5.0,
+            [FRAC_PI_2, 4.0_f64.atan2(-3.0)],
+        ),
+        Shape::Line((20.0, 0.0), (0.0, 0.0)),
+        Shape::Line((0.0, 0.0), (0.0, -1.0)),
+    ];
+    for (bottom, piece, coincident, lengths) in [
+        (0, 2, Coincident::Refused, Some(vec![4])),
+        (0, 1, Coincident::Assumed, None),
+        (
+            1,
+            2,
+            Coincident::AssumedWithLinesAgainstFlags,
+            Some(vec![4]),
+        ),
+    ] {
+        let ring = [vec![
+            (1, [bottom, 1, 1]),
+            (2, [1, 1, 1]),
+            (3, [0, piece, 2]),
+            (4, [0, 1, 1]),
+        ]];
+        assert_eq!(
+            loop_lengths(outline, &[], &ring, coincident),
+            (lengths, false),
+            "bottom flag {bottom}, piece {piece}"
+        );
+    }
 }

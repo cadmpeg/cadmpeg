@@ -114,8 +114,6 @@ fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
     super::super::design_projection_gaps(native, &Sketches::default()).unwrap()
 }
 
-/// The projected sketch that the dimension frame of an owner without a scope
-/// names resolves the owner.
 #[test]
 fn the_sketch_of_a_dimension_frame_resolves_an_owner_without_a_scope() {
     use crate::design::sketches::{Sketch, SketchFrame};
@@ -166,7 +164,6 @@ fn the_sketch_of_a_dimension_frame_resolves_an_owner_without_a_scope() {
 
 #[test]
 fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
-    /// A relation kind, its returned members, and an auxiliary member.
     type Case<'a> = (&'a str, &'a [Option<&'a str>], Option<&'a str>);
     use crate::design::sketches::{
         NativeOperandField, SketchConstraint, SketchConstraintDefinition, SketchEntity,
@@ -302,8 +299,6 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
 
 #[test]
 fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_equal() {
-    /// A group's state, owner role, loci, and the relation the decoder emitted
-    /// for it.
     type Case = (u32, u32, [u32; 2], Option<bool>);
     use crate::design::sketches::{
         SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
@@ -1153,6 +1148,7 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
                 )
                 .unwrap(),
             },
+            driving: None,
             native_ref: Some(frame),
         });
     assert_eq!(count(&typed, &sketches), 0);

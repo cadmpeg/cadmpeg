@@ -3,11 +3,11 @@
 //! earlier mesh states, of consumed bodies or of bodies that do not join.
 
 use crate::test_support::mesh_design_fixture::{
-    f3d_with_mesh_bodies, f3d_with_mesh_bodies_and_inline_mesh, BodyScene, BodyScope, MeshBodyCase,
+    f3d_with_mesh_bodies, f3d_with_mesh_bodies_and_inline_mesh, f3d_with_textured_mesh, BodyScene,
+    BodyScope, MeshBodyCase,
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 
-/// The least and greatest corner of each current mesh, in millimetres.
 fn boxes(bytes: &'static [u8]) -> Vec<[[f64; 3]; 2]> {
     let result = super::corpus_decode(bytes);
     let mut boxes = result
@@ -48,6 +48,69 @@ fn assert_boxes(bytes: &'static [u8], expected: &[[[f64; 3]; 2]]) {
     }
 }
 
+/// A mesh whose texture file is not one readable image keeps its triangles and
+/// names the file as an external image.
+#[test]
+fn a_mesh_with_a_missing_texture_file_transfers() {
+    use cadmpeg_ir::assets::AssetContent;
+
+    let unresolved = crate::loss::F3dLossCode::MeshTextureUnresolved.kind();
+    for (image, embedded) in [
+        (Some(&b"PNG"[..]), true),
+        (Some(&[][..]), false),
+        (None, false),
+    ] {
+        let archive = f3d_with_textured_mesh("wood.png", image);
+        let decoded = crate::test_support::native_fixture::decode_full(&archive);
+        assert_eq!(decoded.ir().model.tessellations.len(), 1);
+        let [asset] = decoded.ir().model.assets.as_slice() else {
+            panic!("one texture asset: {:?}", decoded.ir().model.assets);
+        };
+        assert_eq!(asset.media_type.as_ref().unwrap().as_str(), "image/png");
+        match &asset.content {
+            AssetContent::Embedded { data } => {
+                assert!(embedded);
+                assert_eq!(data.as_bytes(), b"PNG");
+            }
+            AssetContent::External { uri } => {
+                assert!(!embedded);
+                assert_eq!(uri.as_str(), "wood.png");
+            }
+        }
+        let losses = &decoded.report().losses;
+        assert_eq!(losses.iter().any(|loss| loss.code == unresolved), !embedded);
+    }
+}
+
+/// The folders of a stored texture path can name a person, so the document and
+/// the report hold the file name alone.
+#[test]
+fn a_missing_texture_file_is_named_without_its_folders() {
+    let mut ids = std::collections::BTreeSet::new();
+    for stored in [r"D:\people\someone\wood.png", "/people/someone/wood.png"] {
+        let decoded =
+            crate::test_support::native_fixture::decode_full(&f3d_with_textured_mesh(stored, None));
+        let [asset] = decoded.ir().model.assets.as_slice() else {
+            panic!("one texture asset: {:?}", decoded.ir().model.assets);
+        };
+        assert_eq!(asset.name.as_ref().unwrap().as_str(), "wood.png");
+        let cadmpeg_ir::assets::AssetContent::External { uri } = &asset.content else {
+            panic!("the archive has no image");
+        };
+        assert_eq!(uri.as_str(), "wood.png");
+        ids.insert(asset.id.clone());
+        let losses = &decoded.report().losses;
+        assert!(losses.iter().any(|loss| loss.message.contains("wood.png")));
+        assert!(!format!("{losses:?}").contains("someone"));
+        assert!(!decoded
+            .ir()
+            .to_canonical_json()
+            .unwrap()
+            .contains("someone"));
+    }
+    assert_eq!(ids.len(), 2, "two stored paths are two files");
+}
+
 /// A tessellated 20 mm box is a current mesh body. Its record names its Scene
 /// state without a Scene node.
 #[test]
@@ -65,15 +128,12 @@ fn a_tessellated_box_transfers_its_mesh() {
     );
 }
 
-/// A reduce keeps the tessellated body and the records of the mesh before it.
 #[test]
 fn a_reduced_tessellated_box_transfers_its_current_mesh() {
     let bytes = include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d");
     assert_boxes(bytes, &[[[-10.0, -10.0, 0.0], [10.0, 10.0, 20.0]]]);
 }
 
-/// The leg of each decoded triangle in millimetres, ascending, and the `mesh`
-/// loss codes of a generated design.
 fn legs(cases: &[MeshBodyCase]) -> (Vec<f64>, Vec<String>) {
     let result = super::decode(f3d_with_mesh_bodies(cases));
     let mut legs = result
@@ -113,7 +173,6 @@ fn an_imported_mesh_body_transfers_its_mesh() {
     assert_eq!(legs(&[MeshBodyCase::imported(2.0)]), (vec![20.0], vec![]));
 }
 
-/// The mesh of the state before the operation stays out of the model.
 #[test]
 fn a_changed_mesh_body_transfers_the_mesh_of_its_newest_state() {
     let changed = MeshBodyCase {
@@ -138,7 +197,6 @@ fn a_body_that_an_operation_makes_transfers_beside_an_imported_one() {
     );
 }
 
-/// The collection does not list a tool body that a combine consumes.
 #[test]
 fn a_consumed_mesh_body_leaves_the_listed_body() {
     for scope in [BodyScope::Import, BodyScope::Operation] {
@@ -176,9 +234,6 @@ fn a_body_without_its_wrapper_costs_its_own_mesh() {
     assert_eq!(codes, ["mesh.body-unjoined", "mesh.container-unjoined"]);
 }
 
-/// The meaning of the two mesh references of a face-group scope is not
-/// settled. The import keeps the current mesh of a body whose state it names,
-/// also after a reduce, and charges the assumption.
 #[test]
 fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
     let earlier = |size, earlier| MeshBodyCase {
@@ -241,8 +296,6 @@ fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
     }
 }
 
-/// An import that lists a consumed body states its other mesh and reports that
-/// it leaves one out.
 #[test]
 fn a_mesh_import_with_a_consumed_body_is_partial() {
     let consumed = MeshBodyCase {
@@ -278,9 +331,6 @@ fn a_mesh_import_with_a_consumed_body_is_partial() {
     }
 }
 
-/// The mesh that a `Mesh` scope stores in the Design stream is no mesh body.
-/// It transfers beside the current bodies, and neither a leftover nor a body
-/// that does not join counts it.
 #[test]
 fn an_inline_mesh_transfers_beside_the_current_mesh_bodies() {
     let changed = MeshBodyCase {

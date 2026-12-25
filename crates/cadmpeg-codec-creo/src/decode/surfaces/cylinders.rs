@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole, split, round, and positional cylinders and cones.
 
+use crate::decode::source_carriers::SurfaceRecord;
 use crate::feature::rows::agreed_feature_affected_ids;
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::normalize;
@@ -8,10 +9,10 @@ use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 
@@ -37,9 +38,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::vecmath::dot;
 
-/// Positional residual tolerance for reconstructed cylinders.
 const EPS_CYLINDER_POSITION: f64 = 1.0e-8;
-/// General reconstructed cylinder geometry tolerance.
 const EPS_CYLINDER_GEOMETRY: f64 = 1.0e-9;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -127,36 +126,18 @@ pub(in super::super) fn transfer_active_datum_cylinders(
             frame.frame().orthonormal_frame(),
             radius,
         );
-        annotate(
-            annotations,
-            &id,
-            "ActDatums",
-            cadmpeg_core::decode::u64_from_index(datum.offset_in_payload),
-            "active_datum_cylinder",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
         let surface_position = ir.geometry.surfaces.len();
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cylinder_surface,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "ActDatums:{}",
-                        datum.id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
+            SurfaceRecord {
+                section: "ActDatums",
+                offset: datum.offset_in_payload,
+                tag: "active_datum_cylinder",
+                object: format_args!("ActDatums:{}", datum.id),
             },
         )?;
         surface_ids.admit(
@@ -252,35 +233,17 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
         ) else {
             continue;
         };
-        annotate(
-            annotations,
-            &id,
-            "AllFeatur",
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            "constrained_slot_fillet_cylinder",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cylinder_surface,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "AllFeatur:{}:{}",
-                        feature_id, row.id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
+            SurfaceRecord {
+                section: "AllFeatur",
+                offset: row.offset,
+                tag: "constrained_slot_fillet_cylinder",
+                object: format_args!("AllFeatur:{}:{}", feature_id, row.id),
             },
         )?;
         transferred += 1;
@@ -323,8 +286,6 @@ pub(in super::super) fn report_unresolved_round_carriers(
     }
 }
 
-/// Admit the cylinder that cap outlines give one visible-geometry row, unless
-/// the model already holds that surface.
 fn admit_cap_outline_cylinder(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -342,32 +303,17 @@ fn admit_cap_outline_cylinder(
     if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
         return Ok(false);
     }
-    annotate(
-        annotations,
-        &id,
-        "AllFeatur",
-        cadmpeg_core::decode::u64_from_index(row.offset),
-        tag,
-        Exactness::Derived,
-    )?;
-    ctx.charge_entities(1, "admit Creo model surfaces")?;
-    source_carriers.admit_surface(
+    source_carriers.admit_row_surface(
         ctx,
         ir,
-        Surface {
-            id,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
-            source_object: Some(SourceObjectAssociation {
-                geometry_role: None,
-                format: cadmpeg_ir::codec_id!("creo"),
-                object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                    "VisibGeom:{cylinder_id}"
-                ))
-                .ok_or_else(|| {
-                    cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                })?,
-                instance_path: Vec::new(),
-            }),
+        annotations,
+        id,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
+        SurfaceRecord {
+            section: "AllFeatur",
+            offset: row.offset,
+            tag,
+            object: format_args!("VisibGeom:{cylinder_id}"),
         },
     )?;
     Ok(true)
@@ -396,7 +342,7 @@ pub(in super::super) fn transfer_hole_cylinders(
         let counterbore = if simple.is_some() {
             None
         } else {
-            counterbore_patch_geometries(scan, ir, feature_id)?
+            counterbore_patch_geometries(scan, ir, source_carriers, feature_id)?
         };
         let simple_rows = simple.into_iter().flat_map(|hole| {
             hole.cylinder_rows
@@ -518,34 +464,17 @@ pub(in super::super) fn transfer_split_outline_cylinders(
                 continue;
             }
             let row = rows[&cylinder_id];
-            annotate(
-                annotations,
-                &id,
-                "VisibGeom",
-                cadmpeg_core::decode::u64_from_index(row.offset),
-                "split_outline_cylinder",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry: geometry.clone(),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                            "VisibGeom:{cylinder_id}"
-                        ))
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        })?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                geometry.clone(),
+                SurfaceRecord {
+                    section: "VisibGeom",
+                    offset: row.offset,
+                    tag: "split_outline_cylinder",
+                    object: format_args!("VisibGeom:{cylinder_id}"),
                 },
             )?;
             transferred += 1;
@@ -1133,13 +1062,6 @@ pub(in super::super) fn transfer_positional_cylinders(
                 }
             }
         }
-        // Section-cut rows can use the same type-24 selector and scalar-frame
-        // shape as a repeated-diameter round. The row body alone does not
-        // establish a cylinder carrier in that feature context; section
-        // geometry transfer owns the interpretation.
-        // The same type-24 shape is only a neutral cylinder for class 913
-        // when its complete generated set proves one constant radius or this
-        // row has an independent cap/support-envelope cylinder proof.
         let bounded_rotation = record
             .positional_cylinder_frame()
             .filter(|frame| frame.parameter_bounds().is_some());
@@ -1236,14 +1158,14 @@ pub(in super::super) fn transfer_positional_cylinders(
         let row_local_frame_selected = (stored_frame_agrees || witnessed_frame_replaces_stored)
             && (feature_class != Some(SchemaClass::Round) || mechanism.row_local_under_round());
         if feature_class == Some(SchemaClass::Hole)
-            && counterbore_dimensions(scan, ir, row.feature_id).is_some_and(|dimensions| {
-                !counterbore_dimension_tuple_matches_radius(dimensions, frame.radius().get())
-            })
+            && counterbore_dimensions(scan, ir, source_carriers, row.feature_id).is_some_and(
+                |dimensions| {
+                    !counterbore_dimension_tuple_matches_radius(dimensions, frame.radius().get())
+                },
+            )
         {
             continue;
         }
-        // The repair arm below and the transfer arm after it state the same
-        // carrier from the same frame.
         let cylinder_surface = cadmpeg_ir::geometry::analytic::CylinderSurface::new(
             frame.frame().finite_origin(),
             frame.frame().orthonormal_frame(),
@@ -1298,35 +1220,17 @@ pub(in super::super) fn transfer_positional_cylinders(
             }
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            mechanism.label(),
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cylinder_surface,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "VisibGeom:{}",
-                        record.surface_id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
+            SurfaceRecord {
+                section: "VisibGeom",
+                offset: row.offset,
+                tag: mechanism.label(),
+                object: format_args!("VisibGeom:{}", record.surface_id),
             },
         )?;
         summary.transferred += 1;
@@ -1551,33 +1455,17 @@ pub(in super::super) fn transfer_positional_cones(
             continue;
         }
         let cone_surface = super::apex_cone(frame.frame(), frame.half_angle());
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            "positional_cone_frame",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "VisibGeom:{}",
-                        record.surface_id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
+            SurfaceRecord {
+                section: "VisibGeom",
+                offset: row.offset,
+                tag: "positional_cone_frame",
+                object: format_args!("VisibGeom:{}", record.surface_id),
             },
         )?;
         transferred += 1;
@@ -1665,33 +1553,17 @@ pub(in super::super) fn transfer_cross_section_planes(
         ) else {
             continue;
         };
-        annotate(
-            annotations,
-            &id,
-            "Xsections",
-            cadmpeg_core::decode::u64_from_index(frame.offset),
-            "cross_section_plane_local_system",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "Xsections:{}",
-                        frame.surface_id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
+            SurfaceRecord {
+                section: "Xsections",
+                offset: frame.offset,
+                tag: "cross_section_plane_local_system",
+                object: format_args!("Xsections:{}", frame.surface_id),
             },
         )?;
         transferred += 1;
@@ -1711,33 +1583,17 @@ pub(in super::super) fn transfer_cross_section_planes(
         ) else {
             continue;
         };
-        annotate(
-            annotations,
-            &id,
-            "Xsections",
-            cadmpeg_core::decode::u64_from_index(plane.offset),
-            "cross_section_plane_outline_held_coordinate",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "Xsections:{}",
-                        plane.surface_id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
+            SurfaceRecord {
+                section: "Xsections",
+                offset: plane.offset,
+                tag: "cross_section_plane_outline_held_coordinate",
+                object: format_args!("Xsections:{}", plane.surface_id),
             },
         )?;
         transferred += 1;

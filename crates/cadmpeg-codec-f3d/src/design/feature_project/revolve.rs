@@ -2,7 +2,7 @@
 //! Revolve projection and revolve axis binding.
 
 use crate::design::feature_project::unique_feature_match;
-use crate::design::geometry::{line_or_arc_point, sketch_geometry_parameter_range};
+use crate::design::geometry::line_or_arc_point;
 use crate::design::sketch_curves::CurveName;
 use crate::design::sketches::SketchGeometry;
 use crate::ids;
@@ -13,12 +13,13 @@ use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
-use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::Angle;
 
-/// The records that show which line an axis operand names.
 pub(crate) struct AxisSources<'a> {
     pub(crate) edges: &'a [DesignEdgeOperand],
     pub(crate) entities:
@@ -42,8 +43,6 @@ fn scope_edges<'a>(
     })
 }
 
-/// The line that the edge, the sketch line or the origin axis of an axis
-/// operand lies on, and the operand that names it.
 pub(crate) fn record_axis(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -102,8 +101,6 @@ pub(super) fn revolve_face_axis_operand<'a>(
     .then_some(operand)
 }
 
-/// A curve that bounds a profile, and the parameters of the part of it that
-/// does so. `None` states the whole curve.
 type ProfilePart<'a> = (
     &'a cadmpeg_ir::design::ids::SketchEntityId,
     Option<[f64; 2]>,
@@ -174,61 +171,102 @@ pub(crate) fn runs_against(
     reversed: bool,
     (linear_tolerance, angular_tolerance): (f64, f64),
 ) -> Option<bool> {
-    let mut points = Vec::new();
+    let form = toward_normal((axis_origin, direction), sketch, angular_tolerance)?;
+    let mut side = Side::On;
     for (entity_id, piece) in selected_revolve_profile_parts(profile, sketch)? {
         let entity = sketch_entities
             .iter()
             .find(|entity| entity.id() == entity_id)?;
-        points.extend(placed_sample_points(sketch, entity, piece)?);
+        let curve = curve_side(form, &entity.geometry, piece, linear_tolerance);
+        side = side.and(curve.unwrap_or(Side::On));
     }
-    runs_against_plane(
-        (axis_origin, direction),
-        sketch.frame.normal.get(),
-        points,
-        reversed,
-        (linear_tolerance, angular_tolerance),
-    )
+    turns_against(side, reversed)
 }
 
-/// The sample points of the part `piece` of a curve of `sketch`, or of the
-/// whole curve, in model space.
-fn placed_sample_points(
+/// The rate at which a right-handed turn about `axis` moves a point of
+/// `sketch` along its normal. `None` when the axis is not parallel to the
+/// sketch plane.
+fn toward_normal(
+    (origin, direction): (Point3, Vector3),
     sketch: &crate::design::sketches::Sketch,
-    entity: &crate::design::sketches::SketchEntity,
-    piece: Option<[f64; 2]>,
-) -> Option<Vec<Point3>> {
-    let crate::design::sketches::SketchFrame {
-        origin,
-        normal,
-        u_axis,
-    } = sketch.frame;
-    let u_axis = u_axis.get().unit()?;
-    let v_axis = normal.get().unit()?.cross(u_axis);
-    let placed = |point: cadmpeg_ir::math::Point2| {
-        origin
-            .get()
-            .translated(u_axis, point.u)
-            .translated(v_axis, point.v)
-    };
-    let points = revolve_profile_sample_points(&entity.geometry, piece);
-    Some(points.into_iter().map(placed).collect())
+    angular_tolerance: f64,
+) -> Option<LinearForm> {
+    let frame = sketch.frame;
+    let frame = FrameValue::from_normal_and_u_axis(frame.origin, frame.normal, frame.u_axis)?;
+    let direction = direction.unit()?;
+    (direction.dot(frame.z_axis.into()).abs() <= angular_tolerance)
+        .then(|| LinearForm::toward_normal(&frame, origin, direction))
 }
 
-/// Whether `axis` runs against the turn of a profile that lies on the side of
-/// the axis where most of `curves` lie. `None` when neither side has more
-/// curves or the axis is not parallel to the sketch plane.
+/// The side of the part `piece` of a sketch curve, or of the whole curve.
+/// `None` for a text and for a curve without a [`LinearForm::side`].
+fn curve_side(
+    form: LinearForm,
+    geometry: &SketchGeometry,
+    piece: Option<[f64; 2]>,
+    tolerance: f64,
+) -> Option<Side> {
+    let curve = geometry.curve()?;
+    match (curve, piece) {
+        (PlanarCurve::Line { .. }, Some(ends)) => {
+            let [start, end] = ends.map(|parameter| line_or_arc_point(curve, parameter));
+            Some(Side::of(form.hull([start?, end?])?, tolerance))
+        }
+        (
+            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
+            Some([start, end]),
+        ) => {
+            let part = PlanarCurve::Arc {
+                center: *center,
+                radius: *radius,
+                start: Angle::new(start.min(end))?,
+                end: Angle::new(start.max(end))?,
+            };
+            form.side(&part, tolerance)
+        }
+        (
+            PlanarCurve::Ellipse {
+                center,
+                major,
+                radii,
+                ..
+            },
+            Some([start, end]),
+        ) => {
+            let part = PlanarCurve::Ellipse {
+                center: *center,
+                major: *major,
+                radii: *radii,
+                range: Some([Angle::new(start.min(end))?, Angle::new(start.max(end))?]),
+            };
+            form.side(&part, tolerance)
+        }
+        _ => form.side(curve, tolerance),
+    }
+}
+
+/// Whether an axis runs against the turn that carries a profile on `side` of
+/// it toward the normal of its plane, or toward the reverse when `reversed`.
+fn turns_against(side: Side, reversed: bool) -> Option<bool> {
+    match side {
+        Side::Positive => Some(reversed),
+        Side::Negative => Some(!reversed),
+        Side::On | Side::Both => None,
+    }
+}
+
 pub(crate) fn leans_against<'a>(
     axis: (Point3, Vector3),
     sketch: &crate::design::sketches::Sketch,
     curves: impl IntoIterator<Item = &'a crate::design::sketches::SketchEntity>,
     reversed: bool,
-    tolerances: (f64, f64),
+    (linear_tolerance, angular_tolerance): (f64, f64),
 ) -> Option<bool> {
-    let normal = sketch.frame.normal.get();
+    let form = toward_normal(axis, sketch, angular_tolerance)?;
     let (mut against, mut along) = (0_usize, 0_usize);
     for curve in curves {
-        let points = placed_sample_points(sketch, curve, None)?;
-        match runs_against_plane(axis, normal, points, reversed, tolerances) {
+        let side = curve_side(form, &curve.geometry, None, linear_tolerance);
+        match side.and_then(|side| turns_against(side, reversed)) {
             Some(true) => against += 1,
             Some(false) => along += 1,
             None => {}
@@ -254,46 +292,15 @@ pub(crate) fn runs_against_plane(
     if direction.dot(normal).abs() > angular_tolerance {
         return None;
     }
-    // In-plane and perpendicular to the axis: its sign names the profile side.
     let across = normal.cross(direction);
-    let mut positive_side = None;
-    for point in points {
-        let offset = point.vector_from(axis_origin).dot(across);
-        // A profile can touch its axis; only points off the axis name a side.
-        if offset.abs() <= linear_tolerance {
-            continue;
-        }
-        if *positive_side.get_or_insert(offset > 0.0) != (offset > 0.0) {
-            return None;
-        }
-    }
-    Some(positive_side? == reversed)
-}
-
-/// Sketch points that show on which side of an axis the part `piece` of a
-/// profile curve lies, or the whole curve: the ends and the middle of the
-/// part, which can end on the axis, and the center of a whole circle. Curves
-/// other than lines, arcs and circles contribute no point.
-fn revolve_profile_sample_points(
-    geometry: &SketchGeometry,
-    piece: Option<[f64; 2]>,
-) -> Vec<cadmpeg_ir::math::Point2> {
-    let Some(curve) = geometry.curve() else {
-        return Vec::new();
-    };
-    if let (PlanarCurve::Circle { center, .. }, None) = (curve, piece) {
-        return vec![center.get()];
-    }
-    let Some([start, end]) = piece.or_else(|| sketch_geometry_parameter_range(geometry)) else {
-        return Vec::new();
-    };
-    [start, (start + end) * 0.5, end]
+    let side = points
         .into_iter()
-        .filter_map(|parameter| line_or_arc_point(curve, parameter))
-        .collect()
+        .map(|point| point.vector_from(axis_origin).dot(across))
+        .map(|offset| Side::of([offset; 2], linear_tolerance))
+        .fold(Side::On, Side::and);
+    turns_against(side, reversed)
 }
 
-/// The axis of the analytic face that an axis operand selects in the history.
 pub(crate) fn face_axis(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -481,7 +488,6 @@ pub(super) fn resolve_sketch_axis_selection(
     Some((axis, selection.id.clone()))
 }
 
-/// The revolution axis along a sketch line, in model space.
 pub(super) fn sketch_line_axis(
     placement: &DesignSketchPlacement,
     foot_origin: bool,

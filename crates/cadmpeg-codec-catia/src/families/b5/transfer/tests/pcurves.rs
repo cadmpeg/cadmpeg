@@ -7,6 +7,7 @@ use super::super::super::graph::{
 use crate::families::b5::tests::test_loop_members;
 use crate::families::b5::tests::test_loop_metadata;
 use crate::families::b5::transfer::{build_plan, transfer, CurvePlan};
+use crate::test_support::test_geometry::line_curve;
 const EPS_PCURVE_CONE_GEOMETRY: f64 = 1.0e-12;
 
 use super::super::edges::merge_curve_plan;
@@ -386,8 +387,6 @@ fn affine_lift_range_orients_and_trims_the_nurbs_carrier() {
     };
     assert_eq!(off_the_curve.control_points(), reversed.control_points());
 
-    // An end 1e-4 off its edge end is within the point tolerance: the plan
-    // keeps the range and states no tolerance of its own.
     let tolerant = oriented_nurbs_range(
         &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
@@ -480,15 +479,12 @@ fn isocurve_range_uses_monotone_varying_surface_coordinate() {
 
 #[test]
 fn analytic_line_range_uses_oriented_signed_distance() {
-    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 2.0)
-                .unit()
-                .expect("nonzero fixture direction"),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
+    let line = line_curve(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 2.0)
+            .unit()
+            .expect("nonzero fixture direction"),
+    );
     let forward = oriented_line_plan(&line, [1.0, 2.0, 5.0], [1.0, 2.0, 9.0], 1e-3)
         .expect("forward line range");
     assert_eq!(forward.parameter_range, Some([2.0, 6.0]));
@@ -516,13 +512,10 @@ fn analytic_line_range_uses_oriented_signed_distance() {
     assert!(oriented_line_plan(&line, [1.01, 2.0, 5.0], [1.0, 2.0, 9.0], 1e-3).is_none());
     assert!(oriented_line_plan(&line, [1.0, 2.0, 5.0], [1.0, 2.0, 5.0], 1e-3).is_none());
 
-    let tiny_direction = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
+    let tiny_direction = line_curve(
+        Point3::new(0.0, 0.0, 0.0),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+    );
     let tiny = oriented_line_plan(&tiny_direction, [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], 1e-3)
         .expect("finite nonzero line direction");
     assert!(
@@ -721,13 +714,7 @@ fn isoparametric_circle_range_preserves_winding_and_seams() {
 
 #[test]
 fn edge_curve_plans_merge_proofs_and_discard_conflicting_carriers() {
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
+    let geometry = line_curve(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
     let mut plans = HashMap::new();
     let mut conflicts = HashSet::new();
     merge_curve_plan(
@@ -753,13 +740,7 @@ fn edge_curve_plans_merge_proofs_and_discard_conflicting_carriers() {
     assert_eq!(plans[&4].parameter_range, Some([2.0, 8.0]));
 
     let conflicting = CurvePlan {
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 1.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid LineCurve fixture"),
-        )),
+        geometry: line_curve(Point3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
         parameter_range: Some([2.0, 8.0]),
         cache_fit_tolerance: None,
     };
@@ -1171,9 +1152,6 @@ fn owned_sphere_class_1d_pcurve_enters_the_transfer_plan() {
     ));
 }
 
-/// One closed spherical component of a synthetic B5 graph. `face`, `loop_`,
-/// `pcurve`, and `surface` are persistent object ids; `edges` names the three
-/// edge object ids and `vertices` the three vertex-point rows.
 struct SyntheticSphericalComponent {
     face: u32,
     loop_: u32,
@@ -1361,7 +1339,6 @@ fn decimal_object_id_keys_transfer_to_an_admissible_model() {
         .expect("transfer the B5 topology"));
     });
 
-    // Native traversal order, which the arena-order check reads as unsorted.
     assert_eq!(
         ir.geometry
             .faces

@@ -150,7 +150,6 @@ cadmpeg_core::named_optional_field!(deserialize_rule, DesignContourRule, "rule")
 cadmpeg_core::named_optional_field!(deserialize_current, DesignContourCurrentFrame, "current");
 cadmpeg_core::named_optional_field!(deserialize_against_owner, Located<u32>, "against_owner");
 cadmpeg_core::named_optional_field!(deserialize_direction, Located<NonzeroVector3>, "direction");
-rewrite_native_scalar!(DesignContourFlangeOperation);
 
 impl DesignContourFlangeOperation {
     pub(crate) fn valid_for_scope(

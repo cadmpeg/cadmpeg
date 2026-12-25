@@ -47,7 +47,6 @@ const EPS_INTERSECTION_CHART_POINTS_E9: f64 = 1.0e-9;
 
 const INLINE_TERM_TAIL: &[u8] = b"\x00\x00\x00\x01\x01\x63\x43\x5a";
 const INLINE_UV_TAIL: &[u8] = b"\x00\x00\x00\x02\x01\x66\x01";
-/// Two ordered optional support-surface parameter lanes.
 pub(crate) type SupportUv = [Option<SupportUvLane>; 2];
 
 /// Support parameters checked against their chart sample count.
@@ -78,7 +77,6 @@ impl SupportUvLane {
         ))
     }
 
-    /// Construct a lane from values already admitted by a source tuple.
     pub(crate) fn from_checked(values: Vec<FiniteVector<2>>, sample_count: usize) -> Option<Self> {
         (values.len() == sample_count).then_some(Self(values))
     }
@@ -118,7 +116,6 @@ pub enum ChartPointLayout {
 }
 
 impl ChartPointLayout {
-    /// The byte width of one Hvec row.
     const fn row_width(self) -> usize {
         match self {
             Self::Xyz3 => 24,
@@ -154,7 +151,6 @@ pub struct ChartSourceRecord {
     pub framing: ChartFraming,
     /// Type-tag offset in the inflated stream.
     pub pos: usize,
-    /// Hvec rows after the first `chart_count` rows.
     pub(crate) rows_after_chart: usize,
 }
 
@@ -311,32 +307,22 @@ pub enum AbsentLimit {
 pub struct IntersectionCurve {
     /// Six ordered construction references.
     pub references: [Option<XmtTarget>; 6],
-    /// Cross-reference index of the construction record.
     pub(crate) xmt: u32,
-    /// Resolved primary support-surface reference.
     pub(crate) primary_support: NonNullXmt,
-    /// Resolved secondary support-surface reference.
     pub(crate) secondary_support: Option<NonNullXmt>,
     /// Type-tag offset of the construction record.
     pub pos: usize,
-    /// Paired chart points in millimetres and native parameters.
     pub(crate) samples: ChartSamples,
     /// Chart chordal error in millimetres; `None` when the chart states a
     /// null chordal error.
     pub(crate) fit_tolerance: Option<FitTolerance>,
-    /// Ordered support UV values in native Parasolid parameter units.
     pub(crate) support_uv: SupportUv,
-    /// Two ext11 UV lanes awaiting assignment to the ordered supports.
     pub(crate) ext_support_uv: SupportUv,
-    /// The start and end that a terminator singularity extends past the chart.
     pub(crate) terminator_extended: [bool; 2],
-    /// Whether a chart endpoint stands for an end by [`AbsentLimit::ChartEnd`].
     pub(crate) limit_absent: bool,
-    /// Whether the chart Hvec array holds rows after its `chart_count` rows.
     pub(crate) rows_after_chart: bool,
 }
 
-/// Two distinct non-null support-surface references.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DistinctSupports([NonNullXmt; 2]);
 
@@ -345,23 +331,16 @@ impl DistinctSupports {
         (first != second).then_some(Self([first, second]))
     }
 
-    /// The two distinct non-null support-surface references in serialized
-    /// order.
     pub(crate) fn references(self) -> [NonNullXmt; 2] {
         self.0
     }
 }
 
-/// A bounded intersection relation without a solved chart cache.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct UnchartedIntersection {
-    /// Cross-reference index of the construction record.
     pub(crate) xmt: u32,
-    /// Two exact, distinct support-surface references.
     pub(crate) supports: DistinctSupports,
-    /// Ordered endpoints of the unique topology edge in millimetres.
     pub(crate) endpoints: [FinitePoint3; 2],
-    /// Edge tolerance in millimetres.
     pub(crate) tolerance: PositiveReal,
 }
 
@@ -401,7 +380,6 @@ impl RejectionCounts {
         }
     }
 
-    /// Add another stream's rejection census.
     pub(crate) fn extend(&mut self, other: Self) {
         self.missing_support += other.missing_support;
         self.missing_chart += other.missing_chart;
@@ -417,20 +395,11 @@ pub struct CurveScan {
     /// Structurally valid constructions remaining after duplicate-identity
     /// removal.
     pub source_constructions: Vec<CompositeCurve>,
-    /// Structurally valid constructions with a solved chart or a typed inbound
-    /// curve reference.
     pub(crate) constructions: Vec<CompositeCurve>,
-    /// Constructions with a complete solved 3D chart carrier.
     pub(crate) curves: Vec<IntersectionCurve>,
-    /// Constructions bounded by exact topology witnesses but lacking a chart.
     pub(crate) uncharted: Vec<UnchartedIntersection>,
-    /// Exact rejection census for the remaining parsed constructions.
     pub(crate) rejected: RejectionCounts,
-    /// Every distinct construction record whose identity another
-    /// construction record of the stream also carries.
     pub(crate) duplicates: Vec<CompositeCurve>,
-    /// The identity and framed bytes of each graph INTERSECTION record whose
-    /// references state no construction.
     pub(crate) unread: Vec<(u32, std::ops::Range<usize>)>,
 }
 
@@ -472,7 +441,6 @@ struct Chart {
     rows_after_count: bool,
 }
 
-/// The hard endpoint of one LIMIT and the branch point a terminator stores.
 #[derive(Debug, Clone, Copy)]
 struct TermWitness {
     point: Point3,
@@ -498,7 +466,6 @@ pub fn curves(
     Ok(scan(layout, stream, kind, point_layout)?.curves)
 }
 
-/// Decode chart-backed constructions and classify every rejected construction.
 fn scan(
     layout: &dyn FixedLayout,
     stream: &[u8],
@@ -516,14 +483,6 @@ fn scan(
     )
 }
 
-/// Decode chart-backed constructions from an already parsed topology graph.
-///
-/// The graph and `layout` must come from the same stream and host profile.
-/// `absent_limit` is the host reading of an end whose LIMIT is absent.
-///
-/// # Errors
-///
-/// Returns the host resource refusal when a bounded read or allocation fails.
 pub(crate) fn scan_with_graph(
     layout: &dyn FixedLayout,
     stream: &[u8],
@@ -560,8 +519,6 @@ pub(crate) fn scan_with_graph(
     Ok(scan)
 }
 
-/// The node graph and the schema-declaration reader can both read one
-/// first-instance record; that record is one construction.
 fn append_declared_composite_curves(
     stream: &[u8],
     layout: &dyn FixedLayout,
@@ -594,7 +551,6 @@ struct AuxiliaryMaps<'a> {
     bridges: &'a BTreeMap<u32, u32>,
 }
 
-/// Whether two framings read one physical construction record.
 fn same_construction(left: CompositeCurve, right: CompositeCurve) -> bool {
     left.pos == right.pos
 }
@@ -610,8 +566,6 @@ fn scan_with_auxiliaries(
     } = maps;
     let referenced_curves = graph.referenced_curve_xmts();
     let mut result = CurveScan::default();
-    // Two framings of one physical record share its offset; one copy remains.
-    // Distinct records with one identity leave the identity unresolved.
     let mut records = BTreeMap::<u32, Vec<CompositeCurve>>::new();
     let mut order = Vec::new();
     for construction in constructions {
@@ -785,12 +739,6 @@ fn enrich(
     })
 }
 
-/// The chart samples bounded by the serialized hard limits.
-///
-/// A terminator within the chart's allowance of its chart endpoint replaces
-/// that approximate endpoint at the endpoint's parameter. A terminator whose
-/// singularity misses its chart endpoint but whose branch point lies on it
-/// extends a chord-parameterized chart by the singularity.
 fn terminated_samples(
     chart: &Chart,
     witnesses: [Option<TermWitness>; 2],
@@ -863,7 +811,6 @@ fn construction_has_endpoint_terms(
             .all(|reference| reference.is_some_and(|target| terms.contains_key(&u32::from(target))))
 }
 
-/// The records whose XMT no other record carries, in XMT order.
 fn sole_records<T>(records: impl IntoIterator<Item = (u32, T)>) -> BTreeMap<u32, T> {
     unique_index(records)
         .into_iter()
@@ -1104,8 +1051,6 @@ fn chart_source_records_from(
         if stream.get(tag..tag + 2) == Some(&[0, 40]) {
             if let Some((record, end)) = chart_source_record_at(layout, stream, tag, point_layout) {
                 out.push(record);
-                // A complete chart owns its counted point lane. Do not rescan
-                // bytes inside that lane as nested chart candidates.
                 tag = end;
                 continue;
             }
@@ -1418,15 +1363,12 @@ fn support_uv_records_from(stream: &[u8], starts: RecordStarts<'_>) -> Vec<Suppo
     .collect()
 }
 
-/// Every complete direct or escaped support-UV array found by probing tags.
 fn scan_support_uv_tags(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
     let mut tag = 0usize;
     while tag.checked_add(2).is_some_and(|end| end <= stream.len()) {
         if stream.get(tag..tag + 2) == Some(&[0, 204]) {
             if let Some((record, end)) = support_uv_record_at(stream, tag) {
                 found.push(record);
-                // A complete counted UV lane owns its scalar payload. Do not
-                // rescan payload bytes as nested support arrays.
                 tag = end;
                 continue;
             }

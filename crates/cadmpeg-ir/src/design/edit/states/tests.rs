@@ -11,7 +11,6 @@ use crate::document::Topology;
 use crate::ids::BodyId;
 use crate::schema::ArenaRecord;
 
-/// The string values of the `serde_json::Value` of `value`, sorted.
 fn json_strings(value: &impl Serialize) -> Vec<String> {
     let json = crate::hash::finite_json::to_json_value(value).unwrap();
     let mut found = Vec::new();
@@ -155,12 +154,10 @@ fn string_values_of_each_record_are_the_strings_of_its_json_value() {
     assert!(records > 0);
 }
 
-/// The id that the copy in [`two_cubes`] gives to the record `id`.
 fn copied(id: &str) -> String {
     format!("{id}-copy")
 }
 
-/// The unit cube beside a copy of it, and the ids of the cube.
 fn two_cubes() -> (Topology, BTreeSet<String>) {
     let mut topology = crate::examples::unit_cube().unwrap().geometry;
     let own = ids(&topology);
@@ -205,9 +202,6 @@ fn a_body_reaches_what_its_records_name_but_not_the_parents_of_a_named_record() 
         own
     );
 
-    // The copy reaches the cube's coedge it names, and through it that
-    // coedge's partner and edge with the edge's vertices, points and curve.
-    // It does not reach the coedge's loop: a record does not reach its parent.
     let edge = topology
         .edges
         .iter()
@@ -243,9 +237,6 @@ fn a_body_reaches_what_its_records_name_but_not_the_parents_of_a_named_record() 
     assert_eq!(reached(&topology, &[cube, copy]).unwrap(), ids(&topology));
 }
 
-/// The ids `bodies` reach where a record names each string value of its
-/// JSON rendering that is another record's id, other than a reference to
-/// its parent.
 fn string_reach(topology: &Topology, bodies: &[BodyId]) -> BTreeSet<String> {
     use cadmpeg_core::serde_erase::ErasedSerialize;
     use std::collections::{HashMap, HashSet};
@@ -303,8 +294,6 @@ fn string_reach(topology: &Topology, bodies: &[BodyId]) -> BTreeSet<String> {
     held
 }
 
-/// `topology` with every id that `rename` maps rewritten, through the JSON
-/// rendering.
 fn renamed(topology: &Topology, rename: impl Fn(&str) -> Option<String>) -> Topology {
     let mut text = serde_json::to_string(topology).unwrap();
     for id in ids(topology) {
@@ -327,9 +316,6 @@ fn the_typed_reach_is_the_reach_through_string_values() {
         .find(|coedge| coedge.id.as_str() == partner)
         .unwrap()
         .radial_next = named.id.clone();
-    // A coedge of the cube shares its id with a face of the copy and its
-    // loop with the copy's shell: the last record of an id names for it,
-    // and each record of an id keeps its parent pointer out of the walk.
     let (shared, _) = two_cubes();
     let face = copied(shared.faces[0].id.as_str());
     let shell = copied(shared.shells[0].id.as_str());
@@ -344,7 +330,6 @@ fn the_typed_reach_is_the_reach_through_string_values() {
     topologies.extend([crossed, shared]);
     let mut compared = 0;
     for topology in &topologies {
-        // One index serves every body list of the topology.
         let index = ExtentIndex::new(topology).unwrap();
         let bodies: Vec<BodyId> = topology.bodies.iter().map(|body| body.id.clone()).collect();
         let mut sets: Vec<Vec<BodyId>> = bodies.iter().map(|body| vec![body.clone()]).collect();
@@ -394,7 +379,6 @@ fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
         unstated: None,
     });
 
-    // Without orphans, full bodies reach 100% of topology (Borrowed cow).
     let current_all = CurrentState {
         at: Position::Start(cid.clone()),
         bodies: all_bodies.clone(),
@@ -407,7 +391,6 @@ fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
     let (records, _) = ir.extent_parts(&def, &current_all).unwrap();
     assert!(matches!(records, std::borrow::Cow::Borrowed(_)));
 
-    // Add orphan entities (unreferenced point/curve/surface); reach must exclude them.
     let mut with_orphans = two_cubes().0;
     let orphan_pt = PointId::mint("test:model:point#orphan").unwrap();
     let orphan_cv = CurveId::mint("test:model:curve#orphan").unwrap();
@@ -459,7 +442,6 @@ fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
             .collect::<Vec<_>>()
     );
 
-    // Empty body list on a non-empty topology must yield an empty selection without panicking.
     let empty_current = CurrentState {
         at: partial.at.clone(),
         bodies: Vec::new(),
@@ -476,8 +458,6 @@ fn demand_driven_reach_matches_full_string_reach_for_small_body_subset() {
     let base = crate::examples::unit_cube().unwrap().geometry;
     let base_body = base.bodies[0].id.as_str().to_owned();
     let mut combined = base.clone();
-    // Append 5 extra copies so selecting 1 body out of 6 satisfies `1 * 4 < 6`
-    // and exercises the demand-driven BFS path.
     for copy_idx in 1..=5_usize {
         let tag = format!("-c{copy_idx}");
         let clone = renamed(&base, |id| Some(format!("{id}{tag}")));
@@ -507,7 +487,6 @@ fn demand_driven_reach_matches_full_string_reach_for_small_body_subset() {
     assert!(!reach.whole);
     assert_eq!(actual, expected);
 
-    // Also test a subset that does NOT take demand-driven BFS (`2 * 4 >= 6`).
     let two = vec![combined.bodies[0].id.clone(), combined.bodies[2].id.clone()];
     let expected_two = string_reach(&combined, &two);
     let reach_two = reach_in_blocks(&combined, &two, 2).unwrap();

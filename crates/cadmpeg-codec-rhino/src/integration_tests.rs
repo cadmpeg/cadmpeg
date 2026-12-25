@@ -59,8 +59,6 @@ fn assert_valid(result: &EditableDecodeResult) {
     assert!(result.ir().native.namespace_any("rhino").is_some());
 }
 
-/// A version 50 document in centimeters that holds `record` in the table
-/// `typecode` and one point in the object table.
 fn document_with_table_record(archive: ArchiveVersion, typecode: u32, record: &[u8]) -> Vec<u8> {
     let point = object_record_with_payload(
         archive,
@@ -79,7 +77,6 @@ fn document_with_table_record(archive: ArchiveVersion, typecode: u32, record: &[
     )
 }
 
-/// The retained record whose identity starts with `prefix` holds `record`.
 #[track_caller]
 fn assert_retained_table_record(
     result: &EditableDecodeResult,
@@ -96,9 +93,6 @@ fn assert_retained_table_record(
     assert_eq!(retained.data(), Some(record));
 }
 
-/// Decodes a version 80 document that stores `unit` and `record` in its settings
-/// table. The decode retains `record` under `prefix` and reports a `code` loss
-/// for the missing unit binding.
 #[track_caller]
 fn assert_retained_without_unit_binding(
     unit: Option<i32>,
@@ -144,7 +138,6 @@ fn assert_retained_without_unit_binding(
     result
 }
 
-/// Decodes a version 50 document that holds only the object `record`.
 fn decode_object(writer_version: i64, record: &[u8]) -> EditableDecodeResult {
     decode(support::archive_writer(
         "50",
@@ -153,7 +146,6 @@ fn decode_object(writer_version: i64, record: &[u8]) -> EditableDecodeResult {
     ))
 }
 
-/// The first object record is retained with the bytes of `record`.
 #[track_caller]
 fn assert_retained_object(result: &EditableDecodeResult, record: &[u8], expectation: &str) {
     let retained = result
@@ -169,7 +161,6 @@ fn object_presentation(result: &EditableDecodeResult) -> &cadmpeg_ir::native::Na
     &arena[0]
 }
 
-/// The point at (1.25, -2.5, 3.75) keeps its layer and its object record.
 #[track_caller]
 fn assert_point_and_retention(result: &EditableDecodeResult, record: &[u8]) {
     assert_eq!(result.ir().geometry.points.len(), 1);
@@ -296,8 +287,6 @@ fn geometry_pipeline_composes_mesh_subd_extrusion_and_connected_brep_objects() {
 
 #[test]
 fn a_rotated_extrusion_cap_pcurve_is_the_planar_projection_the_writer_checks() {
-    // A rotated cap frame whose projections differ in the last bits when the
-    // decoder and the writer compute them with different arithmetic.
     let length = 29.0_f64.sqrt();
     let objects = vec![support::object_record(
         0x10,
@@ -1277,7 +1266,6 @@ fn future_settings_payload_is_retained_without_known_prefix() {
 const HATCH_OBJECT_TYPE: i64 = 0x0001_0000;
 const CURVE_OBJECT_TYPE: i64 = 0x0000_0004;
 
-/// A synthesized archive whose two records both reach a native-retention path.
 fn native_retention_archive() -> Vec<u8> {
     let hatch = support::object_record(
         HATCH_OBJECT_TYPE,
@@ -1323,7 +1311,6 @@ fn native_retentions_are_charged_and_excluded_from_the_decoded_census() {
         loss.code == crate::loss::RhinoLossCode::ObjectFamilyNotTransferred.kind()
     }));
 
-    // The hatch loop curve is a real neutral carrier even though the fill is not.
     assert!(!result.ir().geometry.curves.is_empty());
     for kind in ["hatch", "polyedge_reference"] {
         crate::test_support::native_feature(result.ir(), kind);
@@ -1357,16 +1344,9 @@ fn user_table_records_are_retained_as_complete_opaque_source_records() {
 
 /// Object type for annotation records, per `docs/formats/rhino_3dm.md`.
 const ANNOTATION_OBJECT_TYPE: i64 = 0x0000_0200;
-/// `unit_value` 2 in `test_support::archive` is millimeters.
 const MILLIMETERS_PER_UNIT: f64 = 1.0;
 
-/// A synthesized archive holding one linear dimension on a rotated plane.
-///
-/// `dimstyle_wire` selects whether the style reference is nil (an explicit null
-/// reference) or a non-nil UUID with no decoded style record (charged, and no
-/// dangling `target` emitted).
 fn dimension_archive(dimstyle_wire: [u8; 16], text_point: Option<[f64; 2]>) -> Vec<u8> {
-    // Definition point x drives the measurement; see the linear family layout.
     let family = [3.0_f64, 4.0, 8.0, 9.0]
         .into_iter()
         .flat_map(f64::to_le_bytes)
@@ -1419,8 +1399,6 @@ fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
         dimension.along,
         NonzeroVector::new(DIMENSION_PLANE_X).map(MeasuredAlong::Direction)
     );
-    // The measurement is |definition_point.x| * distance_scale, with the
-    // family's 3.0 and the record's 2.0 scale.
     let value = dimension.literal_nominal().expect("persisted measurement");
     assert_eq!(value.quantity, PmiQuantity::Length);
     assert!(
@@ -1603,8 +1581,6 @@ fn decode_counts(path: &Path) -> Option<(u64, usize, usize)> {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .ok()?;
     if version == 1 {
-        // Version 1 is a documented L0 boundary. Keep the reader traversal in
-        // the external witness, but do not claim object transfer for it.
         return None;
     }
     let (supported, total) = note_count(&decoded.report().notes).unwrap_or((0, 0));

@@ -230,7 +230,12 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
     }
     let constraint = crate::sketch::read::design_constraint(
         &crate::sketch::read::PendingConstraint {
-            decision: crate::sketch::read::RelationDecision::Horizontal(entity_id("a")),
+            decision: crate::sketch::read::RelationDecision::Typed(
+                cadmpeg_ir::design::ops::sketch::SketchRelation::Horizontal {
+                    a: cadmpeg_ir::design::ops::sketch::Operand::Entity(entity_id("a")),
+                    b: None,
+                },
+            ),
             orientation: None,
             id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
                 "inventor:design:sketch-constraint#horizontal",
@@ -584,11 +589,6 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
     }
 }
 
-/// Two lines whose endpoint records no point entity of the sketch carries,
-/// as a block instance's placed curves name the points of the block
-/// definition, end at points the design states: one point for the shared
-/// record, the end of each line that names it, and a CADIR write carries
-/// each line's endpoint records.
 #[test]
 fn endpoint_records_without_point_entities_are_stated_as_points() {
     let mut ir = fixture();

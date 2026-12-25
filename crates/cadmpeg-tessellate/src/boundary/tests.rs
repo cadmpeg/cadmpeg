@@ -118,8 +118,6 @@ fn a_displacement_across_both_parameters_runs_along_neither() {
     assert!(!along_one_parameter([0.0, 0.0]));
 }
 
-/// Bisect `curve` over `[0, 1]` under the default options, and give the
-/// parameters and points of the samples.
 #[track_caller]
 fn bisect_unit(
     curve: &dyn Fn(f64) -> Result<Point3, crate::face::Refusal>,
@@ -153,8 +151,6 @@ fn bisect_unit(
 
 #[test]
 fn a_curve_piece_of_no_length_takes_no_turn_samples() {
-    // Points of a piece whose poles coincide differ by rounding noise only,
-    // in directions that change from one parameter to the next.
     let noisy = |t: f64| -> Result<Point3, crate::face::Refusal> {
         let noise = 1e-14;
         Ok(Point3::new(
@@ -169,7 +165,6 @@ fn a_curve_piece_of_no_length_takes_no_turn_samples() {
 
 #[test]
 fn a_curve_that_never_settles_stops_at_the_sample_cap() {
-    // Neighbouring samples lie far apart at every step of the bisection.
     let scattered = |t: f64| -> Result<Point3, crate::face::Refusal> {
         Ok(Point3::new(
             1000.0 * (1.0e9 * t).sin(),
@@ -188,7 +183,6 @@ fn a_circle_uses_the_tighter_of_turn_and_sag() {
     assert_eq!(super::circle_segments(1.0, TAU, 0.1, 0.3), Some(32));
     assert_eq!(super::circle_segments(1.0, -TAU, 0.01, 0.3), Some(32));
     assert_eq!(super::circle_segments(100.0, TAU, 0.01, 0.3), Some(256));
-    // Half and quarter arcs keep the directions of the whole circle.
     assert_eq!(super::circle_segments(1.0, PI, 0.1, 0.3), Some(16));
     assert_eq!(super::circle_segments(2.0, FRAC_PI_2, 0.1, 0.3), Some(8));
     assert_eq!(super::circle_segments(1.0, 1.4, 0.1, 0.3), Some(8));

@@ -5,7 +5,6 @@ use super::*;
 
 const COUNT_MISMATCH: &str = "appearance.topology-color-count-mismatch";
 
-/// The bytes of the CC0 recipe `name`.
 pub(super) fn recipe(name: &str) -> Vec<u8> {
     std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -15,8 +14,6 @@ pub(super) fn recipe(name: &str) -> Vec<u8> {
     .expect("CC0 recipe")
 }
 
-/// The pad's shell uses one of its five face records at two locations, and
-/// the pad's list holds six records.
 #[test]
 fn a_list_has_one_record_for_each_placed_face() {
     for name in ["0.21.2-F11b", "1.1.4-F11b"] {

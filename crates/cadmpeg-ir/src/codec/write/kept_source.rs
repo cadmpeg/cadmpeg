@@ -11,7 +11,7 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::CodecError;
 
 use super::target::ResolvedWrite;
-use super::{Consumption, EncodeInput};
+use super::{Consumption, EncodeInput, ExportBody};
 use crate::codec::{DecodeFailure, DecodeResult, Decoded, FormatId};
 use crate::report::strictness::Strictness;
 
@@ -92,6 +92,30 @@ impl Consumption {
                  not replayed"
             ),
         }
+    }
+}
+
+/// The file of a document whose patch of the kept source leaves edits out:
+/// `new`, which holds every edit, or else `patched` with a note that says why
+/// no new file was made. `declined` names the edits that the patch leaves out.
+///
+/// # Errors
+///
+/// A session ceiling ran out, or `patched` gives no file.
+pub fn new_or_patched(
+    declined: String,
+    new: impl FnOnce(Consumption) -> Result<ExportBody, CodecError>,
+    patched: impl FnOnce() -> Result<ExportBody, CodecError>,
+) -> Result<ExportBody, CodecError> {
+    match new(Consumption::Degraded { reason: declined }) {
+        Err(error) if !matches!(error, CodecError::ResourceLimit(_)) => {
+            let mut body = patched()?;
+            body.notes.push(format!(
+                "generation from the neutral model does not write this document: {error}"
+            ));
+            Ok(body)
+        }
+        written => written,
     }
 }
 
@@ -197,9 +221,12 @@ pub fn read_back<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::write::{ArenaCoverage, NativeDispositions, WritePath};
     use crate::document::CadIr;
     use crate::hash::digest::Sha256Digest;
+    use crate::report::export::{CensusBasis, EntityCensus};
     use crate::source_fidelity::SourceFidelity;
+    use cadmpeg_core::decode::{ResourceDimension, ResourceFailure};
 
     #[test]
     fn a_source_is_read_once_and_a_failure_is_kept() {
@@ -238,6 +265,62 @@ mod tests {
             Ok(())
         });
         assert!(matches!(read, Err(CodecError::ResourceLimit(_))));
+    }
+
+    #[test]
+    fn a_patch_that_leaves_edits_out_is_written_only_where_no_new_file_is() {
+        let body = |bytes: &[u8], write_path| {
+            ExportBody::new(
+                bytes.to_vec(),
+                EntityCensus {
+                    basis: CensusBasis::IrArenas,
+                    counts: CadIr::empty().census(),
+                },
+                write_path,
+                ArenaCoverage::Complete,
+                NativeDispositions::written(),
+            )
+        };
+        let patched = || Ok(body(b"patched", WritePath::VerbatimReplay));
+        let written = |new: Result<ExportBody, CodecError>| {
+            new_or_patched("no fillet".to_owned(), |_| new, patched)
+        };
+
+        let new = new_or_patched(
+            "no fillet".to_owned(),
+            |consumption| Ok(body(b"new", WritePath::Synthesized { consumption })),
+            patched,
+        )
+        .unwrap();
+        assert_eq!(new.bytes, b"new");
+        assert!(new.notes.is_empty());
+        assert!(matches!(
+            new.write_path,
+            WritePath::Synthesized {
+                consumption: Consumption::Degraded { reason }
+            } if reason == "no fillet"
+        ));
+
+        let kept = written(Err(CodecError::malformed("no round"))).unwrap();
+        assert_eq!(kept.bytes, b"patched");
+        assert!(
+            matches!(&kept.notes[..], [note] if note.contains("no round")),
+            "{:?}",
+            kept.notes
+        );
+
+        let limit = ResourceLimit::new(
+            ResourceDimension::RetainedBytes,
+            ResourceFailure::AllocationFailed,
+            1,
+            1,
+            1,
+            "test",
+        );
+        assert!(matches!(
+            written(Err(CodecError::ResourceLimit(limit))),
+            Err(CodecError::ResourceLimit(_))
+        ));
     }
 
     #[test]

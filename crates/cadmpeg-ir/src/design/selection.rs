@@ -166,8 +166,6 @@ impl<T: Serialize, O> Serialize for Members<T, O> {
 impl<T: Keyed, O: MemberOrder> TryFrom<Vec<T>> for Members<T, O> {
     type Error = &'static str;
 
-    /// Reads a list of members that are distinct by identity. An `Unordered`
-    /// list states its members in identity-key order, its one spelling.
     fn try_from(items: Vec<T>) -> Result<Self, Self::Error> {
         if O::SORTED
             && items.windows(2).any(|pair| pair[0].key() > pair[1].key())
@@ -826,7 +824,7 @@ pub enum StepRef {
 }
 
 /// An origin plane, axis, point, or frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PrincipalEntity {
@@ -971,7 +969,6 @@ impl PickDomain {
     }
 }
 
-/// The order of finite reals by value, with −0 equal to 0.
 fn by_value(left: f64, right: f64) -> Ordering {
     (left + 0.0).total_cmp(&(right + 0.0))
 }
@@ -1324,7 +1321,6 @@ one_zero_wrapper!(NativeSelections);
 
 impl TryFrom<Vec<String>> for NativeSelections {
     type Error = BodySelectionError;
-    /// Admit nonempty, nonblank, pairwise distinct native names, in source order.
     fn try_from(value: Vec<String>) -> Result<Self, Self::Error> {
         if value.is_empty() {
             return Err(BodySelectionError::Empty);

@@ -4,6 +4,7 @@ use cadmpeg_test_support::design::push_defining_point;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride, Overrides};
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -17,9 +18,11 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
 };
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
@@ -52,7 +55,6 @@ fn names(plan: &Plan<'_>) -> Vec<String> {
         .collect()
 }
 
-/// The messages of the plan's losses, by code.
 fn losses(ir: &CadIr) -> Vec<(String, String)> {
     Plan::of(ir)
         .losses(ir)
@@ -61,7 +63,6 @@ fn losses(ir: &CadIr) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The codes of the losses that name `record`.
 fn codes_naming(ir: &CadIr, record: &str) -> Vec<String> {
     losses(ir)
         .into_iter()
@@ -70,8 +71,6 @@ fn codes_naming(ir: &CadIr, record: &str) -> Vec<String> {
         .collect()
 }
 
-/// The plan writes the sketches of `ir`, leaves out its extrusion `Boss` and
-/// says why.
 #[track_caller]
 fn assert_boss_left_out_because(ir: &CadIr, reason: &str) {
     let plan = Plan::of(ir);
@@ -110,7 +109,6 @@ fn an_extrusion_with_unread_operands_is_left_out() {
     assert_boss_left_out_because(&ir, "it has unread operands");
 }
 
-/// A native tree holds the sketch an extrusion takes directly before it.
 #[test]
 fn the_extruded_sketch_stands_directly_before_its_extrusion() {
     let ir = cube_with_extrusion();
@@ -191,6 +189,39 @@ fn an_extrusion_whose_result_the_design_does_not_state_is_written_stale() {
     );
 }
 
+/// The state of a root with an unstated rollback is the state after the
+/// extrusion in its child container.
+#[test]
+fn an_extrusion_in_a_nested_container_with_an_unstated_rollback_is_written_stale() {
+    let mut ir = cube_with_extrusion();
+    let inner = ContainerId::mint("synthetic:test:container#inner").expect("an id");
+    let mut child = ir.design.containers[0].clone();
+    let Container::Ordered { id, .. } = &mut child else {
+        panic!("the timeline is ordered");
+    };
+    *id = inner.clone();
+    let Container::Ordered {
+        id,
+        members,
+        rollback,
+        ..
+    } = &mut ir.design.containers[0]
+    else {
+        panic!("the timeline is ordered");
+    };
+    *members = vec![Member::Container(inner)];
+    *rollback = None;
+    ir.design.scopes[0].current[0].at = Position::After(Member::Container(id.clone()));
+    ir.design.containers.push(child);
+    let plan = Plan::of(&ir);
+    assert_eq!(extrusions(&plan).len(), 1);
+    assert!(plan.stale);
+    assert_eq!(
+        codes_naming(&ir, "synthetic:test:feature#Boss"),
+        ["evaluation.missing"]
+    );
+}
+
 #[test]
 fn an_extrusion_before_the_stated_state_of_the_body_is_left_out() {
     let mut ir = cube_with_extrusion();
@@ -231,6 +262,15 @@ fn an_extrusion_of_an_unread_profile_is_left_out() {
 #[test]
 fn the_direction_follows_the_span_the_reversal_and_the_depth_sign() {
     let along = |reversed| Some(ExtrudeDirection::ProfileNormal { reversed });
+    let fixed = |z| {
+        Some(ExtrudeDirection::Along {
+            direction: Box::new(Construction::new(
+                Vec::new(),
+                UnitVector3::new(Vector3::new(0.0, 0.0, z)),
+            )),
+            lengths_along_normal: None,
+        })
+    };
     let amount = |value| {
         Box::new(Limit::Amount(Dimension::Literal(
             Length::new(value).expect("a length"),
@@ -251,6 +291,8 @@ fn the_direction_follows_the_span_the_reversal_and_the_depth_sign() {
         (along(None), backward(10.0), true),
         (along(None), forward(-10.0), true),
         (along(Some(Dimension::Literal(true))), backward(10.0), false),
+        (fixed(1.0), forward(10.0), false),
+        (fixed(-1.0), forward(10.0), true),
     ] {
         let mut ir = cube_with_extrusion();
         let extrude = design::extrude(&mut ir, "Boss");
@@ -280,8 +322,6 @@ fn picked(target: PickTarget) -> Picked {
     Picked::new(target)
 }
 
-/// Regions that are all of a sketch's regions are the whole sketch; part of
-/// them is not.
 #[test]
 fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
     let mut single = cube_with_extrusion();
@@ -343,8 +383,6 @@ fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
     );
 }
 
-/// A pick of another sketch or of a part of a region is not one of the
-/// sketch's regions.
 #[test]
 fn a_profile_outside_the_regions_of_its_sketch_is_left_out() {
     let mut ir = cube_with_extrusion();
@@ -373,7 +411,6 @@ fn an_extrusion_of_open_curves_is_left_out() {
     );
 }
 
-/// A configuration of the root scope of `ir` that overrides nothing.
 fn configuration(ir: &CadIr, name: &str) -> DesignConfiguration {
     DesignConfiguration {
         unstated: None,
@@ -453,8 +490,6 @@ fn the_configuration_takes_the_active_configuration_name() {
     );
 }
 
-/// The tree is the history of the root scope. A container inside its roots and
-/// the scope of another definition have no place there.
 #[test]
 fn a_nested_container_and_another_scope_are_named() {
     let mut ir = cube_with_extrusion();
@@ -484,8 +519,6 @@ fn a_nested_container_and_another_scope_are_named() {
     }
 }
 
-/// A sketch the tree has no form for takes its entities and constraints with
-/// it, each named once.
 #[test]
 fn a_sketch_on_no_default_plane_is_named_with_its_records() {
     let mut ir = cube_with_constrained_sketches();
@@ -514,8 +547,6 @@ fn a_sketch_on_no_default_plane_is_named_with_its_records() {
     }
 }
 
-/// Two features of one name take distinct names in the tree, as `SolidWorks`
-/// names are unique in a part.
 #[test]
 fn a_repeated_feature_name_is_made_unique_and_named() {
     let mut ir = cube_with_sketches(10.0, 10.0);
@@ -614,8 +645,6 @@ fn a_feature_with_no_native_form_is_left_out_alone() {
     assert_eq!(names(&Plan::of(&ir)), ["Arcs"]);
 }
 
-/// A sketch `One` of the line from (3, 0) to (10, 0), whose start is the
-/// point entity at (1, 0).
 fn line_with_a_start_point() -> CadIr {
     let mut ir = design::cube();
     design::push_sketch(

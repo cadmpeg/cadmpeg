@@ -152,9 +152,6 @@ pub(crate) fn transfer(
     Ok(output)
 }
 
-/// The angle, in radians, that `FreeCAD`'s solver holds for an angle stored
-/// as `degrees`: the solver holds the cosine of its magnitude, so the angle
-/// is that magnitude reflected into a half turn.
 pub(crate) fn solved_angle(degrees: f64) -> f64 {
     let turn = degrees.abs().to_radians() % TAU;
     if turn > PI {
@@ -179,117 +176,15 @@ fn enumeration_value(
                 property.id
             ))
         })?;
-    let root = document.root_element();
-    if !root.has_tag_name("Property") {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} has no Property root",
+    let stored = crate::enumeration::read(document.root_element()).map_err(|fault| {
+        CodecError::malformed(format_args!(
+            "joint enumeration property {} {fault}",
             property.id
-        )));
-    }
-    let mut values = root.children().filter(roxmltree::Node::is_element);
-    let Some(integer) = values.next().filter(|value| value.has_tag_name("Integer")) else {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} requires one direct Integer value",
-            property.id
-        )));
-    };
-    if integer.children().any(|value| value.is_element()) {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} has nested Integer values",
-            property.id
-        )));
-    }
-    let custom_list = values.next();
-    if values.next().is_some()
-        || custom_list.is_some_and(|value| !value.has_tag_name("CustomEnumList"))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} has extra direct value roots",
-            property.id
-        )));
-    }
-    let custom = match integer.attribute("CustomEnum") {
-        None => false,
-        Some("true") => true,
-        Some(_) => {
-            return Err(CodecError::malformed(format_args!(
-                "joint enumeration property {} has an invalid CustomEnum marker",
-                property.id
-            )));
-        }
-    };
-    if custom != custom_list.is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "joint enumeration property {} has inconsistent custom enumeration carriers",
-            property.id
-        )));
-    }
-    let index = integer
-        .attribute("value")
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "joint enumeration property {} has no Integer value",
-                property.id
-            ))
-        })?
-        .parse::<usize>()
-        .map_err(|_| {
-            CodecError::malformed(format_args!(
-                "joint enumeration property {} has an invalid Integer value",
-                property.id
-            ))
-        })?;
-    let selected = if let Some(custom_list) = custom_list {
-        let count = custom_list
-            .attribute("count")
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "joint enumeration property {} CustomEnumList has no count",
-                    property.id
-                ))
-            })?
-            .parse::<usize>()
-            .map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "joint enumeration property {} CustomEnumList count is invalid",
-                    property.id
-                ))
-            })?;
-        let values = custom_list.children().filter(roxmltree::Node::is_element);
-        let found = values.clone().count();
-        if found != count || values.clone().any(|value| !value.has_tag_name("Enum")) {
-            return Err(CodecError::malformed(format_args!(
-                "joint enumeration property {} CustomEnumList count={count} but {} direct Enum values were found",
-                property.id,
-                found
-            )));
-        }
-        let mut selected = None;
-        for (position, value) in values.enumerate() {
-            if value.children().any(|child| child.is_element()) {
-                return Err(CodecError::malformed(format_args!(
-                    "joint enumeration property {} has nested Enum values",
-                    property.id
-                )));
-            }
-            let text = value.attribute("value").ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "joint enumeration property {} Enum has no value",
-                    property.id
-                ))
-            })?;
-            if position == index {
-                selected = Some(text);
-            }
-        }
-        selected
-    } else {
-        None
-    };
-    Ok(match selected {
-        Some(value) => value.to_owned(),
-        None => index.to_string(),
-    })
+        ))
+    })?;
+    Ok(stored
+        .label
+        .map_or_else(|| stored.index.to_string(), str::to_owned))
 }
 
 fn scalar_parameter(property: &PropertyRecord) -> Result<Option<String>, CodecError> {
@@ -307,18 +202,12 @@ fn scalar_parameter(property: &PropertyRecord) -> Result<Option<String>, CodecEr
             property.id, property.type_name
         )));
     }
-    let [value] = property.values() else {
-        return Err(CodecError::malformed(format_args!(
+    let value = property.sole_value(expected_tag).ok_or_else(|| {
+        CodecError::malformed(format_args!(
             "joint parameter property {} requires one {expected_tag} value",
             property.id
-        )));
-    };
-    if value.tag != expected_tag {
-        return Err(CodecError::malformed(format_args!(
-            "joint parameter property {} requires a {expected_tag} value",
-            property.id
-        )));
-    }
+        ))
+    })?;
     let value = value.attributes.get("value").ok_or_else(|| {
         CodecError::malformed(format_args!(
             "joint parameter property {} has no value",

@@ -8,20 +8,14 @@ use crate::xt::layout::{ChartLayout, NurbsLayout};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
 
-/// Parasolid `MEMBER_OF_FEATURE` record tag.
 const MEMBER_OF_FEATURE: u8 = 91;
 
-/// Attribute-field offset of the fixed topology records that carry one.
 const TOPOLOGY_ATTRIBUTES: usize = 8;
 
-/// Attribute-field offset of a fin record.
 const FIN_ATTRIBUTES: usize = 4;
 
-/// Attribute-field offset of the analytic common header.
 const ANALYTIC_ATTRIBUTES: usize = 8;
 
-/// The host layout of the compact-payload fixtures. The NURBS offsets are the
-/// one part that differs between fixture sets.
 pub(crate) struct CompactFixtureLayout {
     pub(crate) nurbs: fn() -> NurbsLayout,
 }
@@ -113,8 +107,6 @@ impl FixedLayout for CompactFixtureLayout {
     }
 }
 
-/// Type-38 first-use edit adding the support-UV `intersection_data` pointer.
-/// The terminal ASCII `Z` ends the declaration; index data follows it.
 pub(crate) const TYPE_38_SCHEMA_HEADER: &[u8] = &[
     0x00, 0x26, 0x0c, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x41, 0x11,
     0x69, 0x6e, 0x74, 0x65, 0x72, 0x73, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x64, 0x61, 0x74,
@@ -139,8 +131,6 @@ pub(crate) fn boundary_override(stream: &[u8], at: usize) -> bool {
     tag == MEMBER_OF_FEATURE && member_of_feature_frame(stream, at)
 }
 
-/// Return whether a complete `MEMBER_OF_FEATURE` frame with a non-null owner
-/// starts at `pos`.
 fn member_of_feature_frame(stream: &[u8], pos: usize) -> bool {
     let frame = |identity_at: usize| -> Option<()> {
         let (xmt, extra) = read_xmt(stream, identity_at)?;

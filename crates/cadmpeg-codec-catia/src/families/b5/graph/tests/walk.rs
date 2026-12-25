@@ -5,7 +5,7 @@ use crate::families::b5::graph::propagate_vertex_points;
 use crate::families::b5::graph::tests::{object_stream_pcurve, parse_extrusion_surface};
 use crate::families::b5::graph::topology_surface_references;
 use crate::families::b5::graph::{
-    admit_dependency_records, face_loop_owner_counts, framed_records, implicit_pcurve_bindings,
+    admit_dependency_records, face_loop_owner_counts, implicit_pcurve_bindings,
     is_referenced_geometry_class, object_stream_populations, parameter_incidence, parse,
     parse_edge, parse_flat, parse_from_records, parse_supported_surface,
     parse_vertex_incidence_link, records, records_from_frames, select_object_stream_population,
@@ -62,8 +62,6 @@ fn attached_population_bytes_append_the_detached_frame() {
     assert_eq!(&*populations[0], expected);
 }
 
-/// `surfaces` isolated surface frames, then `runs` topology runs whose faces
-/// each reference every surface. Every run is separated from the next.
 fn runs_sharing_isolated_surfaces(surfaces: u32, runs: u32) -> (Vec<u8>, Vec<u8>) {
     const LOOP: u32 = 9;
     let mut bytes = Vec::new();
@@ -398,7 +396,7 @@ fn framed_records_ignore_marker_shaped_bytes_inside_b5_payloads() {
     bytes.push(0x00);
 
     let frames = object_stream_frames(&bytes).collect::<Vec<_>>();
-    let records = framed_records(&bytes, &frames);
+    let records = records_from_frames(&bytes, &frames, None);
     assert_eq!(
         records
             .iter()
@@ -1117,11 +1115,10 @@ fn indexed_duplicate_records_collapse_to_one_record() {
         crate::test_support::test_b5::append_b5_record(&mut bytes, 0x5f, 7, &payload);
     }
     let frames = object_stream_frames(&bytes).collect::<Vec<_>>();
-    let records = crate::families::b5::graph::indexed_topology_records_and_dependency_candidates(
-        &bytes, &frames, None,
-    )
-    .expect("complete indexed records")
-    .0;
+    let records =
+        crate::families::b5::graph::topology_records_and_candidates(&bytes, &frames, None)
+            .expect("complete indexed records")
+            .0;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].payload, payload);
 }
@@ -1169,7 +1166,6 @@ fn single_closed_triangle_stream_is_selected_as_the_population() {
     assert_eq!(selected.source(), bytes);
 }
 
-/// The closed-triangle stream with the flag of its face record replaced.
 fn closed_triangle_stream_with_face_flag(flag: u8) -> Vec<u8> {
     let mut bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
     let face = object_stream_frames(&bytes)
@@ -1198,15 +1194,12 @@ fn a_datum_face_and_its_loop_are_in_no_population_and_no_census() {
     assert_eq!(both.source(), result);
 }
 
-/// The closed-triangle stream without its trailing vertex rows, so that more
-/// object records can follow it in one run.
 fn open_ended_triangle_stream() -> Vec<u8> {
     let mut bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
     bytes.truncate(object_stream_frames(&bytes).last().expect("record").end);
     bytes
 }
 
-/// A counted payload of object references.
 fn counted_references(ids: &[u32]) -> Vec<u8> {
     let mut payload = vec![0x80 + u8::try_from(ids.len()).expect("few references")];
     for &id in ids {
@@ -1215,7 +1208,6 @@ fn counted_references(ids: &[u32]) -> Vec<u8> {
     payload
 }
 
-/// The payload of a face on `surface` that `bound` bounds.
 fn face_payload(surface: u32, bound: u32) -> Vec<u8> {
     let mut payload = counted_references(&[surface, bound]);
     payload.push(0x03);
@@ -1226,8 +1218,6 @@ fn face_payload(surface: u32, bound: u32) -> Vec<u8> {
 fn the_faces_of_an_axis_system_are_in_no_population() {
     use crate::test_support::test_b5::append_b5_record;
 
-    // Identities of the faces that stay, for a sheet with a face on each of
-    // `surfaces`.
     let kept = |carriers: &[u8], surfaces: &[u32]| {
         let mut bytes = open_ended_triangle_stream();
         for (id, &class) in (900..).zip(carriers) {
@@ -1265,7 +1255,6 @@ fn the_faces_of_an_axis_system_are_in_no_population() {
     assert_eq!(kept(&carriers, &[900, 901, 902]), Vec::<u32>::new());
     assert_eq!(kept(&carriers, &[902, 900, 901]), Vec::<u32>::new());
     assert_eq!(kept(&carriers[..5], &[900, 901, 902]), [960, 961, 962]);
-    // Two faces on one plane, a plane without a face, and a fourth face.
     assert_eq!(kept(&carriers, &[900, 901, 901]), [960, 961, 962]);
     assert_eq!(kept(&carriers, &[900, 901]), [960, 961]);
     assert_eq!(kept(&carriers, &[900, 901, 902, 903]), [960, 961, 962, 963]);

@@ -16,13 +16,11 @@ use super::{
     REPAIR_SAMPLE_CELL_FACTOR,
 };
 
-/// A vertex found on an unpaired edge, ordered along that edge.
 struct OnEdge {
     along: f64,
     vertex: u32,
 }
 
-/// Triangles after an edit and the number of edits made.
 pub(super) struct Repaired {
     pub(super) tris: Vec<[u32; 3]>,
     pub(super) groups: Vec<u32>,
@@ -37,12 +35,6 @@ fn lerp(a: V3, b: V3, t: f64) -> V3 {
     ]
 }
 
-/// Split the unpaired edges of `tris` at the vertices of `positions` that lie
-/// within `tolerance` of them, strictly between the end points.
-///
-/// Each round splits one edge per triangle; rounds repeat until no edge splits
-/// or [`MAX_REPAIR_ROUNDS`] passed. A round that would exceed the probe budget
-/// ends the repair early: the remaining open edges stay open.
 #[cfg(test)]
 pub(super) fn split_t_junctions(
     positions: &[V3],
@@ -65,8 +57,6 @@ pub(super) fn split_t_junctions(
     })
 }
 
-/// Split unpaired edges of `tris` in place, keeping optional `groups` aligned,
-/// returning the total split count.
 pub(super) fn split_with_adjacency(
     positions: &[V3],
     tris: &mut Vec<[u32; 3]>,
@@ -87,7 +77,6 @@ pub(super) fn split_with_adjacency(
     Ok(splits)
 }
 
-/// One repair round; `None` when nothing splits.
 fn round(
     positions: &[V3],
     tris: &[[u32; 3]],
@@ -146,8 +135,6 @@ fn round(
         if length <= 0.0 {
             continue;
         }
-        // Sample spacing of half a cell: every point within half a cell of a
-        // sample lies in one of the 27 cells around it.
         let Some(steps) = truncate_f64_to_usize((2.0 * length / cell_size).ceil()) else {
             return Ok(None);
         };
@@ -155,8 +142,6 @@ fn round(
         let steps_f = f64_from_index(steps).ok_or(MeshBrepError::Internal("step count"))?;
         let he_u = to_usize(he)?;
         let third = corner(tris.slot(he_u / 3)?, (he_u % 3 + 2) % 3)?;
-        // A long edge touches more cells than there are candidate vertices:
-        // test every vertex instead.
         let Some(sample_cost) = steps
             .checked_add(1)
             .and_then(|samples| samples.checked_mul(27))
@@ -284,10 +269,6 @@ fn round(
     }))
 }
 
-/// Merge the end points of unpaired edges that lie within `tolerance` of each
-/// other, so that a crack narrower than the weld closes. Triangles that
-/// collapse are dropped; optional `groups` stay aligned. Returns the triangles
-/// and the number of points merged away, or `None` when nothing merges.
 pub(super) fn close_cracks(
     positions: &[V3],
     tris: &[[u32; 3]],

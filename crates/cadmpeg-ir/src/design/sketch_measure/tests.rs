@@ -6,7 +6,6 @@ use crate::design::ids::SketchEntityId;
 use crate::design::ops::sketch::Planar;
 use crate::design::stated_relation::CurvePoint;
 
-/// The tolerances in force in these tests, exact in binary64.
 const LINEAR: f64 = 1.0 / 1024.0;
 const ANGULAR: f64 = 1.0 / 1024.0;
 
@@ -30,8 +29,6 @@ fn segment(start: [f64; 2], end: [f64; 2]) -> Shape {
     Shape::segment(start, end).expect("segment")
 }
 
-/// Measures the relation that `state` makes of the entities `shapes`, in
-/// their order.
 fn measured<const N: usize>(
     shapes: [Shape; N],
     value: Option<f64>,
@@ -276,6 +273,7 @@ fn a_distance_is_read_along_its_axis_and_doubled_across_a_centerline() {
             between,
             along,
             doubled,
+            signed: false,
         })
     };
     let points = [Shape::point([1.0, 1.0]), Shape::point([4.0, 5.0])];

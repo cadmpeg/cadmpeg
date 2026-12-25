@@ -9,7 +9,6 @@ use super::{
     RecordArea, Section, TypeDefinition,
 };
 
-/// The range and its immutable owner are checked and retained together.
 #[derive(Debug, Clone)]
 struct CachedRange {
     source: Arc<[u8]>,

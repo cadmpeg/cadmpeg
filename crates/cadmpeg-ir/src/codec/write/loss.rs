@@ -17,7 +17,6 @@ use super::WritePath;
 
 const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("export");
 
-/// A stable, machine-readable identifier for one wrapper-charged export loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExportLossCode {
     /// The write path does not represent a non-empty model arena.
@@ -100,7 +99,6 @@ pub(crate) enum ExportLossCode {
 }
 
 impl ExportLossCode {
-    /// The stable string identifier. This is the gating contract.
     const fn code(self) -> &'static str {
         match self {
             Self::ArenaOmitted(_) => "arena.omitted",
@@ -168,7 +166,6 @@ impl ExportLossCode {
         }
     }
 
-    /// Shared category of the omitted arena's content.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         let kind = match self {
             Self::ArenaOmitted(kind) | Self::EditDropped(kind) | Self::RecordInvalid(kind) => kind,
@@ -275,7 +272,6 @@ impl ExportLossCode {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy()).into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
@@ -405,8 +401,6 @@ where
     ))
 }
 
-/// One note of `code` that lists every entry of `ids`, sorted, after their
-/// count.
 fn listed<I, S>(code: ExportLossCode, format: &str, reason: &str, ids: I) -> Option<LossNote>
 where
     I: IntoIterator<Item = S>,
@@ -633,8 +627,10 @@ pub fn edit_unverified(message: impl Into<String>) -> LossNote {
 /// bytes of an `untyped` record, and `export:source.unchecked` beside it for a
 /// patch. Each note names the records and the classes they can hold (§3.4,
 /// Paths).
-#[must_use]
-pub fn carried_source_losses(fidelity: Option<&SourceFidelity>, path: &WritePath) -> Vec<LossNote> {
+pub(super) fn carried_source_losses(
+    fidelity: Option<&SourceFidelity>,
+    path: &WritePath,
+) -> Vec<LossNote> {
     let patched = match path {
         WritePath::Synthesized { .. } => return Vec::new(),
         WritePath::VerbatimReplay => false,
@@ -673,7 +669,6 @@ pub(super) fn dropped_source_loss(fidelity: Option<&SourceFidelity>) -> Option<L
     )))
 }
 
-/// Each `untyped` retained record of `fidelity`, with the classes it can hold.
 fn untyped_records(fidelity: Option<&SourceFidelity>) -> Vec<String> {
     fidelity
         .into_iter()

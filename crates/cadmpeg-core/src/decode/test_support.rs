@@ -163,7 +163,6 @@ pub(super) fn record_charge(dimension: ResourceDimension, operation: &str, amoun
     RECORDING.with(|recording| {
         if let Some(recording) = recording.borrow_mut().as_mut() {
             if recording.dimension == dimension && recording.operation == operation {
-                // A total past u64::MAX keeps its earlier, already positive value.
                 if let Some(total) = recording.charged.checked_add(amount) {
                     recording.charged = total;
                 }

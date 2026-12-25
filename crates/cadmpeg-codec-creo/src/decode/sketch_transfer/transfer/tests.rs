@@ -60,6 +60,62 @@ fn empty_section_transfer_preserves_the_section() {
     assert!(carriers.features().is_empty());
 }
 
+#[test]
+fn a_saved_spline_without_a_unique_identifier_is_one_section_curve() {
+    let spline = |entity_id, offset| {
+        crate::feature::definitions::FeatureSavedEntity::Spline(
+            crate::feature::definitions::FeatureSavedSpline {
+                entity_id,
+                declared_point_count: Some(2),
+                interpolation_points: vec![[2.0, 0.0, 0.0], [2.0, 1.0, 0.0]],
+                interpolation_points_body: Vec::new(),
+                endpoint_tangents: Some(crate::feature::definitions::DecodedField {
+                    value: [[0.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+                    body: Vec::new(),
+                }),
+                parameters: Some(crate::feature::definitions::DecodedField {
+                    value: vec![0.0, 1.0],
+                    body: Vec::new(),
+                }),
+                offset,
+            },
+        )
+    };
+    let mut scan = empty_section_scan();
+    scan.features.definitions[0]
+        .saved_section
+        .as_mut()
+        .expect("saved section")
+        .entities = vec![spline(None, 10), spline(Some(4), 20), spline(Some(4), 30)];
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_sketches(
+            ctx,
+            &scan,
+            &mut cadmpeg_ir::document::CadIr::empty(),
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
+            &mut carriers,
+        )
+    })
+    .expect("transfer the sketches");
+    let [section] = carriers.sections() else {
+        panic!("one section expected");
+    };
+    assert_eq!(
+        section
+            .curves
+            .iter()
+            .map(|curve| curve.stored.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "creo:featdefs:saved_spline#7:saved:offset:10",
+            "creo:featdefs:saved_spline#7:saved:offset:20",
+            "creo:featdefs:saved_spline#7:saved:offset:30",
+        ]
+    );
+}
+
 fn fixed_constraint() -> SectionRelation {
     SectionRelation::new(
         SketchConstraintId::mint("creo:model:sketch_constraint#1").expect("constraint id"),
@@ -179,8 +235,6 @@ fn definition_body_position_refuses_out_of_bounds_and_source_overflow() {
     ));
 }
 
-/// A complete section of feature 7 with circle 11, and a sweep table whose
-/// cylinder has no source beside rowless sources 3, 4 and 11.
 fn retained_circle_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = empty_section_scan();
     let definition = &mut scan.features.definitions[0];
@@ -247,8 +301,6 @@ fn retained_circle_scan() -> crate::container::ContainerScan<'static> {
     scan
 }
 
-/// Transfer the one section of `scan` and require a real profile circle 11
-/// with its inference loss.
 fn assert_retained_circle_is_the_profile(scan: &crate::container::ContainerScan<'_>) {
     let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let mut losses = Vec::new();

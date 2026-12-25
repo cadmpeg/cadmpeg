@@ -215,12 +215,7 @@ mod tests {
             id: "catia:test:definition#0",
             value: &value,
         };
-        let arena_name = "edge_definitions";
-        let json_len = json::to_vec(&record).expect("definition JSON").len();
-        crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
-        crate::test_support::with_service_context(|ctx| {
-            crate::test_support::store_record(ctx, arena_name, &record);
-        });
+        crate::test_support::assert_retained_limit_is_json_length("edge_definitions", &record);
     }
 
     #[test]
@@ -391,5 +386,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_data, ConsolidatedEdgeDefinitionData, "data");

@@ -91,7 +91,6 @@ fn move_transform_added_classes_decode_exact_matrix() {
     }
 }
 
-/// Places the reference table, kind, and paired header of a `MoveFace` frame.
 fn lay_out_move_face(
     scope: &mut DesignParameterScope,
     start: usize,
@@ -114,8 +113,6 @@ fn lay_out_move_face(
         .unwrap();
 }
 
-/// A class-433 transform record 71, then a `MoveFace` scope frame that names
-/// group 50, member 60, and that transform.
 fn move_face_fixture(marker_one: bool) -> (Vec<u8>, DesignParameterScope, usize) {
     move_face_fixture_with("433", 253, DesignFeatureKind::MoveFace, marker_one)
 }
@@ -361,8 +358,6 @@ fn move_transform_refuses_wrong_length_controls_and_matrix() {
     }
 }
 
-/// A transform record of `class` and `length`, then a `Move` scope frame
-/// whose prologue marks that record and the body group 50.
 fn marked_move_fixture(class: &str, length: usize) -> (Vec<u8>, DesignParameterScope) {
     let mut bytes = fixture(class, length).0;
     let start = bytes.len();

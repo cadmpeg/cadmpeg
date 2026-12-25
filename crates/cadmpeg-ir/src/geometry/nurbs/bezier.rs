@@ -145,9 +145,6 @@ pub fn homogeneous_spans<const DIMENSION: usize>(
             insert_knot(degree, &mut working, endpoint)?;
         }
     }
-    // Feed the endpoint-refined spline in knot order. Inserting at span s
-    // reads at most knot s + degree and shifts only controls already fed.
-    // Keep the same insertion order (and rounding) as full-spline refinement.
     let source = working;
     let mut working = BezierWorkingSpline {
         knots: Vec::new(),
@@ -265,8 +262,6 @@ pub fn split_into<const DIMENSION: usize>(
     before: &mut [[f64; DIMENSION]],
     after: &mut [[f64; DIMENSION]],
 ) {
-    // Each level leaves its last pole, which is a pole of the part after the
-    // cut, and its first pole belongs to the part before it.
     after.copy_from_slice(poles);
     for (first, count) in before.iter_mut().zip((1..=poles.len()).rev()) {
         *first = after[0];
@@ -348,7 +343,6 @@ pub fn boundaries_within_resolution(
     for index in 0..=product_degree {
         let divisor = value!(binomial(product_degree, index));
         let mut cross: [ExactSignedSum; 3] = std::array::from_fn(|_| ExactSignedSum::default());
-        // A control pair contributes when its indices sum to the product index.
         for (first_index, first_control) in first.iter().enumerate() {
             let Some(second_index) = index.checked_sub(first_index) else {
                 break;
@@ -537,8 +531,6 @@ mod tests {
         assert!(split::<2>(&[], 0.5).iter().all(Vec::is_empty));
     }
 
-    /// Knot insertion at the ends of a range and at each inner knot in turn,
-    /// on the whole spline: the reference for the pass that feeds the poles.
     fn spans_one_insertion_at_a_time(
         degree: usize,
         knots: &[f64],
@@ -570,7 +562,6 @@ mod tests {
             .collect()
     }
 
-    /// A net whose values vary with the index, with weights from 1 to 1.6.
     fn varied_controls(count: u32) -> Vec<[f64; 4]> {
         (0..count)
             .map(|index| {
@@ -632,7 +623,6 @@ mod tests {
             spans.last().unwrap().domain,
             [f64::from(count - 1), f64::from(count)]
         );
-        // Spans away from the prefix's own end see the same knots and controls.
         let prefix = homogeneous_spans(degree, &knots[..=64 + degree], &controls[..64]).unwrap();
         for (span, expected) in spans.iter().zip(&prefix).take(prefix.len() - 4) {
             assert_eq!(span.controls, expected.controls);

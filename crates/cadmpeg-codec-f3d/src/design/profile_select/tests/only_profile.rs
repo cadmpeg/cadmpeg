@@ -20,11 +20,6 @@ use crate::records::topology::extrude_selection::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// A Sketch whose only profile is a full ellipse or circle, beside an arc and
-/// a line that close a region but form no profile. A member that matches the
-/// arc or the line does not select that only profile, whether or not it
-/// resolves to one record. A member has no resolved record when several curves
-/// carry its identity, and when its scope has no sketch-profile frame.
 #[test]
 fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
     use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
@@ -136,8 +131,6 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
                 construction: None,
                 fixed: None,
             };
-            // The full curve carries the identity of the arc as its secondary
-            // identity.
             let curves = [curve(20, 100, 0), curve(21, 101, 0), curve(22, 200, 100)];
             let entity = |ordinal: usize, geometry: Option<SpatialSketchGeometry>| {
                 SpatialSketchEntity::new(
@@ -214,13 +207,9 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
             };
             assert_eq!(selection(101, Some(1)), None);
             assert_eq!(selection(200, Some(2)), Some(0));
-            // Without a resolved record.
             assert_eq!(selection(101, None), None);
             assert_eq!(selection(200, None), Some(0));
-            // The arc and the full curve both carry this identity.
             assert_eq!(selection(100, None), None);
-            // A member that matches no curve of the Sketch leaves the only
-            // profile as the selection.
             assert_eq!(selection(900, None), Some(0));
         }
     });

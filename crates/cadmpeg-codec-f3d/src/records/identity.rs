@@ -38,7 +38,6 @@ impl<Id> DesignSecondaryIdentity<Id> {
     }
 }
 
-/// Design entity identity with a decimal u64 suffix after its final underscore.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignEntityId {
     text: String,
@@ -111,13 +110,10 @@ enum ReferenceRunData<T, O> {
     Located(Vec<Located<T, O>>),
 }
 
-/// An ordered run whose encoding locations are either complete or absent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReferenceRun<T, O = u64>(ReferenceRunData<T, O>);
 
 impl<T, O> ReferenceRun<T, O> {
-    /// A run whose values carry no encoding locations. The empty run has no
-    /// locations in either wire form, so it is always `Located(vec![])`.
     pub(crate) fn unlocated(values: Vec<T>) -> Self {
         if values.is_empty() {
             Self(ReferenceRunData::Located(Vec::new()))
@@ -126,7 +122,6 @@ impl<T, O> ReferenceRun<T, O> {
         }
     }
 
-    /// A run whose values each carry an encoding location.
     pub(crate) fn located(rows: Vec<Located<T, O>>) -> Self {
         Self(ReferenceRunData::Located(rows))
     }
@@ -241,29 +236,24 @@ impl<T, O> ReferenceRun<T, O> {
     }
 }
 
-/// A vector that always holds at least one element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct NonEmptyVec<T>(Vec<T>);
 
 impl<T> NonEmptyVec<T> {
-    /// Wrap `items`, or return `None` when `items` is empty.
     pub(super) fn new(items: Vec<T>) -> Option<Self> {
         (!items.is_empty()).then_some(Self(items))
     }
 
-    /// Borrow the elements in order.
     pub(super) fn as_slice(&self) -> &[T] {
         &self.0
     }
 
-    /// Take the elements in order.
     #[cfg(test)]
     pub(super) fn into_vec(self) -> Vec<T> {
         self.0
     }
 }
 
-/// A non-empty half-open interval of source bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NonEmptyByteSpan {
     start: u64,
@@ -291,7 +281,6 @@ impl NonEmptyByteSpan {
     }
 }
 
-/// A value with its source encoding location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RecordedValue<T> {
     pub(crate) value: T,
@@ -313,7 +302,6 @@ impl<T> RecordedValue<T> {
     }
 }
 
-/// A value that its record form may leave without a source encoding location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MaybeRecordedValue<T> {
     /// The form stores the value at a known offset.
@@ -323,7 +311,6 @@ pub(crate) enum MaybeRecordedValue<T> {
 }
 
 impl<T: Copy> MaybeRecordedValue<T> {
-    /// The value, located or not.
     pub(super) fn value(&self) -> T {
         match self {
             Self::Located(recorded) => recorded.value,
@@ -331,7 +318,6 @@ impl<T: Copy> MaybeRecordedValue<T> {
         }
     }
 
-    /// The source encoding location, when the form stores one.
     pub(super) fn offset(&self) -> Option<u64> {
         match self {
             Self::Located(recorded) => Some(recorded.offset),
@@ -353,7 +339,6 @@ impl<T: Copy> MaybeRecordedValue<T> {
     }
 }
 
-// The wire adapter receives the optional field by reference, including its absence.
 #[cfg(test)]
 #[allow(clippy::ref_option)]
 pub(super) fn serialize_absent_u64_offset<S: serde::Serializer>(
@@ -377,7 +362,6 @@ pub(super) struct DesignAffineTransform([[f64; 4]; 4]);
 
 impl DesignAffineTransform {
     pub(super) const IDENTITY: Self = Self(IDENTITY_MATRIX);
-    /// Four row-major rows.
     pub(super) fn rows(self) -> [[f64; 4]; 4] {
         self.0
     }
@@ -451,7 +435,6 @@ impl NativeRecordId {
         Ok(id)
     }
 
-    /// Requires the id's stream to use the F3D scheme with an escaped nonempty scope.
     fn require_f3d_scope(&self) -> Result<(), String> {
         let scope = self
             .stream()
@@ -482,43 +465,6 @@ impl NativeRecordId {
     }
 }
 
-impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for NativeRecordId {
-    fn rewrite_native_value(
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _value: &mut serde_json::Value,
-        _map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn rewrite_identities(
-        self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        let text =
-            <String as cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>::rewrite_identities(
-                self.text, ctx, map,
-            )?;
-        let stream_end = crate::ids::native_stream(&text)
-            .ok_or_else(|| cadmpeg_core::CodecError::malformed("id must contain a native stream"))?
-            .len();
-        let rewritten = Self { text, stream_end };
-        rewritten
-            .require_f3d_scope()
-            .map_err(cadmpeg_core::CodecError::malformed)?;
-        Ok(rewritten)
-    }
-}
-
 #[cfg(test)]
 mod native_record_id_tests {
     use super::NativeRecordId;
@@ -536,5 +482,3 @@ mod native_record_id_tests {
         );
     }
 }
-
-mod identity_rewrite;

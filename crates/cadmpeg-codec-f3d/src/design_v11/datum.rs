@@ -47,7 +47,6 @@ fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperati
     }))
 }
 
-/// The frame of a work plane in model space.
 pub(super) fn work_plane(
     scope: &DesignParameterScope,
     tolerances: &Tolerances,
@@ -55,8 +54,6 @@ pub(super) fn work_plane(
     Frame::from(scope.work_plane_transform()?).plane(tolerances)
 }
 
-/// A joint origin: its solved frame and the record that constructs it, whose
-/// part in the construction is unread.
 pub(super) fn joint_origin(
     stored: Option<&DesignJointOriginTransform>,
     source: &Source<'_>,
@@ -119,7 +116,6 @@ pub(super) fn joint_origin(
     ))
 }
 
-/// The pick of one input record of a coordinate frame.
 fn frame_input(input: &DesignDatumInput, source: &Source<'_>) -> Picked {
     sketch_point(input, source).map_or_else(
         || source.read.pick(source.scope, input.record_index),
@@ -127,13 +123,10 @@ fn frame_input(input: &DesignDatumInput, source: &Source<'_>) -> Picked {
     )
 }
 
-/// The sketch point that a datum input selects.
 fn sketch_point(input: &DesignDatumInput, source: &Source<'_>) -> Option<PickTarget> {
     source.read.sketch_entity(input.point_native_id.as_deref()?)
 }
 
-/// The input count of the carrier of a `CoordinateSystem` scope, where its
-/// layout is taken from the forms with one and two inputs.
 fn assumed_coordinate_system_inputs(
     stored: &DesignJointOriginTransform,
     scope: &DesignParameterScope,
@@ -144,16 +137,8 @@ fn assumed_coordinate_system_inputs(
         .find_map(|carrier| carrier.assumed_inputs())
 }
 
-/// Placement `refType` of a plane offset from its parent plane.
 const OFFSET_REF_TYPE: u32 = 2;
 
-/// The offset of a work plane whose placement has `refType` 2 from its parent
-/// plane: the evaluated `AlongDistance` parameter that the placement's one
-/// value names, where the placement is in its checked solved form, every
-/// `ExtraOffset` parameter of the plane is an evaluated zero, and the
-/// placement's `extraOffset` is absent, null, or names one of them. `None` for
-/// a plane with another `refType` or no unique placement; otherwise why the
-/// offset is not stated, where it is not.
 fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static str>> {
     let length = ValueKind::Quantity(Quantity::LENGTH);
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
@@ -203,13 +188,6 @@ fn offset_parent_witness(
     })
 }
 
-/// The placement path that the ordered reference table of an offset work plane
-/// names. The table is `[owner, path, placement, extra]`, where `extra` owns an
-/// `ExtraOffset` parameter and is the record that a non-null placement
-/// `extraOffset` names. A plane that holds no `ExtraOffset` parameter and whose
-/// placement `extraOffset` is absent or null has the table
-/// `[owner, path, placement]` or `[owner, placement, path]`. In each table
-/// `owner` is the only value member of the placement.
 fn offset_table_path(source: &Source<'_>) -> Option<u32> {
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
@@ -291,7 +269,6 @@ fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<
     Some(source.selection(vec![pick], "the parent plane"))
 }
 
-/// The evaluated value of the `AlongDistance` parameter that `distance` names.
 fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> {
     let ScalarDimension::Length(Dimension::Parameter(id)) = distance else {
         return None;
@@ -301,6 +278,24 @@ fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> 
         .into_iter()
         .find(|parameter| parameter.id == *id)
         .and_then(evaluated)
+}
+
+/// The entity `identity` of the origin of the plane's component, or else of the
+/// root component with the context of its pick.
+fn parent_origin_entity(
+    source: &Source<'_>,
+    identity: u64,
+) -> Option<(
+    crate::design::decode::meta::OriginEntity,
+    Option<cadmpeg_ir::design::selection::PickContext>,
+)> {
+    let (read, scope) = (source.read, source.scope);
+    if let Some(entity) = read.origin_entity(scope, identity) {
+        return Some((entity, None));
+    }
+    let entity = read.root_origin_entity(scope, identity)?;
+    let elsewhere = read.origin_elsewhere(scope, identity, source.component);
+    Some((entity, elsewhere.map(|(_, context)| context)))
 }
 
 /// The origin plane, earlier work plane, or planar sketch frame that the
@@ -313,10 +308,7 @@ fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> 
 /// `distance` along that normal from the parent's origin within the linear
 /// tolerance (for a sketch-profile parent, within linear tolerance along the
 /// normal). `None` otherwise.
-fn offset_known_parent(
-    source: &Source<'_>,
-    distance: f64,
-) -> Option<cadmpeg_ir::design::selection::Picked> {
+fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
     use crate::design::decode::meta::OriginEntity;
     use crate::records::feature::scope::DesignWorkPlaneInput;
     use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
@@ -352,22 +344,18 @@ fn offset_known_parent(
                 return None;
             }
             let (parent_origin, parent_normal, pick) =
-                if let Some(entity @ OriginEntity::Plane(plane)) = source
-                    .read
-                    .origin_entity(source.scope, selection.primary_identity)
-                    .or_else(|| {
-                        source
-                            .read
-                            .root_origin_entity(source.scope, selection.primary_identity)
-                    })
+                if let Some((entity @ OriginEntity::Plane(plane), context)) =
+                    parent_origin_entity(source, selection.primary_identity)
                 {
-                    // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
                     let mut normal = [0.0; 3];
                     *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
                     (
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(normal[0], normal[1], normal[2]),
-                        read::origin_pick(record, entity),
+                        Picked {
+                            context,
+                            ..read::origin_pick(record, entity)
+                        },
                     )
                 } else {
                     let parent_scope = source
@@ -384,7 +372,10 @@ fn offset_known_parent(
                         return None;
                     }
                     let parent_frame = work_plane(parent_scope, &tolerances)?;
-                    let pick = source.read.datum(parent_scope)?;
+                    let mut pick = source.read.datum(parent_scope)?;
+                    if parent_scope.product_owner != source.scope.product_owner {
+                        pick.context = source.read.datum_context(parent_scope, source.component);
+                    }
                     (
                         parent_frame.origin.get(),
                         Vector3::from(parent_frame.normal),
@@ -445,7 +436,6 @@ fn offset_known_parent(
     }
 }
 
-/// The evaluated number of `parameter`.
 fn evaluated(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> Option<f64> {
     match parameter.value {
         Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => Some(value.get()),
@@ -453,9 +443,6 @@ fn evaluated(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> Opti
     }
 }
 
-/// Whether every `ExtraOffset` parameter of the plane, of any kind, is an
-/// evaluated zero and the placement's `extraOffset` is absent, null, or names
-/// the owner of the plane's `ExtraOffset` length parameter; otherwise why not.
 fn extra_offset_zero(
     source: &Source<'_>,
     placement: &crate::records::placement_construction::DesignPlacementConstruction,
@@ -485,7 +472,6 @@ fn extra_offset_zero(
     Ok(())
 }
 
-/// The Design stream of the work plane, as its type table names it.
 fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
     crate::ids::native_stream(&source.scope.id)
         .and_then(|stream| stream.strip_prefix("f3d:"))
@@ -493,23 +479,9 @@ fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
         .ok_or("its stream is not a Design stream")
 }
 
-/// Placement `refType` of a plane midway between two planar faces.
 const MIDPLANE_REF_TYPE: u32 = 5;
-/// Placement `refType` of a plane that holds two edges.
 const TWO_EDGES_REF_TYPE: u32 = 8;
 
-/// The two recipe-selection inputs of a work plane in a Design stream whose
-/// placement has `refType` 5, 8, or 11: the placement in its checked solved
-/// form with plane-reference count, edge-reference count, and value count
-/// zero, a scope frame with no reference record, a reference table of the
-/// placement and two distinct inputs that each have one registered type, the
-/// recipe-selection type, followed for `refType` 8 and 11 by one
-/// `ExtraOffset` owner, every `ExtraOffset` parameter an evaluated zero, and a
-/// placement `extraOffset` that is absent or null, or for `refType` 8 and 11
-/// names that owner. For `refType` 11 the frame records one face recipe input
-/// and one vertex recipe input, and the face input comes first.
-/// `None` for another `refType` or no unique placement; otherwise why the
-/// inputs are not read.
 fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'static str>)> {
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
@@ -600,9 +572,6 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
     ))
 }
 
-/// The kind of the one recipe that the frame of `source` records for
-/// `input`, when it records exactly one selection for it and that selection
-/// is a recipe.
 fn recorded_recipe_kind(
     source: &Source<'_>,
     input: u32,
@@ -622,9 +591,6 @@ fn recorded_recipe_kind(
     }
 }
 
-/// The face input and the vertex input of a `refType` 11 plane, in that
-/// order, where the frame records a face recipe for one of `inputs` and a
-/// vertex recipe for the other.
 fn tangent_order(source: &Source<'_>, inputs: [u32; 2]) -> Result<[u32; 2], &'static str> {
     use crate::records::recipes::ConstructionRecipeKind::{Face, Vertex};
     match (
@@ -641,16 +607,8 @@ fn tangent_order(source: &Source<'_>, inputs: [u32; 2]) -> Result<[u32; 2], &'st
     }
 }
 
-/// The `refType` of a work plane's placement rule, its inputs with their
-/// roles, and, where the solved frame does not prove the roles, why.
 type RuleReading = (u32, Vec<ConstructionInput>, Option<String>);
 
-/// The inputs of a work plane whose placement has `refType` 5, 8, or 11, with
-/// the roles of that rule: the two inputs of `refType` 5 are one `Midway`
-/// reference, both edges of `refType` 8 are `Coincident`, and the face of
-/// `refType` 11 is `Tangent` and its point `Coincident`. `None` for
-/// another `refType` or no unique placement; otherwise why the roles are not
-/// stated.
 fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     let (ref_type, inputs) = plane_rule_inputs(source)?;
     let [first, second] = match inputs {
@@ -685,10 +643,6 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
     )))
 }
 
-/// The pick of the one selection of a compact angle plane, by the identity
-/// that the selection stores: an origin axis, the record of a sketch curve, or
-/// a sketch with the persistent id of its curve. The curve's sketch precedes
-/// the plane.
 fn compact_angle_axis(
     source: &Source<'_>,
     record: u32,
@@ -728,8 +682,6 @@ fn compact_angle_axis(
     Some(read::named(target, record))
 }
 
-/// The inputs of a `refType` 3 work plane whose reference table is its
-/// `RotateAngle` owner, one entity selection, and the placement.
 fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
@@ -805,7 +757,6 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
     })())
 }
 
-/// The read inputs of an angle rule.
 struct AngleInputs {
     /// The two inputs, each with the origin entity it selects, or `None` for
     /// a recipe selection.
@@ -818,19 +769,6 @@ struct AngleInputs {
     ordinals: Option<(usize, usize, usize)>,
 }
 
-/// The two inputs, each with the origin entity it selects, and the
-/// `RotateAngle` parameter of a work plane whose placement has `refType` 3:
-/// the placement in its checked solved form with plane-reference and
-/// edge-reference count zero and one value that names the `RotateAngle`
-/// owner, a scope frame with no reference record, a reference table of that
-/// owner, the placement, two distinct inputs, and one `ExtraOffset` owner, each
-/// input with one registered type, the entity-selection type, one input
-/// selecting an origin axis and the other an origin plane that holds that
-/// axis; or at least one input of the recipe-selection type and any other
-/// input an entity selection of an origin axis or an origin plane; every
-/// `ExtraOffset` parameter an evaluated zero, and a placement `extraOffset`
-/// that is absent, null, or names that owner. `None` for another `refType`
-/// or no unique placement; otherwise why the inputs are not read.
 fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static str>> {
     use crate::design::decode::meta::OriginEntity;
 
@@ -941,7 +879,6 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
         else {
             return Err("its inputs are not one origin axis and one origin plane");
         };
-        // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
         let Some(normal) = 2_usize.checked_sub(plane) else {
             return Err("its origin plane is not the XY, XZ, or YZ plane");
         };
@@ -961,8 +898,6 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
 /// XY, Y with XY, Y with YZ, and Z with XZ.
 const TURNED_PAIRS: [(usize, usize); 4] = [(0, 0), (1, 0), (1, 2), (2, 1)];
 
-/// How the solved frame of an angle plane meets its origin axis, its origin
-/// plane, and its `RotateAngle` value.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Turn {
     /// The frame holds the design origin, and its normal is the origin
@@ -977,9 +912,6 @@ enum Turn {
     Contradicted,
 }
 
-/// How the solved frame of the plane meets the origin axis `axis`, the origin
-/// plane whose normal is the origin axis `normal`, and `angle`, within the
-/// document tolerances.
 fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Turn {
     use cadmpeg_ir::math::portable::Portable;
     use cadmpeg_ir::math::Vector3;
@@ -1021,15 +953,6 @@ fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Tu
     }
 }
 
-/// The inputs of a work plane whose placement has `refType` 3, with their
-/// roles: the origin axis is `Coincident`, and the origin plane is `Angle`
-/// with the `RotateAngle` parameter. A recipe-selection input takes the role
-/// that the origin entity of the other input leaves; of two recipe-selection
-/// inputs, the first is `Coincident` and the second `Angle`. Both carry an
-/// unchecked note. For a pair of `TURNED_PAIRS` they are
-/// proven when `frame_turn` finds the signed turn; otherwise they are stated
-/// with an unchecked note that names how the solved frame meets them. `None` for another `refType` or no
-/// unique placement; otherwise why the roles are not stated.
 fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     use crate::design::decode::meta::OriginEntity;
     let AngleInputs {
@@ -1082,11 +1005,8 @@ fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
     Some(Ok((ANGLE_REF_TYPE, inputs, unchecked)))
 }
 
-/// Placement `refType` of a plane normal to a path at a fraction of its
-/// length.
 const PATH_REF_TYPE: u32 = 13;
 
-/// One resolved path input of a `refType` 13 plane.
 enum PathInput {
     Recipe(u32),
     SketchCurve {
@@ -1095,21 +1015,6 @@ enum PathInput {
     },
 }
 
-/// The path inputs and the `PathDistance` parameter of a work plane whose
-/// placement has `refType` 13: the placement in its checked solved form with
-/// null origin, X-axis, and Z-axis references, plane-reference and
-/// edge-reference count zero, and one value that names the `PathDistance`
-/// owner, a scope frame with no reference record, a reference table of either:
-/// - `[owner, lead, path, extra]` where `extra` owns an evaluated-zero
-///   `ExtraOffset` parameter, or
-/// - `[owner, lead, path]` with no `ExtraOffset` parameter and absent/null
-///   placement `extraOffset`,
-///
-/// a dimensionless `PathDistance` parameter with an evaluated value from 0 to
-/// 1, and its input either a recipe selection with one registered type or a
-/// persistent sketch-curve selection resolving uniquely to an earlier sketch
-/// curve. `None` for another `refType` or no unique placement; otherwise why
-/// the input is not read.
 fn path_rule_inputs(
     source: &Source<'_>,
 ) -> Option<Result<(Vec<PathInput>, cadmpeg_ir::design::ids::ParameterId), &'static str>> {
@@ -1245,10 +1150,6 @@ fn path_rule_inputs(
     })())
 }
 
-/// The inputs of a work plane whose placement has `refType` 13, with the
-/// roles of that rule: the plane is `AtParameter` on its path at the
-/// `PathDistance` ratio and `Perpendicular` to the path. `None` for another
-/// `refType` or no unique placement; otherwise why the roles are not stated.
 fn path_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     let (paths, distance) = match path_rule_inputs(source)? {
         Ok(inputs) => inputs,
@@ -1287,8 +1188,6 @@ fn path_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str
     )))
 }
 
-/// The `refType` of a work plane that no placement rule reads, as the reason
-/// that its construction is unread. Empty where no unique placement states one.
 fn unread_rule(source: &Source<'_>) -> String {
     crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
@@ -1303,12 +1202,6 @@ fn unread_rule(source: &Source<'_>) -> String {
     .unwrap_or_default()
 }
 
-/// A work plane: the three vertices that construct it, else the inputs of its
-/// placement rule with their roles, else its offset from its parent plane:
-/// an origin plane or earlier work plane that `offset_known_parent` proves, else the plane that
-/// `offset_parent` infers, else an unread parent. Else the record that its
-/// frame refers to, whose part in the construction
-/// is unread.
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
     let resolved = work_plane(scope, &source.read.tolerances);
@@ -1404,7 +1297,6 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     ))
 }
 
-/// A work axis with the references of its one stored reading.
 pub(super) fn axis(
     ctx: &DecodeContext<'_>,
     source: &mut Source<'_>,
@@ -1422,7 +1314,6 @@ pub(super) fn axis(
     )))
 }
 
-/// Name the sketch point that the record of an axis input selects.
 fn name_sketch_point(input: &mut ConstructionInput, source: &Source<'_>) {
     let Some(InputReference::Picks(selection)) = &mut input.reference else {
         return;
@@ -1454,7 +1345,6 @@ fn name_sketch_point(input: &mut ConstructionInput, source: &Source<'_>) {
     }
 }
 
-/// A work point: its stored position and the references of its rule.
 pub(super) fn point(
     stored: &DesignWorkPointConstruction,
     source: &mut Source<'_>,

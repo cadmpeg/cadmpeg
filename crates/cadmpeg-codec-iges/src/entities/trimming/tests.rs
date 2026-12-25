@@ -165,7 +165,6 @@ fn decode_skips_a_trimmed_face_whose_linear_boundary_exceeds_the_pair_budget() {
         OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,5;"),
     ];
 
-    // The 9 ring points need 9² pairs, over the pass's 80.
     let decoded = crate::reader::decode_with_test_limits(
         &owned_test_file(&entities),
         &DecodeOptions::default(),
@@ -190,7 +189,6 @@ fn decode_skips_a_trimmed_face_whose_linear_boundary_exceeds_the_pair_budget() {
 
 #[test]
 fn decode_reports_a_pcurve_support_check_over_the_blend_limit() {
-    // 1025 spans of degree 255 need 1025 * 256² blends, just over 2^26.
     let last = 255 + 1025 - 1;
     let pcurve = planar_nurbs_parameters(255, 1025, true, |index| {
         if index == 0 || index == last {
@@ -297,7 +295,6 @@ fn decode_checks_a_pcurve_shared_by_many_faces_like_a_single_reference() {
     }
 }
 
-/// A polynomial, non-periodic NURBS pcurve.
 fn nurbs_pcurve(degree: u32, knots: Vec<f64>, points: Vec<Point2>) -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(degree, knots, points, None, false)
@@ -625,7 +622,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
         )),
         source_object: None,
     });
-    let candidates = vec![
+    let candidates = [
         Edge {
             id: EdgeId::mint("test:model:edge#wrong-occurrence").expect("identity grammar"),
             carrier: cadmpeg_ir::topology::EdgeCarrier::new(
@@ -717,8 +714,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             ctx,
             &candidates[0],
             &index,
-            Point3::new(10.0, 0.0, 0.0),
-            Point3::new(11.0, 0.0, 0.0),
+            [Point3::new(10.0, 0.0, 0.0), Point3::new(11.0, 0.0, 0.0)],
             EPS_BOUNDARY_ENDPOINT_MATCH,
         )
     )
@@ -728,8 +724,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             ctx,
             &candidates[1],
             &index,
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
             EPS_BOUNDARY_ENDPOINT_MATCH,
         ))
         .unwrap()
@@ -752,12 +747,13 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     assert_eq!(end, Point3::new(2.0, 0.0, 0.0));
     assert_eq!(pcurve_direction, super::PcurveDirection::Traversal);
 
-    let mut ambiguous_candidates = candidates.clone();
-    ambiguous_candidates.push(Edge {
-        id: EdgeId::mint("test:model:edge#duplicate-occurrence").expect("identity grammar"),
+    // A second edge with the range of the match gives the same answer, and one
+    // with another range that fits gives a second answer.
+    let duplicate = |name: &str, range| Edge {
+        id: EdgeId::mint(format!("test:model:edge#{name}")).expect("identity grammar"),
         carrier: cadmpeg_ir::topology::EdgeCarrier::new(
             Some(CurveId::mint("test:model:curve#curve").expect("identity grammar")),
-            Some([0.0, 2.0]),
+            Some(range),
         )
         .unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
@@ -765,14 +761,10 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
         )),
         tolerance: None,
-    });
-    assert!(matches!(
+    };
+    let select = |duplicate: &Edge| {
         super::select_boundary_edge(
-            &[
-                &ambiguous_candidates[0],
-                &ambiguous_candidates[1],
-                &ambiguous_candidates[2]
-            ],
+            &[&candidates[0], &candidates[1], duplicate],
             &index,
             super::BoundaryMatch {
                 surface_id: &surface_id,
@@ -782,12 +774,22 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
                 parameter_curves_authoritative: false,
             },
             &ctx,
-        ),
+        )
+        .map(|(selected, ..)| selected.id.clone())
+    };
+    assert_eq!(
+        select(&duplicate("same-range", [0.0, 2.0])).expect("one range"),
+        candidates[1].id
+    );
+    assert!(matches!(
+        select(&duplicate(
+            "other-range",
+            [0.0, 2.0 + 0.5 * EPS_BOUNDARY_ENDPOINT_MATCH]
+        )),
         Err(super::BoundaryEdgeSelectionError::Ambiguous)
     ));
 }
 
-/// The placement of the plane nests one level deeper than the session allows.
 #[test]
 fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
     let arena = DecodeArena::new();
@@ -828,8 +830,6 @@ fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
     ));
 }
 
-/// The ends of a pcurve on a closed edge agree with both directions; a point
-/// inside it tells which one a `SENSE=2` collection takes.
 #[test]
 fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
     let arena = DecodeArena::new();
@@ -963,8 +963,6 @@ fn decode_classifies_explicit_outer_and_inner_trimmed_surface_loops() {
             cadmpeg_ir::topology::LoopBoundaryRole::Inner,
         ]
     );
-    // The PTO field names the outer boundary, so the face states it in the
-    // `outer` key and the remaining loops are inner.
     let cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } = &face.loops else {
         panic!("an explicit outer boundary states a classified face");
     };
@@ -996,8 +994,6 @@ fn decode_preserves_parameter_domain_as_implicit_outer_boundary() {
                 )
             });
         assert!(face.loops.stated().next().is_none());
-        // A parameter-domain outer boundary is no classification: the face
-        // states an empty loop list, not a classified face with no outer.
         assert!(matches!(
             face.loops,
             cadmpeg_ir::topology::FaceLoops::Unspecified { .. }
@@ -1015,9 +1011,6 @@ fn decode_preserves_parameter_domain_as_implicit_outer_boundary() {
 
 #[test]
 fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
-    // A Type 144 whose outer boundary is the support's own domain, on a
-    // cylinder: the domain is unbounded along the axis, so the face states
-    // no extent and is partial, with the loss naming it.
     let bytes = owned_test_file(&[
         OwnedTestEntity::new(116, 0, "ORIGIN", "00010000", "116,0,0,0,0;"),
         OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
@@ -1089,9 +1082,6 @@ fn decode_retains_inner_boundaries_after_an_omitted_outer_pointer() {
         .iter()
         .find(|loop_| Some(&loop_.id) == face.loops.stated().next())
         .unwrap();
-    // The face states no outer boundary, so it states no classification: the
-    // parameter domain supplies the exterior, and the procedural surface
-    // below is where that fact lives.
     assert_eq!(
         result
             .ir()
@@ -1264,10 +1254,6 @@ fn decode_does_not_blame_a_boundary_for_its_owning_surface_failure() {
         result.report().losses
     );
     crate::test_support::assert_given_up(&result.report().losses[0], ("entity", 13));
-    // D13 is the Type 144 owner, the seventh entity in the fixture. Pinning
-    // the provenance tag is what separates this test from the bug it guards
-    // against: the loss must land on the trimmed surface, never on the Type
-    // 141 boundary or the Type 142 curve-on-surface it names.
     assert!(crate::test_support::reports(
         &result.report().losses[0],
         IgesLossCode::GeometryNotProjected
@@ -1577,6 +1563,8 @@ fn boundary_clustering_chain_uses_no_call_stack_depth() {
 
 mod parameter_mapping;
 
+mod parameter_preference;
+
 mod pcurve_admission;
 
 #[test]
@@ -1660,7 +1648,6 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
     let entity = |entity_type, form, label: &str, status, parameters: &str| {
         OwnedTestEntity::new(entity_type, form, label, status, parameters)
     };
-    // The surface declares a 1001 by 1001 pole grid.
     let bytes = owned_test_file(&[
         entity(
             128,
