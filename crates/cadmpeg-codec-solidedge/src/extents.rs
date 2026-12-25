@@ -126,7 +126,8 @@ fn shape(function: &str) -> Option<Shape> {
     })
 }
 
-/// The frame and the curves of the selected part of a sketch, in millimetres.
+/// The frame and the curves of the selected part of a sketch, in millimetres,
+/// without its construction curves, which bound no profile (§5.1).
 pub(crate) struct Profile {
     frame: FrameValue,
     curves: Vec<PlanarCurve>,
@@ -1131,7 +1132,9 @@ fn profile_from_iter<'a>(
     let frame = plane.resolved.clone()?;
     let filter = entity_pick_filter_in(&sketch.id, selection, rows.clone());
     let entities = rows.filter(|entity| {
-        entity.sketch == sketch.id && filter.as_ref().is_none_or(|set| set.contains(&entity.id))
+        entity.sketch == sketch.id
+            && entity.construction != Some(true)
+            && filter.as_ref().is_none_or(|set| set.contains(&entity.id))
     });
     let curves = entities
         .filter_map(|entity| match &entity.definition {

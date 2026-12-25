@@ -6,6 +6,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
@@ -16,7 +17,8 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Picked, Picks};
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::test_support::decode;
 use crate::test_support::design_errors;
@@ -391,6 +393,31 @@ fn quarter_turn_sides_have_opposite_signs() {
     let away = revolution(1.0, Slot::Double(FRAC_PI_2), [0.0; 3]);
     assert!((sweep(revolve_of(&towards)) + FRAC_PI_2).abs() <= EPS_VALUE);
     assert!((sweep(revolve_of(&away)) - FRAC_PI_2).abs() <= EPS_VALUE);
+}
+
+#[test]
+fn a_construction_curve_shows_no_side_of_the_axis() {
+    let result = revolution(2.0, Slot::Dim(FRAC_PI_2), [0.0; 3]);
+    let revolve = revolve_of(&result);
+    let axis = revolve.axis.as_ref().unwrap().resolved.as_ref().unwrap();
+    let mut ir = result.ir().clone();
+    let mut mark = ir.design.sketch_entities[0].clone();
+    let sketch = mark.sketch.clone();
+    mark.id = SketchEntityId::mint("solidedge:test:sketch-entity#mark").unwrap();
+    let at = |v| FinitePoint2::new(Point2::new(-10.0, v)).unwrap();
+    mark.definition = EntityDefinition::Free(PlanarCurve::Line {
+        start: at(0.0),
+        end: at(20.0),
+    });
+    let mut side = |construction| {
+        mark.construction = construction;
+        ir.design.sketch_entities.truncate(1);
+        ir.design.sketch_entities.push(mark.clone());
+        let profile = super::profile_of_selection(&ir, &sketch, &revolve.profile).unwrap();
+        super::towards_normal(axis, &profile, false)
+    };
+    assert_eq!(side(Some(true)), Ok(-1.0));
+    assert!(side(None).is_err());
 }
 
 #[test]
