@@ -76,6 +76,7 @@ use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SK
 use crate::records::{
     FeatureInputLane, FeatureInputRelationFamily, SketchInputEntity, SketchInputKind,
 };
+use crate::sole;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -187,9 +188,8 @@ pub(crate) struct ExactProfiles {
 
 /// The word of the one entry of `words` whose place lies in `span`.
 fn one_word(words: &[(usize, u32)], span: &std::ops::Range<usize>) -> Option<u32> {
-    let mut held = words.iter().filter(|(at, _)| span.contains(at));
-    let (_, word) = held.next()?;
-    held.next().is_none().then_some(*word)
+    let held = words.iter().filter(|(at, _)| span.contains(at));
+    sole::sole(held).map(|(_, word)| *word)
 }
 
 impl ExactProfiles {
@@ -356,8 +356,7 @@ impl ExactProfiles {
         name: &str,
     ) -> Option<&crate::carchive::reader::WalkedChamfer> {
         let chamfers = self.chamfers.get(lane)?.iter();
-        let mut named = chamfers.filter(|chamfer| chamfer.name == name);
-        named.next().filter(|_| named.next().is_none())
+        sole::sole(chamfers.filter(|chamfer| chamfer.name == name))
     }
 
     /// Keep the body mirrors that the walk of the lane `lane` read.
@@ -377,8 +376,7 @@ impl ExactProfiles {
         name: &str,
     ) -> Option<&crate::carchive::reader::WalkedEntity> {
         let mirrors = self.mirrors.get(lane)?.iter();
-        let mut named = mirrors.filter(|mirror| mirror.name == name);
-        let mirror = named.next().filter(|_| named.next().is_none())?;
+        let mirror = sole::sole(mirrors.filter(|mirror| mirror.name == name))?;
         Some(&mirror.plane)
     }
 
@@ -529,12 +527,8 @@ impl ExactProfiles {
         lane: &str,
         name: &str,
     ) -> Option<&crate::carchive::reader::WalkedSweep> {
-        let mut sweeps = self
-            .sweeps
-            .get(lane)?
-            .iter()
-            .filter(|sweep| sweep.name == name);
-        sweeps.next().filter(|_| sweeps.next().is_none())
+        let sweeps = self.sweeps.get(lane)?.iter();
+        sole::sole(sweeps.filter(|sweep| sweep.name == name))
     }
 
     /// Keep the fixed faces of the flat patterns the walk of the lane `lane`
@@ -548,9 +542,7 @@ impl ExactProfiles {
     /// pattern more than once; the objects then name one face.
     pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
         let faces = self.flat_faces.get(lane)?.iter();
-        let mut faces = faces.filter(|(flat, _)| flat == name);
-        let (_, list) = faces.next()?;
-        faces.all(|(_, other)| other == list).then_some(list)
+        sole::unanimous(faces.filter(|(flat, _)| flat == name).map(|(_, list)| list))
     }
 
     /// Keep the modeled threads the walk of the lane `lane` read.
@@ -568,9 +560,8 @@ impl ExactProfiles {
         lane: &str,
         name: &str,
     ) -> Option<&crate::carchive::reader::WalkedThread> {
-        let threads = self.threads.get(lane)?;
-        let mut threads = threads.iter().filter(|thread| thread.name == name);
-        threads.next().filter(|_| threads.next().is_none())
+        let threads = self.threads.get(lane)?.iter();
+        sole::sole(threads.filter(|thread| thread.name == name))
     }
 
     /// Keep where the walk of the lane `lane` read components in an assembly
@@ -603,12 +594,11 @@ impl ExactProfiles {
     ) -> Option<WalkedFace> {
         let contexts = self.contexts.get(lane)?.iter();
         let place = |own| {
-            let mut paths = contexts
+            let paths = contexts
                 .clone()
                 .filter(|context| span.contains(&context.at) && context.own == own)
                 .map(|context| &context.path);
-            let first = paths.next()?;
-            paths.all(|path| path == first).then(|| first.clone())
+            sole::unanimous(paths).cloned()
         };
         Some(WalkedFace {
             list: self.one_face(lane, span)?,
@@ -620,15 +610,11 @@ impl ExactProfiles {
     }
 
     fn one_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
-        let mut lists = self
-            .face_refs(lane)
-            .iter()
+        let faces = self.face_refs(lane).iter();
+        let lists = faces
             .filter(|face| span.contains(&face.start))
             .map(|face| face.hops.first()?.list());
-        let first = lists.next()??;
-        lists
-            .all(|list| list.as_ref() == Some(&first))
-            .then_some(first)
+        sole::unanimous(lists)?
     }
 
     /// Keep the hole wizard body scopes the walk of the lane `lane` read.
@@ -639,13 +625,9 @@ impl ExactProfiles {
     /// The body identifiers the hole wizard `object` cuts in the lane `lane`,
     /// where the walk read one scope for it.
     pub(crate) fn hole_scope(&self, lane: &str, object: u32) -> Option<&[u32]> {
-        let mut matches = self
-            .hole_scopes
-            .get(lane)?
-            .iter()
-            .filter(|(oid, _)| *oid == object);
-        let (_, ids) = matches.next()?;
-        matches.next().is_none().then_some(ids.as_slice())
+        let scopes = self.hole_scopes.get(lane)?.iter();
+        let (_, ids) = sole::sole(scopes.filter(|(oid, _)| *oid == object))?;
+        Some(ids)
     }
 
     /// The `sgSketch` plane pointers the walk of the lane `lane` read.

@@ -23,7 +23,6 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
 use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity};
@@ -159,7 +158,7 @@ impl Reader<'_> {
             let feature = context.features.get(&record.id)?;
             context
                 .precedes(feature, &current)
-                .then(|| pick(PickTarget::FeatureResult(feature.clone())))
+                .then(|| Picked::new(PickTarget::FeatureResult(feature.clone())))
         };
         let lane_seeds = context
             .read
@@ -265,7 +264,7 @@ impl Reader<'_> {
                 .cloned()
                 .filter(|feature| self.context.precedes(feature, current));
             match named {
-                Some(feature) => seeds.push(pick(PickTarget::FeatureResult(feature))),
+                Some(feature) => seeds.push(Picked::new(PickTarget::FeatureResult(feature))),
                 None => partly = true,
             }
         }
@@ -670,9 +669,9 @@ impl Reader<'_> {
             .filter(|feature| self.context.precedes(feature, &self.feature.id))
             .cloned()
             .and_then(|datum| {
-                picks::named(std::iter::once(Some(pick(PickTarget::FeatureResult(
-                    datum,
-                )))))
+                picks::named(std::iter::once(Some(Picked::new(
+                    PickTarget::FeatureResult(datum),
+                ))))
             });
         let faces = self.context.read.faces(self.record);
         let face = match &faces[..] {
@@ -768,7 +767,7 @@ fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option
         text.push(':');
         text.push_str(name);
     }
-    let mut seed = pick(PickTarget::Native { within: None });
+    let mut seed = Picked::new(PickTarget::Native { within: None });
     seed.native = Some(NativeName {
         codec: cadmpeg_ir::codec_id!("sldprt"),
         value: NativeNameValue::Text(NonBlankString::new(text)?),

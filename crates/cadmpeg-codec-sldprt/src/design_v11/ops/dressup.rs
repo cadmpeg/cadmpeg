@@ -30,6 +30,7 @@ use crate::history::literals::parse_angle_rad;
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
 use crate::resolved_features::projections::RadiusStation;
+use crate::sole;
 
 pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
@@ -586,11 +587,11 @@ fn shown_reference(
     };
     let names = reader.dimensions().into_iter();
     let names = names.filter(|name| reader.holds(name, &ANGLE));
-    let mut angles = names.filter_map(|name| {
+    let angles = names.filter_map(|name| {
         let Value(read) = reader.value(name, &ANGLE, Angle::new)?;
         read.or_else(|| parse_angle_rad(reader.record.parameters.get(name)?))
     });
-    let angle = angles.next().filter(|_| angles.next().is_none())?.get();
+    let angle = sole::sole(angles)?.get();
     let faces = edges.iter().map(|edge| {
         let faces = edge.hops.get(..2)?;
         Some(&faces[super::chamfer_witness::reference(reader, faces, angle)?])

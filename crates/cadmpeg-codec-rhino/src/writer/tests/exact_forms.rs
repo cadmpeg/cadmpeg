@@ -49,43 +49,59 @@ fn line_pcurve(id: &str, origin: Point2, direction: Point2, range: [f64; 2]) -> 
     }
 }
 
-/// The half of the cylinder of radius 2 about the z axis over angles
-/// `[0, π]` and heights `[0, 3]`, bounded by two half circles and two
-/// rulings, each with its line pcurve on the cylinder.
 fn half_cylinder_sheet() -> CadIr {
+    cylinder_sheet(PI)
+}
+
+/// The part of the cylinder of radius 2 about the z axis over angles
+/// `[0, sweep]` and heights `[0, 3]`, bounded by two arcs and two rulings, each
+/// with its line pcurve on the cylinder.
+fn cylinder_sheet(sweep: f64) -> CadIr {
+    let far = Vector3::new(sweep.cos(), sweep.sin(), 0.0);
+    let at = |direction: Vector3, z| Point3::new(RADIUS * direction.x, RADIUS * direction.y, z);
+    let near = Vector3::new(1.0, 0.0, 0.0);
     let mut ir = polygon_sheet(&[
-        Point3::new(RADIUS, 0.0, 0.0),
-        Point3::new(-RADIUS, 0.0, 0.0),
-        Point3::new(-RADIUS, 0.0, HEIGHT),
-        Point3::new(RADIUS, 0.0, HEIGHT),
+        at(near, 0.0),
+        at(far, 0.0),
+        at(far, HEIGHT),
+        at(near, HEIGHT),
     ]);
     let z = Vector3::new(0.0, 0.0, 1.0);
-    let x = Vector3::new(1.0, 0.0, 0.0);
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, x, RADIUS)
+        CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, near, RADIUS)
             .expect("cylinder fixture"),
     ));
     let arcs = [
-        (0, Point3::new(0.0, 0.0, 0.0), z, x),
+        (0, Point3::new(0.0, 0.0, 0.0), z, near),
         (
             2,
             Point3::new(0.0, 0.0, HEIGHT),
             Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(-1.0, 0.0, 0.0),
+            far,
         ),
     ];
     for (index, center, axis, reference) in arcs {
         ir.geometry.curves[index].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(center, axis, reference, RADIUS).expect("circle fixture"),
         ));
-        ir.geometry.edges[index].carrier =
-            EdgeCarrier::new(ir.geometry.edges[index].curve().cloned(), Some([0.0, PI]))
-                .expect("edge carrier");
+        ir.geometry.edges[index].carrier = EdgeCarrier::new(
+            ir.geometry.edges[index].curve().cloned(),
+            Some([0.0, sweep]),
+        )
+        .expect("edge carrier");
     }
     let pcurves = [
-        (Point2::new(0.0, 0.0), Point2::new(1.0, 0.0), [0.0, PI]),
-        (Point2::new(PI, 0.0), Point2::new(0.0, 1.0), [0.0, HEIGHT]),
-        (Point2::new(PI, HEIGHT), Point2::new(-1.0, 0.0), [0.0, PI]),
+        (Point2::new(0.0, 0.0), Point2::new(1.0, 0.0), [0.0, sweep]),
+        (
+            Point2::new(sweep, 0.0),
+            Point2::new(0.0, 1.0),
+            [0.0, HEIGHT],
+        ),
+        (
+            Point2::new(sweep, HEIGHT),
+            Point2::new(-1.0, 0.0),
+            [0.0, sweep],
+        ),
         (
             Point2::new(0.0, HEIGHT),
             Point2::new(0.0, -1.0),
@@ -237,6 +253,45 @@ fn the_pcurves_of_one_coedge_join_in_traversal_order() {
         cadmpeg_measure::test_support::round_trip::measures_agree(
             "half cylinder with a parted trim",
             &ir,
+            &decoded,
+        )
+        .expect("the round trip keeps its measured geometry");
+    }
+}
+
+/// The two pcurves of a three-quarter arc meet at 60 degrees, and only their
+/// records state intervals. The end of the first one lies nearer the start of the
+/// arc than its end, so the ends of one pcurve do not tell its direction.
+#[test]
+fn the_pcurves_of_one_coedge_take_one_direction() {
+    let [joint, sweep] = [PI / 3.0, 1.5 * PI];
+    let forward = (0.0, 1.0, [[0.0, joint], [joint, sweep]]);
+    let back = sweep - joint;
+    let against = (sweep, -1.0, [[0.0, back], [back, sweep]]);
+    for (start, direction, ranges) in [forward, against] {
+        let mut ir = cylinder_sheet(sweep);
+        let whole = ir.geometry.coedges[0].pcurves.remove(0).pcurve;
+        ir.geometry.pcurves.retain(|pcurve| pcurve.id != whole);
+        for (index, range) in ranges.into_iter().enumerate() {
+            let pcurve = line_pcurve(
+                &format!("cadir:model:pcurve#arc.{index}"),
+                Point2::new(start, 0.0),
+                Point2::new(direction, 0.0),
+                range,
+            );
+            ir.geometry.coedges[0].pcurves.push(PcurveUse {
+                pcurve: pcurve.id.clone(),
+                isoparametric: None,
+                parameter_range: None,
+            });
+            ir.geometry.pcurves.push(pcurve);
+        }
+        ir.finalize();
+        let (decoded, losses) = written(&ir);
+        assert_eq!(decoded.geometry.faces.len(), 1, "{direction}: {losses:?}");
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            "three quarters of a cylinder with a parted trim",
+            &cylinder_sheet(sweep),
             &decoded,
         )
         .expect("the round trip keeps its measured geometry");

@@ -9,6 +9,7 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::graph::closing_edges;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -139,14 +140,7 @@ pub(crate) fn sketch_owners<'a>(
         };
         let key = (stream, frame.governing_owner_record_index);
         if unscoped.contains(&key) {
-            named
-                .entry(key)
-                .and_modify(|sketch| {
-                    if *sketch != Some(frame.owner_reference) {
-                        *sketch = None;
-                    }
-                })
-                .or_insert(Some(frame.owner_reference));
+            insert_consistent(&mut named, key, frame.owner_reference);
         }
     }
     named

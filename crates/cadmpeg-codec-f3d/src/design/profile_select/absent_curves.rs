@@ -16,6 +16,7 @@ use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::loss::F3dLossCode;
 use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::entity_selection::{
     DesignProfileCurveLoop, DesignProfileCurveSelection,
@@ -305,11 +306,11 @@ impl<'a> HeldCurves<'a> {
         stored: &StoredProfile<'a>,
         resolution: &SketchCurveSelectionResolution<'a>,
     ) -> Option<Self> {
-        let mut placements = resolution.placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stored.stream)
-                && placement.entity_id.suffix() == u64::from(stored.owner)
-        });
-        let placement = placements.next().filter(|_| placements.next().is_none())?;
+        let placement = DesignSketchPlacement::sole_of_suffix(
+            resolution.placements,
+            stored.stream,
+            stored.owner.into(),
+        )?;
         let id = crate::record_ids::neutral_sketch_id(placement);
         let sketch = resolution.sketches.iter().find(|sketch| sketch.id == id)?;
         Some(Self {
