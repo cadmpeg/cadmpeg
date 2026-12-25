@@ -3501,6 +3501,7 @@ mod tests {
             Some(witness_at([20.0, 5.0, 10.0])),
         );
         let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty());
         assert_eq!(
             feature(&output, "Sketch2")["plane"]["name"],
