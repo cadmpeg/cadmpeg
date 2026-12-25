@@ -36,7 +36,7 @@ pub(super) fn linear_measurement_matches(
 
 /// The distance of two points, of a point from the carrier of a line, or of
 /// the carriers of two parallel lines.
-pub(super) fn separation(first: Shape, second: Shape) -> Option<f64> {
+pub(in crate::design) fn separation(first: Shape, second: Shape) -> Option<f64> {
     let has_direction = |shape| match shape {
         Shape::Line(line) => line.length.is_none_or(|length| length > EPS_LINE_LENGTH),
         _ => true,

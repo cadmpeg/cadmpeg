@@ -11,9 +11,7 @@ use crate::eval::{
 use crate::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::planar::ellipse;
-use crate::math::planar::segment::{
-    angle_in_sweep, counterclockwise_sweep, point_chord_distance, PlanarSegment,
-};
+use crate::math::planar::segment::{angle_in_sweep, counterclockwise_sweep, point_chord_distance};
 use crate::math::{portable::Portable, Point2};
 use crate::scalar::{Angle, PositiveLength};
 use crate::units::FinitePoint2;
@@ -33,30 +31,6 @@ impl PlanarCurve {
             | Self::Parabola { .. }
             | Self::Nurbs(_)
             | Self::Spatial(_) => None,
-        }
-    }
-
-    /// The bounded line or circular arc, from its start to its end. `None`
-    /// for every other curve, a full circle included.
-    #[must_use]
-    pub const fn segment(&self) -> Option<PlanarSegment> {
-        match self {
-            Self::Line { start, end } => Some(PlanarSegment::Line {
-                start: start.get(),
-                end: end.get(),
-            }),
-            Self::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => Some(PlanarSegment::Arc {
-                center: center.get(),
-                radius: *radius,
-                start_angle: start.get(),
-                end_angle: end.get(),
-            }),
-            _ => None,
         }
     }
 

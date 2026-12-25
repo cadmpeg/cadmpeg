@@ -10,6 +10,7 @@ pub(crate) mod body;
 pub(crate) mod components;
 pub(crate) mod configurations;
 pub(crate) mod constraints;
+mod curve_offset;
 pub(crate) mod datum;
 pub(crate) mod decode;
 pub(crate) mod dimensions;
@@ -33,6 +34,7 @@ pub(crate) mod sketch_names;
 pub(crate) mod sketch_project;
 pub(crate) mod sketch_text_extrude;
 pub(crate) mod sketches;
+mod solved_relation;
 pub(crate) mod stored_results;
 #[cfg(test)]
 pub(crate) mod test_support;

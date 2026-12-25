@@ -934,7 +934,7 @@ fn fixed_relations(
     entities: &[crate::design::sketches::SketchEntity],
 ) -> Vec<crate::design::sketches::SketchConstraint> {
     crate::test_support::with_decode_context(|ctx| {
-        project_sketch_constraints(ctx, &[], &[], (points, &[], &[]), &[], entities)
+        project_sketch_constraints(ctx, &[], &[], (points, &[], &[]), &[], entities, 0.0)
     })
     .expect("constraints project")
 }

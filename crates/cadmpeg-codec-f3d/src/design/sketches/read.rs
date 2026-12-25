@@ -278,6 +278,7 @@ fn constraints(
         (sources.points, sources.curves, sources.texts),
         sources.relations,
         &out.entities,
+        sources.linear_tolerance,
     )?;
     let mut spatial = crate::design::sketch_project::project_spatial_sketch_constraints(
         sources.placements,

@@ -636,6 +636,24 @@ fn counted_roles_require_matching_solved_geometry() {
             if &first == arc.id() && &second == tangent_arc.id()
     ));
 
+    let middle = crate::design::sketches::SketchEntity::new(
+        SketchEntityId::mint("generated:test:point#arc-middle").unwrap(),
+        horizontal.sketch.clone(),
+        SketchGeometry::point(Point2::new(
+            -2.0 - std::f64::consts::FRAC_1_SQRT_2,
+            2.0 + std::f64::consts::FRAC_1_SQRT_2,
+        ))
+        .unwrap(),
+    );
+    assert!(matches!(
+        crate::design::dimensions::counted_role_relation_at_tolerance(
+            &[&middle, &arc],
+            &[crate::records::sketch_relations::SketchConstraintKind::Midpoint],
+            0.0
+        ),
+        Some(SketchConstraintDefinition::Midpoint { entity, .. }) if &entity == arc.id()
+    ));
+
     let non_tangent_arc = crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint("generated:test:arc#arc-not-tangent").unwrap(),
         tangent_arc.sketch.clone(),

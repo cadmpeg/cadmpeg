@@ -367,6 +367,15 @@ impl DesignSketchPlacement {
         }))
     }
 
+    /// The stream and the entity suffix by which the records of the Sketch name
+    /// their owner. `None` when no record can.
+    pub(crate) fn owner_key(&self) -> Option<(&str, u32)> {
+        Some((
+            native_stream(&self.id)?,
+            u32::try_from(self.entity_id.suffix()).ok()?,
+        ))
+    }
+
     /// The one placement in `stream` of a Sketch whose entity id ends in
     /// `suffix`.
     pub(crate) fn sole_of_suffix<'a>(

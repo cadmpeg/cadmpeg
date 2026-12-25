@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic unit tests for concentric arc separation, linear-tolerance angle
 //! matching, midpoint and NURBS symmetry relations, spatial state-zero owner
-//! roles, and clamped NURBS/ellipse offset endpoint frames.
+//! roles.
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::design::dimensions::{
     concentric_circle_separation, counted_role_relation_at_tolerance,
-    ellipse_nurbs_offset_frame_distance, line_angle_matches_at_tolerance,
-    nurbs_offset_frame_distance_relaxed, reflected_geometry_matches_at_tolerance,
+    line_angle_matches_at_tolerance, reflected_geometry_matches_at_tolerance,
     spatial_state_zero_group_relation,
 };
 use crate::design::sketches::{
@@ -395,147 +394,6 @@ fn spatial_state_zero_accepts_coincident_points_and_concentric_circles() {
     );
     assert!(spatial_state_zero_group_relation(&c1, &c_tilted, 0x4, TEST_TOL).is_none());
     assert!(spatial_state_zero_group_relation(&p1, &p2, 0x40, TEST_TOL).is_none());
-}
-
-#[test]
-fn nurbs_and_ellipse_offset_endpoint_frames_cover_closed_quantized_and_ellipse_pairs() {
-    // Closed clamped cubic loop and its inward offset preserve traversal order.
-    let closed_src = cubic_nurbs(
-        vec![
-            Point2::new(10.0, 0.0),
-            Point2::new(10.0, 10.0),
-            Point2::new(-10.0, 10.0),
-            Point2::new(10.0, 0.0),
-        ],
-        None,
-    );
-    let closed_res = cubic_nurbs(
-        vec![
-            Point2::new(8.0, 0.0),
-            Point2::new(8.0, 10.0),
-            Point2::new(-8.0, 10.0),
-            Point2::new(8.0, 0.0),
-        ],
-        None,
-    );
-    // Use matched smooth seam (parallel start and end tangents along +v).
-    let smooth_src = PcurveNurbs::from_lanes(
-        3,
-        vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0],
-        vec![
-            Point2::new(10.0, 0.0),
-            Point2::new(10.0, 5.0),
-            Point2::new(0.0, 10.0),
-            Point2::new(10.0, -5.0),
-            Point2::new(10.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .unwrap();
-    let smooth_res = PcurveNurbs::from_lanes(
-        3,
-        vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0],
-        vec![
-            Point2::new(8.0, 0.0),
-            Point2::new(8.0, 5.0),
-            Point2::new(0.0, 8.0),
-            Point2::new(8.0, -5.0),
-            Point2::new(8.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .unwrap();
-    assert_eq!(
-        nurbs_offset_frame_distance_relaxed(&smooth_src, &smooth_res, TEST_TOL)
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(2.0)
-    );
-    // Non-smooth seam is rejected.
-    assert!(nurbs_offset_frame_distance_relaxed(&closed_src, &closed_res, TEST_TOL).is_none());
-
-    // Short-span quantized endpoint tangent (~5e-8 cross on span 0.1).
-    let q_src = cubic_nurbs(
-        vec![
-            Point2::new(0.0, 0.0),
-            Point2::new(0.1, 0.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(1.1, 0.0),
-        ],
-        None,
-    );
-    let q_res = cubic_nurbs(
-        vec![
-            Point2::new(0.0, 2.0),
-            Point2::new(0.1, 2.0 + 5.0e-9),
-            Point2::new(1.0, 2.0),
-            Point2::new(1.1, 2.0),
-        ],
-        None,
-    );
-    let q_bad = cubic_nurbs(
-        vec![
-            Point2::new(0.0, 2.0),
-            Point2::new(0.1, 2.0 + 1.0e-4),
-            Point2::new(1.0, 2.0),
-            Point2::new(1.1, 2.0),
-        ],
-        None,
-    );
-    assert!(
-        nurbs_offset_frame_distance_relaxed(&q_src, &q_res, TEST_TOL)
-            .is_some_and(|v| (v.get() - 2.0).abs() <= TEST_TOL)
-    );
-    assert!(nurbs_offset_frame_distance_relaxed(&q_src, &q_bad, TEST_TOL).is_none());
-
-    // Trimmed ellipse quarter-arc (t in [0, pi/2]) offset outward by 3.0.
-    let center = FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap();
-    let major = UnitVector2::new([1.0, 0.0]).unwrap();
-    let radii = [
-        PositiveLength::try_from(Length::new(10.0).unwrap()).unwrap(),
-        PositiveLength::try_from(Length::new(6.0).unwrap()).unwrap(),
-    ];
-    let range = [
-        Angle::new(0.0).unwrap(),
-        Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-    ];
-    let ellipse_res = cubic_nurbs(
-        vec![
-            Point2::new(13.0, 0.0),
-            Point2::new(13.0, 4.0),
-            Point2::new(4.0, 9.0),
-            Point2::new(0.0, 9.0),
-        ],
-        None,
-    );
-    let ellipse_bad = cubic_nurbs(
-        vec![
-            Point2::new(13.0, 0.0),
-            Point2::new(13.0, 4.0),
-            Point2::new(4.0, 10.0),
-            Point2::new(0.0, 10.0),
-        ],
-        None,
-    );
-    assert!(ellipse_nurbs_offset_frame_distance(
-        center,
-        major,
-        radii,
-        range,
-        &ellipse_res,
-        TEST_TOL
-    )
-    .is_some_and(|v| (v.get() + 3.0).abs() <= TEST_TOL));
-    assert!(ellipse_nurbs_offset_frame_distance(
-        center,
-        major,
-        radii,
-        range,
-        &ellipse_bad,
-        TEST_TOL
-    )
-    .is_none());
 }
 
 #[test]
