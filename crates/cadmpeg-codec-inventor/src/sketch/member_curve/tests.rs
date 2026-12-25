@@ -35,8 +35,9 @@ pub(crate) enum Auxiliary {
     TwoLists,
 }
 
-pub(crate) fn prefix(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
-    let mut bytes = content_at(8, 23, &[-1]);
+pub(crate) fn prefix_at(first: u32, second: u32, auxiliary: Auxiliary, version: u8) -> Vec<u8> {
+    let stamps: &[i32] = if version >= 23 { &[-1] } else { &[] };
+    let mut bytes = content_at(8, version, stamps);
     word(&mut bytes, 0x4_0000);
     word(&mut bytes, 3);
     point_list(&mut bytes, &[first, second]);
@@ -54,6 +55,10 @@ pub(crate) fn prefix(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
         }
     }
     bytes
+}
+
+pub(crate) fn prefix(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
+    prefix_at(first, second, auxiliary, 23)
 }
 
 pub(crate) fn reference_fixture(first: u32, second: u32, auxiliary: Auxiliary) -> Vec<u8> {
@@ -82,6 +87,50 @@ const USUAL: Unfixed = Unfixed {
 
 pub(crate) fn curve_fixture(first: u32, second: u32, weights: &[f64]) -> Vec<u8> {
     curve_fixture_with(first, second, weights, &USUAL)
+}
+
+pub(crate) fn clamped_polynomial_fixture(
+    first: u32,
+    second: u32,
+    poles: &[[f64; 2]],
+    knots: &[f64],
+    degree: u32,
+    state: u32,
+) -> Vec<u8> {
+    let mut bytes = prefix_at(first, second, Auxiliary::List, 22);
+    for value in [4, state, 1, degree] {
+        word(&mut bytes, value);
+    }
+    real(&mut bytes, 1e-9);
+    let knot_count = u32::try_from(knots.len()).expect("knot count");
+    for value in [knot_count, knot_count, 8] {
+        word(&mut bytes, value);
+    }
+    for value in knots {
+        real(&mut bytes, *value);
+    }
+    for value in [0, 0, 8] {
+        word(&mut bytes, value);
+    }
+    let pole_count = u32::try_from(poles.len()).expect("pole count");
+    for value in [pole_count, pole_count, 8] {
+        word(&mut bytes, value);
+    }
+    for pole in poles {
+        for value in pole {
+            real(&mut bytes, *value);
+        }
+    }
+    real(&mut bytes, 1e-12);
+    for value in [1, 1] {
+        word(&mut bytes, value);
+    }
+    let d = usize::try_from(degree).expect("degree");
+    for value in [knots[d], knots[poles.len()], 0.0] {
+        real(&mut bytes, value);
+    }
+    word(&mut bytes, 8);
+    bytes
 }
 
 fn curve_fixture_with(first: u32, second: u32, weights: &[f64], unfixed: &Unfixed) -> Vec<u8> {
@@ -122,8 +171,12 @@ fn curve_fixture_with(first: u32, second: u32, weights: &[f64], unfixed: &Unfixe
     bytes
 }
 
+pub(crate) fn record_at(bytes: &[u8], version: u8) -> Result<PmDcSketchEntityPayload, CodecError> {
+    with_view(bytes, |ctx, source| parse(ctx, source, version))
+}
+
 pub(crate) fn record(bytes: &[u8]) -> Result<PmDcSketchEntityPayload, CodecError> {
-    with_view(bytes, |ctx, source| parse(ctx, source, 23))
+    record_at(bytes, 23)
 }
 
 fn data(bytes: &[u8]) -> MemberCurveRecord {
