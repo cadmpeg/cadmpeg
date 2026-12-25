@@ -10,6 +10,7 @@ use crate::test_support::history::history;
 use crate::test_support::name_record;
 use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_name;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 fn decoded_names(payload: &[u8]) -> Vec<crate::records::FeatureInputName> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -85,11 +86,10 @@ fn compact_scalar_header_ends_at_the_value() {
     payload.extend_from_slice(&0.0f64.to_le_bytes());
     let trailer = payload.len();
     payload.resize(trailer + 51, 0);
-    payload[trailer + 3..trailer + 7].copy_from_slice(&115u32.to_le_bytes());
-    payload[trailer + 21..trailer + 27].copy_from_slice(&[1, 0, 0, 0, 2, 0]);
-    payload[trailer + 27] = 0;
-    payload[trailer + 35..trailer + 37].copy_from_slice(&0x8152u16.to_le_bytes());
-    payload[trailer + 37..trailer + 39].copy_from_slice(&7u16.to_le_bytes());
+    set_fields(
+        &mut payload[trailer..],
+        "@3 u32:115 @21 01 00 00 00 02 00 00 @35 u16:0x8152 u16:7",
+    );
     payload[trailer + 39..trailer + 43].fill(0xff);
     payload[trailer + 43..trailer + 45].copy_from_slice(&0x8152u16.to_le_bytes());
     payload[trailer + 45..trailer + 47].copy_from_slice(&9u16.to_le_bytes());
@@ -139,9 +139,7 @@ fn an_unclassified_zero_cell_is_not_assumed_to_be_an_f64() {
 fn a_count_framed_cell_does_not_state_an_f64() {
     let mut payload = name_record("D2");
     payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
-    payload.extend_from_slice(&1_i32.to_le_bytes());
-    payload.extend_from_slice(&[0, 0, 0]);
-    payload.extend_from_slice(&106_u32.to_le_bytes());
+    push_fields(&mut payload, "i32:1 00 00 00 u32:106");
     payload.resize(payload.len() + 40, 0);
     let scalar = only_scalar(&payload);
     assert_eq!(scalar.value, None);
@@ -410,11 +408,10 @@ fn legacy_scalar_layout_carries_shifted_role_and_operand() {
     payload.extend_from_slice(&0.004f64.to_le_bytes());
     let trailer = payload.len();
     payload.resize(trailer + 48, 0);
-    payload[trailer + 3..trailer + 7].copy_from_slice(&28u32.to_le_bytes());
-    payload[trailer + 24..trailer + 30].copy_from_slice(&[0x0f, 0, 0, 0, 2, 0]);
-    payload[trailer + 30] = 0;
-    payload[trailer + 36..trailer + 38].copy_from_slice(&[0xcc, 0x80]);
-    payload[trailer + 38..trailer + 40].copy_from_slice(&0u16.to_le_bytes());
+    set_fields(
+        &mut payload[trailer..],
+        "@3 u32:28 @24 0f 00 00 00 02 00 00 @36 cc 80 u16:0",
+    );
     payload[trailer + 40..trailer + 44].fill(0xff);
 
     let scalar = only_scalar(&payload);
@@ -440,9 +437,10 @@ fn shifted_value_only_scalar_carries_standard_operand_cells() {
     payload.extend_from_slice(&0.045f64.to_le_bytes());
     let trailer = payload.len();
     payload.resize(trailer + 35 + 2 * 12, 0);
-    payload[trailer + 3..trailer + 7].copy_from_slice(&70u32.to_le_bytes());
-    payload[trailer + 21..trailer + 27].copy_from_slice(&[1, 0, 0, 0, 2, 0]);
-    payload[trailer + 27] = 0;
+    set_fields(
+        &mut payload[trailer..],
+        "@3 u32:70 @21 01 00 00 00 02 00 00",
+    );
     for (relative, index) in [(35usize, 0u16), (47, 1)] {
         payload[trailer + relative..trailer + relative + 2]
             .copy_from_slice(&0x81b2u16.to_le_bytes());

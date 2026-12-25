@@ -2,6 +2,7 @@
 //! Combine, revolution, sweep, operand, and XML-family projection tests.
 
 use super::{classed_part, decode_source, keyword_part};
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -91,16 +92,11 @@ fn assert_sweep_path(ir: &cadmpeg_ir::CadIr, consumer: &str, producer: &str) -> 
 }
 
 fn append_body_path(payload: &mut Vec<u8>, local_id: u32) {
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&[0, 3, 0, 0]);
-    payload.extend_from_slice(&[0; 4]);
-    payload.extend_from_slice(&[
-        0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2,
-        0x54,
-    ]);
-    payload.extend_from_slice(&[0, 0]);
-    payload.extend_from_slice(&[0x32, 0x80, 0, 0]);
-    payload.extend_from_slice(&[1; 12]);
+    push_fields(
+        payload,
+        "u32:1 00 03 00 00 00*4 7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54 00 00 32 80 \
+             00 00 01*12",
+    );
     payload.extend_from_slice(&local_id.to_le_bytes());
 }
 
@@ -979,9 +975,10 @@ fn decode_projects_surface_sweep_reference_curve_path() {
     resolved[prefix..prefix + 10].copy_from_slice(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0]);
     resolved[prefix + 45..prefix + 61].fill(0xff);
     let reference = prefix + 81;
-    resolved[reference..reference + 4].copy_from_slice(&119u32.to_le_bytes());
-    resolved[reference + 4..reference + 8].copy_from_slice(&0x5edf_5674u32.to_le_bytes());
-    resolved[reference + 16..reference + 20].copy_from_slice(&0x65u32.to_le_bytes());
+    set_fields(
+        &mut resolved[reference..],
+        "u32:119 u32:0x5edf5674 @16 u32:0x65",
+    );
     resolved[reference + 24..reference + 28].fill(0xff);
     for offset in [reference + 32, reference + 36, reference + 40] {
         resolved[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
@@ -1034,18 +1031,16 @@ fn decode_projects_generated_surface_sweep_profile_path() {
     resolved.resize(marker + 18, 0);
     resolved[marker - 12..marker - 8].copy_from_slice(&2u32.to_le_bytes());
     resolved[marker - 8..marker - 4].copy_from_slice(&[4, 2, 0, 0]);
-    resolved[marker..marker + 16].copy_from_slice(&[
-        0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2,
-        0x54,
-    ]);
+    set_fields(
+        &mut resolved[marker..],
+        "7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54",
+    );
     let entry = marker + 18;
     resolved.resize(entry + 32, 0);
-    resolved[entry..entry + 2].copy_from_slice(&0x8c20u16.to_le_bytes());
-    resolved[entry + 4..entry + 8].copy_from_slice(&[0x34, 0x80, 0x37, 0]);
-    resolved[entry + 8..entry + 12].copy_from_slice(&137u32.to_le_bytes());
-    resolved[entry + 12..entry + 16].copy_from_slice(&0x5edf_56e2u32.to_le_bytes());
-    resolved[entry + 16..entry + 20].copy_from_slice(&7u32.to_le_bytes());
-    resolved[entry + 28..entry + 32].copy_from_slice(&[0xf8, 0x2a, 0, 0]);
+    set_fields(
+        &mut resolved[entry..],
+        "u16:0x8c20 @4 34 80 37 00 u32:137 u32:0x5edf56e2 u32:7 @28 f8 2a 00 00",
+    );
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
@@ -1303,15 +1298,11 @@ fn decode_does_not_project_ambiguous_resolved_feature_parameter() {
     let mut payload = resolved_features_payload(&[0]);
     payload.extend_from_slice(&[0x04, 0x80, 0xff, 0xfe, 0xff, 2]);
     payload.extend_from_slice(&[b'D', 0, b'1', 0]);
-    payload.extend_from_slice(&[
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
-        0x00, 0xff, 0xfe, 0xff, 0x00, 0x00, 0x00,
-    ]);
-    payload.extend_from_slice(&0.050f64.to_le_bytes());
-    payload.extend_from_slice(&[
-        0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00,
-    ]);
+    push_fields(
+        &mut payload,
+        "00 00 00 00 00 00 00 40 ff ff ff ff 00 00 00 00 ff fe ff 00 00 00 f64:0.050 00 00 00 \
+             02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 02 00 00",
+    );
     source.extend(make_block(
         0x45,
         "Contents/Config-0-ResolvedFeatures",

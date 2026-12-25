@@ -16,12 +16,13 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
+use cadmpeg_test_support::ids::mint;
 
 fn resolved_hole_face() -> Face {
     Face {
-        id: FaceId::mint("creo:visibgeom:face#11").expect("identity grammar"),
-        shell: ShellId::mint("creo:test:shell#1").expect("identity grammar"),
-        surface: SurfaceId::mint("creo:visibgeom:surface#11").expect("identity grammar"),
+        id: mint::<FaceId>("creo:visibgeom:face#11"),
+        shell: mint::<ShellId>("creo:test:shell#1"),
+        surface: mint::<SurfaceId>("creo:visibgeom:surface#11"),
         sense: Sense::Forward,
         loops: FaceLoops::unspecified(Vec::new()),
         name: None,
@@ -55,11 +56,9 @@ fn hole_resolved_face_keeps_its_native_reference() {
 fn hole_generated_face_keeps_its_native_reference() {
     let scan = thicken_scan();
     let result_surface_ids = std::collections::BTreeMap::from([(3, vec![11])]);
-    let available_features =
-        std::collections::BTreeSet::from([cadmpeg_ir::design::ids::FeatureId::mint(
-            "creo:model:feature#3",
-        )
-        .expect("identity grammar")]);
+    let available_features = std::collections::BTreeSet::from([mint::<
+        cadmpeg_ir::design::ids::FeatureId,
+    >("creo:model:feature#3")]);
     let selection = hole_face_selection(
         &scan,
         &CadIr::empty(),
@@ -626,7 +625,7 @@ fn shell_removed_faces_use_the_affected_surface_producer() {
         let faces = feature_face_selection(&scan, 17).expect("selection");
         if generated {
             assert!(matches!(faces, Operand::Generated { entities, .. }
-                if entities == vec![(cadmpeg_ir::design::ids::FeatureId::mint("creo:model:feature#3").expect("id"), 11)]));
+                if entities == vec![(mint::<cadmpeg_ir::design::ids::FeatureId>("creo:model:feature#3"), 11)]));
         } else {
             assert!(matches!(faces, Operand::Native(_)));
         }

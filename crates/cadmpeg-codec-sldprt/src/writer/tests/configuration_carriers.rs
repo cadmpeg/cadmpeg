@@ -5,6 +5,7 @@ use crate::test_support::native::configuration_read;
 use crate::test_support::write_with_dimension;
 use crate::test_support::write_with_moved_point;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_test_support::ids::mint;
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -481,8 +482,7 @@ fn semantic_writer_preserves_sheet_body_classification() {
 #[test]
 fn semantic_writer_omits_a_body_whose_face_names_a_missing_surface() {
     let mut ir = cadmpeg_test_support::solids::source_less_cube();
-    ir.geometry.faces[0].surface =
-        cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#missing").expect("identity grammar");
+    ir.geometry.faces[0].surface = mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#missing");
     let report = SldprtCodec
         .plan(EncodeInput::new(&ir, None))
         .unwrap()

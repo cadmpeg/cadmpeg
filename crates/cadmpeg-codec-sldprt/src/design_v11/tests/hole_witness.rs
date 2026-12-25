@@ -6,6 +6,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::dressup::{CenterSource, Hole, HolePositions};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::ids::mint;
 
 use super::{objects, part_with_history, timeline_feature, typed_timeline_with_ids};
 use crate::brep::attrib::NativeIdentity;
@@ -135,7 +136,7 @@ fn seen(case: &Case<'_>) -> Seen {
         });
         ir.geometry.faces.push(Face {
             id: face.clone(),
-            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+            shell: mint::<ShellId>("sldprt:test:shell#0"),
             surface,
             sense,
             loops: FaceLoops::unspecified(Vec::new()),
@@ -192,7 +193,7 @@ fn seen(case: &Case<'_>) -> Seen {
         .unwrap(),
         ..Default::default()
     };
-    let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
+    let id = mint::<SketchId>("synthetic:test:sketch#position");
     read.nodes
         .iter_mut()
         .find(|node| node.native_ref == record("Position").id)
@@ -216,7 +217,7 @@ fn seen(case: &Case<'_>) -> Seen {
     let native_point = |key: usize| format!("sldprt:native:marker#{key}");
     if case.line {
         let mut line = SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:sketch-entity#line"),
             id.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Line {
                 start: Point2::new(0.0, 0.0),

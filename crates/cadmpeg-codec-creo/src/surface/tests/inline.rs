@@ -14,6 +14,7 @@ use crate::surface::SurfaceBodyBoundary;
 use crate::surface::SurfaceKind;
 use crate::surface::SurfaceParameterRecord;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn inline_close_refuses_nonfinite_values() {
@@ -514,9 +515,7 @@ fn four_bound_inline_envelope_accepts_an_endpoint_anchored_oblique_trim() {
     for value in [-3.0, 1.0, 4.0, 2.0, 3.0, 6.0] {
         push_inline_test_scalar(&mut payload, value);
     }
-    payload.extend_from_slice(&[0xf7, 0x17]);
-    payload.push(0xe3);
-    payload.extend_from_slice(&[0x18, 0xe4, 0x0f, 0x18, 0x0f, 0x18, 0x10, 0x18, 0xe4]);
+    push_fields(&mut payload, "f7 17 e3 18 e4 0f 18 0f 18 10 18 e4");
     for value in [4.0, 2.0, 5.0] {
         push_inline_test_scalar(&mut payload, value);
     }

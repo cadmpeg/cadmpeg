@@ -9,6 +9,7 @@ use crate::decode::sketch_transfer::constraints::{
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joins() {
@@ -69,7 +70,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incidence_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -91,7 +92,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incidence_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -114,7 +115,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &inactive_incidence,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -125,7 +126,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         &crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &inactive_incidence,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -149,7 +150,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &inactive_incidence,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -165,7 +166,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
                 .expect("identity grammar"),
         }
     );
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("valid test fixture");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
     for used in [0, 1, 2, 19, 255] {
         for status in [34, 35] {
             let mut changed = incidence_distance.clone();
@@ -253,7 +254,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incidence_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -286,7 +287,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &solver_only_incidence,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -356,7 +357,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &angular_dimension,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -380,7 +381,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         &crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incomplete_angle_order,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -408,7 +409,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         &crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &ambiguous_angle,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -416,11 +417,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         SectionRelationKind::Native { .. }
     ));
     let relations = crate::decode::with_service_context(|ctx| {
-        section_dimension_constraints(
-            ctx,
-            &definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
-        )
+        section_dimension_constraints(ctx, &definition, &mint::<SketchId>("creo:model:sketch#917"))
     })
     .expect("test section solve");
     assert_eq!(
@@ -446,7 +443,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         section_dimension_constraints(
             ctx,
             &vector_native,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
         )
     })
     .expect("test section solve");
@@ -503,7 +500,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         crate::decode::with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &special_endpoint_dimension,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
         ))
         .expect("test section solve")[0]
             .0

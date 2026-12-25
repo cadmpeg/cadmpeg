@@ -9,6 +9,7 @@ use crate::om::tests::section_budget;
 use crate::om::tests::with_payload;
 use crate::test_support::test_bytes::with_byte;
 use cadmpeg_core::bytes::find;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 fn thru_curve_payload_branch_group_for_test(
     record: crate::om::operation_record::OperationPayload<'_>,
 ) -> Option<crate::om::thru_curve_branches::ThruCurveGroup<()>> {
@@ -311,11 +312,10 @@ fn om_point_feature_scalar_lane_spans_the_preceding_block_atomically() {
     }
     let preceding = [vec![0xaa, 0xbb], encoded[..3].to_vec()].concat();
     let mut target = encoded[3..].to_vec();
-    target.extend_from_slice(&[
-        0x00, 0x25, 0x25, 0x41, 0x00, 0x04, 0x01, 0x07, 0x01, 0xc0, 0x45, 0x10, 0x00, 0x80, 0x86,
-        0x02, 0x00, 0x01, 0x00,
-    ]);
-    target.push(0xcc);
+    push_fields(
+        &mut target,
+        "00 25 25 41 00 04 01 07 01 c0 45 10 00 80 86 02 00 01 00 cc",
+    );
 
     let lane = point_feature_scalar_lane(&preceding, &target).expect("complete lane");
     assert_eq!(
@@ -483,10 +483,10 @@ fn om_thru_curve_references_require_the_complete_leading_envelope() {
     assert_eq!(field.trailing_value, [0x5e, 0x38]);
 
     let mut alternate = payload.to_vec();
-    alternate[0] = 0x17;
-    alternate[16..24].copy_from_slice(&[7, 3, 3, 4, 1, 2, 4, 1]);
-    alternate[44] = 6;
-    alternate[46..48].copy_from_slice(&[0x5d, 0xfc]);
+    set_fields(
+        &mut alternate,
+        "17 @16 07 03 03 04 01 02 04 01 @44 06 @46 5d fc",
+    );
     let alternate = crate::om::surface_envelope::thru_curve_payload_references(with_payload(
         record, &alternate,
     ))
@@ -804,9 +804,7 @@ fn om_swp104_leading_branch_preserves_counts_state_and_references() {
     for _ in 0..4 {
         unwitnessed.extend(raw_scalar);
     }
-    unwitnessed.extend([0, 0x23, 1, 2, 0xf0, 0x41]);
-    unwitnessed.extend([0; 5]);
-    unwitnessed.extend([0xff, 1, 2, 0xf0, 0x42, 0]);
+    push_fields(&mut unwitnessed, "00 23 01 02 f0 41 00*5 ff 01 02 f0 42 00");
     let branch = swp104_payload_leading_branch(with_payload(record, &unwitnessed))
         .expect("unwitnessed leading branch");
     assert!(branch.leading_zero);
@@ -1003,9 +1001,7 @@ fn om_block_construction_field_decodes_ordered_canonical_references() {
     for value in 1..=18u8 {
         payload.extend([0xf0, value]);
     }
-    payload.extend([0x01, 0xf1, 0x01, 0x00]);
-    payload.extend([0xff; 11]);
-    payload.extend([0; 4]);
+    push_fields(&mut payload, "01 f1 01 00 ff*11 00*4");
     let record = crate::om::operation_record::OperationPayload::new(&payload, 200, label).unwrap();
     let field = crate::om::block_construction::block_construction_references(record).unwrap();
     assert_eq!(field.control(), 0x26);

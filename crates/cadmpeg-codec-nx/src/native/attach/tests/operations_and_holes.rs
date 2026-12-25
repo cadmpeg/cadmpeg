@@ -24,6 +24,7 @@ use crate::native::segments::BooleanOffsetStoreResolution;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 fn resolved_body(object: u32, body: &str) -> (String, BodyId) {
@@ -598,7 +599,7 @@ fn nx_extract_string_projects_as_history_only_without_semantic_lanes() {
         ([Some(7), None, None, None], Vec::new(), 0, 0, 0, true),
         (
             object_indices,
-            vec![BodyId::mint("test:model:entity#body").expect("identity grammar")],
+            vec![mint::<BodyId>("test:model:entity#body")],
             0,
             0,
             0,
@@ -938,8 +939,7 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
         .expect("x-normal plane")
         .clone();
         intermediate_surface.id =
-            cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#intermediate-plane")
-                .expect("identity grammar");
+            mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#intermediate-plane");
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
             &mut intermediate_surface.geometry
         else {
@@ -955,11 +955,10 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
                 .unwrap();
         stepped.geometry.surfaces.push(intermediate_surface);
         let mut intermediate_face = stepped.geometry.faces.first().expect("cube face").clone();
-        intermediate_face.id = cadmpeg_ir::ids::FaceId::mint("test:model:entity#intermediate-face")
-            .expect("identity grammar");
+        intermediate_face.id =
+            mint::<cadmpeg_ir::ids::FaceId>("test:model:entity#intermediate-face");
         intermediate_face.surface =
-            cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#intermediate-plane")
-                .expect("identity grammar");
+            mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#intermediate-plane");
         intermediate_face.loops = cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new());
         stepped.geometry.faces.push(intermediate_face);
         assert_eq!(
@@ -999,8 +998,7 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
         let mut curved_feature = ir.clone();
         let mut curved_surface = curved_feature.geometry.surfaces[0].clone();
         curved_surface.id =
-            cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#later-curved-surface")
-                .expect("identity grammar");
+            mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#later-curved-surface");
         curved_surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
                 cadmpeg_ir::math::Point3::new(5.0, 10.0, 15.0),
@@ -1012,11 +1010,9 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
         ));
         curved_feature.geometry.surfaces.push(curved_surface);
         let mut curved_face = curved_feature.geometry.faces[0].clone();
-        curved_face.id = cadmpeg_ir::ids::FaceId::mint("test:model:entity#later-curved-face")
-            .expect("identity grammar");
+        curved_face.id = mint::<cadmpeg_ir::ids::FaceId>("test:model:entity#later-curved-face");
         curved_face.surface =
-            cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#later-curved-surface")
-                .expect("identity grammar");
+            mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#later-curved-surface");
         curved_face.loops = cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new());
         curved_feature.geometry.faces.push(curved_face);
         assert_eq!(
@@ -1033,8 +1029,7 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
 
         let mut disconnected = ir.clone();
         let mut second_region = disconnected.geometry.regions[0].clone();
-        second_region.id = cadmpeg_ir::ids::RegionId::mint("test:model:entity#second-region")
-            .expect("identity grammar");
+        second_region.id = mint::<cadmpeg_ir::ids::RegionId>("test:model:entity#second-region");
         second_region.set_shells(Vec::new());
         disconnected.geometry.regions.push(second_region);
         assert_eq!(
@@ -1107,25 +1102,21 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
         assert!(sphere(&shadowed, std::slice::from_ref(&body)).is_none());
 
         let mut second_body = ir.geometry.bodies[0].clone();
-        second_body.id = BodyId::mint("test:model:entity#second-body").expect("identity grammar");
+        second_body.id = mint::<BodyId>("test:model:entity#second-body");
         let mut second_region = ir.geometry.regions[0].clone();
-        second_region.id = cadmpeg_ir::ids::RegionId::mint("test:model:entity#second-region")
-            .expect("identity grammar");
+        second_region.id = mint::<cadmpeg_ir::ids::RegionId>("test:model:entity#second-region");
         second_region.body = second_body.id.clone();
-        second_region.set_shells(vec![cadmpeg_ir::ids::ShellId::mint(
+        second_region.set_shells(vec![mint::<cadmpeg_ir::ids::ShellId>(
             "test:model:entity#second-shell",
-        )
-        .expect("identity grammar")]);
+        )]);
         let mut second_shell = ir.geometry.shells[0].clone();
-        second_shell.id = cadmpeg_ir::ids::ShellId::mint("test:model:entity#second-shell")
-            .expect("identity grammar");
+        second_shell.id = mint::<cadmpeg_ir::ids::ShellId>("test:model:entity#second-shell");
         second_shell.region = second_region.id.clone();
         let mut second_face = ir.geometry.faces[0].clone();
-        second_face.id = cadmpeg_ir::ids::FaceId::mint("test:model:entity#second-face")
-            .expect("identity grammar");
+        second_face.id = mint::<cadmpeg_ir::ids::FaceId>("test:model:entity#second-face");
         second_face.shell = second_shell.id.clone();
-        second_face.surface = cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#second-surface")
-            .expect("identity grammar");
+        second_face.surface =
+            mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#second-surface");
         let mut second_surface = ir.geometry.surfaces[0].clone();
         second_surface.id = second_face.surface.clone();
         ir.geometry.bodies.push(second_body);
@@ -1137,10 +1128,7 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
         assert!(sphere(&ir, &[]).is_none());
         assert!(sphere(
             &ir,
-            &[
-                body,
-                BodyId::mint("test:model:entity#second-body").expect("identity grammar")
-            ]
+            &[body, mint::<BodyId>("test:model:entity#second-body")]
         )
         .is_none());
     });

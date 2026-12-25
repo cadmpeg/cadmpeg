@@ -1,3 +1,4 @@
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::wire;
 
 mod association;
@@ -188,19 +189,11 @@ fn later_positional_spline_replay_transfers_as_a_nurbs_surface() {
         payload.extend_from_slice(name.as_bytes());
         payload.extend_from_slice(b"\0\xf8\x02\x0f\xe4");
     }
-    payload.push(0xe3);
-    payload.extend_from_slice(&[8, 0x28, 4, 0x01, 0, 0, 0xe3, 0x03, 0xe4]);
-    payload.extend_from_slice(&[
-        0x0f, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0xe4, 0x0f,
-    ]);
-    payload.extend_from_slice(&[
-        0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f,
-    ]);
-    payload.extend_from_slice(&[
-        0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0x0f,
-    ]);
-    payload.extend_from_slice(&[0x0f; 12]);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0x0f, 0xe4, 0xe3]);
+    push_fields(
+        &mut payload,
+        "e3 08 28 04 01 00 00 e3 03 e4 0f 0f 0f 0f e4 0f e4 0f 0f e4 e4 0f e4 0f 0f e4 0f 0f \
+             e4 0f 0f e4 0f 0f 0f e4 0f 0f e4 0f 0f e4 0f 0f e4 0f 0f*12 0f e4 0f e4 e3",
+    );
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
     let data = build_prt("spline-replay", &[("ND:0:VisibGeom:0", payload)]);
@@ -223,11 +216,10 @@ fn later_positional_spline_replay_transfers_as_a_nurbs_surface() {
 #[test]
 fn first_instance_type26_radius_override_replaces_prototype_radii() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[
-        0x18, 0x0d, 0x41, 0xcf, 0xff, 0xff, 0xff, 0xe5, 0x79, 0x7b, 0x0e, 0x29, 0xdf, 0xff,
-    ]);
-    payload.push(0xe3);
+    push_fields(
+        &mut payload,
+        "07 26 04 01 00 00 18 0d 41 cf ff ff ff e5 79 7b 0e 29 df ff e3",
+    );
     push_named_analytic_prototype(&mut payload, "torus", &[("radius1", 1.0), ("radius2", 2.0)]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
@@ -283,11 +275,10 @@ fn first_instance_cone_takes_the_signs_that_its_row_envelope_proves() {
 #[test]
 fn first_instance_torus_radii_are_in_millimeters_at_ir_admission() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&[
-        0x18, 0x0d, 0x41, 0xcf, 0xff, 0xff, 0xff, 0xe5, 0x79, 0x7b, 0x0e, 0x29, 0xdf, 0xff,
-    ]);
-    payload.push(0xe3);
+    push_fields(
+        &mut payload,
+        "07 26 04 01 00 00 18 0d 41 cf ff ff ff e5 79 7b 0e 29 df ff e3",
+    );
     push_named_analytic_prototype(&mut payload, "torus", &[("radius1", 1.0), ("radius2", 2.0)]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
     let mut scan = crate::container::scan_bytes_ok(build_prt(

@@ -7,6 +7,7 @@ use crate::test_support::cylinder_geometry;
 use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
 use crate::test_support::xy_plane_surface;
+use cadmpeg_test_support::ids::mint;
 
 fn overflowing_plane_surface(face_id: u32) -> Surface {
     model_surface(
@@ -302,7 +303,7 @@ fn bounded_cylinder_envelope_selects_the_circle_interval() {
             assert!(selected[0].abs() < 1.0e-12);
             assert!((selected[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
             cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(CurveId::mint("creo:visibgeom:curve#7").expect("curve identity")),
+                Some(mint::<CurveId>("creo:visibgeom:curve#7")),
                 Some(selected),
             )
             .expect("ordered interval with a curve");

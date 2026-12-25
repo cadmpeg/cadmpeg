@@ -485,6 +485,7 @@ fn require_zero(bytes: &[u8], field: &str) -> Result<(), CodecError> {
 mod tests {
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    use cadmpeg_test_support::bytes::push_fields;
 
     use crate::test_support::truncation::located_truncation;
 
@@ -518,22 +519,14 @@ mod tests {
             bytes.extend_from_slice(&id.to_le_bytes());
             bytes.extend_from_slice(&offset.to_le_bytes());
         }
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&0_u16.to_le_bytes());
-        bytes.extend_from_slice(&1252_u16.to_le_bytes());
-        bytes.extend_from_slice(&0_u16.to_le_bytes());
-        bytes.extend_from_slice(&2_u32.to_le_bytes());
-        bytes.extend_from_slice(&2_u32.to_le_bytes());
-        bytes.extend_from_slice(&6_u32.to_le_bytes());
+        push_fields(&mut bytes, "u16:2 u16:0 u16:1252 u16:0 u32:2 u32:2 u32:6");
         bytes.extend_from_slice(b"Title\0");
         bytes.extend_from_slice(&3_u32.to_le_bytes());
         bytes.extend_from_slice(&8_u32.to_le_bytes());
         bytes.extend_from_slice(b"Subject\0");
         bytes.extend_from_slice(&[0, 0]);
         for _ in 0..2 {
-            bytes.extend_from_slice(&3_u16.to_le_bytes());
-            bytes.extend_from_slice(&0_u16.to_le_bytes());
-            bytes.extend_from_slice(&0_u32.to_le_bytes());
+            push_fields(&mut bytes, "u16:3 u16:0 u32:0");
         }
         let size = u32::try_from(bytes.len()).expect("section size fits");
         bytes[..4].copy_from_slice(&size.to_le_bytes());
@@ -585,13 +578,10 @@ mod tests {
     #[test]
     fn absent_code_page_retains_text_and_marks_the_assumption() {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&28_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&7_u32.to_le_bytes());
-        bytes.extend_from_slice(&16_u32.to_le_bytes());
-        bytes.extend_from_slice(&30_u32.to_le_bytes());
-        bytes.extend_from_slice(&2_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0x80, 0, 0, 0]);
+        push_fields(
+            &mut bytes,
+            "u32:28 u32:1 u32:7 u32:16 u32:30 u32:2 80 00 00 00",
+        );
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("synthetic section fits policy");
@@ -623,10 +613,7 @@ mod tests {
     fn a_vector_of_code_page_text_marks_the_assumption() {
         for (element, assumed) in [(0x1e_u16, true), (0x1f, false)] {
             let mut bytes = Vec::new();
-            bytes.extend_from_slice(&36_u32.to_le_bytes());
-            bytes.extend_from_slice(&1_u32.to_le_bytes());
-            bytes.extend_from_slice(&7_u32.to_le_bytes());
-            bytes.extend_from_slice(&16_u32.to_le_bytes());
+            push_fields(&mut bytes, "u32:36 u32:1 u32:7 u32:16");
             bytes.extend_from_slice(&(u32::from(element) | 0x1000).to_le_bytes());
             bytes.extend_from_slice(&1_u32.to_le_bytes());
             bytes.extend_from_slice(&2_u32.to_le_bytes());
@@ -706,11 +693,7 @@ mod tests {
 
     fn one_section_header(offset: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0xfffe_u16.to_le_bytes());
-        bytes.extend_from_slice(&0_u16.to_le_bytes());
-        bytes.extend_from_slice(&0x0002_0006_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 16]);
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        push_fields(&mut bytes, "u16:0xfffe u16:0 u32:0x00020006 00*16 u32:1");
         bytes.extend_from_slice(&SUMMARY_INFORMATION);
         bytes.extend_from_slice(&offset.to_le_bytes());
         bytes
@@ -731,10 +714,7 @@ mod tests {
     #[test]
     fn a_property_directory_the_section_cannot_hold_is_located_and_names_its_field() {
         let mut bytes = one_section_header(48);
-        bytes.extend_from_slice(&16_u32.to_le_bytes());
-        bytes.extend_from_slice(&100_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&808_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:16 u32:100 u32:1 u32:808");
         with_parse(&bytes, |parsed| {
             assert_eq!(
                 located_truncation(parsed),
@@ -760,11 +740,7 @@ mod tests {
         let section_size = preview_offset + preview.len();
 
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0xfffe_u16.to_le_bytes());
-        bytes.extend_from_slice(&0_u16.to_le_bytes());
-        bytes.extend_from_slice(&0x0002_0006_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 16]);
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        push_fields(&mut bytes, "u16:0xfffe u16:0 u32:0x00020006 00*16 u32:1");
         bytes.extend_from_slice(&SUMMARY_INFORMATION);
         bytes.extend_from_slice(&48_u32.to_le_bytes());
         bytes.extend_from_slice(
@@ -781,10 +757,7 @@ mod tests {
                 &(u32::try_from(offset).expect("fixture value fits u32")).to_le_bytes(),
             );
         }
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&0_u16.to_le_bytes());
-        bytes.extend_from_slice(&1200_u16.to_le_bytes());
-        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        push_fields(&mut bytes, "u16:2 u16:0 u16:1200 u16:0");
         bytes.extend_from_slice(&title);
         bytes.extend_from_slice(&preview);
         bytes

@@ -625,6 +625,7 @@ mod idless_history_binding_tests {
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::bare_lane;
     use cadmpeg_core::decode::u64_from_index;
+    use cadmpeg_test_support::bytes::{push_fields, set_fields};
     use std::collections::{BTreeMap, HashMap, HashSet};
 
     fn feature(ordinal: u32, kind: &str) -> Feature {
@@ -649,28 +650,20 @@ mod idless_history_binding_tests {
         principal.input_class = Some("moRefPlane_c".into());
 
         let mut payload = Vec::new();
-        payload.extend(3u32.to_le_bytes());
-        payload.extend([0x43, 0xf6, 0x8a, 0x4d]);
-        payload.extend([0; 2]);
-        payload.extend(3u32.to_le_bytes());
-        payload.extend(1u32.to_le_bytes());
-        payload.extend([0; 4]);
-        payload.extend(247u32.to_le_bytes());
-        payload.extend([0; 12]);
-        payload.extend([0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
+        push_fields(
+            &mut payload,
+            "u32:3 43 f6 8a 4d 00*2 u32:3 u32:1 00*4 u32:247 00*12 c7 cf ff ff c7 cf ff ff",
+        );
         let face_offset = payload.len();
         payload.resize(face_offset + 115, 0);
         payload[face_offset..face_offset + 2].copy_from_slice(&0x802d_u16.to_le_bytes());
         payload[face_offset + 2..face_offset + 6].copy_from_slice(&2u32.to_le_bytes());
         payload[face_offset + 45..face_offset + 61].fill(0xff);
-        payload[face_offset + 69..face_offset + 73].copy_from_slice(&2u32.to_le_bytes());
-        payload[face_offset + 73..face_offset + 77].copy_from_slice(&0x4c41_ac95_u32.to_le_bytes());
-        payload[face_offset + 77..face_offset + 83].copy_from_slice(&[0, 0, 3, 0, 0, 0]);
-        payload[face_offset + 83..face_offset + 87].copy_from_slice(&1u32.to_le_bytes());
-        payload[face_offset + 91..face_offset + 95].copy_from_slice(&175u32.to_le_bytes());
-        payload[face_offset + 99..face_offset + 103].copy_from_slice(&3u32.to_le_bytes());
-        payload[face_offset + 107..face_offset + 115]
-            .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
+        set_fields(
+            &mut payload[face_offset..],
+            "@69 u32:2 u32:0x4c41ac95 00 00 03 00 00 00 u32:1 @91 u32:175 @99 u32:3 @107 c7 \
+                 cf ff ff c7 cf ff ff",
+        );
         let end = u64_from_index(payload.len());
         let histories = vec![FeatureHistory {
             id: "history".into(),
@@ -1452,9 +1445,10 @@ mod idless_history_binding_tests {
 
         let (_, mut lane) = extrusion_profile_pair(false, 200);
         let mut payload = vec![0; 32];
-        payload[8..10].copy_from_slice(&[0x24, 0x80]);
-        payload[14..20].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0x80]);
-        payload[24..30].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0]);
+        set_fields(
+            &mut payload,
+            "@8 24 80 @14 ff 7f 66 e2 00 80 @24 ff 7f 66 e2 00 00",
+        );
         lane.native_payload = payload.into();
         for (name, offset) in lane.names.iter_mut().zip([10, 20, 30]) {
             name.offset = offset;

@@ -15,6 +15,7 @@ use crate::test_support::carchive::{
 use crate::test_support::recursion_depth_policy;
 use crate::test_support::{cstring, put_cstring};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -265,14 +266,9 @@ fn a_truncated_counted_string_stops_the_parameter_walk() {
         (8, "moLengthParameter_c".to_owned()),
     ]);
     let mut object = vec![0x07, 0x80];
-    object.extend_from_slice(&[0; 4]);
-    object.extend_from_slice(&[0x08, 0x80]);
-    object.extend_from_slice(&[0; 2]);
-    object.extend_from_slice(&[0; 16]);
+    push_fields(&mut object, "00*4 08 80 00*2 00*16");
     object.extend_from_slice(&name_body());
-    object.extend_from_slice(&[0; 2]);
-    object.extend_from_slice(&0.025_f64.to_le_bytes());
-    object.extend_from_slice(&[0; 23]);
+    push_fields(&mut object, "00*2 f64:0.025 00*23");
     for _ in 0..4 {
         object.extend_from_slice(&name_body());
     }
@@ -412,9 +408,7 @@ fn the_identity_rules_read_their_bodies() {
     );
 
     let mut fr = Vec::new();
-    fr.extend_from_slice(&[0, 0]);
-    fr.extend_from_slice(&7_u32.to_le_bytes());
-    fr.extend_from_slice(&11_u32.to_le_bytes());
+    push_fields(&mut fr, "00 00 u32:7 u32:11");
     let mut reader = reader_over(&ctx, &fr);
     let value = super::super::rules::idrep::fr(&mut reader).expect("frame identity");
     assert_eq!(value.get("fid").as_int(), Some(7));
@@ -553,9 +547,7 @@ fn a_handle_shorter_than_ten_bytes_stops_at_the_end() {
 fn an_entity_handle_reads_its_slot_two_words_and_a_zero_u16() {
     use super::super::reader::{Stop, V};
     let mut body = 9_u16.to_le_bytes().to_vec();
-    body.extend_from_slice(&0x1111_2222_u32.to_le_bytes());
-    body.extend_from_slice(&0x3333_4444_u32.to_le_bytes());
-    body.extend_from_slice(&[0, 0]);
+    push_fields(&mut body, "u32:0x11112222 u32:0x33334444 00 00");
     assert_eq!(run_class_rule("sgEntHandle", &body), (Ok(V::Int(9)), 12));
 
     let mut nonzero = body.clone();
@@ -661,11 +653,7 @@ fn the_reference_rule_reads_an_empty_hop_list() {
         0x54,
     ];
     let mut body = Vec::new();
-    body.extend_from_slice(&1_u32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&1_u32.to_le_bytes());
+    push_fields(&mut body, "u32:1 u32:0 u32:0 u32:0 u32:1");
     body.extend_from_slice(&MARKER);
     body.extend_from_slice(&0_u16.to_le_bytes());
     body.extend_from_slice(&[0; 8]);
@@ -1377,9 +1365,7 @@ fn in_place_plane(lead: usize, tail: usize, data: &[u8]) -> Vec<u8> {
     object.extend_from_slice(&[0xff, 0xff, 0, 0]);
     object.extend_from_slice(&u16::try_from(COMPONENT.len()).unwrap().to_le_bytes());
     object.extend_from_slice(COMPONENT.as_bytes());
-    object.extend_from_slice(&2_u16.to_le_bytes());
-    object.extend_from_slice(&0_u16.to_le_bytes());
-    object.extend_from_slice(&[0; 39]);
+    push_fields(&mut object, "u16:2 u16:0 00*39");
     put_u32(&mut object, u32::MAX);
     put_u32(&mut object, 0);
     object.extend(reference_plane_object(lead, tail));

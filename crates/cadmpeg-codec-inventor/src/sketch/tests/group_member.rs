@@ -13,15 +13,12 @@ use crate::test_support::test_fixtures::{content, content_at, primary_envelope_f
 use crate::test_support::test_fixtures::{set_segment_version, with_first_record};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_test_support::bytes::push_fields;
 
 const GROUP: [u8; 16] = [
     0x9d, 0x85, 0x8c, 0x5d, 0x53, 0x46, 0x66, 0xea, 0x4b, 0xf6, 0xda, 0xa1, 0x82, 0xa8, 0x38, 0xf2,
 ];
 const GROUP_ORDINAL: u32 = 30;
-
-fn push_u16(bytes: &mut Vec<u8>, value: u16) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
 
 fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
@@ -36,9 +33,7 @@ fn qualified(index: u32) -> u32 {
 }
 
 fn empty_map(bytes: &mut Vec<u8>) {
-    push_u16(bytes, 6);
-    push_u16(bytes, 0x3000);
-    push_u32(bytes, 0);
+    push_fields(bytes, "u16:6 u16:0x3000 u32:0");
 }
 
 fn member_list(bytes: &mut Vec<u8>, indexes: &[u32], metadata: u32) {
@@ -94,18 +89,9 @@ fn a_group_with_map_entries_is_admitted() {
     let mut bytes = content(1);
     push_i32(&mut bytes, -1);
     push_u32(&mut bytes, qualified(4));
-    push_u16(&mut bytes, 6);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 8);
+    push_fields(&mut bytes, "u16:6 u16:0x3000 u32:1 u32:1 u32:8");
     push_u32(&mut bytes, qualified(7));
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
-    push_u16(&mut bytes, 6);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 16);
-    push_u32(&mut bytes, 4);
+    push_fields(&mut bytes, "f64:1.0 u16:6 u16:0x3000 u32:1 u32:16 u32:4");
     push_u32(&mut bytes, qualified(8));
     push_u32(&mut bytes, 0);
     member_list(&mut bytes, &[5, 6, 9], 0);

@@ -4,6 +4,7 @@ use super::*;
 use crate::carchive::reader::Trace;
 use crate::test_support::carchive::axis_tail;
 use crate::test_support::carchive::{read_with, read_with_classes};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn pattern_head(class: &str) -> Vec<u8> {
     let mut bytes = named_feature_object(false, false);
@@ -12,15 +13,11 @@ fn pattern_head(class: &str) -> Vec<u8> {
     for word in [0_u32; 5] {
         bytes.extend(word.to_le_bytes());
     }
-    bytes.extend(2_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(0x8002_u16.to_le_bytes());
-    bytes.extend(2_u16.to_le_bytes());
-    bytes.extend(7_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend([1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
-    bytes.extend(0_u16.to_le_bytes());
+    push_fields(
+        &mut bytes,
+        "u16:2 u16:0 u16:0x8002 u16:2 u16:7 u16:0 u16:0 01 00 00 00 00 00 01 00 00 00 00 \
+             u16:0",
+    );
     bytes.extend(vec![0; if class == "moCirPattern_c" { 228 } else { 192 }]);
     bytes.extend(0_u16.to_le_bytes());
     bytes.extend(vec![0; if class == "moMirrorPattern_c" { 13 } else { 11 }]);
@@ -246,15 +243,12 @@ fn a_stopped_linear_pattern_keeps_no_reverse_flags() {
 #[test]
 fn circular_patterns_keep_the_axis_tail_and_flag() {
     let mut bytes = pattern_head("moCirPattern_c");
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(7_u16.to_le_bytes());
-    bytes.extend([1, 0, 0, 0, 0, 0, 0, 0]);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 12]);
+    push_fields(
+        &mut bytes,
+        "u16:0 u16:7 01 00 00 00 00 00 00 00 u32:0 00*12",
+    );
     bytes.extend(super::super::M12345);
-    bytes.extend([0; 4]);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 20]);
+    push_fields(&mut bytes, "00*4 u32:0 00*20");
     let axis = [0.0_f64, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0];
     for value in axis {
         bytes.extend(value.to_le_bytes());
@@ -273,9 +267,7 @@ fn circular_patterns_keep_the_axis_tail_and_flag() {
 #[test]
 fn a_linear_pattern_reads_reverse_flags_that_start_behind_the_read() {
     let mut bytes = vec![0_u8, 1, 0, 0];
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend([0xff, 0xff, 1, 0]);
-    bytes.extend(11_u16.to_le_bytes());
+    push_fields(&mut bytes, "u16:0 ff ff 01 00 u16:11");
     bytes.extend(b"moLineRef_w");
     read_pattern(&bytes, "moLPattern_c", |reader| {
         reader.p = 4;
@@ -330,14 +322,9 @@ fn temporary_axis_pattern(axis: [f64; 7]) -> (Vec<u8>, usize) {
     let axis_at = bytes.len();
     bytes.extend([0xff, 0xff, 1, 0, 15, 0]);
     bytes.extend(b"moTempAxisRef_w");
-    bytes.extend([0, 0, 0, 0, 1, 0, 0, 0]);
-    bytes.extend([0; 4]);
-    bytes.extend(0x2a_u32.to_le_bytes());
-    bytes.extend([0; 12]);
+    push_fields(&mut bytes, "00 00 00 00 01 00 00 00 00*4 u32:0x2a 00*12");
     bytes.extend(&super::super::M12345[..8]);
-    bytes.extend([0; 4]);
-    bytes.extend(0x1130_u32.to_le_bytes());
-    bytes.extend([0; 16]);
+    push_fields(&mut bytes, "00*4 u32:0x1130 00*16");
     for value in axis {
         bytes.extend(value.to_le_bytes());
     }
@@ -369,16 +356,11 @@ fn display_dimensions_and_the_end_block_can_follow_a_temporary_axis() {
     let (mut bytes, axis_at) = temporary_axis_pattern(TEMPORARY_AXIS);
     bytes.extend([0xff, 0xff, 1, 0, 14, 0]);
     bytes.extend(b"moDisplayDim_c");
-    bytes.extend([0; 151]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend(7_u32.to_le_bytes());
-    bytes.extend([0; 105]);
-    bytes.extend([0xff, 0xfe, 0xff, 0]);
-    bytes.extend([0; 132]);
-    bytes.extend([0; 4]);
-    bytes.extend([0, 0, 0, 0, 0, 1, 0, 0]);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend(0_u32.to_le_bytes());
+    push_fields(
+        &mut bytes,
+        "00*151 u32:1 u32:7 00*105 ff fe ff 00 00*132 00*4",
+    );
+    push_fields(&mut bytes, "00 00 00 00 00 01 00 00 u32:0 u32:0");
     for value in [0.0_f64, 0.0, 0.006, 0.0, 0.0, 0.0] {
         bytes.extend(value.to_le_bytes());
     }
@@ -396,25 +378,17 @@ fn display_dimensions_and_the_end_block_can_follow_a_temporary_axis() {
 #[test]
 fn linear_patterns_read_the_seed_list() {
     let mut bytes = pattern_head("moLPattern_c");
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(7_u16.to_le_bytes());
-    bytes.extend([1, 0, 0, 0, 0, 0, 0, 0]);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 12]);
+    push_fields(
+        &mut bytes,
+        "u32:0 u16:0 u16:7 01 00 00 00 00 00 00 00 u32:0 00*12",
+    );
     bytes.extend(super::super::M12345);
-    bytes.extend([0; 4]);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 20]);
+    push_fields(&mut bytes, "00*4 u32:0 00*20");
     for value in [0.0_f64, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0] {
         bytes.extend(value.to_le_bytes());
     }
     bytes.push(0);
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend([0; 13]);
-    bytes.extend([1, 0, 0, 0, 1, 0, 0, 0]);
-    bytes.extend([0; 12]);
-    bytes.extend([0; 9]);
+    push_fields(&mut bytes, "u16:0 00*13 01 00 00 00 01 00 00 00 00*12 00*9");
     read_pattern(&bytes, "moLPattern_c", |reader| {
         super::super::pattern::featpattern(reader).unwrap();
         assert_eq!(reader.p, bytes.len());
@@ -443,9 +417,7 @@ fn later_pattern_head(class: &str) -> Vec<u8> {
         233
     };
     bytes.extend(vec![0; length]);
-    bytes.extend(0x8002_u16.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend([0; 11]);
+    push_fields(&mut bytes, "u16:0x8002 u16:0 00*11");
     bytes.push(1);
     if class == "moMirrorPattern_c" {
         bytes.extend([0; 2]);
@@ -777,16 +749,12 @@ fn a_body_pattern_notes_its_helper_byte_and_counted_end_with_its_seed_list() {
         bytes.extend(value.to_le_bytes());
     }
     bytes.extend(body_pattern_block(1, "suObList"));
-    bytes.extend([0; 11]);
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(7_u16.to_le_bytes());
-    bytes.extend([1, 0, 0, 0, 0, 0, 0, 0]);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 12]);
+    push_fields(
+        &mut bytes,
+        "00*11 u16:0 u16:7 01 00 00 00 00 00 00 00 u32:0 00*12",
+    );
     bytes.extend(super::super::M12345);
-    bytes.extend([0; 4]);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 20]);
+    push_fields(&mut bytes, "00*4 u32:0 00*20");
     for value in [0.0_f64, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0] {
         bytes.extend(value.to_le_bytes());
     }

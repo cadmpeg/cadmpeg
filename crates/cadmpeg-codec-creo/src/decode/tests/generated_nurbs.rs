@@ -32,6 +32,7 @@ use crate::test_support::{feature_segment, variable_row};
 use crate::test_support::{model_surface, plane_geometry, surface_row};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::NonZeroLength;
+use cadmpeg_test_support::ids::mint;
 
 use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::SectionGeometry;
@@ -647,8 +648,7 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
             .get(&2),
         Some(&[None, Some(4.5)])
     );
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#40")
-        .expect("valid test fixture");
+    let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#40");
     let constraints = section_equation_same_coordinate_constraints(&definition, &sketch)
         .expect("section_equation_same_coordinate_constraints admitted");
     assert_eq!(constraints.len(), 1);
@@ -657,14 +657,8 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
         constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SketchLocus::Start(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                        .expect("valid test fixture")
-                ),
-                SketchLocus::End(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                        .expect("valid test fixture")
-                ),
+                SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
+                SketchLocus::End(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
                 crate::decode::sketch::axis::SectionAxis::V
             )
             .expect("valid test fixture")
@@ -697,14 +691,8 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
         function_two_constraints[0].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SketchLocus::Start(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                        .expect("valid test fixture")
-                ),
-                SketchLocus::End(
-                    SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
-                        .expect("valid test fixture")
-                ),
+                SketchLocus::Start(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
+                SketchLocus::End(mint::<SketchEntityId>("creo:featdefs:sketch_entity#40:10")),
                 crate::decode::sketch::axis::SectionAxis::U
             )
             .expect("valid test fixture")

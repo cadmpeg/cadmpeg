@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 use crate::feature::node::{Node, NodeKind, Nodes};
@@ -545,7 +546,7 @@ fn spline_state() -> StateRecords {
 
 fn spline(bytes: &[u8]) -> UnknownRecord {
     UnknownRecord::retained(
-        cadmpeg_ir::ids::UnknownId::mint("inventor:brep:spline#20").expect("id"),
+        mint::<cadmpeg_ir::ids::UnknownId>("inventor:brep:spline#20"),
         0,
         bytes.to_vec(),
         Vec::new(),
@@ -562,14 +563,14 @@ fn a_base_at_the_current_position_cannot_share_different_spline_bytes() {
     let mut state = spline_state();
     let geometry = &mut state.geometry;
     geometry.bodies = ir.geometry.bodies.clone();
-    let region = RegionId::mint("inventor:brep:entity#8").expect("region");
-    let shell = ShellId::mint("inventor:brep:entity#9").expect("shell");
+    let region = mint::<RegionId>("inventor:brep:entity#8");
+    let shell = mint::<ShellId>("inventor:brep:entity#9");
     geometry
         .regions
         .push(Region::new(region.clone(), body(7).id, vec![shell.clone()]));
     geometry.shells.push(Shell::new(shell.clone(), region));
     geometry.faces.push(Face {
-        id: FaceId::mint("inventor:brep:entity#10").expect("face"),
+        id: mint::<FaceId>("inventor:brep:entity#10"),
         shell,
         surface: geometry.surfaces[0].id.clone(),
         sense: Sense::Forward,
@@ -950,7 +951,7 @@ fn absent_stored_result_key_charges_the_sole_body_assumption() {
 fn a_stated_result_body_is_not_charged_as_assumed() {
     let held = |stated: bool| HeldBody {
         id: Identity::new("inventor:history-body:nest#h0000").expect("id"),
-        feature: FeatureId::mint("inventor:design:feature#f").expect("id"),
+        feature: mint::<FeatureId>("inventor:design:feature#f"),
         role: Role::Result,
         slot: body(7).id,
         ordinal: 1,

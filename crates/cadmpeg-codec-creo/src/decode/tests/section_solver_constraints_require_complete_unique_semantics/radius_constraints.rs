@@ -11,6 +11,7 @@ use crate::decode::with_service_context;
 use crate::feature::definitions::test_support::with_points;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -207,7 +208,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &legacy_radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -234,7 +235,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &legacy_radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -262,7 +263,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
             with_service_context(|ctx| section_dimension_constraints(
                 ctx,
                 &legacy_radius_definition,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+                &mint::<SketchId>("creo:model:sketch#917")
             ))
             .expect("test section solve")[0]
                 .0
@@ -293,7 +294,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
     assert!(matches!(
         &with_service_context(|ctx| section_dimension_constraints(ctx,
             &legacy_radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )).expect("test section solve")[0]
         .0
         .kind,
@@ -345,7 +346,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &type6_radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -381,7 +382,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &type6_radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -403,7 +404,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &type6_radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -446,7 +447,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
             section_dimension_constraints_with_losses(
                 ctx,
                 &stating_radius(radius),
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+                &mint::<SketchId>("creo:model:sketch#917"),
                 &mut losses,
             )
         })
@@ -486,7 +487,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
     assert!(matches!(
         &with_service_context(|ctx| section_dimension_constraints(ctx,
             &incomplete_type6,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )).expect("test section solve")[0]
         .0
         .kind,
@@ -517,7 +518,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
     assert!(matches!(
         &with_service_context(|ctx| section_dimension_constraints(ctx,
             &ambiguous_type6,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )).expect("test section solve")[0]
         .0
         .kind,
@@ -557,7 +558,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -581,7 +582,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
             with_service_context(|ctx| section_dimension_constraints(
                 ctx,
                 &noncircular_dimension,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+                &mint::<SketchId>("creo:model:sketch#917")
             ))
             .expect("test section solve")[0]
                 .0
@@ -619,7 +620,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &opaque_circle_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -641,7 +642,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incomplete_radius_segments,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -698,7 +699,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &relation_orientation,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -718,7 +719,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incomplete_relation_orientation,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -738,7 +739,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -778,7 +779,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -805,7 +806,7 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &radius_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0

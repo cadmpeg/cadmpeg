@@ -30,6 +30,7 @@ use crate::test_support::sketch_records::{
     lane_marker, marker_payload, put_link_cell, put_marker_head, put_marker_point,
 };
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_test_support::bytes::set_fields;
 use std::collections::HashMap;
 
 fn point_marker(id: &str, offset: u64, coordinates_m: Option<[f64; 2]>) -> SketchInputEntity {
@@ -48,11 +49,10 @@ fn linked_profile_curve_uses_its_two_typed_endpoint_cells() {
     let offset = 4;
     let mut payload = vec![0; offset + 146 + SKETCH_MARKER.len()];
     put_marker_head(&mut payload, offset, SKETCH_MARKER);
-    payload[offset + 17..offset + 21].copy_from_slice(&2u32.to_le_bytes());
-    payload[offset + 23..offset + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[offset + 31..offset + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
+    set_fields(
+        &mut payload[offset..],
+        "@17 u32:2 @23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0",
+    );
     put_marker_point(&mut payload, offset + 56, [1.25f64, -2.5f64]);
     payload[offset + 76..offset + 78].copy_from_slice(&3u16.to_le_bytes());
     for (relative, endpoint) in [(78, 2u16), (86, 3u16)] {
@@ -105,9 +105,7 @@ fn extended_linked_line_uses_inline_self_endpoint() {
             .map(|endpoints| endpoints.map(cadmpeg_ir::units::FiniteVector::get)),
         Some([[0.0, 0.0075], [0.007, 0.0075]])
     );
-    payload[80..82].copy_from_slice(&1u16.to_le_bytes());
-    payload[88..90].copy_from_slice(&4u16.to_le_bytes());
-    payload[136..140].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(&mut payload, "@80 u16:1 @88 u16:4 @136 u32:1");
     external = external.with_test_identity(Some(1), external.local_id());
     curve = curve.with_test_identity(Some(4), curve.local_id());
     assert_eq!(
@@ -129,17 +127,11 @@ fn extended_identity_line_uses_inline_and_identified_point_endpoints() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         134 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&[0x1e, 0x00]);
-    payload[58..66].copy_from_slice(&0.007f64.to_le_bytes());
-    payload[66..74].copy_from_slice(&0.0075f64.to_le_bytes());
-    payload[74..78].copy_from_slice(&[0x00, 0x00, 0x01, 0x00]);
-    payload[82..84].copy_from_slice(&1u16.to_le_bytes());
-    payload[84..88].copy_from_slice(&(-2i32).to_le_bytes());
-    payload[130..134].copy_from_slice(&5u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 05 00 01 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 1e 00 \
+             f64:0.007 f64:0.0075 00 00 01 00 @82 u16:1 i32:-2 @130 u32:5",
+    );
     payload[134..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let point = {
         let marker_id: String = "point".into();
@@ -260,9 +252,10 @@ fn extended_declared_line_uses_its_typed_point_selector() {
     payload[76..78].copy_from_slice(&2u16.to_le_bytes());
     payload[78..84].copy_from_slice(&[0xff, 0xff, 0x01, 0x00, 0x0c, 0x00]);
     payload[84..96].copy_from_slice(b"sgLineHandle");
-    payload[96..106].copy_from_slice(&[0x08, 0x00, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
-    payload[106..108].copy_from_slice(&0x8155u16.to_le_bytes());
-    payload[108..110].copy_from_slice(&7u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@96 08 00 ff ff ff ff 00 00 00 00 u16:0x8155 u16:7",
+    );
     payload[110..114].fill(0xff);
     payload[118..124].copy_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff]);
     payload[166..170].copy_from_slice(&4u32.to_le_bytes());
@@ -314,15 +307,11 @@ fn extended_declared_line_uses_its_typed_point_selector() {
 #[test]
 fn compact_indexed_curve_stores_endpoints_in_both_generations() {
     let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..35].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[35..39].copy_from_slice(&[0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&6u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&10u16.to_le_bytes());
-    payload[80..84].copy_from_slice(&19u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 05 00 01 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:6 u16:10 \
+             @80 u32:19",
+    );
     payload[84..].copy_from_slice(SKETCH_MARKER);
 
     assert_eq!(
@@ -364,30 +353,24 @@ fn compact_indexed_curve_stores_endpoints_in_both_generations() {
         compact_indexed_curve_endpoint_indices(&payload, 0),
         Some([7, 11])
     );
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[56..58].copy_from_slice(&30u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&31u16.to_le_bytes());
+    set_fields(&mut payload, "@60 u32:1 f64:-1.0 @56 u16:30 u16:31");
     assert_eq!(
         compact_indexed_curve_endpoint_indices(&payload, 0),
         Some([31, 32])
     );
     assert_eq!(marker_coordinates(&payload, 0), None);
-    payload[56..58].copy_from_slice(&6u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&10u16.to_le_bytes());
-    payload[27..29].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(&mut payload, "@56 u16:6 u16:10 @27 u16:2");
     assert_eq!(compact_indexed_curve_endpoint_indices(&payload, 0), None);
 }
 
 #[test]
 fn direct_indexed_curve_stores_feature_local_point_ids() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x05, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&6u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&15u16.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 05 00 @48 f64:1.0 u16:6 u16:15 @64 \
+             f64:-1.0",
+    );
     payload[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(
@@ -408,15 +391,11 @@ fn extended_direct_object_line_uses_exact_point_identities() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         84 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x44, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&0u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&4u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[76..84].copy_from_slice(&3u64.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @23 04 00 02 00 01 00 01 00 00 00 80 bf 00 00 44 00 @48 f64:1.0 u16:0 \
+             u16:4 u32:1 f64:-1.0 @76 u64:3",
+    );
     payload[84..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
 
     assert_eq!(
@@ -507,14 +486,11 @@ fn extended_direct_object_line_uses_exact_point_identities() {
 #[test]
 fn legacy_state_five_identity_curve_uses_coordinate_roster_indices() {
     let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x05, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&6u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&9u16.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[76..80].copy_from_slice(&11u32.to_le_bytes());
-    payload[80..84].copy_from_slice(&25u32.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 05 00 @48 f64:1.0 u16:6 u16:9 @64 \
+             f64:-1.0 @76 u32:11 u32:25",
+    );
     payload[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     assert_eq!(
@@ -538,16 +514,11 @@ fn extended_tagged_indexed_curve_uses_direct_point_ids() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&[0x1e, 0x00]);
-    payload[58..60].copy_from_slice(&31u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[72..76].copy_from_slice(&1i32.to_le_bytes());
-    payload[76..78].copy_from_slice(&24u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 05 00 01 00 01 00 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 1e 00 u16:31 u32:1 \
+             f64:-1.0 i32:1 u16:24",
+    );
     for relative in [78, 82, 86, 90] {
         payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -608,12 +579,10 @@ fn extended_compact_curve_resolves_zero_based_point_object_ids() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         84 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&16u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&0u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:16 u16:0",
+    );
     payload[84..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, object_index, coordinates_m: Option<[f64; 2]>, kind| {
         lane_marker(id, "profile", 0, 0, kind, coordinates_m).with_test_identity(object_index, None)
@@ -648,9 +617,10 @@ fn extended_compact_curve_resolves_zero_based_point_object_ids() {
             .collect::<Vec<_>>(),
         ["explicit", "implicit-zero"]
     );
-    payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[27..29].copy_from_slice(&2u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
+    set_fields(
+        &mut payload,
+        "@17 u32:2 @27 u16:2 @31 00 00 80 bf 00 00 0c 00",
+    );
     assert_eq!(
         extended_compact_endpoint_markers(&payload, &entities[0], &markers)
             .iter()
@@ -658,9 +628,10 @@ fn extended_compact_curve_resolves_zero_based_point_object_ids() {
             .collect::<Vec<_>>(),
         ["explicit", "implicit-zero"]
     );
-    payload[17..21].copy_from_slice(&1u32.to_le_bytes());
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @27 u16:1 @31 00 00 80 bf 00 00 04 00",
+    );
     let duplicate = entity(
         "duplicate-zero",
         None,
@@ -674,9 +645,7 @@ fn extended_compact_curve_resolves_zero_based_point_object_ids() {
     payload[60..64].copy_from_slice(&1u32.to_le_bytes());
     payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
     payload[72..96].fill(0);
-    payload[82..84].copy_from_slice(&2u16.to_le_bytes());
-    payload[88..92].copy_from_slice(&2u32.to_le_bytes());
-    payload[92..96].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(&mut payload, "@82 u16:2 @88 u32:2 u32:1");
     payload[96..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     assert_eq!(
         extended_compact_endpoint_markers(&payload, &entities[0], &markers)
@@ -689,10 +658,7 @@ fn extended_compact_curve_resolves_zero_based_point_object_ids() {
     assert!(extended_compact_endpoint_markers(&payload, &entities[0], &markers).is_empty());
 
     payload.resize(102, 0);
-    payload[56..58].copy_from_slice(&14u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&16u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(&mut payload, "@56 u16:14 u16:16 u32:1 f64:-1.0");
     payload[72..102].fill(0);
     assert_eq!(
         extended_compact_endpoint_markers(&payload, &entities[0], &markers)
@@ -743,15 +709,11 @@ fn extended_compact_curve_resolves_zero_based_point_object_ids() {
 #[test]
 fn extended_geometry_locus_terminal_curve_resolves_point_object_ids() {
     let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 102);
-    payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[29..31].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&7u16.to_le_bytes());
-    payload[58..60].copy_from_slice(&10u16.to_le_bytes());
-    payload[60..64].copy_from_slice(&1u32.to_le_bytes());
-    payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@23 05 00 01 00 u16:1 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 u16:7 u16:10 u32:1 \
+             f64:-1.0",
+    );
     let entity = |id: &str, offset, object_index, kind, coordinates_m: Option<[f64; 2]>| {
         lane_marker(id, "feature", 0, offset, kind, coordinates_m)
             .with_test_identity(object_index, None)
@@ -805,27 +767,21 @@ fn wide_profile_curves_index_the_coordinate_roster() {
     ] {
         payload[offset..offset + LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
         payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-        payload[offset + 23..offset + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-        payload[offset + 27..offset + 29].copy_from_slice(&1u16.to_le_bytes());
-        payload[offset + 56..offset + 58].copy_from_slice(&[0x1e, 0x00]);
+        set_fields(
+            &mut payload[offset..],
+            "@13 00 00 80 bf @23 04 00 02 00 u16:1 @56 1e 00",
+        );
         payload[offset + 58..offset + 66].copy_from_slice(&coordinate[0].to_le_bytes());
         payload[offset + 66..offset + 74].copy_from_slice(&coordinate[1].to_le_bytes());
     }
     payload[curve_offset..curve_offset + LEGACY_SKETCH_MARKER.len()]
         .copy_from_slice(LEGACY_SKETCH_MARKER);
     payload[curve_offset + 5..curve_offset + 13].fill(0xff);
-    payload[curve_offset + 13..curve_offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[curve_offset + 17..curve_offset + 21].copy_from_slice(&2u32.to_le_bytes());
-    payload[curve_offset + 23..curve_offset + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[curve_offset + 27..curve_offset + 29].copy_from_slice(&1u16.to_le_bytes());
-    payload[curve_offset + 31..curve_offset + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[curve_offset + 48..curve_offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[curve_offset + 64..curve_offset + 66].copy_from_slice(&0u16.to_le_bytes());
-    payload[curve_offset + 66..curve_offset + 68].copy_from_slice(&2u16.to_le_bytes());
-    payload[curve_offset + 68..curve_offset + 72].copy_from_slice(&1u32.to_le_bytes());
-    payload[curve_offset + 72..curve_offset + 80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload[curve_offset..],
+        "@13 00 00 80 bf u32:2 @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 \
+             @64 u16:0 u16:2 u32:1 f64:-1.0",
+    );
     payload[curve_offset + 92..].copy_from_slice(LEGACY_SKETCH_MARKER);
     let mut entities = sketch_input_entities(&payload, "lane");
     entities.truncate(4);
@@ -857,10 +813,10 @@ fn wide_profile_curves_index_the_coordinate_roster() {
         vec![Some([1.0, 2.0]), Some([5.0, 6.0])]
     );
 
-    payload[curve_offset + 64..curve_offset + 66].copy_from_slice(&1u16.to_le_bytes());
-    payload[curve_offset + 66..curve_offset + 68].copy_from_slice(&3u16.to_le_bytes());
-    payload[curve_offset + 84..curve_offset + 88].copy_from_slice(&4u32.to_le_bytes());
-    payload[curve_offset + 88..curve_offset + 92].copy_from_slice(&7u32.to_le_bytes());
+    set_fields(
+        &mut payload[curve_offset..],
+        "@64 u16:1 u16:3 @84 u32:4 u32:7",
+    );
     assert!(current_identity_linked_wide_curve_uses_one_based_roster(
         &payload,
         curve_offset
@@ -993,9 +949,7 @@ fn wide_profile_curves_index_the_coordinate_roster() {
 
     payload.resize(curve_offset + 104 + LEGACY_EXTENDED_SKETCH_MARKER.len(), 0);
     payload[curve_offset + 84..].fill(0);
-    payload[curve_offset + 60..curve_offset + 64].copy_from_slice(&1u32.to_le_bytes());
-    payload[curve_offset + 64..curve_offset + 72].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[curve_offset + 72..curve_offset + 76].copy_from_slice(&1i32.to_le_bytes());
+    set_fields(&mut payload[curve_offset..], "@60 u32:1 f64:-1.0 i32:1");
     for at in (curve_offset + 78..curve_offset + 94).step_by(4) {
         payload[at..at + 4].copy_from_slice(&(-2i32).to_le_bytes());
     }
@@ -1043,17 +997,11 @@ fn extended_terminal_wide_profile_curve_uses_coordinate_roster() {
         put_marker_point(&mut payload, offset + 56, [coordinate[0], coordinate[1]]);
     }
     put_marker_head(&mut payload, curve_offset, LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[curve_offset + 17..curve_offset + 21].copy_from_slice(&2u32.to_le_bytes());
-    payload[curve_offset + 23..curve_offset + 29]
-        .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[curve_offset + 31..curve_offset + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[curve_offset + 48..curve_offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[curve_offset + 64..curve_offset + 66].copy_from_slice(&3u16.to_le_bytes());
-    payload[curve_offset + 66..curve_offset + 68].copy_from_slice(&1u16.to_le_bytes());
-    payload[curve_offset + 68..curve_offset + 72].copy_from_slice(&1u32.to_le_bytes());
-    payload[curve_offset + 72..curve_offset + 80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[curve_offset + 128..curve_offset + 130].copy_from_slice(&[0x0a, 0x00]);
+    set_fields(
+        &mut payload[curve_offset..],
+        "@17 u32:2 @23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:3 \
+             u16:1 u32:1 f64:-1.0 @128 0a 00",
+    );
     payload[curve_offset + 130..curve_offset + 134].copy_from_slice(CLASS_MARKER);
     payload[curve_offset + 134..curve_offset + 136].copy_from_slice(&12u16.to_le_bytes());
     payload[curve_offset + 136..curve_offset + 148].copy_from_slice(b"sgPntPntDist");
@@ -1110,19 +1058,11 @@ fn extended_wide_104_profile_curve_uses_coordinate_roster() {
         put_marker_point(&mut payload, offset + 56, [coordinate[0], coordinate[1]]);
     }
     put_marker_head(&mut payload, curve_offset, LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[curve_offset + 17..curve_offset + 21].copy_from_slice(&2u32.to_le_bytes());
-    payload[curve_offset + 23..curve_offset + 29]
-        .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[curve_offset + 31..curve_offset + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[curve_offset + 48..curve_offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[curve_offset + 64..curve_offset + 66].copy_from_slice(&3u16.to_le_bytes());
-    payload[curve_offset + 66..curve_offset + 68].copy_from_slice(&1u16.to_le_bytes());
-    payload[curve_offset + 68..curve_offset + 72].copy_from_slice(&1u32.to_le_bytes());
-    payload[curve_offset + 72..curve_offset + 80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[curve_offset + 88..curve_offset + 92].copy_from_slice(&[0x00, 0x00, 0x01, 0x00]);
-    payload[curve_offset + 92..curve_offset + 96].copy_from_slice(&[0x00, 0x00, 0x01, 0x00]);
-    payload[curve_offset + 100..curve_offset + 104].copy_from_slice(&1u32.to_le_bytes());
+    set_fields(
+        &mut payload[curve_offset..],
+        "@17 u32:2 @23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:3 \
+             u16:1 u32:1 f64:-1.0 @88 00 00 01 00 00 00 01 00 @100 u32:1",
+    );
     payload[curve_offset + 104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
 
     let curve = lane_marker(
@@ -1175,17 +1115,11 @@ fn extended_terminal_164_wide_profile_curve_uses_coordinate_roster() {
             .copy_from_slice(&(f64::from(u32::try_from(index + 1).unwrap())).to_le_bytes());
     }
     put_marker_head(&mut payload, curve_offset, LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[curve_offset + 17..curve_offset + 21].copy_from_slice(&2u32.to_le_bytes());
-    payload[curve_offset + 23..curve_offset + 29]
-        .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-    payload[curve_offset + 31..curve_offset + 39]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[curve_offset + 48..curve_offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[curve_offset + 64..curve_offset + 66].copy_from_slice(&5u16.to_le_bytes());
-    payload[curve_offset + 66..curve_offset + 68].copy_from_slice(&7u16.to_le_bytes());
-    payload[curve_offset + 68..curve_offset + 72].copy_from_slice(&1u32.to_le_bytes());
-    payload[curve_offset + 72..curve_offset + 80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[curve_offset + 134..curve_offset + 136].copy_from_slice(&3u16.to_le_bytes());
+    set_fields(
+        &mut payload[curve_offset..],
+        "@17 u32:2 @23 04 00 02 00 01 00 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 @64 u16:5 \
+             u16:7 u32:1 f64:-1.0 @134 u16:3",
+    );
     payload[curve_offset + 144..curve_offset + 148].copy_from_slice(&u32::MAX.to_le_bytes());
 
     let curve = lane_marker(

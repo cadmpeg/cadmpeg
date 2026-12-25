@@ -9,6 +9,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
 use crate::resolved_features::terminations::enrich_history_extrusion_terminations;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 const EXTRUSION_NAME_AT: usize = 10;
@@ -17,11 +18,7 @@ const START_TOKEN: [u8; 2] = [0xb0, 0x83];
 
 fn dimension_child() -> Vec<u8> {
     let mut child = vec![0x4f, 0x82];
-    child.extend_from_slice(&[0; 16]);
-    child.extend_from_slice(&[0xff, 0xff, 0, 0, 1]);
-    child.extend_from_slice(&[0xff; 4]);
-    child.extend_from_slice(&[0; 4]);
-    child.extend_from_slice(&(-1.0f32).to_le_bytes());
+    push_fields(&mut child, "00*16 ff ff 00 00 01 ff*4 00*4 f32:-1.0");
     child
 }
 
@@ -216,15 +213,9 @@ fn the_74_byte_block_and_the_72_byte_block_with_its_word_precede_a_start() {
 
 fn drafted_block(mut payload: Vec<u8>, tail: &[u8]) -> (Vec<u8>, usize) {
     payload.extend_from_slice(&BLOCK_HEADER);
-    payload.extend_from_slice(&[0; 8]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 20]);
+    push_fields(&mut payload, "00*8 u32:1 00*20");
     payload.extend(dimension_child());
-    payload.extend_from_slice(&[0; 20]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 2]);
-    payload.extend_from_slice(&(-1.0f64).to_le_bytes());
-    payload.extend_from_slice(&[0; 8]);
+    push_fields(&mut payload, "00*20 u32:1 00*2 f64:-1.0 00*8");
     payload.extend_from_slice(tail);
     let start = payload.len();
     payload.extend(start_object(5));
@@ -256,11 +247,7 @@ fn a_drafted_tail_precedes_a_start_whose_token_a_plain_block_gives() {
 fn declared_lane(token: u16) -> (Vec<u8>, usize) {
     let mut payload = 0x100u32.to_le_bytes().to_vec();
     payload.extend_from_slice(DECLARATION);
-    payload.extend_from_slice(&[0; 40]);
-    payload.extend_from_slice(&[0x5a; 40]);
-    payload.extend_from_slice(&[0; 22]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 4]);
+    push_fields(&mut payload, "00*40 5a*40 00*22 u32:1 00*4");
     let after = payload.len();
     payload.extend_from_slice(&token.to_le_bytes());
     payload.extend_from_slice(&[0; 40]);

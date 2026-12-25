@@ -790,6 +790,7 @@ fn unwritable_surface(geometry: &SurfaceGeometry) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::ids::mint;
     use std::collections::HashMap;
 
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
@@ -805,9 +806,9 @@ mod tests {
 
     fn quarter_arc_stated(limits: ResourceLimits) -> Result<bool, CodecError> {
         let edge = Edge {
-            id: EdgeId::mint("test:model:entity#edge").unwrap(),
+            id: mint::<EdgeId>("test:model:entity#edge"),
             carrier: EdgeCarrier::new(
-                Some(CurveId::mint("test:model:entity#curve").unwrap()),
+                Some(mint::<CurveId>("test:model:entity#curve")),
                 Some([0.0, std::f64::consts::FRAC_PI_2]),
             )
             .unwrap(),

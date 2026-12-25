@@ -2,14 +2,14 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::core::curve_cache;
-use crate::nurbs::core::decode_curve_cache;
-use crate::nurbs::core::decode_surface_cache;
 use crate::nurbs::core::final_curve_patch_layout;
 use crate::nurbs::core::solved_curve_patch_layout;
 use crate::nurbs::core::solved_surface_patch_layout;
 use crate::nurbs::core::surface_cache;
 use crate::nurbs::core::surface_patch_layout_at;
 use crate::nurbs::pcurve::tests::assert_no_procedural_curve;
+use crate::nurbs::pcurve::tests::block_curve;
+use crate::nurbs::pcurve::tests::block_surface;
 use crate::nurbs::pcurve::tests::curve_block;
 use crate::nurbs::pcurve::tests::curve_block_with_endpoint;
 use crate::nurbs::pcurve::tests::decode_curve_record;
@@ -29,8 +29,7 @@ use crate::test_support::carrier::put_int;
 fn curve_cache_decodes_in_both_integer_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let block = curve_block(int_width);
-        let curve = decode_curve_cache(&block)
-            .unwrap_or_else(|| panic!("curve cache at width {int_width}"));
+        let curve = block_curve(&block, int_width);
         assert_eq!(curve.degree(), 1);
         assert_eq!(curve.control_points().len(), 2);
         assert_eq!(curve.control_points()[1].x, 10.0); // cm→mm ×10
@@ -47,16 +46,8 @@ fn curve_cache_decodes_in_both_integer_widths() {
 }
 
 #[test]
-fn generic_curve_and_pcurve_caches_withhold_multiple_candidates() {
+fn a_pcurve_layout_reads_at_the_stream_width_only() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut curves = curve_block(int_width);
-        curves.extend_from_slice(&curve_block(int_width));
-        assert!(decode_curve_cache(&curves).is_none());
-
-        let mut pcurves = pcurve_block(int_width);
-        pcurves.extend_from_slice(&pcurve_block(int_width));
-        assert!(super::decode_pcurve_cache(&pcurves).is_none());
-
         let block = pcurve_block(int_width);
         assert!(super::final_pcurve_patch_layout(&block, int_width).is_some());
         let other_width = match int_width {
@@ -64,11 +55,6 @@ fn generic_curve_and_pcurve_caches_withhold_multiple_candidates() {
             RefWidth::Eight => RefWidth::Four,
         };
         assert!(super::final_pcurve_patch_layout(&block, other_width).is_none());
-
-        let mut surfaces = b"comp_spl_sur".to_vec();
-        surfaces.extend_from_slice(&surface_block(int_width));
-        surfaces.extend_from_slice(&surface_block(int_width));
-        assert!(decode_surface_cache(&surfaces).is_none());
     }
 }
 
@@ -243,8 +229,7 @@ fn patch_layout_roles_exclude_nested_construction_caches() {
 fn surface_cache_decodes_in_both_integer_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let block = surface_block(int_width);
-        let surface = decode_surface_cache(&block)
-            .unwrap_or_else(|| panic!("surface cache at width {int_width}"));
+        let surface = block_surface(&block, int_width);
         assert_eq!((surface.u_degree(), surface.v_degree()), (1, 1));
         assert_eq!((surface.u_count(), surface.v_count()), (2, 2));
         assert!(solved_surface_patch_layout(&block, int_width).is_some());
@@ -309,8 +294,7 @@ fn an_edit_of_a_compound_face_writes_the_block_that_the_decoder_reads() {
         let (mut bytes, records) = framed_record("spline", &scope, int_width);
         let edits = crate::edit::AsmEditSet::from_framed(records.clone(), int_width);
 
-        let moved = decode_surface_cache(&surface_block_with_x_offset(int_width, 6.0))
-            .expect("the moved face");
+        let moved = block_surface(&surface_block_with_x_offset(int_width, 6.0), int_width);
         edits
             .patch_nurbs_surface(
                 &mut bytes,
@@ -382,8 +366,10 @@ fn an_edit_of_a_curve_that_wraps_its_source_writes_the_solved_block() {
             let (mut bytes, records) = framed_record("intcurve", &scope, int_width);
             let edits = crate::edit::AsmEditSet::from_framed(records.clone(), int_width);
 
-            let moved = decode_curve_cache(&curve_block_with_endpoint(int_width, [6.0, 0.0, 0.0]))
-                .expect("the moved curve");
+            let moved = block_curve(
+                &curve_block_with_endpoint(int_width, [6.0, 0.0, 0.0]),
+                int_width,
+            );
             edits
                 .patch_nurbs_curve(
                     &mut bytes,
@@ -479,11 +465,14 @@ fn a_context_first_curve_reads_and_writes_the_block_after_its_source() {
                     framed_record("intcurve", &scope, int_width)
                 };
                 let (mut bytes, records) = record_with(&solved, FIT);
-                assert_eq!(curve_cache(&records[0].tokens), decode_curve_cache(&solved));
+                assert_eq!(
+                    curve_cache(&records[0].tokens),
+                    Some(block_curve(&solved, int_width))
+                );
 
                 let edits = crate::edit::AsmEditSet::from_framed(records.clone(), int_width);
                 let moved_block = curve_block_with_endpoint(int_width, [6.0, 0.0, 0.0]);
-                let moved = decode_curve_cache(&moved_block).expect("the moved curve");
+                let moved = block_curve(&moved_block, int_width);
                 edits
                     .patch_nurbs_curve(
                         &mut bytes,
@@ -532,7 +521,7 @@ fn a_cache_first_construction_reads_the_block_that_opens_it() {
             for name in ["int_int_cur", "off_surf_int_cur", "unknown_int_cur"] {
                 assert_eq!(
                     curve_cache(&scope_with(name, &curve, &source)),
-                    decode_curve_cache(&curve)
+                    Some(block_curve(&curve, int_width))
                 );
             }
             let surface = surface_block_with_x_offset(int_width, 5.0);
@@ -540,7 +529,7 @@ fn a_cache_first_construction_reads_the_block_that_opens_it() {
             for name in ["comp_spl_sur", "cl_loft_spl_sur", "unknown_spl_sur"] {
                 assert_eq!(
                     surface_cache(&scope_with(name, &surface, &support)),
-                    decode_surface_cache(&surface)
+                    Some(block_surface(&surface, int_width))
                 );
             }
         }
@@ -557,7 +546,7 @@ fn a_scope_without_a_name_reads_the_curve_that_opens_it() {
         scope.extend_from_slice(&curve);
         scope.push(0x10);
         let tokens = lex_test_span(&scope, int_width).expect("valid single-record byte fixture");
-        assert_eq!(curve_cache(&tokens), decode_curve_cache(&curve));
+        assert_eq!(curve_cache(&tokens), Some(block_curve(&curve, int_width)));
         assert!(solved_curve_patch_layout(&scope, int_width).is_some());
     }
 }
@@ -600,7 +589,7 @@ fn a_nested_construction_reads_the_surface_after_its_supports() {
         let tokens = lex_test_span(&nested, int_width).expect("valid single-record byte fixture");
         let (surface, _) =
             crate::nurbs::core::solved_surface_block(&tokens).expect("the solved surface");
-        assert_eq!(Some(surface), decode_surface_cache(&solved));
+        assert_eq!(surface, block_surface(&solved, int_width));
     }
 }
 
@@ -774,7 +763,6 @@ fn a_nested_construction_cache_is_not_the_enclosing_scope_cache() {
         let bytes = scope_with_nested_support("par_int_cur", &curve_block(int_width), &absent);
         let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
         let scope = crate::nurbs::toks::subtype_span(&tokens, 0).expect("balanced scope");
-        assert!(decode_curve_cache(&bytes).is_some());
         assert!(crate::nurbs::core::owned_curve_cache(scope).is_none());
     }
 }

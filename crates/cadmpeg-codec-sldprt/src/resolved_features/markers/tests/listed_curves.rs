@@ -7,6 +7,7 @@ use crate::test_support::sketch_records::coded_point_record;
 use crate::test_support::sketch_records::{
     coded_record_head, sgsketch_header, shorter_line_record, shorter_point_record, ShorterHead,
 };
+use cadmpeg_test_support::bytes::push_fields;
 
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
 const I32_MINUS_TWO: [u8; 4] = [0xfe, 0xff, 0xff, 0xff];
@@ -38,9 +39,7 @@ fn curve(out: &mut Vec<u8>, start: u16, end: u16, center: Option<u16>) -> usize 
 fn payload(listed: bool) -> (Vec<u8>, [usize; 3]) {
     let mut out = vec![0; 7];
     if listed {
-        out.extend_from_slice(&3u32.to_le_bytes());
-        out.extend_from_slice(&[0; 6]);
-        out.extend_from_slice(&1u32.to_le_bytes());
+        push_fields(&mut out, "u32:3 00*6 u32:1");
     } else {
         out.extend_from_slice(&[0; 14]);
     }

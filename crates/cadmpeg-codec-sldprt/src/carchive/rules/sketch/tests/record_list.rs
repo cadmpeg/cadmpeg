@@ -1,6 +1,7 @@
 use super::super::{okat, rhead, sketch};
 use super::*;
 use crate::test_support::carchive::read_with;
+use cadmpeg_test_support::bytes::set_fields;
 
 fn probe<T>(
     bytes: &[u8],
@@ -290,9 +291,7 @@ fn record_list_skips_a_long_lead_of_small_words_before_the_first_curve() {
 #[test]
 fn record_list_skips_a_46_byte_lead_of_small_words_before_the_first_curve() {
     let mut records = vec![0; 46];
-    records[0] = 1;
-    records[20] = 2;
-    records[44] = 1;
+    set_fields(&mut records, "01 @20 02 @44 01");
     records.extend(curve(0));
     reaches_dimensions(&stream(&records, 36));
 }

@@ -15,6 +15,8 @@ use crate::test_support::sketch_records::{coded_point_record, sketch_record_head
 use crate::test_support::sweeps::sweep_operand;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 pub(super) fn lane(payload: Vec<u8>) -> FeatureInputLane {
     FeatureInputLane {
@@ -57,9 +59,7 @@ pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
         for value in &point[..if spatial { 3 } else { 2 }] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&(-2i32).to_le_bytes());
-        bytes.extend_from_slice(&[0; 46]);
+        push_fields(&mut bytes, "00*10 i32:-2 00*46");
     }
     bytes.extend_from_slice(&[0; 4]);
     let definitions: &[(u16, u16, Option<u16>)] = if spatial {
@@ -106,9 +106,7 @@ pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
 /// A sketch of three points and one spline through them.
 fn spline_sketch() -> FeatureInputLane {
     let mut bytes = vec![0; 32];
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:3 00*6 u32:1");
     for [u, v] in [[0.0, 0.0], [0.01, 0.01], [0.02, 0.0]] {
         coded_point_record(&mut bytes, 1, u, v);
     }
@@ -240,11 +238,11 @@ fn input_along(mut lane: FeatureInputLane, spatial: bool, circular: bool) -> Inp
     ]);
     let mut sketches = Vec::new();
     let source_role = if spatial {
-        Role::SpatialSketch(Some(
-            SpatialSketchId::mint("test:model:spatial-sketch#source").unwrap(),
-        ))
+        Role::SpatialSketch(Some(mint::<SpatialSketchId>(
+            "test:model:spatial-sketch#source",
+        )))
     } else {
-        let id = SketchId::mint("test:model:sketch#source").unwrap();
+        let id = mint::<SketchId>("test:model:sketch#source");
         sketches.push(front_sketch(id.clone()));
         Role::Sketch(Some(id))
     };
@@ -658,7 +656,7 @@ fn a_represented_path_curve_keeps_its_model_identity() {
             .unwrap()
             .curves
             .remove(0);
-        let id = SketchEntityId::mint("test:model:sketch-entity#represented").unwrap();
+        let id = mint::<SketchEntityId>("test:model:sketch-entity#represented");
         input.entities.push(
             SketchEntity::new(id.clone(), input.sketches[0].id.clone(), first.geometry)
                 .with_native_ref(Some(first.native)),
@@ -673,21 +671,11 @@ fn a_represented_path_curve_keeps_its_model_identity() {
 fn a_short_source_charges_only_the_used_section_or_path_prefix() {
     fn source(bytes: &mut Vec<u8>, short: bool) -> usize {
         let prefix = bytes.len();
-        bytes.extend_from_slice(&0x80d4u16.to_le_bytes());
-        bytes.push(0x02);
-        bytes.extend_from_slice(&[0; 7]);
+        push_fields(bytes, "u16:0x80d4 02 00*7");
         bytes.resize(prefix + if short { 41 } else { 45 }, 0);
-        bytes.extend_from_slice(&166u32.to_le_bytes());
-        bytes.extend_from_slice(&0x52f8_dda9u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(&0x65u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 4]);
+        push_fields(bytes, "u32:166 u32:0x52f8dda9 00*8 u32:0x65 00*4");
         bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-        bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&4400u32.to_le_bytes());
+        push_fields(bytes, "00*4 c7 cf ff ff c7 cf ff ff 00*4 u32:4400");
         prefix
     }
     let sweep = native("sweep", 31, "moSweep_c");
@@ -772,17 +760,9 @@ fn section_child(bytes: &mut Vec<u8>, classless: bool) -> usize {
     bytes.resize(prefix + 17, 0);
     bytes.extend_from_slice(&31000u32.to_le_bytes());
     bytes.resize(prefix + 45, 0);
-    bytes.extend_from_slice(&166u32.to_le_bytes());
-    bytes.extend_from_slice(&0x52f8_dda9u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&0x65u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    push_fields(bytes, "u32:166 u32:0x52f8dda9 00*8 u32:0x65 00*4");
     bytes.extend_from_slice(&if classless { 0x65u32 } else { 0 }.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&4400u32.to_le_bytes());
+    push_fields(bytes, "00*4 c7 cf ff ff c7 cf ff ff 00*4 u32:4400");
     prefix
 }
 

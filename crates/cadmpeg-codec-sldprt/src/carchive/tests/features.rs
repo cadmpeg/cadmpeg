@@ -7,20 +7,17 @@ use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{inline_declaration, name_body, put_u32, NODE_NAME};
 use crate::test_support::cstring;
 use cadmpeg_core::decode::DecodePolicy;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 pub(super) fn feature_head(name: &str) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80];
     bytes.extend(cstring(name));
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&42_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    push_fields(&mut bytes, "00*8 u32:42 00*4");
     bytes.extend(cstring(""));
     bytes.extend_from_slice(&[0; 8 + 12 + 35]);
     bytes.extend(cstring(""));
-    bytes.extend_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
-    bytes.extend_from_slice(&[0; 49]);
-    bytes.extend_from_slice(&[0x02, 0x00]);
+    push_fields(&mut bytes, "00 ff ff 00 00 00*49 02 00");
     bytes.extend_from_slice(&[0; 8 + 4]);
     bytes
 }
@@ -32,14 +29,9 @@ fn a_mark_record_is_noted_with_the_feature_that_holds_it() {
     rest.extend_from_slice(&u16::try_from(BASE_BODY.len()).unwrap().to_le_bytes());
     rest.extend_from_slice(BASE_BODY.as_bytes());
     rest.extend(feature_head("Base-Extrude1"));
-    rest.extend_from_slice(&[0; 32]);
-    rest.extend_from_slice(&[0x01, 0x00]);
-    rest.extend_from_slice(&[0x02, 0x80]);
+    push_fields(&mut rest, "00*32 01 00 02 80");
     let at = 6 + rest.len();
-    rest.extend_from_slice(&31_u32.to_le_bytes());
-    rest.extend_from_slice(&1_u32.to_le_bytes());
-    rest.extend_from_slice(&0_u32.to_le_bytes());
-    rest.extend_from_slice(&[0; 8]);
+    push_fields(&mut rest, "u32:31 u32:1 u32:0 00*8");
     for word in [20_u32, 0, 20] {
         rest.extend_from_slice(&word.to_le_bytes());
     }
@@ -155,17 +147,9 @@ fn null_end_spec_extrusion() -> Vec<u8> {
     bytes.extend_from_slice(&[0; 16]);
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
     bytes.extend_from_slice(&[0; 8 + 12 + 37]);
-    bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend_from_slice(&[0x00, 0xff, 0xff, 0x00, 0x00]);
-    bytes.extend_from_slice(&[0; 49]);
-    bytes.extend_from_slice(&[0x02, 0x00]);
-    bytes.extend_from_slice(&[0; 8]);
+    push_fields(&mut bytes, "ff fe ff 00 00 ff ff 00 00 00*49 02 00 00*8");
     bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
+    push_fields(&mut bytes, "00*6 u16:1 00*2 u16:1 00*2");
     put_u32(&mut bytes, 0);
     bytes.extend_from_slice(&[0; 2]);
     put_u32(&mut bytes, 1);
@@ -174,9 +158,7 @@ fn null_end_spec_extrusion() -> Vec<u8> {
     put_u32(&mut bytes, 0);
     put_u32(&mut bytes, 0);
     bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&[1, 0]);
+    push_fields(&mut bytes, "00*2 u16:1 01 00");
     put_u32(&mut bytes, 1);
     bytes.extend_from_slice(&[0; 2]);
     bytes.extend_from_slice(&[0; 4]);

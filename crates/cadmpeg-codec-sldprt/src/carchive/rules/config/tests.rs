@@ -2,6 +2,7 @@
 
 use crate::test_support::carchive::read_with;
 use crate::test_support::cstring;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -90,10 +91,7 @@ fn the_relation_manager_reads_length_units_written_in_its_settings() {
     bytes.extend([0x11; 9]);
     bytes.extend([0x0a, 0x80]);
     bytes.extend(u32s(&[3]));
-    bytes.extend([0; 58]);
-    bytes.extend([0; 4]);
-    bytes.extend([0x22; 5]);
-    bytes.extend([0, 0]);
+    push_fields(&mut bytes, "00*58 00*4 22*5 00 00");
     let env = bytes.len();
     bytes.extend(b"\xff\xff\x01\x00\x0d\x00moEnvFolder_c");
     let (ok, end, counter) = run(&bytes, 17_000, known, super::relmgr);

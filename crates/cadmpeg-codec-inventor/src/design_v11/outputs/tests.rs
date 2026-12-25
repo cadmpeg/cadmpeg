@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design_v11::tests::body_results::{join, result};
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -53,7 +54,7 @@ fn a_new_body_extrusion_generates_its_result_body() {
     );
     assert_eq!(
         generated(&ir, &body),
-        Some(FeatureId::mint("inventor:design:feature#first").expect("id"))
+        Some(mint::<FeatureId>("inventor:design:feature#first"))
     );
 }
 
@@ -82,7 +83,7 @@ fn a_body_that_two_new_body_results_name_stays_unstated() {
 #[test]
 fn a_body_the_current_state_does_not_hold_stays_unstated() {
     let (mut ir, _) = part(Boolean::NewBody, join());
-    let other = BodyId::mint("inventor:brep:entity#99").expect("id");
+    let other = mint::<BodyId>("inventor:brep:entity#99");
     project(
         &mut ir,
         &[result("first", "w1")],

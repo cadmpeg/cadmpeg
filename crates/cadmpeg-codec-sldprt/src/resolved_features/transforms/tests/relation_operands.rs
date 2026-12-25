@@ -24,6 +24,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 #[test]
@@ -52,7 +53,7 @@ fn unary_relation_uses_one_resolved_reverse_curve_owner() {
         (owner.id(), &owner),
         (point.id(), &point),
     ]);
-    let line = SketchEntityId::mint("synthetic:test:id#line").unwrap();
+    let line = mint::<SketchEntityId>("synthetic:test:id#line");
     let loci = HashMap::from([
         (
             owner.id().to_string(),
@@ -60,9 +61,9 @@ fn unary_relation_uses_one_resolved_reverse_curve_owner() {
         ),
         (
             point.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("sldprt:model:sketch-entity#relation-point:1").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "sldprt:model:sketch-entity#relation-point:1",
+            ))],
         ),
     ]);
 
@@ -78,7 +79,7 @@ fn unary_relation_uses_one_resolved_reverse_curve_owner() {
             entity: line.clone(),
         })
     );
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let mut projected = SketchEntity::new(
         line,
         sketch.clone(),
@@ -166,15 +167,15 @@ fn point_relation_ignores_auxiliary_relation_links() {
     let loci = HashMap::from([
         (
             first.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#first-point").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#first-point",
+            ))],
         ),
         (
             second.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#second-point").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#second-point",
+            ))],
         ),
     ]);
 
@@ -188,10 +189,8 @@ fn point_relation_ignores_auxiliary_relation_links() {
         .unwrap(),
         Some(SketchConstraintDefinitionInput::SameCoordinate {
             relation: crate::design_read::relations::SketchSameCoordinate::try_new(
-                SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first-point").unwrap()),
-                SketchLocus::Entity(
-                    SketchEntityId::mint("synthetic:test:id#second-point").unwrap()
-                ),
+                SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#first-point")),
+                SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#second-point")),
                 SketchCoordinateAxis::V
             )
             .unwrap()
@@ -258,21 +257,21 @@ fn axis_relation_expands_intermediate_relation_handle() {
     let loci = HashMap::from([
         (
             first.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#first-point").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#first-point",
+            ))],
         ),
         (
             second.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#second-point").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#second-point",
+            ))],
         ),
         (
             reverse_owner.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#reverse-owner-point").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#reverse-owner-point",
+            ))],
         ),
     ]);
 
@@ -286,17 +285,15 @@ fn axis_relation_expands_intermediate_relation_handle() {
         .unwrap(),
         Some(SketchConstraintDefinitionInput::SameCoordinate {
             relation: crate::design_read::relations::SketchSameCoordinate::try_new(
-                SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first-point").unwrap()),
-                SketchLocus::Entity(
-                    SketchEntityId::mint("synthetic:test:id#second-point").unwrap()
-                ),
+                SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#first-point")),
+                SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#second-point")),
                 SketchCoordinateAxis::V
             )
             .unwrap()
         })
     );
 
-    let sketch = SketchId::mint("synthetic:test:id#axis-sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#axis-sketch");
     let entities = vec![
         point_entity(
             "synthetic:test:id#first-entity",
@@ -325,12 +322,8 @@ fn axis_relation_expands_intermediate_relation_handle() {
         .unwrap(),
         Some(SketchConstraintDefinitionInput::SameCoordinate {
             relation: crate::design_read::relations::SketchSameCoordinate::try_new(
-                SketchLocus::Entity(
-                    SketchEntityId::mint("synthetic:test:id#first-entity").unwrap()
-                ),
-                SketchLocus::Entity(
-                    SketchEntityId::mint("synthetic:test:id#second-entity").unwrap()
-                ),
+                SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#first-entity")),
+                SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#second-entity")),
                 SketchCoordinateAxis::V
             )
             .unwrap()
@@ -340,7 +333,7 @@ fn axis_relation_expands_intermediate_relation_handle() {
     let duplicate = ambiguous_entities[1].clone();
     ambiguous_entities.push(
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#second-duplicate").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#second-duplicate"),
             duplicate.sketch.clone(),
             duplicate.geometry.clone(),
         )
@@ -365,7 +358,7 @@ fn axis_relation_expands_intermediate_relation_handle() {
 
 #[test]
 fn axis_relation_prefers_forward_points_over_reverse_owners() {
-    let sketch = SketchId::mint("synthetic:test:id#axis-sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#axis-sketch");
     let first = marker("first-point", Some([0.0, 1.0]));
     let mut second = marker("second-point", Some([2.0, 1.0]));
     second = second.with_test_position(second.ordinal(), 1);
@@ -455,9 +448,9 @@ fn axis_relation_prefers_forward_points_over_reverse_owners() {
 
 #[test]
 fn axis_relation_resolves_a_point_proxy_despite_an_index_collision() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let first_id = SketchEntityId::mint("synthetic:test:id#first-entity").unwrap();
-    let second_id = SketchEntityId::mint("synthetic:test:id#second-entity").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let first_id = mint::<SketchEntityId>("synthetic:test:id#first-entity");
+    let second_id = mint::<SketchEntityId>("synthetic:test:id#second-entity");
     let mut first = marker("first", Some([0.0, 0.0]));
     first.reclassify(SketchInputKind::Point);
     let mut proxy = marker("proxy", None);
@@ -551,8 +544,8 @@ fn binary_relation_uses_two_resolved_reverse_curve_owners() {
         (first_owner.id(), &first_owner),
         (second_owner.id(), &second_owner),
     ]);
-    let first = SketchEntityId::mint("synthetic:test:id#first").unwrap();
-    let second = SketchEntityId::mint("synthetic:test:id#second").unwrap();
+    let first = mint::<SketchEntityId>("synthetic:test:id#first");
+    let second = mint::<SketchEntityId>("synthetic:test:id#second");
     let loci = HashMap::from([
         (
             first_owner.id().to_string(),
@@ -577,7 +570,7 @@ fn binary_relation_uses_two_resolved_reverse_curve_owners() {
             second: second.clone(),
         })
     );
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let line = |id, start, end| {
         SketchEntity::new(
             id,
@@ -653,8 +646,8 @@ fn construction_line_endpoints_accept_reverse_incidence() {
 #[test]
 fn endpoint_incidence_binds_an_existing_profile_line() {
     let resource_ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let line_id = SketchEntityId::mint("synthetic:test:id#profile-line").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
+    let line_id = mint::<SketchEntityId>("synthetic:test:id#profile-line");
     let sketch = front_sketch(sketch_id.clone());
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let entity = SketchEntity::new(
@@ -695,8 +688,8 @@ fn endpoint_incidence_binds_an_existing_profile_line() {
 #[test]
 fn point_marker_materializing_a_circle_binds_its_center() {
     let resource_ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let circle_id = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
+    let circle_id = mint::<SketchEntityId>("synthetic:test:id#circle");
     let sketch = front_sketch(sketch_id.clone());
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let entity = SketchEntity::new(
@@ -727,11 +720,11 @@ fn point_marker_materializing_a_circle_binds_its_center() {
 #[test]
 fn point_operand_canonicalizes_shared_endpoint_loci() {
     let resource_ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
     let sketch = front_sketch(sketch_id.clone());
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
-    let first_id = SketchEntityId::mint("synthetic:test:id#a-first").unwrap();
-    let second_id = SketchEntityId::mint("synthetic:test:id#z-second").unwrap();
+    let first_id = mint::<SketchEntityId>("synthetic:test:id#a-first");
+    let second_id = mint::<SketchEntityId>("synthetic:test:id#z-second");
     let first = SketchEntity::new(
         first_id.clone(),
         sketch_id.clone(),
@@ -804,9 +797,9 @@ fn point_operand_canonicalizes_shared_endpoint_loci() {
 
 #[test]
 fn line_operand_rejects_a_circular_geometry_alias() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let line_id = SketchEntityId::mint("synthetic:test:id#line").unwrap();
-    let circle_id = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let line_id = mint::<SketchEntityId>("synthetic:test:id#line");
+    let circle_id = mint::<SketchEntityId>("synthetic:test:id#circle");
     let entities = vec![
         SketchEntity::new(
             line_id.clone(),
@@ -820,7 +813,7 @@ fn line_operand_rejects_a_circular_geometry_alias() {
         .with_native_ref(Some("line-marker".into())),
         SketchEntity::new(
             circle_id.clone(),
-            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#sketch"),
             SketchGeometry::try_from(SketchGeometryDefinition::Circle {
                 center: Point2::new(0.0, 0.0),
                 radius: Length::new(1.0).unwrap(),
@@ -866,12 +859,12 @@ fn line_operand_rejects_a_circular_geometry_alias() {
 
 #[test]
 fn line_operand_uses_linked_endpoint_incidence_beside_a_direct_point_locus() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let line_id = SketchEntityId::mint("synthetic:test:id#line").unwrap();
-    let misleading_line_id = SketchEntityId::mint("synthetic:test:id#misleading-line").unwrap();
-    let point_id = SketchEntityId::mint("synthetic:test:id#display-point").unwrap();
-    let first_point_id = SketchEntityId::mint("synthetic:test:id#first-point").unwrap();
-    let second_point_id = SketchEntityId::mint("synthetic:test:id#second-point").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let line_id = mint::<SketchEntityId>("synthetic:test:id#line");
+    let misleading_line_id = mint::<SketchEntityId>("synthetic:test:id#misleading-line");
+    let point_id = mint::<SketchEntityId>("synthetic:test:id#display-point");
+    let first_point_id = mint::<SketchEntityId>("synthetic:test:id#first-point");
+    let second_point_id = mint::<SketchEntityId>("synthetic:test:id#second-point");
     let entities = vec![
         SketchEntity::new(
             line_id.clone(),
@@ -894,7 +887,7 @@ fn line_operand_uses_linked_endpoint_incidence_beside_a_direct_point_locus() {
         .with_native_ref(Some("handle".into())),
         SketchEntity::new(
             misleading_line_id.clone(),
-            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#sketch"),
             SketchGeometry::try_from(SketchGeometryDefinition::Line {
                 start: Point2::new(0.0, 1.0),
                 end: Point2::new(1.0, 1.0),
@@ -902,8 +895,8 @@ fn line_operand_uses_linked_endpoint_incidence_beside_a_direct_point_locus() {
             .unwrap(),
         ),
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#other-sketch-line").unwrap(),
-            SketchId::mint("synthetic:test:id#other-sketch").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#other-sketch-line"),
+            mint::<SketchId>("synthetic:test:id#other-sketch"),
             SketchGeometry::try_from(SketchGeometryDefinition::Line {
                 start: Point2::new(0.0, 0.0),
                 end: Point2::new(1.0, 0.0),
@@ -912,7 +905,7 @@ fn line_operand_uses_linked_endpoint_incidence_beside_a_direct_point_locus() {
         ),
         SketchEntity::new(
             first_point_id.clone(),
-            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#sketch"),
             SketchGeometry::try_from(SketchGeometryDefinition::Point {
                 position: Point2::new(0.25, 0.0),
             })
@@ -922,7 +915,7 @@ fn line_operand_uses_linked_endpoint_incidence_beside_a_direct_point_locus() {
         .with_native_ref(Some("first".into())),
         SketchEntity::new(
             second_point_id.clone(),
-            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#sketch"),
             SketchGeometry::try_from(SketchGeometryDefinition::Point {
                 position: Point2::new(0.75, 0.0),
             })
@@ -986,9 +979,9 @@ fn line_operand_uses_linked_endpoint_incidence_beside_a_direct_point_locus() {
 
 #[test]
 fn line_operand_uses_the_unique_profile_line_through_a_point_handle() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let line_id = SketchEntityId::mint("synthetic:test:id#line").unwrap();
-    let point_id = SketchEntityId::mint("synthetic:test:id#point-entity").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let line_id = mint::<SketchEntityId>("synthetic:test:id#line");
+    let point_id = mint::<SketchEntityId>("synthetic:test:id#point-entity");
     let entities = vec![
         SketchEntity::new(
             line_id.clone(),
@@ -1029,9 +1022,9 @@ fn line_operand_uses_the_unique_profile_line_through_a_point_handle() {
 
 #[test]
 fn axis_relation_preserves_native_kind_and_reports_unsatisfied_geometry() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let first_id = SketchEntityId::mint("synthetic:test:id#first").unwrap();
-    let second_id = SketchEntityId::mint("synthetic:test:id#second").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let first_id = mint::<SketchEntityId>("synthetic:test:id#first");
+    let second_id = mint::<SketchEntityId>("synthetic:test:id#second");
     let line = |id: SketchEntityId, start: Point2, end: Point2| {
         SketchEntity::new(
             id,
@@ -1101,15 +1094,15 @@ fn axis_relation_preserves_native_kind_and_reports_unsatisfied_geometry() {
     let swapped_loci = HashMap::from([
         (
             first.id().to_string(),
-            vec![SketchLocus::End(
-                SketchEntityId::mint("synthetic:test:id#first").unwrap(),
-            )],
+            vec![SketchLocus::End(mint::<SketchEntityId>(
+                "synthetic:test:id#first",
+            ))],
         ),
         (
             second.id().to_string(),
-            vec![SketchLocus::End(
-                SketchEntityId::mint("synthetic:test:id#second").unwrap(),
-            )],
+            vec![SketchLocus::End(mint::<SketchEntityId>(
+                "synthetic:test:id#second",
+            ))],
         ),
     ]);
     let definition = typed_marker_relation_definition_in_sketch(
@@ -1142,8 +1135,8 @@ fn axis_relation_preserves_native_kind_and_reports_unsatisfied_geometry() {
     let mut second_owner = marker("second-owner", Some([0.0, 1.0]));
     second_owner.reclassify(SketchInputKind::Point);
     second_owner.links = first_owner.links.clone();
-    let first_point = SketchEntityId::mint("synthetic:test:id#first-point").unwrap();
-    let second_point = SketchEntityId::mint("synthetic:test:id#second-point").unwrap();
+    let first_point = mint::<SketchEntityId>("synthetic:test:id#first-point");
+    let second_point = mint::<SketchEntityId>("synthetic:test:id#second-point");
     let point = |id, position| {
         SketchEntity::new(
             id,
@@ -1193,7 +1186,7 @@ fn axis_relation_preserves_native_kind_and_reports_unsatisfied_geometry() {
 
 #[test]
 fn axis_relation_uses_unique_point_native_identity_when_loci_are_ambiguous() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let mut first = marker("first-point", Some([0.0, 0.01]));
     first.reclassify(SketchInputKind::Point);
     let mut second = marker("second-point", Some([0.02, 0.01]));
@@ -1279,7 +1272,7 @@ fn axis_relation_uses_unique_point_native_identity_when_loci_are_ambiguous() {
 
 #[test]
 fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let entities = [
         point_entity("synthetic:test:id#first", &sketch, Point2::new(0.0, 0.0))
             .with_construction(true),
@@ -1370,7 +1363,7 @@ fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
 
 #[test]
 fn line_distance_repairs_distinct_operands_collapsed_to_one_marker() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let line = |id: &str, v| {
         line_entity(id, &sketch, Point2::new(0.0, v), Point2::new(10.0, v)).with_construction(true)
     };
@@ -1427,7 +1420,7 @@ fn line_distance_repairs_distinct_operands_collapsed_to_one_marker() {
 
 #[test]
 fn line_distance_uses_an_addressed_point_to_select_the_missing_line() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let line = |id: &str, v| line_entity(id, &sketch, Point2::new(0.0, v), Point2::new(10.0, v));
     let known = line("synthetic:test:id#known", 0.0);
     let intended = line("synthetic:test:id#intended", 5.0);

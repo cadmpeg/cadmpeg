@@ -3,6 +3,7 @@ use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::profile;
 use crate::carchive::rules::rule;
 use crate::test_support::carchive::read_object;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn profile_bytes(version: u32) -> Vec<u8> {
     let mut bytes = feature_bytes(version);
@@ -28,9 +29,7 @@ fn a_spatial_profile_feature_reads_as_a_profile_feature() {
 #[test]
 fn a_spatial_profile_feature_with_a_short_zero_run_before_its_sketch_stops() {
     let mut bytes = feature_bytes(16000);
-    bytes.extend([0; 9]);
-    bytes.extend([1, 0]);
-    bytes.extend([0x11; 16]);
+    push_fields(&mut bytes, "00*9 01 00 11*16");
     let spatial = rule("mo3DProfileFeature_c").expect("a rule for the spatial profile feature");
     let (result, _) = read_object(&bytes, Some(16000), spatial);
     assert!(matches!(result, Err(Stop::Bad(_))));

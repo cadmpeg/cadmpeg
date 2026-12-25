@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end Creo decode contracts.
 
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
+
 mod general_tolerance;
 mod pmi;
 
@@ -364,9 +366,7 @@ fn topology_pipeline_reconstructs_a_closed_plane_intersection_solid() {
 fn rotation_plane_pipeline_shares_boundary_and_origin_admission() {
     for trailing_scalar in [false, true] {
         let mut payload = b"srf_array\0\xf8\x01".to_vec();
-        payload.extend_from_slice(&[7, 0x22, 4, 1, 0, 0]);
-        payload.extend_from_slice(&[0x0f; 10]);
-        payload.push(0xe3);
+        push_fields(&mut payload, "07 22 04 01 00 00 0f*10 e3");
         for (index, value) in [0.6_f64, 0.0, 0.8, 0.0, 0.0, 0.0, 0.8, 0.0, -0.6]
             .into_iter()
             .enumerate()
@@ -427,9 +427,7 @@ fn plane_carrier_report_excludes_untransferred_rows() {
                 .windows(prefix.len())
                 .position(|bytes| bytes == prefix)
                 .expect("literal envelope prefix");
-            input[offset + 12] = 0x43;
-            input[offset + 13] = 0xf0;
-            input[offset + 15] = 0x0f;
+            set_fields(&mut input[offset..], "@12 43 f0 @15 0f");
         }
         let result = decode(input);
         let transferred = result
@@ -499,13 +497,12 @@ fn datum_pipeline_merges_placed_geometry_with_ordered_feature_history() {
 fn featdefs_pipeline_projects_mixed_sketch_entities_and_native_constraints() {
     let mut payload =
         b"feat_defs_40\0segtab_ptr\0\xf8\x05\xf7\x01\xfb\xe2schema\xf2\xf7\x01\xe2".to_vec();
-    payload.extend_from_slice(&[2, 0, 0, 0, 7, 8, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2, 0xe3]);
-    payload.extend_from_slice(&[3, 0, 0, 0, 8, 9, 10, 1, 0, 11, 12, 43, 0xe2, 0xe3]);
-    payload.extend_from_slice(&[2, 0, 0, 0, 9, 10, 0xf6, 0, 0, 0xf6, 0xf6, 0x80, 0xe3, 0xe2]);
-    payload.extend_from_slice(&[0xe3, 0xe2, 0, 0xf6, 0xe2, 0xc0, 0x80]);
-    payload.extend_from_slice(&[2, 0, 0, 0, 11, 12, 0xf6, 0, 0, 0xf6, 0xf6, 0, 0xe2]);
-    payload.extend_from_slice(&[0xe3, 0xe2, 0, 0xf6, 0xe2]);
-    payload.extend_from_slice(&[5, 1, 0, 0xe4, 13, 0xe4, 0xf6, 0, 2, 0xf6, 0xf6, 4, 0xe2]);
+    push_fields(
+        &mut payload,
+        "02 00 00 00 07 08 f6 00 00 f6 f6 2a e2 e3 03 00 00 00 08 09 0a 01 00 0b 0c 2b e2 e3 \
+             02 00 00 00 09 0a f6 00 00 f6 f6 80 e3 e2 e3 e2 00 f6 e2 c0 80 02 00 00 00 0b 0c f6 \
+             00 00 f6 f6 00 e2 e3 e2 00 f6 e2 05 01 00 e4 0d e4 f6 00 02 f6 f6 04 e2",
+    );
     payload.extend_from_slice(b"dimtab_ptr\0");
 
     let result = decode(build_prt("integration", &[("FeatDefs", payload)]));
@@ -629,12 +626,10 @@ fn rotation_cylinder_pipeline_requires_the_stored_envelope_and_radius() {
         } else {
             &[0x2f, 0x08, 0x00]
         });
-        bytes.push(0xe3);
-        bytes.extend_from_slice(&[8, 0x22, 4, 1, 0, 0]);
-        bytes.extend_from_slice(&[0x18; 10]);
-        bytes.extend_from_slice(&[
-            0xe3, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0xe1, 0xf7, 0x25, 0xe3,
-        ]);
+        push_fields(
+            &mut bytes,
+            "e3 08 22 04 01 00 00 18*10 e3 0f 18 e5 0f 18 e5 0f 18 e5 e1 f7 25 e3",
+        );
         bytes.extend_from_slice(b"crv_array\0\xf3\xf8\0");
         bytes
     }
@@ -1000,12 +995,11 @@ fn subunit_rotation_pipeline_uses_the_shared_frame_gate() {
         }
         payload.extend(b"\xe0\x02radius\0\x2f\x00\x00\xe1crv_array\0\xf3\xf8\0");
         let mut active = b"srf_array\0\xf8\x01".to_vec();
-        active.extend([9, 0x22, 4, 0xf6, 0, 7]);
-        active.extend([
-            0x18, 0x18, 0x2f, 0, 0, 0x2f, 0, 0, 0x18, 0x2f, 0x08, 0, 0x2f, 0x10, 0, 0x2f, 0, 0,
-            0x0f, 0x2f, 0x10, 0,
-        ]);
-        active.push(0xe3);
+        push_fields(
+            &mut active,
+            "09 22 04 f6 00 07 18 18 2f 00 00 2f 00 00 18 2f 08 00 2f 10 00 2f 00 00 0f 2f 10 \
+                 00 e3",
+        );
         active.extend(&frame);
         if trailing {
             active.push(0x18);

@@ -11,6 +11,7 @@ use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::PmDcReference;
 use cadmpeg_ir::design::options::{BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{Anchor, Picks};
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn partial_projection_keeps_options_and_other_native_families() {
@@ -20,8 +21,7 @@ fn partial_projection_keeps_options_and_other_native_families() {
         let (source, properties) = loft_fixture();
         let node = family_node(&source, "Loft");
         let mut other = node.clone();
-        other.id = cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#other")
-            .expect("feature id");
+        other.id = mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#other");
         other.record = "inventor:pmdc:feature#other".to_owned();
         other.ordinal = 1;
         other.kind = NodeKind::Feature(other_family.to_owned());
@@ -95,8 +95,7 @@ fn partial_projection_keeps_options_and_other_native_families() {
 
 #[test]
 fn parameter_slots_preserve_bindings_and_unit_dimensions() {
-    let id = cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#synthetic")
-        .expect("parameter id");
+    let id = mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:design:parameter#synthetic");
     let mut read = ReadParameter {
         id: id.clone(),
         owner: None,
@@ -666,8 +665,8 @@ fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
         &[(0, 0), (1, 1), (2, 2), (7, 20), (9, 3), (10, 4), (13, 5)],
     );
     let (feature, losses) = project_one_feature(project, "Loft", source, properties, |inventory| {
-        let sketch = SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
-        let curve = SketchEntityId::mint("inventor:design:sketch-entity#synthetic").expect("curve");
+        let sketch = mint::<SketchId>("inventor:design:sketch#synthetic");
+        let curve = mint::<SketchEntityId>("inventor:design:sketch-entity#synthetic");
         let mut resolved = std::collections::BTreeMap::new();
         for ordinal in [6, 7] {
             let record = property_at(&inventory.properties, ordinal).expect("section record");

@@ -2,6 +2,7 @@
 //! Assembly record forms at segment major version 15 unit tests.
 
 use super::*;
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn a_segment_version_15_placement_stores_no_version_words() {
@@ -22,11 +23,10 @@ fn a_segment_version_15_placement_stores_no_version_words() {
 #[test]
 fn a_segment_version_15_grounding_reads_its_flags_without_version_words() {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 0x20);
-    push_u32(&mut bytes, 0x8000_0078);
-    push_u32(&mut bytes, 0x0200_0200);
-    bytes.extend_from_slice(&[0; 24]);
+    push_fields(
+        &mut bytes,
+        "u32:0 u16:0x20 u32:0x80000078 u32:0x02000200 00*24",
+    );
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic grounding fits policy");

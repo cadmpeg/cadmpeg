@@ -6,6 +6,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, Decoded};
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::container::InventorContainer;
 use crate::decode::rse_native_projection;
@@ -981,24 +982,14 @@ fn external_references_stream() -> Vec<u8> {
     }
     bytes.extend_from_slice(&[0; 32]);
     push_utf16(&mut bytes, "");
-    bytes.extend_from_slice(&[0; 48]);
-    push_u32(&mut bytes, 0);
-    bytes.extend_from_slice(&[0; 16]);
+    push_fields(&mut bytes, "00*48 u32:0 00*16");
     push_utf16(&mut bytes, "assembly.iam");
-    push_u16(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
-    bytes.extend_from_slice(&[0; 4]);
+    push_fields(&mut bytes, "u16:0 u32:0 u32:0 00*4");
     push_utf16(&mut bytes, "Default");
-    bytes.extend_from_slice(&[0; 4]);
-    push_u16(&mut bytes, 0);
-    push_u32(&mut bytes, 3);
-    push_u16(&mut bytes, 0);
-    push_u16(&mut bytes, 1);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 2);
+    push_fields(
+        &mut bytes,
+        "00*4 u16:0 u32:3 u16:0 u16:1 u32:1 u32:0 u32:0 u32:2",
+    );
     push_utf16(&mut bytes, "References");
     push_u32(&mut bytes, 0);
     for (path, id) in [("", 7), ("part.ipt", 8)] {
@@ -1007,10 +998,7 @@ fn external_references_stream() -> Vec<u8> {
         push_utf16(&mut bytes, "");
         push_u16(&mut bytes, 0);
         push_utf16(&mut bytes, "");
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0);
-        push_u16(&mut bytes, 0);
-        bytes.extend_from_slice(&[0; 32]);
+        push_fields(&mut bytes, "u32:0 u16:0 u16:0 00*32");
         for value in [id, 0, 12, 4] {
             push_u32(&mut bytes, value);
         }
@@ -1143,28 +1131,18 @@ fn property_section_in_an_unread_code_page_is_undecoded() {
     let value = b"abc\0";
     let section_size = 8 + 2 * 8 + 8 + 8 + 4;
     let mut set = Vec::new();
-    set.extend_from_slice(&0xfffe_u16.to_le_bytes());
-    set.extend_from_slice(&0_u16.to_le_bytes());
-    set.extend_from_slice(&0x0002_0006_u32.to_le_bytes());
-    set.extend_from_slice(&[0; 16]);
-    set.extend_from_slice(&1_u32.to_le_bytes());
-    set.extend_from_slice(&[
-        0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3,
-        0xd9,
-    ]);
-    set.extend_from_slice(&48_u32.to_le_bytes());
+    push_fields(
+        &mut set,
+        "u16:0xfffe u16:0 u32:0x00020006 00*16 u32:1 e0 85 9f f2 f9 4f 68 10 ab 91 08 00 2b \
+             27 b3 d9 u32:48",
+    );
     set.extend_from_slice(&u32::try_from(section_size).expect("fits").to_le_bytes());
     set.extend_from_slice(&2_u32.to_le_bytes());
     for (id, offset) in [(1_u32, 24_u32), (2, 32)] {
         set.extend_from_slice(&id.to_le_bytes());
         set.extend_from_slice(&offset.to_le_bytes());
     }
-    set.extend_from_slice(&2_u16.to_le_bytes());
-    set.extend_from_slice(&0_u16.to_le_bytes());
-    set.extend_from_slice(&65000_u16.to_le_bytes());
-    set.extend_from_slice(&0_u16.to_le_bytes());
-    set.extend_from_slice(&0x001e_u16.to_le_bytes());
-    set.extend_from_slice(&0_u16.to_le_bytes());
+    push_fields(&mut set, "u16:2 u16:0 u16:65000 u16:0 u16:0x001e u16:0");
     set.extend_from_slice(&u32::try_from(value.len()).expect("fits").to_le_bytes());
     set.extend_from_slice(value);
     let mut bytes = fixture_with_ufrx(&set);

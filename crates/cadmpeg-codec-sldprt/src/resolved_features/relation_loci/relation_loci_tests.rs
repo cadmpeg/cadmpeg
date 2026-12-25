@@ -21,6 +21,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap, HashSet};
 mod direct_points;
 mod relation_geometry;
@@ -88,7 +89,7 @@ fn static_relation(
 
 fn dimension_parameter(expression: impl Into<String>, value: ParameterValue) -> Parameter {
     Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#parameter"),
         owner: None,
         ordinal: 0,
         name: "D1".into(),
@@ -174,7 +175,7 @@ fn with_object_index(marker: &SketchInputEntity, index: u32) -> SketchInputEntit
 
 #[test]
 fn point_operand_requires_one_profile_locus() {
-    let entity = SketchEntityId::mint("synthetic:test:id#entity").unwrap();
+    let entity = mint::<SketchEntityId>("synthetic:test:id#entity");
     let locus = SketchLocus::Start(entity.clone());
     assert_eq!(unique_locus(std::slice::from_ref(&locus)), Some(locus));
     assert_eq!(unique_locus(&[]), None);
@@ -185,7 +186,7 @@ fn point_operand_requires_one_profile_locus() {
 }
 #[test]
 fn explicit_point_center_binds_one_matching_dimensioned_curve() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let parameter = Parameter {
         display: Some(DimensionDisplay::Diameter),
         ..dimension_parameter(
@@ -211,7 +212,7 @@ fn explicit_point_center_binds_one_matching_dimensioned_curve() {
 
     let mut ambiguous = entities;
     let duplicate = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#duplicate-circle").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#duplicate-circle"),
         circle.sketch.clone(),
         circle.geometry.clone(),
     )
@@ -228,7 +229,7 @@ fn explicit_point_center_binds_one_matching_dimensioned_curve() {
 
 #[test]
 fn circle_dimension_ignores_marker_resolved_to_line() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let line = line_entity(
         "synthetic:test:id#line",
         &sketch,
@@ -315,7 +316,7 @@ fn circle_dimension_ignores_marker_resolved_to_line() {
 
 #[test]
 fn dynamic_point_line_relation_uses_curve_marker_ordinal() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let markers = [
         marker(
             "point-marker",
@@ -389,7 +390,7 @@ fn dynamic_point_line_relation_uses_curve_marker_ordinal() {
 
 #[test]
 fn dynamic_point_line_relation_uses_unique_geometry_after_solver_alias() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = point_entity("synthetic:test:id#point", &sketch, Point2::new(-14.0, 7.0));
     let mut stale_line = line_entity(
         "synthetic:test:id#stale-line",
@@ -440,7 +441,7 @@ fn dynamic_point_line_relation_uses_unique_geometry_after_solver_alias() {
 
 #[test]
 fn dynamic_point_line_relation_uses_unique_complete_roster_line() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = point_entity("synthetic:test:id#point", &sketch, Point2::new(5.0, 1.0))
         .with_native_ref(Some("point-marker".into()));
     let mut line = line_entity(
@@ -462,14 +463,14 @@ fn dynamic_point_line_relation_uses_unique_complete_roster_line() {
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(point.id().clone()),
             second: SketchLocus::Entity(line.id().clone()),
-            parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#parameter"),
         })
     );
 }
 
 #[test]
 fn dynamic_point_line_relation_with_ambiguous_geometry_stays_native() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = point_entity("synthetic:test:id#point", &sketch, Point2::new(-14.0, 7.0));
     let first_line = line_entity(
         "synthetic:test:id#first-line",
@@ -502,7 +503,7 @@ fn dynamic_point_line_relation_with_ambiguous_geometry_stays_native() {
 
 #[test]
 fn solver_point_relation_requires_materialized_positions() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let mut relation = dynamic_relation(FeatureInputRelationFamily::PointPointDistance, [12, 13]);
     for operand in &mut relation.operands {
         operand.kind = FeatureInputOperandKind::Native(NativeOperandTag::TAG_8100);
@@ -517,7 +518,7 @@ fn solver_point_relation_requires_materialized_positions() {
 
 #[test]
 fn point_line_relation_prefers_materialized_point_over_ambiguous_fallback() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let markers = [
         marker(
             "point-marker",
@@ -580,7 +581,7 @@ fn point_line_relation_prefers_materialized_point_over_ambiguous_fallback() {
 
 #[test]
 fn dynamic_line_relation_requires_exact_curve_dimension() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let markers = [
         marker(
             "first-curve-marker",
@@ -633,7 +634,7 @@ fn dynamic_line_relation_requires_exact_curve_dimension() {
         ),
         Some(SketchConstraintDefinitionInput::Distance {
             entities: vec![first_line.id().clone(), second_line.id().clone()],
-            parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#parameter"),
         })
     );
     assert_eq!(
@@ -651,7 +652,7 @@ fn dynamic_line_relation_requires_exact_curve_dimension() {
 
 #[test]
 fn dynamic_point_relation_accepts_model_coordinate_quantization() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let first = point_entity(
         "synthetic:test:id#first-point",
         &sketch,
@@ -703,10 +704,8 @@ fn dynamic_point_relation_accepts_model_coordinate_quantization() {
     );
 
     let definition = SketchConstraintDefinitionInput::DistanceLoci {
-        first: SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first-point").unwrap()),
-        second: SketchLocus::Entity(
-            SketchEntityId::mint("synthetic:test:id#second-point").unwrap(),
-        ),
+        first: SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#first-point")),
+        second: SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#second-point")),
         parameter: parameter.id.clone(),
     };
     assert!(!relation_contradicts_geometry(
@@ -723,7 +722,7 @@ fn dynamic_point_relation_accepts_model_coordinate_quantization() {
 
 #[test]
 fn dynamic_point_distance_disambiguates_marker_scoped_points_by_distance() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let first_marker = with_object_index(
         &marker("first-marker", 0, 10, SketchInputKind::Point, None),
         2,
@@ -791,8 +790,7 @@ fn dynamic_point_distance_disambiguates_marker_scoped_points_by_distance() {
         second_near,
         second_other,
     ];
-    let first_locus =
-        SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first-point").unwrap());
+    let first_locus = SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#first-point"));
     let second_locus = SketchLocus::Entity(second_target.id().clone());
     let relation = dynamic_relation(FeatureInputRelationFamily::PointPointDistance, [2, 3]);
 
@@ -808,7 +806,7 @@ fn dynamic_point_distance_disambiguates_marker_scoped_points_by_distance() {
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: first_locus.clone(),
             second: second_locus.clone(),
-            parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#parameter"),
         })
     );
 
@@ -828,7 +826,7 @@ fn dynamic_point_distance_disambiguates_marker_scoped_points_by_distance() {
         Some(SketchConstraintDefinitionInput::HorizontalDistance {
             first: first_locus.clone(),
             second: second_locus.clone(),
-            parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#parameter"),
         })
     );
 
@@ -848,14 +846,14 @@ fn dynamic_point_distance_disambiguates_marker_scoped_points_by_distance() {
         Some(SketchConstraintDefinitionInput::VerticalDistance {
             first: first_locus,
             second: second_locus,
-            parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#parameter"),
         })
     );
 }
 
 #[test]
 fn dynamic_point_distance_uses_unique_complete_roster() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, position| point_entity(id, &sketch, position);
     let entities = vec![
         point("synthetic:test:id#first", Point2::new(0.0, 0.0)),
@@ -868,8 +866,8 @@ fn dynamic_point_distance_uses_unique_complete_roster() {
     assert_eq!(
         unmarked_definition(&relation, &parameter, &sketch, &entities),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
-            first: SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first").unwrap()),
-            second: SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second").unwrap()),
+            first: SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#first")),
+            second: SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#second")),
             parameter: parameter.id,
         })
     );
@@ -877,7 +875,7 @@ fn dynamic_point_distance_uses_unique_complete_roster() {
 
 #[test]
 fn dynamic_axis_distance_uses_unique_complete_roster() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, position| point_entity(id, &sketch, position);
     let entities = vec![
         point("synthetic:test:id#first", Point2::new(0.0, 0.0)),
@@ -893,8 +891,8 @@ fn dynamic_axis_distance_uses_unique_complete_roster() {
     assert_eq!(
         unmarked_definition(&horizontal, &parameter, &sketch, &entities),
         Some(SketchConstraintDefinitionInput::HorizontalDistance {
-            first: SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first").unwrap()),
-            second: SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second").unwrap()),
+            first: SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#first")),
+            second: SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#second")),
             parameter: parameter.id.clone(),
         })
     );
@@ -919,20 +917,18 @@ fn dynamic_axis_distance_uses_unique_complete_roster() {
             &vertical_entities
         ),
         Some(SketchConstraintDefinitionInput::VerticalDistance {
-            first: SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#vertical-first").unwrap()
-            ),
-            second: SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#vertical-second").unwrap()
-            ),
-            parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            first: SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#vertical-first")),
+            second: SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#vertical-second"
+            )),
+            parameter: mint::<ParameterId>("synthetic:test:id#parameter"),
         })
     );
 }
 
 #[test]
 fn dynamic_point_distance_with_ambiguous_complete_roster_stays_native() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, position| point_entity(id, &sketch, position);
     let entities = vec![
         point("synthetic:test:id#origin", Point2::new(0.0, 0.0)),
@@ -949,7 +945,7 @@ fn dynamic_point_distance_with_ambiguous_complete_roster_stays_native() {
 
 #[test]
 fn dynamic_axis_distance_uses_the_mapped_profile_axis() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let first_marker = with_object_index(
         &marker("first-marker", 0, 10, SketchInputKind::Point, None),
         0,
@@ -1005,7 +1001,7 @@ fn dynamic_axis_distance_uses_the_mapped_profile_axis() {
 
 #[test]
 fn dynamic_point_distance_uses_a_unique_arc_center_carrier() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point_marker = with_object_index(
         &marker("point-marker", 0, 10, SketchInputKind::Point, None),
         0,
@@ -1052,7 +1048,7 @@ fn dynamic_point_distance_uses_a_unique_arc_center_carrier() {
 
 #[test]
 fn dynamic_point_distance_rejects_ambiguous_arc_centers() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point_marker = with_object_index(
         &marker("point-marker", 0, 10, SketchInputKind::Point, None),
         0,
@@ -1110,7 +1106,7 @@ fn dynamic_point_distance_rejects_ambiguous_arc_centers() {
 
 #[test]
 fn dynamic_point_line_relation_disambiguates_marker_scoped_lines_by_distance() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point_marker = marker("point-marker", 0, 10, SketchInputKind::Point, None);
     let mut line_marker = with_object_index(
         &marker("line-marker", 1, 20, SketchInputKind::LineOrCircle, None),
@@ -1150,7 +1146,7 @@ fn dynamic_point_line_relation_disambiguates_marker_scoped_lines_by_distance() {
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(point.id().clone()),
             second: SketchLocus::Entity(alternate_line.id().clone()),
-            parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#parameter"),
         })
     );
 }
@@ -1181,7 +1177,7 @@ fn a_chain_of_linked_markers_is_followed_to_its_end() {
 
 #[test]
 fn dynamic_line_distance_disambiguates_two_marker_scoped_line_sets() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let mut first_marker = marker("first-marker", 0, 10, SketchInputKind::LineOrCircle, None);
     first_marker.links = marker_links(0, &[(0, "first-start"), (1, "first-end")]);
     let mut second_marker = marker("second-marker", 1, 20, SketchInputKind::LineOrCircle, None);
@@ -1245,7 +1241,7 @@ fn dynamic_line_distance_disambiguates_two_marker_scoped_line_sets() {
         ),
         Some(SketchConstraintDefinitionInput::Distance {
             entities: vec![first_alternate.id().clone(), second_line.id().clone()],
-            parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#parameter"),
         })
     );
     assert_eq!(
@@ -1263,7 +1259,7 @@ fn dynamic_line_distance_disambiguates_two_marker_scoped_line_sets() {
 
 #[test]
 fn dynamic_line_distance_uses_unique_complete_roster() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let first = line_entity(
         "synthetic:test:id#first-line",
         &sketch,
@@ -1293,14 +1289,14 @@ fn dynamic_line_distance_uses_unique_complete_roster() {
         ),
         Some(SketchConstraintDefinitionInput::Distance {
             entities: vec![first.id().clone(), second.id().clone()],
-            parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            parameter: mint::<ParameterId>("synthetic:test:id#parameter"),
         })
     );
 }
 
 #[test]
 fn dynamic_line_distance_with_ambiguous_complete_roster_stays_native() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let first = line_entity(
         "synthetic:test:id#first-line",
         &sketch,
@@ -1334,7 +1330,7 @@ fn dynamic_line_distance_with_ambiguous_complete_roster_stays_native() {
 
 #[test]
 fn dynamic_line_distance_does_not_bypass_explicit_operands() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let first = line_entity(
         "synthetic:test:id#first-line",
         &sketch,
@@ -1369,7 +1365,7 @@ fn dynamic_line_distance_does_not_bypass_explicit_operands() {
     assert!(matches!(
         marked_definition(&relation, &length_parameter(2.0), &sketch, &[first, second], std::slice::from_ref(&known_marker), &loci_by_marker),
         Some(SketchConstraintDefinitionInput::Distance { entities, .. })
-            if entities == vec![SketchEntityId::mint("synthetic:test:id#first-line").unwrap(), SketchEntityId::mint("synthetic:test:id#second-line").unwrap()]
+            if entities == vec![mint::<SketchEntityId>("synthetic:test:id#first-line"), mint::<SketchEntityId>("synthetic:test:id#second-line")]
     ));
 }
 
@@ -1379,7 +1375,7 @@ mod repeated_circle_dimensions;
 
 #[test]
 fn authoritative_line_distance_requires_defined_parallel_supports() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let markers = [
         marker("first-marker", 0, 0, SketchInputKind::LineOrCircle, None),
         marker("second-marker", 1, 1, SketchInputKind::LineOrCircle, None),
@@ -1437,7 +1433,7 @@ fn authoritative_line_distance_requires_defined_parallel_supports() {
 
 #[test]
 fn an_angle_between_two_lines_holds_for_either_supplement() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let vertical = line_entity(
         "synthetic:test:id#vertical",
         &sketch,

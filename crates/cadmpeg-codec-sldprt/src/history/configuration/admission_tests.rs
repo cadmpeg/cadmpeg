@@ -8,6 +8,7 @@ use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::SourceObjectAssociation;
+use cadmpeg_test_support::ids::mint;
 
 fn read_configuration(
     name: &str,
@@ -52,7 +53,7 @@ fn carrier_model() -> cadmpeg_ir::CadIr {
         );
     }
     ir.geometry.surfaces.push(Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("synthetic:test:id#polygonal").unwrap(),
+        id: mint::<cadmpeg_ir::ids::SurfaceId>("synthetic:test:id#polygonal"),
         geometry: SurfaceGeometry::Solved(placed),
         source_object: Some(SourceObjectAssociation {
             geometry_role: None,
@@ -83,14 +84,15 @@ fn carrier_model() -> cadmpeg_ir::CadIr {
         });
     }
     ir.geometry.surfaces.push(Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("synthetic:test:id#procedural").unwrap(),
+        id: mint::<cadmpeg_ir::ids::SurfaceId>("synthetic:test:id#procedural"),
         geometry: SurfaceGeometry::Procedural {
-            construction: cadmpeg_ir::ids::ProceduralSurfaceId::mint(
+            construction: mint::<cadmpeg_ir::ids::ProceduralSurfaceId>(
                 "synthetic:test:id#construction",
-            )
-            .unwrap(),
+            ),
             cache: Some(SolvedSurfaceGeometry::Unknown {
-                record: Some(cadmpeg_ir::ids::UnknownId::mint("synthetic:test:id#record").unwrap()),
+                record: Some(mint::<cadmpeg_ir::ids::UnknownId>(
+                    "synthetic:test:id#record",
+                )),
             }),
         },
         source_object: None,
@@ -170,7 +172,7 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
     assert_eq!(
         projection.values[&configuration.id],
         std::collections::BTreeMap::from([(
-            ParameterId::mint("sldprt:model:parameter#feature:0").unwrap(),
+            mint::<ParameterId>("sldprt:model:parameter#feature:0"),
             ParameterValue::Length(cadmpeg_ir::scalar::Length::new(12.0).unwrap()),
         )])
     );
@@ -196,7 +198,7 @@ fn run_parameter_overlay(policy: &DecodePolicy) -> Result<(), CodecError> {
             dependencies: if index == 0 {
                 Vec::new()
             } else {
-                vec![ParameterId::mint("synthetic:test:id#parameter-0").unwrap()]
+                vec![mint::<ParameterId>("synthetic:test:id#parameter-0")]
             },
             properties: std::collections::BTreeMap::from([(
                 cadmpeg_core::nonblank_literal!("property"),
