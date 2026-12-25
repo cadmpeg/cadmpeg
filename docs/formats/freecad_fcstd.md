@@ -578,7 +578,9 @@ when export or import changes object names. A nonnegative index takes precedence
 key. Absence or `-1` denotes no ordinal reference. Both index spellings, when present, are equal.
 Reserved axis records have no nonnegative reference index. One link may own zero, one, or multiple
 cached carriers. Carrier order remains `ExternalGeo` order; each associated carrier belongs to
-that link's single selector. The `Missing` flag marks a carrier whose referenced source is
+that link's single selector. CADIR decision: where the flags set a bit other than bits 0, 1, and 3, the
+source setting `external_geometry_flags` of the entity keeps the stored number. The `Missing` flag
+marks a carrier whose referenced source is
 unavailable. A cached carrier can outlive its live link; its solved geometry remains distinct
 from reference resolution. An empty key with no nonnegative reference index is detached and has
 no link. A short prefix, wrong reserved id, duplicate current link match, or any `GeometryList`
@@ -627,6 +629,13 @@ for two lines, or a line and a circular arc, this constraint is a `Perpendicular
 and a `Coincident` relation of the ends, whose id is the id of the first with `:ends`. The stored `Value`
 angle is the source option `value` of the first. At other points or on other curves the constraint stays
 native. Loss `design.sketch-relation-native` names the fact that a native constraint lacks.
+CADIR decision: a constraint is a typed relation only where its operands have the shapes that the
+relation needs. An equality of other than two lines or two circles or arcs, a radius or a diameter of
+other than a circle or an arc, an angle between curves that are not lines, an orientation of other than
+one line or two points, and a tangency of a point or at the center of a curve stay native with their
+operands and their parameter. A tangency at the center position of a parabola is one at its vertex. It is
+typed where the other operand is a whole curve, and stays native where that is a point too, because a vertex does
+not bound its curve.
 CADIR decision: a missing or malformed `Type` is retained as a native constraint with kind
 `missing_type` or `malformed_type`; a numeric code outside the known family range is retained as
 `unknown_future_constraint`. None of these cases is projected as `Disabled`.
@@ -1632,6 +1641,16 @@ properties are read has a sheet metal operation, or `feature.sheet-metal-not-tra
 The sheet-metal wall, corner relief, and flat pattern are the exceptions: §8 gives their neutral
 operations. A flat pattern that the decoder states is not a member of its Body.
 
+A Draft clone is a `Part::FeaturePython` whose Proxy is class `Clone` of module `draftobjects.clone`.
+`Objects` links the objects it copies, `Scale` is a factor for each axis, and `Shape` holds the
+shape of the one source with the clone's `Placement` in place of the source's. A clone with a
+`PathResource` is a resource of a CAM job (§11, CAM objects) and no design feature. Any other clone
+is a stored feature with a link to its source; the transform of the link is the clone's placement
+after the inverse of the source's. The decoder states the link only where `Objects` links one
+design object, each factor of `Scale` is 1, `Fuse` and `ForceCompound` are false, and the stored
+shape has the face count of the source and its moved vertices. Otherwise the clone is a native
+operation, and `feature.clone-not-transferred` names the cause.
+
 A Draft text outline is a `Part::Part2DObjectPython` object whose `Proxy` property is an
 `App::PropertyPythonObject` with `module` `draftobjects.shapestring` and `class` `ShapeString`.
 The object stores the text in `String`, `FontFile`, `Size`, and `Tracking`, and the filled faces
@@ -1744,6 +1763,20 @@ edge selection in `Base`; `false` uses the edge selection in `Base`. PartDesign 
 carries `FlipDirection` as an `App::PropertyBool` with absent value `false`; a direct `Bool=true`
 reverses the chamfer direction. Part `Fillet` and `Chamfer` do not use these PartDesign carriers;
 their `Base` and `Edges` properties provide the source edge selection and dimensions.
+The rows of `Edges` with the same two values are one set of the feature, in the order of their first
+row. A `Part::Fillet` row with two different radii is a set by itself: `radius1` is at the start of
+the edge's curve and `radius2` at its end, whichever way the faces go along the edge
+(`part_edge_sizes.FCStd`). An `Edges` property that repeats an edge, or that has a value that is not
+positive, states no sets. The feature is then a stored shape, and the decoder emits
+`feature.operand-not-transferred`.
+The first size of a chamfer with two sizes, and the distance of one with a distance and an angle, is
+on the first face of the edge in the order of the shape, for `Part::Chamfer` and for
+`PartDesign::Chamfer` without `FlipDirection`; `FlipDirection` puts it on the other face
+(`part_edge_sizes.FCStd`, `chamfer_sides.FCStd`). A neutral chamfer has it on the face whose loop
+goes along the edge in the edge's own direction. The edges whose first face goes along them against
+that direction are therefore a set of their own, with the opposite `flip`. Where the shape does not
+show the first face of each edge, the set has no `flip`, the native option `fcstd:FlipDirection`
+holds a true flag, and the decoder emits `feature.operand-not-transferred`.
 For a PartDesign chamfer with `ChamferType` index `1` or `2`, a `ProgramVersion` attribute whose
 value begins with `0` inverts the stored `FlipDirection` during restore. The stored value is
 used directly for index `0`, for `ProgramVersion` values beginning with `1`, and when the
@@ -2742,7 +2775,10 @@ center at the pole and the weight of the pole as its radius. The knot index coun
 records, not their multiplicities: in `corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd` the cubic
 of sketch `SplineWeightRelation` stores two knots of multiplicity 4, and the point aligned to knot 1 is at
 the end of the curve. The neutral role `Knot(i)` names the first entry of the neutral knot vector with the
-value of that knot. An index past the stored poles or knots leaves the alignment native.
+value of that knot. CADIR decision: an index past the stored poles or knots, or an
+`InternalAlignmentType` that the decoder does not know, leaves the alignment native. The native relation
+keeps both numbers as the options `alignment_type` and `alignment_index`. The poles that the periodic
+extension appends are not stored poles.
 A declared count or multiplicity sum that disagrees with these relations is malformed.
 A record with no admitted finite planar neutral representation remains native with a loss.
 
@@ -3156,7 +3192,7 @@ Standalone Part revolutions create a new body, PartDesign revolutions join, and 
 subject to the first-feature rule of the extrusion section.
 
 Part and PartDesign fillets distinguish an explicit edge selection from the persisted all-edges
-mode and require a finite positive constant radius. Chamfers retain equal-distance,
+mode and require finite positive radii. Chamfers retain equal-distance,
 two-distance, and distance-angle dimensions plus the persisted reference-side reversal. Their
 linear dimensions must be finite and positive, and their angle must lie strictly between zero and
 180 degrees. An absent selection or invalid dimensional law remains an attributable native

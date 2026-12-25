@@ -803,6 +803,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) jumped: bool,
     pub(crate) native_body_lists: Arc<Vec<V>>,
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    /// The body lists of the hole scopes: the object identifier of the hole, where its list
+    /// starts, and its count.
+    pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
     pub(crate) block_flags: Vec<(u32, usize)>,
     pub(crate) scale_tails: Vec<ScaleTail>,
@@ -947,6 +950,7 @@ pub(crate) struct Snapshot {
     jumped: bool,
     native_body_lists: Arc<Vec<V>>,
     hole_scopes: usize,
+    hole_targets: usize,
     cabinet_tails: usize,
     block_flags: usize,
     scale_tails: usize,
@@ -1027,6 +1031,7 @@ impl<'b> Reader<'b> {
             jumped: false,
             native_body_lists: Arc::default(),
             hole_scopes: Vec::new(),
+            hole_targets: Vec::new(),
             cabinet_tails: Vec::new(),
             block_flags: Vec::new(),
             scale_tails: Vec::new(),
@@ -1149,6 +1154,7 @@ impl<'b> Reader<'b> {
             jumped: self.jumped,
             native_body_lists: self.native_body_lists.clone(),
             hole_scopes: self.hole_scopes.len(),
+            hole_targets: self.hole_targets.len(),
             cabinet_tails: self.cabinet_tails.len(),
             block_flags: self.block_flags.len(),
             scale_tails: self.scale_tails.len(),
@@ -1219,6 +1225,7 @@ impl<'b> Reader<'b> {
         self.jumped = snapshot.jumped;
         self.native_body_lists = snapshot.native_body_lists;
         self.hole_scopes.truncate(snapshot.hole_scopes);
+        self.hole_targets.truncate(snapshot.hole_targets);
         self.positions = snapshot.positions;
         self.profile_inputs.truncate(snapshot.profile_inputs);
         self.pattern_seeds.truncate(snapshot.pattern_seeds);

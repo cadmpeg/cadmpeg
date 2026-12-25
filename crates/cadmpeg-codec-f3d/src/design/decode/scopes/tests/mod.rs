@@ -40,6 +40,7 @@ mod scale;
 mod shell_wall_slots;
 mod surface_offset_groups;
 mod surfaces;
+mod symmetric_boolean_revolve;
 mod thicken;
 mod thread;
 mod thread_class;

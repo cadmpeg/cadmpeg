@@ -256,6 +256,42 @@ sha256 = "801ee5685ef80fa9329e0e21c7f12c6bf917f48942c1a961132b3cdc9451e1d2"
 notes = "Second original TechDraw dimension configuration: 42 mm box length, 11 mm cylinder radius and an asymmetric reference with a stored Y-down cache; no installed template or third-party model."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/part_edge_sizes.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "5fc0cd003ed3096b34552e4c45ca1e453b1bc2857656e835ed8cd19cf0e2e788"
+notes = "Blank-document boxes with a Part fillet of three edges (radii 1 and 3, 3 and 1, and 2) and a Part chamfer of three edges (sizes 1.5 and 2.5 twice, and 2)."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/chamfer_sides.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "922f7c9ed827bae7173feecb6dea227a78c06708b98b5550f83a2051a46e3a00"
+notes = "Blank-document PartDesign box with a two-distance chamfer (1.5 and 2.5) on its four vertical edges, two of which the first face goes along backward."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/draft_clones.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "9cf890579d4f9ad6983a93d25d3f97ad41f54fce826bc3f7f6ae900d69bd3868"
+notes = "Blank-document boxes with three Draft clones: one moved and turned, one with the scale (2, 1, 1), and one of two boxes."
+
+[[file]]
 filename = "f3d/1WireRGBWController.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1573,6 +1609,18 @@ acquisition_date = "2026-11-15"
 license = "CC0-1.0"
 sha256 = "a6055fb7afc89197a294f63bfec8c2c8bad80fe0f3340b107edf313b04591680"
 notes = "CC0 Fusion API save. Join Combine of one target box and three tool boxes, each its own Extrude; each tool partly overlaps the target."
+
+[[file]]
+filename = "f3d/revolve_root_sketch_moved.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "9d9cec8e4e430dc8deb70faef9fc2d24c9521a26103a5833f2f4616943d46d16"
+notes = "CC0 Fusion API save. A Revolve in component B, a 10 mm box at (50, 0, 0) mm, cuts a 4 x 4 mm rectangle of a root Sketch in a full turn about its side y = 2 mm, 919.123 mm³ left. A captured position then moves B to (60, 0, 0) mm."
 
 [[file]]
 filename = "f3d/revolve_two_sides_negative.f3d"

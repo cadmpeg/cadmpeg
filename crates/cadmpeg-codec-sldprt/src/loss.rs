@@ -943,6 +943,10 @@ pub(crate) enum SldprtLossCode {
     /// Features whose object names their bodies and stores feature-local body
     /// identifiers or body paths beside them, read as naming the same bodies.
     DesignBodySelectionAssumed,
+    /// Holes whose object names the bodies that they cut and stores further
+    /// feature-local body identifiers after them. The identifiers stay native
+    /// text: what they name beside those bodies is unread.
+    DesignHoleBodyIdentifiersNative,
     /// Body deletions without a compact mode field that are taken to delete
     /// their selected bodies, as no other field states whether they keep them.
     DesignBodyRetentionAssumed,
@@ -1561,6 +1565,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
+            Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
             Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
@@ -1940,6 +1945,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -2172,6 +2178,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -2908,6 +2915,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.body-selection-assumed",
+                "design.hole-body-identifiers-native",
                 "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",

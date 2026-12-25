@@ -71,7 +71,9 @@ impl Reader<'_> {
         Some(selection)
     }
 
-    fn beside<O: MemberOrder>(
+    /// `bodies`, which the object of the record names, with the text `stored`
+    /// of the bodies that the record also stores as its native text.
+    pub(super) fn beside<O: MemberOrder>(
         &mut self,
         mut bodies: Selection<O>,
         stored: Option<String>,
@@ -111,13 +113,7 @@ impl Reader<'_> {
                 .collect()
         });
         if let Some(bodies) = self.walked_bodies() {
-            let ids = selection.map(|selection| {
-                let ids = selection.local_body_ids.iter().map(u32::to_string);
-                format!(
-                    "sldprt:feature-input:local-body-ids:{}",
-                    ids.collect::<Vec<_>>().join(",")
-                )
-            });
+            let ids = selection.map(|selection| local_ids(&selection.local_body_ids));
             return self.beside(bodies, ids);
         }
         match picks.map(Members::new) {
@@ -125,6 +121,12 @@ impl Reader<'_> {
             _ => self.unread_picks("the bodies"),
         }
     }
+}
+
+/// The text of the feature-local body identifiers `ids`.
+pub(super) fn local_ids(ids: &[u32]) -> String {
+    let ids = ids.iter().map(u32::to_string).collect::<Vec<_>>();
+    format!("sldprt:feature-input:local-body-ids:{}", ids.join(","))
 }
 
 pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {

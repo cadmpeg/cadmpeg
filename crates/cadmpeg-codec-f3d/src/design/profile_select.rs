@@ -1722,7 +1722,9 @@ fn bind_one_extrude_profile_selection_indexed(
                 *profile = ProfileRef::Planar(selected);
             }
         }
-        let needs_cap = match (&*profile, planar_source) {
+        // Whether `profile` holds a region that no whole pieces of the curves of
+        // the complete Sketch bound: it has no neutral region.
+        let unstated = |profile: &ProfileRef| match (profile, planar_source) {
             (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch)) => {
                 regions.iter().any(|region| match region {
                     crate::design::profiles::SketchProfileRegion::Trimmed {
@@ -1741,14 +1743,17 @@ fn bind_one_extrude_profile_selection_indexed(
                     crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
                 })
             }
-            (
-                ProfileRef::Planar(
-                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
-                ),
-                _,
-            ) => !transition_refused,
             _ => false,
         };
+        let mut has_unstated = unstated(profile);
+        let needs_cap = has_unstated
+            || (!transition_refused
+                && matches!(
+                    &*profile,
+                    ProfileRef::Planar(
+                        PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+                    )
+                ));
         if needs_cap && !picks_text {
             if let (Some(sketch), Some(state), Some(offsets)) = (
                 planar_source,
@@ -1798,12 +1803,15 @@ fn bind_one_extrude_profile_selection_indexed(
                         *profile = ProfileRef::Planar(selected);
                         *inferred = true;
                         transition_loss = None;
-                        losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
-                            format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
-                        ));
-                        losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
-                            format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
-                        ));
+                        has_unstated = unstated(profile);
+                        if !has_unstated {
+                            losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
+                                format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
+                            ));
+                            losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
+                                format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
+                            ));
+                        }
                     }
                 }
             }
@@ -1824,6 +1832,7 @@ fn bind_one_extrude_profile_selection_indexed(
             )? {
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
+                has_unstated = unstated(profile);
                 losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
                     format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts (DR-4294).")
                 ));
@@ -1856,7 +1865,7 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        losses.extend(transition_loss);
+        losses.extend(transition_loss.filter(|_| !has_unstated));
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
             let own = own_ring_profile(
                 scope,
@@ -1875,6 +1884,7 @@ fn bind_one_extrude_profile_selection_indexed(
         }
         if let Some(absent) = absent_curves.filter(|_| {
             !absent_curves_read
+                && !has_unstated
                 && matches!(
                     &*profile,
                     ProfileRef::Planar(
@@ -1915,6 +1925,12 @@ fn bind_one_extrude_profile_selection_indexed(
                 && matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))))
             .then(|| {
                 "its stored rings do not close, and the regions of its stored transition contradict them or cannot be compared with them"
+                    .to_owned()
+            })
+        })
+        .or_else(|| {
+            has_unstated.then(|| {
+                "a boundary of the regions read from its selection does not run whole pieces of the curves of the complete Sketch, uses a line no longer than the tolerance, or can be cut by a curve that is not read"
                     .to_owned()
             })
         })
@@ -1979,10 +1995,12 @@ fn bind_one_extrude_profile_selection_indexed(
                 .entry(cadmpeg_core::nonblank_literal!("extrude_to_distance"))
                 .or_insert_with(|| dist.to_string());
         }
-        if !matches!(
-            profile,
-            ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
-        ) {
+        if has_unstated
+            || !matches!(
+                profile,
+                ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+            )
+        {
             resolution.profile_work.discard_island_assumptions();
         }
         resolution.profile_work.finish_selection();

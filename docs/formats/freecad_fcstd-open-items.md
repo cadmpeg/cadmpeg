@@ -271,7 +271,7 @@ that identify the side of the travel.
 
 **Question.** Which bits of the external geometry flags mark defining, frozen, detached, and missing geometry, and which carriers does a link to an edge, a vertex, a face, or another sketch store?
 
-**Known.** The decoder reads bit 0 as defining, bit 1 as frozen, and bit 3 as missing. It keeps each stored carrier with its link, and one link can own several carriers. No sketch under `corpus/` stores external geometry past the two axes, so no stored file confirms the bits or the carriers.
+**Known.** The decoder reads bit 0 as defining, bit 1 as frozen, and bit 3 as missing. It keeps the number where another bit is set. It keeps each stored carrier with its link, and one link can own several carriers. No sketch under `corpus/` stores external geometry past the two axes, so no stored file confirms the bits or the carriers.
 
 **Need.** Saved sketches with external geometry to an edge, a vertex, a face, and another sketch, and one sketch for each flag.
 
@@ -279,7 +279,7 @@ that identify the side of the travel.
 
 **Question.** Which points and curves does a perpendicular constraint at one point of two curves, a tangent constraint at a spline knot, or an angle at a point of two curves hold?
 
-**Known.** A perpendicular constraint between the ends of a line and an arc holds the ends together and puts the line through the arc center. The other forms stay native with `fcstd/design.sketch-relation-native`. A refraction constraint stays the native relation `fcstd:snells_law` with its three operands and its ratio, because no typed relation states a ratio of refractive indices.
+**Known.** A perpendicular constraint between the ends of a line and an arc holds the ends together and puts the line through the arc center. The other forms, and an angle between curves that are not lines, stay native with `fcstd/design.sketch-relation-native`. A refraction constraint stays the native relation `fcstd:snells_law` with its three operands and its ratio, because no typed relation states a ratio of refractive indices.
 
 **Need.** Saved sketches with each form, solved, with three operands where the form has them.
 
@@ -376,6 +376,20 @@ its linked files, at solved positions.
 
 **Note.** These joints remain native and emit `fcstd/feature.joint-distance-unresolved`. The type is in
 the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
+
+---
+
+## CL-4800. Draft clone with a scale, with several sources, or with a fused result
+
+**Question.** Which neutral operation states a Draft clone whose `Scale` is not 1, whose `Objects` links more than one object, or whose `Fuse` or `ForceCompound` is true?
+
+**Known.** In `draft_clones.FCStd`, the clone with `Scale` (2, 1, 1) is twice as long as its source along the source's own X axis, and the clone of two objects is a compound of both. The clone of one object with a `Scale` of 1 is that object at the placement of the clone.
+
+**Need.** Saved clones with `Fuse` and `ForceCompound` true, and one of several sources that have placements of their own and a `Scale`.
+
+**Conflict.** None.
+
+**Note.** These clones remain native and emit `fcstd/feature.clone-not-transferred`.
 
 ---
 
