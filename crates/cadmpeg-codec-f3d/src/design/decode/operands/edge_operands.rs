@@ -606,11 +606,12 @@ mod tests {
             ("Position", vec![7], vec![100, 500, 900], Vec::new()),
             ("Extrude", vec![7], vec![100, 500, 900], Vec::new()),
         ] {
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:stream:design-parameter-scope#500",
                 DesignFeatureKind::native(kind),
                 2,
-            );
+            )
+            .unwrap();
             scope
                 .try_edit(|draft| {
                     draft.byte_offset = 500;

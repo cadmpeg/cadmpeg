@@ -69,11 +69,12 @@ fn bound(
         &members,
         DesignConstructionOperandRole::Other(role),
     )];
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:scope#{SCOPE}"),
         DesignScopePayload::Extrude(None),
         SCOPE,
-    );
+    )
+    .unwrap();
     let mut extrusion = crate::test_support::extrusion::new_body(
         &scope,
         ProfileRef::Planar(PlanarProfileRef::Native(groups[0].id.clone())),

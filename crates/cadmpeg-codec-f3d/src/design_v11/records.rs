@@ -28,8 +28,8 @@ use crate::records::dimension_locus_arenas::{
     DesignDimensionLocusPairs, DesignDimensionNullLocusPairs,
 };
 use crate::records::dimensions::{
-    DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
-    DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,
+    DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionPresentationFrame,
+    DesignDimensionRecipeRecord,
 };
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
@@ -327,7 +327,7 @@ fn scope_needs_move_face_history(scope: &DesignParameterScope) -> bool {
 pub(super) const HISTORIES: &str = "asm_histories";
 
 macro_rules! declare_records {
-    ($($field:ident: $record:ty, |$held:ident| $id:expr;)*) => {
+    ($($field:ident: $record:ty, $loader:ident, |$held:ident| $id:expr;)*) => {
         #[derive(Default)]
         pub(crate) struct Records {
             $(pub(super) $field: Vec<$record>,)*
@@ -353,7 +353,7 @@ macro_rules! declare_records {
                 ctx: &DecodeContext<'_>,
                 namespace: &NativeNamespace,
             ) -> Result<Self, CodecError> {
-                let histories: Vec<AsmHistory> = namespace.arena_as_for_decode(ctx, HISTORIES)?;
+                let histories: Vec<AsmHistory> = crate::native::load_asm_histories(ctx, namespace)?;
                 let body_states = histories
                     .iter()
                     .filter(|history| crate::ids::document_prefix(&history.id).is_empty())
@@ -361,20 +361,21 @@ macro_rules! declare_records {
                     .map(str::to_owned)
                     .collect();
                 let mut records = Self {
-                    $($field: namespace.arena_as_for_decode(ctx, stringify!($field))?,)*
-                    design_parameter_scopes: namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
-                    design_dimension_locus_pairs: namespace
-                        .arena_as_for_decode::<DesignDimensionLocusPair>(
-                            ctx,
-                            "design_dimension_locus_pairs",
-                        )?
-                        .try_into()
-                        .map_err(cadmpeg_ir::NativeConvertError::InvalidCollection)?,
+                    $($field: crate::native::$loader(ctx, namespace)?,)*
+                    design_parameter_scopes: crate::native::load_design_parameter_scopes(ctx, namespace)?,
+                    design_dimension_locus_pairs: crate::native::load_design_dimension_locus_pairs(
+                        ctx,
+                        namespace,
+                    )?
+                    .try_into()
+                    .map_err(cadmpeg_ir::NativeConvertError::InvalidCollection)?,
                     design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs::from_entries(
-                        namespace.arena_as_for_decode(ctx, "design_dimension_null_locus_pairs")?,
+                        crate::native::load_design_dimension_null_locus_pairs(ctx, namespace)?,
                     )?,
-                    design_configurations: namespace
-                        .arena_as_for_decode(ctx, "design_configurations")?,
+                    design_configurations: crate::native::load_design_configurations(
+                        ctx,
+                        namespace,
+                    )?,
                     stored_histories: namespace
                         .arenas()
                         .iter()
@@ -419,49 +420,49 @@ macro_rules! declare_records {
 }
 
 declare_records! {
-    construction_recipes: ConstructionRecipe, |record| &record.id;
-    persistent_design_links: PersistentDesignLink, |record| &record.id;
-    design_feature_timelines: DesignFeatureTimeline, |record| record.id();
-    design_new_components: DesignNewComponent, |record| &record.id;
-    design_timeline_groups: DesignTimelineGroup, |record| &record.id;
-    design_types: SegmentType, |record| record.id();
-    design_parameter_owners: DesignParameterOwner, |record| record.id();
-    design_parameters: DesignParameter, |record| &record.id;
-    design_dimension_annotation_frames: DesignDimensionAnnotationFrame, |record| &record.id;
-    design_dimension_presentation_frames: DesignDimensionPresentationFrame, |record| &record.id;
-    design_construction_operand_groups: DesignConstructionOperandGroup, |record| &record.id;
-    design_face_operands: DesignFaceOperand, |record| &record.id;
-    design_body_recipe_operands: DesignBodyRecipeOperand, |record| &record.id;
-    design_face_source_groups: DesignFaceSourceGroup, |record| &record.id;
-    design_entity_selection_operands: DesignEntitySelectionOperand, |record| &record.id;
-    design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;
-    design_edge_identity_operands: DesignEdgeIdentityOperand, |record| &record.id;
-    design_edge_operands: DesignEdgeOperand, |record| &record.id;
-    design_edge_treatment_vertex_operands: DesignEdgeTreatmentVertexOperand, |record| &record.id;
-    design_fillet_radius_groups: DesignFilletRadiusGroup, |record| &record.id;
-    design_surface_trim_operations: DesignSurfaceTrimOperation, |record| &record.id;
-    design_placement_constructions: DesignPlacementConstruction, |record| &record.id;
-    design_sketch_placements: DesignSketchPlacement, |record| &record.id;
-    sketch_curve_identities: SketchCurveIdentity, |record| &record.id;
-    sketch_points: SketchPoint, |record| &record.id;
-    sketch_texts: SketchText, |record| &record.id;
-    sketch_surfaces: SketchSurface, |record| &record.id;
-    sketch_relations: SketchRelation, |record| &record.id;
-    sketch_derivations: SketchDerivation, |record| &record.id;
-    design_parameter_companions: DesignParameterCompanion, |record| record.id();
-    design_dimension_locus_groups: DesignDimensionLocusGroup, |record| &record.id;
-    design_dimension_recipe_records: DesignDimensionRecipeRecord, |record| &record.id;
-    design_sheet_metal_settings: DesignSheetMetalSettings, |record| record.id();
-    design_body_bindings: DesignBodyBinding, |record| record.id();
-    design_joint_motions: DesignJointMotion, |record| &record.id;
-    design_canvas_images: DesignCanvasImage, |record| &record.id;
-    design_decal_images: DesignDecalImage, |record| &record.id;
-    design_mesh_features: DesignMeshFeature, |record| &record.id;
-    design_inline_meshes: DesignInlineMesh, |record| &record.id;
-    design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
-    design_component_naming_spaces: DesignComponentNamingSpace, |record| &record.id;
-    xref_references: XrefReference, |record| &record.id;
-    body_visibilities: BodyVisibility, |record| record.id();
+    construction_recipes: ConstructionRecipe, load_construction_recipes, |record| &record.id;
+    persistent_design_links: PersistentDesignLink, load_persistent_design_links, |record| &record.id;
+    design_feature_timelines: DesignFeatureTimeline, load_design_feature_timelines, |record| record.id();
+    design_new_components: DesignNewComponent, load_design_new_components, |record| &record.id;
+    design_timeline_groups: DesignTimelineGroup, load_design_timeline_groups, |record| &record.id;
+    design_types: SegmentType, load_design_types, |record| record.id();
+    design_parameter_owners: DesignParameterOwner, load_design_parameter_owners, |record| record.id();
+    design_parameters: DesignParameter, load_design_parameters, |record| &record.id;
+    design_dimension_annotation_frames: DesignDimensionAnnotationFrame, load_design_dimension_annotation_frames, |record| &record.id;
+    design_dimension_presentation_frames: DesignDimensionPresentationFrame, load_design_dimension_presentation_frames, |record| &record.id;
+    design_construction_operand_groups: DesignConstructionOperandGroup, load_design_construction_operand_groups, |record| &record.id;
+    design_face_operands: DesignFaceOperand, load_design_face_operands, |record| &record.id;
+    design_body_recipe_operands: DesignBodyRecipeOperand, load_design_body_recipe_operands, |record| &record.id;
+    design_face_source_groups: DesignFaceSourceGroup, load_design_face_source_groups, |record| &record.id;
+    design_entity_selection_operands: DesignEntitySelectionOperand, load_design_entity_selection_operands, |record| &record.id;
+    design_profile_curve_selections: DesignProfileCurveSelection, load_design_profile_curve_selections, |record| &record.id;
+    design_edge_identity_operands: DesignEdgeIdentityOperand, load_design_edge_identity_operands, |record| &record.id;
+    design_edge_operands: DesignEdgeOperand, load_design_edge_operands, |record| &record.id;
+    design_edge_treatment_vertex_operands: DesignEdgeTreatmentVertexOperand, load_design_edge_treatment_vertex_operands, |record| &record.id;
+    design_fillet_radius_groups: DesignFilletRadiusGroup, load_design_fillet_radius_groups, |record| &record.id;
+    design_surface_trim_operations: DesignSurfaceTrimOperation, load_design_surface_trim_operations, |record| &record.id;
+    design_placement_constructions: DesignPlacementConstruction, load_design_placement_constructions, |record| &record.id;
+    design_sketch_placements: DesignSketchPlacement, load_design_sketch_placements, |record| &record.id;
+    sketch_curve_identities: SketchCurveIdentity, load_sketch_curve_identities, |record| &record.id;
+    sketch_points: SketchPoint, load_sketch_points, |record| &record.id;
+    sketch_texts: SketchText, load_sketch_texts, |record| &record.id;
+    sketch_surfaces: SketchSurface, load_sketch_surfaces, |record| &record.id;
+    sketch_relations: SketchRelation, load_sketch_relations, |record| &record.id;
+    sketch_derivations: SketchDerivation, load_sketch_derivations, |record| &record.id;
+    design_parameter_companions: DesignParameterCompanion, load_design_parameter_companions, |record| record.id();
+    design_dimension_locus_groups: DesignDimensionLocusGroup, load_design_dimension_locus_groups, |record| &record.id;
+    design_dimension_recipe_records: DesignDimensionRecipeRecord, load_design_dimension_recipe_records, |record| &record.id;
+    design_sheet_metal_settings: DesignSheetMetalSettings, load_design_sheet_metal_settings, |record| record.id();
+    design_body_bindings: DesignBodyBinding, load_design_body_bindings, |record| record.id();
+    design_joint_motions: DesignJointMotion, load_design_joint_motions, |record| &record.id;
+    design_canvas_images: DesignCanvasImage, load_design_canvas_images, |record| &record.id;
+    design_decal_images: DesignDecalImage, load_design_decal_images, |record| &record.id;
+    design_mesh_features: DesignMeshFeature, load_design_mesh_features, |record| &record.id;
+    design_inline_meshes: DesignInlineMesh, load_design_inline_meshes, |record| &record.id;
+    design_component_occurrences: DesignComponentOccurrence, load_design_component_occurrences, |record| &record.id;
+    design_component_naming_spaces: DesignComponentNamingSpace, load_design_component_naming_spaces, |record| &record.id;
+    xref_references: XrefReference, load_xref_references, |record| &record.id;
+    body_visibilities: BodyVisibility, load_body_visibilities, |record| record.id();
 }
 
 struct ByDocument<'a, T>(HashMap<&'a str, Vec<&'a [T]>>);
@@ -731,11 +732,12 @@ mod tests {
         state_id: i64,
         previous_state_id: i64,
     ) -> DesignParameterScope {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
             DesignFeatureKind::MoveFace,
             record_index,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(state_id);
@@ -776,11 +778,12 @@ mod tests {
 
         let move_scope = move_face_scope(1, 11, 10);
 
-        let mut combine_scope = DesignParameterScope::empty(
+        let mut combine_scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#2",
             DesignFeatureKind::Combine,
             2,
-        );
+        )
+        .unwrap();
         combine_scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(21);
@@ -813,11 +816,12 @@ mod tests {
             consumed_body_nodes: Vec::new(),
         });
 
-        let mut extrude_scope = DesignParameterScope::empty(
+        let mut extrude_scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#3",
             DesignFeatureKind::Extrude,
             3,
-        );
+        )
+        .unwrap();
         extrude_scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(31);

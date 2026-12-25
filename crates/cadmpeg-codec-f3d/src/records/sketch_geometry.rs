@@ -575,7 +575,7 @@ pub(crate) enum SketchPointRecordForm<T = f64> {
 impl SketchPointRecordForm<f64> {
     #[cfg(test)]
     pub(crate) fn version11(
-        persistent_id: u64,
+        persistent_id: std::num::NonZeroU64,
         closure: SketchPointClosure,
         entity_genesis: Option<u64>,
         depth: f64,
@@ -586,7 +586,7 @@ impl SketchPointRecordForm<f64> {
             padded_paired_reference: false,
             derived_type: false,
             companion_prefix_present_zero: false,
-            persistent_id: std::num::NonZeroU64::new(persistent_id).unwrap(),
+            persistent_id,
             flags: [false; 8],
             closure,
         }
