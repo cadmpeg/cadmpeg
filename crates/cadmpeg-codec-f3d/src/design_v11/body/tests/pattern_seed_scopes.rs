@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The features that the seed records of a pattern name.
+
+use super::*;
+use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::refs::Member;
+
+#[test]
+fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
+    let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
+    seed.try_edit(|draft| draft.history_state_id = Some(3))
+        .unwrap();
+    let id = crate::record_ids::neutral_feature_id(&seed);
+    let holder = crate::record_ids::neutral_feature_id(&circular(false));
+    let groups = || [group(0, 100, &[101], DesignOperandRole::BODIES_A)];
+    let seeds = |scopes: Vec<DesignParameterScope>,
+                 order: &[&cadmpeg_ir::design::ids::FeatureId]| {
+        let mut document = Document::new(scopes)
+            .groups(groups())
+            .entities([entity(101, 40, None)]);
+        if !order.is_empty() {
+            document.ir.design.containers.push(Container::Ordered {
+                name: None,
+                id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
+                kind: OrderedKind::Timeline,
+                members: order
+                    .iter()
+                    .map(|feature| Member::Feature((*feature).clone()))
+                    .collect(),
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            });
+        }
+        let stated = document.stated();
+        assert!(stated.complete());
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("expected a pattern")
+        };
+        pattern.seeds
+    };
+    for order in [vec![], vec![&id, &holder]] {
+        let PatternSeeds::Features { features, .. } =
+            seeds(vec![circular(false), seed.clone()], &order)
+        else {
+            panic!("expected feature seeds")
+        };
+        assert_eq!(
+            picks(&features)[0].target,
+            PickTarget::FeatureResult(id.clone())
+        );
+    }
+    // No scope, and a scope later in the timeline than the pattern.
+    for (scopes, order) in [
+        (vec![circular(false)], vec![]),
+        (vec![circular(false), seed.clone()], vec![&holder, &id]),
+    ] {
+        let PatternSeeds::Faces(faces) = seeds(scopes, &order) else {
+            panic!("expected face seeds")
+        };
+        assert_eq!(names(&faces), [101]);
+    }
+}
+
+#[test]
+fn a_seed_scope_that_is_no_feature_leaves_its_faces_as_seeds_with_a_loss() {
+    let code = F3dLossCode::FeaturePatternFeatureSeedSubstituted;
+    let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
+    seed.try_edit(|draft| draft.history_state_id = Some(3))
+        .unwrap();
+    let mut document = Document::new([circular(false), seed])
+        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)])
+        .entities([entity(101, 40, None)]);
+    assert!(!document.stated().noted(code));
+    document.outside_design = vec![40];
+    let stated = document.stated();
+    assert!(noted_with(&stated, code, "no features of the design"));
+    let FeatureOperation::Pattern(pattern) = stated.operation else {
+        panic!("expected a pattern")
+    };
+    let PatternSeeds::Faces(faces) = &pattern.seeds else {
+        panic!("expected face seeds")
+    };
+    assert_eq!(names(faces), [101]);
+}

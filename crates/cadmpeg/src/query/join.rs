@@ -21,27 +21,50 @@ use super::load::QueryDecodeArgs;
 use super::output::OutputArgs;
 use crate::application::refusal::ApplicationError;
 
+/// How to emit matching rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 enum JoinMode {
+    /// Inner join: one row per matching pair (one-to-many is pair rows).
     #[default]
     Matched,
+    /// Left anti-join: left records with no right match; `right` is null.
     Unmatched,
+    /// Every left record; `right` is an array of matches (possibly empty).
     All,
 }
 
+/// Input selection for `query join`.
 #[derive(Debug, Args)]
 pub(crate) struct JoinArgs {
+    /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: PathBuf,
+    /// Left arena (`<home>.<arena>`, `native.<codec>.<arena>`, or bare
+    /// `<arena>`). Same dotted names as `query counts --json`.
     left_arena: String,
+    /// Right arena. Same spelling as the left arena.
     right_arena: String,
+    /// Dotted path in each left record. Required; there is no default. Equal
+    /// numbers match in any written form, and a text matches no number. A
+    /// path that reaches no value in any record is refused.
     #[arg(long, required = true, value_name = "PATH")]
     left_key: FieldPath,
+    /// Dotted path in each right record, as `--left-key`. Required; there is
+    /// no default.
     #[arg(long, required = true, value_name = "PATH")]
     right_key: FieldPath,
+    /// `matched` (default) is an inner join. `unmatched` is a left
+    /// anti-join. `all` keeps every left record with matching rights as an
+    /// array.
     #[arg(long, value_enum, default_value_t = JoinMode::Matched)]
     mode: JoinMode,
+    /// Join against this second CADIR document or native CAD file. Matching
+    /// is by key value only; local ids are not unique across files.
     #[arg(long, value_name = "FILE")]
     right_file: Option<PathBuf>,
+    /// Treat `--right-file` as this format.
+    ///
+    /// Without this flag, native format detection runs first. An unrecognized
+    /// JSON object is a JSON artifact. The left file uses `--input-format`.
     #[arg(
         long,
         visible_alias = "from-right",
@@ -49,10 +72,14 @@ pub(crate) struct JoinArgs {
         requires = "right_file"
     )]
     input_format_right: Option<ForcedInput>,
+    /// Print the first N output rows (left arena order, then right arena
+    /// order).
     #[arg(long, value_name = "N")]
     head: Option<usize>,
+    /// Record output selection.
     #[command(flatten)]
     output: OutputArgs,
+    /// Native decode selection for the left file, and the limits for both files.
     #[command(flatten)]
     decode: QueryDecodeArgs,
 }
