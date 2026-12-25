@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::Span;
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
 use cadmpeg_ir::topology::Sense;
 
@@ -20,7 +20,7 @@ use super::expression;
 use super::item::body_faces::BodyFaces;
 use super::item::{built_from_value, new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
-use super::sketch::{CurveGeometry, PlannedSketch, NORMAL_TOLERANCE};
+use super::sketch::{CurveGeometry, PlannedSketch, NORMAL_SINE};
 
 use profile::{ProfileLoop, ProfileRegion};
 
@@ -227,9 +227,10 @@ fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'st
             lengths_along_normal: None | Some(Dimension::Literal(_)),
         }) => built_from_value(direction)
             .zip(sketch.origin_plane())
-            .map(|(value, plane)| dot(vector(value.as_raw()), plane.axes()[2]))
-            .filter(|cosine| (cosine.abs() - 1.0).abs() <= NORMAL_TOLERANCE)
-            .map(|cosine| cosine < 0.0),
+            .and_then(|(value, plane)| {
+                parallel::directions(plane.entity().plane_normal()?, *value, NORMAL_SINE)
+            })
+            .map(|sense| sense == Sense::Reversed),
         _ => match extrude.normal_reversal() {
             Some(Dimension::Literal(reversed)) => Some(reversed),
             _ => None,

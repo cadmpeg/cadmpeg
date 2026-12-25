@@ -71,6 +71,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::parameters::Entries;
@@ -107,6 +108,10 @@ use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 /// Distance within which a stored point lies on a plane,
 /// in millimetres per millimetre of the larger coordinate.
 const EPS_SKETCH_INCIDENCE: f64 = 1.0e-9;
+
+/// Largest sine of the angle between the normal of a sketch and that of the
+/// principal plane that supports it.
+const SUPPORT_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 
 /// How far from one the cosine between a cylinder's axis and a sketch normal
 /// may be for the axis to lie along the normal.
@@ -1308,21 +1313,15 @@ fn placement(
 /// Whether `frame`'s plane is the principal plane `entity`: its normal is the
 /// plane's axis, in the axis's sense, and its origin lies on it.
 fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
-    let axis = match entity {
-        PrincipalEntity::XyPlane => 2,
-        PrincipalEntity::XzPlane => 1,
-        PrincipalEntity::YzPlane => 0,
-        _ => return false,
-    };
-    let normal = frame.z_axis.as_raw();
-    let normal = [normal.x, normal.y, normal.z];
     let origin = frame.origin.get();
-    let origin = [origin.x, origin.y, origin.z];
-    let scale = origin
+    let scale = [origin.x, origin.y, origin.z]
         .iter()
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    (normal[axis] - 1.0).abs() <= EPS_SKETCH_INCIDENCE
-        && origin[axis].abs() <= EPS_SKETCH_INCIDENCE * scale
+    entity
+        .plane_distance(origin, frame.z_axis, SUPPORT_NORMAL_SINE)
+        .is_some_and(|(sense, distance)| {
+            sense == Sense::Forward && distance.abs() <= EPS_SKETCH_INCIDENCE * scale
+        })
 }
 
 /// An ordered selection of `picks`, anchored in the feature's input state.

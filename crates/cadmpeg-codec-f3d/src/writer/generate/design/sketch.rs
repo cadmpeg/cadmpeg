@@ -39,8 +39,9 @@ use super::expression;
 use super::parameters::{OwnedParameter, ParameterPlan};
 use cadmpeg_ir::design::units::UnitSymbol;
 
-/// The largest departure of a sketch normal from its origin plane's axis.
-pub(super) const NORMAL_TOLERANCE: f64 = 1e-9;
+/// The largest sine of the angle between a sketch normal and the normal of
+/// its origin plane.
+pub(super) const NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 /// The largest component of a mapped source sketch axis across the Fusion
 /// sketch axis it lies along.
 const AXIS_TOLERANCE: f64 = 1e-9;
@@ -122,11 +123,13 @@ impl OriginPlane {
         }
     }
 
-    /// The plane whose normal is the principal axis `normal` lies along.
-    fn along(normal: [f64; 3]) -> Option<Self> {
-        [Self::Xy, Self::Xz, Self::Yz]
-            .into_iter()
-            .find(|plane| (dot(plane.axes()[2], normal).abs() - 1.0).abs() <= NORMAL_TOLERANCE)
+    /// The plane as an element of the model.
+    pub(super) const fn entity(self) -> PrincipalEntity {
+        match self {
+            Self::Xy => PrincipalEntity::XyPlane,
+            Self::Xz => PrincipalEntity::XzPlane,
+            Self::Yz => PrincipalEntity::YzPlane,
+        }
     }
 }
 
@@ -697,26 +700,26 @@ fn placement<'a>(
         SketchPlane::Block => return Err("is a block definition"),
     };
     let frame = construction.resolved.as_ref().ok_or("states no frame")?;
-    let normal = vector(frame.z_axis.as_raw());
-    let origin = frame.origin.get();
-    let origin = [origin.x, origin.y, origin.z];
+    let (at, normal) = (frame.origin.get(), frame.z_axis);
+    let origin = [at.x, at.y, at.z];
     let picked = picked_plane(target, construction);
     if let Some(Pick::Plane(named)) = picked {
-        let axes = named.axes();
-        if dot(origin, axes[2]).abs() > tolerance
-            || (dot(normal, axes[2]).abs() - 1.0).abs() > NORMAL_TOLERANCE
-        {
-            return Err("lies on no origin plane");
-        }
+        named
+            .entity()
+            .plane_distance(at, normal, NORMAL_SINE)
+            .filter(|(_, distance)| distance.abs() <= tolerance)
+            .ok_or("lies on no origin plane")?;
         return Ok((
             Placement::Origin(named),
             Frame::new(named.axes(), frame, origin),
         ));
     }
-    let base = OriginPlane::along(normal).ok_or(TILTED)?;
-    let offset = dot(origin, base.axes()[2]);
+    let (base, offset) = PrincipalEntity::parallel_plane(at, normal, NORMAL_SINE)
+        .and_then(|(base, _, offset)| Some((OriginPlane::of(base)?, offset)))
+        .ok_or(TILTED)?;
     let free = construction.inputs.is_empty() && construction.after.is_empty();
-    if (free || matches!(picked, Some(Pick::Unread))) && offset.abs() <= tolerance {
+    if (free || matches!(picked, Some(Pick::Unread | Pick::Contained))) && offset.abs() <= tolerance
+    {
         return Ok((
             Placement::Origin(base),
             Frame::new(base.axes(), frame, origin),
@@ -737,6 +740,8 @@ fn placement<'a>(
 
 enum Pick {
     Plane(OriginPlane),
+    /// A plane of the origin of a container, which the container places.
+    Contained,
     Unread,
 }
 
@@ -744,8 +749,8 @@ enum Pick {
 /// `Coincident` pick of a principal plane, or of a datum that is one, or an
 /// unread selection.
 fn picked_plane(target: &CadIr, construction: &Construction<kinds::Frame>) -> Option<Pick> {
-    if let Some(plane) = coincident_origin_plane(&construction.inputs) {
-        return Some(Pick::Plane(plane));
+    if let Some(pick) = coincident_origin_plane(&construction.inputs) {
+        return Some(pick);
     }
     let [input] = construction.inputs.as_slice() else {
         return None;
@@ -760,7 +765,7 @@ fn picked_plane(target: &CadIr, construction: &Construction<kinds::Frame>) -> Op
                         part: None,
                     },
                 ..
-            }] => datum_plane(target, feature).map(Pick::Plane),
+            }] => datum_plane(target, feature),
             _ => None,
         },
         Picks::Rule { .. } => None,
@@ -768,12 +773,17 @@ fn picked_plane(target: &CadIr, construction: &Construction<kinds::Frame>) -> Op
 }
 
 /// The origin plane that the one input of a plane or frame coincides with.
-fn coincident_origin_plane(inputs: &[ConstructionInput]) -> Option<OriginPlane> {
+fn coincident_origin_plane(inputs: &[ConstructionInput]) -> Option<Pick> {
     let [input] = inputs else {
         return None;
     };
     picks(input)?;
-    OriginPlane::of(input.principal()?.0)
+    let (entity, container) = input.principal()?;
+    let plane = OriginPlane::of(entity)?;
+    Some(match container {
+        Some(_) => Pick::Contained,
+        None => Pick::Plane(plane),
+    })
 }
 
 fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selection::Ordered>> {
@@ -788,7 +798,7 @@ fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selecti
 }
 
 /// The origin plane that a datum plane feature coincides with.
-fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<OriginPlane> {
+fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<Pick> {
     let datum = target.design.features.iter().find(|f| &f.id == feature)?;
     if datum.unstated.is_some() {
         return None;

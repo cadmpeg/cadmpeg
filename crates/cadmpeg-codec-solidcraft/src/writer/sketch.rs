@@ -5,6 +5,7 @@ mod offset;
 mod pattern;
 
 use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
@@ -1456,22 +1457,13 @@ fn principal_plane(
     }
 }
 
+/// The origin plane of [`principal_plane`], with its frame.
 fn principal_origin_plane(
     plane: &cadmpeg_ir::design::construction::Construction<
         cadmpeg_ir::design::construction::kinds::Frame,
     >,
-) -> Option<Value> {
-    let name = match principal_plane(plane)? {
-        PrincipalEntity::XyPlane => "XY",
-        PrincipalEntity::XzPlane => "XZ",
-        PrincipalEntity::YzPlane => "YZ",
-        PrincipalEntity::XAxis
-        | PrincipalEntity::YAxis
-        | PrincipalEntity::ZAxis
-        | PrincipalEntity::Origin
-        | PrincipalEntity::Frame => return None,
-    };
-    Some(json!({"type": "origin", "name": name}))
+) -> Option<super::planes::LoweredPlane> {
+    super::planes::origin_plane(principal_plane(plane)?).ok()
 }
 
 pub(super) fn sketch_plane_frame(
@@ -1487,17 +1479,19 @@ pub(super) fn sketch_plane_frame(
             [normal.x, normal.y, normal.z],
         ));
     }
-    let normal = match principal_plane(plane)? {
-        PrincipalEntity::XyPlane => [0.0, 0.0, 1.0],
-        PrincipalEntity::XzPlane => [0.0, 1.0, 0.0],
-        PrincipalEntity::YzPlane => [1.0, 0.0, 0.0],
-        PrincipalEntity::XAxis
-        | PrincipalEntity::YAxis
-        | PrincipalEntity::ZAxis
-        | PrincipalEntity::Origin
-        | PrincipalEntity::Frame => return None,
-    };
-    Some(([0.0, 0.0, 0.0], normal))
+    let origin = principal_origin_plane(plane)?.frame;
+    Some((origin.origin, origin.normal))
+}
+
+/// Whether the sketch frame `frame` is that of the live plane `live`. A sketch
+/// on a live plane takes its axes from the plane.
+fn has_frame(live: &super::lower::PlaneFrame, frame: &FrameValue) -> bool {
+    let origin = frame.origin.get();
+    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+    let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
+    agrees(live.origin, [origin.x, origin.y, origin.z])
+        && agrees(live.x_axis, [x.x, x.y, x.z])
+        && agrees(live.normal, [z.x, z.y, z.z])
 }
 
 pub(super) fn record(
@@ -1526,7 +1520,12 @@ pub(super) fn record(
     let SketchPlane::Placed(plane) = &sketch.plane else {
         return Err(refuse("has no plane"));
     };
-    let mut plane_ref = None;
+    let mut plane_ref = principal_origin_plane(plane)
+        .filter(|origin| {
+            let resolved = plane.resolved.as_ref();
+            resolved.is_none_or(|frame| has_frame(&origin.frame, frame))
+        })
+        .map(|origin| origin.plane);
     if let Some(frame) = plane.resolved.as_ref() {
         for input in &plane.inputs {
             if let Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) =
@@ -1538,23 +1537,22 @@ pub(super) fn record(
                             feature, ..
                         } = &pick.target
                         {
-                            if let Some(target) = lineage.datum_planes.get(feature) {
-                                let origin = frame.origin.get();
-                                let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-                                let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
-                                let matching =
+                            plane_ref = lineage
+                                .datum_planes
+                                .get(feature)
+                                .filter(|_| {
                                     lineage
                                         .datum_plane_frames
                                         .get(feature)
-                                        .is_some_and(|datum| {
-                                            agrees(datum.origin, [origin.x, origin.y, origin.z])
-                                                && agrees(datum.x_axis, [x.x, x.y, x.z])
-                                                && agrees(datum.normal, [z.x, z.y, z.z])
-                                        });
-                                if matching {
-                                    plane_ref =
-                                        Some(json!({"type": "construction", "feature": target}));
-                                }
+                                        .is_some_and(|datum| has_frame(datum, frame))
+                                })
+                                .map(|target| json!({"type": "construction", "feature": target}));
+                            if plane_ref.is_none() {
+                                lineage.losses.borrow_mut().push(
+                                    crate::loss::SolidcraftLossCode::WriterSketchPlaneBaked.note(
+                                        format!("sketch {id} keeps its stored plane; the link to the plane {feature} is not written"),
+                                    ),
+                                );
                             }
                         } else if matches!(
                             pick.target,
@@ -1573,9 +1571,8 @@ pub(super) fn record(
                 }
             }
         }
-    } else {
-        plane_ref =
-            Some(principal_origin_plane(plane).ok_or_else(|| refuse("has an unresolved plane"))?);
+    } else if plane_ref.is_none() {
+        return Err(refuse("has an unresolved plane"));
     }
     let mut points = Points(vec![[0.0, 0.0]], BTreeMap::new());
     let mut curves = Vec::new();
@@ -2015,6 +2012,59 @@ mod tests {
         }];
         let value = write_sketch(&ir, "Sketch").unwrap();
         assert_eq!(value["plane"], json!({"type": "origin", "name": "XY"}));
+    }
+
+    #[test]
+    fn a_solved_frame_keeps_a_named_plane_live_where_the_axes_agree() {
+        use cadmpeg_ir::design::construction::{ConstructionInput, FrameValue};
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+
+        let place = |target: PickTarget, frame: FrameValue| {
+            let mut ir = line_sketch(vec![design::line([0.0, 0.0], [1.0, 0.0])]);
+            let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+                panic!("placed sketch");
+            };
+            plane.resolved = Some(frame);
+            plane.inputs = vec![ConstructionInput::coincident(design::picked(target))];
+            let lineage = super::super::lower::Lineage::default();
+            let (value, _) = record(
+                &SketchSource::new(&ir),
+                &design::sketch_id("Sketch"),
+                1,
+                "Sketch",
+                false,
+                false,
+                &lineage,
+            )
+            .unwrap();
+            let losses = lineage.losses.into_inner();
+            (value["plane"].clone(), losses.len())
+        };
+        let xz = || PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        };
+        let solved = design::frame(UnitVector3::Y_AXIS);
+        assert_eq!(
+            place(xz(), solved.clone()),
+            (json!({"type": "origin", "name": "XZ"}), 0)
+        );
+        let turned = FrameValue {
+            x_axis: solved.y_axis,
+            y_axis: solved.x_axis.negated(),
+            ..solved.clone()
+        };
+        let (plane, losses) = place(xz(), turned);
+        assert_eq!((&plane["type"], losses), (&json!("custom"), 0));
+
+        let unwritten = PickTarget::Datum {
+            feature: design::feature_id("Plane"),
+            part: None,
+        };
+        let (plane, losses) = place(unwritten, solved);
+        assert_eq!((&plane["type"], losses), (&json!("custom"), 1));
     }
 
     #[test]
