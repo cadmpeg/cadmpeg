@@ -5,7 +5,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::selection::{Picked, Picks};
 
 use super::*;
 use crate::design_v11::classes;
@@ -215,7 +215,7 @@ fn a_boolean_picks_its_own_body_and_the_result_of_the_body_it_absorbs() {
             Some(
                 selections::named(
                     Anchor::Input,
-                    vec![selections::picked(PickTarget::ContainerResult(body()))]
+                    vec![Picked::new(PickTarget::ContainerResult(body()))]
                 )
                 .unwrap()
             )

@@ -2,10 +2,11 @@
 //! Record content comparison and compacted tail records for revision checks.
 
 use super::archive::HistoricalRecordArchive;
-use super::fast_map::{FastBuildHasher, FastMap, SlotHasher};
+use super::fast_map::FastMap;
 use cadmpeg_asm::history::content::payload;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::index::{FastBuildHasher, IdentityHasher};
 use std::hash::Hasher;
 
 pub(crate) struct TailRecord {
@@ -143,7 +144,7 @@ fn same_tail_content(before: &Record, after: &Record) -> bool {
     before.name == after.name && tail_fields(before) == tail_fields(after)
 }
 
-fn hash_f64(hasher: &mut SlotHasher, value: f64) -> Option<()> {
+fn hash_f64(hasher: &mut IdentityHasher, value: f64) -> Option<()> {
     if value.is_nan() {
         return None;
     }
@@ -175,7 +176,7 @@ fn tail_has_nan(tokens: &[Token]) -> bool {
 }
 
 fn tail_content_hash(record: &Record) -> Option<u64> {
-    let mut hasher = SlotHasher::default();
+    let mut hasher = IdentityHasher::default();
     hasher.write(record.name.as_bytes());
     let tokens = tail_fields(record);
     hasher.write_usize(tokens.len());

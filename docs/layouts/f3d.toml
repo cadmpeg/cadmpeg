@@ -11108,7 +11108,7 @@ anchor = "the u64 record index of a Sketch text entity"
 name = "sketch_profile_region_member"
 kind = "byte"
 section = "3.1"
-anchor = "Each member is 40 bytes: u32 kind `2` or `3`, the nonzero u32 primary persistent Sketch-curve identity, a zero u32, the u32 secondary persistent Sketch-curve identity, a second zero u32, three incidence values, and two zero u32 values."
+anchor = "A member is 40 bytes: u32 kind `0`, `2`, or `3`, the nonzero u32 primary persistent Sketch-curve identity, a zero u32, the u32 secondary persistent Sketch-curve identity, a second zero u32, three incidence values, and two zero u32 values."
 size = 40
 note = "The member repeats within each selected region. Region and member counts and the later-region marker are outside this fixed member frame."
 
@@ -11117,7 +11117,7 @@ name = "kind"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "u32 kind `2` or `3`"
+anchor = "u32 kind `0`, `2`, or `3`"
 
 [[record.field]]
 name = "curve_primary_id"
@@ -11160,6 +11160,56 @@ offset = 32
 type = "u32[2]"
 source = "spec"
 anchor = "two zero u32 values"
+
+[[record]]
+name = "sketch_profile_short_region_member"
+kind = "byte"
+section = "3.1"
+anchor = "A member of kind `0` can also be 32 bytes, without the two last zero u32 values."
+size = 32
+note = "The fields have the offsets of the 40-byte member. The kind is `0`."
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 kind `0`, `2`, or `3`"
+
+[[record.field]]
+name = "curve_primary_id"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the nonzero u32 primary persistent Sketch-curve identity"
+
+[[record.field]]
+name = "zero_word_after_primary"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "a zero u32"
+
+[[record.field]]
+name = "curve_secondary_id"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "the u32 secondary persistent Sketch-curve identity"
+
+[[record.field]]
+name = "zero_word_after_secondary"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "a second zero u32"
+
+[[record.field]]
+name = "incidence_words"
+offset = 20
+type = "u32[3]"
+source = "spec"
+anchor = "three incidence values"
 
 [[record]]
 name = "base_feature_class_377_prefix"

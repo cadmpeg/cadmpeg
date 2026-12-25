@@ -15,6 +15,7 @@ use crate::layout::sketch_item_dimension_frame_angular as angular_measurement;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
 use crate::layout::sketch_item_dimension_frame_radial as radial_measurement;
 use crate::layout::sketch_item_dimension_frame_text as text_frame;
+use crate::records::feature::scope_layout::sole;
 use crate::records::{
     dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
@@ -2566,7 +2567,7 @@ fn unique_point_class_dimension_definition(
         measure::points(planar_shapes(entities, sketch)),
         linear_tolerance,
     );
-    let (first, second) = measure::only_item(measure::unordered_pairs(places.iter()).filter(
+    let (first, second) = sole(measure::unordered_pairs(places.iter()).filter(
         |(first, second)| {
             linear_measurement_matches((second.1 - first.1).norm(), expected, linear_tolerance)
         },

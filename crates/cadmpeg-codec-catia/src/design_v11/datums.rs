@@ -13,7 +13,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::surface::CurveDefinition;
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, PrincipalEntity};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, PrincipalEntity};
 
 use super::placements::{principal, Placed};
 use super::selections::{self, Reach};
@@ -31,7 +31,7 @@ pub(super) fn datum(element: DatumElement, native_options: NativeOptions) -> Fea
 /// An origin plane's construction: one `Coincident` input on the matching
 /// principal plane.
 pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, CodecError> {
-    let pick = selections::picked(PickTarget::Principal {
+    let pick = Picked::new(PickTarget::Principal {
         entity: match plane {
             PrincipalPlane::Xy => PrincipalEntity::XyPlane,
             PrincipalPlane::Yz => PrincipalEntity::YzPlane,

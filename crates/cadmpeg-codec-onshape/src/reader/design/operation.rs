@@ -24,7 +24,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LimitOffset, NativeOptions, SolidOutput, SymmetricMeasure,
     Targets, ThinWall,
 };
-use cadmpeg_ir::design::selection::{Anchor, PickTarget};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -50,7 +50,7 @@ mod solid;
 mod split;
 mod surface;
 
-use picks::{pick, selection};
+use picks::selection;
 
 /// The side assumption a one-side split makes, or `None` when the split
 /// keeps both sides.
@@ -205,7 +205,7 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         if !context.preceding.contains(*sketch) {
             return Err("the thin profile's sketch does not precede it in the timeline".into());
         }
-        picks.push(pick(PickTarget::SketchEntity(entity.clone())));
+        picks.push(Picked::new(PickTarget::SketchEntity(entity.clone())));
     }
     let boolean = match &thin.boolean {
         Some(op) => Boolean::Apply {
@@ -1160,9 +1160,9 @@ fn axis_construction(axis: &Axis) -> Reading<Construction<kinds::Axis>> {
         .ok_or("the revolve axis is degenerate")?;
     let mut inputs = Vec::new();
     if let Some((_, line)) = &axis.line {
-        inputs.push(ConstructionInput::coincident(selection(vec![pick(
-            PickTarget::SketchEntity(line.clone()),
-        )])?));
+        inputs.push(ConstructionInput::coincident(selection(vec![
+            Picked::new(PickTarget::SketchEntity(line.clone())),
+        ])?));
     }
     Ok(Construction::new(
         inputs,
@@ -1260,7 +1260,7 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
     let (profile, path) = if let Some(helix) = helix::swept_path(source, context)? {
         (
             features::profile(source.record, "profiles", context.topology)?,
-            selection(vec![pick(PickTarget::FeatureResult(helix))])?,
+            selection(vec![Picked::new(PickTarget::FeatureResult(helix))])?,
         )
     } else {
         let (profile, mut path) =
