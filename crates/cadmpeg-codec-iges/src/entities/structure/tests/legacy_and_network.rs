@@ -1,7 +1,7 @@
 use crate::directory::DirectoryEntry;
 use crate::directory::SourceStatus;
-use crate::entities::structure::network_connectivity_valid;
 use crate::entities::structure::subfigure_definition_directory_fields_valid;
+use crate::entities::structure::subfigures::network_connectivity_valid;
 use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_drawing_and_trimming::{

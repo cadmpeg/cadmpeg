@@ -58,6 +58,13 @@ pub(crate) struct DesignCircularPatternConstruction {
     pub(crate) axis_record_index: u32,
     /// Referenced persistent selection operand.
     pub(crate) selection_record_index: u32,
+    /// The entity that the selection operand names by its persistent identity.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_entity"
+    )]
+    pub(crate) axis_entity: Option<DesignPatternAxisEntity>,
     /// Byte offset of the `u8 1` separator of a 130-byte axis record.
     #[serde(
         default,
@@ -81,6 +88,49 @@ pub(crate) struct DesignCircularPatternConstruction {
         deserialize_with = "deserialize_circular_suppressed"
     )]
     pub(crate) suppressed: Option<Located<Vec<u32>>>,
+}
+
+/// The entity that a selection operand names by its persistent identity: an
+/// origin axis, a work axis, or a curve of a sketch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignPatternAxisEntity {
+    /// Identity of the axis, or of the sketch that owns `curve`.
+    pub(crate) identity: Located<u64>,
+    /// Primary persistent identity of the sketch curve.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_curve"
+    )]
+    pub(crate) curve: Option<Located<u64>>,
+    /// Secondary persistent identity of the sketch curve, where it is nonzero.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_curve_secondary"
+    )]
+    pub(crate) curve_secondary: Option<Located<u64>>,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_axis_curve, Located<u64>, "curve");
+cadmpeg_core::named_optional_field!(
+    deserialize_axis_curve_secondary,
+    Located<u64>,
+    "curve_secondary"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_axis_entity,
+    DesignPatternAxisEntity,
+    "axis_entity"
+);
+
+impl DesignCircularPatternConstruction {
+    /// The selection operand of an axis record that stores the axis line.
+    pub(crate) fn axis_selection(&self) -> Option<u32> {
+        matches!(self.axis, DesignCircularPatternAxis::Inline { .. })
+            .then_some(self.selection_record_index)
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_symmetric, Located<bool>, "symmetric");
@@ -120,8 +170,15 @@ impl DesignPlane {
 
 /// Entity kind of a circular-pattern axis that a face of revolution supplies.
 pub(crate) const AXIS_OF_FACE: u32 = 6;
+/// Entity kind of a circular-pattern axis that an origin axis or a work axis
+/// supplies.
+pub(crate) const AXIS_ENTITY: u32 = 7;
+/// Entity kind of a circular-pattern axis that a linear edge supplies.
+pub(crate) const AXIS_ALONG_LINEAR_EDGE: u32 = 8;
 /// Entity kind of a circular-pattern axis that a circular edge supplies.
 pub(crate) const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
+/// Entity kind of a circular-pattern axis that a sketch line supplies.
+pub(crate) const AXIS_ALONG_SKETCH_LINE: u32 = 10;
 /// Entity kind of a circular-pattern axis that a sketch circle or arc supplies.
 pub(crate) const AXIS_OF_CIRCULAR_SKETCH_CURVE: u32 = 11;
 

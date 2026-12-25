@@ -204,3 +204,19 @@ fn numbers_are_blanked_and_other_values_stay_unchecked() {
         );
     }
 }
+
+#[test]
+fn sections_in_descending_order_are_scrubbed() {
+    let (original, bytes, report) = scrubbed_set(65001, b"Name\0\0\0\0", |stream| {
+        let section = stream[48..96].to_vec();
+        stream[24..28].copy_from_slice(&2_u32.to_le_bytes());
+        stream[44..48].copy_from_slice(&116_u32.to_le_bytes());
+        stream[48..64].copy_from_slice(&USER_DEFINED_PROPERTIES);
+        stream[64..68].copy_from_slice(&68_u32.to_le_bytes());
+        stream[68..116].copy_from_slice(&section);
+        stream[116..164].copy_from_slice(&section);
+    });
+    assert_ne!(bytes, original);
+    assert_eq!(report.changed.len(), 2);
+    assert!(!bytes.windows(4).any(|window| window == b"Name"));
+}
