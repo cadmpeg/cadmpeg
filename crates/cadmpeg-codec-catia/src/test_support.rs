@@ -104,33 +104,39 @@ pub(crate) struct IdentifiedRecord<'a, T> {
     pub(crate) value: &'a T,
 }
 
-/// Asserts that storing `record` into `arena_name` refuses a retained-byte
-/// limit one byte below `json_len`.
+/// Asserts that storing `record` as the only entry of `arena_name` retains
+/// exactly its JSON length: that limit admits it and one byte less refuses it.
 #[track_caller]
-pub(crate) fn assert_retained_limit_refuses<T: serde::Serialize>(
+pub(crate) fn assert_retained_limit_is_json_length<T: serde::Serialize>(
+    arena_name: &str,
+    record: &T,
+) {
+    let json_len = cadmpeg_core::serde_erase::json::to_vec(record)
+        .expect("record JSON")
+        .len();
+    assert_retained_limit_is(arena_name, record, json_len);
+}
+
+/// Asserts that storing `record` as the only entry of `arena_name` retains
+/// `json_len` bytes: that limit admits it and one byte less refuses it.
+#[track_caller]
+pub(crate) fn assert_retained_limit_is<T: serde::Serialize>(
     arena_name: &str,
     record: &T,
     json_len: usize,
 ) {
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(record))
-    });
+    let json_len = u64::try_from(json_len).expect("small JSON");
+    let store = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
+        cadmpeg_ir::NativeNamespace::default().set_arena(
+            ctx,
+            arena_name,
+            std::slice::from_ref(record),
+        )
+    };
+    let refused = with_retained_limit(json_len - 1, store);
     let error = refused.expect_err("record exceeds retained-byte limit");
     assert!(error.to_string().contains("RetainedBytes"), "{error}");
-}
-
-/// Stores `record` as the only entry of `arena_name` under `ctx`.
-#[track_caller]
-pub(crate) fn store_record<T: serde::Serialize>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    arena_name: &str,
-    record: &T,
-) {
-    cadmpeg_ir::NativeNamespace::default()
-        .set_arena(ctx, arena_name, std::slice::from_ref(record))
-        .expect("store the native arena");
+    with_retained_limit(json_len, store).expect("store the native arena");
 }
 
 /// Decodes a standard part with the main stream `stream` and checks that it

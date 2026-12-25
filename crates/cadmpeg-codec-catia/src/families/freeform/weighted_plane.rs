@@ -64,10 +64,11 @@ pub(super) fn project_curve(
 mod tests {
     use super::lift_plane_pcurve;
     use crate::nurbs::LaneRefusals;
+    use crate::test_support::test_geometry::line_pcurve;
     use cadmpeg_ir::eval::{decode::nurbs_curve_point_at, nurbs_pcurve_uv};
     use cadmpeg_ir::geometry::{
         analytic::PlaneSurface,
-        pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs},
+        pcurve::{PcurveGeometry, PcurveNurbs},
     };
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -173,10 +174,7 @@ mod tests {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .expect("plane frame");
-        let pcurve = PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
-                .expect("parameter line"),
-        );
+        let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
         let mut refusal = LaneRefusals::new();
         assert!(lift_plane_pcurve(&pcurve, &plane, &mut refusal).is_none());
         assert_eq!(refusal.note_count(), 0);

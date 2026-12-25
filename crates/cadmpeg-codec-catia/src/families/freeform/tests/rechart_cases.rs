@@ -6,6 +6,7 @@ use super::{
     solve_planar_chart_rechart, with_admission, AnnotationBuilder, CadIr, ConsolidatedCarrierChart,
     PcurveGeometry, Point2, Point3, SolvedSurfaceGeometry, SurfaceGeometry, Vector3,
 };
+use crate::test_support::test_geometry::{cone_surface, line_pcurve, plane};
 
 #[test]
 fn planar_rechart_recovers_a_foreign_consolidated_chart() {
@@ -380,18 +381,11 @@ fn freeform_fallback_retains_range_origin_cylinder_carriers() {
 
 #[test]
 fn large_planar_sites_recover_the_identity_chart() {
-    use cadmpeg_ir::{
-        geometry::{analytic::PlaneSurface, SolvedSurfaceGeometry, SurfaceGeometry},
-        math::{Point3, Vector3},
-    };
-    let target = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0., 0., 0.),
-            Vector3::new(0., 0., 1.),
-            Vector3::new(1., 0., 0.),
-        )
-        .expect("orthonormal target plane"),
-    ));
+    let target = plane(
+        Point3::new(0., 0., 0.),
+        Vector3::new(0., 0., 1.),
+        Vector3::new(1., 0., 0.),
+    );
     for (a, origin) in [(1., 0.), (1e200, 0.), (1., 1e10)] {
         let sites = [
             [origin + a, origin],
@@ -413,24 +407,15 @@ fn large_planar_sites_recover_the_identity_chart() {
 /// its unit circle at t = 1.
 fn overflowing_cone_lift() -> (SurfaceGeometry, PcurveGeometry) {
     (
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-                1.0,
-                1.5,
-            )
-            .expect("valid ConeSurface fixture"),
-        )),
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 1.0e308),
-                Point2::new(0.0, -1.0e308),
-            )
-            .expect("valid LinePcurve fixture"),
+        cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+            1.5,
         ),
+        line_pcurve(Point2::new(0.0, 1.0e308), Point2::new(0.0, -1.0e308)),
     )
 }
 
