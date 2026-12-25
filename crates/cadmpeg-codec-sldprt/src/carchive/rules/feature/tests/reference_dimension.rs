@@ -211,11 +211,11 @@ fn a_reference_dimension_without_a_second_direction_keeps_its_eleven_bytes() {
 
 #[test]
 fn a_reference_dimension_body_without_a_frame_stops() {
+    const FLAG_AT: usize = 12 + 17;
+    const SCALE_AT: usize = FLAG_AT + 1 + 12 * 8;
     let mut tail = vec![0, 1];
     tail.extend([0; 9]);
     let intact = general_body(&tail);
-    const FLAG_AT: usize = 12 + 17;
-    const SCALE_AT: usize = FLAG_AT + 1 + 12 * 8;
     let mut other_flag = intact.clone();
     other_flag[FLAG_AT] = 2;
     let mut other_scale = intact;

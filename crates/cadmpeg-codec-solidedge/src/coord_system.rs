@@ -345,8 +345,10 @@ mod tests {
             bytes: &raw,
         };
         let resolved = frame(&object).unwrap().resolved.unwrap();
-        let mut tolerances = cadmpeg_ir::units::Tolerances::default();
-        tolerances.angular = cadmpeg_ir::scalar::PositiveAngle::new(1.0e-11).unwrap();
+        let tolerances = cadmpeg_ir::units::Tolerances {
+            angular: cadmpeg_ir::scalar::PositiveAngle::new(1.0e-11).unwrap(),
+            ..Default::default()
+        };
         assert!(resolved.is_orthonormal(&tolerances));
     }
 }

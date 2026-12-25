@@ -38,7 +38,6 @@ fn not_finite() -> XformError {
     XformError::Unread("the op stack is not finite".to_owned())
 }
 
-/// `left · right`.
 fn compose(left: Transform, right: Transform) -> Result<Transform, XformError> {
     left.compose(right).map_err(|_| not_finite())
 }
