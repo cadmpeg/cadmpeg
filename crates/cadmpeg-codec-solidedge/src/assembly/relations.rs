@@ -31,6 +31,7 @@ use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, InputReference, InputRole, PlaneValue,
     Relation as ConstructionRelation, Subject,
 };
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
@@ -1220,7 +1221,7 @@ pub(super) fn project(
                 ir.design.features.push(Feature {
                     id,
                     name: None,
-                    suppressed: None,
+                    suppressed: relation.record.suppressed.map(Dimension::Literal),
                     definition: FeatureDefinition {
                         operation: FeatureOperation::Joint(Box::new(typed_joint(typed)?)),
                         assembly: None,
@@ -1318,14 +1319,11 @@ pub(super) fn project(
             Ok(container) => {
                 ir.design
                     .containers
-                    .push(cadmpeg_ir::design::container::Container::Ordered {
+                    .push(cadmpeg_ir::design::container::Container::Unordered {
                         id: container.clone(),
                         name: None,
-                        kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
+                        kind: cadmpeg_ir::design::container::UnorderedKind::Group,
                         members: roots,
-                        folders: Vec::new(),
-                        rollback: None,
-                        placement: None,
                     });
                 ir.design.scope_entry(root).roots.push(container);
             }
