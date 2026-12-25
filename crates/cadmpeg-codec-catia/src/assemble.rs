@@ -719,6 +719,66 @@ pub(crate) fn source_meta(
             format_args!("{}", preview.components),
         )?;
     }
+    if let Some(summary) = &scan.summary {
+        if let Some(version) = &summary.last_save_version {
+            resource::source_attribute(
+                &mut attributes,
+                format_args!("last_save_version"),
+                format_args!("{}", version.summary()),
+            )?;
+        }
+        if let Some(first) = &summary.first_streamed {
+            resource::source_attribute(
+                &mut attributes,
+                format_args!("first_streamed_version"),
+                format_args!("{}", first.summary()),
+            )?;
+            if let crate::container::property_sets::SaveVersion::Tagged { build_date, .. } = first {
+                if !build_date.is_empty() {
+                    resource::source_attribute(
+                        &mut attributes,
+                        format_args!("first_streamed_build_date"),
+                        format_args!("{build_date}"),
+                    )?;
+                }
+            }
+        }
+        if let Some(minimal) = &summary.minimal_version_to_read {
+            resource::source_attribute(
+                &mut attributes,
+                format_args!("minimal_version_to_read"),
+                format_args!("{minimal}"),
+            )?;
+        }
+        if let Some(build_level) = &summary.build_level {
+            resource::source_attribute(
+                &mut attributes,
+                format_args!("build_level"),
+                format_args!("{build_level}"),
+            )?;
+        }
+        if let Some(seconds) = summary.saved_unix_seconds {
+            resource::source_attribute(
+                &mut attributes,
+                format_args!("last_saved_unix_seconds"),
+                format_args!("{seconds}"),
+            )?;
+        }
+        if let Some(author) = &summary.author {
+            resource::source_attribute(
+                &mut attributes,
+                format_args!("author"),
+                format_args!("{author}"),
+            )?;
+        }
+        for (key, value) in &summary.user_properties {
+            resource::source_attribute(
+                &mut attributes,
+                format_args!("user_property_{key}"),
+                format_args!("{value}"),
+            )?;
+        }
+    }
     if let Some(name) = &scan.document_name {
         resource::source_attribute(
             &mut attributes,
