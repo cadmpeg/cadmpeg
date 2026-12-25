@@ -13,11 +13,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::extrude_face_offset::along_face;
 use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
-use super::output_chain::OutputChain;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
+    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
 };
 use crate::records::feature::scope_layout::sole;
 use crate::records::topology::{
@@ -98,7 +97,7 @@ fn reconciled(
     let history = &input.histories[state.history];
     let current = &history.states()[state.state];
     let previous = &history.states()[state.previous];
-    let Some(changed) = changed_faces(input.histories, history, current, previous) else {
+    let Some(changed) = changed_faces(history, current, previous) else {
         return Ok(None);
     };
     let Some((before, after)) = history.topology(previous).zip(history.topology(current)) else {
@@ -398,47 +397,17 @@ pub(super) fn share_plane(
     })
 }
 
-/// The transitions from the preceding state to the result state, in order: the
-/// result transition alone when it follows the preceding state, otherwise every
-/// transition of the complete chain.
-pub(super) fn transitions_between<'a>(
-    histories: &[AsmHistory],
-    history: &'a AsmHistory,
-    current: &'a AsmDeltaState,
-    previous: &AsmDeltaState,
-) -> Option<Vec<&'a AsmHistoricalTransition>> {
-    let transition = current.transition.as_ref()?;
-    if transition.previous_state_id == Some(previous.state_id) {
-        Some(vec![transition])
-    } else {
-        let chain = OutputChain::resolve(
-            histories,
-            current.state_id,
-            previous.state_id,
-            Some(&history.id),
-        )?;
-        let states = crate::history_records::states::history_state_index(history);
-        chain
-            .states
-            .iter()
-            .rev()
-            .map(|id| states.get(id).copied().flatten()?.transition.as_ref())
-            .collect()
-    }
-}
-
 /// The faces inserted or updated from the preceding state to the result
 /// state, in transition order.
 pub(super) fn changed_faces(
-    histories: &[AsmHistory],
     history: &AsmHistory,
     current: &AsmDeltaState,
     previous: &AsmDeltaState,
 ) -> Option<Vec<i64>> {
-    let transitions = transitions_between(histories, history, current, previous)?;
+    let interval = history.interval(current, previous.state_id)?;
     let mut changed = Vec::new();
     let mut seen = HashSet::new();
-    for transition in transitions {
+    for transition in interval.transitions().rev() {
         let faces = &transition.topology.faces;
         for slot in faces.inserted.iter().chain(&faces.updated) {
             if seen.insert(*slot) {

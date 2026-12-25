@@ -1442,13 +1442,7 @@ impl<'a> Read<'a> {
             .collect::<Vec<_>>();
         let operands = self.direct_faces(scope).to_vec();
         let slots = crate::history::face_motion::binding::selected(
-            &members,
-            &motion,
-            &records.histories,
-            history,
-            state,
-            before,
-            &operands,
+            &members, &motion, history, state, before, &operands,
         )?;
         let topology = history.topology(before)?;
         Some(

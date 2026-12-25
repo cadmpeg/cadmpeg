@@ -5,10 +5,10 @@
 //! The face recipe of a work plane or work axis that stores no history state
 //! of its own is read in the state that the feature before it leaves.
 
+use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
-use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use crate::history_records::states::unique_history_state;
 use crate::history_records::AsmHistory;

@@ -238,7 +238,7 @@ mod tests {
             )
             .unwrap();
             let binding = |suffix: u64, offset: u64, blob: &str| {
-                cadmpeg_core::json::from_value(cadmpeg_core::json!({
+                cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
                     "id": format!("{stream}:design-body-binding#{offset}"),
                     "stream": entry.name.clone(),
                     "pair_count": 1,

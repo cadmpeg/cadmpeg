@@ -26,7 +26,7 @@ use crate::design::features;
 use crate::design::parameters::Parameter;
 use crate::design::sketches::Sketches;
 use crate::design::stored_results;
-use crate::history::face_resolution::historical_brep_source;
+use crate::history::brep_source::historical_brep_source;
 use crate::history::scope_graph::{sole_component, ComponentHistoryNamespace, ScopeHistoryGraph};
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};

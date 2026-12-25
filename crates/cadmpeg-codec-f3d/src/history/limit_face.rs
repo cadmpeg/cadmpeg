@@ -298,7 +298,7 @@ fn bind_limit(
         return;
     };
     let states = face_changes_across_state_chain(history, current, previous.state_id)
-        .zip(changed_faces(input.histories, history, current, previous))
+        .zip(changed_faces(history, current, previous))
         .zip(history.topology(current))
         .map(|((changed, touched), after)| StateChange {
             before: &before,

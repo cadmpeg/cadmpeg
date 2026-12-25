@@ -133,7 +133,7 @@ use std::sync::{
 use crate::container::ContainerScan;
 use crate::design::components::HistoryPairOwner;
 use crate::geometry_admission::Note;
-use crate::history::face_resolution::historical_brep_source;
+use crate::history::brep_source::is_history_of_blob;
 use crate::history::stored_states::{self, Blob, Read, Want};
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::loss::F3dLossCode;
@@ -3974,9 +3974,6 @@ impl<'r> Reader<'r, '_> {
             if use_heavy_first {
                 // Run heavy histories first while `out` holds no accumulated normal walks,
                 // then drain normal waves and commit everything in canonical `0..parallel` order.
-                heavy_indices.sort_unstable_by(|&a, &b| {
-                    histories[b].blob.len().cmp(&histories[a].blob.len())
-                });
                 let heavy_work = reader.work.remaining();
                 let heavy_revisions = revision_work.remaining();
                 let heavy_state_pool = Arc::new(AtomicWorkPool::new(heavy_work, workers));
@@ -4013,11 +4010,7 @@ impl<'r> Reader<'r, '_> {
                         Some((result, reader.work.consumed(), revision.consumed()))
                     },
                 );
-                let mut heavy_pending = BTreeMap::new();
-                for (&index, fork) in heavy_indices.iter().zip(heavy_forks) {
-                    heavy_pending.insert(index, fork);
-                }
-                let heavy_set: BTreeSet<usize> = heavy_indices.iter().copied().collect();
+                let mut heavy_pending = heavy_forks.into_iter();
                 let mut normal_pending = std::collections::VecDeque::new();
                 let mut normal_pos = 0_usize;
                 let step = (2 * workers).clamp(16, 32);
@@ -4087,8 +4080,9 @@ impl<'r> Reader<'r, '_> {
                     };
                     while out.len() < parallel {
                         let index = out.len();
-                        let fork = if heavy_set.contains(&index) {
-                            let Some(fork) = heavy_pending.remove(&index) else {
+                        let heavy = histories[index].blob.len() >= HEAVY_BYTES;
+                        let fork = if heavy {
+                            let Some(fork) = heavy_pending.next() else {
                                 break 'heavy_first_waves;
                             };
                             fork
@@ -4111,11 +4105,7 @@ impl<'r> Reader<'r, '_> {
                             || attempt.items
                                 != reach.targets(head.as_ref(), wants, index, projected).1
                         {
-                            let fallback_workers = if heavy_set.contains(&index) {
-                                self.workers
-                            } else {
-                                1
-                            };
+                            let fallback_workers = if heavy { self.workers } else { 1 };
                             let rerun = read(
                                 self.ctx,
                                 &reader,
@@ -5234,32 +5224,18 @@ fn content_qualified_id(id: &str, digest: &str, len: usize) -> Option<cadmpeg_ir
     cadmpeg_ir::ids::UnknownId::mint(format!("{id}.s{}", &digest[..len])).ok()
 }
 
-/// Where the state `state` after the item with scope tail `tail` lies among
-/// `histories`.
 /// The one of `candidates` that the parameter scope of `tail` binds.
 fn scope_history(
     histories: &[History<'_>],
     tail: &Tail<'_>,
-    candidates: impl Iterator<Item = usize> + Clone,
+    mut candidates: impl Iterator<Item = usize>,
 ) -> Option<usize> {
-    let source = tail.history.and_then(historical_brep_source)?;
-    candidates
-        .clone()
-        .find(|index| histories[*index].name.strip_prefix("BREP.") == Some(source))
-        .or_else(|| {
-            let mut matching = candidates.filter(|index| {
-                histories[*index]
-                    .name
-                    .strip_prefix("BREP.")
-                    .is_some_and(|name| {
-                        crate::ids::encoded_identity_key_component_matches(source, name)
-                    })
-            });
-            let first = matching.next()?;
-            matching.next().is_none().then_some(first)
-        })
+    let bound = tail.history?;
+    candidates.find(|index| is_history_of_blob(bound, histories[*index].name))
 }
 
+/// Where the state `state` after the item with scope tail `tail` lies among
+/// `histories`.
 fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     let stored = histories
         .iter()

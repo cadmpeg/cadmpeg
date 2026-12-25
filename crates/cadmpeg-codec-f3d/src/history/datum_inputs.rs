@@ -4,8 +4,8 @@
 #[cfg(test)]
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
+use super::brep_source::historical_brep_source;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
-use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
 use super::vertex_recipes::unique_historical_vertex_position;

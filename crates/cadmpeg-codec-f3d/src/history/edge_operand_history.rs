@@ -1256,7 +1256,8 @@ pub(super) fn historical_edge_axis(
         return Some((axis.origin, axis.direction));
     }
     let mut support_surfaces = HashSet::new();
-    for carrier in super::selection::historical_edge_context(edge, topology)
+    for carrier in super::selection::EdgeContextIndex::new(topology)
+        .context(edge)
         .incident_loops
         .into_iter()
         .filter_map(|context| {
@@ -1884,7 +1885,7 @@ fn bind_cross_history_pattern_direction_edges(
     let terminals: Vec<(&AsmHistory, i64, &str, &AsmHistoricalTopology)> = histories
         .iter()
         .filter_map(|history| {
-            let source = super::face_resolution::historical_brep_source(&history.id)?;
+            let source = super::brep_source::historical_brep_source(&history.id)?;
             let state = terminal_state(history)?;
             let topology = held.topology(history, state)?;
             Some((history, state.state_id, source, topology))

@@ -7,8 +7,8 @@ use super::binding_histories::{
 };
 use super::body_closures::{bodies_touching, stable_ref};
 use super::body_index::CompleteBodyIndex;
+use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
 use super::face_boundaries::face_changes_across_state_chain;
-use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
 use super::{finalized_documents, projection_was_finalized, selection};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::{

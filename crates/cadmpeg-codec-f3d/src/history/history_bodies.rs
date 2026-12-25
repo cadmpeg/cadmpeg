@@ -17,12 +17,14 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::topology::body_reach::{is_self_contained, BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::BodyKind;
 
+use super::brep_source::is_history_of_blob;
 use crate::container::{self, ContainerScan};
 use crate::history_records::chain::CachedRecordArchive;
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_layout::sole;
 
 // resource-cap: MAX_HISTORY_BODIES = 4
 const MAX_HISTORY_BODIES: usize = 64;
@@ -67,15 +69,6 @@ pub(crate) fn derived_base_snapshots(
                 .or_insert(Some(binding));
         }
     }
-    let mut by_blob = std::collections::HashMap::new();
-    for history in histories {
-        if let Some(blob) = super::face_resolution::historical_brep_source(&history.id) {
-            by_blob
-                .entry(blob)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(history));
-        }
-    }
     let mut sources = Vec::new();
     let mut entries = Vec::new();
     let mut source_of_blob = HashMap::new();
@@ -97,10 +90,12 @@ pub(crate) fn derived_base_snapshots(
         if !result.history_only || result.pair_count() != 1 {
             continue;
         }
-        let Some(blob) = result.blob_name().strip_prefix("BREP.") else {
-            continue;
-        };
-        let Some(&Some(history)) = by_blob.get(blob) else {
+        let blob = result.blob_name();
+        let Some(history) = sole(
+            histories
+                .iter()
+                .filter(|history| is_history_of_blob(&history.id, blob)),
+        ) else {
             continue;
         };
         let (Some(current), Some(previous)) =
@@ -169,31 +164,6 @@ pub(crate) fn derived_base_snapshots(
         }
     }
     Ok(())
-}
-
-pub(super) fn output_history<'a>(
-    bodies: impl Iterator<Item = &'a str>,
-    histories: &'a [AsmHistory],
-    primary_brep: Option<&str>,
-) -> Option<&'a str> {
-    let mut source = None;
-    for body in bodies {
-        let candidate = if body.starts_with("f3d:brep:entity#") {
-            primary_brep?.rsplit('/').next()?.strip_prefix("BREP.")?
-        } else {
-            body.strip_prefix("f3d:brep/")?.split_once('/')?.0
-        };
-        if source.is_some_and(|source| source != candidate) {
-            return None;
-        }
-        source = Some(candidate);
-    }
-    let source = source?;
-    let mut matches = histories.iter().filter(|history| {
-        super::face_resolution::historical_brep_source(&history.id) == Some(source)
-    });
-    let history = matches.next()?;
-    matches.next().is_none().then_some(history.id.as_str())
 }
 
 /// The record revisions of the states that wants read, held from the walk that

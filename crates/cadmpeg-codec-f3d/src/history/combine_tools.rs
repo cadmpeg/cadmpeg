@@ -6,9 +6,8 @@ use super::binding_histories::BindingHistories;
 use super::body_recipe_operands::{
     bind_body_recipe_operand_history_candidates, body_link_length_assumed,
 };
-use super::face_resolution::historical_brep_source;
+use super::brep_source::{historical_brep_source, is_history_of_blob};
 use super::linked_states::inferred_history_losses;
-use super::selection::history_of_blob;
 use super::{finalized_documents, projection_was_finalized};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
@@ -235,7 +234,7 @@ impl OperandComponent<'_> {
         let mut matching = histories
             .iter()
             .filter(|history| document_prefix(&history.id) == document)
-            .filter(|history| history_of_blob(history, blob));
+            .filter(|history| is_history_of_blob(&history.id, blob));
         let history = matching.next()?;
         matching.next().is_none().then_some(history)
     }

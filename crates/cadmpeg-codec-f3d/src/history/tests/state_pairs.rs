@@ -30,7 +30,6 @@ use crate::history::face_support::historical_face_support_contexts;
 use crate::history::scope_histories::bind_scope_histories;
 use crate::history::selection::boundary_edges_in_changes;
 use crate::history::selection::faces_in_topology;
-use crate::history::selection::historical_edge_context;
 use crate::history::selection::historical_identity_edge;
 use crate::history::selection::historical_pattern_identity_axes;
 use crate::history::selection::historical_pattern_identity_axes_for_selection;
@@ -1419,7 +1418,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
     assert_eq!(topology.coedge_topology[0].edge, 7);
     assert_eq!(topology.coedge_topology[0].radial_next, 6);
     assert_eq!(
-        historical_edge_context(7, &topology),
+        EdgeContextIndex::new(&topology).context(7),
         crate::records::topology::historical_context::DesignHistoricalEdgeContext {
             edge_slot: 7,
             incident_loops: vec![
@@ -1764,7 +1763,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
 }
 
 #[test]
-fn indexed_edge_context_reads_the_first_matching_rows() {
+fn an_edge_context_reads_no_row_that_the_topology_states_twice() {
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
         member_refs,
@@ -1778,11 +1777,12 @@ fn indexed_edge_context_reads_the_first_matching_rows() {
         radial_next: coedge,
     };
     let topology = AsmHistoricalTopology {
-        face_loops: vec![relation(10, vec![100, 101]), relation(11, vec![100])].into(),
+        face_loops: vec![relation(10, vec![100, 101, 102]), relation(11, vec![102])].into(),
         loop_coedges: SharedVec::from(vec![
             relation(100, vec![1, 2, 3]),
             relation(100, vec![3, 2, 1]),
             relation(101, vec![4]),
+            relation(102, vec![5]),
         ]),
         coedge_topology: SharedVec::from(vec![
             coedge(1, 100, 7),
@@ -1794,17 +1794,15 @@ fn indexed_edge_context_reads_the_first_matching_rows() {
         ]),
         ..AsmHistoricalTopology::default()
     };
-    let index = EdgeContextIndex::new(&topology);
+    let context = EdgeContextIndex::new(&topology).context(7);
     assert_eq!(
-        historical_edge_context(7, &topology).incident_loops.len(),
-        2
+        context
+            .incident_loops
+            .iter()
+            .map(|incident| (incident.coedge_slot, incident.face_slot))
+            .collect::<Vec<_>>(),
+        [(4, 10)]
     );
-    for edge in [7, 8, 9, 99] {
-        assert_eq!(
-            index.context(edge),
-            historical_edge_context(edge, &topology)
-        );
-    }
 }
 
 mod identity;
