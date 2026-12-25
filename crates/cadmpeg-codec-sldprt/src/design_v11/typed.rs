@@ -187,6 +187,7 @@ pub(super) fn project<'a>(
         entities: &sketches.entities,
         merged: &sketches.merged,
         helper_points: &sketches.helper_points,
+        point_records: &sketches.point_records,
         helper_curves: &sketches.helpers.curves,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
