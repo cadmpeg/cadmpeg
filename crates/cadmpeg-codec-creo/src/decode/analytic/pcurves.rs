@@ -1642,6 +1642,89 @@ fn sampled_pcurve_carrier_matches(
     Ok(SampledCarrierMatch::Agrees)
 }
 
+pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &CadIr,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> Result<(), cadmpeg_core::CodecError> {
+    if losses.is_empty() || scan.curves.two_chart_pcurves.is_empty() {
+        return Ok(());
+    }
+    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
+    let model_curves = crate::decode::uniqueness::NumberedIdentityPositions::new_with_prefixes(
+        ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
+        &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
+    );
+    let mut paths_by_curve = BTreeMap::<u32, Vec<&crate::curve::TwoChartPcurveSamples>>::new();
+    for pcurve in &scan.curves.two_chart_pcurves {
+        if pcurve.samples.len() > 2 {
+            paths_by_curve
+                .entry(pcurve.curve_id)
+                .or_default()
+                .push(pcurve);
+        }
+    }
+    for (curve_id, records) in paths_by_curve {
+        let Some(curve_pos) = model_curves.unique(curve_id) else {
+            continue;
+        };
+        let carrier = source_carriers.curve_geometry(&ir.geometry.curves[curve_pos]);
+        if matches!(
+            carrier,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+        ) {
+            continue;
+        }
+        let sample_tolerance = if scan.curves.angular_two_chart_curve_ids.contains(&curve_id) {
+            EPS_ANGULAR_SAMPLE
+        } else {
+            EPS_STORED_SAMPLE
+        };
+        let mut checked = false;
+        let mut all_agree = true;
+        'records: for record in records {
+            for (face_index, face_id) in record.faces.into_iter().enumerate() {
+                if face_id == 0 {
+                    continue;
+                }
+                let Some(surface) = model_surfaces.unique(face_id) else {
+                    continue;
+                };
+                let surface_geometry = source_carriers.surface_geometry(surface);
+                if matches!(
+                    surface_geometry,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+                ) {
+                    continue;
+                }
+                checked = true;
+                if sampled_pcurve_carrier_matches(
+                    ctx,
+                    surface_geometry,
+                    carrier,
+                    record,
+                    face_index,
+                    sample_tolerance,
+                )? != SampledCarrierMatch::Agrees
+                {
+                    all_agree = false;
+                    break 'records;
+                }
+            }
+        }
+        if checked && all_agree {
+            cadmpeg_ir::report::loss::withdraw(
+                losses,
+                &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+                curve_id,
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
