@@ -435,6 +435,18 @@ impl<'a> ArchiveSnapshot<'a> {
         Ok(false)
     }
 
+    /// Whether `bytes` start at the local header of a ZIP member.
+    pub fn starts_with_member(bytes: &[u8]) -> bool {
+        bytes.starts_with(&LocalHeader::SIGNATURE)
+    }
+
+    /// Whether `bytes`, a file of a format with a packaged and a bare form, are
+    /// the package: they start at a member, or they end in a directory and
+    /// `is_bare` does not recognize their start as the bare form.
+    pub fn is_archive(bytes: &[u8], is_bare: impl FnOnce(&[u8]) -> bool) -> bool {
+        Self::starts_with_member(bytes) || !is_bare(bytes) && Self::has_footer(bytes)
+    }
+
     /// Whether the bounded ZIP footer window contains an end-record signature.
     /// This is a probe hint; directory admission must still prove the archive.
     pub fn has_footer(bytes: &[u8]) -> bool {

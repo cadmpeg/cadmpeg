@@ -31,31 +31,9 @@ enum ReferenceTarget<'a> {
     External,
 }
 
-/// Returns whether the input begins with a ZIP local-file header.
-pub(crate) fn has_zip_magic(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"PK\x03\x04")
-}
-
 /// Whether `name` is the root member that every STEP ZIP container holds.
 pub(crate) fn is_root_name(name: &str) -> bool {
     name == ROOT_NAME
-}
-
-/// Returns whether a detection prefix names the required STEP root member.
-pub(crate) fn has_root_marker(
-    ctx: &DecodeContext<'_>,
-    prefix: View<'_>,
-) -> Result<bool, CodecError> {
-    // The root name is evidence only in the structured central directory.
-
-    if !has_zip_magic(prefix.window()) && !ArchiveSnapshot::has_footer(prefix.window()) {
-        return Ok(false);
-    }
-    match ArchiveSnapshot::contains_matching_name(ctx, prefix, is_root_name) {
-        Ok(found) => Ok(found),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(false),
-    }
 }
 
 /// One STEP ZIP container whose required root member is proven present.
@@ -201,8 +179,8 @@ pub(crate) fn root_references(
             Err(reason) => references
                 .losses
                 .push(StepLossCode::ContainerReferenceUnresolved.note(format!(
-                "root reference {name} to {uri:?} resolves to `$`: {reason}"
-            ))),
+                    "root reference {name} to {uri:?} resolves to `$`: {reason}"
+                ))),
         }
     }
     references

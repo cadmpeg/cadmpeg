@@ -263,8 +263,7 @@ impl<'a> Source<'a> {
         let parse = |bytes: &[u8]| {
             cadmpeg_core::serde_erase::json::from_slice(bytes).map_err(|error| json_error(&error))
         };
-        let package = image
-            .starts_with(b"PK")
+        let package = crate::detect::is_container(image)
             .then(|| Package::open(ctx, root))
             .transpose()?;
         let document = match &package {

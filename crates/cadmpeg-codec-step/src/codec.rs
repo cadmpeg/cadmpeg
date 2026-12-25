@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP codec backend and encoder.
 
+use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
 use std::collections::{btree_map::Entry, BTreeMap};
@@ -66,13 +67,12 @@ impl CodecBackend for StepCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         prefix: cadmpeg_core::decode::View<'_>,
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        let view = prefix;
         let prefix = prefix.window();
 
         if starts_with_step_magic(prefix) {
             return Ok(Confidence::High);
         }
-        if archive::has_root_marker(ctx, view)? {
+        if ArchiveSnapshot::footer_lists(ctx, prefix, archive::is_root_name)? {
             return Ok(Confidence::Medium);
         }
 
@@ -87,7 +87,7 @@ impl CodecBackend for StepCodec {
             return Ok(Confidence::Medium);
         }
 
-        Ok(if archive::has_zip_magic(prefix) {
+        Ok(if ArchiveSnapshot::starts_with_member(prefix) {
             Confidence::Low
         } else {
             Confidence::No
@@ -104,10 +104,7 @@ impl CodecBackend for StepCodec {
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
         let bytes = root.window();
-        if archive::has_zip_magic(bytes)
-            || (!starts_with_step_magic(bytes)
-                && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
-        {
+        if ArchiveSnapshot::is_archive(bytes, starts_with_step_magic) {
             return inspect_zip(ctx, cadmpeg_ir::codec::Codec::native_token(self), root);
         }
         let inspected = inspect_exchange(
@@ -131,10 +128,7 @@ impl CodecBackend for StepCodec {
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Option<DialectLayers>, CodecError> {
         let bytes = root.window();
-        let exchange = if archive::has_zip_magic(bytes)
-            || (!starts_with_step_magic(bytes)
-                && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
-        {
+        let exchange = if ArchiveSnapshot::is_archive(bytes, starts_with_step_magic) {
             let archive::OpenedRoot {
                 view: root_view, ..
             } = archive::open_root(ctx, root)?;
@@ -180,10 +174,7 @@ impl StepCodec {
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Decoded, CodecError> {
         let bytes = root.window();
-        if archive::has_zip_magic(bytes)
-            || (!starts_with_step_magic(bytes)
-                && cadmpeg_container::ArchiveSnapshot::has_footer(bytes))
-        {
+        if ArchiveSnapshot::is_archive(bytes, starts_with_step_magic) {
             return decode_zip(ctx, token, root);
         }
         refuse_alternate_encoding(bytes)?;

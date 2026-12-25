@@ -52,6 +52,7 @@ fn rejects_archive_relative_traversal() {
 
 use std::io::{Cursor, Read as _};
 
+use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_test_support::zip_fixture::{self, RawEntry};
@@ -249,22 +250,20 @@ fn zip_root_detection_uses_structured_entry_names() {
         ("preview.bin", marker_payload, CompressionMethod::Stored),
         (ROOT_NAME, root, CompressionMethod::Stored),
     ]);
-    assert!(super::has_root_marker(
-        &ctx,
-        cadmpeg_core::decode::View::over_retained(&root_after_payload)
-    )
-    .expect("admitted ZIP detection"));
+    assert!(
+        ArchiveSnapshot::footer_lists(&ctx, &root_after_payload, super::is_root_name)
+            .expect("admitted ZIP detection")
+    );
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &root_after_payload),
         Confidence::Medium
     );
 
     let marker_in_payload = step_zip(&[("preview.bin", marker_payload, CompressionMethod::Stored)]);
-    assert!(!super::has_root_marker(
-        &ctx,
-        cadmpeg_core::decode::View::over_retained(&marker_in_payload)
-    )
-    .expect("admitted ZIP detection"));
+    assert!(
+        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_payload, super::is_root_name)
+            .expect("admitted ZIP detection")
+    );
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &marker_in_payload),
         Confidence::Low
@@ -275,11 +274,10 @@ fn zip_root_detection_uses_structured_entry_names() {
         b"ancillary",
         CompressionMethod::Stored,
     )]);
-    assert!(!super::has_root_marker(
-        &ctx,
-        cadmpeg_core::decode::View::over_retained(&marker_in_filename)
-    )
-    .expect("admitted ZIP detection"));
+    assert!(
+        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_filename, super::is_root_name)
+            .expect("admitted ZIP detection")
+    );
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &marker_in_filename),
         Confidence::Low
@@ -289,11 +287,10 @@ fn zip_root_detection_uses_structured_entry_names() {
         &[("preview.bin", b"ancillary", CompressionMethod::Stored)],
         ROOT_NAME,
     );
-    assert!(!super::has_root_marker(
-        &ctx,
-        cadmpeg_core::decode::View::over_retained(&marker_in_comment)
-    )
-    .expect("admitted ZIP detection"));
+    assert!(
+        !ArchiveSnapshot::footer_lists(&ctx, &marker_in_comment, super::is_root_name)
+            .expect("admitted ZIP detection")
+    );
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &marker_in_comment),
         Confidence::Low
@@ -418,11 +415,7 @@ fn a_reference_to_an_absent_member_keeps_the_geometry_of_the_root() {
         1,
     );
     assert_ne!(referencing, root);
-    let bytes = step_zip(&[(
-        ROOT_NAME,
-        referencing.as_bytes(),
-        CompressionMethod::Stored,
-    )]);
+    let bytes = step_zip(&[(ROOT_NAME, referencing.as_bytes(), CompressionMethod::Stored)]);
     let decoded = decode_source(&bytes);
     let alone = decode_source(root.as_bytes());
     assert!(!alone.ir().geometry.bodies.is_empty());
@@ -443,9 +436,10 @@ fn a_percent_escape_in_a_reference_names_the_character_of_the_member_name() {
         .notes
         .iter()
         .any(|note| note == "internal resource #10 -> my part.stp#x"));
-    assert!(summary.losses.iter().all(
-        |loss| loss.code != crate::loss::StepLossCode::ContainerReferenceUnresolved.kind()
-    ));
+    assert!(summary
+        .losses
+        .iter()
+        .all(|loss| loss.code != crate::loss::StepLossCode::ContainerReferenceUnresolved.kind()));
 }
 
 #[test]

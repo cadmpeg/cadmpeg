@@ -125,6 +125,18 @@ fn an_explicit_dialect_converts_between_the_two_encodings() {
 }
 
 #[test]
+fn a_container_after_other_bytes_is_detected_and_opened() {
+    let packed = container(&box_document("solidcraft/57"), &[]);
+    let mut prefixed = b"stub".to_vec();
+    prefixed.extend_from_slice(&packed);
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&SolidcraftCodec, &prefixed),
+        cadmpeg_ir::Confidence::High
+    );
+    assert_eq!(features(&prefixed), features(&packed));
+}
+
+#[test]
 fn a_source_less_model_is_generated_and_read_back() {
     let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
     let mut decoded = EditableDecodeResult::from(
