@@ -142,6 +142,9 @@ pub(crate) struct ExactProfiles {
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
     children: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The features of each lane that stand in place in the object of another
+    /// feature.
+    nested: HashMap<String, Vec<crate::carchive::reader::NestedFeature>>,
     extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
     curve_contacts: HashMap<String, Vec<crate::carchive::reader::WalkedCurveContact>>,
     loft_merges: HashMap<String, Vec<(String, u32)>>,
@@ -361,6 +364,49 @@ impl ExactProfiles {
             .filter(|(at, _)| span.contains(at))
             .map(|(_, length)| *length)
             .collect()
+    }
+
+    /// Keep the features of the lane `lane` that stand in place in the object of
+    /// another feature.
+    pub(crate) fn insert_nested(
+        &mut self,
+        lane: &str,
+        nested: Vec<crate::carchive::reader::NestedFeature>,
+    ) {
+        self.nested.insert(lane.to_owned(), nested);
+    }
+
+    /// The bytes of the object of `feature` itself, in stream order: before,
+    /// between and after the objects of the features that stand in place in it.
+    /// `span` runs from the name of that object to the start of the next one in
+    /// the lane `lane`, and `next` gives the start of the first object after an
+    /// offset. An object that stands in another one ends with it.
+    pub(crate) fn own_spans(
+        &self,
+        lane: &str,
+        feature: u32,
+        span: std::ops::Range<usize>,
+        next: impl Fn(usize) -> usize,
+    ) -> Vec<std::ops::Range<usize>> {
+        let nested = self.nested.get(lane).map_or(&[][..], Vec::as_slice);
+        let own = nested
+            .iter()
+            .filter(|own| (own.at..own.end).contains(&span.start));
+        let end = own.map(|own| own.end).min();
+        let within = |at: usize| end.map_or(at, |end| at.min(end));
+        let mut spans = Vec::new();
+        let mut last = span.start..within(span.end);
+        while let Some(child) = nested.iter().find(|child| {
+            child.parent == feature
+                && last.contains(&child.at)
+                && last.end <= child.end
+                && end.is_none_or(|end| child.end < end)
+        }) {
+            spans.push(last.start..child.at);
+            last = child.end..within(next(child.end)).max(child.end);
+        }
+        spans.push(last);
+        spans
     }
 
     pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
@@ -6144,3 +6190,6 @@ mod listed_curve_tests;
 
 #[cfg(test)]
 mod hole_scope_tests;
+
+#[cfg(test)]
+mod nested_tests;

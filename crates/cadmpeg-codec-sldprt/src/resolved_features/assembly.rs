@@ -554,6 +554,7 @@ fn type_scalars_from_archive(
     exact.insert_chamfers(&lane.id, std::mem::take(&mut walk.chamfers));
     exact.insert_mesh_sources(&lane.id, std::mem::take(&mut walk.mesh_sources));
     exact.insert_displayed(&lane.id, std::mem::take(&mut walk.displayed));
+    exact.insert_nested(&lane.id, std::mem::take(&mut walk.nested_features));
     exact.insert_children(&lane.id, std::mem::take(&mut walk.feature_children));
     exact.insert_extensions(&lane.id, std::mem::take(&mut walk.extensions));
     exact.insert_curve_contacts(&lane.id, std::mem::take(&mut walk.curve_contacts));
