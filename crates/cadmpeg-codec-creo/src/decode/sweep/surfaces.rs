@@ -31,7 +31,7 @@ use crate::decode::analytic::pcurves::{
 use crate::decode::analytic::stored_samples::{self, EPS_STORED_SAMPLE};
 use crate::decode::operation::RevolutionAxis;
 use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::decode::surfaces::prototypes::unique_surface_prototype_associations;
 use crate::lane_refusal::JoinedLaneRecords;
@@ -520,29 +520,17 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
                 continue;
             }
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(segment.offset),
-                "protextrude_section_carrier",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{surface_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                geometry,
+                SurfaceRecord {
+                    section: "FeatDefs",
+                    offset: segment.offset,
+                    tag: "protextrude_section_carrier",
+                    object: format_args!("VisibGeom:{surface_id}"),
                 },
             )?;
             transferred += 1;
@@ -582,29 +570,17 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
                 continue;
             }
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(offset),
-                "protextrude_saved_section_carrier",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{native_surface_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                geometry,
+                SurfaceRecord {
+                    section: "FeatDefs",
+                    offset: offset,
+                    tag: "protextrude_saved_section_carrier",
+                    object: format_args!("VisibGeom:{native_surface_id}"),
                 },
             )?;
             transferred += 1;
@@ -1146,21 +1122,9 @@ fn paired_points(
         return Ok(None);
     };
     let charts = [first, second].map(|surface| source_carriers.surface_geometry(surface));
-    let mut points = ctx.alloc_filled(
-        record.samples.len(),
-        [0.; 3],
-        "map Creo sweep chart samples",
-    )?;
-    for (sample, point) in record.samples.iter().zip(&mut points) {
-        let Some([first, second]) = stored_samples::paired_points(ctx, charts, *sample)? else {
-            return Ok(None);
-        };
-        if !points_agree_within(first, second, EPS_STORED_SAMPLE) {
-            return Ok(None);
-        }
-        *point = first;
-    }
-    Ok(Some(points))
+    stored_samples::record_points(ctx, record, charts, |_, [first, second]| {
+        points_agree_within(first, second, EPS_STORED_SAMPLE).then_some(first)
+    })
 }
 
 fn admit_angular_chart_pair(
@@ -1899,7 +1863,7 @@ fn hole_generator_patch(
             .then_some(())?;
         let parameter = crate::surface::unique_surface_parameter(&scan.surfaces.parameters, face)?;
         let frame = parameter.positional_cylinder_frame()?;
-        let cache = scalar::ScalarCache::from_section_checked(&parameter.body);
+        let cache = scalar::ScalarCache::from_section(&parameter.body);
         let bounds = crate::surface::cylinder_frame_readers::bounded_rotation_parameter_bounds(
             &parameter.body,
             frame,
