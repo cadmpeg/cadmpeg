@@ -195,6 +195,35 @@ fn a_mapping_that_states_nothing_writes_no_mapping_input() {
     assert!(!written.contains("inputs:translation"), "{written}");
 }
 
+/// A stretch after a turn shears the image, which no texture mapping states.
+#[test]
+fn a_mapping_that_is_read_in_part_is_reported() {
+    let approximated = |source: &str| {
+        decode_with(source, &files())
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == UsdLossCode::TextureMappingApproximated.kind())
+    };
+    let chained = |outer: &str| {
+        QUAD.replace(
+            "float2 inputs:st.connect = </Looks/Wood/Transform.outputs:result>",
+            "float2 inputs:st.connect = </Looks/Wood/Outer.outputs:result>",
+        )
+        .replace(
+            "float2 inputs:scale = (2, 2)",
+            "float2 inputs:scale = (2, 2)\nfloat inputs:rotation = 30",
+        )
+        .replace(
+            "        def Shader \"Reader\"",
+            &format!("        def Shader \"Outer\"\n        {{\n            uniform token info:id = \"UsdTransform2d\"\n            float2 inputs:in.connect = </Looks/Wood/Transform.outputs:result>\n            float2 inputs:scale = {outer}\n            float2 outputs:result\n        }}\n        def Shader \"Reader\""),
+        )
+    };
+    assert!(!approximated(QUAD));
+    assert!(!approximated(&chained("(3, 3)")));
+    assert!(approximated(&chained("(3, 1)")));
+}
+
 #[test]
 fn a_package_embeds_the_images_of_its_textures() {
     let source = crate::usdz::package(&[

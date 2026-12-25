@@ -43,6 +43,7 @@ fn code_strings_are_pinned() {
             "nurbs.range-not-transferred",
             "appearance.display-color-not-transferred",
             "appearance.material-not-transferred",
+            "appearance.texture-mapping-approximated",
             "appearance.texture-unlocated",
             "brep.element-not-transferred",
             "brep.subset-not-transferred",

@@ -107,6 +107,9 @@ pub(crate) enum UsdLossCode {
     /// A material that is not a constant `UsdPreviewSurface` was not
     /// transferred, or a texture connection of one was not transferred.
     MaterialNotTransferred,
+    /// The coordinates of a texture have a shear or a shader node that the
+    /// decoder does not carry; the texture keeps the rest of its mapping.
+    TextureMappingApproximated,
     /// A texture path names no package member and no companion file; the
     /// texture keeps the path, stated from the input.
     TextureUnlocated,
@@ -290,10 +293,10 @@ impl UsdLossCode {
                 ("mesh.subdivision-not-applied", Info, T::SubdOmitted)
             }
             Self::MeshFaceRejected => ("mesh.face-rejected", Warning, T::GeometryNotTransferred),
+            Self::MeshFaceFanAssumed => ("mesh.face-fan-assumed", Warning, T::DecodeDiagnostic),
             Self::MeshPrimvarNotTransferred => (
                 "mesh.primvar-not-transferred",
                 Info,
-            Self::MeshFaceFanAssumed => ("mesh.face-fan-assumed", Warning, T::DecodeDiagnostic),
                 T::AttributesNotTransferred,
             ),
             Self::MeshNormalsNotTransferred => (
@@ -337,6 +340,11 @@ impl UsdLossCode {
                 "appearance.material-not-transferred",
                 Info,
                 T::MaterialNotTransferred,
+            ),
+            Self::TextureMappingApproximated => (
+                "appearance.texture-mapping-approximated",
+                Info,
+                T::AppearanceReduced,
             ),
             Self::TextureUnlocated => (
                 "appearance.texture-unlocated",
