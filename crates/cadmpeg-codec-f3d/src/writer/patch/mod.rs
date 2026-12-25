@@ -15,6 +15,7 @@ use cadmpeg_ir::native::NativeToken;
 use crate::decode;
 use crate::loss::F3dLossCode;
 use crate::writer::primitives::f3d_native;
+use crate::writer::read_written_document;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_ir::codec::write::edits::DesignEdit;
 use cadmpeg_ir::report::loss::LossNote;
@@ -788,17 +789,35 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
             "one or more edited F3D appearances have no writable Protein carrier".into(),
         ));
     }
-    parameter_edits.verify(ctx, token, &output, table_target, &mut table_losses)?;
+    let destination = tables.as_ref().map(|tables| &tables.destination);
+    let read_losses = if parameter_edits.is_empty() {
+        destination.map_or_else(Vec::new, |tables| {
+            tables.read_back(token, ctx.policy(), &output, table_target)
+        })
+    } else {
+        read_written_document(&output, ctx.policy(), token, |read, native| {
+            let tables = destination.map_or_else(Vec::new, |tables| {
+                tables.differences(table_target, read, native)
+            });
+            parameter_edits
+                .differences(table_target, read, native)
+                .into_iter()
+                .chain(tables)
+                .collect()
+        })
+        .unwrap_or_else(|error| {
+            let tables = destination.map(|tables| tables.unread(&error));
+            parameter_edits
+                .unread(&error)
+                .into_iter()
+                .chain(tables)
+                .collect()
+        })
+    };
+    table_losses.extend(read_losses);
     parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {
         table_losses.extend(tables.losses);
-        tables.destination.read_back(
-            token,
-            ctx.policy(),
-            &output,
-            table_target,
-            &mut table_losses,
-        );
     }
     writer.write_all(&output)?;
     losses.extend(table_losses);
