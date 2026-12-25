@@ -612,3 +612,30 @@ fn each_selection_assumption_is_charged_under_its_own_code() {
         assert!(loss.message.starts_with("2 "), "{}", loss.message);
     }
 }
+
+/// The end of an open selection closes it, also when the selection returns
+/// early, so its flags are counted and the next selection takes none
+/// of them.
+#[test]
+fn an_open_selection_counts_its_own_flags_and_leaves_none_to_the_next_one() {
+    let work = ProfileGeometryWork::new();
+    let select = |assumed: bool| -> Option<()> {
+        let _selection = work.open_selection();
+        if assumed {
+            work.note_piece_partition_assumed();
+            return None;
+        }
+        Some(())
+    };
+    assert!(select(true).is_none());
+    assert!(select(false).is_some());
+    let losses = work.losses();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureProfilePiecePartitionAssumed.kind()
+    );
+    assert!(loss.message.starts_with("1 "), "{}", loss.message);
+}

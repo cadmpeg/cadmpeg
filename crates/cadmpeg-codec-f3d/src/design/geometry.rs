@@ -405,6 +405,17 @@ pub(super) struct SelectionWork {
     paid_builds: Vec<((ArrangementMode, ArrangementKey), usize)>,
 }
 
+/// One open profile selection of [`ProfileGeometryWork::open_selection`].
+pub(super) struct OpenSelection<'a> {
+    work: &'a ProfileGeometryWork,
+}
+
+impl Drop for OpenSelection<'_> {
+    fn drop(&mut self) {
+        self.work.finish_selection();
+    }
+}
+
 impl ProfileForks {
     pub(super) fn local(&self) -> ProfileGeometryWork {
         let local = ProfileGeometryWork {
@@ -1317,6 +1328,12 @@ impl ProfileGeometryWork {
                 &self.shortest_loop_assumed_selections,
             ),
         ]
+    }
+
+    /// Open a selection. The end of the returned value closes it as
+    /// [`Self::finish_selection`] does.
+    pub(super) fn open_selection(&self) -> OpenSelection<'_> {
+        OpenSelection { work: self }
     }
 
     /// Close one profile selection. Count it against each cap that skipped a

@@ -7016,6 +7016,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
+        let _selection = profile_work.open_selection();
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -7274,6 +7275,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
+        let _selection = profile_work.open_selection();
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -7963,6 +7965,7 @@ fn bind_planar_selection_operand(
     else {
         return Ok(());
     };
+    let _selection = scoped.profile_work.open_selection();
     match planar_selection_regions(stream, operand, sketch, resolution, scoped)? {
         Some(selected) => {
             bound
@@ -7985,8 +7988,8 @@ fn bind_planar_selection_operand(
     Ok(())
 }
 
-/// Resolve the region selection of each sketch-profile operand that the
-/// source pairs of a sheet-metal Face carrier hold. The map holds the
+/// Bind the selection of each operand in `items`, which holds the stream and
+/// the description of the owner of each operand.
 fn bind_planar_selection_operands<'a>(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
@@ -8057,6 +8060,8 @@ fn bind_planar_selection_operands<'a>(
     Ok(bound)
 }
 
+/// Resolve the region selection of each sketch-profile operand that the
+/// source pairs of a sheet-metal Face carrier hold. The map holds the
 /// regions of each resolved operand by stream and record index; a loss names
 /// each operand that stays a native pick and why.
 pub(crate) fn bind_face_source_profiles(
