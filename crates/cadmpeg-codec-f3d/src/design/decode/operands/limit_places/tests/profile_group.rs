@@ -5,12 +5,12 @@ use cadmpeg_core::serde_erase::json;
 
 use super::super::{GroupPlaces, Reader, PATH_WRAPPER_TYPE_GUID};
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
-use crate::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
-use crate::records::identity::Located;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::operand_group_wire;
 use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
 const ASSET: &str = "11111111-1111-1111-1111-111111111111";
 const OWN: &str = "22222222-2222-2222-2222-222222222222";

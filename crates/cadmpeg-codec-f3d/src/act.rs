@@ -5,17 +5,18 @@ use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::container::ContainerRole;
 
-use crate::records::act::is_entity_key;
+use cadmpeg_f3d_native::records::act::is_entity_key;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{lp_ascii_strict, lp_utf16_bounded};
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
 use crate::metastream::{primary_record_frames, MetaStream};
-use crate::records::{
+use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_f3d_native::bytes::{lp_ascii_strict, lp_utf16_bounded};
+use cadmpeg_f3d_native::records::{
     act::{
         ActChannelGroup, ActComponentLink, ActEntity, ActGuid, ActRegistryChannel,
         ActStreamResidue, ActTableReference, ActTableRow,
@@ -23,7 +24,6 @@ use crate::records::{
     identity::Located,
     references::DesignClassTag,
 };
-use cadmpeg_core::text::is_guid_hyphenated;
 
 #[derive(Default)]
 pub(crate) struct DecodedAct {
@@ -238,7 +238,7 @@ fn decode_table(
         let ordinal = u32::try_from(guids.len()).map_err(|_| malformed("GUID ordinal"))?;
         guids.push(
             ActGuid::new(
-                crate::ids::native_scoped_id(stream, "act-guid", byte_offset),
+                cadmpeg_f3d_native::ids::native_scoped_id(stream, "act-guid", byte_offset),
                 u64_from_index(byte_offset),
                 ordinal,
                 guid,
@@ -269,7 +269,11 @@ fn decode_table(
             marker_ref(bytes, cursor, 6, frame.end).ok_or_else(|| malformed("table reference"))?;
         table_references.push(
             ActTableReference::new(
-                crate::ids::native_scoped_id(stream, "act-table-reference", byte_offset),
+                cadmpeg_f3d_native::ids::native_scoped_id(
+                    stream,
+                    "act-table-reference",
+                    byte_offset,
+                ),
                 u32::try_from(ordinal).map_err(|_| malformed("table-reference ordinal"))?,
                 u64_from_index(byte_offset),
                 target_record,
@@ -308,7 +312,11 @@ fn decode_table(
             .ok_or_else(|| malformed("channel-registry GUID"))?;
         registry_channels.push(
             ActRegistryChannel::new(
-                crate::ids::native_scoped_id(stream, "act-registry-channel", byte_offset),
+                cadmpeg_f3d_native::ids::native_scoped_id(
+                    stream,
+                    "act-registry-channel",
+                    byte_offset,
+                ),
                 u32::try_from(ordinal).map_err(|_| malformed("channel-registry ordinal"))?,
                 u64_from_index(byte_offset),
                 name.to_owned(),
@@ -334,7 +342,7 @@ struct ChannelGroup {
     record_index_offset: usize,
     entity_id: Option<Located<String, usize>>,
     class_tag: DesignClassTag,
-    channels: BTreeMap<String, Located<crate::records::mesh::DesignGuidText>>,
+    channels: BTreeMap<String, Located<cadmpeg_f3d_native::records::mesh::DesignGuidText>>,
     class_tail: Option<ActStreamResidue>,
 }
 
@@ -383,7 +391,7 @@ fn merge_entities(
         )
         .map_err(CodecError::malformed)?;
         let entity = ActEntity::try_new(
-            crate::ids::native_scoped_id(stream, "act-entity", record_index),
+            cadmpeg_f3d_native::ids::native_scoped_id(stream, "act-entity", record_index),
             record_index,
             entity_id,
             row,
@@ -530,10 +538,9 @@ fn decode_component_link(
     {
         return Ok(None);
     }
-    let registry_flag = some!(crate::records::act::ActRegistryFlag::from_code(
-        registry_flag
-    ));
-    let layout = crate::records::act::ActComponentLayout::new(
+    let registry_flag =
+        some!(cadmpeg_f3d_native::records::act::ActRegistryFlag::from_code(registry_flag));
+    let layout = cadmpeg_f3d_native::records::act::ActComponentLayout::new(
         u64_from_index(frame.start),
         entity_id,
         display_name,
@@ -542,10 +549,10 @@ fn decode_component_link(
     .ok();
     let layout = some!(layout);
     Ok(Some(some!(ActComponentLink::try_new(
-        crate::ids::native_scoped_id(stream, "act-component-link", frame.start),
+        cadmpeg_f3d_native::ids::native_scoped_id(stream, "act-component-link", frame.start),
         frame.record_index,
         frame.class_tag.clone(),
-        crate::records::act::ActComponentReferences {
+        cadmpeg_f3d_native::records::act::ActComponentReferences {
             instance_root: instance_root_record,
             tracked_entity: tracked_entity_record,
             components_root: components_root_record,

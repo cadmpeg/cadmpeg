@@ -3,15 +3,19 @@
 
 use cadmpeg_core::serde_erase::json;
 
-use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, DesignOccurrencePlace};
-use crate::records::feature::input_state::DesignInputEntity;
-use crate::records::feature::scope::{
+use crate::validate::parameter_scopes::extrude_profile_faces_hold;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeLimitFace, DesignOccurrencePlace,
+};
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
-use crate::validate::parameter_scopes::extrude_profile_faces_hold;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupEntity,
+};
 
 /// The profile role `0x0000004100000000`.
 const PROFILE: u64 = 0x41 << 32;

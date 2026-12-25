@@ -9,9 +9,9 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::*;
 use crate::design_v11::body::ruled;
 use crate::design_v11::body::tests::{edge_at, group, scope, state, Document, Stated};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::DesignGroupEntity;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::construction::DesignGroupEntity;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HELD: &[(i64, f64)] = &[(7, 1.0), (8, 2.0)];
 

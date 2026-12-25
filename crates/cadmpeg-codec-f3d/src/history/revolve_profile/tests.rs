@@ -3,7 +3,7 @@
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::*;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalFaceSense,
     AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation,
 };

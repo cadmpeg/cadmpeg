@@ -4,26 +4,26 @@
 use super::shared_frames::{
     distinct_marked_references, marked_record_reference, Members, MARKED_REFERENCE_LEN, UNSET_LEN,
 };
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::fillet_scope_prologue as prologue;
 use crate::layout::fillet_set_asymmetric as asymmetric;
 use crate::layout::fillet_set_compact_constant as compact;
 use crate::layout::fillet_set_current_flags as flags;
 use crate::layout::fillet_set_short_constant as short;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::fillet_set::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
     DesignFilletSetListForm,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameter;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::fillet::DesignFilletRadiusGroup;
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
 
 const INDEXED_HEADER_LEN: usize = 11;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
@@ -618,8 +618,9 @@ pub(crate) fn settle_fillet_sets(
             })
         });
         if !grouped && !sets.supports_set_law_projection() {
-            if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) =
-                scope.payload_mut()
+            if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Fillet(
+                slot,
+            ) = scope.payload_mut()
             {
                 slot.sets = None;
             }

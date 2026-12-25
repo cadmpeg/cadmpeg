@@ -4,9 +4,9 @@ use crate::design::profiles::PlanarProfileRef;
 
 use super::*;
 use crate::design::extrude_travel::TravelSides;
-use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
-use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
 use crate::test_support::extrusion::{distance, owner, parameter, profile_group, prologue};
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
+use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
 
 #[test]
 fn an_extrusion_states_its_profile_and_its_travel_beside_an_unplaced_parameter() {

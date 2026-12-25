@@ -8,10 +8,10 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 fn placement() -> DesignSketchPlacement {
     DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             100,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
-                crate::records::sketch_placement::SketchPlacementMatrix::try_from([
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
+                cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::try_from([
                     [0.0, 0.0, 1.0, 1.0],
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 3.0],
@@ -23,14 +23,21 @@ fn placement() -> DesignSketchPlacement {
         .unwrap(),
         id: "f3d:Design/BulkStream.dat:placement#100".into(),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("valid entity ID"),
         visibility: None,
         display_name: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "300".to_owned(),
+        )
+        .unwrap(),
         record_index: 100,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
+        )
+        .unwrap(),
     }
 }
 
@@ -44,7 +51,10 @@ fn curve(
         record_index,
         owner_reference: Some(42),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "301".to_owned(),
+        )
+        .unwrap(),
         byte_offset: u64::from(record_index),
         geometry_offset: 100,
         entity_genesis: None,
@@ -59,32 +69,42 @@ fn curve(
 }
 
 fn relation(state: u64, members: [u32; 2]) -> SketchRelation {
-    SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-        id: "f3d:Design/BulkStream.dat:relation#205".into(),
-        record_index: 205,
-        class_tag: crate::records::references::DesignClassTag::try_from("303".to_owned()).unwrap(),
-        byte_offset: 205,
-        state_offset: 0,
-        owner_reference: 42,
-        owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("Sketch_42").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
-        rectangular_counted_reference_count: None,
-        members: members
-            .map(SketchRelationMember::from_index)
-            .to_vec()
-            .try_into()
-            .expect("uniform member resolution"),
-        owner_reference_offset: 0,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(state, None)
-            .expect("valid relation definition"),
-        entity_genesis: None,
-        return_members: members
-            .map(SketchRelationReturnMember::from_index)
-            .to_vec()
-            .try_into()
-            .expect("uniform member resolution"),
-        raw_bytes: vec![0; 160],
-    })
+    SketchRelation::try_new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+            id: "f3d:Design/BulkStream.dat:relation#205".into(),
+            record_index: 205,
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "303".to_owned(),
+            )
+            .unwrap(),
+            byte_offset: 205,
+            state_offset: 0,
+            owner_reference: 42,
+            owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("Sketch_42").unwrap()),
+            auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                Vec::new(),
+            ),
+            rectangular_counted_reference_count: None,
+            members: members
+                .map(SketchRelationMember::from_index)
+                .to_vec()
+                .try_into()
+                .expect("uniform member resolution"),
+            owner_reference_offset: 0,
+            definition:
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+                    state, None,
+                )
+                .expect("valid relation definition"),
+            entity_genesis: None,
+            return_members: members
+                .map(SketchRelationReturnMember::from_index)
+                .to_vec()
+                .try_into()
+                .expect("uniform member resolution"),
+            raw_bytes: vec![0; 160],
+        },
+    )
     .unwrap()
 }
 
@@ -142,7 +162,8 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
     let [sketch] = sketches.as_slice() else {
         panic!("one spatial sketch, got {sketches:?}");
     };
-    let id = |primary| crate::ids::neutral_spatial_sketch_curve_id(&sketch.id, primary, 0);
+    let id =
+        |primary| cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketch.id, primary, 0);
     let geometry = |primary| {
         &entities
             .iter()
@@ -204,7 +225,7 @@ fn a_concentric_relation_of_a_spatial_sketch_names_its_circles() {
         ]
         .map(|(primary, center, radius)| {
             SpatialSketchEntity::new(
-                crate::ids::neutral_spatial_sketch_curve_id(&sketch, primary, 0),
+                cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketch, primary, 0),
                 sketch.clone(),
                 SpatialSketchGeometry::circle(
                     center,

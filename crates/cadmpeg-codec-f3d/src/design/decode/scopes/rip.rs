@@ -7,15 +7,15 @@ use super::shared_frames::zeros;
 use super::sheet_metal_rule::{local, typed};
 use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::geometric_relationship::OWNER_TYPE;
-use crate::records::feature::scope::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::geometric_relationship::OWNER_TYPE;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::seam::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::seam::{
     DesignRipCut, DesignRipOperation, DesignRipPoint,
 };
-use crate::records::identity::Located;
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const RIP_GUID: &str = "DF92E94F-7F86-495F-814D-B3DD2D139C5E";
 pub(super) const REFERENCE_LEN: usize = 11;

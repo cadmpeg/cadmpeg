@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::history_records::HistoricalFaceSurface;
+use cadmpeg_f3d_native::history_records::HistoricalFaceSurface;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{support_boundary_edge_continuities, BoundaryEdgeContinuities};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalFaceSample, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::topology::historical_context::{
+use cadmpeg_f3d_native::records::topology::historical_context::{
     DesignHistoricalFaceBoundaryContext, DesignHistoricalFaceLoopContext,
     DesignHistoricalFaceSupportContext, DesignHistoricalLoopBoundary, DesignHistoricalLoopCoedge,
 };

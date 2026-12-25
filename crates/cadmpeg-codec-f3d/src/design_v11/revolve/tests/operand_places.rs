@@ -8,14 +8,14 @@ use super::*;
 use crate::design_v11::body::tests::STREAM;
 use crate::design_v11::extrude::tests::add_sketch;
 use crate::design_v11::extrude::tests::profile_place::{component, path, place, raised};
-use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
-use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
-use crate::records::feature::swept_selection::DesignSelectedProfile;
-use crate::records::identity::{DesignSecondaryIdentity, Located};
-use crate::records::sketch_placement::{
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignSelectedProfile;
+use cadmpeg_f3d_native::records::identity::{DesignSecondaryIdentity, Located};
+use cadmpeg_f3d_native::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
-use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
 
 const HOLDER: &str = "the component that holds a selection of the feature";
 const STORED: &str = "the placement of the component of the profile at the pick";

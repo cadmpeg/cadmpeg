@@ -5,17 +5,17 @@ use crate::history::edge_operand_history::{
     bind_active_edge_operand_for_scope, bind_edge_operand_history_candidates_with_notes,
     two_clause_tail_note, EdgeReading,
 };
-use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation,
-    AsmHistoricalTopology,
-};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::two_clause_edge_recipe::{
     decoded, decoded_with, decoded_with_the_tail_alone, Decoded, DESIGN_REFERENCE, NAMES,
     TWO_FACE_PROGRAM,
 };
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation,
+    AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use std::collections::HashMap;
 

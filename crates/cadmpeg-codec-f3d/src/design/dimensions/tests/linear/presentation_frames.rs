@@ -5,7 +5,7 @@ use super::{
     SketchEntity, SketchEntityId, SketchGeometry, SketchId,
 };
 use crate::design::dimensions::governing_presentation_definition;
-use crate::records::dimensions::DesignDimensionPresentationFrame;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame;
 
 fn frame(id: &str, operands: [u32; 2]) -> DesignDimensionPresentationFrame {
     DesignDimensionPresentationFrame {

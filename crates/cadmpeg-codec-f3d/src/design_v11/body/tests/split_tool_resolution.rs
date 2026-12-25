@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::mesh::DesignRelaxedGuidText;
-use crate::records::recipes::DesignComponentNamingSpace;
 use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::PrincipalEntity;

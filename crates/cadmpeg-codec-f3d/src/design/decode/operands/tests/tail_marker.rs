@@ -5,17 +5,17 @@ use crate::design::decode::operands::face_operand_frames::{parse_face_operand, F
 use crate::design::decode::operands::recipe_operands::parse_edge_operand;
 use crate::design::decode::operands::sketch_profiles::bind_sketch_profiles;
 use crate::design::test_support::{indexed_record_offsets_for_test, with_test_decode_context};
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::{
-    DesignEntityHeader, DesignEntityRegistration, SketchHeaderReferences, DESIGN_MODULE_SKETCH,
-};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::{
+    DesignEntityHeader, DesignEntityRegistration, SketchHeaderReferences, DESIGN_MODULE_SKETCH,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE: u32 = 98;

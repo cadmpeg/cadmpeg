@@ -6,8 +6,8 @@ use cadmpeg_ir::design::selection::PickContext;
 use super::profile_place::{component, path, place, raised};
 use super::*;
 use crate::design_v11::body::tests::noted_with;
-use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
-use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 
 const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureFaceRecipeOwnNameAssumed;

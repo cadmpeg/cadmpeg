@@ -2,8 +2,9 @@
 //! Validation of work point, work plane, and vertex recipe constructions.
 
 use super::{design_stream, Ctx};
-use crate::{design, records};
+use crate::design;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records;
 
 pub(super) fn valid_work_point_construction(
     ctx: &Ctx,
@@ -74,7 +75,7 @@ pub(super) fn valid_work_point_construction(
                         && native.design_parameter_scopes.iter().any(|plane| {
                             design_stream(&plane.id) == native_stream
                                 && plane.kind()
-                                    == crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
                                 && plane.record_index == selection.work_plane_scope_record_index
                         })
                 }
@@ -136,7 +137,7 @@ fn valid_input_selections(
     use records::recipes::ConstructionRecipeKind;
     let Some(bulk_entry_name) = native_stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
     else {
         return false;
     };
@@ -265,7 +266,7 @@ fn valid_plane_entity(
     };
     native_stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
         .is_some_and(|entry| {
             is_entity_before_scope(
                 &stream_registrations(&ctx.native.design_types, &entry),

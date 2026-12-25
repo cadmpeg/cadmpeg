@@ -15,7 +15,7 @@ use cadmpeg_ir::Exactness;
 use super::body::{input, output, Source, MM_PER_CM};
 use crate::design::datum::Frame;
 use crate::design::primitive::{self, Shape, Size};
-use crate::records::feature::primitives::DesignTorusPosition;
+use cadmpeg_f3d_native::records::feature::primitives::DesignTorusPosition;
 
 pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let stored = primitive::read(

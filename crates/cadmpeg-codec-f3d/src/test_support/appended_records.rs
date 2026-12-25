@@ -3,8 +3,8 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::records::entity_header::BaseTypeGuid;
 use crate::test_support::streams_fixture::design_metastream_with_records;
+use cadmpeg_f3d_native::records::entity_header::BaseTypeGuid;
 
 pub(crate) fn with_records(
     (mut bulk, meta): (Vec<u8>, Vec<u8>),

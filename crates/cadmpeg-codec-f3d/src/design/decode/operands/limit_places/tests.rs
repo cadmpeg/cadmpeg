@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{LimitPlace, LimitPlaces};
-use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const COMPONENT: &str = "33333333-3333-3333-3333-333333333333";
 

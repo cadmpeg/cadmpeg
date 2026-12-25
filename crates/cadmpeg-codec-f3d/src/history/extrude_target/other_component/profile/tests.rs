@@ -9,12 +9,12 @@ use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{extrusion, travel};
 use crate::test_support::history::{authored_timeline, bounded_face_member, operand_group_wire};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::HashMap;
 
 /// The faces of the profile group of `operands`, and whether the losses about
@@ -107,7 +107,8 @@ fn run_from(
 #[test]
 fn a_profile_member_takes_the_face_that_it_names_in_the_other_component() {
     let mut names_own_face = operand();
-    names_own_face.recipe_references[0].candidate_faces = vec![crate::ids::brep_face_id(500)];
+    names_own_face.recipe_references[0].candidate_faces =
+        vec![cadmpeg_f3d_native::ids::brep_face_id(500)];
     for operand in [operand(), names_own_face] {
         let (faces, settled) = run(&[operand], AUTHORED);
         let [(scope, face)] = faces.as_slice() else {

@@ -18,12 +18,12 @@ use crate::history::face_operand_history::bind_historical_recipe_reference_candi
 use crate::history::face_recipe::own_name::named_faces;
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::recipe_index::RecipeTopologyCache;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use crate::ids::native_stream;
-use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 /// The faces of each profile group in `places`, one for each member and in
 /// member order. A group has none where one of its members gives no face. The

@@ -196,7 +196,8 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
         let parameter_definition = names
             .keys()
             .find(|definition| {
-                crate::ids::member_definition_key(definition.as_str()) == Some("parameters.f3d")
+                cadmpeg_f3d_native::ids::member_definition_key(definition.as_str())
+                    == Some("parameters.f3d")
             })
             .expect("parameter member");
         for (include, held) in [(true, true), (false, false)] {
@@ -246,12 +247,13 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
                 .expect("the member's base feature scope");
             assert_eq!(
                 scope.product_owner,
-                Some(crate::records::feature::owner::DesignScopeOwner::Document)
+                Some(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Document)
             );
             let part = outputs
                 .iter()
                 .find(|(definition, _)| {
-                    crate::ids::member_definition_key(definition.as_str()) == Some("part.f3d")
+                    cadmpeg_f3d_native::ids::member_definition_key(definition.as_str())
+                        == Some("part.f3d")
                 })
                 .expect("the member output")
                 .1;

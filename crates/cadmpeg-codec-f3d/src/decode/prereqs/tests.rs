@@ -5,11 +5,11 @@ use std::io::{Cursor, Write};
 use crate::design::decode::scopes::parameter_scope::{
     decode_parameter_scopes_with_mode, ParameterScopeSources, PrereqMode,
 };
-use crate::records::entity_header::SegmentType;
-use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::zip_fixture::with_scan;
 use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 
 fn append_named_scope_frame(
     bytes: &mut Vec<u8>,
@@ -49,7 +49,10 @@ fn append_named_scope_frame(
 fn build_type_row(ordinal: usize, guid: &str, entity_id: u64) -> SegmentType {
     let offset = u64::try_from(ordinal).unwrap();
     crate::design::test_support::segment_type(
-        crate::ids::native_design_type_id("FusionAssetName[Active]/Design1/MetaStream.dat", offset),
+        cadmpeg_f3d_native::ids::native_design_type_id(
+            "FusionAssetName[Active]/Design1/MetaStream.dat",
+            offset,
+        ),
         offset,
         guid,
         1,
@@ -118,7 +121,7 @@ fn prereq_mode_prefilter_keeps_placements_joints_and_parameter_owners() {
         build_type_row(5, specs[4].2, u64::from(specs[4].1)),
     ];
     let owners = [DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(
+        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(
             "FusionAssetName[Active]/Design1/BulkStream.dat",
             900,
         ),

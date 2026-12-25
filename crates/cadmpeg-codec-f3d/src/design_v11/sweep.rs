@@ -17,13 +17,13 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
 use crate::design::extrude_travel::profile_and_bodies_read;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
     DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignSweepOrientation,
     DesignSweepOrientationKind, DesignSweepProfileScaling,
 };
-use crate::records::feature::scope::DesignSweepScope;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::DesignSweepScope;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
     let groups = source

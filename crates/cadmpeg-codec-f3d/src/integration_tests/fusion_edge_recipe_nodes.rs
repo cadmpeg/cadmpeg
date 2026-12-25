@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::math::Point3;
 
 use crate::history::body_closures::stable_ref;
-use crate::history_records::AsmHistoricalTopology;
 use crate::test_support::design_facts::source_histories;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
 const POSITION_TOLERANCE: f64 = 1.0e-6;
 

@@ -5,11 +5,11 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 
 use super::*;
 use crate::design_v11::body::tests::scope_at;
-use crate::records::feature::extrude::opposed_normal::{
+use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::{
     DesignExtrudeCapSide, DesignExtrudeOpposedNormal,
 };
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 
 const BY_CAPS: F3dLossCode = F3dLossCode::FeatureExtrudeDirectionByCapsAssumed;
 const OPPOSED: F3dLossCode = F3dLossCode::FeatureExtrudeOpposedNormalAssumed;

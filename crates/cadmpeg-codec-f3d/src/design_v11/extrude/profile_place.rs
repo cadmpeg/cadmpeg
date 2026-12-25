@@ -12,10 +12,10 @@ use super::super::body::Source;
 use super::super::read::{LimitReach, ProfileReach};
 use super::other_component::{frame, POSE_ROTATION, POSE_TRANSLATION_MM};
 use crate::design::decode::operands::limit_places::selects_profile;
-use crate::ids::document_prefix;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HOLDER: &str = "the component that holds the profile selection";
 const OPERAND_HOLDER: &str = "the component that holds a selection of the feature";

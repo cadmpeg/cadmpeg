@@ -12,20 +12,20 @@ use cadmpeg_ir::CadIr;
 
 use super::state_member_poses;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
-    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
-};
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
-};
-use crate::records::feature::scope_joint::{
-    Connector, JointForm, Operand, ScopeJoint, ScopeMotion,
-};
-use crate::records::xref::{XrefCurrentPose, XrefReference};
 use crate::test_support::own_path_fixture::{listed_pose, own_pose};
 use crate::test_support::rigid_group_fixture::rigid_scope;
 use crate::xref::operation_pose::OperationPose;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
+    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
+};
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
+use cadmpeg_f3d_native::records::feature::scope_joint::{
+    Connector, JointForm, Operand, ScopeJoint, ScopeMotion,
+};
+use cadmpeg_f3d_native::records::xref::{XrefCurrentPose, XrefReference};
 
 const STREAM: &str = "f3d:Design1/BulkStream.dat";
 const COMP_GUID: &str = "11111111-1111-4111-8111-111111111111";
@@ -179,7 +179,7 @@ fn rigid_group_propagates_non_identity_locator_poses_for_unplaced_and_nested_mem
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
     let scope = rigid_scope(&scope_id, None);
     let ns = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    crate::native::set_parameter_scopes_arena(&ctx, ns, &[scope]).unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(&ctx, ns, &[scope]).unwrap();
     ns.set_arena(&ctx, "design_component_occurrences", &carriers)
         .unwrap();
     ns.set_arena(&ctx, "xref_references", &[xref_ref]).unwrap();
@@ -336,7 +336,7 @@ fn rigid_group_respects_explicit_poses_suppression_and_non_rigid_groups() {
         non_rigid_scope(&non_rigid_id),
     ];
     let ns = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    crate::native::set_parameter_scopes_arena(&ctx, ns, &scopes).unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(&ctx, ns, &scopes).unwrap();
     ns.set_arena(&ctx, "design_component_occurrences", &carriers)
         .unwrap();
 
@@ -434,8 +434,12 @@ fn a_superseded_component_path_leaves_the_member_to_its_group() {
         ir.model.occurrences = vec![member];
         let scope_id = format!("{STREAM}:design-parameter-scope#100");
         let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-        crate::native::set_parameter_scopes_arena(&ctx, namespace, &[rigid_scope(&scope_id, None)])
-            .unwrap();
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+            &ctx,
+            namespace,
+            &[rigid_scope(&scope_id, None)],
+        )
+        .unwrap();
         namespace
             .set_arena(
                 &ctx,
@@ -476,8 +480,12 @@ fn group_moving(
     let ctx = service_decode_context();
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
     let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    crate::native::set_parameter_scopes_arena(&ctx, namespace, &[rigid_scope(&scope_id, None)])
-        .unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        namespace,
+        &[rigid_scope(&scope_id, None)],
+    )
+    .unwrap();
     namespace
         .set_arena(&ctx, "design_component_occurrences", carriers)
         .unwrap();
@@ -910,7 +918,7 @@ fn linked_group(linked: ProductDefinitionId, holder: Transform) -> (CadIr, Strin
         Occurrence::new(occ_id("child"), part, Some(translate(0.0, 7.0, 0.0))),
     ];
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
-    crate::native::set_parameter_scopes_arena(
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
         &ctx,
         ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         &[rigid_scope(&scope_id, None)],
@@ -1216,7 +1224,7 @@ fn group_in_component(placements: &[Transform], locator: Transform) -> (CadIr, V
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
     let mut scope = rigid_scope(&scope_id, None);
     scope.product_owner = Some(DesignScopeOwner::Component(def_id("sub")));
-    crate::native::set_parameter_scopes_arena(
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
         &service_decode_context(),
         ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         &[scope],
@@ -1296,7 +1304,7 @@ fn an_origin_of_a_component_placed_twice_stands_in_the_placement_that_holds_the_
         &[translate(50.0, 0.0, 0.0), translate(90.0, 0.0, 0.0)],
         translate(5.0, 0.0, 0.0),
     );
-    let nested = crate::ids::nested_occurrence_id(&occ_id("sub-1"), &occ_id("inside"));
+    let nested = cadmpeg_f3d_native::ids::nested_occurrence_id(&occ_id("sub-1"), &occ_id("inside"));
     ir.model.occurrences[0].id = nested.clone();
     ir.model.product_definitions[1].occurrences = vec![nested.clone()];
     joints[0].connectors[1].operand = Operand::occurrence(nested, "inside".into(), Vec::new());

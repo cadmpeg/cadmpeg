@@ -490,7 +490,7 @@ fn a_hole_thread_parameter_takes_no_place_in_the_list_of_its_hole() {
 fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_item() {
     use super::OwnerPlace;
     use crate::design::parameters::Owner;
-    use crate::records::entity_header::DesignTimelineItemTail;
+    use cadmpeg_f3d_native::records::entity_header::DesignTimelineItemTail;
     const ITEM: &str = "f3d:model:feature#item:215";
     let stated = [
         Parameter {
@@ -517,7 +517,7 @@ fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_i
     let timeline = crate::design_v11::tests::timeline(STREAM, 0, &[215])
         .with_item_tails(vec![DesignTimelineItemTail {
             record_index: 215,
-            flags: crate::records::feature::scope::DesignScopeTailFlags {
+            flags: cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags {
                 suppression: [false; 2],
                 unevaluated: false,
                 wide_state: None,

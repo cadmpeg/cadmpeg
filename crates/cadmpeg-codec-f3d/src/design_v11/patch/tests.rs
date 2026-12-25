@@ -8,15 +8,15 @@ use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::design_v11::body::tests::{group, names, noted_with, scope, Document, Stated};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignPatchContinuity, DesignSurfacePatchBoundary, DesignSurfacePatchNormalState,
     DesignSurfacePatchSelection,
 };
-use crate::records::identity::{Located, ReferenceRun};
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const BOUNDARY: DesignOperandRole = DesignOperandRole::BODIES_A;
 const INTERIOR: DesignOperandRole = DesignOperandRole::ROLE_0X21;
