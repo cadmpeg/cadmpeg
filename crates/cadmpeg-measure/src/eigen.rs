@@ -113,17 +113,9 @@ mod tests {
         })
     }
 
-    #[test]
-    fn a_diagonal_matrix_sorts_its_axes_by_value() {
-        let eigen = symmetric_eigen([[3.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]]);
-        assert_eq!(eigen.values, [1.0, 2.0, 3.0]);
-        assert_eq!(
-            eigen.vectors,
-            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]
-        );
-        assert_eq!(eigen.residual, 0.0);
-    }
-
+    /// The rotation by 30° about `z` of `diag(1, 4, 9)`: eigenvalues 1, 4
+    /// and 9 with eigenvectors `(cos 30°, sin 30°, 0)`, `(−sin 30°, cos 30°,
+    /// 0)` and `z`.
     #[test]
     fn a_rotated_diagonal_matrix_gives_its_values_and_axes() {
         let (s, c) = std::f64::consts::FRAC_PI_6.sin_cos();

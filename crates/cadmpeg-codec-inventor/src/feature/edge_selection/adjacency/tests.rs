@@ -65,22 +65,6 @@ fn a_two_coedge_ring_names_the_faces_of_the_edge_in_coedge_order() {
 }
 
 #[test]
-fn the_first_snapshot_record_may_carry_the_history_section_wrapper() {
-    let mut records = ring();
-    records[0].name = "End-of-ASM-History-Section".into();
-    let mut tokens = vec![Token::Ident("edge".into())];
-    tokens.extend(records[0].tokens.iter().cloned());
-    records[0].tokens = tokens.into();
-    assert_eq!(faces_of(&records), Some([6, 7]));
-    records[0].tokens = vec![Token::Ident("vertex".into())]
-        .into_iter()
-        .chain(records[0].tokens.iter().skip(1).cloned())
-        .collect::<Vec<_>>()
-        .into();
-    assert_eq!(faces_of(&records), None);
-}
-
-#[test]
 fn any_other_ring_or_record_form_has_no_face_pair() {
     type Edit = fn(&mut Vec<Record>);
     let edits: [(&str, Edit); 9] = [

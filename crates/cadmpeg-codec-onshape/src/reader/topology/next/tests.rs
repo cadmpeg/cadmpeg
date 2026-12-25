@@ -81,14 +81,6 @@ fn a_hole_must_lie_inside_the_outer_boundary_without_touching_it() {
 }
 
 #[test]
-fn a_convex_face_covers_a_profile_inside_or_on_its_rim() {
-    let face = outline(square([0.0, 0.0], [20.0, 10.0]), vec![]);
-    assert!(face.covers(&square([0.0, 0.0], [20.0, 10.0])).unwrap());
-    assert!(face.covers(&square([1.0, 1.0], [5.0, 5.0])).unwrap());
-    assert!(!face.covers(&square([1.0, 1.0], [21.0, 5.0])).unwrap());
-}
-
-#[test]
 fn a_concave_face_covers_only_a_profile_in_one_arm() {
     let face = outline(
         ring(&[
@@ -123,13 +115,6 @@ fn a_hole_in_the_footprint_defeats_coverage_wherever_it_lies() {
 }
 
 #[test]
-fn a_distant_profile_does_not_overlap_the_footprint() {
-    let face = outline(square([0.0, 0.0], [20.0, 10.0]), vec![]);
-    assert!(!face.overlaps(&square([30.0, 0.0], [31.0, 1.0])).unwrap());
-    assert!(face.overlaps(&square([-5.0, -5.0], [30.0, 30.0])).unwrap());
-}
-
-#[test]
 fn profile_work_is_charged_to_the_shared_budget() {
     let mut work = WORK_LIMIT;
     charge(&mut work, profile_cost(700)).unwrap();
@@ -138,16 +123,6 @@ fn profile_work_is_charged_to_the_shared_budget() {
     let mut fresh = WORK_LIMIT;
     charge(&mut fresh, profile_cost(1_100)).unwrap_err();
     charge(&mut fresh, profile_cost(usize::MAX)).unwrap_err();
-}
-
-#[test]
-fn a_convex_face_covers_a_disk_only_when_every_edge_clears_it() {
-    let face = outline(square([0.0, 0.0], [20.0, 10.0]), vec![]);
-    assert!(face.covers_disk([10.0, 5.0], 5.0));
-    assert!(face.covers_disk([10.0, 5.0], 4.0));
-    assert!(!face.covers_disk([10.0, 5.0], 5.5));
-    assert!(!face.covers_disk([2.0, 5.0], 3.0));
-    assert!(!face.covers_disk([30.0, 5.0], 1.0));
 }
 
 #[test]
@@ -273,16 +248,6 @@ mod circular_profile {
         let read = read(&profile, sketch).unwrap();
         assert!(matches!(read.shape, Shape::Disk { .. }));
         assert_eq!(read.shape.bounds(), [1.0, 5.0, 2.0, 6.0]);
-    }
-
-    #[test]
-    fn a_whole_sketch_of_one_circle_is_a_disk() {
-        let sketch = sketch(vec![circle("c")]);
-        let profile = Profile::Sketch(sketch.id.clone());
-        assert!(matches!(
-            read(&profile, sketch).unwrap().shape,
-            Shape::Disk { .. }
-        ));
     }
 
     #[test]

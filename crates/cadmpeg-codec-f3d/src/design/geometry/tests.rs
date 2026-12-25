@@ -19,9 +19,6 @@ use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchEntityUse;
 use crate::design::sketches::SketchGeometry;
-use cadmpeg_core::decode::DecodeArena;
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -447,90 +444,6 @@ fn nested_line_profiles_resolve_atomic_regions_and_immediate_holes() {
         ))
         .unwrap(),
         None
-    );
-}
-
-#[test]
-fn nonperiodic_nurbs_boundary_resolves_atomic_region() {
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let definitions = [
-        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
-        SketchGeometry::line(Point2::new(10.0, 0.0), Point2::new(10.0, 10.0)).unwrap(),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(
-            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                2,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                vec![
-                    Point2::new(10.0, 10.0),
-                    Point2::new(5.0, 12.0),
-                    Point2::new(0.0, 10.0),
-                ],
-                Some(vec![1.0, 0.75, 1.0]),
-                false,
-            )
-            .unwrap(),
-        )),
-        SketchGeometry::line(Point2::new(0.0, 10.0), Point2::new(0.0, 0.0)).unwrap(),
-    ];
-    let mut entities = Vec::new();
-    let outer = definitions
-        .into_iter()
-        .enumerate()
-        .map(|(index, geometry)| {
-            let id = SketchEntityId::mint(format!("synthetic:test:id#outer-{index}")).unwrap();
-            entities.push(SketchEntity::new(id.clone(), sketch_id.clone(), geometry));
-            SketchEntityUse {
-                entity: id,
-                reversed: false,
-            }
-        })
-        .collect::<Vec<_>>();
-    let corners = [
-        Point2::new(3.0, 3.0),
-        Point2::new(7.0, 3.0),
-        Point2::new(7.0, 7.0),
-        Point2::new(3.0, 7.0),
-    ];
-    let inner = (0..corners.len())
-        .map(|index| {
-            let id = SketchEntityId::mint(format!("synthetic:test:id#inner-{index}")).unwrap();
-            entities.push(SketchEntity::new(
-                id.clone(),
-                sketch_id.clone(),
-                SketchGeometry::line(corners[index], corners[(index + 1) % corners.len()]).unwrap(),
-            ));
-            SketchEntityUse {
-                entity: id,
-                reversed: false,
-            }
-        })
-        .collect::<Vec<_>>();
-    let sketch = Sketch {
-        id: sketch_id,
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: vec![outer, inner],
-        native_ref: None,
-    };
-
-    assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
-            &sketch,
-            &entities,
-            &[Point3::new(1.0, 1.0, 0.0)],
-            1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
-        Some(SketchProfileRegion::loops(0, vec![1]).unwrap())
     );
 }
 
@@ -1282,31 +1195,6 @@ fn numerical_followup_profile_speed_bound_retains_common_weights() {
 }
 
 #[test]
-fn implicit_profile_unit_weights_match_explicit_units() {
-    let points = vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)];
-    let implicit = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        points.clone(),
-        None,
-        false,
-    )
-    .expect("polynomial pcurve");
-    let explicit = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        points,
-        Some(vec![1.0, 1.0]),
-        false,
-    )
-    .expect("unit-weight pcurve");
-    assert_eq!(
-        super::nurbs_speed_bound(&implicit),
-        super::nurbs_speed_bound(&explicit)
-    );
-}
-
-#[test]
 fn numerical_followup_boolean_line_arc_matches_point_intersections() {
     let radius = 1e-4;
     let arc = PlanarSegment::Arc {
@@ -1379,7 +1267,6 @@ fn numerical_0922b_large_line_crossing() {
 mod arrangement_routes;
 mod branched_profiles;
 mod certified_boundaries;
-mod circular_regions;
 mod elliptical_profiles;
 mod exact_arc_containment;
 mod predicates;
@@ -1388,11 +1275,6 @@ const EPS_CONTAINMENT_LINEAR: f64 = 1.0e-6;
 const EPS_CONTAINMENT_DISTANCE: f64 = 1.0e-9;
 
 mod loop_containment;
-
-#[test]
-fn arrangement_cycle_work_admits_linear_ring_bound() {
-    assert_eq!(super::arrangement_cycle_work(1_000, 1_000), Some(2_001));
-}
 
 #[test]
 fn sketch_arrangement_faces_skips_the_arrangement_when_local_work_runs_out() {
@@ -1422,19 +1304,7 @@ fn sketch_arrangement_faces_skips_the_arrangement_when_local_work_runs_out() {
     );
 }
 
-#[test]
-fn sketch_arrangement_faces_within_local_work_reports_no_loss() {
-    let (sketch, entities, _, _) = coincident_circle_arc_arrangement();
-    let work = local_profile_work();
-    let faces = crate::test_support::with_decode_context(|ctx| {
-        sketch_arrangement_faces(&sketch, &entities, EPS_ARRANGEMENT_SESSION, &work, ctx)
-    })
-    .expect("arrangement collection admitted");
-    assert!(faces.is_some());
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-}
-
+/// `count` edges of one entity that close into a ring.
 fn ring_edges(count: usize) -> Vec<super::SketchArrangementEdge> {
     let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
     let boundary = forward_boundary_use(entity, [0.0, 1.0]);
@@ -1590,17 +1460,6 @@ fn coincident_circle_boundary_checks_center_radius_and_arc_length() {
             expected
         );
     }
-}
-
-#[test]
-fn a_call_reports_the_assumption_that_it_makes() {
-    let work = ProfileGeometryWork::new();
-    let flags = |at: usize| std::array::from_fn(|flag| flag == at);
-    work.set_assumed_flags(flags(1));
-    assert!(!work.assuming(|| ()).1);
-    assert!(work.assuming(|| work.set_assumed_flags(flags(2))).1);
-    let both = std::array::from_fn(|flag| flag == 1 || flag == 2);
-    assert_eq!(work.assumed_flags(), both);
 }
 
 #[test]

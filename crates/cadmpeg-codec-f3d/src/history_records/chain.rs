@@ -568,11 +568,6 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
         Some(result)
     }
 
-    #[cfg(test)]
-    fn apply(&self, family: &mut Vec<R>) -> Result<(), AsmTransitionError> {
-        self.apply_inner(family, false)
-    }
-
     fn apply_inner_shared(
         &self,
         family: &mut crate::history_records::SharedVec<R>,

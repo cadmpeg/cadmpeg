@@ -41,6 +41,3 @@ pub(in super::super) fn flange_operation(
     })();
     Some(Operation::Flange { angle })
 }
-
-#[cfg(test)]
-mod tests;

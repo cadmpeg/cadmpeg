@@ -8,8 +8,6 @@ mod document_admission_tests;
 mod index_admission_tests;
 mod packet_role;
 #[cfg(test)]
-mod scene_admission_tests;
-#[cfg(test)]
 mod segment_admission_tests;
 mod version;
 

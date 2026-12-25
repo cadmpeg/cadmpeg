@@ -233,6 +233,3 @@ pub(in crate::families) fn from_frames(
     }
     Ok(from_records(&records, selected_faces))
 }
-
-#[cfg(test)]
-mod tests;

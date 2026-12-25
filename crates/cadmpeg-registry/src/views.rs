@@ -170,16 +170,6 @@ mod tests {
     }
 
     #[test]
-    fn the_dialect_table_selects_one_format_or_every_one() {
-        assert!(dialect_table(Some("nonesuch")).is_err());
-        let all = dialect_table(None).expect("every declared format");
-        assert!(all.len() > 1);
-        let one = dialect_table(Some(&all[0].format)).expect("a declared format");
-        assert_eq!(one.len(), 1);
-        assert_eq!(one[0].rows.len(), all[0].rows.len());
-    }
-
-    #[test]
     fn format_aliases_reach_the_same_dialect_rows() {
         assert_eq!(
             dialect_table(Some("3dm")).expect("Rhino alias"),

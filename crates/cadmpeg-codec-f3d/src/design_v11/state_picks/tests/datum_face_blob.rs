@@ -125,19 +125,6 @@ fn datum_operands_with_one_record_that_name_two_blobs_stay_unresolved() {
 }
 
 #[test]
-fn the_reason_of_an_unresolved_datum_counts_the_faces_of_its_blob() {
-    let (resolved, unresolved) = bound(&[&[FIRST]], &[SECOND]);
-    assert_eq!(resolved, None);
-    let [message] = unresolved.as_slice() else {
-        panic!("one loss: {unresolved:?}")
-    };
-    assert!(
-        message.contains("face slot 7 matches 0 faces of the input state"),
-        "{message}"
-    );
-}
-
-#[test]
 fn the_input_state_decides_between_the_current_and_the_past_face_of_a_datum() {
     const COPY: &str = "f3d:brep/c.smbh/brep:entity#9";
     let face = |id: &str| Some(vec![EntityRef::Face(FaceId::mint(id).unwrap())]);

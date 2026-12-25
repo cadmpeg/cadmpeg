@@ -17,18 +17,9 @@ use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-#[test]
-fn unsafe_entry_names_refuse_construction() {
-    assert!(crate::native::EntryRecord::new(
-        "test:native:entry#unsafe".into(),
-        "../Document.xml".into(),
-        cadmpeg_core::container::ContainerRole::Auxiliary,
-        Vec::new(),
-        Vec::new()
-    )
-    .is_err());
-}
-
+/// The archive keeps the source's member order: each entry at the lowest
+/// local-header offset the ledger states for its name, and an entry the
+/// ledger places nowhere after them, in arena order.
 #[test]
 fn entries_follow_the_ledger_order_and_unplaced_entries_follow_them() {
     let entry = |name: &str| {

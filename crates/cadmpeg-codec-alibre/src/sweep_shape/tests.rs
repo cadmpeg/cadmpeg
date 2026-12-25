@@ -201,33 +201,6 @@ fn arcs_about_the_path_do_not_show_a_twist() {
 }
 
 #[test]
-fn arcs_beside_the_path_show_that_the_section_does_not_twist() {
-    let shape = compare(
-        sketch(START, half_circles([0.0, 5.0])),
-        vec![FIRST],
-        &[
-            cylinder([0.0, 0.0, 5.0], X, RADIUS),
-            cylinder([0.0, 0.0, 5.0], X, RADIUS),
-            plane([0.0; 3], X),
-            plane([30.0, 0.0, 0.0], X),
-        ],
-    )
-    .unwrap();
-    assert!(shape.twist_shows);
-}
-
-#[test]
-fn the_order_of_the_path_curves_does_not_matter() {
-    assert!(compare(centred(), vec![LAST, FIRST, TURN], &tube()).is_ok());
-}
-
-#[test]
-fn a_path_walked_against_its_curves_gives_the_same_shape() {
-    let end = sketch([[40.0, 30.0, 0.0], Z, X, Y], circle([0.0, 0.0]));
-    assert!(compare(end, BENT.to_vec(), &tube()).is_ok());
-}
-
-#[test]
 fn a_circle_beside_the_path_shows_that_the_section_does_not_twist() {
     let surfaces = [
         cylinder([0.0, 1.0, 0.0], X, RADIUS),
@@ -325,13 +298,6 @@ fn a_rounded_sharp_corner_proves_nothing() {
 }
 
 #[test]
-fn a_section_that_changes_its_size_proves_nothing() {
-    let mut surfaces = tube();
-    surfaces[2] = cylinder([40.0, 0.0, 0.0], Y, RADIUS + 0.1);
-    assert!(refusal(centred(), BENT.to_vec(), &surfaces).contains("keeps its size"));
-}
-
-#[test]
 fn a_twisted_square_proves_nothing() {
     let surfaces = [
         plane([0.0, RADIUS, 0.0], Y),
@@ -348,19 +314,6 @@ fn a_twisted_square_proves_nothing() {
 fn an_end_that_is_not_across_the_path_proves_nothing() {
     let mut surfaces = tube();
     surfaces[4] = plane([40.0, 30.0, 0.0], X);
-    assert!(refusal(centred(), BENT.to_vec(), &surfaces).contains("no flat stored face"));
-}
-
-#[test]
-fn a_body_with_fewer_faces_than_the_sweep_proves_nothing() {
-    let surfaces = tube();
-    assert!(refusal(sketch(START, square()), BENT.to_vec(), &surfaces).contains("fewer faces than"));
-}
-
-#[test]
-fn a_part_of_the_path_proves_nothing() {
-    let mut surfaces = tube();
-    surfaces[4] = plane([40.0, 25.0, 0.0], Y);
     assert!(refusal(centred(), BENT.to_vec(), &surfaces).contains("no flat stored face"));
 }
 

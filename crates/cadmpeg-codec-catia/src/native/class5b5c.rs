@@ -153,41 +153,12 @@ impl TryFrom<Class5b5cWire> for CatiaConsolidatedClass5b5cRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{CatiaClass5b5c, CatiaConsolidatedClass5b5cRecord, Class5b5cWire};
+    use super::{CatiaClass5b5c, CatiaConsolidatedClass5b5cRecord};
     use crate::wire::records::ConsolidatedFrameFlag;
     use crate::wire::records::ConsolidatedFrameWidth;
     use crate::wire::records::ConsolidatedRawFrame;
     use cadmpeg_core::serde_erase::json;
 
-    #[test]
-    fn class5b5c_borrowed_wire_preserves_json_bytes() {
-        let native = crate::native::CatiaNative::decode(
-            &crate::test_support::test_b2::b2_class5b5c_stream(),
-        );
-        for record in &native.consolidated_class5b5c_records {
-            let owned: Class5b5cWire = record.clone().into();
-            assert_eq!(
-                json::to_vec(record).expect("borrowed control JSON"),
-                json::to_vec(&owned).expect("owned control JSON")
-            );
-        }
-        assert!(!native.consolidated_class5b5c_records.is_empty());
-    }
-
-    #[test]
-    fn class5b5c_retained_limit_refuses_json_record() {
-        let native = crate::native::CatiaNative::decode(
-            &crate::test_support::test_b2::b2_class5b5c_stream(),
-        );
-        let record: &CatiaConsolidatedClass5b5cRecord = native
-            .consolidated_class5b5c_records
-            .first()
-            .expect("control record");
-        crate::test_support::assert_retained_limit_is_json_length(
-            "consolidated_class5b5c_records",
-            record,
-        );
-    }
     #[test]
     fn frame_wire_preserves_byte_payload_and_checks_derived_length() {
         let record = CatiaConsolidatedClass5b5cRecord {

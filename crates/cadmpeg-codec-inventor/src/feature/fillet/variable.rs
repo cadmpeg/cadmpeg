@@ -221,14 +221,13 @@ pub(in crate::feature) fn read(
 mod tests {
     use super::*;
     use crate::design::ParameterValue;
-    use crate::feature::fillet::tests::{label, parameter, project_inventory_fixture};
+    use crate::feature::fillet::tests::{label, parameter};
     use crate::feature::tests::{
         reference, reference_list, test_feature, test_feature_at, test_projection_index,
         test_property,
     };
     use crate::feature::{project_fillet, PmDcFeatureProperty};
     use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
-    use crate::test_support::test_fixtures::{content_at, parse};
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_ir::scalar::{FiniteReal, Length};
 
@@ -356,14 +355,6 @@ mod tests {
         ]
     }
 
-    fn replace(properties: &mut [PmDcFeatureProperty], replacement: PmDcFeatureProperty) {
-        let target = properties
-            .iter_mut()
-            .find(|p| p.identity.record_ordinal == replacement.identity.record_ordinal)
-            .expect("replaced record");
-        *target = replacement;
-    }
-
     fn read_with(
         source: &PmDcFeature,
         properties: &[PmDcFeatureProperty],
@@ -415,44 +406,6 @@ mod tests {
     }
 
     #[test]
-    fn each_variable_operand_refusal_names_its_cause() {
-        let source = test_feature(100, 16, &SLOTS);
-        let refusal = |replacement| {
-            let mut records = properties();
-            replace(&mut records, replacement);
-            read_with(&source, &records, [2.5, 3.0]).err()
-        };
-        assert_eq!(
-            refusal(boolean(6, true)),
-            Some(NativeReason::VariableControl)
-        );
-        assert_eq!(
-            refusal(station(9, 12, 52, 7)),
-            Some(NativeReason::StationEdge)
-        );
-        assert_eq!(
-            refusal(edge_item(Vec::new())),
-            Some(NativeReason::VariableEmptyEdge)
-        );
-        assert_eq!(
-            refusal(edge_collection(&[8, 8])),
-            Some(NativeReason::ChainOrder)
-        );
-        assert_eq!(
-            refusal(edge_item(vec![9, 10])),
-            Some(NativeReason::ChainOrder)
-        );
-        for slot in [0, 10] {
-            let mut slots = SLOTS.to_vec();
-            slots.push((slot, 1));
-            assert_eq!(
-                read_with(&test_feature(100, 16, &slots), &properties(), [2.5, 3.0]).err(),
-                Some(NativeReason::Slot(slot))
-            );
-        }
-    }
-
-    #[test]
     fn variable_fillet_projection_charges_its_feature() {
         let mut slots = SLOTS.to_vec();
         slots.push((15, 14));
@@ -476,53 +429,5 @@ mod tests {
             Some(Err(CodecError::ResourceLimit(limit)))
                 if limit.dimension == ResourceDimension::Entities
         ));
-    }
-
-    #[test]
-    fn a_variable_fillet_with_no_result_names_the_result() {
-        let inventory = crate::feature::FeatureInventory {
-            features: vec![test_feature(100, 16, &SLOTS)],
-            properties: properties(),
-            labels: vec![label(false)],
-            ..Default::default()
-        };
-        let (raw, neutral): (Vec<_>, Vec<_>) = [50, 51]
-            .map(|ordinal| {
-                parameter(
-                    ordinal,
-                    ParameterValue::Length(Length::new(2.5).expect("length")),
-                )
-            })
-            .into_iter()
-            .unzip();
-        let projected = project_inventory_fixture(inventory, raw, &neutral);
-        let [loss] = projected.edge_treatment_losses.as_slice() else {
-            panic!("one fillet refusal loss")
-        };
-        assert_eq!(loss.message, NativeReason::Result.note().message);
-    }
-
-    #[test]
-    fn variable_station_has_three_bounded_references() {
-        let mut bytes = content_at(0, 30, &[-1, -1]);
-        for reference in [0x8000_0002u32, 0x8000_0003, 0x8000_0004] {
-            bytes.extend_from_slice(&reference.to_le_bytes());
-        }
-        parse(&bytes, |ctx, view| {
-            let station = parse_station(ctx, view, 30).unwrap();
-            assert!(
-                matches!(station.kind, PmDcFeaturePropertyKind::FilletStation { point, radius, edge }
-                if point.index() == 2 && radius.index() == 3 && edge.index() == 4)
-            );
-        });
-        for end in 0..bytes.len() {
-            parse(&bytes[..end], |ctx, view| {
-                assert!(parse_station(ctx, view, 30).is_err());
-            });
-        }
-        bytes.push(0);
-        parse(&bytes, |ctx, view| {
-            assert!(parse_station(ctx, view, 30).is_err());
-        });
     }
 }

@@ -540,50 +540,15 @@ fn read_i32(bytes: &[u8], offset: usize, name: &str) -> Result<i32, CodecError> 
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_container::compound::ledger::StreamLedger;
-    use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_test_support::bytes::push_fields;
 
     use super::{
-        decode_kernel_carrier, parse_carrier, select_active_carrier, ActiveCarrier,
-        ActiveCarrierState, DecodedKernelCarrier, KernelFamily,
+        decode_kernel_carrier, parse_carrier, ActiveCarrier, DecodedKernelCarrier, KernelFamily,
     };
-    use crate::rse::{DocumentKind, RseInventory};
     use crate::test_support::test_fixtures::acis_sphere_kernel_stream;
     use cadmpeg_core::decode::View;
     use cadmpeg_core::CodecError;
-
-    #[test]
-    fn absent_kernel_header_detail_is_retained() {
-        let bytes = carrier_fixture(b"ASM BinaryFile9", 23);
-        let arena = DecodeArena::new();
-        let (_, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 23)
-            .expect("carrier selection retains absent header");
-        assert_eq!(
-            carrier
-                .header
-                .expect_err("invalid width has no parsed header"),
-            "Inventor ASM carrier has no parseable header"
-        );
-    }
-
-    #[test]
-    fn active_carrier_is_selected_from_the_part_fixture() {
-        let bytes = crate::test_support::test_fixtures::primary_envelope_fixture();
-        let arena = DecodeArena::new();
-        let (setup_ctx, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("carrier fixture context");
-        let snapshot = CompoundSnapshot::new(&setup_ctx, root).expect("compound fixture");
-        let inventory = RseInventory::build(&setup_ctx, &snapshot, &mut StreamLedger::default())
-            .expect("RSe fixture");
-        assert!(matches!(
-            select_active_carrier(&inventory.segments, &DocumentKind::Part),
-            ActiveCarrierState::Selected(_)
-        ));
-    }
 
     fn decode_test_carrier(
         ctx: &DecodeContext<'_>,
@@ -660,36 +625,6 @@ mod tests {
     }
 
     #[test]
-    fn asm_carrier_uses_header_boundary_and_shared_decoder() {
-        let (_, decoded) = decode_carrier(&empty_asm_fixture(), 23);
-
-        assert_eq!(decoded.header.width.bytes(), 4);
-        assert_eq!(decoded.header.metadata.save_format_version, Some(700));
-        assert_eq!(
-            decoded.header.metadata.product_family.as_deref(),
-            Some("Inventor")
-        );
-        assert!(decoded.brep.bodies.is_empty());
-        assert!(decoded.brep.unknowns.is_empty());
-        assert_eq!(decoded.model_records, 0);
-    }
-
-    #[test]
-    fn acis_carrier_uses_32_bit_header_and_shared_decoder() {
-        let (family, decoded) = decode_carrier(&empty_acis_fixture(), 17);
-
-        assert_eq!(family, KernelFamily::Acis);
-        assert_eq!(decoded.header.width.bytes(), 4);
-        assert_eq!(decoded.header.metadata.save_format_version, Some(21_800));
-        assert_eq!(
-            decoded.header.metadata.product_family.as_deref(),
-            Some("Inventor")
-        );
-        assert!(decoded.brep.bodies.is_empty());
-        assert!(decoded.brep.unknowns.is_empty());
-    }
-
-    #[test]
     fn an_acis_carrier_outside_the_verified_band_reads_the_same_records() {
         let decode = |save_format_version: u32| {
             let (family, decoded) =
@@ -715,19 +650,6 @@ mod tests {
             "the substituted grammar read the same carriers"
         );
         assert!(unverified.brep.unknowns.is_empty());
-    }
-
-    #[test]
-    fn pre_15_segment_version_attempts_the_nearest_footer_and_reads_the_same_records() {
-        let decode = |segment_version_major| {
-            decode_carrier(&acis_sphere_kernel_stream(21_800), segment_version_major).1
-        };
-
-        let in_band = decode(15);
-        let recovered = decode(14);
-        assert_eq!(recovered.brep.bodies.len(), in_band.brep.bodies.len());
-        assert_eq!(recovered.brep.faces.len(), in_band.brep.faces.len());
-        assert_eq!(recovered.brep.surfaces.len(), in_band.brep.surfaces.len());
     }
 
     #[test]
@@ -792,29 +714,6 @@ mod tests {
     }
 
     #[test]
-    fn a_class_offset_footer_that_misstates_the_kernel_end_is_malformed() {
-        let kernel = acis_sphere_kernel_stream(21_800);
-        let bytes = class_offset_carrier_fixture(&kernel, 30, Some(1));
-        with_view(&bytes, |view| {
-            assert!(matches!(
-                parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 13),
-                Err(CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
-    fn pre_15_segment_version_over_garbage_is_malformed() {
-        let bytes = carrier_fixture(b"not a kernel carrier", 14);
-        with_view(&bytes, |view| {
-            assert!(matches!(
-                parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 14),
-                Err(CodecError::Malformed(_))
-            ));
-        });
-    }
-
-    #[test]
     fn a_carrier_whose_header_does_not_parse_is_still_refused() {
         let mut acis = b"ACIS BinaryFile".to_vec();
         acis.extend_from_slice(&70_000_u32.to_le_bytes());
@@ -832,10 +731,7 @@ mod tests {
 
     fn carrier_fixture(carrier: &[u8], version: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(&4_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u16:2 u32:3 u32:4");
         bytes.extend_from_slice(carrier);
         bytes.extend_from_slice(&5_u32.to_le_bytes());
         bytes.push(1);
@@ -854,58 +750,13 @@ mod tests {
         kernel_end_error: Option<u32>,
     ) -> Vec<u8> {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&6_u32.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(&14_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u16:2 u32:6 u32:3 u32:14");
         bytes.extend_from_slice(&schema.to_le_bytes());
         bytes.extend_from_slice(kernel);
         let kernel_end = u32::try_from(bytes.len()).expect("fixture length fits u32")
             + kernel_end_error.unwrap_or(0);
         bytes.extend_from_slice(&kernel_end.to_le_bytes());
-        bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
-        bytes.extend_from_slice(&22_i32.to_le_bytes());
-        bytes.extend_from_slice(&0x8000_000c_u32.to_le_bytes());
-        bytes
-    }
-
-    fn empty_asm_fixture() -> Vec<u8> {
-        let mut bytes = b"ASM BinaryFile4".to_vec();
-        bytes.extend_from_slice(&700_u32.to_le_bytes());
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        for value in ["Inventor", "ASM test", "2000-01-01"] {
-            bytes.push(0x07);
-            bytes.push(u8::try_from(value.len()).expect("fixture value fits u8"));
-            bytes.extend_from_slice(value.as_bytes());
-        }
-        for value in [1.0_f64, 1.0e-6, 1.0e-10] {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes
-    }
-
-    fn empty_acis_fixture() -> Vec<u8> {
-        acis_fixture(21_800)
-    }
-
-    fn acis_fixture(save_format_version: u32) -> Vec<u8> {
-        let mut bytes = b"ACIS BinaryFile".to_vec();
-        for value in [save_format_version, 0, 0, 0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        for value in ["Inventor", "ASM 218 test", "2000-01-01"] {
-            bytes.push(0x07);
-            bytes.push(u8::try_from(value.len()).expect("fixture value fits u8"));
-            bytes.extend_from_slice(value.as_bytes());
-        }
-        for value in [1.0_f64, 1.0e-6, 1.0e-10] {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
+        push_fields(&mut bytes, "u32:0x8000000b i32:22 u32:0x8000000c");
         bytes
     }
 

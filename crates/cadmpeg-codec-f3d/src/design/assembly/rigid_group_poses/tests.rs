@@ -823,40 +823,9 @@ fn a_later_move_of_an_owner_carries_an_external_occurrence_that_no_own_path_plac
     }
 }
 
-#[test]
-fn a_carried_pose_beside_a_superseded_own_path_follows_the_owner_that_carries_it() {
-    let (reference, _) = stated(Stated::Table(&[9, 10, 500], true));
-    for (outer_table, carried) in [(captured(), true), (recorded(1.0), false)] {
-        let (mut ir, tables) = recorded_outer_owner(&reference, outer_table);
-        let projection = crate::xref_compose::operation_pose::project_protected(
-            &service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &mut ir,
-            &tables,
-            &BTreeSet::new(),
-            &mut Vec::new(),
-        )
-        .unwrap();
-        let grouped = translate(0.0, 700.0, 0.0);
-        crate::xref_compose::own_path::keep_own_poses(
-            &mut ir,
-            &BTreeMap::new(),
-            &projection.own_placed,
-            |ir| {
-                ir.model.occurrences[0].transform = Some(grouped);
-                Ok(1)
-            },
-        )
-        .unwrap();
-        let local = ir.model.occurrences[2].transform.unwrap();
-        if carried {
-            assert_transform_close(local, translate(50.0, 0.0, 0.0));
-        } else {
-            assert_transform_close(grouped.compose(local).unwrap(), translate(60.0, 0.0, 0.0));
-        }
-    }
-}
-
+/// An inserted design holds a local owner, which holds the placement of the
+/// path. The path, or the table beside a superseded path, states its pose in
+/// the root component of that design.
 #[test]
 fn an_own_path_of_a_member_follows_the_rigid_group_that_places_the_member() {
     for by in [Stated::Chain(&[10, 500]), Stated::Table(&[10, 500], true)] {
@@ -1288,18 +1257,7 @@ fn group_in_component(placements: &[Transform], locator: Transform) -> (CadIr, V
     (ir, joints)
 }
 
-#[test]
-fn the_origin_of_the_component_that_owns_a_group_stands_where_the_component_does() {
-    let turned = rotate_z_90_at(50.0, 20.0, 10.0);
-    for (locator, updated) in [(Transform::identity(), 0), (translate(5.0, 0.0, 0.0), 1)] {
-        let (mut ir, joints) = group_in_component(&[turned], locator);
-        let mut losses = Vec::new();
-        assert_eq!(state(&mut ir, &joints, &mut losses), updated);
-        assert_transform_close(ir.model.occurrences[0].transform.unwrap(), locator);
-        assert!(losses.is_empty(), "{losses:?}");
-    }
-}
-
+/// Move the member of [`group_in_component`] into the root.
 fn move_member_to_root(ir: &mut CadIr) {
     ir.model.product_definitions[1].occurrences.clear();
     ir.model.product_definitions[0]

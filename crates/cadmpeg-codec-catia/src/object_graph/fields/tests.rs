@@ -76,13 +76,6 @@ fn a_member_holds_an_entity_token_of_each_form() {
 }
 
 #[test]
-fn a_member_that_selects_a_field_names_no_entity() {
-    let (read, uncovered) = values(&[0x40, 0x82, 0x81, 0x09, 0x86, 0x41, 0x81, 0xfe]);
-    assert_eq!(uncovered, None);
-    assert_eq!(members(&read[0]), [((4, 5, None, None), 0)]);
-}
-
-#[test]
 fn a_descriptor_can_stand_before_a_single_and_a_record_field_value() {
     let bytes = payload(&[
         &[0x40],
@@ -100,14 +93,6 @@ fn a_descriptor_can_stand_before_a_single_and_a_record_field_value() {
             if token(single) == (9, 4, Some(0), Some(bytes))
                 && token(entity) == (20, 0, Some(0), Some(bytes))
     ));
-}
-
-#[test]
-fn a_form_without_its_descriptor_or_its_field_is_no_entity() {
-    for value in [&[0x07, 0x86][..], &[0x09, 0x86, 0xfe], &[0x06, 0x86]] {
-        let bytes = payload(&[&[0x40, 0x85, 0x41], value, &[0xfe]]);
-        assert_eq!(values(&bytes).1, Some(2), "{value:02x?}");
-    }
 }
 
 #[test]

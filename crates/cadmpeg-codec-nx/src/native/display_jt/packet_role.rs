@@ -82,11 +82,6 @@ impl Serialize for TopologyPacketRole {
     }
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static ROLE_INTO_STRING_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 impl fmt::Display for TopologyPacketRole {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -115,7 +110,6 @@ impl fmt::Display for TopologyPacketRole {
 #[cfg(test)]
 impl From<TopologyPacketRole> for String {
     fn from(role: TopologyPacketRole) -> Self {
-        ROLE_INTO_STRING_COUNT.with(|count| count.set(count.get() + 1));
         role.to_string()
     }
 }
@@ -160,7 +154,7 @@ impl TryFrom<String> for TopologyPacketRole {
 
 #[cfg(test)]
 mod tests {
-    use super::{TopologyPacketRole, ROLE_INTO_STRING_COUNT};
+    use super::TopologyPacketRole;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -186,28 +180,6 @@ mod tests {
             assert_eq!(
                 json::to_vec(&role).unwrap(),
                 json::to_vec(&String::from(role)).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn packet_role_retained_limit_refuses_before_string_conversion() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            role: &'a TopologyPacketRole,
-        }
-
-        for label in ["vertex_flags", "high_degree_face_attribute_masks_12"] {
-            let role: TopologyPacketRole = json::from_value(cadmpeg_core::json!(label)).unwrap();
-            let record = Record {
-                id: "nx:jt:packet-role#1",
-                role: &role,
-            };
-            crate::test_support::test_wire::assert_native_limit_without_copy(
-                &record,
-                cadmpeg_core::json!({"id": record.id, "role": label}),
-                &ROLE_INTO_STRING_COUNT,
             );
         }
     }

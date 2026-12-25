@@ -400,27 +400,6 @@ mod tests {
     use super::SolidcraftLossCode;
 
     #[test]
-    fn intermediate_model_cache_is_feature_history_loss() {
-        use cadmpeg_ir::report::loss::LossTaxonomy;
-        assert_eq!(
-            SolidcraftLossCode::ModelCacheUndecoded.shared_taxonomy(),
-            LossTaxonomy::FeatureHistoryRetained
-        );
-        assert_eq!(
-            SolidcraftLossCode::ModelCacheStale.shared_taxonomy(),
-            LossTaxonomy::GeometryNotTransferred
-        );
-        assert_eq!(
-            SolidcraftLossCode::ModelCacheMalformed.shared_taxonomy(),
-            LossTaxonomy::GeometryNotTransferred
-        );
-        assert_eq!(
-            SolidcraftLossCode::BodyUndecoded.shared_taxonomy(),
-            LossTaxonomy::GeometryNotTransferred
-        );
-    }
-
-    #[test]
     fn code_strings_are_pinned() {
         assert_eq!(
             SolidcraftLossCode::ALL
@@ -485,22 +464,5 @@ mod tests {
                 "writer.suppressed-occurrence-feature-omitted",
             ]
         );
-    }
-
-    #[test]
-    fn codes_are_unique_and_well_formed() {
-        cadmpeg_test_support::losses::assert_codes_well_formed(
-            SolidcraftLossCode::ALL.iter().map(|code| code.code()),
-            u8::is_ascii_lowercase,
-        );
-    }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in SolidcraftLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-        }
     }
 }

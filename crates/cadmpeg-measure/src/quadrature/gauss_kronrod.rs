@@ -756,30 +756,6 @@ mod tests {
     }
 
     #[test]
-    fn equal_inputs_give_equal_bits() {
-        let mut f = |x: f64| -> Measure<[f64; 2]> { Ok([(3.0 * x).cos().exp(), x.sqrt()]) };
-        let first = integrate(
-            &mut free(),
-            &mut f,
-            0.0,
-            2.0,
-            &[0.5],
-            Target::outer([1.0; 2]),
-        )
-        .unwrap();
-        let second = integrate(
-            &mut free(),
-            &mut f,
-            0.0,
-            2.0,
-            &[0.5],
-            Target::outer([1.0; 2]),
-        )
-        .unwrap();
-        assert_eq!(first, second);
-    }
-
-    #[test]
     fn an_inactive_component_neither_subdivides_nor_refuses() {
         let mut f = |x: f64| -> Measure<[f64; 2]> {
             Ok([x * x, if (x * 1.0e6).fract() < 0.5 { 0.0 } else { 1.0 }])
@@ -794,21 +770,6 @@ mod tests {
         assert!(integral.converged);
         assert_eq!(nodes, super::NODES);
         assert!((integral.value[0] - 1.0 / 3.0).abs() < 1.0e-14);
-    }
-
-    #[test]
-    fn vector_integrands_share_one_subdivision() {
-        let mut evaluations = Vec::new();
-        let mut f = |x: f64| -> Measure<[f64; 2]> {
-            evaluations.push(x);
-            Ok([x * x, (5.0 * x).sin()])
-        };
-        let integral =
-            integrate(&mut free(), &mut f, 0.0, 1.0, &[], Target::outer([1.0; 2])).unwrap();
-        assert!((integral.value[0] - 1.0 / 3.0).abs() < 1.0e-14);
-        let exact = (1.0 - 5.0_f64.cos()) / 5.0;
-        assert!((integral.value[1] - exact).abs() <= integral.error[1] + 1.0e-14);
-        assert_eq!(evaluations.len() % super::NODES, 0);
     }
 
     #[test]

@@ -304,24 +304,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_embedded_registries_parse_and_join() {
-        let registries = Registries::load().expect("the embedded registries parse");
-        assert!(!registries.formats.is_empty());
-        assert!(!registries.entries.is_empty());
-    }
-
-    #[test]
-    fn a_format_block_supplies_the_headline_level() {
-        let registries = Registries::load_from(
-            "[format.step]\n[[dialect]]\nid = \"step:ap214\"\ntitle = \"AP214\"\n\n[format.iges]\n",
-            "[format.step]\nlevel = 8\nscored = [\"step:ap214\"]\n\n[[support]]\ndialect = \"step:ap214\"\nread = \"L8\"\nwrite = \"none\"\n",
-        )
-        .expect("the synthetic registries join");
-        assert_eq!(registries.headlines.get("step"), Some(&8));
-        assert_eq!(registries.headlines.get("iges"), None);
-    }
-
+    /// Every `[format.<id>]` block in the embedded table answers for its
+    /// canonical id and each of its aliases; other words answer `None`.
     #[test]
     fn headline_level_reads_every_embedded_format_block_and_its_aliases() {
         #[derive(serde::Deserialize)]

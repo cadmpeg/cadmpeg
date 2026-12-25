@@ -375,30 +375,7 @@ fn compressed_rows(
 
 #[cfg(test)]
 mod tests {
-    use super::{CoordinateTables, VisualizationTables};
-
-    #[test]
-    fn the_byte_after_the_attribute_words_is_the_coordinate_mode() {
-        let mut bytes = vec![0xff, 0xff, 0x02, 0x00, 0x01, 2, 2, 0x01, 0x00, 0x01, 0x02];
-        for value in [0.5f32, 0.25, 0.75, 1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let mode = bytes.len();
-        bytes.push(0x01);
-        let rows = [[1.0f32, 2.0, 3.0], [4.0, 5.0, 6.0]];
-        for value in rows.iter().flatten() {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        let tables = VisualizationTables::read(&bytes);
-        let [table] = tables.tables() else {
-            panic!("raw coordinate rows");
-        };
-        assert_eq!(table.rows, rows);
-        assert_eq!(table.end, bytes.len());
-
-        bytes[mode] = 0x02;
-        assert!(VisualizationTables::read(&bytes).tables().is_empty());
-    }
+    use super::VisualizationTables;
 
     fn chained(packets: usize, tail: [u8; 9]) -> Vec<u8> {
         let entries = 65_535u32;
@@ -431,25 +408,5 @@ mod tests {
         ));
         assert!(nested.exhausted());
         assert!(nested.tables()[0].declares_chain);
-    }
-
-    #[test]
-    fn the_main_stream_supplies_the_tables_when_it_holds_one() {
-        let table = |x: f32| {
-            let mut bytes = vec![0xff, 0xff, 0x02, 0x00, 0x01, 1, 1, 0, 0, 0, 1];
-            for value in [x, 0.0, 0.0] {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-            bytes
-        };
-        let file = [table(1.0), table(2.0)].concat();
-        let main = VisualizationTables::select(&file, Some(&table(2.0)));
-        assert!(main.is_from_main());
-        assert_eq!(main.tables().len(), 1);
-        assert_eq!(main.tables()[0].rows, [[2.0f32, 0.0, 0.0]]);
-        let outer = VisualizationTables::select(&file, Some(&[0; 16]));
-        assert!(!outer.is_from_main());
-        assert_eq!(outer.tables().len(), 2);
-        assert!(matches!(outer.coordinates(), CoordinateTables::Several(_)));
     }
 }

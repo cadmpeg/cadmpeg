@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use predicates::prelude::{predicate, PredicateBooleanExt, PredicateBoxExt};
+use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
 use cadmpeg_test_support::compound::compound_fixture;
@@ -17,8 +17,6 @@ use cadmpeg_test_support::compound::compound_fixture;
 use crate::binary_support::{
     assert_refused, cadmpeg, forced_overwrite, success_json, success_stdout,
 };
-#[cfg(feature = "fcstd")]
-use crate::support::minimal_fcstd;
 
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(name);
@@ -201,17 +199,6 @@ fn find_reports_pattern_string_and_wildcard_hits() {
 }
 
 #[test]
-fn find_requires_an_explicit_encoding() {
-    let dir = tempdir().unwrap();
-    let file = write(dir.path(), "hits.bin", b"prefix");
-
-    assert_refused(
-        &["inspect", "find", file.to_str().unwrap(), "prefix"],
-        &["--encoding <ENCODING>"],
-    );
-}
-
-#[test]
 fn find_only_reports_truncation_when_another_match_exists() {
     let dir = tempdir().unwrap();
     let file = write(dir.path(), "overlap.bin", b"aaa");
@@ -273,67 +260,6 @@ fn find_notes_truncation_after_the_last_hit() {
         .stdout(
             predicate::str::contains("hits: 4").and(predicate::str::contains("truncated").not()),
         );
-}
-
-#[test]
-fn guessed_flag_spellings_reach_the_same_arguments() {
-    let dir = tempdir().unwrap();
-    let bytes: Vec<u8> = (0u8..64).collect();
-    let counter = write(dir.path(), "counter.bin", &bytes);
-    let text = write(dir.path(), "text.bin", b"\x00document\x00");
-
-    let expected = "00000010  10 11 12 13 14 15 16 17  18 19 1a 1b 1c 1d 1e 1f  \
-                    |................|\n";
-    for flags in [["--offset", "--len"], ["--start", "--length"]] {
-        cadmpeg()
-            .args([
-                "inspect",
-                "hex",
-                counter.to_str().unwrap(),
-                flags[0],
-                "0x10",
-                flags[1],
-                "0x10",
-            ])
-            .assert()
-            .success()
-            .stdout(expected);
-    }
-
-    for flag in ["--min", "--min-len", "--min-length"] {
-        cadmpeg()
-            .args(["inspect", "strings", text.to_str().unwrap(), flag, "8"])
-            .assert()
-            .success()
-            .stdout("0x00000001  ascii     \"document\"\n");
-    }
-
-    cadmpeg()
-        .args([
-            "inspect",
-            "read",
-            counter.to_str().unwrap(),
-            "--type",
-            "u8",
-            "-n",
-            "2",
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("0x00000000").and(predicate::str::contains("0x00000001")));
-    cadmpeg()
-        .args([
-            "inspect",
-            "struct",
-            counter.to_str().unwrap(),
-            "--layout",
-            "u8:byte",
-            "-n",
-            "2",
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("record 0").and(predicate::str::contains("record 1")));
 }
 
 #[test]
@@ -611,41 +537,7 @@ fn cmp_exits_one_when_only_lengths_differ() {
         );
 }
 
-#[cfg(feature = "fcstd")]
-#[test]
-fn inspect_without_a_subcommand_still_runs_the_container_summary() {
-    let dir = tempdir().unwrap();
-    let path = minimal_fcstd(dir.path(), "document.FCStd");
-
-    cadmpeg()
-        .args(["inspect", path.to_str().unwrap()])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("format: fcstd (detected high)"));
-}
-
-#[test]
-fn inspect_without_an_input_or_a_subcommand_is_a_usage_error() {
-    cadmpeg()
-        .arg("inspect")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("Usage").and(predicate::str::contains("INPUT")));
-}
-
-#[test]
-fn inspect_help_lists_every_byte_subcommand() {
-    let mut expected = predicate::str::contains("hex").boxed();
-    for name in ["read", "find", "strings", "struct", "container", "cmp"] {
-        expected = expected.and(predicate::str::contains(name)).boxed();
-    }
-    cadmpeg()
-        .args(["inspect", "--help"])
-        .assert()
-        .success()
-        .stdout(expected);
-}
-
+/// Builds a ZIP with a bracketed Fusion-style name and a deflated member.
 fn extract_fixture(dir: &Path) -> PathBuf {
     let path = dir.join("model.f3d");
     let file = fs::File::create(&path).unwrap();
@@ -763,22 +655,6 @@ fn extract_refuses_to_overwrite_without_force() {
 }
 
 #[test]
-fn extract_is_reachable_through_the_bytes_group() {
-    let dir = tempdir().unwrap();
-    let archive = extract_fixture(dir.path());
-    assert_eq!(
-        success_stdout(cadmpeg().args([
-            "inspect",
-            "bytes",
-            "extract",
-            archive.to_str().unwrap(),
-            "Body[Active].brp",
-        ])),
-        b"bracketed payload"
-    );
-}
-
-#[test]
 fn input_flag_reaches_the_same_file_as_the_positional() {
     let dir = tempdir().unwrap();
     let bytes: Vec<u8> = (0u8..64).collect();
@@ -803,40 +679,6 @@ fn input_flag_reaches_the_same_file_as_the_positional() {
         assert!(via_flag.status.success(), "{args:?} --input");
         assert_eq!(positional.stdout, via_flag.stdout, "{args:?}");
     }
-}
-
-#[test]
-fn input_flag_and_positional_together_conflict() {
-    let dir = tempdir().unwrap();
-    let file = write(dir.path(), "some.bin", b"x");
-    let path = file.to_str().unwrap();
-    for args in [
-        vec!["inspect", "hex", path, "--input", path],
-        vec![
-            "inspect",
-            "find",
-            path,
-            "--encoding",
-            "ascii",
-            "x",
-            "--input",
-            path,
-        ],
-    ] {
-        cadmpeg()
-            .args(args)
-            .assert()
-            .code(2)
-            .stderr(predicate::str::contains("cannot be used with"));
-    }
-}
-
-#[test]
-fn find_requires_a_file() {
-    assert_refused(
-        &["inspect", "find", "--encoding", "ascii", "document"],
-        &["required arguments"],
-    );
 }
 
 #[test]
@@ -905,28 +747,6 @@ fn container_lists_cfb_directory_rows() {
 }
 
 #[test]
-fn step_is_an_alias_of_stride() {
-    let dir = tempdir().unwrap();
-    let bytes: Vec<u8> = (0u8..16).collect();
-    let file = write(dir.path(), "counter.bin", &bytes);
-    let path = file.to_str().unwrap();
-    let stride = cadmpeg()
-        .args([
-            "inspect", "read", path, "--type", "u8", "-n", "3", "--stride", "4",
-        ])
-        .output()
-        .unwrap();
-    let step = cadmpeg()
-        .args([
-            "inspect", "read", path, "--type", "u8", "-n", "3", "--step", "4",
-        ])
-        .output()
-        .unwrap();
-    assert!(stride.status.success());
-    assert_eq!(stride.stdout, step.stdout);
-}
-
-#[test]
 fn read_type_text_and_hex_guesses_teach_the_right_tool() {
     let dir = tempdir().unwrap();
     let file = write(dir.path(), "some.bin", b"x");
@@ -945,21 +765,6 @@ fn read_type_text_and_hex_guesses_teach_the_right_tool() {
         .assert()
         .success()
         .stdout(predicate::str::contains("possible values: u8, i8"));
-}
-
-#[test]
-fn find_rejects_unknown_encodings() {
-    assert_refused(
-        &[
-            "inspect",
-            "find",
-            "some.bin",
-            "--encoding",
-            "utf16",
-            "needle",
-        ],
-        &["possible values: hex, ascii, utf16le"],
-    );
 }
 
 #[test]

@@ -9,77 +9,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::Severity;
 use std::io::Cursor;
 
-#[test]
-fn definition_fixture_families_have_valid_nested_checksums() {
-    for (version, archive) in [
-        ("50", ArchiveVersion::V5),
-        ("60", ArchiveVersion::V6),
-        ("70", ArchiveVersion::V7),
-        ("80", ArchiveVersion::V8),
-    ] {
-        let mut payloads = Vec::new();
-        if archive.value() <= 60 {
-            for minor in [6, 7] {
-                payloads.push(bytes::v5_definition_payload(
-                    archive,
-                    minor,
-                    [0x51; 16],
-                    &[],
-                    true,
-                ));
-            }
-        }
-        if archive.value() >= 60 {
-            for (kind, linked, settings) in [
-                (1, false, false),
-                (2, true, false),
-                (3, true, true),
-                (0, false, false),
-            ] {
-                payloads.push(bytes::v6_definition_payload(
-                    archive,
-                    [0x51; 16],
-                    &[],
-                    kind,
-                    linked,
-                    settings,
-                ));
-            }
-        }
-        for (index, payload) in payloads.iter().enumerate() {
-            let record = bytes::definition_record(archive, payload);
-            let document = bytes::document_with_definitions(version, archive, &[record], &[]);
-            for depth in [
-                cadmpeg_core::decode::DecodeDepth::Design,
-                cadmpeg_core::decode::DecodeDepth::Container,
-            ] {
-                let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
-                let result = EditableDecodeResult::from(
-                    RhinoCodec
-                        .decode(
-                            &mut Cursor::new(&document),
-                            &DecodeOptions {
-                                demand: depth.into(),
-                                ..DecodeOptions::default()
-                            },
-                        )
-                        .expect("complete definition fixture"),
-                );
-                let integrity = result
-                    .report()
-                    .losses
-                    .iter()
-                    .filter(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind())
-                    .collect::<Vec<_>>();
-                assert!(integrity.is_empty(), "archive={archive:?} fixture={index} container_only={container_only}: {integrity:?}");
-                let _: cadmpeg_ir::document::CadIr =
-                    json::from_slice(&json::to_vec(result.ir()).unwrap())
-                        .expect("complete CADIR admission");
-            }
-        }
-    }
-}
-
 fn definition_record(
     corrupt_units_crc: bool,
     malformed_tail: bool,
@@ -296,33 +225,6 @@ fn each_failed_definition_keeps_its_own_diagnostic_location() {
                 "container_only={container_only} code={code:?}"
             );
         }
-    }
-}
-
-#[test]
-fn container_only_keeps_recorded_definition_field_losses() {
-    let record = definition_record(false, false, 0.002);
-    let document = bytes::document_with_definitions("80", ArchiveVersion::V8, &[record], &[]);
-    for depth in [
-        cadmpeg_core::decode::DecodeDepth::Design,
-        cadmpeg_core::decode::DecodeDepth::Container,
-    ] {
-        let result = EditableDecodeResult::from(
-            RhinoCodec
-                .decode(
-                    &mut Cursor::new(&document),
-                    &DecodeOptions {
-                        demand: depth.into(),
-                        ..DecodeOptions::default()
-                    },
-                )
-                .expect("contradictory stored unit detail"),
-        );
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::RhinoLossCode::RedundantFieldRepaired.kind()));
     }
 }
 

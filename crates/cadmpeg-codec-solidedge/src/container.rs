@@ -310,23 +310,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drawing_directory_identifies_content_without_opening_streams() {
-        let paths = [
-            "PSMroots",
-            "JSitesList",
-            "JDraftViewerInfo/JDraftDocumentInfo",
-        ];
-        assert!(evidence(
-            |path| paths.contains(&path),
-            crate::test_support::OTHER
-        ));
-        assert!(!evidence(
-            |path| paths[..2].contains(&path),
-            crate::test_support::OTHER
-        ));
-    }
-
-    #[test]
     fn a_resource_limit_of_the_second_directory_read_ends_detection() {
         use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 

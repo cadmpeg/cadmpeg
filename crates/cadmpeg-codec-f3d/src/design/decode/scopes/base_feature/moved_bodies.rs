@@ -100,6 +100,3 @@ fn count(view: &mut View<'_>) -> Option<usize> {
 fn zeros(view: &mut View<'_>, len: usize) -> Option<()> {
     view.take(len)?.iter().all(|byte| *byte == 0).then_some(())
 }
-
-#[cfg(test)]
-mod tests;

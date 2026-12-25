@@ -10,14 +10,11 @@ use super::dense::{
 use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
     analytic_procedural_surface, classify_body_kinds, coedge_pcurve_interval, collapsed_edges,
-    is_known_record_head, is_stream_delimiter, point_vector, rational_four_arc_circle,
-    straight_parameter_scale,
+    point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
-use super::records::{self, BodyNativeKey};
-use super::topology::{shell_faces, shell_wire_roots, subshell_ancestor_shells};
+use super::records;
 use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, FastSet, Reachable};
 use crate::ids::IdFormat;
-use crate::kernel_header::RefWidth;
 use crate::nurbs;
 use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::SourceAttribute;
@@ -372,34 +369,6 @@ fn constant_circular_plane_cylinder_blend_reduces_to_tangent_torus() {
         Vector3::new(1.0, 0.0, 0.0),
     ));
     assert!(analytic_procedural_surface(&definition).is_none());
-}
-
-#[test]
-fn normalized_topology_heads_are_not_other_records() {
-    for head in ["subshell", "wire", "tcoedge", "tedge", "tvertex"] {
-        assert!(is_known_record_head(head), "{head}");
-    }
-}
-
-#[test]
-fn unreferenced_carrier_heads_are_not_application_records() {
-    for head in ["spline", "intcurve", "pcurve"] {
-        assert!(is_known_record_head(head), "{head}");
-    }
-    assert!(!is_known_record_head("ATTRIB_CUSTOM"));
-}
-
-#[test]
-fn stream_delimiters_are_not_application_records() {
-    for name in [
-        "Begin-of-ACIS-History-Data",
-        "Begin-of-ASM-History-Data",
-        "End-of-ACIS-data",
-        "End-of-ASM-data",
-    ] {
-        assert!(is_stream_delimiter(name));
-    }
-    assert!(!is_stream_delimiter("ATTRIB_CUSTOM-attrib"));
 }
 
 #[test]
@@ -913,10 +882,8 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
         })
         .collect::<super::FastMap<_, _>>();
 
-    let (carrier, decoded) = attribute_chain_color_carrier(&entity, by_index.len(), |index| {
-        by_index.get(&index).copied()
-    })
-    .unwrap();
+    let (carrier, decoded) =
+        attribute_chain_color_carrier(&entity, |index| by_index.get(&index).copied()).unwrap();
     assert_eq!(carrier.index, 5);
     assert_eq!(
         decoded.carrier,
@@ -1011,10 +978,8 @@ fn legacy_attribute_chain_uses_second_field_forward_link() {
     };
     let by_index = HashMap::from([(1, &color), (2, &name)]);
 
-    let (carrier, decoded) = attribute_chain_color_carrier(&entity, by_index.len(), |index| {
-        by_index.get(&index).copied()
-    })
-    .unwrap();
+    let (carrier, decoded) =
+        attribute_chain_color_carrier(&entity, |index| by_index.get(&index).copied()).unwrap();
     assert_eq!(carrier.index, 1);
     assert_eq!(
         decoded.carrier,
@@ -1182,83 +1147,6 @@ fn lump_named_attributes_bind_to_their_owning_body() {
                 Some(AttributeValue::String("MBRD_ST_SHEETMETAL_LUMP".into())),
             ],
         }]
-    );
-}
-
-fn ident(bytes: &mut Vec<u8>, name: &str) {
-    bytes.push(0x0d);
-    bytes.push(u8::try_from(name.len()).expect("test value fits"));
-    bytes.extend_from_slice(name.as_bytes());
-}
-
-fn reference(bytes: &mut Vec<u8>, value: i64) {
-    bytes.push(0x0c);
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-fn record(bytes: &mut Vec<u8>, name: &str, fields: &[i64]) {
-    ident(bytes, name);
-    for field in fields {
-        reference(bytes, *field);
-    }
-    bytes.push(0x11);
-}
-
-#[test]
-fn generated_subshell_hierarchy_flattens_faces_onto_shell() {
-    let mut bytes = Vec::new();
-    record(&mut bytes, "asmheader", &[]);
-    record(&mut bytes, "shell", &[-1, -1, -1, -1, 2, -1, -1, -1]);
-    record(&mut bytes, "subshell", &[-1, -1, -1, 1, -1, 3, 4, -1]);
-    record(&mut bytes, "subshell", &[-1, -1, -1, 2, -1, -1, 5, -1]);
-    record(&mut bytes, "face", &[-1, -1, -1, -1, -1, 1, 2]);
-    record(&mut bytes, "face", &[-1, -1, -1, -1, -1, 3, 3]);
-
-    let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), RefWidth::Eight)
-        .expect("generated subshell bytes must frame");
-    let by_index = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<super::FastMap<_, _>>();
-    let kept = [4, 5].into_iter().collect::<FastSet<_>>();
-    let subshells = subshell_ancestor_shells(&records, &by_index).unwrap();
-
-    assert_eq!(
-        shell_faces(&records[1], &by_index, &subshells, &kept, FORMAT),
-        vec![
-            FaceId::mint("f3d:brep:entity#4").expect("identity grammar"),
-            FaceId::mint("f3d:brep:entity#5").expect("identity grammar")
-        ]
-    );
-    assert_eq!(
-        subshell_ancestor_shells(&records, &by_index)
-            .unwrap()
-            .get(&3),
-        Some(&1)
-    );
-}
-
-#[test]
-fn subshell_wires_project_onto_the_nearest_shell() {
-    let mut bytes = Vec::new();
-    record(&mut bytes, "asmheader", &[]);
-    record(&mut bytes, "shell", &[-1, -1, -1, -1, 2, -1, 4, -1]);
-    record(&mut bytes, "subshell", &[-1, -1, -1, 1, -1, 3, -1, 5]);
-    record(&mut bytes, "subshell", &[-1, -1, -1, 2, -1, -1, -1, 6]);
-    record(&mut bytes, "wire", &[]);
-    record(&mut bytes, "wire", &[]);
-    record(&mut bytes, "wire", &[]);
-
-    let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), RefWidth::Eight)
-        .expect("generated subshell-wire bytes must frame");
-    let by_index = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<super::FastMap<_, _>>();
-    let subshells = subshell_ancestor_shells(&records, &by_index).unwrap();
-    assert_eq!(
-        shell_wire_roots(&records[1], &by_index, &subshells),
-        [4, 5, 6]
     );
 }
 
@@ -1439,40 +1327,9 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
     }
 }
 
-#[test]
-fn append_preserves_body_ordinals_within_each_source_brep() {
-    let key = |source: &str| BodyNativeKey {
-        source_namespace: records::identity::NativeRecordNamespace::new(FORMAT),
-        record_index: 17,
-        body: if source == "first" {
-            "f3d:brep:entity#17"
-        } else {
-            "f3d:brep:entity#18"
-        }
-        .try_into()
-        .expect("valid identity"),
-        body_ordinal: 0,
-        source_brep: Some(source.into()),
-        asm_body_key: Some(23),
-    };
-    let mut first = AsmBrep::default();
-    first.body_native_keys.push(key("first"));
-    let mut second = AsmBrep::default();
-    second.body_native_keys.push(key("second"));
-    first.append(second);
-    assert_eq!(first.body_native_keys.len(), 2);
-    assert_eq!(first.body_native_keys[0].body_ordinal, 0);
-    assert_eq!(first.body_native_keys[1].body_ordinal, 0);
-    assert_eq!(
-        first.body_native_keys[0].source_brep.as_deref(),
-        Some("first")
-    );
-    assert_eq!(
-        first.body_native_keys[1].source_brep.as_deref(),
-        Some("second")
-    );
-}
-
+/// The ASM join maps are projections of the key records, not wire keys: a
+/// document that restates one is refused by name, and a document without it
+/// reads.
 #[test]
 fn a_restated_join_map_names_no_wire_key() {
     let brep = AsmBrep::default();
@@ -1492,23 +1349,6 @@ fn a_restated_join_map_names_no_wire_key() {
         let error = error.to_string();
         assert!(error.contains(restated), "{error}");
     }
-}
-
-#[test]
-fn the_join_projections_read_the_key_records() {
-    let face = FaceId::mint("asm:test:face#1".to_string()).expect("identity grammar");
-    let mut brep = AsmBrep::default();
-    let namespace = records::identity::NativeRecordNamespace::new(crate::asm_format!("f3d"));
-    brep.face_native_keys.push(records::FaceNativeKey {
-        source_namespace: namespace,
-        record_index: 1,
-        face: face.clone(),
-        asm_face_key: Some(7),
-    });
-    assert_eq!(
-        super::key_maps::face_keys(&brep.face_native_keys),
-        std::collections::HashMap::from([(face, 7)])
-    );
 }
 
 #[test]

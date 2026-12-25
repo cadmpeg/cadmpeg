@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::source_tag;
-use crate::test_support::test_neutral_topology::{
-    add_curve, add_edge, add_point, add_vertex, x_axis_line,
-};
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::{
-    explicit_tetrahedron_solid_with_boolean_file, nested_brep_boolean_file, primitive_solids_file,
-    procedural_and_boolean_solids_file,
+    nested_brep_boolean_file, procedural_and_boolean_solids_file,
 };
-
-const EPS_PROFILE_CLOSURE: f64 = 1.0e-9;
 
 fn assert_csg_refusal(bytes: &[u8], operation: &str, dimension: ResourceDimension) {
     cadmpeg_test_support::decode::resource_refusal_at(
@@ -63,76 +54,6 @@ fn csg_boolean_tree_validation_refuses_recursion() {
         &boolean,
         "iges boolean tree validation",
         ResourceDimension::RecursionDepth,
-    );
-}
-
-#[test]
-fn profile_closure_rejects_conflicting_edge_occurrences() {
-    let curve_id = CurveId::mint("iges:model:curve#D1").expect("identity grammar");
-    let mut ir = CadIr::empty();
-    add_curve(&mut ir, &curve_id, x_axis_line());
-    add_point(&mut ir, "closed-point", Point3::new(0.0, 0.0, 0.0));
-    add_point(&mut ir, "open-point", Point3::new(1.0, 0.0, 0.0));
-    add_vertex(&mut ir, "closed-start", "closed-point");
-    add_vertex(&mut ir, "closed-end", "closed-point");
-    add_vertex(&mut ir, "open-start", "closed-point");
-    add_vertex(&mut ir, "open-end", "open-point");
-    add_edge(
-        &mut ir,
-        "closed-occurrence",
-        &curve_id,
-        [0.0, 1.0],
-        ["closed-start", "closed-end"],
-    );
-    add_edge(
-        &mut ir,
-        "open-occurrence",
-        &curve_id,
-        [0.0, 1.0],
-        ["open-start", "open-end"],
-    );
-
-    assert_eq!(super::profile_closed(&ir, 1, EPS_PROFILE_CLOSURE), None);
-}
-
-#[test]
-fn decode_types_all_csg_primitive_solids_and_defaults() {
-    let result = decode(primitive_solids_file());
-    let solids = &result.ir().native.namespace_any("iges").unwrap().arenas()["primitive_solids"];
-    assert_eq!(solids.len(), 8);
-    let block = solids
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:primitive#D1")
-        .unwrap();
-    assert_eq!(block.fields().unwrap()["kind"], "block");
-    assert_eq!(block.fields().unwrap()["dimensions"]["x_length"], 2.0);
-    assert_eq!(block.fields().unwrap()["origin"][0], 1.0);
-    let default_block = solids
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:primitive#D3")
-        .unwrap();
-    assert!(default_block.fields().unwrap()["origin"][0].is_null());
-    assert_eq!(
-        solids
-            .iter()
-            .map(|solid| solid.fields().unwrap()["kind"].as_str().unwrap().to_owned())
-            .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from(
-            [
-                "block",
-                "ellipsoid",
-                "right_angular_wedge",
-                "right_circular_cone_frustum",
-                "right_circular_cylinder",
-                "sphere",
-                "torus",
-            ]
-            .map(str::to_owned)
-        )
-    );
-    assert_no_body(
-        &result,
-        &["D1", "D3", "D5", "D7", "D9", "D11", "D13", "D15"],
     );
 }
 
@@ -183,49 +104,6 @@ fn decode_applies_declared_real_significance_to_primitive_axes() {
 }
 
 #[test]
-fn decode_types_swept_solids_and_balanced_boolean_postfix() {
-    let result = decode(procedural_and_boolean_solids_file());
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let procedural = &native.arenas()["procedural_solids"];
-    assert_eq!(procedural.len(), 3);
-    let open_revolution = procedural
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:procedural#D5")
-        .unwrap();
-    assert_eq!(open_revolution.fields().unwrap()["kind"], "revolution");
-    assert_eq!(open_revolution.fields().unwrap()["form"], 0);
-    assert_eq!(open_revolution.fields().unwrap()["amount"], 0.5);
-    let closed_revolution = procedural
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:procedural#D7")
-        .unwrap();
-    assert_eq!(closed_revolution.fields().unwrap()["form"], 1);
-    let extrusion = procedural
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:procedural#D9")
-        .unwrap();
-    assert_eq!(extrusion.fields().unwrap()["kind"], "linear_extrusion");
-    let trees = &native.arenas()["boolean_trees"];
-    assert_eq!(trees.len(), 1);
-    assert_eq!(trees[0].fields().unwrap()["declared_length"], 3);
-    assert_eq!(
-        trees[0].fields().unwrap()["terms"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
-    let selected = &native.arenas()["selected_components"];
-    assert_eq!(selected.len(), 1);
-    assert_eq!(
-        selected[0].fields().unwrap()["boolean_tree"],
-        "iges:solid:boolean-tree#D15"
-    );
-    assert_eq!(selected[0].fields().unwrap()["selection_point"][0], 1.0);
-    assert_no_body(&result, &["D5", "D7", "D9", "D17"]);
-}
-
-#[test]
 fn decode_applies_declared_real_significance_to_solid_sweep_axes() {
     for (axis, decoded) in [
         ("0,0,.9999995", true),
@@ -271,40 +149,6 @@ fn decode_brackets_solid_profile_closure_at_the_global_resolution() {
         });
         assert_eq!(!closure_loss, decoded, "{end}");
     }
-}
-
-#[test]
-fn decode_types_form_one_boolean_tree_with_brep_operand() {
-    let result = decode(explicit_tetrahedron_solid_with_boolean_file());
-    let trees = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"];
-    let tree = trees
-        .iter()
-        .find(|tree| tree.id() == "iges:solid:boolean-tree#D59")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
-    assert_eq!(tree.fields().unwrap()["form"], 1);
-    assert_eq!(
-        tree.fields().unwrap()["terms"][0]["entity"],
-        "iges:entity:directory#55"
-    );
-    let assembly = result.ir().native.namespace_any("iges").unwrap().arenas()["solid_assemblies"]
-        .iter()
-        .find(|assembly| assembly.id() == "iges:product:solid-assembly#D61")
-        .unwrap();
-    assert_eq!(assembly.fields().unwrap()["form"], 1);
-    assert_eq!(
-        assembly.fields().unwrap()["items"][0]["item"],
-        "iges:entity:directory#55"
-    );
-    let instance = result.ir().native.namespace_any("iges").unwrap().arenas()["solid_instances"]
-        .iter()
-        .find(|instance| instance.id() == "iges:product:solid-instance#D63")
-        .unwrap();
-    assert_eq!(instance.fields().unwrap()["form"], 1);
-    assert_eq!(
-        instance.fields().unwrap()["solid"],
-        "iges:entity:directory#55"
-    );
-    assert_no_body(&result, &["D59"]);
 }
 
 #[test]

@@ -28,6 +28,7 @@ mod index;
 mod metastream;
 mod native_bytes;
 pub(crate) mod native_geometry;
+mod ownership;
 pub(in crate::writer) mod pcurve_supports;
 mod preconditions;
 mod presentation;

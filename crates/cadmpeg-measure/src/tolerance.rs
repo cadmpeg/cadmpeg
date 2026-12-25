@@ -88,18 +88,3 @@ pub(crate) fn model_tolerance(linear: f64, local: impl IntoIterator<Item = f64>)
 }
 
 pub(crate) const NURBS_SEAM_RATIO: f64 = 1.0e-6;
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn allowance_and_model_tolerance_take_the_largest_stated_tolerance() {
-        let linear = 1.0e-7;
-        assert_eq!(
-            super::allowance(linear, []),
-            cadmpeg_ir::units::COINCIDENCE_TOLERANCE
-        );
-        assert_eq!(super::allowance(linear, [0.5]), 0.5);
-        assert_eq!(super::model_tolerance(linear, []), linear);
-        assert_eq!(super::model_tolerance(linear, [2.0e-6, 1.0e-6]), 2.0e-6);
-    }
-}

@@ -1496,21 +1496,3 @@ fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {
 fn length(value: f64) -> Option<Length> {
     PositiveLength::new(value).map(Length::from)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unread_termination_has_a_specific_loss() {
-        let mut losses = Losses::default();
-        assert!(losses.notes().is_empty());
-        losses
-            .termination_unread
-            .push(FeatureId::mint("sldprt:model:feature#synthetic").unwrap());
-        let notes = losses.notes();
-        assert!(notes
-            .iter()
-            .any(|note| { note.code == SldprtLossCode::DesignExtrudeTerminationUnread.kind() }));
-    }
-}

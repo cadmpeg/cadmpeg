@@ -994,6 +994,3 @@ pub(crate) fn id_list_box_end(r: &Reader<'_>, values: &[V]) -> Res<Option<V>> {
         ("more", V::Bool(more)),
     ])))
 }
-
-#[cfg(test)]
-mod tests;

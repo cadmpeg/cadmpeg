@@ -345,23 +345,6 @@ const POINT_HANDLE: &str = "sgPointHandle";
 const LINE_HANDLE: &str = "sgLineHandle";
 const ARC_HANDLE: &str = "sgArcHandle";
 
-/// The operand kind of each class tag in a part's lanes.
-///
-/// 1. A point record's cell `(tag, k)`, where curve `k` of a kind ends at that
-///    point, votes `tag` for that kind (lines and arcs).
-/// 2. Ascending class tags follow the first declarations of the handle classes,
-///    because a class tag is `0x8000` or-ed with the class's archive index;
-///    unknown tags between voted ones take the declared classes in order when the
-///    counts match. Only when every handle class is declared in one lane.
-/// 3. Otherwise, when exactly one other class tag occurs in the rows, it is the
-///    point tag.
-#[cfg(test)]
-pub(crate) fn tag_kinds<'a>(
-    lanes: impl IntoIterator<Item = (&'a [u8], &'a [SketchTable])> + Clone,
-) -> HashMap<HandleTag, ArrayKind> {
-    tag_kinds_with_declarations(lanes, None)
-}
-
 fn tag_kinds_with_declarations<'a>(
     lanes: impl IntoIterator<Item = (&'a [u8], &'a [SketchTable])> + Clone,
     cached_declarations: Option<&[&[(usize, String)]]>,

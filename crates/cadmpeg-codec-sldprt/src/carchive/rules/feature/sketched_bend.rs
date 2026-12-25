@@ -17,6 +17,3 @@ pub(super) fn further_children(reader: &mut Reader<'_>, kids: &mut Vec<Ptr>) -> 
     }
     Ok(false)
 }
-
-#[cfg(test)]
-mod tests;

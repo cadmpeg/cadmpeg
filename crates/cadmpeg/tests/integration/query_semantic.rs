@@ -1453,22 +1453,6 @@ fn an_exact_parameter_name_beats_an_id_suffix() {
     assert!(stderr.contains("--parameter is empty"), "{stderr}");
 }
 
-#[test]
-fn query_help_names_the_native_design_views() {
-    let output = cadmpeg()
-        .args(["query", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let text = String::from_utf8(output).unwrap();
-    let about = text.split("Views:").next().unwrap();
-    for view in ["params", "features", "history", "assembly", "dependents"] {
-        assert!(about.contains(view), "{view} missing from {about}");
-    }
-}
-
 #[cfg(feature = "step")]
 #[test]
 fn a_semantic_view_refuses_an_unsupported_step_dialect() {

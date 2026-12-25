@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn source_native_curves_keep_the_whole_sketch_profile_incomplete() {
@@ -21,8 +22,8 @@ fn source_native_curves_keep_the_whole_sketch_profile_incomplete() {
             crate::sketch::read_geometry(&raw[2], &sources).expect("resolved cubic")
         };
         let projected = [crate::sketch::read::ReadEntity {
-            id: SketchEntityId::mint("inventor:design:sketch-entity#generated-7").expect("entity"),
-            sketch: SketchId::mint("inventor:design:sketch#generated-2").expect("sketch"),
+            id: mint::<SketchEntityId>("inventor:design:sketch-entity#generated-7"),
+            sketch: mint::<SketchId>("inventor:design:sketch#generated-2"),
             curve,
             construction: false,
             native_ref: Some(raw[2].id()),

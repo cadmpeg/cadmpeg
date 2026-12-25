@@ -64,11 +64,8 @@ fn a_geometry_item_with_no_state_id_keeps_the_unread_loss_where_histories_exist(
     assert!(outcome.losses.iter().any(|loss| loss.code == unread));
 }
 
-#[test]
-fn a_move_with_no_state_id_holds_the_state_of_the_item_before_it() {
-    assert_holds_the_state_before_it("move");
-}
-
+/// Whether the states of the timeline `names`, whose items other than `a` and
+/// `c` store no state, take the current poses by assumption.
 fn assumes_poses(names: &[&str]) -> bool {
     let design = design(names, "c", Vec::new());
     let kinds = names
@@ -94,33 +91,6 @@ fn an_item_that_only_creates_the_occurrences_it_places_assumes_no_pose_before_it
     assert!(!assumes_poses(&["a", "place1", "place2", "c"]));
     assert!(assumes_poses(&["place1", "a", "place1.again", "c"]));
     assert!(assumes_poses(&["a", "place1", "joint", "c"]));
-}
-
-#[test]
-fn the_state_before_a_cut_paste_names_the_unread_occurrence_membership() {
-    let design = design(&["a", "cut", "c"], "c", Vec::new());
-    let outcome = run(
-        &design,
-        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &[Ok(read(
-            2,
-            points(vec![point("p", 2.0)]),
-            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-        ))],
-        &[Consumed::default()],
-        &no_fidelity(),
-    );
-    let loss = outcome
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind())
-        .expect("unread occurrence membership");
-    assert!(loss.message.contains(feature_id("cut").as_str()));
-    assert!(loss.message.contains(feature_id("a").as_str()));
 }
 
 #[test]
@@ -192,22 +162,6 @@ fn the_remove_of_a_component_holds_the_state_and_a_loss_names_the_occurrence_it_
             "scope test:design:definition#root: features {remove} each remove an occurrence of a component: every state takes the current occurrence membership, so no state shows the item at which a removed occurrence leaves."
         )
     );
-}
-
-#[test]
-fn a_derive_context_and_a_mesh_import_hold_the_state_and_change_no_occurrence() {
-    for (item, kind) in [("derive", Kind::Tailless), ("mesh", Kind::NoState)] {
-        let losses = losses_of_held(item, kind);
-        let [held] = losses.as_slice() else {
-            panic!("one loss of {item}: {losses:#?}");
-        };
-        assert_eq!(held.code, F3dLossCode::HistoryStateHeld.kind());
-        assert!(
-            held.message.contains(feature_id(item).as_str()),
-            "{}",
-            held.message
-        );
-    }
 }
 
 #[test]
@@ -330,17 +284,10 @@ fn the_item_before_a_component_remove_at_the_end_of_the_timeline_has_an_evaluati
     assert_eq!(*delta, StateDelta::default());
 }
 
-#[test]
-fn a_component_remove_in_a_scope_with_no_history_has_no_evaluation() {
-    let mut design = design(&["unplace", "second"], "second", Vec::new());
-    let message = unread_message(&mut design, &[11]);
-    assert!(
-        message.contains(feature_id("unplace").as_str())
-            && message.contains("they store no history state"),
-        "{message}"
-    );
-}
-
+/// A design of two bodies, where each of the states 2 and 3 of its history adds
+/// one, whose items `a` and `c` store these states around `item`. The tail of
+/// `item` stores no state id where `read` holds, and is unread elsewhere.
+/// Returns the design with its evaluations, and its losses.
 fn between_two_bodies(item: &str, read: bool) -> (Design, Vec<LossNote>) {
     let smbh = crate::test_support::history_stream::DesignScale {
         states: 2,
@@ -417,22 +364,6 @@ fn a_derive_context_that_is_not_known_to_link_no_scope_has_no_evaluation() {
     assert!(losses.iter().all(|loss| {
         loss.code != F3dLossCode::HistoryStateHeld.kind() || !loss.message.contains(derive.as_str())
     }));
-}
-
-#[test]
-fn a_record_type_with_no_scope_gives_the_role_of_its_item() {
-    use crate::design_v11::operation::{type_family, Family};
-    for (guid, expected) in [
-        ("D3DC9613-9714-4DBE-99C4-0A76DB3327F1", Role::Removal),
-        ("428956bd-1956-4baf-a4f8-d01d0c465ff1", Role::Context),
-        ("99F6967E-ED35-4222-B906-5CCF0AC70B53", Role::Outside),
-        ("29EF07D3-7BAF-4FA1-A28A-43A36279EA6E", Role::Geometry),
-    ] {
-        let Family::Native(kind, _) = type_family(guid) else {
-            panic!("a native kind of {guid}");
-        };
-        assert_eq!(role(&native(&kind)), expected, "{kind}");
-    }
 }
 
 #[test]

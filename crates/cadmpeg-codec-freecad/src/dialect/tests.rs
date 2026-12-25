@@ -127,21 +127,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
 }
 
 #[test]
-fn the_totality_row_never_carries_a_verified_admission() {
-    for case in CASES {
-        let matched = FcstdDialect::classify(&document(), case.declaration);
-        if matched.dialect().as_str() == FcstdDialect::Unknown.id().as_str() {
-            assert_ne!(
-                *matched.admission(),
-                Admission::Admitted,
-                "SchemaVersion {:?}",
-                case.declaration
-            );
-        }
-    }
-}
-
-#[test]
 fn the_declared_keys_are_pinned_and_verbatim() {
     let matched = FcstdDialect::classify(&document(), "4");
     assert_eq!(

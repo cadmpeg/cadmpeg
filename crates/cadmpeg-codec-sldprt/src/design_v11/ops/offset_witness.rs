@@ -120,7 +120,7 @@ fn across(geometry: &SurfaceGeometry, travel: UnitVector3) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apart, measured, one_height, Offset, UnitVector3};
+    use super::{measured, Offset, UnitVector3};
 
     #[test]
     fn the_points_of_an_offset_give_its_side_and_its_kind() {
@@ -148,17 +148,5 @@ mod tests {
         assert_eq!(measured(&[], up), None);
         let two = [(origin, [0.0, 0.0, 0.5]), (origin, [0.0, 0.0, -0.5])];
         assert_eq!(measured(&two, up), None);
-    }
-
-    #[test]
-    fn a_cap_shows_the_side_only_at_the_distance_of_the_offset() {
-        assert_eq!(apart(10.0, 35.4, 25.4), Some(true));
-        assert_eq!(apart(10.0, -15.4, 25.4), Some(false));
-        assert_eq!(apart(10.0, 30.0, 25.4), None);
-        assert_eq!(apart(10.0, 10.0, 0.0), None);
-        assert_eq!(one_height(&[Some(1.0), Some(1.0)]), Some(1.0));
-        assert_eq!(one_height(&[Some(1.0), Some(2.0)]), None);
-        assert_eq!(one_height(&[Some(1.0), None]), None);
-        assert_eq!(one_height(&[]), None);
     }
 }

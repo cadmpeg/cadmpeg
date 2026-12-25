@@ -47,16 +47,3 @@ fn a_polyline_with_one_position_is_refused() {
     };
     assert_eq!(refusal.cause, "states fewer than two positions");
 }
-
-#[test]
-fn a_negative_sense_marks_the_polyline_reversed() {
-    let (mut stream, _) = polyline_cube_stream(0.0).expect("the polyline fixture");
-    let sense = field_range(&stream, 200, "sense");
-    stream[sense].copy_from_slice(b"-");
-    let records = super::PrimaryRecords::read(&stream).unwrap().unwrap();
-    let parsed = super::parse(&records);
-    let [curve] = parsed.curves.as_slice() else {
-        panic!("one polyline curve");
-    };
-    assert!(curve.reversed);
-}

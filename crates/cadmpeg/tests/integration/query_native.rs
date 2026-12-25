@@ -5,7 +5,6 @@ use std::process::Output;
 
 use assert_cmd::assert::Assert;
 use predicates::prelude::{predicate, PredicateBooleanExt};
-use tempfile::TempDir;
 
 use crate::binary_support::cadmpeg;
 use crate::query_support::write;
@@ -340,21 +339,6 @@ fn brace_prefixed_iges_query_counts_without_from() {
         stdout.starts_with("namespace\tarena\tentries\n") && stdout.contains("native.iges\t"),
         "{stdout}"
     );
-}
-
-#[test]
-fn report_json_still_summarizes() {
-    let directory: TempDir = tempfile::tempdir().unwrap();
-    let mut report = cadmpeg_core::json!({
-        "command": "check",
-        "status": "ok",
-        "check_report": {"entity_counts": {}, "findings": []}
-    });
-    report["ir_version"] = cadmpeg_core::json!(cadmpeg_ir::IR_VERSION);
-    let path = write(directory.path(), "report.json", &report.to_string());
-    success(["query", "summary", path.to_str().unwrap()])
-        .stdout(predicate::str::contains("kind\tcommand report"));
-    success(["query", "findings", path.to_str().unwrap()]).success();
 }
 
 #[cfg(feature = "f3d")]

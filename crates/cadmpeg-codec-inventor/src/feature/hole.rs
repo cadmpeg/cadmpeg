@@ -159,6 +159,3 @@ pub(super) fn centers(
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

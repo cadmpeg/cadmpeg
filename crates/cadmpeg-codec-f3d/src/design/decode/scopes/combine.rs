@@ -1380,6 +1380,3 @@ fn combine_operation_identity_role(
 fn operation_identity_selection(frame: &[u8], mut cursor: usize, selection: u32) -> bool {
     matches!(take_reference(frame, &mut cursor), Some(Reference::Local { target, .. }) if target == u64::from(selection))
 }
-
-#[cfg(test)]
-mod tests;

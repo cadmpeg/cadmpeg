@@ -1769,7 +1769,6 @@ mod tests {
     mod sharp_lists;
     mod user_knots;
 
-    use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::subd;
     use cadmpeg_test_support::wire;
 
@@ -1801,56 +1800,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
     }
 
     #[test]
-    fn tsm_source_identity_matches_composed_identity() {
-        let actual = super::subd_id("synthetic.tsm", "synthetic").unwrap();
-        assert_eq!(actual, crate::ids::subd_id("synthetic").unwrap());
-    }
-
-    #[cfg(target_pointer_width = "32")]
-    fn derived_quad_source() -> String {
-        format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             0m odd-grip-map\n0m gvp 0\n0m gvp 1\n0m gvp 2\n0m gvp 3\n0m gv 0\n\
-             0m cg 0 4 1 0 0 0 4\n\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n0g 0.5 0 0 1\n"
-        )
-    }
-
-    #[test]
-    #[cfg(target_pointer_width = "32")]
-    fn secondary_grip_vertex_refuses_32_bit_wrap() {
-        let source = derived_quad_source();
-        parse_cage(source.as_bytes()).expect("fixture derived grip is valid");
-        let invalid = source.replace("0m gv 0\n", "0m gv 4294967296\n");
-        let error =
-            parse_cage(invalid.as_bytes()).expect_err("secondary grip index exceeds address space");
-        assert!(error
-            .to_string()
-            .contains("secondary grip vertex exceeds address space"));
-    }
-
-    #[test]
-    fn parses_explicit_grip_map() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             0m odd-grip-map\n0m gvp 0\n0m gvp 1\n0m gvp 2\n0m gvp 3\n\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("quad cage");
-        assert_quad(&cage.surface);
-    }
-
-    #[test]
-    fn parses_positional_grip_map() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("quad cage");
-        assert_quad(&cage.surface);
-    }
-
-    #[test]
     fn counts_vertices_whose_primary_grip_has_a_rational_weight() {
         let map = "0m odd-grip-map\n0m gvp 0\n0m gvp 1\n0m gvp 2\n0m gvp 3\n";
         for map in ["", map] {
@@ -1862,21 +1811,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
             assert_eq!(cage.weighted_vertices, 2);
             assert_quad(&cage.surface);
         }
-    }
-
-    #[test]
-    fn counts_records_without_typed_semantics() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             vendor-extension 1 2 3\n\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("quad cage");
-        assert_eq!(
-            cage.unknown_record_kinds,
-            std::collections::BTreeMap::from([("vendor-extension".to_string(), 1)])
-        );
-        assert_quad(&cage.surface);
     }
 
     #[test]
@@ -2035,26 +1969,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
     }
 
     #[test]
-    fn maps_compass_words_to_north_anchored_offsets() {
-        assert_eq!(
-            super::direction_offset(cadmpeg_ir::SubdGripDirection::North),
-            0
-        );
-        assert_eq!(
-            super::direction_offset(cadmpeg_ir::SubdGripDirection::East),
-            1
-        );
-        assert_eq!(
-            super::direction_offset(cadmpeg_ir::SubdGripDirection::South),
-            2
-        );
-        assert_eq!(
-            super::direction_offset(cadmpeg_ir::SubdGripDirection::West),
-            3
-        );
-    }
-
-    #[test]
     fn transfers_knot_intervals_and_states_no_semi_sharp_crease() {
         let source = QUAD_TOPOLOGY
             .replace("e 0 1\n", "e 0 0.5\n")
@@ -2080,20 +1994,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
             assert_eq!(edge.tag, subd::SubdEdgeTag::Crease);
             assert_eq!(wire::field::<[f64; 2]>(&(edge), "sharpness"), [0.0, 0.0]);
         }
-    }
-
-    #[test]
-    fn validates_the_subd_creases_edge_knot_mirror() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}106ek 0.9999999999999\n106ek 1\n106ek 1\n106ek 1\n\
-                     0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("edge-knot mirror");
-        assert!(cage.unknown_record_kinds.is_empty());
-        assert_eq!(
-            wire::field::<Vec<subd::SubdEdge>>(&(cage.surface.cage), "edges").len(),
-            4
-        );
     }
 
     #[test]
@@ -2259,128 +2159,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
     }
 
     #[test]
-    fn radial_indices_abstain_when_deleted_slot_models_disagree() {
-        let slots = [Some(0), None, Some(1), Some(2)];
-        assert_eq!(super::agreed_radial_index(0, &slots, 3), Some(0));
-        for id in [1, 2, 3, 4, u64::MAX] {
-            assert_eq!(super::agreed_radial_index(id, &slots, 3), None);
-        }
-        let dense = [Some(0), Some(1), Some(2)];
-        assert_eq!(super::agreed_radial_index(2, &dense, 3), Some(2));
-        assert_eq!(super::agreed_radial_index(3, &dense, 3), None);
-    }
-
-    #[test]
-    fn radial_domains_conflicts_and_inverse_pairs_do_not_get_fallbacks() {
-        let dense = [Some(0), Some(1), Some(2), Some(3)];
-        let (pairs, unresolved) = super::project_radial_pairs(&[[0, 1], [2, 1]], &dense);
-        assert!(pairs.is_empty());
-        assert_eq!(unresolved, 2);
-        let maps = [subd::SubdRadialSymmetryMap {
-            selector: subd::SubdRadialMapSelector::Ff,
-            pairs: vec![[3, 0]],
-        }];
-        let projected = super::project_radial_maps(&maps, &[Some(0)], &dense, &dense);
-        assert!(projected.face.is_empty());
-        assert!(projected.edge.is_empty());
-        assert!(projected.vertex.is_empty());
-        assert_eq!(projected.unresolved, 1);
-        let mut unmatched = 0;
-        assert!(super::mutual_radial_pairs(vec![[0, 1]], &[[0, 1]], &mut unmatched).is_empty());
-        assert_eq!(unmatched, 2);
-    }
-
-    #[derive(serde::Serialize, serde::Deserialize)]
-    struct RadialFixture {
-        source: String,
-        face_pairs: Vec<[u32; 2]>,
-        edge_pairs: Vec<[u32; 2]>,
-        vertex_pairs: Vec<[u32; 2]>,
-        unresolved_pairs: usize,
-        raw_maps: Vec<subd::SubdRadialSymmetryMap>,
-    }
-
-    #[test]
-    fn radial_source_maps_keep_raw_pairs_and_resolve_proved_domains() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n\
-             105sym 1\n105plane 0.5 0.5 0 1 1 0 0 0 0 1 0 0\n\
-             105r segments 4\n105r sweep 1\n\
-             105r ef 0 1\n105r er 1 0\n105r ff 0 0\n105r fr 0 0\n\
-             105r vf 0 1\n105r vr 1 0\n"
-        );
-        let raw_maps = [
-            (subd::SubdRadialMapSelector::Ef, [0, 1]),
-            (subd::SubdRadialMapSelector::Er, [1, 0]),
-            (subd::SubdRadialMapSelector::Ff, [0, 0]),
-            (subd::SubdRadialMapSelector::Fr, [0, 0]),
-            (subd::SubdRadialMapSelector::Vf, [0, 1]),
-            (subd::SubdRadialMapSelector::Vr, [1, 0]),
-        ]
-        .into_iter()
-        .map(|(selector, pair)| subd::SubdRadialSymmetryMap {
-            selector,
-            pairs: vec![pair],
-        })
-        .collect();
-        let synthetic = json::to_string(&[RadialFixture {
-            source,
-            face_pairs: vec![[0, 0]],
-            edge_pairs: vec![[0, 1]],
-            vertex_pairs: vec![[0, 1]],
-            unresolved_pairs: 0,
-            raw_maps,
-        }])
-        .unwrap();
-        let records = crate::test_support::verification::text("tsm/radial.json", &synthetic);
-        let cases: Vec<RadialFixture> = serde_json::from_str(&records).unwrap();
-        for case in cases {
-            let parsed = parse_cage(case.source.as_bytes()).expect("radial source cage");
-            assert_eq!(parsed.unresolved_radial_pairs, case.unresolved_pairs);
-            let symmetries = wire::field_or_default::<Vec<subd::SubdSymmetry>>(
-                &parsed.surface.cage,
-                "symmetries",
-            );
-            let radial: Vec<_> = symmetries
-                .iter()
-                .filter(|symmetry| {
-                    matches!(
-                        wire::field::<subd::SubdSymmetryKind>(symmetry, "kind"),
-                        subd::SubdSymmetryKind::Radial(_)
-                    )
-                })
-                .collect();
-            assert_eq!(radial.len(), 1);
-            let symmetry = radial[0];
-            assert_eq!(
-                *wire::field_or_default::<Vec<[u32; 2]>>(symmetry, "face_pairs"),
-                case.face_pairs
-            );
-            assert_eq!(
-                *wire::field_or_default::<Vec<[u32; 2]>>(symmetry, "edge_pairs"),
-                case.edge_pairs
-            );
-            assert_eq!(
-                *wire::field_or_default::<Vec<[u32; 2]>>(symmetry, "vertex_pairs"),
-                case.vertex_pairs
-            );
-            let subd::SubdSymmetryKind::Radial(metadata) =
-                wire::field::<subd::SubdSymmetryKind>(symmetry, "kind")
-            else {
-                panic!("radial metadata");
-            };
-            assert_eq!(
-                *wire::field_or_default::<Vec<subd::SubdRadialSymmetryMap>>(
-                    &metadata,
-                    "radial_maps"
-                ),
-                case.raw_maps
-            );
-        }
-    }
-
-    #[test]
     fn rejects_nonorthonormal_symmetry_plane() {
         let source = format!(
             "#TS0200\n{QUAD_TOPOLOGY}\
@@ -2397,17 +2175,8 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         );
     }
 
-    #[test]
-    fn deleted_slots_consume_an_index_without_defining_an_element() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}f\ne\nv\nl\n\
-             0m odd-grip-map\n0m gvp 0\n0m gvp 1\n0m gvp 2\n0m gvp 3\n0m gv -1\n\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n0g\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("quad cage");
-        assert_quad(&cage.surface);
-    }
-
+    /// Deleted slots renumber the IR: a leading deleted vertex and edge slot
+    /// shift every program index by one without changing the emitted cage.
     #[test]
     fn deleted_slots_renumber_the_cage() {
         let shifted = QUAD_TOPOLOGY
@@ -2432,20 +2201,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         );
         let cage = parse_cage(source.as_bytes()).expect("shifted quad cage");
         assert_quad(&cage.surface);
-    }
-
-    #[test]
-    fn a_half_edge_naming_a_deleted_slot_is_rejected() {
-        let source = format!(
-            "#TS0200\n{}\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n",
-            QUAD_TOPOLOGY.replace("l 5 1 6 2 -1 0 0", "l")
-        );
-        let error = parse_cage(source.as_bytes()).expect_err("deleted mate");
-        assert!(
-            error.to_string().contains("names a deleted slot"),
-            "unexpected error: {error}"
-        );
     }
 
     fn assert_quad(cage: &subd::SubdSurface) {

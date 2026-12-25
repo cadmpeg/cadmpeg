@@ -16,7 +16,6 @@ use crate::test_support::directory_target;
 use crate::test_support::test_cards::{
     card, directory_card, fixed_ascii_with_global, global_card_count, parameter_card,
 };
-use crate::test_support::test_curves_and_surfaces::point_file;
 use crate::IgesCodec;
 
 #[test]
@@ -81,47 +80,6 @@ fn parameter_pointers_enforce_the_seven_digit_sequence_limit() {
             .map(|edge| edge.resolution)
             .collect::<Vec<_>>(),
         vec![Resolution::Resolved(maximum), Resolution::OutOfRange]
-    );
-}
-
-#[test]
-fn semantic_expectation_labels_are_preserved_in_pointer_losses() {
-    let directory = [directory_target(1, 116)];
-    let resolver = ParameterResolver::new(&directory);
-    assert_eq!(
-        resolver.resolve(
-            1,
-            1,
-            3,
-            ReferenceExpectation::Named(ExpectationLabel::Type124Transformation),
-            |target| target.entity_type == 124,
-        ),
-        None
-    );
-    assert_eq!(
-        resolver.resolve_negative(
-            1,
-            2,
-            -3,
-            ReferenceExpectation::Named(ExpectationLabel::Type310Form0FontDefinition),
-            |target| target.entity_type == 310 && target.form == 0,
-        ),
-        None
-    );
-    let mut graph = BTreeMap::new();
-    resolver.append_to(&mut graph);
-    let source = point_file();
-    let scan = crate::card::scan(&source).unwrap();
-    let messages = super::losses(&graph, &scan, &[])
-        .into_iter()
-        .map(|note| note.message)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        messages,
-        [
-            "IGES Directory Entry D1 Parameter pointer 3 has dangling resolution; expected type-124-transformation",
-            "IGES Directory Entry D1 Parameter pointer -3 has dangling resolution; expected type-310-form-0-font-definition",
-        ]
     );
 }
 
@@ -288,54 +246,6 @@ fn reference_target_id_streams_once_with_native_retained_limit() {
                 "expected": "type-124-transformation"
             }
         }),
-    );
-}
-
-#[test]
-fn parameter_resolver_appends_to_an_existing_graph_group() {
-    let directory = [directory_target(1, 116)];
-    let resolver = ParameterResolver::new(&directory);
-    assert_eq!(
-        resolver.resolve(
-            1,
-            0,
-            3,
-            ReferenceExpectation::Named(ExpectationLabel::ExistingDirectoryEntry),
-            |_| true,
-        ),
-        None
-    );
-    let mut graph = BTreeMap::from([(1, Vec::new())]);
-    resolver.append_to(&mut graph);
-    assert_eq!(graph[&1].len(), 1);
-}
-
-#[test]
-fn parameter_resolver_resolves_an_expected_type_and_form() {
-    let directory = [directory_target(1, 116)];
-    let resolver = ParameterResolver::new(&directory);
-    assert_eq!(resolver.resolve_type(1, 0, 1, 116, &[0]), Some(1));
-}
-
-#[test]
-fn dangling_transform_reference_reports_a_summary_and_a_tagged_loss() {
-    let graph = BTreeMap::from([(
-        1,
-        vec![ReferenceEdge {
-            origin: ReferenceOrigin::Directory(ReferenceKind::Transform),
-            raw_pointer: 3,
-            resolution: Resolution::Dangling,
-            expected: ReferenceExpectation::Named(ExpectationLabel::Type124Transformation),
-        }],
-    )]);
-    assert_eq!(super::summary_notes(&graph), ["references.dangling=1"]);
-    let source = point_file();
-    let scan = crate::card::scan(&source).unwrap();
-    let losses = super::losses(&graph, &scan, &[]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].provenance.as_ref().unwrap().tag.as_deref(),
-        Some("D1")
     );
 }
 

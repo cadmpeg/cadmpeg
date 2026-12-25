@@ -79,13 +79,6 @@ pub(super) fn owned_test_file_with_levels(
     owned_test_file_with_attributes(entities, &[], &[], levels, &[])
 }
 
-pub(super) fn owned_test_file_with_line_weights(
-    entities: &[OwnedTestEntity],
-    line_weights: &[(u32, i64)],
-) -> Vec<u8> {
-    owned_test_file_with_attributes(entities, &[], &[], &[], line_weights)
-}
-
 fn owned_test_file_with_attributes(
     entities: &[OwnedTestEntity],
     colors: &[(u32, i64)],
@@ -119,17 +112,6 @@ pub(crate) fn owned_test_file_with_directory_fields(
         levels,
         line_weights,
         structures,
-    )
-}
-
-pub(crate) fn owned_test_file_with_every_display_field(entity: OwnedTestEntity) -> Vec<u8> {
-    owned_test_file_with_directory_fields(
-        &[entity],
-        &[(1, 9)],
-        &[(1, 7)],
-        &[(1, 4)],
-        &[(1, 3)],
-        &[(1, 8)],
     )
 }
 
