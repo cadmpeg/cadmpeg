@@ -1681,8 +1681,8 @@ impl LoopCurve {
 
 fn polar(center: Point2, radius: PositiveLength, angle: f64) -> Point2 {
     Point2::new(
-        radius.mul_add(angle.cos(), center.u),
-        radius.mul_add(angle.sin(), center.v),
+        radius.get().mul_add(angle.cos(), center.u),
+        radius.get().mul_add(angle.sin(), center.v),
     )
 }
 

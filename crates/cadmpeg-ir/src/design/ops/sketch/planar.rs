@@ -13,7 +13,7 @@ use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::planar::ellipse;
 use crate::math::planar::segment::{angle_in_sweep, counterclockwise_sweep, point_chord_distance};
 use crate::math::{portable::Portable, Point2};
-use crate::scalar::PositiveLength;
+use crate::scalar::{Angle, PositiveLength};
 use crate::units::FinitePoint2;
 
 impl PlanarCurve {
@@ -198,7 +198,7 @@ impl PlanarCurve {
                     |parameter| {
                         range.is_none_or(|range| {
                             let speed = ellipse::speed(radii, parameter);
-                            in_range(parameter, range.map(|angle| angle.get()), speed)
+                            in_range(parameter, range.map(Angle::get), speed)
                         })
                     },
                 )

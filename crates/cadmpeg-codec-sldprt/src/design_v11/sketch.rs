@@ -69,6 +69,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::units::FinitePoint2;
 

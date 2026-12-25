@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::SectionGeometry;
 use crate::feature::corner::{corner, Carrier};
-use cadmpeg_ir::math::Point2;
 
 use super::geometry::{
     resolved_section_segment_geometry_with_missing_line, saved_section_arc_carrier,
@@ -415,7 +414,7 @@ pub(in crate::decode) fn trimmed_section_segment_geometry_with_missing_line(
     } else if let Some(carrier) = section_arc_carrier(radii, points, segment)
         .or_else(|| saved_section_arc_carrier(definition, segment))
     {
-        return carrier.arc(start, end);
+        return carrier.arc(*start, *end);
     } else {
         let scale = start
             .iter()
@@ -477,7 +476,6 @@ mod tests {
         resolved_trim_vertex_coordinates, trimmed_section_segment_geometry_with_missing_line,
     };
     use crate::decode::section::SectionGeometry;
-    use cadmpeg_ir::math::Point2;
     use std::collections::BTreeMap;
 
     #[test]

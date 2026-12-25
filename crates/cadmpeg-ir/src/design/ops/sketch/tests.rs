@@ -2,6 +2,7 @@
 use super::BoundedCurve;
 use crate::geometry::InlineCurve;
 use crate::math::{Point3, Vector3};
+use crate::topology::IncreasingParameterInterval;
 use crate::units::FinitePoint3;
 
 fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
@@ -18,7 +19,7 @@ fn a_segment_measures_its_length_from_its_start() {
     assert_eq!(line.origin(), point(1.0, 2.0, 3.0));
     assert_eq!(*line.direction().as_raw(), Vector3::new(0.0, 0.6, 0.8));
     assert_eq!(
-        segment.range.map(|range| range.endpoints()),
+        segment.range.map(IncreasingParameterInterval::endpoints),
         Some([0.0, 5.0])
     );
 }

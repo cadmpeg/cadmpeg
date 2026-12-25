@@ -1912,7 +1912,6 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
     use cadmpeg_ir::design::selection::BoundaryUse;
     use cadmpeg_ir::units::FinitePoint2;
-    use std::f64::consts::{FRAC_PI_2, TAU};
 
     #[test]
     fn shared_line_endpoints_use_one_point() {

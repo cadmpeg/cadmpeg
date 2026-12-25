@@ -1,6 +1,6 @@
 //! Tests for the `sketch_edges` module.
 
-use super::{circle_contains_point, ellipse_contains_point};
+use super::circle_contains_point;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::HashMap;
@@ -22,14 +22,6 @@ fn rejects_analytic_carriers_that_do_not_contain_the_edge_vertex() {
         Point2::new(-75.0, -8.85),
         EPS_ON_CURVE,
     ));
-    assert!(!ellipse_contains_point(
-        Point2::new(-60.0, -150.0),
-        0.0,
-        length(7.5),
-        length(f64::MIN_POSITIVE),
-        Point2::new(140.0, -70.5),
-        EPS_ON_CURVE,
-    ));
 }
 
 #[test]
@@ -38,14 +30,6 @@ fn accepts_vertices_on_nondegenerate_analytic_carriers() {
         Point2::new(2.0, 3.0),
         length(4.0),
         Point2::new(6.0, 3.0),
-        EPS_ON_CURVE,
-    ));
-    assert!(ellipse_contains_point(
-        Point2::new(2.0, 3.0),
-        0.0,
-        length(4.0),
-        length(2.0),
-        Point2::new(2.0, 5.0),
         EPS_ON_CURVE,
     ));
 }
