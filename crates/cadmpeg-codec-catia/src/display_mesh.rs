@@ -1121,7 +1121,7 @@ fn vertex_table_at(bytes: &[u8], from: usize, vertices: &[[f64; 3]]) -> Option<u
 #[cfg(test)]
 mod tests {
     use super::{attach, FAMILY_ONE_DELIMITER};
-    use crate::visualization_table::{coordinate, CoordinateTables, VisualizationTables};
+    use crate::visualization_table::{CoordinateTables, VisualizationTables};
     use cadmpeg_ir::codec::DecodeBody;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::report::decode::DecodeTransfer;
