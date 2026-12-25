@@ -9,6 +9,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::jet_section::rolling_ball_jet_section;
 use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator, SurfacePartials};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -533,8 +534,8 @@ fn bounded_step(
     arm: Vector3,
     bounds: [Option<[f64; 2]>; 2],
 ) -> Option<Point2> {
-    let [step_u, step_v] = match tangent_components([du, dv], arm) {
-        Some(steps) => steps,
+    let [step_u, step_v] = match parameter_rate([du, dv], arm) {
+        Some(step) => [step.u, step.v],
         None if du.norm() > dv.norm() => [along(arm, du)?, 0.0],
         None => [0.0, along(arm, dv)?],
     };
@@ -713,20 +714,6 @@ fn difference_steps(bounds: [Option<[f64; 2]>; 2], uv: Point2) -> Option<[[f64; 
     };
     let [along, across] = [interval(uv.u, bounds[0]?), interval(uv.v, bounds[1]?)];
     (along[0] < along[1] && across[0] < across[1]).then_some([along, across])
-}
-
-/// The parameter step whose image under `partials` is closest to `vector`.
-pub(crate) fn tangent_components([du, dv]: [Vector3; 2], vector: Vector3) -> Option<[f64; 2]> {
-    let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
-    let determinant = uu * vv - uv * uv;
-    if determinant <= f64::EPSILON * uu * vv {
-        return None;
-    }
-    let (along_u, along_v) = (vector.dot(du), vector.dot(dv));
-    Some([
-        (along_u * vv - along_v * uv) / determinant,
-        (along_v * uu - along_u * uv) / determinant,
-    ])
 }
 
 fn clamped(value: f64, bounds: Option<[f64; 2]>) -> f64 {

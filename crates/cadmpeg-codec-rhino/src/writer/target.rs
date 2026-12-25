@@ -115,18 +115,10 @@ pub(crate) fn plan(
             )));
         }
     }
-    if !recovered.sampled_agreements.is_empty() {
-        losses.push(RhinoLossCode::EdgePcurveAgreementSampled.note(format!(
-            "{} recovered edge(s) have coedge curves compared at five parameters; agreement between samples is not established",
-            recovered.sampled_agreements.len()
-        )));
-    }
-    if !recovered.sampled_fits.is_empty() {
-        losses.push(RhinoLossCode::EdgePcurveSampledToBspline.note(format!(
-            "{} recovered edge(s) were fitted as B-splines with sampled residual at most {} model length units",
-            recovered.sampled_fits.len(), recovered.residual_limit
-        )));
-    }
+    losses.extend(recovered.sampled.losses(
+        |text| RhinoLossCode::EdgePcurveAgreementSampled.note(text),
+        |text| RhinoLossCode::EdgePcurveSampledToBspline.note(text),
+    ));
     if vertex_quantization {
         losses.push(RhinoLossCode::MeshVertexPrecisionReduced.note(
             "archive version 50 stores standalone mesh vertices as f32; \

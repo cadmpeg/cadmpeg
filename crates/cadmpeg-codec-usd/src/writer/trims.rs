@@ -17,7 +17,7 @@ fn use_curve(
     edge_range: Option<[f64; 2]>,
 ) -> Option<Nurbs<2>> {
     let pcurve = index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-    let range = use_range(use_, &pcurve.geometry, edge_range);
+    let range = use_range(use_, pcurve, edge_range);
     pcurve_nurbs(&pcurve.geometry, range)
 }
 

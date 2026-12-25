@@ -3,12 +3,13 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::geometry::pcurve::{
-    CirclePcurve, LinePcurve, PcurveGeometry, PcurveNurbs, TrimmedPcurve,
+    CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, TrimmedPcurve,
 };
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::PcurveUse;
+use cadmpeg_ir::units::FiniteVector;
 
 use super::super::{pcurve_nurbs, use_range};
 
@@ -60,8 +61,43 @@ fn written(
     stated: Option<[f64; 2]>,
     edge: Option<[f64; 2]>,
 ) -> Option<Vec<[f64; 2]>> {
-    let range = use_range(&use_over(stated), geometry, edge);
+    written_with_record_range(geometry, None, stated, edge)
+}
+
+/// [`written`] for a pcurve that states the range `record`.
+fn written_with_record_range(
+    geometry: &PcurveGeometry,
+    record: Option<[f64; 2]>,
+    stated: Option<[f64; 2]>,
+    edge: Option<[f64; 2]>,
+) -> Option<Vec<[f64; 2]>> {
+    let use_ = use_over(stated);
+    let pcurve = Pcurve {
+        id: use_.pcurve.clone(),
+        geometry: geometry.clone(),
+        metadata: PcurveMetadata::general(
+            None,
+            record.map(|range| FiniteVector::new(range).expect("a finite range")),
+            None,
+        ),
+    };
+    let range = use_range(&use_, &pcurve, edge);
     pcurve_nurbs(geometry, range).map(|curve| curve.points)
+}
+
+#[test]
+fn the_range_of_the_pcurve_comes_before_the_range_of_the_edge() {
+    let record = Some([1.5, 2.0]);
+    let part = vec![[1.5, 3.0], [2.0, 4.0]];
+    let against = vec![[2.0, 4.0], [1.5, 3.0]];
+    let written = |stated, edge| written_with_record_range(&spline(), record, stated, edge);
+    assert_eq!(written(None, Some([1.0, 3.0])), Some(part.clone()));
+    assert_eq!(written(None, Some([3.0, 1.0])), Some(against));
+    assert_eq!(written(None, None), Some(part));
+    assert_eq!(
+        written(Some([1.0, 1.5]), Some([3.0, 1.0])),
+        Some(vec![[1.0, 2.0], [1.5, 3.0]])
+    );
 }
 
 #[test]
