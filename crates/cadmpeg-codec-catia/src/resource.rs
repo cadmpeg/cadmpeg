@@ -26,7 +26,7 @@ pub(crate) fn source_attribute(
 pub(crate) fn source_text(
     attributes: &mut BTreeMap<NonBlankString, String>,
     losses: &mut Vec<LossNote>,
-    key: NonBlankString,
+    key: &NonBlankString,
     text: &str,
 ) {
     if insert_attribute_text(attributes, key.clone(), text) {
@@ -83,14 +83,9 @@ mod tests {
         let mut attributes = BTreeMap::new();
         let mut losses = Vec::new();
         let name = cadmpeg_core::nonblank_literal!("document_name");
-        source_text(
-            &mut attributes,
-            &mut losses,
-            name.clone(),
-            "Lever\u{1b}.CATPart",
-        );
+        source_text(&mut attributes, &mut losses, &name, "Lever\u{1b}.CATPart");
         let blank = cadmpeg_core::nonblank_literal!("external_reference_0");
-        source_text(&mut attributes, &mut losses, blank.clone(), "   ");
+        source_text(&mut attributes, &mut losses, &blank, "   ");
         assert_eq!(attributes[&name], "Lever.CATPart");
         assert!(!attributes.contains_key(&blank));
         assert_eq!(losses.len(), 1);

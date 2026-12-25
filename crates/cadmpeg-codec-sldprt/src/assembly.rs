@@ -201,7 +201,7 @@ impl AssemblyProjection {
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
         }
         if let Some(root) = root {
-            state_mirrors(ctx, &mut decoded.ir, root, self.mirrors)?;
+            state_mirrors(ctx, &mut decoded.ir, &root, self.mirrors)?;
         }
         if ctx.depth() != DecodeDepth::Geometry && !self.joints.is_empty() {
             state_joints(decoded, std::mem::take(&mut self.joints))?;
@@ -290,7 +290,7 @@ impl AssemblyProjection {
 fn state_mirrors(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    root: ProductDefinitionId,
+    root: &ProductDefinitionId,
     mirrors: Vec<mirror::ProjectedMirror>,
 ) -> Result<(), CodecError> {
     if mirrors.is_empty() {
@@ -308,9 +308,9 @@ fn state_mirrors(
         .into_iter()
         .map(|mirror| mirror.feature)
         .collect::<Vec<_>>();
-    let unproduced = scope_bodies(ir, &root);
-    ir.add_scope_group(&root, container, features);
-    ir.scope_entry(&root).unproduced = unproduced;
+    let unproduced = scope_bodies(ir, root);
+    ir.add_scope_group(root, container, features);
+    ir.scope_entry(root).unproduced = unproduced;
     Ok(())
 }
 

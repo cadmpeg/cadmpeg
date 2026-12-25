@@ -21,7 +21,10 @@ fn record(parameters: &str) -> ParameterRecord {
     ParameterRecord::from_test_tokens(1, 1..2, Vec::new(), tokens.len(), tokens, Vec::new())
 }
 
-fn walk(parameters: &str, form: i64) -> Option<(Vec<(usize, Option<usize>)>, usize)> {
+/// The place and the count of each attribute, and the end of the last one.
+type Walked = (Vec<(usize, Option<usize>)>, usize);
+
+fn walk(parameters: &str, form: i64) -> Option<Walked> {
     let record = record(parameters);
     let (attributes, end) = attributes(&record, form, record.parameter_end())?;
     let attributes = attributes

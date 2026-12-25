@@ -724,7 +724,7 @@ pub(crate) fn source_meta(
         resource::source_text(
             &mut attributes,
             losses,
-            cadmpeg_core::nonblank_literal!("document_name"),
+            &cadmpeg_core::nonblank_literal!("document_name"),
             name,
         );
     }
@@ -732,7 +732,7 @@ pub(crate) fn source_meta(
         resource::source_text(
             &mut attributes,
             losses,
-            cadmpeg_core::nonblank_literal!("external_reference_{index}"),
+            &cadmpeg_core::nonblank_literal!("external_reference_{index}"),
             &reference.target,
         );
     }
@@ -741,7 +741,7 @@ pub(crate) fn source_meta(
             resource::source_text(
                 &mut attributes,
                 losses,
-                cadmpeg_core::nonblank_literal!("finjpl_segment_{index}_name"),
+                &cadmpeg_core::nonblank_literal!("finjpl_segment_{index}_name"),
                 name,
             );
         }

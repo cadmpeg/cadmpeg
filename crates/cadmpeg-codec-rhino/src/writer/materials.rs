@@ -374,7 +374,7 @@ impl<'a> MaterialPlan<'a> {
 pub(super) fn encode_face_colors(
     faces: &[&Face],
     face_styles: &HashMap<String, FaceStyle>,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Option<Vec<u8>> {
     let resolved: Vec<Option<Color>> = faces
         .iter()
         .map(|face| {
@@ -385,7 +385,7 @@ pub(super) fn encode_face_colors(
         })
         .collect();
     if resolved.iter().all(Option::is_none) {
-        return Ok(None);
+        return None;
     }
     let mut bytes = Vec::with_capacity(resolved.len() * 4);
     for color in resolved {
@@ -395,7 +395,7 @@ pub(super) fn encode_face_colors(
             bytes.extend(ON_UNSET_COLOR);
         }
     }
-    Ok(Some(bytes))
+    Some(bytes)
 }
 
 fn prop(appearance: &Appearance, keys: &[&str]) -> Option<f64> {

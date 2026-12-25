@@ -3083,7 +3083,7 @@ fn face_array(
         body.extend(&Sha256::digest(face.id.as_str().as_bytes())[..16]);
     }
     if version_two {
-        if let Some(color_bytes) = materials::encode_face_colors(faces, face_styles)? {
+        if let Some(color_bytes) = materials::encode_face_colors(faces, face_styles) {
             body.push(1);
             body.extend(color_bytes);
         } else {

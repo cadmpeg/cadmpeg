@@ -105,7 +105,7 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::document::CadIr;
-    use serde_json::{json, Value};
+    use serde_json::Value;
 
     fn canvases(
         document: &Value,
@@ -124,7 +124,10 @@ mod tests {
     #[test]
     fn a_canvas_image_is_one_entity_and_its_bytes_are_retained() {
         // Eight bytes in base64.
-        let document = json!({"canvases": [{"id": 1, "format": "png", "data": "iVBORw0KGgo="}]});
+        let document = serde_json::from_str(
+            r#"{"canvases": [{"id": 1, "format": "png", "data": "iVBORw0KGgo="}]}"#,
+        )
+        .unwrap();
         let (ir, losses) = canvases(&document, |policy| policy.limits.max_entities = 1);
         assert_eq!(losses.unwrap(), 0);
         assert_eq!(ir.model.assets.len(), 1);
