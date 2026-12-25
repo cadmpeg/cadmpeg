@@ -771,7 +771,7 @@ pub(crate) fn configuration_object_classes(
         let parent = format!("sldprt:feature-input:config-objects#{}", source.ordinal());
         let declarations = super::names::class_declarations(source.payload(), &parent)?;
         let names = super::names::object_names(ctx, source.payload(), &parent)?;
-        for (object, class) in super::classes::declared_objects(&declarations, &names) {
+        for (object, class, _) in super::classes::declared_objects(&declarations, &names) {
             insert_consistent(&mut classes, object, class.to_owned());
         }
     }
