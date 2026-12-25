@@ -3945,15 +3945,18 @@ mod tests {
         let geometry = &result.ir().geometry;
         assert_eq!(geometry.bodies.len(), 1, "{:?}", result.report());
         assert_eq!(geometry.edges.len(), 1);
-        // The stored coordinates are multiplied by the weight.
-        assert_eq!(
+        let position = |end: &str| {
             geometry
                 .points
                 .iter()
-                .map(|point| point.position().get())
-                .collect::<Vec<_>>(),
-            [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 2.0, 3.0)]
-        );
+                .find(|point| point.id.as_str().ends_with(end))
+                .expect("an end point")
+                .position()
+                .get()
+        };
+        // The stored coordinates are multiplied by the weight.
+        assert_eq!(position(".start"), Point3::new(0.0, 0.0, 0.0));
+        assert_eq!(position(".end"), Point3::new(1.0, 2.0, 3.0));
         let [surface] = geometry.surfaces.as_slice() else {
             panic!("one surface: {:?}", geometry.surfaces);
         };
