@@ -97,7 +97,9 @@ pub(super) fn decode(
         let Some(name) = name else {
             continue;
         };
-        if name.eq_ignore_ascii_case("geometric validation property") {
+        if name.eq_ignore_ascii_case("geometric validation property")
+            || name.eq_ignore_ascii_case("geometric_validation_property")
+        {
             let description = property.parameters.get(1).and_then(|value| {
                 decode_text(
                     exchange,
@@ -111,7 +113,8 @@ pub(super) fn decode(
             properties.insert(id, (description, definition));
         }
     }
-    let aspect_items = aspect_items(exchange, &property_definitions, &representations);
+    let (aspect_items, aspect_claims) =
+        aspect_items(exchange, &property_definitions, &representations);
     let mut resolved_targets = BTreeMap::new();
     let mut measures = BTreeMap::new();
     let mut typed = HashSet::new();
@@ -181,6 +184,13 @@ pub(super) fn decode(
             };
             for id in [property_id, relation_id, representation_id, item_id] {
                 typed.insert(id);
+            }
+            if let Some(definition_id) = definition {
+                if !matches!(target, DeclaredTarget::Unresolved) {
+                    if let Some(claims) = aspect_claims.get(definition_id) {
+                        typed.extend(claims.iter().copied());
+                    }
+                }
             }
             if let Some(unit) = measure_unit(item) {
                 collect_unit_records(unit, exchange, &mut typed);
@@ -266,21 +276,20 @@ fn aspect_items(
     exchange: &Exchange,
     property_definitions: &BTreeMap<u64, u64>,
     representations: &BTreeMap<u64, BTreeSet<u64>>,
-) -> BTreeMap<u64, BTreeSet<u64>> {
+) -> (BTreeMap<u64, BTreeSet<u64>>, BTreeMap<u64, BTreeSet<u64>>) {
     let mut items = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
+    let mut claims = BTreeMap::<u64, BTreeSet<u64>>::new();
+    for (sdr_id, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         let Some(relation) = record
             .partial("PROPERTY_DEFINITION_REPRESENTATION")
             .or_else(|| record.partial("SHAPE_DEFINITION_REPRESENTATION"))
         else {
             continue;
         };
-        let Some(aspect) = relation
-            .parameters
-            .first()
-            .and_then(ValueExt::reference)
-            .and_then(|property| property_definitions.get(&property))
-        else {
+        let Some(property_id) = relation.parameters.first().and_then(ValueExt::reference) else {
+            continue;
+        };
+        let Some(&aspect) = property_definitions.get(&property_id) else {
             continue;
         };
         let Some(representation) = relation
@@ -292,11 +301,15 @@ fn aspect_items(
             continue;
         };
         items
-            .entry(*aspect)
+            .entry(aspect)
             .or_default()
             .extend(representation.iter().copied());
+        claims
+            .entry(aspect)
+            .or_default()
+            .extend([aspect, property_id, sdr_id]);
     }
-    for record in exchange.records().values() {
+    for (&usage_id, record) in exchange.records() {
         let Some(usage) = record
             .partial("ITEM_IDENTIFIED_REPRESENTATION_USAGE")
             .or_else(|| record.partial("GEOMETRIC_ITEM_SPECIFIC_USAGE"))
@@ -310,8 +323,9 @@ fn aspect_items(
             continue;
         };
         items.entry(aspect).or_default().extend(identified);
+        claims.entry(aspect).or_default().extend([aspect, usage_id]);
     }
-    items
+    (items, claims)
 }
 
 fn identified_items(value: &Value) -> Option<Vec<u64>> {

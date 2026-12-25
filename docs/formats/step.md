@@ -18,10 +18,13 @@ occurrence relationships carry identity and placement.
 
 Draft clear-text exchanges open with `STEP;` and close with `ENDSTEP;`.
 Their header records include `FILE_IDENTIFICATION`, `FILE_DESCRIPTION`, and
-`IMP_LEVEL`; they need not contain `FILE_SCHEMA`. Draft comments use
-`!*` and `*!` delimiters. A draft entity assignment uses `@n` or `#n`, and
-`#n` references that entity. The draft attribute layouts do not imply a
-standard EXPRESS schema.
+`IMP_LEVEL`; they need not contain `FILE_SCHEMA`, and those draft header
+entities do not produce Part 21 unsupported-header diagnostics. Draft comments
+use `!*` and `*!` delimiters. A draft entity assignment uses `@n` or `#n`, and
+`#n` references that entity. Draft parameter lists admit empty omitted
+positions and multi-parameter inline entity values. The draft attribute layouts
+do not imply a standard EXPRESS schema, so Part 21 named-carrier name checks do
+not apply to draft instances.
 
 Part 28 XML, Part 26 binary, AP242 BO-Model XML, and ZIP containers use
 separate encodings.
@@ -1326,7 +1329,10 @@ CADIR decision: a unit-owning representation reaches geometry through the
 `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`. This includes a
 `DRAUGHTING_MODEL` with a `REPRESENTATION` partial. Presentation representation
 types contribute styles; unit candidates come from the unit-owning
-representations that reach the geometry.
+representations that reach the geometry. When the exchange contains at least one
+unit-owning representation context, contexts referenced only by presentation or
+style representations are excluded from document length-unit, plane-angle-unit,
+and linear-uncertainty resolution.
 
 CADIR decision: a carrier used by several representation contexts receives a
 per-carrier scale only when all length or plane-angle scales for that carrier
@@ -2141,8 +2147,13 @@ share the vertex where one ends and the next starts. The
 and `implicit_outer` false, a sole boundary is the outer loop. Of several such
 boundaries, the boundary that encloses the largest area in the support
 parameter plane is the outer loop when the area of each boundary resolves in
-that plane. When an area does not resolve, the loops are unclassified and the
-decoder emits `decode.warning`. In the parameter plane of an
+that plane (by closed-form inversion on analytic supports, or by surface-foot
+inversion within tolerance on bounded procedural supports such as rectangular
+subsets of revolved surfaces). When an area does not resolve, the loops are
+unclassified and the decoder emits `decode.warning`. Placement items
+(`AXIS2_PLACEMENT_3D` and `AXIS2_PLACEMENT_2D`) in a
+`GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION` are valid frame members
+and are skipped without warning. In the parameter plane of an
 analytic support, the outer loop runs counterclockwise and each other loop
 clockwise.
 
@@ -2348,14 +2359,30 @@ model-space locus and direction witness is the CADIR admission rule.
 Successful admission transfers the optional relation.
 
 The carriers of some admitted relations also prove the ISO invariants. A pcurve
-line along which `u` or `v` is constant maps to a line or a conic on a cylinder,
-a cone, a sphere, or a torus, and a pcurve line or circle on a plane maps to a
-line or a circle. The relation is proved when the image and `curve_3d` are both
-lines or both circles and the image has the sense of `curve_3d`. For two lines,
-the endpoint witness bounds the separation of the whole edge. For two circles,
-the sum of the distance between the centers, the difference of the radii, and
-the radius times the distance between the unit axes must be at most the bound
-of the witness. A proved relation needs no warning.
+line or constant-parameter NURBS curve along which `u` or `v` is constant maps
+to a line or a conic on a cylinder, a cone, a sphere, or a torus, to a circle
+of latitude on an axis-revolved surface, or to an exact 3D NURBS isoline on a
+NURBS surface; and a pcurve line, circle, or NURBS curve on a plane maps to a
+line, a circle, or a lifted 3D NURBS curve. The relation is proved when the
+mapped carrier and `curve_3d` agree globally within the witness bound and run
+in the same sense:
+- for two lines, the endpoint witness bounds the separation of the whole edge;
+- for a planar NURBS pcurve on a line, every lifted control point lies within
+  the bound of the line and the rational derivative numerator stays
+  non-negative along the line direction;
+- for two circles, the sum of the distance between the centers, the difference
+  of the radii, and the radius times the distance between the unit axes is at
+  most the witness bound;
+- for a planar NURBS pcurve on a circle, every lifted control point lies within
+  the circle plane, the exact degree-`2d` Bernstein bound on the radial squared
+  error combined with the out-of-plane error is at most the witness bound on
+  each Bezier span, and the exact degree-`(2d-1)` angular velocity numerator
+  stays non-negative in the circle frame;
+- for a planar NURBS pcurve or a NURBS-surface isoline against a 3D NURBS
+  curve, the lifted or extracted isoline (or its restriction to the edge
+  parameter interval) matches `curve_3d` in degree, knots up to affine scale,
+  weights, sense, and control points within the witness bound.
+A proved relation needs no warning.
 
 The document reports one warning `topology.pcurve-global-fidelity-unproved` for
 all admitted relations that their carriers do not prove.
@@ -3087,9 +3114,11 @@ direct membership in a representation does not select a context-qualified
 style branch. Distinct contexts have no format-defined precedence.
 
 CADIR decision: an `OVER_RIDING_STYLED_ITEM` suppresses its `over_ridden_style`
-only when it transfers and its context applies wherever the overridden style
-applies. An override that does not transfer, or that restricts an unscoped style
-to a placed occurrence, keeps the overridden style in place.
+only when it transfers and both its context and its styled target cover the
+overridden style's context and target. An override that does not transfer,
+restricts an unscoped style to a placed occurrence, or targets a sub-item such
+as one face of a styled solid keeps the overridden style in place for uncovered
+targets and contexts.
 
 When `PRESENTATION_STYLE_BY_CONTEXT.style_context` is a
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` whose `PRODUCT_DEFINITION_SHAPE` names
@@ -3311,9 +3340,13 @@ has no targets; another annotation on it has those of the datum targets. Identif
 typed PMI targets.
 
 A geometric validation property is a `PROPERTY_DEFINITION` named
-`geometric validation property`, linked to a representation by
+`geometric validation property` or `geometric_validation_property`
+(case-insensitive), linked to a representation by
 `PROPERTY_DEFINITION_REPRESENTATION`. Its definition is either a
 `PRODUCT_DEFINITION_SHAPE` for a part or a `SHAPE_ASPECT` for geometric items.
+When a `SHAPE_ASPECT` resolves to one or more decoded bodies for a transferred
+validation measure, the aspect and its linking `PROPERTY_DEFINITION`,
+`SHAPE_DEFINITION_REPRESENTATION`, or item usage records are typed.
 At part level the scope contains visible solid bodies for solid properties and
 visible independent sheet bodies for surface properties. Geometry-level scope
 uses the items associated with the shape aspect by

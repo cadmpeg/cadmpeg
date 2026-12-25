@@ -3795,6 +3795,25 @@ fn is_unit_owning_representation(record: &RawRecord) -> bool {
     is_representation_record(record) && !is_presentation_or_style_record(record)
 }
 
+pub(super) fn presentation_only_contexts(exchange: &Exchange) -> BTreeSet<u64> {
+    let mut unit_owning = BTreeSet::new();
+    let mut presentation = BTreeSet::new();
+    for record in exchange.records().values() {
+        let Some(context_id) = representation_context(record) else {
+            continue;
+        };
+        if is_unit_owning_representation(record) {
+            unit_owning.insert(context_id);
+        } else if is_presentation_or_style_record(record) {
+            presentation.insert(context_id);
+        }
+    }
+    if unit_owning.is_empty() {
+        return BTreeSet::new();
+    }
+    presentation.difference(&unit_owning).copied().collect()
+}
+
 pub(super) fn representation_context(record: &RawRecord) -> Option<u64> {
     record
         .partials
@@ -3922,10 +3941,14 @@ fn plane_angle_scale(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<PositiveReal>, CodecError> {
+    let presentation_only = presentation_only_contexts(exchange);
     let mut context_scales = Vec::new();
     let mut has_context_unit = false;
 
-    for record in exchange.records().values() {
+    for (&context_id, record) in exchange.records() {
+        if presentation_only.contains(&context_id) {
+            continue;
+        }
         let unit_ids = assigned_units_of(record, "PLANE_ANGLE_UNIT", exchange).collect::<Vec<_>>();
         if unit_ids.is_empty() {
             continue;
@@ -4185,10 +4208,14 @@ fn linear_uncertainty(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<(LinearUncertainty, BTreeMap<u64, Vec<PositiveLength>>), CodecError> {
+    let presentation_only = presentation_only_contexts(exchange);
     let mut candidates: Vec<PositiveLength> = Vec::new();
     let mut by_context = BTreeMap::new();
     let mut unresolved = 0;
     for (id, context) in exchange.entities("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT") {
+        if presentation_only.contains(&id) {
+            continue;
+        }
         let (mut context_candidates, context_unresolved) =
             context_length_uncertainties(context, exchange, ctx)?;
         unresolved += context_unresolved;
