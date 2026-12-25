@@ -3,7 +3,7 @@
 //! stays of a page with a missing or unreadable part.
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::assets::AssetContent;
+use cadmpeg_ir::assets::{AssetContent, AssetId};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::topology::Unstated;
@@ -288,7 +288,7 @@ fn a_view_with_a_value_that_is_not_finite_keeps_the_rest_and_names_the_property(
 /// The pictures that the presentation of object `name` shows, with their type.
 fn pictures(result: &DecodeResult, name: &str) -> Vec<(Option<String>, Vec<u8>)> {
     let (_, shown) = crate::test_support::presentation(result.ir(), name);
-    let picture = |id: &str| {
+    let picture = |id: &AssetId| {
         let mut assets = result.ir().model.assets.iter();
         let asset = assets.find(|asset| asset.id == *id).expect("the asset");
         let AssetContent::Embedded { data } = &asset.content else {
