@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{unique_index, BudgetExhausted, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{unique_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::Point3;
@@ -21,10 +21,11 @@ use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, direct_face_recipe_candidates,
 };
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
+use super::feature_states::{last_state_in, FeatureState, FeatureStates, StateIndex};
 use super::recipe_index::RecipeTopologyCache;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
-use super::vertex_recipes::{recipe_reference_common_vertex, vertex_recipe_candidate};
+use super::vertex_recipes::common_recipe_vertex;
 use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::body_reference_tails::{decode_stream_selection_nodes, SelectionNodes};
@@ -41,8 +42,8 @@ use crate::design::decode::operands::recipe_operands::{
 use crate::design::decode::operands::recipe_structure::{
     edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
+use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
-use crate::history_records::states::unique_history_state;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
 use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
@@ -189,19 +190,24 @@ fn eval_derivation_job<'a>(
     recipes: &[ConstructionRecipe],
     caches: &mut SketchDerivationCaches<'a>,
 ) -> EvalOutcome {
-    let hit = |(entity_kind, slot)| SourceHit {
+    let hit = |entity: SourceEntity| SourceHit {
         history_index,
-        entity_kind,
+        entity_kind: entity.kind,
         state_id,
-        slot,
+        slot: entity.slot,
+        every_name: entity.every_name,
     };
     match &job.kind {
         DerivationJobKind::Body {
             creator_bound,
             creator_state,
         } => Ok(
-            resolve_body_slot_in_state(*creator_bound, *creator_state, history, topology)
-                .map(|slot| Finding::Stated(hit((SketchDerivationEntityKind::Body, slot)))),
+            resolve_body_slot_in_state(*creator_bound, *creator_state, history, topology).map(
+                |slot| {
+                    let body = SourceEntity::new(SketchDerivationEntityKind::Body, slot);
+                    Finding::Stated(hit(body))
+                },
+            ),
         ),
         DerivationJobKind::Recipe {
             bytes,
@@ -277,66 +283,12 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         .collect();
     let source_ordinals =
         crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
-    let history_scopes_by_stream = history_scopes_by_stream(inputs.scopes, &source_ordinals);
-    let entering_states =
-        sketch_entering_states(inputs.scopes, &source_ordinals, &history_scopes_by_stream);
-    let histories_by_id: HashMap<&str, usize> = inputs
-        .histories
-        .iter()
-        .enumerate()
-        .map(|(index, history)| (history.id.as_str(), index))
-        .collect();
-    let history_ptr_indices: HashMap<*const AsmHistory, usize> = inputs
-        .histories
-        .iter()
-        .enumerate()
-        .map(|(index, history)| (std::ptr::from_ref(history), index))
-        .collect();
-    let unique_state_index = |history_index: usize, state_id: i64| -> Option<usize> {
-        let history = inputs.histories.get(history_index)?;
-        let mut matches = history
-            .states()
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| state.state_id == state_id);
-        let (index, _) = matches.next()?;
-        matches.next().is_none().then_some(index)
-    };
-
-    // The history and the state that a scope commits: the one that the scope
-    // binds, else the one that stores the state id alone.
-    let state_of = |scope_id: &str, state_id: i64| -> Option<(usize, usize)> {
-        let bound = inputs
-            .scope_histories
-            .get(scope_id)
-            .and_then(|history_id| histories_by_id.get(history_id.as_str()).copied())
-            .and_then(|history_index| {
-                Some((history_index, unique_state_index(history_index, state_id)?))
-            });
-        bound.or_else(|| {
-            let (history, state) = unique_history_state(inputs.histories, state_id)?;
-            let history_index = *history_ptr_indices.get(&std::ptr::from_ref(history))?;
-            let state_index = history
-                .states()
-                .iter()
-                .position(|candidate| std::ptr::eq(candidate, state))?;
-            Some((history_index, state_index))
-        })
-    };
-
-    // Whether a scope can commit the state to the history: the history stores
-    // the state id, and the scope binds no other history.
-    let can_commit_to = |history_index: usize, scope_id: &str, state_id: i64| -> bool {
-        let bound = inputs
-            .scope_histories
-            .get(scope_id)
-            .and_then(|history_id| histories_by_id.get(history_id.as_str()));
-        bound.is_none_or(|bound| *bound == history_index)
-            && inputs.histories[history_index]
-                .states()
-                .iter()
-                .any(|state| state.state_id == state_id)
-    };
+    let features = FeatureStates::new(
+        inputs.scopes,
+        &source_ordinals,
+        inputs.histories,
+        inputs.scope_histories,
+    );
     let results = ResultRecords::new(inputs);
     let mut recipes_by_stream: HashMap<&str, Vec<&ConstructionRecipe>> = HashMap::new();
     for recipe in inputs.recipes {
@@ -540,12 +492,11 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         if inputs.histories.is_empty() {
             continue;
         }
-        let Some(&(preceding_scope_id, state_id)) =
-            entering_states.get(&(stream, derivation.sketch_reference))
-        else {
+        let preceding = features.before(scope);
+        let Some(nearest) = preceding.last() else {
             continue;
         };
-        let primary = state_of(preceding_scope_id, state_id);
+        let primary = nearest.left.known();
         let selection = body_nodes_cache
             .entry(stream)
             .or_insert_with(|| {
@@ -567,27 +518,12 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
                     .get(&(stream, node.creating_scope_record_index))
                     .copied()
             })
-            .and_then(|creator| state_of(&creator.id, creator.history_state_id()?))
-            .and_then(|(history_index, _)| {
-                last_state_in_history(
-                    history_scopes_by_stream.get(stream).map(Vec::as_slice),
-                    sketch_ordinal,
-                    history_index,
-                    state_of,
-                    |scope_id, state_id| can_commit_to(history_index, scope_id, state_id),
-                )
-            });
+            .and_then(|creator| features.known(creator))
+            .and_then(|(history_index, _)| last_state_in(preceding, history_index));
         let entering_known = primary.is_some();
         let (primary, entering) = named_history_first(primary, body_state);
         let (mut siblings, siblings_known) = if inputs.histories.len() > 1 {
-            preceding_sibling_history_state_indices(
-                history_scopes_by_stream.get(stream).map(Vec::as_slice),
-                sketch_ordinal,
-                primary.map(|(history_index, _)| history_index),
-                inputs.scope_histories,
-                &histories_by_id,
-                inputs.histories,
-            )
+            preceding_sibling_states(preceding, primary.map(|(history_index, _)| history_index))
         } else {
             (Vec::new(), true)
         };
@@ -899,6 +835,7 @@ pub(super) fn finish_sketch_derivation_sources(
             entity_kind: hit.entity_kind,
             slot: hit.slot,
             history_assumed: history_assumed(job, hit.history_index, hit.state_id, projected),
+            every_name: hit.every_name,
         };
         let derivation = &mut derivations[job.derivation_index];
         match choose_source(findings, job.entering) {
@@ -1012,6 +949,27 @@ struct SourceHit {
     entity_kind: SketchDerivationEntityKind,
     state_id: i64,
     slot: i64,
+    every_name: bool,
+}
+
+/// The entity that a source selection gives in one model state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SourceEntity {
+    pub(super) kind: SketchDerivationEntityKind,
+    pub(super) slot: i64,
+    /// Whether the recipe binds several entities, and this is the one that
+    /// carries every persistent name of the recipe.
+    pub(super) every_name: bool,
+}
+
+impl SourceEntity {
+    const fn new(kind: SketchDerivationEntityKind, slot: i64) -> Self {
+        Self {
+            kind,
+            slot,
+            every_name: false,
+        }
+    }
 }
 
 /// The source of a derivation over the model states of all histories.
@@ -1656,69 +1614,6 @@ fn recipe_record_bounds(
     Some((u64::try_from(rec_start).ok()?, u64::try_from(limit).ok()?))
 }
 
-/// A history-bearing feature scope ordered along a Design stream timeline.
-#[derive(Clone, Copy)]
-struct HistoryScopeEntry<'a> {
-    ordinal: u64,
-    scope_id: &'a str,
-    state_id: i64,
-}
-
-/// Group all history-bearing scopes by stream, sorted by timeline ordinal.
-fn history_scopes_by_stream<'a>(
-    scopes: &'a [DesignParameterScope],
-    source_ordinals: &HashMap<(&str, u32), u64>,
-) -> HashMap<&'a str, Vec<HistoryScopeEntry<'a>>> {
-    let mut by_stream: HashMap<&'a str, Vec<HistoryScopeEntry<'a>>> = HashMap::new();
-    for scope in scopes {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        let Some(&ordinal) = source_ordinals.get(&(stream, scope.record_index)) else {
-            continue;
-        };
-        let Some(state_id) = scope.history_state_id() else {
-            continue;
-        };
-        by_stream
-            .entry(stream)
-            .or_default()
-            .push(HistoryScopeEntry {
-                ordinal,
-                scope_id: scope.id.as_str(),
-                state_id,
-            });
-    }
-    for entries in by_stream.values_mut() {
-        entries.sort_by_key(|entry| entry.ordinal);
-    }
-    by_stream
-}
-
-/// The state that `state_of` gives for the last of `entries` before
-/// `sketch_ordinal` that commits to the history `history_index`. An entry that
-/// `state_of` does not place, and that `can_commit` to the history, leaves the
-/// last state open.
-fn last_state_in_history(
-    entries: Option<&[HistoryScopeEntry<'_>]>,
-    sketch_ordinal: u64,
-    history_index: usize,
-    state_of: impl Fn(&str, i64) -> Option<(usize, usize)>,
-    can_commit: impl Fn(&str, i64) -> bool,
-) -> Option<(usize, usize)> {
-    entries?
-        .iter()
-        .rev()
-        .skip_while(|entry| entry.ordinal >= sketch_ordinal)
-        .find_map(|entry| match state_of(entry.scope_id, entry.state_id) {
-            Some(state) => (state.0 == history_index).then_some(Some(state)),
-            None => can_commit(entry.scope_id, entry.state_id).then_some(None),
-        })?
-}
-
-/// A state of a history: the history index and the state index.
-type StateIndex = (usize, usize);
-
 /// The state to match a recipe in, and the state to match it in next:
 /// `entering` of the last scope before the sketch, and `named` of the history
 /// of the body that the selection names.
@@ -1744,49 +1639,26 @@ fn one_match(matches: &[SourceHit], entering: Option<usize>) -> Option<SourceHit
         .copied()
 }
 
-/// For each distinct ASM history other than `primary_history_index`, collect the
-/// `(history_index, state_index)` of the latest history-bearing feature state
-/// strictly preceding `sketch_ordinal` in the same stream. The flag is false
-/// where one of these histories does not hold that state exactly once.
-fn preceding_sibling_history_state_indices(
-    stream_entries: Option<&[HistoryScopeEntry<'_>]>,
-    sketch_ordinal: u64,
-    primary_history_index: Option<usize>,
-    scope_histories: &HashMap<String, String>,
-    histories_by_id: &HashMap<&str, usize>,
-    histories: &[AsmHistory],
-) -> (Vec<(usize, usize)>, bool) {
-    let Some(entries) = stream_entries else {
-        return (Vec::new(), true);
-    };
+/// The last state of each history that the features before a sketch are bound
+/// to, except the history `primary`, latest first. The flag is false where one
+/// of these histories does not hold that state exactly once.
+fn preceding_sibling_states(
+    preceding: &[FeatureState],
+    primary: Option<usize>,
+) -> (Vec<StateIndex>, bool) {
     let mut known = true;
-    let end = entries.partition_point(|entry| entry.ordinal < sketch_ordinal);
-    let mut seen_histories = HashSet::new();
-    if let Some(primary) = primary_history_index {
-        seen_histories.insert(primary);
-    }
+    let mut seen_histories = primary.into_iter().collect::<HashSet<_>>();
     let mut out = Vec::new();
-    for entry in entries[..end].iter().rev() {
-        let Some(history_id) = scope_histories.get(entry.scope_id) else {
-            continue;
-        };
-        let Some(&history_index) = histories_by_id.get(history_id.as_str()) else {
-            continue;
-        };
-        if !seen_histories.insert(history_index) {
+    for feature in preceding.iter().rev() {
+        if !feature
+            .bound
+            .is_some_and(|history| seen_histories.insert(history))
+        {
             continue;
         }
-        let Some(history) = histories.get(history_index) else {
-            continue;
-        };
-        let mut matches = history
-            .states()
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| state.state_id == entry.state_id);
-        match (matches.next(), matches.next()) {
-            (Some((state_index, _)), None) => out.push((history_index, state_index)),
-            _ => known = false,
+        match feature.left.known() {
+            Some(state) => out.push(state),
+            None => known = false,
         }
     }
     (out, known)
@@ -1936,37 +1808,6 @@ fn is_compact_derivation_locator(
         take_reference(bytes, &mut cursor).and_then(crate::bytes::Reference::into_local)?;
     (nested_ref.0 != 0 && bytes.get(cursor..end) == Some(&[0; 6])).then_some(entity_ref)
 }
-/// For each `Sketch` scope in an ordered timeline, find the last
-/// history-bearing feature scope and state that precedes it in the same stream.
-fn sketch_entering_states<'a>(
-    scopes: &'a [DesignParameterScope],
-    source_ordinals: &HashMap<(&str, u32), u64>,
-    history_scopes_by_stream: &HashMap<&'a str, Vec<HistoryScopeEntry<'a>>>,
-) -> HashMap<(&'a str, u32), (&'a str, i64)> {
-    let mut out = HashMap::new();
-    for scope in scopes
-        .iter()
-        .filter(|scope| scope.kind() == DesignFeatureKind::Sketch)
-    {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        let Some(&ordinal) = source_ordinals.get(&(stream, scope.record_index)) else {
-            continue;
-        };
-        let Some(entries) = history_scopes_by_stream.get(stream) else {
-            continue;
-        };
-        let end = entries.partition_point(|entry| entry.ordinal < ordinal);
-        if let Some(entry) = end.checked_sub(1).and_then(|idx| entries.get(idx)) {
-            out.insert(
-                (stream, scope.record_index),
-                (entry.scope_id, entry.state_id),
-            );
-        }
-    }
-    out
-}
 
 #[derive(Clone, Copy)]
 struct RecipeMember<'r> {
@@ -1987,7 +1828,7 @@ fn resolve_recipe_member<'a>(
     results: Option<&SolvedResults>,
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
-) -> Result<Option<Finding<(SketchDerivationEntityKind, i64)>>, CodecError> {
+) -> Result<Option<Finding<SourceEntity>>, CodecError> {
     let RecipeMember {
         bytes,
         offsets,
@@ -2022,12 +1863,9 @@ fn resolve_recipe_member<'a>(
             let Ok(recipe_record_index) = i32::try_from(operand.recipe_record_index()) else {
                 return Ok(None);
             };
-            let slot = resolve_face_source(&mut operand, recipe_record_index, topology, caches)?;
-            if let Some(slot) = slot {
-                return Ok(Some(Finding::Stated((
-                    SketchDerivationEntityKind::Face,
-                    slot,
-                ))));
+            let face = resolve_face_source(&mut operand, recipe_record_index, topology, caches)?;
+            if let Some(face) = face {
+                return Ok(Some(Finding::Stated(face)));
             }
             Ok(results.and_then(|results| {
                 let pick = face_from_results(results, &operand.recipe_references, topology, caches);
@@ -2060,7 +1898,7 @@ fn resolve_recipe_member<'a>(
                 caches,
             )?;
             if let Some(slot) = slot {
-                return Ok(Some(Finding::Stated((
+                return Ok(Some(Finding::Stated(SourceEntity::new(
                     SketchDerivationEntityKind::Edge,
                     slot,
                 ))));
@@ -2112,7 +1950,9 @@ fn resolve_recipe_member<'a>(
                 return Ok(None);
             };
             let slot = resolve_vertex_source(&mut recipe, topology, caches)?;
-            Ok(slot.map(|slot| Finding::Stated((SketchDerivationEntityKind::Vertex, slot))))
+            Ok(slot.map(|slot| {
+                Finding::Stated(SourceEntity::new(SketchDerivationEntityKind::Vertex, slot))
+            }))
         }
         ConstructionRecipeKind::Body => Ok(None),
     }
@@ -2124,11 +1964,11 @@ fn picked(
     pick: ResultPick,
     exhausted: bool,
     kind: SketchDerivationEntityKind,
-) -> Option<Finding<(SketchDerivationEntityKind, i64)>> {
+) -> Option<Finding<SourceEntity>> {
     match pick {
         _ if exhausted => Some(Finding::Open),
         ResultPick::NoMatch => None,
-        ResultPick::One(slot) => Some(Finding::Assumed((kind, slot))),
+        ResultPick::One(slot) => Some(Finding::Assumed(SourceEntity::new(kind, slot))),
         ResultPick::Open => Some(Finding::Open),
     }
 }
@@ -2160,15 +2000,8 @@ fn face_from_results<'a>(
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
 ) -> ResultPick {
-    let faces = named_slots(
+    let faces = named_faces(
         references,
-        |reference| {
-            reference
-                .candidate_faces
-                .iter()
-                .map(FaceId::as_str)
-                .collect()
-        },
         live_family_slots(&mut caches.live_faces, topology, &topology.faces),
     );
     let traces = caches.edge_traces.get(topology, EdgeTraces::new);
@@ -2192,26 +2025,12 @@ fn edge_from_results<'a>(
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
 ) -> ResultPick {
-    let faces = named_slots(
+    let faces = named_faces(
         references,
-        |reference| {
-            reference
-                .candidate_faces
-                .iter()
-                .map(FaceId::as_str)
-                .collect()
-        },
         live_family_slots(&mut caches.live_faces, topology, &topology.faces),
     );
-    let edges = named_slots(
+    let edges = named_edges(
         references,
-        |reference| {
-            reference
-                .candidate_edges
-                .iter()
-                .map(EdgeId::as_str)
-                .collect()
-        },
         live_family_slots(&mut caches.live_edges, topology, &topology.edges),
     );
     let traces = caches.edge_traces.get(topology, EdgeTraces::new);
@@ -2228,22 +2047,33 @@ fn edge_from_results<'a>(
     )
 }
 
-/// The live slots among the candidates of each of `references`.
-fn named_slots(
-    references: &[DesignRecipeReference],
-    candidates: impl Fn(&DesignRecipeReference) -> Vec<&str>,
-    live: &FamilySlots<'_>,
-) -> Vec<Vec<i64>> {
-    references
-        .iter()
-        .map(|reference| {
-            candidates(reference)
-                .into_iter()
-                .filter_map(stable_ref)
-                .filter(|slot| live.contains(*slot))
-                .collect()
-        })
+/// The live faces that each of `references` names.
+fn named_faces(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
+    let faces = |reference: &DesignRecipeReference| {
+        live_slots(reference.candidate_faces.iter().map(FaceId::as_str), live)
+    };
+    references.iter().map(faces).collect()
+}
+
+/// The live edges that each of `references` names.
+fn named_edges(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
+    let edges = |reference: &DesignRecipeReference| {
+        live_slots(reference.candidate_edges.iter().map(EdgeId::as_str), live)
+    };
+    references.iter().map(edges).collect()
+}
+
+/// The slots of `ids` that are live, in the order of `ids`.
+fn live_slots<'i>(ids: impl Iterator<Item = &'i str>, live: &FamilySlots<'_>) -> Vec<i64> {
+    ids.filter_map(stable_ref)
+        .filter(|slot| live.contains(*slot))
         .collect()
+}
+
+/// The slot that every item of `slots` is.
+fn one_slot(slots: &[i64]) -> Option<i64> {
+    let (first, rest) = slots.split_first()?;
+    rest.iter().all(|slot| slot == first).then_some(*first)
 }
 
 /// `SketchDerivationCaches` is always state-local and never shared across threads.
@@ -2262,14 +2092,15 @@ fn live_family_slots<'a, 'c>(
 }
 
 /// Resolve a face or bounded-face derivation recipe against the sketch's
-/// entering history topology. Returns a slot only when the recipe uniquely
-/// names one live face in `topology`.
+/// entering history topology. Returns a face only when the recipe names one
+/// live face in `topology`, or when one of the several live faces that it
+/// binds carries every name of the recipe.
 pub(crate) fn resolve_face_source<'a>(
     operand: &mut DesignFaceOperand,
     recipe_record_index: i32,
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
-) -> Result<Option<i64>, CodecError> {
+) -> Result<Option<SourceEntity>, CodecError> {
     for reference in &mut operand.recipe_references {
         bind_historical_recipe_reference_candidates(
             reference,
@@ -2278,55 +2109,42 @@ pub(crate) fn resolve_face_source<'a>(
         )?;
     }
     let live_faces = live_family_slots(&mut caches.live_faces, topology, &topology.faces);
-    let reads_index = FaceRecipeIndex::reads(operand);
+    let mut every_name = false;
     let mut face = None;
-    if reads_index {
+    if FaceRecipeIndex::reads(operand) {
         let index = caches.face_recipes.get(topology, FaceRecipeIndex::new);
-        face = index.resolve(operand);
-        if face.is_none() && operand.recipe_kind == ConstructionRecipeKind::BoundedFace {
-            match index
-                .resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
-            {
-                Ok(resolved) => face = resolved,
-                Err(BudgetExhausted) => {
-                    caches.search_exhausted = true;
-                    return Ok(None);
-                }
-            }
-        }
-        if face.is_none() && operand.recipe_kind == ConstructionRecipeKind::BoundedFace {
-            match index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
-            {
-                Ok(resolved) => face = resolved,
-                Err(BudgetExhausted) => {
-                    caches.search_exhausted = true;
-                    return Ok(None);
-                }
-            }
-        }
+        let work = || WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        let read = match index.resolve_complete(operand, &work()) {
+            Ok(None) => index.resolve_loop_program(operand, &work()),
+            read => read,
+        };
+        let Ok(read) = read else {
+            caches.search_exhausted = true;
+            return Ok(None);
+        };
+        face = read;
         if face.is_none() {
             face = index.resolve_every_name(operand);
+            every_name = face.is_some();
         }
     }
-    if face.is_none() && operand.recipe_kind == ConstructionRecipeKind::Face {
-        if let Some(candidates) = direct_face_recipe_candidates(
+    if face.is_none() {
+        let candidates = direct_face_recipe_candidates(
             operand.recipe_kind,
             &operand.recipe_references,
             recipe_record_index,
-        ) {
-            let mut live: Vec<i64> = candidates
-                .into_iter()
-                .filter_map(|id| stable_ref(id.as_str()))
-                .filter(|slot| live_faces.contains(*slot))
-                .collect();
-            live.sort_unstable();
-            live.dedup();
-            if let [single] = live.as_slice() {
-                face = Some(*single);
-            }
-        }
+        );
+        face = one_slot(&live_slots(
+            candidates.iter().flatten().map(FaceId::as_str),
+            live_faces,
+        ));
     }
-    Ok(face.filter(|slot| live_faces.contains(*slot)))
+    Ok(face
+        .filter(|slot| live_faces.contains(*slot))
+        .map(|slot| SourceEntity {
+            every_name,
+            ..SourceEntity::new(SketchDerivationEntityKind::Face, slot)
+        }))
 }
 
 /// Resolve an edge derivation recipe against the sketch's entering history
@@ -2349,32 +2167,27 @@ pub(crate) fn resolve_edge_source<'a>(
         )?;
     }
     let live_edges = live_family_slots(&mut caches.live_edges, topology, &topology.edges);
-    let mut common_edges: Option<HashSet<i64>> = None;
-    for reference in references.iter() {
-        let slots: HashSet<i64> = reference
-            .candidate_edges
-            .iter()
-            .filter_map(|id| stable_ref(id.as_str()))
-            .filter(|slot| live_edges.contains(*slot))
-            .collect();
-        if slots.is_empty() {
-            continue;
-        }
-        match &mut common_edges {
-            None => common_edges = Some(slots),
-            Some(existing) => existing.retain(|slot| slots.contains(slot)),
-        }
-    }
-    if let Some(common) = common_edges {
-        if common.len() == 1 {
-            return Ok(common.into_iter().next());
-        }
+    // A reference to a face names no edge and leaves the edges of the others.
+    let named = named_edges(references, live_edges)
+        .into_iter()
+        .filter(|edges| !edges.is_empty())
+        .map(Some);
+    if let Some([edge]) = common_edges(named).as_deref() {
+        return Ok(Some(*edge));
     }
     let live_faces = live_family_slots(&mut caches.live_faces, topology, &topology.faces);
     let boundary_index = caches
         .topology_queries
         .vertices
         .get(topology, VertexBoundaryIndex::new);
+    let boundary = |face: i64| {
+        let edges = boundary_index.boundaries.get(face)?.iter().copied();
+        Some(
+            edges
+                .filter(|slot| live_edges.contains(*slot))
+                .collect::<Vec<_>>(),
+        )
+    };
     let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
     let structure = edge_recipe_structure_within(ctx, &budget, recipe_program);
     caches.search_exhausted |= budget.exhausted();
@@ -2382,70 +2195,28 @@ pub(crate) fn resolve_edge_source<'a>(
         let lanes = reference_lanes(references);
         if let Some(edge) = primary_reference_common_edge(&structure, |ordinal| {
             let lane = lanes.get(ordinal)?;
-            let mut slots: Vec<i64> = lane
+            let ids = lane
                 .iter()
-                .flat_map(|reference| reference.candidate_faces.iter())
-                .filter_map(|id| stable_ref(id.as_str()))
-                .filter(|slot| live_faces.contains(*slot))
-                .collect();
-            slots.sort_unstable();
-            slots.dedup();
-            let [face] = slots.as_slice() else {
-                return None;
-            };
-            let edges = boundary_index.boundaries.get(*face)?;
-            Some((
-                *face,
-                edges
-                    .iter()
-                    .copied()
-                    .filter(|slot| live_edges.contains(*slot))
-                    .collect(),
-            ))
+                .flat_map(|reference| reference.candidate_faces.iter());
+            let face = one_slot(&live_slots(ids.map(FaceId::as_str), live_faces))?;
+            Some((face, boundary(face)?))
         }) {
             return Ok(Some(edge));
         }
     }
     let mut unique_faces = Vec::new();
-    for reference in references.iter() {
-        let mut slots: Vec<i64> = reference
-            .candidate_faces
-            .iter()
-            .filter_map(|id| stable_ref(id.as_str()))
-            .filter(|slot| live_faces.contains(*slot))
-            .collect();
-        slots.sort_unstable();
-        slots.dedup();
-        if let [face] = slots.as_slice() {
-            if !unique_faces.contains(face) {
-                unique_faces.push(*face);
+    for faces in named_faces(references, live_faces) {
+        if let Some(face) = one_slot(&faces) {
+            if !unique_faces.contains(&face) {
+                unique_faces.push(face);
             }
         }
     }
     if unique_faces.len() < 2 {
         return Ok(None);
     }
-    let mut shared: Option<HashSet<i64>> = None;
-    for face in &unique_faces {
-        let Some(edges) = boundary_index.boundaries.get(*face) else {
-            return Ok(None);
-        };
-        let live: HashSet<i64> = edges
-            .iter()
-            .copied()
-            .filter(|slot| live_edges.contains(*slot))
-            .collect();
-        match &mut shared {
-            None => shared = Some(live),
-            Some(existing) => existing.retain(|slot| live.contains(slot)),
-        }
-    }
-    let Some(shared) = shared else {
-        return Ok(None);
-    };
-    Ok((shared.len() == 1)
-        .then(|| shared.into_iter().next())
-        .flatten())
+    let shared = common_edges(unique_faces.into_iter().map(boundary));
+    Ok(shared.and_then(|edges| sole(edges.into_iter())))
 }
 
 /// Resolve a vertex derivation recipe against the sketch's entering history
@@ -2456,17 +2227,13 @@ pub(crate) fn resolve_vertex_source<'a>(
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
 ) -> Result<Option<i64>, CodecError> {
-    for reference in &mut recipe.recipe_references {
-        bind_historical_recipe_reference_candidates(
-            reference,
-            topology,
-            &mut caches.recipe_topologies,
-        )?;
-    }
+    let vertex = common_recipe_vertex(
+        &mut recipe.recipe_references,
+        topology,
+        &mut caches.recipe_topologies,
+        &mut caches.topology_queries,
+    )?;
     let live_vertices = live_family_slots(&mut caches.live_vertices, topology, &topology.vertices);
-    let vertex = vertex_recipe_candidate(recipe, topology, &mut caches.topology_queries)
-        .map(|(slot, _)| slot)
-        .or_else(|| recipe_reference_common_vertex(recipe, topology, &mut caches.topology_queries));
     Ok(vertex.filter(|slot| live_vertices.contains(*slot)))
 }
 
@@ -2474,6 +2241,7 @@ pub(crate) fn resolve_vertex_source<'a>(
 mod tests {
     mod solved_sources;
 
+    use super::super::feature_states::LeftState;
     use super::*;
     use crate::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
@@ -2844,124 +2612,41 @@ mod tests {
         );
     }
 
-    /// The history `id` whose states `state_ids` each hold the box-corner
-    /// topology and versions of faces 10, 20 and 30.
-    fn box_corner_history(id: &str, state_ids: &[i64]) -> crate::history_records::AsmHistory {
-        let state = |state_id: i64| {
-            let mut topology = box_corner_topology();
-            topology.faces.sort_unstable();
-            topology.face_loops.sort_by_key(|row| row.owner_ref);
-            topology
-                .persistent_subentity_tags
-                .sort_by_key(|row| row.entity_ref);
-            let versions = [10, 20, 30]
-                .into_iter()
-                .map(|entity_ref| crate::history_records::AsmEntityVersion {
-                    entity_ref,
-                    record_ref: entity_ref,
-                })
-                .collect();
-            (
-                crate::test_support::history::delta_state(
-                    format!("{id}:state#{state_id}"),
-                    id,
-                    state_id,
-                ),
-                Some(topology),
-                versions,
-            )
-        };
-        crate::test_support::history::history(
-            id.to_owned(),
-            0,
-            None,
-            false,
-            state_ids.iter().map(|&state_id| state(state_id)).collect(),
-        )
+    fn feature(ordinal: u64, bound: Option<usize>, left: LeftState) -> FeatureState {
+        FeatureState {
+            ordinal,
+            bound,
+            left,
+        }
     }
 
     #[test]
-    fn sibling_history_states_obey_feature_order_and_skip_primary() {
-        let h_a = box_corner_history("h_a", &[1, 2]);
-        let h_b = box_corner_history("h_b", &[10, 20]);
-        let h_c = box_corner_history("h_c", &[30]);
-        let histories = vec![h_a, h_b, h_c];
-        let histories_by_id: HashMap<&str, usize> = histories
-            .iter()
-            .enumerate()
-            .map(|(i, h)| (h.id.as_str(), i))
-            .collect();
-        let mut scope_histories = HashMap::new();
-        scope_histories.insert("s1".to_owned(), "h_a".to_owned());
-        scope_histories.insert("s2".to_owned(), "h_b".to_owned());
-        scope_histories.insert("s3".to_owned(), "h_b".to_owned());
-        scope_histories.insert("s4".to_owned(), "h_a".to_owned());
-        scope_histories.insert("s5".to_owned(), "h_c".to_owned());
-        let entries = vec![
-            HistoryScopeEntry {
-                ordinal: 1,
-                scope_id: "s1",
-                state_id: 1,
-            },
-            HistoryScopeEntry {
-                ordinal: 2,
-                scope_id: "s2",
-                state_id: 10,
-            },
-            HistoryScopeEntry {
-                ordinal: 3,
-                scope_id: "s3",
-                state_id: 20,
-            },
-            HistoryScopeEntry {
-                ordinal: 4,
-                scope_id: "s4",
-                state_id: 2,
-            },
-            // Forward-ordered scope after sketch ordinal 5 must be excluded.
-            HistoryScopeEntry {
-                ordinal: 6,
-                scope_id: "s5",
-                state_id: 30,
-            },
+    fn sibling_states_are_the_latest_of_each_bound_history_but_the_primary() {
+        let known =
+            |ordinal, state: StateIndex| feature(ordinal, Some(state.0), LeftState::Known(state));
+        let preceding = [
+            known(1, (0, 0)),
+            known(2, (1, 0)),
+            known(3, (1, 1)),
+            known(4, (0, 1)),
+            // A feature that no history is bound to names no sibling.
+            feature(5, None, LeftState::Known((2, 0))),
         ];
-        let (siblings, known) = preceding_sibling_history_state_indices(
-            Some(&entries),
-            5,
-            Some(0),
-            &scope_histories,
-            &histories_by_id,
-            &histories,
-        );
-        // Only h_b's latest preceding state (20) is eligible; h_a is primary
-        // and h_c is forward-ordered after ordinal 5.
-        let summary: Vec<(&str, i64)> = siblings
-            .iter()
-            .map(|&(h_idx, s_idx)| {
-                (
-                    histories[h_idx].id.as_str(),
-                    histories[h_idx].states()[s_idx].state_id,
-                )
-            })
-            .collect();
-        assert_eq!(summary, vec![("h_b", 20)]);
-        assert!(known);
-
-        // History h_b does not hold the state of this scope.
-        let absent = [HistoryScopeEntry {
-            ordinal: 3,
-            scope_id: "s3",
-            state_id: 99,
-        }];
         assert_eq!(
-            preceding_sibling_history_state_indices(
-                Some(&absent),
-                5,
-                Some(0),
-                &scope_histories,
-                &histories_by_id,
-                &histories,
-            ),
+            preceding_sibling_states(&preceding, Some(0)),
+            (vec![(1, 1)], true)
+        );
+        assert_eq!(
+            preceding_sibling_states(&preceding, None),
+            (vec![(0, 1), (1, 1)], true)
+        );
+        // The history 1 does not hold the state of this feature.
+        let absent = [
+            known(1, (1, 0)),
+            feature(2, Some(1), LeftState::Open(vec![1])),
+        ];
+        assert_eq!(
+            preceding_sibling_states(&absent, Some(0)),
             (Vec::new(), false)
         );
     }
@@ -2970,38 +2655,22 @@ mod tests {
     /// the body of the history 0.
     #[test]
     fn a_recipe_is_matched_in_the_history_of_the_body_that_its_selection_names() {
-        let entry = |ordinal, scope_id, state_id| HistoryScopeEntry {
-            ordinal,
-            scope_id,
-            state_id,
-        };
-        let entries = [
-            entry(1, "body", 5),
-            entry(2, "shared", 7),
-            entry(3, "edit", 9),
-            entry(4, "unstored", 8),
-            entry(5, "mirror", 6),
-            entry(7, "later", 11),
+        let known = |ordinal, state| feature(ordinal, None, LeftState::Known(state));
+        let preceding = [
+            known(1, (0, 5)),
+            feature(2, None, LeftState::Open(vec![0, 2])),
+            known(3, (0, 9)),
+            feature(4, None, LeftState::Open(Vec::new())),
+            known(5, (1, 6)),
         ];
-        let state_of = |scope_id: &str, state_id: i64| {
-            let history = match scope_id {
-                "body" | "edit" | "later" => 0,
-                "mirror" => 1,
-                _ => return None,
-            };
-            Some((history, usize::try_from(state_id).unwrap()))
-        };
-        let last = |entries: Option<&[HistoryScopeEntry<'_>]>, ordinal, history| {
-            last_state_in_history(entries, ordinal, history, state_of, |_, state| state == 7)
-        };
-        let named = last(Some(&entries), 6, 0);
+        let named = last_state_in(&preceding, 0);
         assert_eq!(named, Some((0, 9)));
-        assert_eq!(last(Some(&entries), 3, 0), None);
-        assert_eq!(last(Some(&entries), 2, 0), Some((0, 5)));
-        assert_eq!(last(Some(&entries), 6, 2), None);
-        assert_eq!(last(None, 6, 0), None);
+        assert_eq!(last_state_in(&preceding[..2], 0), None);
+        assert_eq!(last_state_in(&preceding[..1], 0), Some((0, 5)));
+        assert_eq!(last_state_in(&preceding, 2), None);
+        assert_eq!(last_state_in(&[], 0), None);
 
-        let entering = state_of("mirror", 6);
+        let entering = preceding[4].left.known();
         assert_eq!(named_history_first(entering, named), (named, entering));
         assert_eq!(named_history_first(entering, None), (entering, None));
         assert_eq!(named_history_first(None, named), (named, None));
@@ -3353,6 +3022,7 @@ mod tests {
             entity_kind: SketchDerivationEntityKind::Face,
             state_id: 6,
             slot,
+            every_name: false,
         };
         let both = [face(1, 434), face(2, 20)];
         assert_eq!(one_match(&both, Some(1)), Some(face(1, 434)));
@@ -3360,53 +3030,6 @@ mod tests {
         assert_eq!(one_match(&both, None), None);
         assert_eq!(one_match(&both[1..], Some(1)), Some(face(2, 20)));
         assert_eq!(one_match(&[], Some(1)), None);
-    }
-
-    #[test]
-    fn sibling_history_states_allow_primary_when_none_and_dedup_multiple_states() {
-        let h_a = box_corner_history("h_a", &[1]);
-        let h_b = box_corner_history("h_b", &[10]);
-        let histories = vec![h_a, h_b];
-        let histories_by_id: HashMap<&str, usize> = histories
-            .iter()
-            .enumerate()
-            .map(|(i, h)| (h.id.as_str(), i))
-            .collect();
-        let mut scope_histories = HashMap::new();
-        scope_histories.insert("s1".to_owned(), "h_a".to_owned());
-        scope_histories.insert("s2".to_owned(), "h_b".to_owned());
-        let entries = vec![
-            HistoryScopeEntry {
-                ordinal: 1,
-                scope_id: "s1",
-                state_id: 1,
-            },
-            HistoryScopeEntry {
-                ordinal: 2,
-                scope_id: "s2",
-                state_id: 10,
-            },
-        ];
-        // When primary is absent, both preceding sibling histories are returned
-        // (most recent first), so uniqueness check rejects ambiguous hits.
-        let (siblings, _) = preceding_sibling_history_state_indices(
-            Some(&entries),
-            3,
-            None,
-            &scope_histories,
-            &histories_by_id,
-            &histories,
-        );
-        let summary: Vec<(&str, i64)> = siblings
-            .iter()
-            .map(|&(h_idx, s_idx)| {
-                (
-                    histories[h_idx].id.as_str(),
-                    histories[h_idx].states()[s_idx].state_id,
-                )
-            })
-            .collect();
-        assert_eq!(summary, vec![("h_b", 10), ("h_a", 1)]);
     }
 
     fn write_header(buf: &mut Vec<u8>, tag: &str, record_index: u32) -> usize {

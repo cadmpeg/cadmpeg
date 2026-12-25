@@ -157,8 +157,8 @@ pub(super) fn decode(
         }
     }
     let mut shape_bindings = shape_bindings(exchange, &definitions, topology, ctx)?;
-    // An assembly's shape representation places its components and holds
-    // no body of its own.
+    // ISO 10303-44 names the relating definition of a usage the assembly. Its
+    // shape representation places its components and holds no body of its own.
     let mut assemblies = HashSet::new();
     for (_, record) in exchange.entities("NEXT_ASSEMBLY_USAGE_OCCURRENCE") {
         if let Some(parent) = named_parameter(record, "NEXT_ASSEMBLY_USAGE_OCCURRENCE", 3)
@@ -285,10 +285,8 @@ pub(super) fn decode(
                     "{owner} omitted uncommitted shape body reference(s): {missing}"
                 )));
             }
-            if has_shape_binding
-                && bodies.is_empty()
-                && !definition.is_some_and(|definition| assemblies.contains(&definition))
-            {
+            let is_assembly = definition.is_some_and(|definition| assemblies.contains(&definition));
+            if has_shape_binding && bodies.is_empty() && !is_assembly {
                 losses.push(StepLossCode::DecodeWarning.note(format!(
                     "{owner} has a shape representation with no committed topology body"
                 )));
@@ -298,7 +296,11 @@ pub(super) fn decode(
                 definition.and_then(|definition| definition_units.get(&definition).cloned());
             ir.model.product_definitions.push(ProductDefinition {
                 id: product_definition_id.clone(),
-                kind: Some(ProductDefinitionKind::Part),
+                kind: Some(if is_assembly {
+                    ProductDefinitionKind::Assembly
+                } else {
+                    ProductDefinitionKind::Part
+                }),
                 source_name: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 label: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 description,

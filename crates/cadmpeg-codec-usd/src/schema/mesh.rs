@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `Mesh` schema (spec §12) as a triangle list.
 //!
-//! Each face of three or more vertices becomes a fan of triangles from its
-//! first vertex. A `leftHanded` mesh reverses each triangle, so every
-//! triangle runs counterclockwise about its front side.
+//! Each face of three or more vertices becomes the triangles that cover it. A
+//! `leftHanded` mesh reverses each triangle, so every triangle runs
+//! counterclockwise about its front side.
 
 use std::collections::BTreeSet;
 
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::schema::{attribute, index, integers, reals, token, vectors3, Issues};
 use crate::stage::{Prim, Stage};
+
+/// Most vertices of a concave face that is cut by its shape.
+// resource-cap: MAX_CLIPPED_FACE = 4
+const MAX_CLIPPED_FACE: usize = 8192;
 
 /// Shading normals of a triangle list.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +60,8 @@ pub(crate) struct MeshData {
     /// Faces that are not part of the surface: below three vertices, or
     /// indexing no point.
     pub(crate) rejected_faces: usize,
+    /// Faces whose triangles cover area outside their outline.
+    pub(crate) approximated_faces: usize,
     pub(crate) subsets: Vec<Subset>,
     /// Subsets that overlap another subset or name no face.
     pub(crate) dropped_subsets: Vec<String>,
@@ -122,6 +129,9 @@ pub(crate) fn read(
     let mut triangles = Vec::new();
     let mut corners = Vec::new();
     let mut rejected_faces = 0;
+    let mut approximated_faces = 0;
+    let mut ring = Vec::new();
+    let mut cuts = Vec::new();
     let mut start = 0_usize;
     let mut face_triangles: Vec<Vec<u32>> = Vec::new();
     for (face, count) in counts.iter().enumerate() {
@@ -153,11 +163,22 @@ pub(crate) fn read(
             rejected_faces += 1;
             continue;
         };
-        for corner in 1..vertices.len() - 1 {
+        ring.clear();
+        cuts.clear();
+        ring.extend(
+            vertices
+                .iter()
+                .filter_map(|vertex| points.get(usize::try_from(*vertex).ok()?))
+                .map(|[x, y, z]| Point3::new(*x, *y, *z)),
+        );
+        if !cadmpeg_tessellate::polygon(&ring, MAX_CLIPPED_FACE, &mut cuts) {
+            approximated_faces += 1;
+        }
+        for [first, second, third] in cuts.iter().copied() {
             let (second, third) = if left_handed {
-                (corner + 1, corner)
+                (third, second)
             } else {
-                (corner, corner + 1)
+                (second, third)
             };
             let Ok(ordinal) = u32::try_from(triangles.len()) else {
                 rejected_faces += 1;
@@ -166,10 +187,10 @@ pub(crate) fn read(
             if let Some(list) = face_triangles.last_mut() {
                 list.push(ordinal);
             }
-            triangles.push([vertices[0], vertices[second], vertices[third]]);
+            triangles.push([vertices[first], vertices[second], vertices[third]]);
             corners.push(Corner {
                 face,
-                face_vertices: [face_start, face_start + second, face_start + third],
+                face_vertices: [first, second, third].map(|at| face_start + at),
             });
         }
     }
@@ -224,6 +245,7 @@ pub(crate) fn read(
         normals,
         subdivision,
         rejected_faces,
+        approximated_faces,
         subsets,
         dropped_subsets,
         dropped_normals,
