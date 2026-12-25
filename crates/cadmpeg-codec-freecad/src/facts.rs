@@ -8,10 +8,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
@@ -181,19 +181,19 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
                 let id = AssetId::mint(model_id("asset", &entry, "file"))
                     .map_err(CodecError::malformed)?;
                 if !stated.contains_key(&id) {
-                    let len = u64_from_index(bytes.len());
-                    self.ctx.retain_bytes(len, "retain FreeCAD included file")?;
-                    let Some(data) = AssetData::new(bytes.to_vec()) else {
+                    let Some(mut asset) = Asset::embed(
+                        self.ctx,
+                        "retain FreeCAD included file",
+                        id.clone(),
+                        Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+                        image_media_type(name),
+                        bytes,
+                    )?
+                    else {
                         continue;
                     };
-                    let asset = Asset::try_new(
-                        id.clone(),
-                        Some(name.clone()).filter(|name| !name.trim().is_empty()),
-                        image_media_type(name).map(str::to_owned),
-                        AssetContent::Embedded { data },
-                        native_record_id(entry),
-                    );
-                    stated.insert(id.clone(), asset.map_err(CodecError::malformed)?);
+                    asset.native_ref = native_record_id(entry);
+                    stated.insert(id.clone(), asset);
                 }
                 shown.push(id);
             }

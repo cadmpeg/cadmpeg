@@ -24,7 +24,7 @@ use cadmpeg_ir::appearance::{
     Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
     TextureMap2d, TextureRef,
 };
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::configuration::{ArrangementAppearance, InstanceAppearance};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
@@ -2119,11 +2119,6 @@ impl Emitter {
             self.record_texture_note("embedded texture images have an empty payload", 1);
             return Ok(None);
         }
-        ctx.retain_bytes(u64_from_index(image.data.len()), RETAIN_APPEARANCE)?;
-        let Some(data) = AssetData::new(image.data.to_vec()) else {
-            self.record_texture_note("embedded texture images have an empty payload", 1);
-            return Ok(None);
-        };
         let media_type = match image_media_type(image.data) {
             Some("image/jpeg") => {
                 match image.alpha {
@@ -2157,15 +2152,14 @@ impl Emitter {
             self.next_asset,
         );
         self.next_asset += 1;
-        let asset = Asset::try_new(
+        ir.model.assets.extend(Asset::embed(
+            ctx,
+            RETAIN_APPEARANCE,
             id.clone(),
-            (!image.name.is_empty()).then(|| image.name.clone()),
-            Some(media_type.to_owned()),
-            AssetContent::Embedded { data },
-            None,
-        )
-        .map_err(CodecError::malformed)?;
-        ir.model.assets.push(asset);
+            Some(image.name.as_str()).filter(|name| !name.trim().is_empty()),
+            Some(media_type),
+            image.data,
+        )?);
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
             admitted,
