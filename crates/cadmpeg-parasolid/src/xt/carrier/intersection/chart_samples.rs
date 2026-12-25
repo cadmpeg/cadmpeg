@@ -13,6 +13,18 @@ pub struct ChartSamples {
 }
 
 impl ChartSamples {
+    /// The samples of a chart that states only its points, in millimetres: the
+    /// chord lengths between them accumulate the parameters. `None` where a
+    /// coordinate or a parameter is not finite, or no two points differ.
+    #[must_use]
+    pub fn along_chords(points: Vec<Point3>, preamble: ChartPreamble) -> Option<Self> {
+        let points = points
+            .into_iter()
+            .map(FinitePoint3::new)
+            .collect::<Option<Vec<_>>>()?;
+        Self::from_xyz3(points, preamble)
+    }
+
     fn from_xyz3(points: Vec<FinitePoint3>, preamble: ChartPreamble) -> Option<Self> {
         if points.len() < 2 {
             return None;
@@ -80,7 +92,8 @@ impl ChartSamples {
     }
 
     /// Every model-space chart point in sample order.
-    pub(crate) fn points(&self) -> Vec<Point3> {
+    #[must_use]
+    pub fn points(&self) -> Vec<Point3> {
         self.samples.iter().map(|sample| sample.0.get()).collect()
     }
     /// The model-space chart points in sample order.
@@ -92,7 +105,8 @@ impl ChartSamples {
         self.samples.len()
     }
     /// Every native chart parameter in sample order.
-    pub(crate) fn parameters(&self) -> Vec<f64> {
+    #[must_use]
+    pub fn parameters(&self) -> Vec<f64> {
         self.samples.iter().map(|sample| sample.1.get()).collect()
     }
 
