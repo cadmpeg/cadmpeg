@@ -1009,9 +1009,6 @@ fn decodes_shape_with_user_fields_and_reports_unverified_delta() {
         .any(|loss| Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
 }
 
-#[path = "history/ops_tests.rs"]
-mod ops_tests;
-
 #[test]
 fn decodes_body_and_sketch_under_one_root_product_definition() {
     let cube = cube_stream();

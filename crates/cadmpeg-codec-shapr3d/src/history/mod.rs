@@ -7,6 +7,8 @@ pub(crate) mod json_nodes;
 pub(crate) mod mp_nodes;
 pub(crate) mod ops_bodies;
 pub(crate) mod ops_faces;
+#[cfg(test)]
+mod ops_tests;
 pub(crate) mod refs;
 pub(crate) mod tree;
 pub(crate) mod value;
