@@ -54,6 +54,71 @@ fn a_native_or_unresolved_operation_states_the_parameters_that_its_feature_owns(
 }
 
 #[test]
+fn a_component_pattern_states_its_parameters_where_its_layout_is_not_read() {
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::ops::assembly::ComponentPattern;
+    use cadmpeg_ir::design::ops::shared::{CircularLayout, PatternLayout, PatternRun, Spacing};
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{Anchor, OrderedSelection};
+
+    let circle = |count: Option<u32>| {
+        let count = count.map(Dimension::Literal);
+        PatternLayout::Circular(CircularLayout {
+            axis: Construction::new(Vec::new(), None),
+            angular: PatternRun::new(Spacing::Span { count, span: None }, None),
+            radial: None,
+            orientation: None,
+        })
+    };
+    let rectangular = PatternLayout::Native(cadmpeg_core::nonblank_literal!("f3d:rectangular"));
+    for (kind, layout, stated) in [
+        (DesignFeatureKind::CPattern, circle(None), true),
+        (DesignFeatureKind::CPattern, circle(Some(3)), false),
+        (DesignFeatureKind::RPattern, rectangular, true),
+    ] {
+        let source = scope(STREAM, kind, 10);
+        let id = crate::record_ids::neutral_feature_id(&source);
+        let (mut documents, _) = documents(
+            std::slice::from_ref(&source),
+            &[timeline(STREAM, 0, &[10])],
+            &[],
+        );
+        let mut features = documents.remove("").unwrap().features;
+        features[0].definition.operation =
+            FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
+                seeds: OrderedSelection::named(Anchor::Current, Vec::new()).unwrap(),
+                layout,
+                instances: Vec::new(),
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            }));
+        let owned = Parameter {
+            name: "depth".to_owned(),
+            ..parameter("depth", Some(id.as_str()), "10 mm", "mm", 1.0)
+        };
+        let parameters = super::super::parameters::project(
+            &[owned],
+            &HashMap::new(),
+            &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+            &BTreeSet::new(),
+            &BTreeSet::from([id.as_str()]),
+            &mut Vec::new(),
+        );
+        let mut losses = Vec::new();
+        super::super::native_values::project(&mut features, &parameters, &mut losses);
+        let FeatureOperation::ComponentPattern(pattern) = &features[0].definition.operation else {
+            panic!("component pattern")
+        };
+        let held = NativeOption::Length(Dimension::Parameter(parameters[0].id.clone()));
+        assert_eq!(
+            pattern.native_options.get("f3d:depth"),
+            stated.then_some(&held)
+        );
+        assert!(losses.is_empty(), "{losses:?}");
+    }
+}
+
+#[test]
 fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
     let mut extrude = scope(STREAM, DesignFeatureKind::Extrude, 20);
     extrude.tail_flags = Some(tail_flags([true, false], false, false));

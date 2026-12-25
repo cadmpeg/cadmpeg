@@ -632,31 +632,6 @@ impl NativeRecord {
         Ok(copy::fields(ctx, &self.fields()?)?)
     }
 
-    /// Rewrite native identity fields through their typed owner's field walk.
-    pub fn rewrite_fields<T, F>(
-        &self,
-        ctx: &DecodeContext<'_>,
-        map: F,
-    ) -> Result<Map<String, Value>, NativeConvertError>
-    where
-        T: crate::schema::rewrite::typed::RewriteIdentities,
-        F: FnMut(&str) -> Result<String, cadmpeg_core::CodecError>,
-    {
-        let mut fields = self.fields()?;
-        fields.insert("id".to_owned(), Value::String(self.id.as_str().to_owned()));
-        let mut value = Value::Object(fields);
-        let mut identities = crate::schema::rewrite::typed::IdentityMap::new(map);
-        T::rewrite_native_value(ctx, &mut value, &mut identities)?;
-        identities.finish()?;
-        let Value::Object(mut fields) = value else {
-            return Err(
-                cadmpeg_core::CodecError::malformed("native record must be an object").into(),
-            );
-        };
-        fields.remove("id");
-        Ok(fields)
-    }
-
     /// Parse one codec-owned field.
     ///
     /// Only the named member is built; the other members are scanned past.
