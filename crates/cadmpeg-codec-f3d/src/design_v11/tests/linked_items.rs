@@ -5,7 +5,7 @@ use cadmpeg_ir::design::feature::Feature;
 
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::feature::timeline_group::DesignTimelineGroup;
+use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
 fn stated(
     kind: DesignFeatureKind,

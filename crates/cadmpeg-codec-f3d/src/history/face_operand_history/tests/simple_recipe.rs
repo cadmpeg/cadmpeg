@@ -6,22 +6,22 @@ use super::super::{
     FaceOperandTransition,
 };
 use crate::history::fallback_face::Withdrawals;
-use crate::history_records::{
-    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalPlane, AsmHistoricalTopology,
-};
 use crate::loss::F3dLossCode;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::direct_face::DesignOffsetFacesOperation;
-use crate::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
-};
-use crate::records::identity::Located;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::test_support::history::{
     delta_state, face_operand_21, history, tetrahedron_topology, unlocated_recipe_reference,
 };
+use cadmpeg_f3d_native::history_records::{
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPersistentSubentityTag,
+    AsmHistoricalPlane, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignOffsetFacesOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -117,7 +117,7 @@ where
     let recipe_id = operand.recipe_id.clone();
     let scope = DesignParameterScope::try_empty("f3d:test:scope#10", feature, 10).unwrap();
     let histories = Vec::new();
-    let held = crate::history_records::HeldTopologies::new(&histories);
+    let held = cadmpeg_f3d_native::history_records::HeldTopologies::new(&histories);
     let mut withdrawals = Withdrawals::default();
     bind_historical_face_operand_candidates(
         &mut operand,
@@ -251,7 +251,7 @@ fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
             state: &history.states()[0],
             previous: &history.states()[1],
             topology: &previous,
-            held: &crate::history_records::HeldTopologies::new(&histories),
+            held: &cadmpeg_f3d_native::history_records::HeldTopologies::new(&histories),
         },
         &[group],
         &[10, 20, 30].into_iter().collect(),

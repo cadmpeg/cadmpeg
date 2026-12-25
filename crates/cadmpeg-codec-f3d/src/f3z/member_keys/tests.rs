@@ -131,7 +131,7 @@ fn records_of_each_member_take_its_definition_key() {
         assert!(image.stream().starts_with(&format!("f3d:{key}@")));
     }
     assert!(decoded.ir().model.occurrences.iter().all(|occurrence| {
-        crate::ids::member_key(occurrence.id.as_str())
+        cadmpeg_f3d_native::ids::member_key(occurrence.id.as_str())
             .is_none_or(|key| ["first.f3d", "second.f3d"].contains(&key))
     }));
     assert_eq!(scope_findings(&decoded), Vec::<String>::new());

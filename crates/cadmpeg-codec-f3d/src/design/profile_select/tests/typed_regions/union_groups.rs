@@ -3,7 +3,7 @@
 //! regions.
 
 use super::*;
-use crate::records::topology::entity_selection::DesignProfileRegionGroup;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup;
 
 fn concentric_sketch(
     placement: &DesignSketchPlacement,
@@ -82,7 +82,7 @@ fn resolve_groups(
 ) -> Option<crate::design::profiles::ProfileRef> {
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let placements = [placement()];

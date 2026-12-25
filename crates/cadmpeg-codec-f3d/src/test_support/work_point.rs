@@ -2,11 +2,11 @@
 //! A work point at a vertex that a recipe names, after the features before it.
 
 use super::history::{authored_timeline, set_history_state};
-use crate::history_records::AsmHistory;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::work_geometry::{
+use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignVertexRecipe, DesignWorkPointConstruction, DesignWorkPointInput,
     DesignWorkPointInputCarrier, DesignWorkPointRule, DesignWorkPointRuleForm,
 };

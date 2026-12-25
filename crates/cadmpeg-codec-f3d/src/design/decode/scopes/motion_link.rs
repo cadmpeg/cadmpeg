@@ -11,8 +11,10 @@ use crate::layout::{
     motion_link_rotation_relation as relation, motion_link_rotation_scope as envelope,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::motion_link::{DesignLinkedMotions, ROTATE_Z, SCOPE_TYPE, SLIDE_Z};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::motion_link::{
+    DesignLinkedMotions, ROTATE_Z, SCOPE_TYPE, SLIDE_Z,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const SHORT_PREFIX_LEN: usize = 202;
 const SHORT_PREFIX_SHIFT: usize = 4;

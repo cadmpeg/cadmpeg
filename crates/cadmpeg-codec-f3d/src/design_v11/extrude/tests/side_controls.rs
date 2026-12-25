@@ -2,9 +2,9 @@
 //! The losses of the side control fields in each reference spelling.
 
 use super::*;
-use crate::records::feature::extrude::{DesignExtrudeSideControls, DesignExtrudeWall};
-use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeSideControls, DesignExtrudeWall};
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 use std::num::NonZeroU32;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeSideControlAssumed;

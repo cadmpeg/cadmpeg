@@ -2,7 +2,8 @@
 //! Validation of extrude selection groups and entity selection operands.
 
 use super::{design_stream, push_constant_finding, Ctx};
-use crate::{design, history, ids, records};
+use crate::{design, history};
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
@@ -147,7 +148,7 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
                     && binding.state_ids.iter().all(|state_id| {
                         histories
                             .iter()
-                            .flat_map(crate::history_records::AsmHistory::states)
+                            .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::states)
                             .any(|state| state.state_id == *state_id)
                     })
             } else {

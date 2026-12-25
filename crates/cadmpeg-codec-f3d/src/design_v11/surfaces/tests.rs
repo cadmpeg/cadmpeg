@@ -7,19 +7,19 @@ use crate::design_v11::body::tests::{
     reference, referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::direction_frame::DesignDirectionFrame;
-use crate::records::feature::scope::{
+use crate::test_support::real;
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
-use crate::records::feature::silhouette_split::DesignSilhouetteDirection;
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::records::feature::silhouette_split::DesignSilhouetteDirection;
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignRuledSurfaceDirection, DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord,
     DesignSurfaceTrimOperation, DesignSurfaceTrimOperationWire, DesignSurfaceTrimPartition,
     DesignSurfaceTrimPiece,
 };
-use crate::records::identity::{Located, ReferenceRun};
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::test_support::real;
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -650,12 +650,14 @@ fn owned_direction_target(
     vector: [f64; 3],
     owners: Option<[&str; 2]>,
 ) -> (PickTarget, Option<bool>) {
-    use crate::bytes::reference_fields::ReadField;
     use crate::design_v11::body::tests::{scope_at, work_plane};
-    use crate::records::feature::owner::DesignScopeOwner;
-    use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
     use crate::test_support::origin_types::{
         axis_row, component_row, origin_design_types, plane_row,
+    };
+    use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
+    use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+    use cadmpeg_f3d_native::records::feature::work_axes::{
+        DesignWorkAxisCandidate, DesignWorkAxisConstruction,
     };
     let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
     let direction = stored.direction.as_mut().unwrap();

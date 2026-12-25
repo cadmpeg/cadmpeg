@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::decal::DesignRecordHeader;
 use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 
 fn indexed_header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) -> usize {
     let start = bytes.len();
@@ -35,7 +35,10 @@ fn compact_reference_fixture() -> (Vec<u8>, DesignRecordHeader, usize, u32) {
     let header = DesignRecordHeader {
         id: String::new(),
         record_index,
-        class_tag: crate::records::references::DesignClassTag::try_from("320".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "320".to_owned(),
+        )
+        .unwrap(),
         byte_offset: u64_from_index(start),
     };
 
@@ -75,7 +78,7 @@ fn selection_with_frame(marker: u8, second_axis: [f64; 3]) -> (Vec<u8>, DesignRe
 #[test]
 fn a_plane_selection_names_the_record_of_its_frame() {
     use crate::design::decode::operands::entity_selections::selection_plane_frame;
-    use crate::records::feature::mirror::PLANE_FRAME_TYPE;
+    use cadmpeg_f3d_native::records::feature::mirror::PLANE_FRAME_TYPE;
     use cadmpeg_ir::math::{Point3, Vector3};
     let read = |(bytes, header, _): &(Vec<u8>, DesignRecordHeader, usize), version: u32| {
         let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);

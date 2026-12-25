@@ -16,9 +16,11 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         SECOND_DISTANCE_KINDS,
     };
     use crate::design::decode::scopes::chamfer_specification::fits_scope;
-    use crate::records::feature::chamfer_set::{ChamferSetLayout, DesignChamferSetSpec};
-    use crate::records::feature::fixed_parameters::DesignFixedChamferParameters;
-    use crate::records::topology::extrude_selection::DesignOperandRole;
+    use cadmpeg_f3d_native::records::feature::chamfer_set::{
+        ChamferSetLayout, DesignChamferSetSpec,
+    };
+    use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedChamferParameters;
+    use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
     for scope in &ctx.native.design_parameter_scopes {
         if scope
             .chamfer_specification()

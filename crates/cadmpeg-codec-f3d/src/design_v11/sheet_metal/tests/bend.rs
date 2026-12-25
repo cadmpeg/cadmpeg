@@ -4,7 +4,9 @@ use super::*;
 use crate::design_v11::body::tests::referring;
 
 fn bend_scope(references: &[u32], links: &[(u32, u32, u32)]) -> DesignParameterScope {
-    use crate::records::feature::sheet_metal::fold::{DesignBendLine, DesignBendOperation};
+    use cadmpeg_f3d_native::records::feature::sheet_metal::fold::{
+        DesignBendLine, DesignBendOperation,
+    };
     let mut bend = scope(DesignFeatureKind::Bend);
     if !references.is_empty() {
         bend = referring(bend, references);

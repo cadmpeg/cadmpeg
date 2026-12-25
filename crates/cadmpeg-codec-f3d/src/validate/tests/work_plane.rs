@@ -20,7 +20,7 @@ fn work_plane_validator_admits_only_a_constructed_plane_entity() {
                 .unwrap(),
             );
             scope.work_plane_frame_mut().unwrap().work_plane_entity = entity;
-            let native = crate::native::F3dNative {
+            let native = cadmpeg_f3d_native::native::F3dNative {
                 design_types: vec![types],
                 ..Default::default()
             };

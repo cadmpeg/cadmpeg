@@ -8,7 +8,7 @@ use super::*;
 
 #[test]
 fn a_pattern_direction_edge_uses_its_resolved_edge_source() {
-    use crate::records::topology::edge_identity::DesignEdgeOperand;
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
     let scope = scope_at(DesignFeatureKind::RPattern, SCOPE);
     let prior = feature(

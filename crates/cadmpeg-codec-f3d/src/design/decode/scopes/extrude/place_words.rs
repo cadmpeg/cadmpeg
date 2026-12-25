@@ -3,9 +3,11 @@
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
-use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::current_extrude_face_target_payload as payload;
-use crate::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeTargetWords};
+use cadmpeg_f3d_native::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudePrologue, DesignExtrudeTargetWords,
+};
 
 const TO_TARGET: u32 = 2;
 const TWO_SIDED: u32 = 2;

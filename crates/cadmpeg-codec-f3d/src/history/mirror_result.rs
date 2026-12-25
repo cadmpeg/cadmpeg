@@ -3,10 +3,10 @@
 
 use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use super::selection::{mirror_planes_coincident, HistoricalMirrorPlane};
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::sized_unique_rows;
-use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::sized_unique_rows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use cadmpeg_ir::math::Vector3;
 
 /// The least volume that three unit normals span when they are independent.

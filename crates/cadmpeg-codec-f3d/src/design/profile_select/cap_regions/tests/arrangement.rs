@@ -220,7 +220,7 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
     });
     topology
         .surface_planes
-        .push(crate::history_records::AsmHistoricalPlane {
+        .push(cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
             surface: 900,
             origin: Point3::new(0.0, 0.0, 2.0),
             normal: Vector3::new(0.0, 0.0, 1.0),

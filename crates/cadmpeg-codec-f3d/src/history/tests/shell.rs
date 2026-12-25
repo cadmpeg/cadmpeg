@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::history_records::{
-    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane,
-    AsmHistoricalTopology,
-};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::history_scope;
 use crate::test_support::history::operand_group_wire;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane,
+    AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:scope#42";
@@ -122,9 +122,9 @@ const TOP: &[i64] = &[2];
 
 #[test]
 fn shell_recipe_reads_tags_before_later_face_deletion() {
-    use crate::history_records::AsmHistoricalPersistentSubentityTag;
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
     use crate::test_support::history::{bounded_face_operand, recipe_operand_reference};
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let mut input = topology(false);
     input
@@ -151,7 +151,7 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
         ],
     );
     let mut operand = bounded_face_operand(vec![recipe_operand_reference(0, "7", 113, &[])]);
-    operand.recipe_kind = crate::records::recipes::ConstructionRecipeKind::Face;
+    operand.recipe_kind = cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face;
     operand.group.as_mut().unwrap().group_record_index = 43;
     assert!(operand.candidate_faces.is_empty());
     let mut operands = vec![operand];
@@ -172,7 +172,7 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
     assert_eq!(operands[0].resolved_face_slots, [2]);
     assert_eq!(
         operands[0].preceding_candidate_faces,
-        [crate::ids::brep_face_id(2)]
+        [cadmpeg_f3d_native::ids::brep_face_id(2)]
     );
     assert!(history
         .topology(&history.states()[0])
@@ -183,14 +183,14 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
 
 fn bounded_shell_input() -> (
     AsmHistoricalTopology,
-    Vec<crate::records::dimensions::DesignRecipeReference>,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
 ) {
-    use crate::history_records::{
+    use crate::test_support::history::recipe_operand_reference;
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
         AsmHistoricalRelation,
     };
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-    use crate::test_support::history::recipe_operand_reference;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let mut input = AsmHistoricalTopology {
         faces: vec![100, 101, 102, 103].into(),
@@ -266,15 +266,15 @@ fn bounded_shell_input() -> (
 }
 
 fn bounded_shell_member(
-    references: Vec<crate::records::dimensions::DesignRecipeReference>,
+    references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
     unread_node: bool,
-) -> crate::records::topology::face::DesignFaceOperand {
-    use crate::records::topology::face::DesignFaceRecipeNode;
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     use crate::test_support::history::bounded_face_operand;
+    use cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeNode;
 
     let mut operand = bounded_face_operand(references);
     operand.group.as_mut().unwrap().group_record_index = 43;
-    operand.candidate_faces = vec![crate::ids::brep_face_id(101)];
+    operand.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(101)];
     operand.recipe_program = vec![0, -1, 3];
     for (other, fans) in [
         (1, [[0, 1, 3], [0, 1, 2]]),
@@ -307,7 +307,9 @@ fn bounded_shell_member(
 }
 
 fn add_shell_inner_loop(input: &mut AsmHistoricalTopology) {
-    use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation};
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
+    };
 
     input.faces.push(104);
     let mut tag = input
@@ -357,7 +359,7 @@ fn add_shell_inner_loop(input: &mut AsmHistoricalTopology) {
 fn bind_bounded_shell_operand(
     unread_node: bool,
     inner_loop: bool,
-) -> crate::records::topology::face::DesignFaceOperand {
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     bind_bounded_shell_operand_with_aliases(unread_node, inner_loop, &[])
 }
 
@@ -392,7 +394,7 @@ fn bind_bounded_shell_operand_with_aliases(
     unread_node: bool,
     inner_loop: bool,
     aliases: &[(i64, i64)],
-) -> crate::records::topology::face::DesignFaceOperand {
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     let (mut input, references) = bounded_shell_input();
     alias_shell_neighbors(&mut input, aliases);
     if inner_loop {
@@ -462,7 +464,7 @@ fn shell_boundary_program_resolves_the_preceding_face() {
     let operand = bind_bounded_shell_operand(false, false);
     assert_eq!(
         operand.preceding_candidate_faces,
-        [crate::ids::brep_face_id(101)]
+        [cadmpeg_f3d_native::ids::brep_face_id(101)]
     );
     assert_eq!(operand.resolved_face_slots, [100]);
 }
@@ -472,7 +474,7 @@ fn unread_shell_boundary_keeps_member_unresolved() {
     let operand = bind_bounded_shell_operand(true, false);
     assert_eq!(
         operand.preceding_candidate_faces,
-        [crate::ids::brep_face_id(101)]
+        [cadmpeg_f3d_native::ids::brep_face_id(101)]
     );
     assert!(operand.resolved_face_slots.is_empty());
 }
@@ -491,8 +493,8 @@ fn shell_boundary_program_assigns_edges_across_aliased_neighbors() {
 
 #[test]
 fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
-    use crate::records::feature::direct_face::DesignShellOperation;
-    use crate::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignShellOperation;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
     let mut shell = scope(42);
     let DesignScopePayloadMut::Shell(stored) = shell.payload_mut() else {
         panic!("shell scope")
@@ -520,7 +522,7 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
     wire["recipe_id"] = cadmpeg_core::json!("f3d:Design/BulkStream.dat:construction-recipe#114");
     wire["next_record_index"] = cadmpeg_core::json!(115);
     wire["group_member_ordinal"] = cadmpeg_core::json!(1);
-    let mut second: crate::records::topology::face::DesignFaceOperand =
+    let mut second: cadmpeg_f3d_native::records::topology::face::DesignFaceOperand =
         json::from_value(wire).unwrap();
     second.resolved_face_slots = vec![3];
     let mut output = topology(true);
@@ -536,7 +538,7 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
             state(1, topology(false), None, &[]),
         ],
     );
-    let notes = |operands: &[crate::records::topology::face::DesignFaceOperand]| {
+    let notes = |operands: &[cadmpeg_f3d_native::records::topology::face::DesignFaceOperand]| {
         crate::history::shell_walls::losses(
             &[shell.clone()],
             &[group.clone()],
@@ -552,9 +554,9 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
 
 #[test]
 fn shell_wall_selection_binds_only_unresolved_groups() {
-    use crate::records::feature::direct_face::DesignShellOperation;
-    use crate::records::feature::scope::DesignScopePayloadMut;
-    use crate::records::topology::construction::DesignGroupEntity;
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignShellOperation;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_f3d_native::records::topology::construction::DesignGroupEntity;
 
     let mut shell = scope(42);
     let DesignScopePayloadMut::Shell(stored) = shell.payload_mut() else {
