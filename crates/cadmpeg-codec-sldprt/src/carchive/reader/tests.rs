@@ -101,6 +101,25 @@ fn an_attempt_that_does_not_fit_leaves_the_reader_where_it_was() {
     assert_eq!(reader.p, 2);
 }
 
+/// A file of an older version writes two i32 `-12345` before the line of a reference.
+#[test]
+fn a_sketch_line_reference_of_an_older_file_keeps_its_line() {
+    let held = [0.005, 0.1, 0.2, 0.3, 0.0, 0.6, 0.8];
+    let mut bytes = vec![0x11; 6];
+    bytes.extend((-12345_i32).to_le_bytes().repeat(2));
+    bytes.extend([0; 4]);
+    bytes.extend(11000_u32.to_le_bytes());
+    bytes.extend([0; 16]);
+    bytes.extend(held.iter().flat_map(|value: &f64| value.to_le_bytes()));
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    reader.open.push(("moCompSketchEntHandle_c".into(), 70));
+    reader.note_sketch_line(8, 2);
+    let read = reader.lines.iter().map(|line| (line.at, line.held));
+    let line = AxisTail::at(&bytes, bytes.len() - 56).unwrap();
+    assert_eq!(read.collect::<Vec<_>>(), [(70, line)]);
+}
+
 #[test]
 fn a_feature_keeps_the_numbers_of_its_children() {
     crate::test_support::carchive::read_with(&[0; 64], None, |reader| {

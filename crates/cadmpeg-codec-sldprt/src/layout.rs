@@ -6067,3 +6067,49 @@ pub(crate) mod macro_curve_component_tail {
     /// Offset of `zeros` (`bytes[6]`). Spec §2.3.
     pub(crate) const ZEROS: usize = 9;
 }
+
+/// Byte offsets for the `held_line` record.
+///
+/// Spec §Extrusion feature objects. Record length 100 B.
+pub(crate) mod held_line {
+    /// Offset of `zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 12;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 16;
+    /// Offset of `zeros` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 20;
+    /// Offset of `minus_one` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONE: usize = 32;
+    /// Stated value of `minus_one` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONE_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `tail_zeros` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const TAIL_ZEROS: usize = 36;
+    /// Offset of `line` (`f64[7]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const LINE: usize = 44;
+}
+
+/// Byte offsets for the `held_line_short` record.
+///
+/// Spec §Extrusion feature objects. Record length 96 B.
+pub(crate) mod held_line_short {
+    /// Offset of `zeros` (`bytes[20]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 20;
+    /// Offset of `line` (`f64[7]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const LINE: usize = 40;
+}
+
+/// Byte offsets for the `held_line_old` record.
+///
+/// Spec §Extrusion feature objects. Record length 88 B.
+pub(crate) mod held_line_old {
+    /// Stated value of `run` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const RUN_VALUE: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
+    /// Offset of `zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 8;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 12;
+    /// Offset of `zeros` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 16;
+    /// Offset of `line` (`f64[7]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const LINE: usize = 32;
+}

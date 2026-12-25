@@ -804,10 +804,6 @@ const HANDLE_RUN: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
 ];
 const HELD_LINE_REACH: usize = 64;
-/// The bytes from that block's run to the seven f64 of the line.
-const HELD_LINE_LEAD: usize = 32;
-/// Those bytes where no i32 `-1` follows the version.
-const HELD_LINE_SHORT_LEAD: usize = 28;
 
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
 const CONTACT_CLASSES: &[&str] = &[
@@ -2526,20 +2522,35 @@ impl<'b> Reader<'b> {
     }
 
     fn held_line(&self, from: usize) -> Option<AxisTail> {
-        let run = self.find(&HANDLE_RUN, from, from + HELD_LINE_REACH)?;
-        let tail = run + HANDLE_RUN.len();
-        if !self.zeros(tail, 4) || !self.zeros(tail + 8, 12) {
-            return None;
-        }
-        let values = if self.eq(tail + 20, &[0xff; 4]) && self.zeros(tail + 24, 8) {
-            tail + HELD_LINE_LEAD
-        } else if self.zeros(tail + 20, 8) {
-            tail + HELD_LINE_SHORT_LEAD
+        use crate::layout::{held_line, held_line_old, held_line_short};
+
+        let reach = from + HELD_LINE_REACH;
+        let zeros = |run: usize, start: usize, end: usize| self.zeros(run + start, end - start);
+        let line = if let Some(run) = self.find(&HANDLE_RUN, from, reach) {
+            if !zeros(run, held_line::ZERO, held_line::VERSION) {
+                return None;
+            }
+            if zeros(run, held_line_short::ZEROS, held_line_short::LINE) {
+                run + held_line_short::LINE
+            } else if zeros(run, held_line::ZEROS, held_line::MINUS_ONE)
+                && self.eq(run + held_line::MINUS_ONE, &held_line::MINUS_ONE_VALUE)
+                && zeros(run, held_line::TAIL_ZEROS, held_line::LINE)
+            {
+                run + held_line::LINE
+            } else {
+                return None;
+            }
         } else {
-            return None;
+            let run = self.find(&held_line_old::RUN_VALUE, from, reach)?;
+            if !zeros(run, held_line_old::ZERO, held_line_old::VERSION)
+                || !zeros(run, held_line_old::ZEROS, held_line_old::LINE)
+            {
+                return None;
+            }
+            run + held_line_old::LINE
         };
         self.check_depth_stop().ok()?;
-        AxisTail::at(self.b, values)
+        AxisTail::at(self.b, line)
     }
 
     pub(crate) fn entities_from(&self, start: usize) -> Vec<Option<WalkedEntity>> {

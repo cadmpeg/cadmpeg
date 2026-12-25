@@ -22127,3 +22127,152 @@ offset = 9
 type = "bytes[6]"
 source = "spec"
 anchor = "a flag byte, two i32 `-1` and six zero bytes"
+
+[[record]]
+name = "held_line"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+size = 100
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"
+
+[[record.field]]
+name = "run"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
+
+[[record.field]]
+name = "zero"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record.field]]
+name = "version"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record.field]]
+name = "zeros"
+offset = 20
+type = "bytes[12]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record.field]]
+name = "minus_one"
+offset = 32
+type = "bytes[4]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "tail_zeros"
+offset = 36
+type = "bytes[8]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record.field]]
+name = "line"
+offset = 44
+type = "f64[7]"
+source = "spec"
+anchor = "The block writes three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes and the line"
+
+[[record]]
+name = "held_line_short"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+size = 96
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"
+
+[[record.field]]
+name = "run"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record.field]]
+name = "zero"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record.field]]
+name = "version"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record.field]]
+name = "zeros"
+offset = 20
+type = "bytes[20]"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record.field]]
+name = "line"
+offset = 40
+type = "f64[7]"
+source = "spec"
+anchor = "A short form writes twenty zero bytes after the version and then the line"
+
+[[record]]
+name = "held_line_old"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+size = 88
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/reader.rs"
+
+[[record.field]]
+name = "run"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
+
+[[record.field]]
+name = "zero"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+
+[[record.field]]
+name = "version"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+
+[[record.field]]
+name = "zeros"
+offset = 16
+type = "bytes[16]"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+
+[[record.field]]
+name = "line"
+offset = 32
+type = "f64[7]"
+source = "spec"
+anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
