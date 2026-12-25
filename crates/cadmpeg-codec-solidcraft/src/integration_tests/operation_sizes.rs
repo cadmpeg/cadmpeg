@@ -102,18 +102,15 @@ fn a_parameter_that_names_a_size_drives_the_operation() {
     );
     assert_eq!(value(4)["thickness"]["value"]["value"], bound("size"));
     for hole in [5, 6] {
-        assert_eq!(value(hole)["shape"]["value"]["diameter"], bound("size"));
+        assert_eq!(value(hole)["shape"]["diameter"], bound("size"));
         assert_eq!(
             value(hole)["extent"],
             json!({"kind": "amount", "value": bound("wide")})
         );
     }
+    assert_eq!(value(5)["shape"]["bottom"]["value"]["angle"], bound("tip"));
     assert_eq!(
-        value(5)["shape"]["value"]["bottom"]["value"]["angle"],
-        bound("tip")
-    );
-    assert_eq!(
-        value(6)["shape"]["value"]["head"]["value"],
+        value(6)["shape"]["head"]["value"],
         json!({"diameter": bound("wide"), "depth": bound("size")})
     );
     assert_eq!(value(7)["sets"][0]["distance"], negated("size"));
