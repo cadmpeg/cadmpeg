@@ -230,7 +230,6 @@ fn positions(ir: &CadIr) -> Vec<[f64; 3]> {
 }
 
 mod cages;
-mod closed_edge_range;
 mod covered_uses;
 mod design_content;
 mod encode;
@@ -1030,6 +1029,51 @@ fn reversed_hyperbola_uses_an_equivalent_reflected_conic_frame() {
             number(end[0]),
             number(end[1])
         )
+    );
+}
+
+#[test]
+fn a_reversed_arc_stays_an_arc_on_a_turned_axis() {
+    test_ctx!(ctx);
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    )
+    .expect("valid circle");
+    let range = [0.2_f64, 1.1_f64];
+    let at = |angle: f64| Point3::new(1.0 + 2.0 * angle.cos(), 2.0 + 2.0 * angle.sin(), 3.0);
+    let span = CurveSpan {
+        range: cadmpeg_ir::units::FiniteVector::new(range).expect("finite test range"),
+        start: at(range[0]),
+        end: at(range[1]),
+    };
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    let entity = oriented_curve_entity(&ctx, &geometry, &span, Sense::Reversed, IgesVersion::V5_3)
+        .expect("a bounded arc can be reversed exactly");
+    assert_eq!((entity.type_code, entity.form), (100, 0));
+    assert_eq!(
+        String::from_utf8(entity.parameter_text()).expect("parameters are ASCII"),
+        format!(
+            "100,0,0,0,{},{},{},{};",
+            number(real(2.0 * 1.1_f64.cos())),
+            number(real(-2.0 * 1.1_f64.sin())),
+            number(real(2.0 * 0.2_f64.cos())),
+            number(real(-2.0 * 0.2_f64.sin()))
+        )
+    );
+    assert_eq!(
+        entity
+            .transform
+            .expect("an arc has a placement")
+            .rows
+            .map(|row| row.map(FiniteReal::get)),
+        [
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0, 2.0],
+            [0.0, 0.0, -1.0, 3.0]
+        ]
     );
 }
 

@@ -1981,7 +1981,7 @@ mod opposed_normal;
 mod other_component;
 mod place_in_target;
 mod plane_targets;
-mod profile_place;
+pub(in crate::design_v11) mod profile_place;
 mod side_controls;
 mod sketch_operands;
 mod spatial_profile;
