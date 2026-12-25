@@ -1,9 +1,10 @@
 //! Cuts of solids by a surface.
 
+use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::body::{Kept, SplitMode, SplitTool};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
 
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
 use crate::carchive::reader::WalkedEntity;
@@ -50,16 +51,26 @@ fn cut(
     };
     let SplitMode::ByTools {
         targets: Some(targets),
-        tools: SplitTool::Geometry { tools, .. },
+        tools,
         kept,
         ..
     } = &split.mode
     else {
         panic!("expected a cut by a tool")
     };
-    let tool = match &tools.picks {
-        Picks::Named(picks) => Some(picks.as_slice()[0].target.clone()),
-        _ => None,
+    let tool = match tools {
+        SplitTool::Geometry { tools, .. } => match &tools.picks {
+            Picks::Named(picks) => Some(picks.as_slice()[0].target.clone()),
+            _ => None,
+        },
+        SplitTool::Plane(plane) => match &plane.inputs[0].reference {
+            Some(InputReference::Picks(Selection {
+                picks: Picks::Named(picks),
+                ..
+            })) => Some(picks.as_slice()[0].target.clone()),
+            _ => panic!("a plane without its datum"),
+        },
+        SplitTool::Silhouette(_) => panic!("a cut by a silhouette"),
     };
     (matches!(targets.picks, Picks::Named(_)), tool, kept.clone())
 }

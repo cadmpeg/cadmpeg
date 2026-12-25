@@ -57,9 +57,9 @@ impl Reader<'_> {
 
     /// The pieces of `targets` that the feature keeps, each by the body that
     /// it is part of and by the center of its box.
-    fn piece_boxes<S>(&mut self, targets: &[Picked]) -> Option<Kept<S>> {
+    fn piece_boxes<S>(&mut self, targets: &[Picked], result: PieceNumbers) -> Option<Kept<S>> {
         let boxes = self.context.read.kept_pieces(self.record);
-        let owners = piece_owners(targets, boxes)?;
+        let owners = piece_owners(targets, boxes, result)?;
         let pieces = boxes.iter().zip(owners).map(|(piece, owner)| {
             let target = targets.get(owner)?;
             let [x, y, z] = piece.center_m.map(|value| value * NATIVE_TO_IR);
@@ -177,7 +177,14 @@ impl Reader<'_> {
 /// of the result have one number, and the numbers follow the order of the
 /// targets, so the other pieces have the body of a piece of their number, the
 /// body whose name shares the most hops with a face, or that at their number.
-fn piece_owners(targets: &[Picked], boxes: &[PieceBox]) -> Option<Vec<usize>> {
+///
+/// The pieces of a mutual trim join, so their number does not tell their bodies
+/// apart: only a face gives the body of each.
+fn piece_owners(
+    targets: &[Picked],
+    boxes: &[PieceBox],
+    result: PieceNumbers,
+) -> Option<Vec<usize>> {
     if boxes.is_empty() {
         return None;
     }
@@ -213,6 +220,9 @@ fn piece_owners(targets: &[Picked], boxes: &[PieceBox]) -> Option<Vec<usize>> {
         only(near).filter(|_| most >= NAMED_MAKER)
     };
     let owner = |piece: &PieceBox| {
+        if result == PieceNumbers::OfTheJoinedBody {
+            return named(piece).or_else(|| nearest(piece));
+        }
         let mut fellows = boxes.iter().filter(|other| other.number == piece.number);
         named(piece)
             .or_else(|| fellows.find_map(named))
@@ -223,6 +233,15 @@ fn piece_owners(targets: &[Picked], boxes: &[PieceBox]) -> Option<Vec<usize>> {
             })
     };
     boxes.iter().map(owner).collect()
+}
+
+/// What the number of a piece states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PieceNumbers {
+    /// The body of the result that comes from one trimmed body.
+    OfABody,
+    /// The body that the pieces of all elements join to.
+    OfTheJoinedBody,
 }
 
 /// The leading words of a `FACE_ID_2001` list that name the feature of its first
@@ -286,14 +305,24 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
 
 /// A trim whose object holds one list: its members trim each other.
 fn mutual_trim(reader: &mut Reader<'_>) -> SplitMode {
-    reader.unread("the kept side of a trim or a cut");
-    let elements = match reader.walked_list() {
-        Some(elements) => elements,
-        None => reader.unread_picks("the elements of a mutual trim"),
+    let elements = match reader.context.read.reference_lists(reader.record) {
+        [list] => list.items.as_deref().and_then(|items| reader.listed(items)),
+        _ => None,
     };
+    let joined = PieceNumbers::OfTheJoinedBody;
+    let kept = elements
+        .as_deref()
+        .and_then(|elements| reader.piece_boxes(elements, joined));
+    if kept.is_none() {
+        reader.unread("the kept side of a trim or a cut");
+    }
+    let elements = elements.and_then(|elements| named(elements.into_iter().map(Some)));
     SplitMode::Mutual {
-        elements,
-        kept: None,
+        elements: match elements {
+            Some(elements) => reader.selection(elements),
+            None => reader.unread_picks("the elements of a mutual trim"),
+        },
+        kept,
     }
 }
 
@@ -307,10 +336,12 @@ fn surface_cut(reader: &mut Reader<'_>) -> SplitMode {
         Some(reader.selection(targets))
     });
     let tool = cut.and_then(|cut| {
-        let tool = named(std::iter::once(reader.entity(cut.tool.as_ref()?)))?;
-        Some(reader.selection(tool))
+        let tool = reader.entity(cut.tool.as_ref()?)?;
+        reader.split_tool(vec![tool])
     });
-    let (stored_target, stored_tool) = stored_surface_cut(reader).unzip();
+    let whole = targets.is_some() && tool.is_some();
+    let stored = (!whole).then(|| stored_surface_cut(reader)).flatten();
+    let (stored_target, stored_tool) = stored.unzip();
     let kept = cut.and_then(|cut| cut.reversed);
     if kept.is_some() {
         reader.out.surface_words.push(reader.feature.id.clone());
@@ -318,13 +349,13 @@ fn surface_cut(reader: &mut Reader<'_>) -> SplitMode {
         reader.unread("the kept side of a trim or a cut");
     }
     let target = targets.or(stored_target);
-    let tool = tool.or(stored_tool);
+    let tools = tool.unwrap_or_else(|| SplitTool::Geometry {
+        tools: stored_tool.unwrap_or_else(|| reader.unread_picks("the surface of a cut")),
+        extend: None,
+    });
     SplitMode::ByTools {
         targets: Some(target.unwrap_or_else(|| reader.unread_picks("the trimmed or cut bodies"))),
-        tools: SplitTool::Geometry {
-            tools: tool.unwrap_or_else(|| reader.unread_picks("the surface of a cut")),
-            extend: None,
-        },
+        tools,
         method: None,
         kept: kept.map(|reversed| Kept::Side {
             side: Dimension::Literal(reversed),
@@ -520,7 +551,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
             };
             let kept = targets
                 .as_deref()
-                .and_then(|targets| reader.piece_boxes(targets));
+                .and_then(|targets| reader.piece_boxes(targets, PieceNumbers::OfABody));
             if kept.is_none() {
                 reader.unread("the kept side of a trim or a cut");
             }
@@ -781,12 +812,20 @@ pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
 #[cfg(test)]
 mod tests {
     use super::super::super::names::native;
-    use super::{piece_owners, PieceBox};
+    use super::{piece_owners, PieceBox, PieceNumbers};
     use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
     /// The owners of pieces, each with its number and the lists of its faces,
     /// among the bodies that `targets` name.
     fn owners(targets: &[&[u32]], pieces: &[(u32, &[&[u32]])]) -> Option<Vec<usize>> {
+        owners_in(PieceNumbers::OfABody, targets, pieces)
+    }
+
+    fn owners_in(
+        numbers: PieceNumbers,
+        targets: &[&[u32]],
+        pieces: &[(u32, &[&[u32]])],
+    ) -> Option<Vec<usize>> {
         let targets = targets.iter().map(|list| {
             let mut target = Picked::new(PickTarget::Native { within: None });
             target.native = Some(native(list));
@@ -799,7 +838,11 @@ mod tests {
             number: *number,
             count: None,
         });
-        piece_owners(&targets.collect::<Vec<_>>(), &boxes.collect::<Vec<_>>())
+        piece_owners(
+            &targets.collect::<Vec<_>>(),
+            &boxes.collect::<Vec<_>>(),
+            numbers,
+        )
     }
 
     const FIRST: &[u32] = &[74, 5, 100, 0, 1];
@@ -829,5 +872,18 @@ mod tests {
         assert_eq!(owners(&[FIRST, SECOND], &[(3, &[other])]), None);
         assert_eq!(owners(&[FIRST], &[(3, &[other])]), Some(vec![0]));
         assert_eq!(owners(&[FIRST], &[]), None);
+    }
+
+    #[test]
+    fn the_number_of_a_joined_body_gives_no_piece_its_member() {
+        let near: &[u32] = &[74, 7, 200, 0, 3];
+        let other: &[u32] = &[74, 9, 300, 0, 4];
+        let joined = |pieces: &[(u32, &[&[u32]])]| {
+            owners_in(PieceNumbers::OfTheJoinedBody, &[FIRST, SECOND], pieces)
+        };
+        let pieces: [(u32, &[&[u32]]); 2] = [(1, &[near]), (1, &[FIRST])];
+        assert_eq!(joined(&pieces), Some(vec![1, 0]));
+        let pieces: [(u32, &[&[u32]]); 2] = [(1, &[FIRST]), (1, &[other])];
+        assert_eq!(joined(&pieces), None);
     }
 }

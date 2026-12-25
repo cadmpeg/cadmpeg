@@ -498,9 +498,9 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<&crate::carchive::surface_cuts::SurfaceCut> {
-        let (lane, span) = self.object_span(record)?;
-        let exact = self.objects.witnessed.exact_profiles;
-        exact.surface_cut(&lane.id, &span)
+        self.held(record, |exact, lane, span| {
+            exact.surface_cut(&lane.id, span)
+        })
     }
 
     /// The boxes of the pieces that the object of `record` holds after its
