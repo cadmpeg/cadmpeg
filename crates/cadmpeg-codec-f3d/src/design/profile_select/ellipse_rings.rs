@@ -28,7 +28,7 @@ pub(crate) fn stated_regions(
     entities: &[SketchEntity],
     tolerance: f64,
 ) -> Option<Vec<SketchProfileRegion>> {
-    resolved_sketch_profile_regions(stream, profile, sketch, curves, entities, false)
+    resolved_sketch_profile_regions(stream, profile, sketch, curves, entities, tolerance)
         .or_else(|| whole_curve_regions(stream, profile, sketch, curves, entities, tolerance))
 }
 
