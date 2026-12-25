@@ -4,9 +4,8 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    carried_source_losses,
     edits::{dropped_edits, DesignEdit},
-    kept_source::KeptSource,
+    kept_source::{new_or_patched, KeptSource},
     target::ResolvedWrite,
     ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDisposition, NativeDispositions,
     PatchConsumption, WritePath,
@@ -63,17 +62,14 @@ pub(crate) fn plan(
                     .iter()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>();
-                let consumption = Consumption::Degraded {
-                    reason: format!(
+                return new_or_patched(
+                    format!(
                         "the F3D patch does not write these design edits: {}",
                         edits.join(", ")
                     ),
-                };
-                return match synthesized_body(ctx, token, input, source, consumption) {
-                    Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-                    Err(_) => Ok(preserved_body(input, preserved)),
-                    Ok(body) => Ok(body),
-                };
+                    |consumption| synthesized_body(ctx, token, input, source, consumption),
+                    || Ok(preserved_body(input, preserved)),
+                );
             }
             Ok(Preservation::SourceImageUnavailable) => Consumption::source_unavailable(LABEL),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -162,10 +158,8 @@ fn preserved_body(input: EncodeInput<'_>, preserved: Preserved) -> ExportBody {
     // The patcher refuses unless the patched baseline digests equal to the
     // target document outside the design, and names each design edit it leaves
     // out, so every arena is carried; the configuration tables it writes
-    // report what they state otherwise. Bytes the decode kept without decoding
-    // are carried too, and reported.
-    let mut losses = carried_source_losses(input.fidelity, &write_path);
-    losses.extend(preserved.losses);
+    // report what they state otherwise.
+    let mut losses = preserved.losses;
     losses.extend(dropped_edits(LABEL, &preserved.dropped));
     let mut native = NativeDispositions::dropped("which the F3D writer does not write");
     native.namespace("f3d", NativeDisposition::Written);
