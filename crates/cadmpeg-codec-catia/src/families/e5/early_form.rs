@@ -14,21 +14,14 @@ use super::records::read_nurbs_axis;
 use crate::layout::{early_geometry_header as stream_header, early_geometry_record as wide_record};
 use crate::wire::cursor::object_ref;
 
-/// Text prefixes of the stream header.
 const HEADER_TEXTS: [&[u8]; 3] = [b"CGA-", b"CGM-", b"CXR"];
 /// Record kinds of the wide form and the `e5 0d` kind of each.
 const WIDE_KINDS: [(u8, u8); 3] = [(0x00, 0x03), (0x80, 0x13), (0x81, 0x53)];
-/// Records that a walk holds before it selects the stream.
 const MIN_RECORDS: usize = 10;
 const E5_MARK: [u8; 2] = [0xe5, 0x0d];
-/// Constant that follows the class of a wide record.
 const WIDE_MARK: u16 = 0x00b3;
-/// Identity of the first record of the model.
 const FIRST_IDENTITY: u32 = 1;
-/// First scalar of the stream trailer.
 const MODEL_TOLERANCE: f64 = 0.001;
-/// Bytes that a header test reads: the fixed fields and the longest text
-/// prefix.
 pub(crate) const HEAD: usize = stream_header::LEN + HEADER_TEXTS[0].len();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +30,6 @@ enum ByteOrder {
     Big,
 }
 
-/// How a payload stores a record reference or a member count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Integers {
     Wide,
@@ -50,14 +42,10 @@ pub(crate) struct EarlyRecords {
     pub(crate) bytes: Vec<u8>,
     /// The offset of each record in `bytes` and in the source stream.
     starts: Vec<(usize, usize)>,
-    /// Records whose payload has no known field layout.
     pub(crate) unread: usize,
-    /// Bytes between the last readable record and the end of the stream, when
-    /// they are not the stream trailer.
     pub(crate) unread_tail: usize,
 }
 
-/// The leading fields of the stream.
 struct Header {
     order: ByteOrder,
     /// The offset after the header text.
@@ -76,7 +64,6 @@ struct SourceRecord<'a> {
 }
 
 impl EarlyRecords {
-    /// The source offset of the record that holds the byte at `position`.
     pub(crate) fn source_offset(&self, position: usize) -> Option<usize> {
         let index = self
             .starts
@@ -88,14 +75,10 @@ impl EarlyRecords {
     }
 }
 
-/// Whether a stream of `length` bytes that starts with `head` has the header
-/// of an early geometry stream. `head` holds [`HEAD`] bytes, or the complete
-/// stream when that is shorter.
 pub(crate) fn has_header(head: &[u8], length: usize) -> bool {
     header(head, length).is_some()
 }
 
-/// Reads the records of an early geometry stream.
 pub(crate) fn read(stream: &[u8]) -> Option<EarlyRecords> {
     let Header {
         order,
@@ -164,8 +147,6 @@ fn header(head: &[u8], stream_length: usize) -> Option<Header> {
     })
 }
 
-/// Reads the start of the stream trailer: a counted list of identities, the
-/// last identity of the model, one `f32`, and the model tolerance.
 fn trailer(mut view: View<'_>, order: ByteOrder, integers: Integers) -> Option<()> {
     let integer = |view: &mut View<'_>| match integers {
         Integers::Wide => word(view, order),
@@ -179,7 +160,6 @@ fn trailer(mut view: View<'_>, order: ByteOrder, integers: Integers) -> Option<(
     (scalar(&mut view, order)? == MODEL_TOLERANCE).then_some(())
 }
 
-/// The records from the first one that has identity 1 and starts a walk.
 fn walk(
     stream: &[u8],
     from: usize,
@@ -313,7 +293,6 @@ fn canonical_payload(
         })
 }
 
-/// Scalars of a linear chart function. The two-scalar form omits the zero.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LinearFunction {
     ThreeScalars,
@@ -459,8 +438,6 @@ impl Fields<'_> {
         }
     }
 
-    /// The facets, the program header, and the first correspondence program of
-    /// an edge support.
     fn edge_support(&mut self) -> Option<()> {
         let facets = self.references_counted()?;
         self.word()?;
@@ -580,8 +557,6 @@ impl Fields<'_> {
     }
 }
 
-/// Whether the limit program of a NURBS pcurve ends before its last byte.
-/// `body` starts after the surface reference.
 fn omits_extrapolation_control(body: &[u8]) -> Option<bool> {
     let mut view = View::over_retained(body);
     let lanes = match view.u16_le()? {
@@ -600,7 +575,6 @@ fn omits_extrapolation_control(body: &[u8]) -> Option<bool> {
     Some(view.remaining().checked_add(1)? == CurveLimits::LEN)
 }
 
-/// Appends the shortest reference token of `value`.
 fn push_token(out: &mut Vec<u8>, value: u32) -> Option<()> {
     if let Ok(small) = u8::try_from(value) {
         if small < 0x80 {

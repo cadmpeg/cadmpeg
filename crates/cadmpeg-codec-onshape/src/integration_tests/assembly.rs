@@ -159,8 +159,6 @@ fn several_studios_have_distinct_geometry_identities() {
     assert_ne!(first.prototype, second.prototype);
 }
 
-/// A record one studio drops leaves every record of another studio, also
-/// where both studios' STEP text states the same instance labels.
 #[test]
 fn a_record_one_studio_drops_leaves_the_records_of_another_studio() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -195,14 +193,9 @@ fn a_record_one_studio_drops_leaves_the_records_of_another_studio() {
     };
     let mut counts = ir.geometry.shells.iter().map(faces_of).collect::<Vec<_>>();
     counts.sort_unstable();
-    // The other studio's cube loses the face on the given-up plane; this
-    // studio's cube keeps all six.
     assert_eq!(counts, [5, 6], "{:#?}", ir.geometry.faces);
 }
 
-/// `text` with the placement of its first plane holding a token that is no
-/// parameter, so the placement is given up and the plane and its face drop
-/// with it.
 fn unreadable_plane_placement(text: &str) -> String {
     let refs = |line: &str| {
         line.split('#')
@@ -320,8 +313,6 @@ fn unresolved_mate_quantities_remain_in_the_definition_asset() {
     );
 }
 
-/// The `record.unreadable` losses of `report` that name the source record at
-/// `address`.
 fn charges(report: &Report, address: &str) -> Vec<String> {
     let record = crate::archive::source_record(address);
     let code = cadmpeg_ir::unknown::part::record_unreadable_kind().to_string();
@@ -380,9 +371,6 @@ fn an_instance_without_a_type_is_given_up_with_the_mates_that_need_it() {
     );
 }
 
-/// A given-up instance names among its dropped records only the joints its
-/// mates map to: a planar mate's sense needs the lost placement, and a mate
-/// whose other connector has no frame maps to no joint.
 #[test]
 fn a_given_up_instance_names_only_the_joints_its_mates_map_to() {
     let mut definition = definition();
@@ -557,9 +545,6 @@ fn fetched_external_part_binds_final_part_id() {
     }
 }
 
-/// A bundle with one fetched external studio. Each instance
-/// and part row names the document `remote` and carries the fields that
-/// `rows` leaves in it.
 fn external_bundle(entry: &serde_json::Value, rows: impl Fn(&mut serde_json::Value)) -> Vec<u8> {
     use std::io::{Cursor, Write};
     let mut definition = definition();

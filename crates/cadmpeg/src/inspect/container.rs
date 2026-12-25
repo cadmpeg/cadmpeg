@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLim
 
 const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
-/// ZIP or CFB, decided from the file prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ContainerKind {
     /// OLE compound file.
@@ -18,7 +17,6 @@ pub(super) enum ContainerKind {
 }
 
 impl ContainerKind {
-    /// Returns the report label for this container.
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Cfb => "cfb",
@@ -27,7 +25,6 @@ impl ContainerKind {
     }
 }
 
-/// Classifies a container from its prefix.
 pub(super) fn detect(bytes: &[u8]) -> ContainerKind {
     if bytes.starts_with(&CFB_MAGIC) {
         ContainerKind::Cfb
@@ -36,7 +33,6 @@ pub(super) fn detect(bytes: &[u8]) -> ContainerKind {
     }
 }
 
-/// An empty stream owns no sectors, so it has no allocation.
 fn allocation_label(allocation: Option<CompoundAllocation>) -> Option<&'static str> {
     allocation.map(|allocation| match allocation {
         CompoundAllocation::Regular => "fat",
@@ -44,7 +40,6 @@ fn allocation_label(allocation: Option<CompoundAllocation>) -> Option<&'static s
     })
 }
 
-/// Container members listed from a ZIP archive or a CFB file.
 pub(in crate::inspect) enum Listing {
     /// ZIP members.
     Zip {
@@ -140,7 +135,6 @@ fn missing_compound_member_message(snapshot: &CompoundSnapshot<'_>, name: &str) 
     )
 }
 
-/// Builds the error text for a member name with no exact match.
 fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String {
     let entries = snapshot.entries().iter().map(|entry| entry.name.as_str());
     format!(
@@ -187,10 +181,6 @@ pub(super) fn shell_quote(name: &str) -> String {
     out
 }
 
-/// Formats an entry listing as the JSON command-report envelope.
-///
-/// Names are raw strings here — shell quoting belongs to the table
-/// rendering, not to JSON.
 pub(super) fn render_json(listing: &Listing) -> Result<String> {
     let (container_kind, recovered, entries): (_, _, Vec<serde_json::Value>) = match listing {
         Listing::Zip { entries, recovered } => (
@@ -246,7 +236,6 @@ pub(super) fn render_json(listing: &Listing) -> Result<String> {
     Ok(rendered)
 }
 
-/// Formats an entry listing as an aligned table.
 pub(super) fn render(listing: &Listing) -> String {
     let mut rows = Vec::new();
     match listing {
@@ -324,7 +313,6 @@ mod tests {
 
     #[test]
     fn closes_reopens_around_an_embedded_single_quote() {
-        // 'it'\''s' concatenates to the four characters it's in a POSIX shell.
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
     }
 
@@ -342,9 +330,6 @@ mod tests {
     fn zip_member_past_the_zstd_window_allowance_names_the_allowance() {
         use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 
-        // A streamed frame as a level-22 encoder writes it: a 128 MiB window
-        // and no content size. Laid out by `zip_fixture`: `zip` is built
-        // without its `zstd` feature.
         let file = zip_fixture::archive(&[RawEntry::compressed(
             "streamed.bin",
             zip_fixture::ZSTD,

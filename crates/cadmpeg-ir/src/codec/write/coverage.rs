@@ -58,7 +58,6 @@ impl ArenaCoverage {
         }
     }
 
-    /// One loss per non-empty arena this coverage omits.
     pub(super) fn omission_losses(&self, ir: &CadIr, format: &str) -> Vec<LossNote> {
         match self {
             Self::Complete => Vec::new(),
@@ -71,7 +70,6 @@ fn arena_kind<T: ArenaRecord>(_: &[T]) -> EntityKind {
     T::KIND
 }
 
-/// The records of one arena a write charges.
 struct Charge {
     kind: EntityKind,
     label: &'static str,
@@ -207,7 +205,6 @@ macro_rules! declare_arena_dispositions {
                     let label = crate::document::arena_label!($field, $home);
                     let kind = arena_kind(&ir.$home.$field);
                     if disposition!(self, $field, $home) == ArenaDisposition::Omitted {
-                        // The document root is the written document itself.
                         let count = if kind == EntityKind::ProductDefinition {
                             crate::products::stated_definitions(&ir.model.product_definitions).count()
                         } else {
@@ -226,7 +223,6 @@ macro_rules! declare_arena_dispositions {
 
 crate::document::every_arena_registry!(declare_arena_dispositions);
 
-/// What a CADIR write does with each arena: it writes every arena.
 pub(super) fn cadir_dispositions() -> ArenaDispositions {
     macro_rules! written {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {

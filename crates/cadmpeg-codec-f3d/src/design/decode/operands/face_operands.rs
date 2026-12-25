@@ -97,7 +97,6 @@ pub(super) fn registered_face_operand_frame(
     })
 }
 
-/// Decode face-recipe operand frames named by grouped and direct feature references.
 pub(crate) fn decode_face_operands(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -241,7 +240,6 @@ pub(crate) fn decode_face_operands(
                 group.role(),
                 DesignOperandRole::ROLE_0X21 | DesignOperandRole::ROLE_0X5
             );
-        // A Revolve profile can be a bounded face of the preceding state.
         let is_revolve_profile = design_feature_family(&scope.kind())
             == Some(DesignFeatureFamily::Revolve)
             && group.role() == DesignOperandRole::PROFILE;
@@ -397,8 +395,6 @@ pub(crate) fn decode_face_operands(
             let Some(header) = header else {
                 continue;
             };
-            // A selection of Sketch curves holds no face recipe: the next one in
-            // the stream belongs to another record.
             if registered_frame.is_none()
                 && parse_profile_curve_selection_prefix(
                     bytes,

@@ -24,8 +24,6 @@ const ROOT: Root = Root {
     name: "ConfigProperties",
     namespace: "http://www.solidworks.com/config-properties",
 };
-/// The name of an attribute that states a property of a carrier with no known
-/// configuration.
 const CARRIER_FACT: &str = "saved_configuration_property";
 /// The carrier index of a compound file whose one configuration has no `id`.
 const INDEX_WITHOUT_ID: u32 = 0;
@@ -49,8 +47,6 @@ pub(super) fn is_owner(section: Section<'_>) -> bool {
     namespace_index(section).is_some()
 }
 
-/// The carrier of each configuration-property index, or `None` for an index
-/// that several carriers have.
 fn carriers<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<u32, Option<Section<'a>>> {
     let mut carriers = BTreeMap::new();
     for section in scan.sections() {
@@ -111,8 +107,6 @@ pub(super) fn append(
     Ok(())
 }
 
-/// The statement of `property` of the carrier `owner`, which has the index
-/// `index` and no known configuration.
 fn carrier_fact(owner: Section<'_>, index: u32, property: &Property<'_>) -> Statement {
     let mut values = vec![
         AttributeValue::String(owner.source_stream().as_str().to_owned()),
@@ -131,8 +125,6 @@ fn carrier_fact(owner: Section<'_>, index: u32, property: &Property<'_>) -> Stat
     }
 }
 
-/// The loss of the name `name` of the carrier `owner`, whose `selection` is
-/// no literal.
 fn refusal(owner: Section<'_>, name: &str, selection: &Selection<'_>) -> LossNote {
     let carrier = owner.source_stream().as_str();
     match selection {
@@ -189,8 +181,6 @@ pub(crate) fn owners(
     Ok(owners)
 }
 
-/// The property that the carrier fact `attribute` states, as a property of
-/// the configuration that `owners` gives its carrier.
 pub(crate) fn bound(
     attribute: &SourceAttribute,
     owners: &BTreeMap<u32, ConfigurationId>,
@@ -209,8 +199,6 @@ pub(crate) fn bound(
     })
 }
 
-/// States each configuration property of `attributes` on the configuration
-/// that `owners` gives its carrier.
 pub(crate) fn bind(attributes: &mut [SourceAttribute], owners: &BTreeMap<u32, ConfigurationId>) {
     for attribute in attributes {
         if is_attribute(attribute) {

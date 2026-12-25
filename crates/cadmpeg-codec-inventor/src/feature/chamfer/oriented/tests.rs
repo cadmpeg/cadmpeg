@@ -13,10 +13,8 @@ use crate::test_support::context;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
-/// Lengths of slots 2 and 3; the first is the larger one.
 const SLOT_FIRST: f64 = 3.0;
 const SLOT_SECOND: f64 = 2.0;
-/// The slot-10 angle of a distance-angle chamfer.
 const SLOT_ANGLE: f64 = 0.5;
 const EDGE_SOURCE: u32 = 9;
 const EDGE_SOURCE_TWO: u32 = 10;
@@ -35,8 +33,6 @@ fn token(inventory: &FeatureInventory) -> String {
         .to_owned()
 }
 
-/// An unequal two-distance chamfer of form 2 with one edge selector and one
-/// support-face selector, both joined, and the native oriented group.
 #[derive(Clone)]
 struct TestFeature {
     node: Node,
@@ -63,7 +59,6 @@ fn fixture() -> (FeatureInventory, TestFeature) {
             },
         ));
     }
-    // The result-body collection of slot 11 holds one surface body.
     slots.push((11, 90));
     properties.push(test_property(
         90,
@@ -267,8 +262,6 @@ fn a_distance_angle_chamfer_resolves_its_support_face() {
     assert!(matches!(edges, EdgeRead::Historical { .. }));
 }
 
-/// Adds a second joined edge item whose edge holds exactly one matched owner
-/// of the support selector among its two faces.
 fn with_second_edge(inventory: &mut FeatureInventory, faces: [i64; 2]) {
     inventory.properties.push(test_property(
         7,
@@ -510,8 +503,6 @@ fn a_chamfer_with_resolved_dimensions_is_not_rewritten() {
     assert_eq!(group(&projected), group(&feature));
 }
 
-/// Projects the fixture through the whole feature projection, with the
-/// lengths of slots 2 and 3 as parameters.
 fn whole_projection(inventory: FeatureInventory) -> crate::feature::FeatureProjection {
     use crate::feature::tests::{neutral_parameter, raw_parameter};
     let raw = vec![raw_parameter(49), raw_parameter(50)];

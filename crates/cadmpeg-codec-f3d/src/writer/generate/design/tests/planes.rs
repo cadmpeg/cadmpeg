@@ -37,8 +37,6 @@ fn substituted() -> String {
         .to_string()
 }
 
-/// `scoped_cube` with `sources` and `datums` before its features in the
-/// timeline, the datums first.
 fn with(datums: Vec<cadmpeg_ir::design::feature::Feature>, sources: Vec<Source>) -> CadIr {
     let mut ir = scoped_cube();
     let mut timeline = datums
@@ -57,9 +55,6 @@ fn with(datums: Vec<cadmpeg_ir::design::feature::Feature>, sources: Vec<Source>)
     ir
 }
 
-/// A rectangle of four lines from `(2, 3)`, 20 mm by 10 mm, on `frame`,
-/// whose plane `input` picks; with horizontal and vertical relations and,
-/// where `dimension`, a literal 10 mm distance between `l1` and `l3`.
 fn rectangle(
     name: &'static str,
     input: ConstructionInput,
@@ -120,8 +115,6 @@ fn rectangle(
     source
 }
 
-/// The decoded datum planes in timeline order, each as its origin and
-/// normal in mm, or its offset distance in mm.
 fn datum_planes(decoded: &CadIr) -> Vec<(&cadmpeg_ir::design::feature::Feature, Plane)> {
     let members = decoded
         .design
@@ -162,7 +155,6 @@ enum Plane {
 }
 
 impl Plane {
-    /// Whether the plane is the plane at `offset` mm along `normal`.
     fn is(&self, normal: [f64; 3], offset: f64) -> bool {
         match self {
             Self::Frame(origin, n) => {
@@ -176,8 +168,6 @@ impl Plane {
     }
 }
 
-/// Assert that every source point and line end of `name` on `frame`
-/// decodes at its model-space position.
 fn assert_points(ir: &CadIr, decoded: &CadIr, name: &str, frame: &FrameValue) {
     let points = decoded_points(decoded);
     for entity in ir
@@ -206,7 +196,6 @@ fn assert_points(ir: &CadIr, decoded: &CadIr, name: &str, frame: &FrameValue) {
     }
 }
 
-/// The length in mm and the owner of the decoded parameter `name`.
 fn decoded_parameter(decoded: &CadIr, name: &str) -> (f64, Option<FeatureId>) {
     let parameter = decoded
         .design
@@ -443,8 +432,6 @@ fn a_sketch_facing_away_from_its_plane_is_written_by_reflection() {
     assert!(plane.is([0.0, 0.0, 1.0], -5.0), "{plane:?}");
 }
 
-/// Write an XY-plane sketch and a sketch 10 above it, with a failure in the
-/// plane records. `front_dimensioned` dimensions the XY-plane sketch.
 fn write_with_failing_planes(front_dimensioned: bool) -> (ExportReport, CadIr) {
     super::super::FAIL_NEXT_PLANES.with(|fail| fail.set(true));
     let ir = with(
@@ -524,9 +511,6 @@ fn the_records_of_a_workplane_item_have_the_stated_sizes() {
     assert_eq!(&collection[52..54], [1, 1], "the bytes after the zero word");
 }
 
-/// The construction plane's `AlongDistance` and `ExtraOffset` parameters
-/// are written in the form of the parameter type's version, as the
-/// Extrude's are.
 #[test]
 fn the_workplane_parameters_close_with_the_trailer_of_their_type_version() {
     let top = frame([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);

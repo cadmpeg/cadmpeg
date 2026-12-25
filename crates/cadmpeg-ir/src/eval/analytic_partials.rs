@@ -6,9 +6,6 @@ use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
 
-/// The raw point and exact first and second partials of an analytic surface
-/// at `(u, v)`, or none for a carrier that is not analytic. The lanes are
-/// formed from finite frames and can leave the finite range.
 pub(super) fn analytic_surface_second_partials(
     geometry: &SolvedSurfaceGeometry,
     u: f64,

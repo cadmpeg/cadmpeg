@@ -19,7 +19,6 @@ pub(super) const EDGE_ITEM_TYPE: [u8; 16] = [
     0x82, 0x69, 0x5c, 0x37, 0xd1, 0x11, 0x51, 0x6b, 0x00, 0x08, 0xa1, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
 
-/// The curve-kind code of a projection link tail, by the curve's record type.
 pub(super) fn kind_code(type_id: &RecordTypeId) -> Option<u16> {
     for (bytes, code) in [
         (super::LINE_TYPE, 23u16),

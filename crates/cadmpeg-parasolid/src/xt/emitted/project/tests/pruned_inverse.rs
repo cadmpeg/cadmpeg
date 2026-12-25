@@ -6,7 +6,6 @@ use crate::xt::emitted::project::*;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::Point3;
 
-/// The outcome as a variant tag and the bits of any parameter.
 fn outcome(resolution: &InverseResolution<f64>) -> (u8, u64) {
     match *resolution {
         InverseResolution::NoMatch => (0, 0),

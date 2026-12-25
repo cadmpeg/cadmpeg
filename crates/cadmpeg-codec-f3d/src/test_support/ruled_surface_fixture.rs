@@ -22,23 +22,15 @@ const SELECTOR: u64 = 1441;
 const CREATED_BODY_NODE: u64 = 1450;
 const TAIL_RECORDS: [u64; 4] = [1460, 1461, 1462, 1463];
 
-/// The header and the controls of the scope.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Controls {
-    /// Whether the header omits the property block.
     pub(crate) no_property_block: bool,
-    /// The presence byte, where it is not `0` for an omitted block and `1` for
-    /// a stored one.
     pub(crate) property_flag: Option<u8>,
-    /// The GUID after the reference runs, in place of the null GUID.
     pub(crate) guid: Option<&'static str>,
     pub(crate) alternate_face: bool,
     pub(crate) mitered_corner: bool,
-    /// `0` for normal, `1` for tangent, `2` for a selected direction.
     pub(crate) ruled_type: u32,
-    /// The vector of the point-direction record that ends the input run.
     pub(crate) direction: Option<[f64; 3]>,
-    /// The registered version of that record, `4` where it is not given.
     pub(crate) carrier_version: Option<u32>,
     /// The custom name of the feature. The scope tail then stores a reference
     /// in its slot.
@@ -133,7 +125,6 @@ fn scope(controls: Controls) -> Vec<u8> {
     out
 }
 
-/// A point-direction record of `version` whose one input is `SELECTOR`.
 fn point_direction(class_tag: [u8; 3], version: u32, direction: [f64; 3]) -> Vec<u8> {
     let mut out = Vec::new();
     indexed_header(&mut out, class_tag, CARRIER);
@@ -160,8 +151,6 @@ fn point_direction(class_tag: [u8; 3], version: u32, direction: [f64; 3]) -> Vec
     out
 }
 
-/// An archive whose one timeline item is a `SurfaceRuled` that stores
-/// `controls`.
 pub(crate) fn f3d_with_ruled_surface(smbh: &[u8], controls: Controls) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_bulkstream();
     let mut types = generated_design_types(GeneratedDesignMetastreamVariant::BaseFeature);

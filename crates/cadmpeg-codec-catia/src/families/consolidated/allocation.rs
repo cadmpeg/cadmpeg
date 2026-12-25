@@ -38,11 +38,6 @@ impl<'a> AllocationJournal<'a> {
         Self::build(None, records)
     }
 
-    /// Build an allocation journal that bridges skipped width-4 allocation
-    /// frames (such as `Flag13` governing roots) across logical gaps inside
-    /// a source stream while keeping the same source-prefix address scope. The
-    /// addresses of a source that states its journal count from the journal
-    /// start.
     pub(crate) fn with_sources(
         data: &[u8],
         sources: &[Vec<SourceExtent>],
@@ -171,9 +166,6 @@ impl<'a> AllocationJournal<'a> {
         )
     }
 
-    /// Resolve a payload reference of the record at `origin`. A backward form
-    /// counts addresses back from the origin. A forward form names the address
-    /// `value + 1` past the origin.
     pub(crate) fn resolve_reference(
         &self,
         origin: usize,
@@ -197,8 +189,6 @@ impl<'a> AllocationJournal<'a> {
         self.resolve_address(origin, target)
     }
 
-    /// Resolve a one-byte reference by record count in a run whose addresses
-    /// are unknown.
     fn resolve_unaddressed(
         &self,
         origin: usize,
@@ -223,8 +213,6 @@ impl<'a> AllocationJournal<'a> {
     }
 }
 
-/// Bind `slot` to `index`. A slot that an earlier record holds becomes
-/// ambiguous, and the result is this record with the earlier one.
 fn claim<K>(slot: Entry<'_, K, AddressTarget>, index: usize) -> [Option<usize>; 2] {
     match slot {
         Entry::Vacant(slot) => {
@@ -238,9 +226,6 @@ fn claim<K>(slot: Entry<'_, K, AddressTarget>, index: usize) -> [Option<usize>; 
     }
 }
 
-/// Walk a logical byte gap inside one record source and return the signed sum
-/// of its allocation deltas when every byte of the gap is closed by valid
-/// consolidated allocation frames.
 fn bridge_allocation_gap(
     data: &[u8],
     extents: &[SourceExtent],
@@ -251,7 +236,6 @@ fn bridge_allocation_gap(
         return None;
     }
     let gap_len = end - start;
-    // Copy only the bounded logical gap bytes (handles extent-spanning gaps too).
     let mut logical = 0usize;
     let mut gap = Vec::new();
     let mut borrowed: Option<&[u8]> = None;

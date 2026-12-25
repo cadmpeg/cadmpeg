@@ -87,8 +87,6 @@ fn closed_shell_signed_volume(patches: &[&Patch]) -> Result<Option<f64>, CodecEr
     Ok(volume.signed())
 }
 
-/// The point of the surface of `patch` at the mean of the middles of its
-/// sides.
 fn inside_point(patch: &Patch) -> Result<Option<Point3>, CodecError> {
     let mut middles = Vec::new();
     for side in &patch.sides {
@@ -442,8 +440,6 @@ pub(super) fn append_with_wires(
     })
 }
 
-// Use the admitted vertex when a geometrically matching occurrence of the
-// same edge corroborates it. Retain the independently fitted curve endpoints.
 fn repair_corroborated_vertices(
     patch: &mut Patch,
     prior: &[Patch],
@@ -563,8 +559,6 @@ fn compatible_patches(
     let mut vertices = BTreeMap::<usize, Point3>::new();
     let mut edges = AdmittedEdges::new();
     let witnesses = endpoint_witnesses(patches);
-    // Keep the native candidate intact if admission fails after a partial repair.
-    // The partially aligned reading remains available only as a deferred retry.
     let mut deferred = BTreeMap::new();
     for index in 0..patches.len() {
         let (prior, rest) = patches.split_at_mut(index);
@@ -724,8 +718,6 @@ fn compatible_patches(
     admitted
 }
 
-// The representative must satisfy each independently fitted endpoint at GAP_MM.
-// A midpoint is admitted only after checking the entire incident set.
 fn common_vertex_center(points: &[Point3]) -> Option<Point3> {
     let anchor = *points.first()?;
     if points.iter().all(|point| point.distance(anchor) <= GAP_MM) {
@@ -1039,8 +1031,6 @@ fn append_component(
         .regions
         .iter()
         .any(|candidate| candidate.id == region);
-    // Keep the first (exterior) shell of a region outward-oriented and any
-    // subsequent (void/cavity) shells in the same class-60 container inward.
     let flip_shell = match signed_volume {
         Some(volume) if volume > MIN_CLOSED_SOLID_VOLUME_MM3 => !new_region,
         Some(volume) if volume < -MIN_CLOSED_SOLID_VOLUME_MM3 => new_region,

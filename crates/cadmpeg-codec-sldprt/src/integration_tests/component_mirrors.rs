@@ -12,8 +12,6 @@ use crate::loss::SldprtLossCode;
 use crate::test_support::mirror::{assembly, configuration, resolved_features, tree, x_plane};
 use crate::SldprtCodec;
 
-/// The copy of the seed across the plane x = 0, reversed along the seed's Z
-/// axis through the seed-frame point (20, 12.5, 12.5).
 const COPY_Z: &str = "-1 0 0 0 0 1 0 0 0 0 -1 0 -0.06 0.03 0.04 1";
 
 fn decode(tree: &str, code: u16, stamps: &[u32]) -> DecodeResult {
@@ -91,7 +89,6 @@ fn a_result_of_another_component_model_is_an_opposite_hand_result() {
     assert_eq!(result.orientation, None);
 }
 
-/// The one feature of a valid decode.
 #[track_caller]
 fn sole_feature(decoded: &DecodeResult) -> &cadmpeg_ir::design::feature::Feature {
     assert_valid(decoded);

@@ -126,7 +126,6 @@ pub(crate) fn style<'a>(styles: &'a [Style], token: &str) -> Option<&'a Style> {
     candidates.next().is_none().then_some(first)
 }
 
-/// Whether a plate slot holds the null reference.
 fn slot_is_null(source: &PmDcFeature, slot: usize) -> bool {
     source
         .properties
@@ -135,12 +134,6 @@ fn slot_is_null(source: &PmDcFeature, slot: usize) -> bool {
         .is_some_and(|reference| reference.index() == 0)
 }
 
-/// The edge collections that hold the attachment edges of a plate.
-///
-/// A plate with a slot-12 selection list selects its edges through that list.
-/// A 17-property plate with a null slot 12 and a slot-5 edge collection of one
-/// edge item selects the joined edge through that collection. A plate with
-/// null slots 5 and 12 stores no attachment selection.
 fn attachment_collections<'a>(
     source: &PmDcFeature,
     index: &'a ProjectionIndex<'a>,
@@ -175,8 +168,6 @@ fn attachment_collections<'a>(
     Ok((selection, collections))
 }
 
-/// The selected edges as generated edge names, when every edge item names
-/// one distinct generated edge.
 fn generated_attachment(
     collections: &[&PmDcFeatureProperty],
     index: &ProjectionIndex<'_>,
@@ -199,9 +190,6 @@ fn generated_attachment(
     Some(edges)
 }
 
-/// The selected edges as stored input revisions: each edge item names a
-/// direct selector whose matching attribute selects one edge geometry, and
-/// no two selectors select the same owner.
 fn historical_attachment(
     source: &PmDcFeature,
     collections: &[&PmDcFeatureProperty],
@@ -271,8 +259,6 @@ fn historical_attachment(
     Ok(Some(edges))
 }
 
-/// The attachment edges of a plate. A generated edge name proves the edge
-/// and its producer; otherwise every edge needs a stored input revision.
 fn attachment(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
@@ -363,7 +349,6 @@ pub(in crate::feature) fn project_plate(
     Ok(result)
 }
 
-/// The result of a plate or its paired bend, from the slot its form assigns.
 fn form_result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -494,9 +479,6 @@ fn plate_attachment<'a>(
     .then_some(attachment)
 }
 
-/// The one plate of `walls` that stores no attachment selection and whose wall
-/// the bend `source` joins to the sheet. `walls` gives the design feature of
-/// each plate record that precedes the bend.
 fn unattached_plate(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
@@ -589,9 +571,6 @@ fn plate_values(
     )
 }
 
-/// The bend between the plate of record `plate` and the sheet it attaches to,
-/// when the plate record joins its attachment edges and the bend record
-/// repeats the operands of the plate.
 fn bend_record<'a>(
     id: &FeatureId,
     plate: &Operation,
@@ -685,9 +664,6 @@ pub(in crate::feature) fn reject_unresolved_inputs(
     Ok(rejected)
 }
 
-/// The features that generate the historical attachment edges of a plate:
-/// the generator array of each edge's direct selector, as feature and pattern
-/// feature records of the plate's segment.
 fn historical_producers(
     plate: &Node,
     inventory: &FeatureInventory,
@@ -738,32 +714,24 @@ fn historical_producers(
     Ok(Some(features))
 }
 
-/// The first refused check of each attached plate that stays native, by
-/// source record id.
 #[derive(Debug, Default)]
 pub(in crate::feature) struct Refusals(BTreeMap<String, PlateRefusal>);
 
 impl Refusals {
-    /// Whether the plate record `source` has a refusal.
     pub(in crate::feature) fn contains(&self, source: &str) -> bool {
         self.0.contains_key(source)
     }
 
-    /// Keep the first refusal of a plate record.
     pub(in crate::feature) fn insert(&mut self, source: String, refusal: PlateRefusal) {
         self.0.entry(source).or_insert(refusal);
     }
 
-    /// Record a refusal for a projected attached plate. Other operations have
-    /// no plate refusal.
     fn record(&mut self, operation: Option<&Operation>, node: &Node, refusal: PlateRefusal) {
         if let Some(Operation::AttachedPlate { .. }) = operation {
             self.insert(node.record.clone(), refusal);
         }
     }
 
-    /// One loss note for each plate that stays native, and for each wall
-    /// whose attachment stays unread, in the final features.
     pub(in crate::feature) fn losses(
         &self,
         nodes: crate::feature::node::Nodes<'_>,

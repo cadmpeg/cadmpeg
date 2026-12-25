@@ -40,7 +40,6 @@ pub(crate) enum DesignParameterKind {
     Feature,
 }
 
-/// Admitted Design parameter family discriminator values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub(crate) enum DesignParameterDiscriminator {
@@ -87,7 +86,6 @@ impl TryFrom<u64> for DesignParameterDiscriminator {
     }
 }
 
-/// Source family and ownership of one Design parameter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesignParameterSource {
     /// A document parameter. The discriminated form stores a family
@@ -100,20 +98,16 @@ pub(crate) enum DesignParameterSource {
     Owned(OwnedDesignParameter),
 }
 
-/// Localized source kinds of a document parameter, which name it in the frame
-/// forms that store no document flag.
 const DOCUMENT_PARAMETER_SOURCE_KINDS: [&str; 3] = [
     "User Parameter",
     "Paramètre utilisateur",
     "Parâmetro do usuário",
 ];
 
-/// Whether a parameter source kind names a document parameter.
 pub(crate) fn is_document_source_kind(source_kind: &str) -> bool {
     DOCUMENT_PARAMETER_SOURCE_KINDS.contains(&source_kind)
 }
 
-/// An owned source family. A null owner reference has no owner record index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnedDesignParameter {
     source_kind: NonBlankString,
@@ -160,15 +154,10 @@ impl DesignParameterSource {
     }
 }
 
-/// Flags of a parameter's expression trailer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct DesignParameterFlags {
-    /// The parameter belongs to a driven dimension.
     pub(crate) driven: bool,
-    /// The user marks the parameter as a favorite.
     pub(crate) favorite: bool,
-    /// The trailer states that no record holds the parameter, and the
-    /// parameter names no owner or an owner that its stream does not hold.
     pub(crate) detached: bool,
 }
 
@@ -245,7 +234,6 @@ impl Clone for DesignParameter {
     }
 }
 
-/// Unchecked Design parameter input.
 pub(crate) struct DesignParameterDraft {
     pub(crate) id: String,
     pub(crate) byte_offset: u64,
@@ -331,7 +319,6 @@ fn check_parameter_discriminator_offset(
         } => *family_discriminator,
         DesignParameterSource::Owned(source) => source.family_discriminator,
     };
-    // The wide discriminated form stores four further zero bytes before it.
     if family_discriminator.is_some_and(|field| {
         (byte_offset.checked_add(22) != Some(field.offset)
             && byte_offset.checked_add(26) != Some(field.offset))
@@ -342,7 +329,6 @@ fn check_parameter_discriminator_offset(
     Ok(())
 }
 
-/// A dimension `source_kind` with a trailing `-<digits>` instance suffix removed.
 pub(crate) fn dimension_kind_stem(source_kind: &str) -> &str {
     source_kind
         .rsplit_once('-')
@@ -353,13 +339,10 @@ pub(crate) fn dimension_kind_stem(source_kind: &str) -> &str {
 }
 
 impl DesignParameter {
-    /// Source family and ownership.
     pub(crate) fn source(&self) -> &DesignParameterSource {
         &self.source
     }
 
-    /// Checked replacement of the parameter comment, which lies between the
-    /// record header and the expression.
     pub(crate) fn with_comment(
         mut self,
         comment: Option<RecordedValue<String>>,
@@ -383,12 +366,10 @@ impl DesignParameter {
         Ok(self)
     }
 
-    /// Nonempty parameter comment, when the frame stores one.
     pub(crate) fn comment(&self) -> Option<&str> {
         self.comment.as_ref().map(|field| field.value.as_str())
     }
 
-    /// Checked replacement of the expression-trailer flags.
     pub(crate) fn with_flags(mut self, flags: DesignParameterFlags) -> Result<Self, String> {
         if flags.driven && matches!(self.source, DesignParameterSource::User { .. }) {
             return Err("a document parameter has no driven flag".into());
@@ -397,23 +378,18 @@ impl DesignParameter {
         Ok(self)
     }
 
-    /// Record that no record of the stream holds the parameter.
     pub(crate) fn mark_detached(&mut self) {
         self.flags.detached = true;
     }
 
-    /// Expression-trailer flags.
     pub(crate) fn flags(&self) -> DesignParameterFlags {
         self.flags
     }
 
-    /// `Some(false)` for the parameter of a driven dimension.
     pub(crate) fn driving(&self) -> Option<bool> {
         self.flags.driven.then_some(false)
     }
 
-    /// Checked replacement of the text value, which lies between the source
-    /// kind and the name.
     pub(crate) fn with_text_value(
         mut self,
         text_value: Option<RecordedValue<String>>,
@@ -432,13 +408,11 @@ impl DesignParameter {
         Ok(self)
     }
 
-    /// Value of a text parameter.
     pub(crate) fn text_value(&self) -> Option<&str> {
         self.text_value.as_ref().map(|field| field.value.as_str())
     }
 
     #[cfg(test)]
-    /// Checked replacement of a present unit token.
     pub(crate) fn try_set_unit_value(&mut self, value: String) -> Result<(), String> {
         let value = NonBlankString::new(value).ok_or("unit must not be empty")?;
         let unit = self.unit.as_mut().ok_or("unit is absent")?;
@@ -446,16 +420,12 @@ impl DesignParameter {
         Ok(())
     }
 
-    /// Indexed record header offset.
     pub(crate) fn byte_offset(&self) -> u64 {
         self.byte_offset
     }
-    /// Expression code-unit offset.
     pub(crate) fn expression_offset(&self) -> u64 {
         self.expression_offset
     }
-    /// Byte length of the expression trailer, which stands between the
-    /// expression and the code-unit count of the source kind.
     pub(crate) fn expression_trailer_length(&self) -> Option<u64> {
         let units = u64::try_from(self.expression.as_str().encode_utf16().count()).ok()?;
         self.source_kind_offset
@@ -463,34 +433,28 @@ impl DesignParameter {
             .checked_sub(self.expression_offset)?
             .checked_sub(units.checked_mul(2)?)
     }
-    /// Evaluated scalar offset.
     pub(crate) fn evaluated_value_offset(&self) -> u64 {
         self.evaluated_value_offset
     }
-    /// Evaluated scalar.
     pub(crate) fn evaluated_value(&self) -> FiniteReal {
         self.evaluated_value
     }
     pub(crate) fn name(&self) -> &str {
         self.name.as_str()
     }
-    /// Nonempty source expression.
     pub(crate) fn expression(&self) -> &str {
         self.expression.as_str()
     }
-    /// Located nonempty unit token, when present.
     pub(crate) fn unit(&self) -> Option<&Located<NonBlankString>> {
         self.unit.as_ref()
     }
 
     #[cfg(test)]
-    /// Checked replacement of the evaluated scalar.
     pub(crate) fn try_set_evaluated_value(&mut self, value: f64) -> Result<(), String> {
         self.evaluated_value = FiniteReal::new(value).ok_or("evaluated_value must be finite")?;
         Ok(())
     }
     #[cfg(test)]
-    /// Checked replacement of source family and ownership.
     pub(crate) fn try_set_source(&mut self, source: DesignParameterSource) -> Result<(), String> {
         check_parameter_discriminator_offset(&source, self.byte_offset, self.expression_offset)?;
         self.source = source;
@@ -514,14 +478,12 @@ impl DesignParameter {
         }
     }
 
-    /// The source kind with a trailing `-<digits>` instance suffix removed.
     pub(crate) fn dimension_kind(&self) -> NonBlankString {
         let source_kind = self.source_kind();
         NonBlankString::new(dimension_kind_stem(source_kind.as_str()))
             .unwrap_or_else(|| source_kind.clone())
     }
 
-    /// The source kind as text.
     pub(crate) fn source_kind_str(&self) -> &str {
         self.source_kind().as_str()
     }
@@ -871,23 +833,18 @@ enum ParameterFrameOrder {
 }
 
 impl DesignParameterOwner {
-    /// The id value.
     pub(crate) fn id(&self) -> &String {
         &self.id
     }
-    /// The byte offset value.
     pub(crate) fn byte_offset(&self) -> u64 {
         self.byte_offset
     }
-    /// The frame length value.
     pub(crate) fn frame_length(&self) -> u64 {
         self.frame_length
     }
-    /// The class tag value.
     pub(crate) fn class_tag(&self) -> &DesignClassTag {
         &self.class_tag
     }
-    /// The record index value.
     pub(crate) fn record_index(&self) -> u32 {
         self.base_index
             + match self.order {
@@ -896,28 +853,21 @@ impl DesignParameterOwner {
                 ParameterFrameOrder::OwnerCompanionParameter => 0,
             }
     }
-    /// Whether the owner stores no parameter scope. Its scope record index and
-    /// its local ordinal are zero sentinels.
     pub(crate) fn is_unscoped(&self) -> bool {
         self.scope_record_index == 0
     }
-    /// The scope record index value.
     pub(crate) fn scope_record_index(&self) -> u32 {
         self.scope_record_index
     }
-    /// The local ordinal value.
     pub(crate) fn local_ordinal(&self) -> u32 {
         self.local_ordinal
     }
-    /// The evaluated value value.
     pub(crate) fn evaluated_value(&self) -> FiniteReal {
         self.evaluated_value
     }
-    /// The evaluated value offset value.
     pub(crate) fn evaluated_value_offset(&self) -> u64 {
         self.evaluated_value_offset
     }
-    /// The parameter record index value.
     pub(crate) fn parameter_record_index(&self) -> u32 {
         self.base_index
             + match self.order {
@@ -926,11 +876,9 @@ impl DesignParameterOwner {
                 ParameterFrameOrder::OwnerCompanionParameter => 2,
             }
     }
-    /// The text a text parameter's owner stores in place of its scalar.
     pub(crate) fn text_value(&self) -> Option<&str> {
         self.text_value.as_ref().map(|field| field.value.as_str())
     }
-    /// The companion record index value.
     pub(crate) fn companion_record_index(&self) -> u32 {
         self.base_index
             + match self.order {
@@ -1013,7 +961,6 @@ impl TryFrom<DesignParameterOwnerWire> for DesignParameterOwner {
     }
 }
 
-/// Owner wire fields with a finite evaluated value.
 fn finite_owner_wire(
     wire: DesignParameterOwnerWire,
 ) -> Result<DesignParameterOwnerWire<FiniteReal>, String> {
@@ -1037,9 +984,6 @@ fn finite_owner_wire(
 }
 
 impl DesignParameterOwner {
-    /// Validate the owner of a text parameter. Its scalar envelope is `00` +
-    /// LP-UTF16 text in place of `00 + f64`, and its evaluated scalar is the
-    /// parameter's.
     pub(crate) fn from_text_parts(
         wire: DesignParameterOwnerWire<FiniteReal>,
         text: RecordedValue<String>,
@@ -1052,8 +996,6 @@ impl DesignParameterOwner {
             .ok_or("text_value has too many code units")?;
         let frame_length = wire.frame_length;
         let evaluated_value_offset = wire.evaluated_value_offset;
-        // The frame has the fields of the `00 + f64` form whose f64 starts at
-        // the text's count.
         let numeric = Self::from_parts(DesignParameterOwnerWire {
             frame_length: frame_length
                 .checked_add(9)
@@ -1108,8 +1050,6 @@ impl DesignParameterOwner {
         } else {
             return Err("record_index, parameter_record_index, and companion_record_index must follow a parameter frame order".into());
         };
-        // A variant byte either ends its scope lane, keeping the variant-less
-        // length, or is followed by one flag byte.
         let modern = matches!(
             (
                 wire.frame_length,
@@ -1123,8 +1063,6 @@ impl DesignParameterOwner {
                 | (99 | 103 | 104, Some(40), Some(0..=1))
                 | (107 | 108, Some(44), Some(0..=1))
         );
-        // The typed-reference spelling widens each of the five reference
-        // fields by forty bytes; one of them precedes the scalar envelope.
         let typed = matches!(
             (
                 wire.frame_length,
@@ -1140,8 +1078,6 @@ impl DesignParameterOwner {
         );
         let legacy = wire.local_ordinal == 0
             && match wire.frame_length {
-                // Class tags are dynamic; the decoder admits these forms by the
-                // owner record's type, so the wire form is its length and lanes.
                 68 => wire.scope_record_index == 0,
                 88 => wire.scope_record_index != 0,
                 _ => false,
@@ -1225,7 +1161,6 @@ pub(crate) struct DesignParameterOwnerWire<T = f64> {
     pub(crate) companion_record_index: u32,
 }
 
-/// Owned payload bound to a Design parameter companion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignCompanionPayload {
     byte_offset: u64,
@@ -1234,7 +1169,6 @@ pub(crate) struct DesignCompanionPayload {
 }
 
 impl DesignCompanionPayload {
-    /// The byte interval a companion owns, with the recipes nested in it.
     #[must_use]
     pub(crate) fn new(byte_offset: u64, byte_length: u64, owned_recipe_ids: Vec<String>) -> Self {
         Self {
@@ -1244,19 +1178,16 @@ impl DesignCompanionPayload {
         }
     }
 
-    /// First byte owned after the fixed companion prefix.
     #[must_use]
     pub(crate) fn byte_offset(&self) -> u64 {
         self.byte_offset
     }
 
-    /// Number of bytes owned before the next sibling Design record.
     #[must_use]
     pub(crate) fn byte_length(&self) -> u64 {
         self.byte_length
     }
 
-    /// Construction recipes contained by the owned payload, in byte order.
     #[must_use]
     pub(crate) fn owned_recipe_ids(&self) -> &[String] {
         &self.owned_recipe_ids
@@ -1301,7 +1232,6 @@ impl Clone for DesignParameterCompanion {
 }
 
 impl DesignParameterCompanion {
-    /// A companion prefix whose owned payload has not been bound.
     #[must_use]
     pub(crate) fn unbound(
         id: String,
@@ -1324,7 +1254,6 @@ impl DesignParameterCompanion {
         }
     }
 
-    /// The same companion with its owned payload bound.
     #[must_use]
     pub(crate) fn bound(self, payload: DesignCompanionPayload) -> Self {
         Self {
@@ -1333,9 +1262,6 @@ impl DesignParameterCompanion {
         }
     }
 
-    /// The same companion with its owned payload ended at the stream offset
-    /// `end`, which lies in the payload. No recipe of the payload starts at or
-    /// after `end`.
     #[must_use]
     pub(crate) fn with_payload_end(mut self, end: u64) -> Self {
         if let Some(payload) = &mut self.payload {
@@ -1346,49 +1272,40 @@ impl DesignParameterCompanion {
         self
     }
 
-    /// Globally unique deterministic identifier for this native record.
     #[must_use]
     pub(crate) fn id(&self) -> &str {
         &self.id
     }
 
-    /// Byte offset of the indexed record header in its Design `BulkStream`.
     #[must_use]
     pub(crate) fn byte_offset(&self) -> u64 {
         self.byte_offset
     }
 
-    /// Source indexed-record identity.
     #[must_use]
     pub(crate) fn record_index(&self) -> u32 {
         self.record_index
     }
 
-    /// Indexed parameter-owner record referenced by this prefix.
     #[must_use]
     pub(crate) fn owner_record_index(&self) -> u32 {
         self.owner_record_index
     }
 
-    /// The creation time of the owner, in microseconds of the Unix epoch.
     #[must_use]
     pub(crate) fn timestamp_micros(&self) -> NonZeroU64 {
         self.timestamp_micros
     }
 
-    /// Byte offset of `timestamp_micros`.
     #[must_use]
     pub(crate) fn timestamp_micros_offset(&self) -> u64 {
         self.timestamp_micros_offset
     }
 
-    /// Start of the owned payload: the timestamp is followed by eight zero
-    /// bytes in both reference spellings of the prefix.
     pub(crate) fn payload_byte_offset(&self) -> Option<u64> {
         self.timestamp_micros_offset.checked_add(16)
     }
 
-    /// Owned payload, when the binding pass reached this companion.
     #[must_use]
     pub(crate) fn payload(&self) -> Option<&DesignCompanionPayload> {
         self.payload.as_ref()

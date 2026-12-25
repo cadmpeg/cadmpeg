@@ -36,12 +36,10 @@ const fn is_construction(arena: Arena) -> bool {
 }
 
 impl<'a> State<'a> {
-    /// The record of the id `id` where the state holds it.
     fn held(&self, id: u32) -> Option<Located<'a>> {
         self.slot(id).map(|slot| self.graph.located(slot))
     }
 
-    /// The records of the state that `located` references, with their ids.
     fn targets(&self, located: Located<'a>) -> impl Iterator<Item = (u32, Located<'a>)> + '_ {
         self.graph
             .targets(located.slot)
@@ -49,20 +47,17 @@ impl<'a> State<'a> {
             .filter_map(|&target| Some((target, self.held(target)?)))
     }
 
-    /// The records of the state that reference `id`, with their ids.
     fn referrers_of(&self, id: u32) -> impl Iterator<Item = (u32, Located<'a>)> + '_ {
         self.referrers(id)
             .filter_map(|referrer| Some((referrer, self.held(referrer)?)))
     }
 
-    /// The edges of the state that reference the vertex `vertex`.
     fn edges_at(&self, vertex: u32) -> impl Iterator<Item = Located<'a>> + '_ {
         self.referrers_of(vertex)
             .map(|(_, located)| located)
             .filter(|located| located.arena == Arena::Edge)
     }
 
-    /// The vertices of the state that `edge` references.
     fn ends(&self, edge: Located<'a>) -> impl Iterator<Item = u32> + '_ {
         self.targets(edge)
             .filter(|(_, located)| located.arena == Arena::Vertex)
@@ -74,9 +69,6 @@ impl<'a> State<'a> {
         self.graph.record_name(id)
     }
 
-    /// The vertices of the state whose comparisons can differ from those of
-    /// the base: the vertices of each edge whose comparisons read a record
-    /// that `applied` replaces, removes or adds, in the base or in the state.
     pub(in crate::validate::design::resolved) fn changed_vertices(
         &self,
         applied: &Applied,
@@ -149,7 +141,6 @@ impl<'a> State<'a> {
         vertices
     }
 
-    /// The vertices of the edges of the state at `vertex`.
     pub(in crate::validate::design::resolved) fn adjacent_vertices(
         &self,
         vertex: &str,
@@ -163,8 +154,6 @@ impl<'a> State<'a> {
             .collect()
     }
 
-    /// The records of the state that the comparisons ending at `vertices`
-    /// read, as a `Topology` with its records in id order.
     pub(in crate::validate::design::resolved) fn compared_topology(
         &self,
         vertices: &BTreeSet<&str>,
@@ -172,9 +161,6 @@ impl<'a> State<'a> {
         let graph = self.graph;
         let mut ids = Marks::new(graph.len());
         let mut geometry: Vec<u32> = Vec::new();
-        // Keeps the geometry `located` references for the closure below, and
-        // adds its references of the arena `follow`, returning those not
-        // added before.
         let read = |ids: &mut Marks,
                     geometry: &mut Vec<u32>,
                     located: Located<'a>,
@@ -237,7 +223,6 @@ impl<'a> State<'a> {
         super::topology(ids.iter().filter_map(|id| self.held(id)))
     }
 
-    /// The number of vertices the state holds.
     pub(in crate::validate::design::resolved) fn vertex_count(&self) -> usize {
         self.vertices
     }

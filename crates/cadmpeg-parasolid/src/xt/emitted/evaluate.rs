@@ -11,12 +11,6 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::units::FinitePoint3;
 
-/// The point of a curve carrier at `parameter`, or `None` where the evaluator
-/// has no finite value.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn curve_point(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
@@ -43,12 +37,6 @@ pub(crate) fn curve_tangent(
     )?)
 }
 
-/// A pcurve carrier's surface parameters at `parameter`, absent where the
-/// carrier states none or the evaluation leaves the finite range.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn pcurve_uv(
     ctx: &DecodeContext<'_>,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
@@ -59,12 +47,6 @@ pub(crate) fn pcurve_uv(
     )?)
 }
 
-/// The point of one B-spline curve at `parameter`, or `None` where the
-/// evaluator has no finite value.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn nurbs_curve_point(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -75,12 +57,6 @@ pub(crate) fn nurbs_curve_point(
     )?)
 }
 
-/// The point of one B-spline surface at `(u, v)`, or `None` where the
-/// evaluator has no finite value.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn nurbs_surface_point(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -92,11 +68,6 @@ pub(crate) fn nurbs_surface_point(
     )?)
 }
 
-/// The parameters of the point of one B-spline surface nearest `point`, from
-/// `seed` when one is supplied.
-///
-/// # Errors
-///
 fn surface_inverse_key(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     point: cadmpeg_ir::math::Point3,
@@ -130,14 +101,6 @@ pub fn nurbs_surface_parameter_near_point(
     )
 }
 
-/// The parameters [`nurbs_surface_parameter_near_point`] gives for `point`
-/// and the point [`nurbs_surface_point`] gives there. Where the decode on
-/// this thread holds an inverse cache, both are cached together without
-/// discarding the evaluated point.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn nurbs_surface_parameter_and_point_near_point(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -175,11 +138,8 @@ pub fn nurbs_surface_partials(
     )?)
 }
 
-/// Local second-order Newton step limit for seeded NURBS surface foot
-/// projection.
 // resource-cap: MAX_LOCAL_FOOT_STEPS = 4
 const MAX_LOCAL_FOOT_STEPS: usize = 16;
-/// Model-space step tolerance for seeded NURBS surface foot convergence, mm.
 const LOCAL_FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-13;
 /// Squared residual-to-tangent-scale ratio above which seeded NURBS surface
 /// foot projection switches to Hessian steps.
@@ -261,9 +221,6 @@ pub(super) fn local_nurbs_surface_foot(
                 Some(second.map(cadmpeg_ir::units::FiniteVector3::get)),
             )));
         }
-        // Recover exact second partials when the fast Hessian rejects on an
-        // off-surface or stalled step so strongly curved blends do not drop to
-        // Gauss-Newton and trigger global nearest-point search.
         let Some(exact) = cadmpeg_ir::eval::finite_or_refusal(
             cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(
                 ctx, nurbs, uv.0, uv.1, span_hint,
@@ -389,8 +346,6 @@ pub(super) fn local_nurbs_surface_foot(
         if !(step_u.is_finite() && step_v.is_finite()) {
             return Ok(None);
         }
-        // If a non-periodic coordinate is already on a domain wall and wants to
-        // step outside, solve the 1D step along the remaining free axis.
         let clamped_u = !nurbs.u_periodic()
             && ((uv.0 <= u_start && step_u < 0.0) || (uv.0 >= u_end && step_u > 0.0));
         let clamped_v = !nurbs.v_periodic()
@@ -447,12 +402,6 @@ pub(super) fn local_nurbs_surface_foot(
     Ok(None)
 }
 
-/// [`nurbs_surface_foot_seeded`] reusing and updating a caller-supplied
-/// NURBS span hint.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn nurbs_surface_foot_seeded_hinted(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
@@ -733,8 +682,6 @@ fn analytic_first_partials(
             let reference = *torus.frame().reference().as_raw();
             let transverse = axis.cross(reference);
             let minor = torus.minor_radius().get();
-            // A reversed parameter frame turns the azimuth by `π` and
-            // reflects the latitude, as `analytic_surface_parameters` reads.
             let (u, v, direction) = if torus.parameter_frame_reversed() {
                 (u + std::f64::consts::PI, std::f64::consts::PI - v, -1.0)
             } else {
@@ -768,10 +715,8 @@ fn analytic_first_partials(
     })
 }
 
-/// Steps of the nearest-point solve on an analytic surface.
 // resource-cap: MAX_FOOT_STEPS = 4
 const MAX_FOOT_STEPS: usize = 16;
-/// Model-space step at which the nearest-point solve has converged.
 const FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-12;
 /// Step, relative to the point's largest coordinate, at which a plain
 /// floating-point solve has reached rounding.
@@ -852,7 +797,6 @@ fn is_orthonormal(
 }
 
 impl HoistedFoot {
-    /// Precompute invariant surface frame data for repeated nearest-point queries.
     #[must_use]
     pub(crate) fn new(surface: &cadmpeg_ir::geometry::SurfaceGeometry) -> Option<Self> {
         use cadmpeg_ir::geometry::SolvedSurfaceGeometry as S;
@@ -1554,12 +1498,6 @@ pub(crate) fn rounding_scale(point: cadmpeg_ir::math::Point3) -> f64 {
     ROUNDING_RELATIVE * point.x.abs().max(point.y.abs()).max(point.z.abs())
 }
 
-/// The point of a surface carrier at `(u, v)`, or `None` where the evaluator
-/// has no finite value.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn surface_point(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
@@ -1571,12 +1509,6 @@ pub(crate) fn surface_point(
     )?)
 }
 
-/// The point of a solved surface at `(u, v)`, or `None` where the evaluator
-/// has no finite value.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn solved_surface_point(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,

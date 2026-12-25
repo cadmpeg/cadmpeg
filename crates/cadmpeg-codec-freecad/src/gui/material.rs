@@ -15,7 +15,6 @@ use super::push_gui_appearance_loss;
 use crate::loss::FreecadLossCode;
 use crate::native::ValueRecord;
 
-/// The attributes of one `PropertyMaterial` element of a view provider.
 pub(super) struct MaterialElement<'a> {
     attributes: BTreeMap<&'a str, &'a str>,
     requires_alpha_conversion: bool,
@@ -54,15 +53,10 @@ impl<'a> MaterialElement<'a> {
             .map(|value| convert_packed_alpha(value, self.requires_alpha_conversion))
     }
 
-    /// The packed diffuse color.
     fn diffuse(&self) -> Option<u32> {
         self.packed("diffuseColor")
     }
 
-    /// The diffuse color with the opacity that `transparency` states, and
-    /// opaque where the material stores none. The low byte of the packed color
-    /// states no opacity. An error is a transparency that does not read or is
-    /// outside its domain.
     pub(super) fn base_color(&self) -> Result<Option<Color>, CodecError> {
         let Some(packed) = self.diffuse() else {
             return Ok(None);
@@ -76,7 +70,6 @@ impl<'a> MaterialElement<'a> {
         decode_color(packed, Some(transparency)).map(Some)
     }
 
-    /// The scalars and the packed colors other than the diffuse color.
     pub(super) fn properties(&self) -> BTreeMap<NonBlankString, FiniteReal> {
         let scalars = [
             ("shininess", cadmpeg_core::nonblank_literal!("shininess")),
@@ -111,14 +104,12 @@ impl<'a> MaterialElement<'a> {
         scalars.chain(colors).collect()
     }
 
-    /// The stored material identity; an empty one states none.
     pub(super) fn uuid(&self) -> Option<String> {
         self.attribute("uuid")
             .filter(|uuid| !uuid.is_empty())
             .map(str::to_owned)
     }
 
-    /// Whether the element stores an image or an image path.
     pub(super) fn has_image(&self) -> bool {
         ["image", "imagePath"]
             .iter()
@@ -126,9 +117,6 @@ impl<'a> MaterialElement<'a> {
     }
 }
 
-/// The color of a provider's lines or points: `color`, or, where the provider
-/// stores no such property, the diffuse color of `material`. A refused
-/// transparency of the material is a loss, and the color is then opaque.
 pub(super) fn primitive_color(
     values: &HashMap<&str, roxmltree::Node<'_, '_>>,
     provider_name: &str,
@@ -166,8 +154,6 @@ pub(super) fn primitive_color(
     })
 }
 
-/// Reports the images of `count` materials of one property, which stay in the
-/// native property and its side entry.
 pub(super) fn charge_images(
     losses: &mut Vec<LossNote>,
     provider_name: &str,

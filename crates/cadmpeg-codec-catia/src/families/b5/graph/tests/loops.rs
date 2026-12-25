@@ -721,7 +721,6 @@ fn surface_alias_chain_and_offset_support_chain_memoize_each_record() {
             }
         })
         .collect::<Vec<_>>();
-    // A second disjoint cycle must not block the chain or loop.
     records.push(B5Record {
         offset: 0,
         family: 0xb5,
@@ -857,7 +856,7 @@ fn targeted_surface_resolution_follows_a_supported_surface_to_a_rolling_ball_car
         .get_mut(&10)
         .and_then(Option::as_mut)
         .expect("construction");
-    record.payload[16] = 0x05; // Cylinder selector contradicts the rolling-ball carrier.
+    record.payload[16] = 0x05;
     assert_eq!(
         resolve_targeted_surface(10, &records, &HashMap::new(), &HashMap::new(), &rolling),
         None
@@ -932,7 +931,6 @@ fn targeted_surface_resolution_stops_a_deep_offset_chain_at_its_own_bound() {
             let next = (object_id + 1).to_le_bytes();
             let mut payload = vec![0x82, 0x18, next[0], next[1], 0x18, next[0], next[1]];
             payload.extend_from_slice(&(-0.5f64).to_le_bytes());
-            // A cylinder carrier and the four parameter bounds.
             payload.push(0x05);
             for bound in [0.0f64, 1.0, 0.0, 1.0] {
                 payload.extend_from_slice(&bound.to_le_bytes());
@@ -1648,8 +1646,6 @@ fn face_reference_slots_after_the_carrier_require_loops() {
     assert!(parse_face(&record, &loops, &surfaces, &mut HashMap::new(), &aliases).is_none());
 }
 
-/// A plane chamfer over `carrier`. Its supports and pcurves are absent, so the
-/// construction is refused and only the surface is taken.
 fn plane_chamfer(object_id: u32, carrier: u32) -> B5Record {
     let mut payload = vec![0x85];
     for reference in [carrier, 6, 7, 8, 9] {

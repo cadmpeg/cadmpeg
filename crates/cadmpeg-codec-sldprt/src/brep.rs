@@ -17,14 +17,9 @@ mod xt_loss;
 pub(crate) mod feature_source;
 pub(crate) mod site;
 
-/// The native persistent identity shared by B-rep face attributes and display
-/// tessellation references.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PersistentFaceIdentity {
-    /// Native history-feature object identifier.
     pub(crate) feature_source_id: feature_source::FeatureSourceId,
-    /// Face identity local to the producing feature.
     pub(crate) local_id: u32,
-    /// Optional signed path fields stored as their native u32 bit patterns.
     pub(crate) trailing_fields: Vec<u32>,
 }

@@ -5,7 +5,6 @@ use super::{neutral_unit, read, CellContent, CellKind};
 
 const EPS_RELATIVE_VALUE: f64 = 1.0e-12;
 
-/// The kind, number, and neutral text of a value content.
 fn value(content: &str) -> (Option<Quantity>, Option<String>, f64, Option<String>) {
     let CellContent::Value(value) = read(content) else {
         panic!("{content:?} is no value");
