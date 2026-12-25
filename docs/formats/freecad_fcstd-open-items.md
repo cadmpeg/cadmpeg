@@ -15,17 +15,15 @@ When an item is resolved, delete it in the same change that writes the answer in
 the specification. Do not keep a Resolved part. Neutral projection limits are
 listed in [the coverage document](freecad_fcstd-coverage.md).
 
-## TD-03. Arc sweep and center-line adjustment
+## TD-03. Cosmetic arcs with `Source` 1
 
-**Question.** How do the cosmetic arc sweep fields and the center-line shift, rotation, extension,
-and flip fields give the stored curve?
+**Question.** Does the Y of an arc record with `Source` 1 run up or down?
 
-**Known.** Arc records contain a center, a radius, end points, angles, `Clockwise`, and `Large`.
-Center-line records contain branch geometry and the `HShift`, `VShift`, `Rotate`, `Extend`, and
-`Flip` fields.
+**Known.** The arc records of `techdraw-cosmetic.FCStd` have `Source` 0, and their Y runs up. The Y of
+its line and circle records, which have `Source` 1, runs down. The decoder keeps an arc record with
+another `Source` native, with a loss.
 
-**Need.** Nonempty arc and center-line records whose sweep and adjustment values are set
-independently.
+**Need.** A saved view with an arc record that has `Source` 1 and is not symmetric about the X axis.
 
 ## TD-4799. Line formats and cosmetic vertices of a view
 
@@ -33,8 +31,9 @@ independently.
 `Weight` or a vertex `Size` state, what frame and scale do a cosmetic vertex's `Point` and
 `PermaPoint` have, and which projected edge does a `GeomFormat` `GeomIndex` name?
 
-**Known.** The specification gives the grammar of the records. Each view of the committed files stores
-the four lists empty. The decoder states the fields as options of the view, without these meanings,
+**Known.** The specification gives the grammar of the records. `techdraw-cosmetic.FCStd` has cosmetic
+edges and center lines of one style, weight, and color; no committed file has a cosmetic vertex or
+a geometry format. The decoder states the fields as options of the view, without these meanings,
 and charges one loss for each cosmetic vertex and each geometry format.
 
 **Need.** A saved view with cosmetic vertices, cosmetic edges, and center lines of two styles, weights,
@@ -446,3 +445,17 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 **Conflict.** None.
 
 **Note.** An unfolded wall outside the known form remains native and emits `fcstd/feature.sheet-metal-wall-not-transferred`. A refold outside it remains native and emits `fcstd/feature.sheet-metal-not-transferred`.
+
+---
+
+## DO-01. Draft curves with trimmed corners, subdivisions, or another parameterization
+
+**Question.** How do `FilletRadius`, `ChamferSize`, and `Subdivisions` change a Draft wire, polygon, or rectangle, how do `Rows` and `Columns` divide a rectangle, and which knots does a `Parameterization` other than 1 give a Draft B-spline?
+
+**Known.** `draft_objects.FCStd` stores a wire, a rectangle, a circle, an arc, a polygon of each `DrawMode`, a B-spline, and a point, with `FilletRadius`, `ChamferSize`, and `Subdivisions` 0, `Rows` and `Columns` 1, and `Parameterization` 1. The rules for these values are in the format document.
+
+**Need.** Saved Draft objects of each class with each of these values changed on its own, a closed B-spline, and a wire with `Base` and `Tool`.
+
+**Conflict.** None.
+
+**Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`.
