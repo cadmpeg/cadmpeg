@@ -15,7 +15,7 @@ use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, LimitOffset, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::{Picked, SetSelection};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -62,6 +62,12 @@ pub(super) struct Losses {
     overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
+    /// The extrudes along a named direction whose side the profile normal
+    /// does not give.
+    direction_side: Vec<FeatureId>,
+    /// The extrudes along a named direction that start at a plane whose
+    /// offset is stored along the profile normal.
+    start_normal: Vec<FeatureId>,
     /// The cuts whose side the solid sets against the side their record
     /// states, with what of the solid shows it and the witness it overrules.
     entered: Vec<(String, &'static str, &'static str)>,
@@ -157,6 +163,26 @@ impl Losses {
                 "Cut {cut} travels as {shown} shows, against the side its {witness} states."
             ))
         }));
+        if !self.direction_side.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignExtrudeDirectionSideAssumed.note(format!(
+                    "{} extrudes along a named direction have no profile normal that gives their \
+                 side: {}. Assumed: they travel along the vector of the reference, or against it \
+                 where their reversal word is 1.",
+                    self.direction_side.len(),
+                    listed(self.direction_side.iter().map(|id| id.as_str().to_owned())),
+                )),
+            );
+        }
+        if !self.start_normal.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeStartOffsetNormal.note(format!(
+                "{} extrudes along a named direction start at a plane whose offset is stored \
+                 along the profile normal: {}. Their origins state that length as the offset \
+                 along the direction.",
+                self.start_normal.len(),
+                listed(self.start_normal.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
         if !self.reversal_assumed.is_empty() {
             notes.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
                 "{} extrusion(s) travel against the profile normal on the reversal flag their \
@@ -400,7 +426,16 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             }
         }
     } else if let Some(against) = cut
-        .then(|| reader.cut_side(sketch.as_ref(), spec, stored, &span))
+        .then(|| {
+            let outside = spec.is_some_and(|spec| spec.outside);
+            let drafted = sketch
+                .as_ref()
+                .and_then(|sketch| reader.drafted_side(sketch, &span, outside));
+            if drafted.is_some() {
+                reader.inferred("definition.operation.value.direction");
+            }
+            drafted.or_else(|| reader.cut_side(sketch.as_ref(), spec, stored, &span))
+        })
         .flatten()
     {
         Some(ExtrudeDirection::ProfileNormal {
@@ -424,9 +459,21 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
         reader.direction(claim, stored.is_some(), stated, swept.as_ref())
     };
+    // The start offset takes its side from the travel along the profile normal.
+    let side = direction.clone();
+    let direction = match spec.filter(|_| !record.properties.contains_key("Direction")) {
+        Some(spec) => reader.named_direction(spec, sketch.as_ref(), direction),
+        None => direction,
+    };
     let origin = match spec.and_then(|spec| spec.start) {
         Some(StartCondition::Offset) => {
-            spec.and_then(|spec| reader.start_offset(spec, sketch.as_ref(), direction.as_ref()))
+            let origin =
+                spec.and_then(|spec| reader.start_offset(spec, sketch.as_ref(), side.as_ref()));
+            if origin.is_some() && side != direction {
+                let feature = reader.feature.id.clone();
+                reader.out.extrudes.start_normal.push(feature);
+            }
+            origin
         }
         Some(StartCondition::Unresolved) => spec.and_then(|spec| reader.start(spec)),
         Some(StartCondition::ProfilePlane) => Some(ExtrudeOrigin::ProfilePlane),
@@ -460,6 +507,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         .and_then(|(sketch, direction)| reader.first_travel(sketch, direction));
     reader.offset_limits(&mut span, travel, &mut native_options);
     let drafted = record.parameters.contains_key("D3") && !depth_is_sole;
+    let second_drafted = matches!(&span, Span::Between { start, .. } if **start != Limit::AtOrigin)
+        && reader.draft_angle("D4").is_some();
     // The walls that a cut leaves bound the removed volume, and a cut outside its profile leaves
     // the volume that the profile sweeps.
     let adds_volume = match op {
@@ -470,9 +519,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         _ => None,
     };
     let draft = adds_volume
-        .filter(|_| drafted)
+        .filter(|_| drafted || second_drafted)
         .and_then(|adds| reader.draft(&span, sketch.as_ref(), direction.as_ref(), adds));
-    if draft.is_none() {
+    // Whether an angle is kept without the side to which it leans.
+    let mut senseless = false;
+    if draft.as_ref().is_none_or(|draft| draft.end.is_none()) {
         if drafted {
             reader.unread("the draft of an extrude");
         }
@@ -481,9 +532,23 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                 cadmpeg_ir::codec_name!("sldprt:draft_angle"),
                 NativeOption::Angle(value),
             );
-            let feature = reader.feature.id.clone();
-            reader.out.extrudes.draft_sense.push(feature);
+            senseless = true;
         }
+    }
+    // The draft of the second direction.
+    if draft.as_ref().is_none_or(|draft| draft.start.is_none()) {
+        if let Some(value) = reader.named_size("D4", &ANGLE, Angle::new) {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("sldprt:second_draft_angle"),
+                NativeOption::Angle(value),
+            );
+            reader.unread("the draft of an extrude");
+            senseless = true;
+        }
+    }
+    if senseless {
+        let feature = reader.feature.id.clone();
+        reader.out.extrudes.draft_sense.push(feature);
     }
     FeatureOperation::Extrude(Box::new(Extrude {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
@@ -504,6 +569,10 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
 /// The largest departure from `1` of the cosine between a stored travel and
 /// the profile normal, or its negative, where the travel lies on that line.
 const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
+
+/// The largest cosine between a named direction and the profile normal where
+/// the normal does not give the side of the direction.
+const EPS_NAMED_DIRECTION_SIDE: f64 = 1.0e-6;
 
 /// The clause of an extrude whose start is unread.
 const STARTS_AT: &str = "where an extrude starts";
@@ -528,10 +597,13 @@ impl Reader<'_> {
             self.unread(STARTS_AT);
             return None;
         };
-        let travel = spec.travel.or_else(|| {
+        // A stored travel along a named direction is not along the normal.
+        let travel = spec.travel.filter(|_| spec.direction.is_none());
+        let travel = travel.or_else(|| {
             sketch
                 .zip(direction)
                 .and_then(|(sketch, direction)| self.first_travel(sketch, direction))
+                .map(|travel| (*travel.as_raw()).into())
         });
         let along = offset.span.zip(travel).and_then(|(span, travel)| {
             let cosine = span[0] * travel[0] + span[1] * travel[1] + span[2] * travel[2];
@@ -551,11 +623,10 @@ impl Reader<'_> {
             self.unread(STARTS_AT);
             return None;
         };
-        let distance = match distance {
-            distance if along => distance,
-            Dimension::Literal(value) => Dimension::Literal(Length::new(-value.get())?),
-            Dimension::Parameter(parameter) => Dimension::Negated(parameter),
-            Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+        let distance = if along {
+            distance
+        } else {
+            distance.opposite(Length::negated)
         };
         Some(ExtrudeOrigin::Offset(distance))
     }
@@ -597,7 +668,7 @@ impl Reader<'_> {
     fn offset_limits(
         &mut self,
         span: &mut Span<Length>,
-        travel: Option<[f64; 3]>,
+        travel: Option<UnitVector3>,
         native_options: &mut NativeOptions,
     ) {
         let Span::Between { start, end } = span else {
@@ -612,11 +683,7 @@ impl Reader<'_> {
             let read = self.context.read;
             let points = name.map_or_else(Vec::new, |name| read.measured(self.record, name));
             let shown = travel.zip(name).and_then(|(travel, name)| {
-                let travel = if side == 0 {
-                    travel
-                } else {
-                    travel.map(|part| -part)
-                };
+                let travel = if side == 0 { travel } else { travel.negated() };
                 if !points.is_empty() {
                     return offset_witness::measured(&points, travel);
                 }
@@ -630,18 +697,17 @@ impl Reader<'_> {
                 // The solid shows the side, not the record.
                 self.inferred("definition.operation.value.span");
             }
-            let signed = shown.and_then(|shown| {
-                let signed = match distance.clone() {
-                    distance if shown.beyond => distance,
-                    Dimension::Literal(value) => Dimension::Literal(Length::new(-value.get())?),
-                    Dimension::Parameter(parameter) => Dimension::Negated(parameter),
-                    Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+            let signed = shown.map(|shown| {
+                let signed = if shown.beyond {
+                    distance.clone()
+                } else {
+                    distance.clone().opposite(Length::negated)
                 };
-                Some(if shown.translated {
+                if shown.translated {
                     LimitOffset::Translated(signed)
                 } else {
                     LimitOffset::Distance(signed)
-                })
+                }
             });
             match (&mut **limit, signed) {
                 (Limit::ToGeometry { offset, .. }, Some(signed)) => {
@@ -670,9 +736,10 @@ impl Reader<'_> {
         })
     }
 
-    /// The draft `D3` of an extrude of one direction, whose sense the solid
-    /// shows. `adds` states that the volume that the extrude sweeps is that of
-    /// its material.
+    /// The draft of an extrude, whose sense the solid shows: `D3` for the first
+    /// direction or both sides of a symmetric extent, and `D4` for the second
+    /// direction. `adds` states that the volume that the extrude sweeps is that
+    /// of its material.
     fn draft(
         &mut self,
         span: &Span<Length>,
@@ -680,53 +747,150 @@ impl Reader<'_> {
         direction: Option<&ExtrudeDirection>,
         adds: bool,
     ) -> Option<ExtrudeDraft> {
-        let Span::Between { start, .. } = span else {
-            return None;
+        let travel = self.first_travel(sketch?, direction?)?;
+        let one_way = matches!(span, Span::Between { start, .. } if **start == Limit::AtOrigin);
+        let (end, start) = if one_way {
+            let radians = self.draft_angle("D3")?;
+            let narrows = super::draft_witness::narrows(self, travel, radians, adds)?;
+            (self.draft_side("D3", narrows), None)
+        } else {
+            let symmetric = matches!(span, Span::Symmetric { .. });
+            let [first, second] = self.side_drafts(sketch?, travel, symmetric, adds)?;
+            if symmetric && first != second {
+                return None;
+            }
+            let first = first.and_then(|narrows| self.draft_side("D3", narrows));
+            let second = second.filter(|_| !symmetric);
+            let second = second.and_then(|narrows| self.draft_side("D4", narrows));
+            (first, second)
         };
-        if **start != Limit::AtOrigin {
+        if end.is_none() && start.is_none() {
             return None;
         }
-        let travel = self.first_travel(sketch?, direction?)?;
-        let angle = self.named_size("D3", &ANGLE, Angle::new)?;
-        let Value(read) = self.value("D3", &ANGLE, Angle::new)?;
-        let radians = read
-            .or_else(|| parse_angle_rad(&self.record.parameters["D3"]))?
-            .get();
-        let narrows = super::draft_witness::narrows(self, travel, radians, adds)?;
         self.inferred("definition.operation.value.draft");
-        let end = match angle {
-            angle if narrows => angle,
-            Dimension::Literal(value) => Dimension::Literal(Angle::new(-value.get())?),
-            Dimension::Parameter(parameter) => Dimension::Negated(parameter),
-            Dimension::Negated(parameter) => Dimension::Parameter(parameter),
-        };
         Some(ExtrudeDraft {
-            end: Some(end),
-            start: None,
+            end,
+            start,
             neutral: None,
             holes: None,
         })
     }
 
+    /// The draft angle `name` in radians.
+    fn draft_angle(&self, name: &str) -> Option<f64> {
+        let Value(read) = self.value(name, &ANGLE, Angle::new)?;
+        let radians = read.or_else(|| parse_angle_rad(self.record.parameters.get(name)?))?;
+        Some(radians.get())
+    }
+
+    /// The draft `name` of one side, negated where that side does not narrow.
+    fn draft_side(&mut self, name: &str, narrows: bool) -> Option<Dimension<Angle>> {
+        let angle = self.named_size(name, &ANGLE, Angle::new)?;
+        Some(if narrows {
+            angle
+        } else {
+            angle.opposite(Angle::negated)
+        })
+    }
+
+    /// Whether the draft of each side of an extrude of the profile `sketch`
+    /// that runs both ways from its plane, first along `travel`, narrows it.
+    /// The draft `D3` is that of both sides of a `symmetric` extent.
+    fn side_drafts(
+        &self,
+        sketch: &SketchId,
+        travel: UnitVector3,
+        symmetric: bool,
+        adds: bool,
+    ) -> Option<[Option<bool>; 2]> {
+        let (origin, _, _) = self.context.stored.get(sketch)?.frame?;
+        let first = self.draft_angle("D3");
+        let second = if symmetric {
+            first
+        } else {
+            self.draft_angle("D4")
+        };
+        let leans = super::draft_witness::leans_by_side(self, origin.get(), travel)?;
+        super::draft_witness::narrow_sides(&leans, [first, second], adds)
+    }
+
+    /// Whether the first direction of a cut of the profile `sketch` that runs
+    /// both ways travels against the profile normal, where its drafts `D3` and
+    /// `D4` fit the walls of the solid for one side alone.
+    fn drafted_side(&self, sketch: &SketchId, span: &Span<Length>, adds: bool) -> Option<bool> {
+        if !matches!(span, Span::Between { start, .. } if **start != Limit::AtOrigin) {
+            return None;
+        }
+        let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
+        let normal = UnitVector3::normalized(normal.get())?;
+        let fits = |travel| {
+            let drafts = self.side_drafts(sketch, travel, false, adds);
+            drafts.is_some_and(|sides| sides.iter().any(Option::is_some))
+        };
+        match (fits(normal), fits(normal.negated())) {
+            (true, false) => Some(false),
+            (false, true) => Some(true),
+            _ => None,
+        }
+    }
+
     /// The unit travel of the first direction of an extrude of the profile
     /// `sketch` with `direction`, in model coordinates.
-    fn first_travel(&self, sketch: &SketchId, direction: &ExtrudeDirection) -> Option<[f64; 3]> {
+    fn first_travel(&self, sketch: &SketchId, direction: &ExtrudeDirection) -> Option<UnitVector3> {
         match direction {
             ExtrudeDirection::ProfileNormal { reversed } => {
-                let sense = match reversed {
-                    None | Some(Dimension::Literal(false)) => 1.0,
-                    Some(Dimension::Literal(true)) => -1.0,
-                    Some(_) => return None,
-                };
                 let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
-                let normal = normal.get();
-                Some([sense * normal.x, sense * normal.y, sense * normal.z])
+                let normal = UnitVector3::normalized(normal.get())?;
+                match reversed {
+                    None | Some(Dimension::Literal(false)) => Some(normal),
+                    Some(Dimension::Literal(true)) => Some(normal.negated()),
+                    Some(_) => None,
+                }
             }
-            ExtrudeDirection::Along { direction, .. } => {
-                let direction = cadmpeg_ir::math::Vector3::from(direction.resolved?);
-                Some([direction.x, direction.y, direction.z])
-            }
+            ExtrudeDirection::Along { direction, .. } => direction.resolved,
         }
+    }
+
+    /// The direction of an extrude of the profile `sketch`, whose side of the
+    /// profile normal is that of `side`: along the face normal or the line
+    /// that `spec` names, else `side`. A named direction on the line of the
+    /// profile normal is that normal.
+    fn named_direction(
+        &mut self,
+        spec: &EndSpec,
+        sketch: Option<&SketchId>,
+        side: Option<ExtrudeDirection>,
+    ) -> Option<ExtrudeDirection> {
+        let Some(named) = spec.direction else {
+            return side;
+        };
+        let travel = side
+            .as_ref()
+            .zip(sketch)
+            .and_then(|(side, sketch)| self.first_travel(sketch, side));
+        let cosine = travel.map(|travel| {
+            let [x, y, z] = named;
+            cadmpeg_ir::math::Vector3::new(x, y, z).dot(*travel.as_raw())
+        });
+        let against = match cosine {
+            Some(cosine) if cosine.abs() >= 1.0 - EPS_STORED_TRAVEL_ALIGNMENT => return side,
+            Some(cosine) if cosine.abs() > EPS_NAMED_DIRECTION_SIDE => cosine < 0.0,
+            None if side.is_none() => return None,
+            _ => {
+                let feature = self.feature.id.clone();
+                self.out.extrudes.direction_side.push(feature);
+                spec.reversed == Some(true)
+            }
+        };
+        let [x, y, z] = named.map(|value| if against { -value } else { value });
+        let Some(direction) = UnitVector3::normalized(Vector3::new(x, y, z)) else {
+            self.unread("the direction of an extrude");
+            return None;
+        };
+        Some(ExtrudeDirection::Along {
+            direction: Box::new(super::datum::resolved(direction)),
+            lengths_along_normal: None,
+        })
     }
 
     /// Whether the stored `travel` of the first direction lies against the

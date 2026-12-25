@@ -17,9 +17,9 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
 };
 use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, Face, FaceUse};
-use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
+use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
 
-use super::sketch::{pick, selection};
+use super::sketch::selection;
 
 #[cfg(test)]
 mod tests;
@@ -219,7 +219,7 @@ pub(crate) fn taken(
     arrangement: &Arrangement,
     picks: impl Iterator<Item = PickTarget>,
 ) -> Option<Vec<BTreeSet<usize>>> {
-    let picks = selection(picks.map(pick).collect()).ok()?;
+    let picks = selection(picks.map(Picked::new).collect()).ok()?;
     arrangement.taken(&picks).ok()
 }
 

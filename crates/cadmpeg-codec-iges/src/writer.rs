@@ -165,14 +165,15 @@ mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
 mod placement;
+mod pole_edges;
 mod rational_support;
 mod shell_groups;
 mod source_global;
 mod subset_carriers;
 pub(crate) mod target;
 mod turn_cut;
-mod unbounded_uses;
 mod unjoined;
+mod unwritable_uses;
 
 fn body(
     bytes: Vec<u8>,
@@ -724,23 +725,38 @@ fn synthesize(
     }
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
     let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
-    let covered = covered_uses::covered_pcurve_uses(resolved.as_ref());
+    let (poles, pole_losses) =
+        pole_edges::pole_edges_as_vertex_uses(ctx, resolved.as_ref()).map_err(CodecError::from)?;
+    let brep = has_brep_topology(poles.as_ref());
+    let bounded =
+        unwritable_uses::bound_or_omit_uses(ctx, poles.as_ref(), brep).map_err(CodecError::from)?;
+    let covered = covered_uses::covered_pcurve_uses(bounded.ir.as_ref());
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
-    let brep = has_brep_topology(covered.as_ref());
+    let formed = unwritable_uses::omit_formless_uses(covered.as_ref(), brep);
+    let covered = formed.ir;
     let dissimilar = placement::dissimilar_supports(covered.as_ref());
     let signed = signed_supports(covered.as_ref());
     let admitted =
         |surface: &str| !brep || dissimilar.contains(surface) || signed.contains(surface);
     let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
+    let without_pcurve = stated
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.pcurves.is_empty())
+        .map(|coedge| &coedge.id)
+        .collect::<BTreeSet<_>>();
+    let unwritable_losses = bounded
+        .losses
+        .into_iter()
+        .chain(formed.losses)
+        .filter(|(coedge, _)| without_pcurve.contains(coedge))
+        .map(|(_, loss)| loss)
+        .collect::<Vec<_>>();
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
-    let (bounded, unbounded_losses) = if brep {
-        unbounded_uses::bound_or_omit_uses(restated.as_ref())
-    } else {
-        (Cow::Borrowed(restated.as_ref()), Vec::new())
-    };
-    let (placed, placement_losses) = placement::placed_bodies(ctx, bounded.as_ref())?;
+    let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
     let forward = exact::forward_normals(placed.as_ref());
     let oriented = if brep {
         Cow::Borrowed(forward.as_ref())
@@ -760,7 +776,8 @@ fn synthesize(
             .map(|message| IgesLossCode::WriterPcurveOmitted.note(message)),
     );
     losses.extend(omitted_pcurves);
-    losses.extend(unbounded_losses);
+    losses.extend(pole_losses);
+    losses.extend(unwritable_losses);
     losses.extend(placement_losses);
     losses.extend(unbounded_analytic);
     losses.extend(procedural_reduction_losses(&index)?);
@@ -1546,8 +1563,17 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     shell_face_counts.values().any(|count| *count > 1)
 }
 
-fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote>, CodecError> {
+/// How many carriers the text of one failure names.
+const NAMED_CARRIERS: usize = 3;
+
+/// Charges for the constructions that are written as their solved carriers. A
+/// failure names every carrier that has no geometry the writer encodes, and in
+/// place of a curve that native surfaces restate, those surfaces.
+fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote>, Unwritten> {
     let ir = index.ir;
+    let mut unsolved = BTreeSet::<&str>::new();
+    let mut unsolved_curves = BTreeSet::<&str>::new();
+    let mut native_surfaces = Vec::new();
     let mut surface_count = 0;
     for procedural in &ir.geometry.procedural_surfaces {
         if matches!(
@@ -1576,6 +1602,7 @@ fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote
             &procedural.id,
             procedural.definition(),
         ) {
+            native_surfaces.push(surface);
             continue;
         }
         surface_count += 1;
@@ -1590,10 +1617,7 @@ fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote
                     | SolvedSurfaceGeometry::Torus(_)
             )
         ) {
-            return Err(CodecError::NotImplemented(format!(
-                "IGES procedural surface {} has no writable solved carrier",
-                procedural.id
-            )));
+            unsolved.insert(owner.as_str());
         }
     }
     for procedural in &ir.geometry.procedural_curves {
@@ -1612,10 +1636,14 @@ fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote
                 procedural.id, owner
             ))
         })?;
-        let geometry = flatten_curve(solved_curve(curve)?)?;
+        let geometry = match solved_curve(curve).and_then(flatten_curve) {
+            Ok(geometry) => Some(geometry),
+            Err(error) if degrade::ends_the_write(&error) => return Err(error.into()),
+            Err(_) => None,
+        };
         if !matches!(
             geometry,
-            CurveGeometry::Solved(
+            Some(CurveGeometry::Solved(
                 SolvedCurveGeometry::Line(_)
                     | SolvedCurveGeometry::Circle(_)
                     | SolvedCurveGeometry::Ellipse(_)
@@ -1623,13 +1651,18 @@ fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote
                     | SolvedCurveGeometry::Hyperbola(_)
                     | SolvedCurveGeometry::Nurbs(_)
                     | SolvedCurveGeometry::Polyline(_)
-            )
+            ))
         ) {
-            return Err(CodecError::NotImplemented(format!(
-                "IGES procedural curve {} has no writable solved carrier",
-                procedural.id
-            )));
+            unsolved_curves.insert(owner.as_str());
         }
+    }
+    if !unsolved.is_empty() || !unsolved_curves.is_empty() {
+        return Err(unsolved_carriers(
+            ir,
+            unsolved,
+            unsolved_curves,
+            &native_surfaces,
+        ));
     }
     let curve_count = ir.geometry.procedural_curves.len();
     if surface_count == 0 && curve_count == 0 {
@@ -1638,6 +1671,61 @@ fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote
     Ok(vec![IgesLossCode::ProceduralReduced.note(format!(
         "{surface_count} procedural surface definition(s) and {curve_count} procedural curve definition(s) were reduced to writable solved carriers"
     ))])
+}
+
+/// The failure of a document whose construction carriers `surfaces` and
+/// `curves` have no geometry the writer encodes. A curve that a surface of
+/// `native` restates fails with that surface.
+fn unsolved_carriers(
+    ir: &CadIr,
+    surfaces: BTreeSet<&str>,
+    curves: BTreeSet<&str>,
+    native: &[&Surface],
+) -> Unwritten {
+    let carriers = surfaces.iter().chain(&curves).copied().collect::<Vec<_>>();
+    let mut text = carriers
+        .iter()
+        .take(NAMED_CARRIERS)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if let Some(more @ 1..) = carriers.len().checked_sub(NAMED_CARRIERS) {
+        text = format!("{text}, and {more} more");
+    }
+    let error = CodecError::NotImplemented(format!(
+        "no solved geometry that the IGES writer encodes is stated for {text}"
+    ));
+    let mut records = surfaces
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    let mut restated = BTreeSet::new();
+    if !curves.is_empty() {
+        for surface in native {
+            match native_construction_curves(ir, surface) {
+                Ok(used) => {
+                    let unsolved = used
+                        .into_iter()
+                        .filter(|curve| curves.contains(curve.as_str()))
+                        .collect::<Vec<_>>();
+                    if !unsolved.is_empty() {
+                        records.insert(surface.id.as_str().to_owned());
+                        restated.extend(unsolved);
+                    }
+                }
+                Err(_) => {
+                    records.insert(surface.id.as_str().to_owned());
+                }
+            }
+        }
+    }
+    records.extend(
+        curves
+            .into_iter()
+            .filter(|curve| !restated.contains(*curve))
+            .map(str::to_owned),
+    );
+    Unwritten { error, records }
 }
 
 fn is_native_surface_construction(

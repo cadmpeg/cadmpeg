@@ -401,6 +401,35 @@ pub(crate) struct History {
     pub(crate) operations: Vec<Operation>,
     pub(crate) arrangements: Vec<ArrangementRecord>,
     pub(crate) results: Vec<ResultState>,
+    /// The Deltas stream ordinal and node index of each stored mark whose
+    /// state is the current partition or holds no topology.
+    pub(crate) redundant_marks: BTreeSet<(usize, u32)>,
+    /// The lineage of each current entity, by identity, that several result
+    /// GROUPs hold in an order the main line of its partition states.
+    pub(crate) lineages: BTreeMap<String, EntityLineage>,
+}
+
+/// What each feature whose result GROUP holds a current entity did to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EntityLineage {
+    /// The feature whose change creates the entity.
+    pub(crate) maker: FeatureId,
+    /// The later features that take the entity into their results, in
+    /// main-line order.
+    pub(crate) modifiers: Vec<FeatureId>,
+    /// The earlier features whose results collect the entity.
+    pub(crate) collectors: BTreeSet<FeatureId>,
+}
+
+impl EntityLineage {
+    /// Whether the lineage states the part of each of `features`.
+    pub(crate) fn accounts_for(&self, features: &BTreeSet<&FeatureId>) -> bool {
+        features.iter().all(|&feature| {
+            *feature == self.maker
+                || self.modifiers.contains(feature)
+                || self.collectors.contains(feature)
+        })
+    }
 }
 
 /// The decoded records of one `SKETCH` operation.

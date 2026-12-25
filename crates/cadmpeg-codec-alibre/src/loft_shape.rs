@@ -13,16 +13,16 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::eval::nurbs_surface_partials;
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::planar::point_segment_distance;
+use cadmpeg_ir::math::planar::ccw_range;
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::history::{Curve, Sketch, Vec2};
-use crate::stored_body::{height, placed, plane_distance, turn_of, StoredFace, Unproven};
+use crate::stored_body::{height, placed, StoredFace, Unproven};
 
 /// The number of equal parts of the border of a side face whose ends are
 /// compared with the curves of the section.
@@ -71,6 +71,85 @@ pub(crate) struct LoftShape {
     pub(crate) outlines: [f64; 2],
 }
 
+/// One section, with its curves in the plane of its sketch.
+struct Section<'a> {
+    sketch: &'a Sketch,
+    curves: Vec<PlanarSegment>,
+}
+
+impl<'a> Section<'a> {
+    /// `None` where a curve has no finite angle or no positive radius.
+    fn new(sketch: &'a Sketch) -> Option<Self> {
+        let point = |[u, v]: Vec2| Point2::new(u, v);
+        let curves = sketch
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive.curve {
+                Curve::Point(_) => None,
+                Curve::Line { start, end } => Some(Some(PlanarSegment::Line {
+                    start: point(start),
+                    end: point(end),
+                })),
+                Curve::Circle { center, radius } => Some(PositiveLength::new(radius).map(
+                    |radius| PlanarSegment::Arc {
+                        center: point(center),
+                        radius,
+                        start_angle: 0.0,
+                        end_angle: TAU,
+                    },
+                )),
+                Curve::Arc {
+                    center,
+                    radius,
+                    start,
+                    end,
+                } => Some(
+                    PositiveLength::new(radius)
+                        .zip(ccw_range(point(center), point(start), point(end)))
+                        .map(|(radius, [start, end])| PlanarSegment::Arc {
+                            center: point(center),
+                            radius,
+                            start_angle: start.get(),
+                            end_angle: end.get(),
+                        }),
+                ),
+            })
+            .collect::<Option<_>>()?;
+        Some(Self { sketch, curves })
+    }
+
+    /// The total length of the curves.
+    fn outline(&self) -> f64 {
+        self.curves
+            .iter()
+            .map(|curve| match curve {
+                PlanarSegment::Line { start, end } => {
+                    (end.u - start.u).portable_hypot(end.v - start.v)
+                }
+                PlanarSegment::Arc {
+                    radius,
+                    start_angle,
+                    end_angle,
+                    ..
+                } => radius.get() * (end_angle - start_angle),
+            })
+            .sum()
+    }
+
+    /// Whether `point` lies within `tolerance` of a curve.
+    fn holds(&self, point: Point3, tolerance: f64) -> bool {
+        let frame = &self.sketch.frame;
+        let offset = point.vector_from(Point3::from(frame.origin));
+        let at = Point2::new(
+            offset.dot(Vector3::from(frame.x)),
+            offset.dot(Vector3::from(frame.y)),
+        );
+        self.curves
+            .iter()
+            .any(|curve| curve.distance(at) <= tolerance)
+    }
+}
+
 /// One side face: the rows of its poles from the first section to the last
 /// one.
 struct Side {
@@ -93,16 +172,22 @@ pub(crate) fn prove(
     sections: [&Sketch; 2],
     resolution: f64,
 ) -> Result<LoftShape, Unproven> {
+    let [Some(first), Some(last)] = sections.map(Section::new) else {
+        return Err(Unproven::Reason(
+            "a curve of a section has no finite angle or no positive radius",
+        ));
+    };
+    let drawn = [first, last];
     let mut caps = [0_usize; 2];
     let mut sides = Vec::new();
     for face in faces {
         match face.surface {
             SolvedSurfaceGeometry::Nurbs(nurbs) => {
                 let tolerance = face.fit + resolution;
-                sides.push(side(ctx, nurbs, sections, tolerance)?);
+                sides.push(side(ctx, nurbs, &drawn, tolerance)?);
             }
-            SolvedSurfaceGeometry::Plane(plane) => {
-                let on = sections.map(|section| is_plane_of(plane, section, resolution));
+            SolvedSurfaceGeometry::Plane(_) => {
+                let on = sections.map(|section| is_plane_of(face, section, resolution));
                 match on {
                     [true, false] => caps[0] += 1,
                     [false, true] => caps[1] += 1,
@@ -176,7 +261,7 @@ pub(crate) fn prove(
         inside,
         shifted,
         distance: distance_between(sections, resolution),
-        outlines: sections.map(outline),
+        outlines: drawn.map(|section| section.outline()),
     })
 }
 
@@ -201,32 +286,13 @@ fn distance_between([first, last]: [&Sketch; 2], resolution: f64) -> Option<f64>
     (parallel && origin.abs() > resolution).then_some(origin.abs())
 }
 
-/// The total length of the curves of `section`.
-fn outline(section: &Sketch) -> f64 {
-    section
-        .primitives
-        .iter()
-        .map(|primitive| match primitive.curve {
-            Curve::Point(_) => 0.0,
-            Curve::Line { start, end } => (end[0] - start[0]).portable_hypot(end[1] - start[1]),
-            Curve::Circle { radius, .. } => TAU * radius,
-            Curve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => radius * turn_of(center, start, end),
-        })
-        .sum()
-}
-
-/// Whether `plane` is the plane of `section`.
-fn is_plane_of(plane: &PlaneSurface, section: &Sketch, resolution: f64) -> bool {
+/// Whether the flat `face` lies on the plane of `section`.
+fn is_plane_of(face: &StoredFace<'_>, section: &Sketch, resolution: f64) -> bool {
     // Points one millimetre from the origin bound the angle between the
     // planes.
     [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
         .iter()
-        .all(|at| plane_distance(plane, placed(&section.frame, *at)) <= resolution)
+        .all(|at| face.holds(placed(&section.frame, *at), resolution))
 }
 
 /// The side face of `nurbs`, where its two borders across the loft are clamped
@@ -234,7 +300,7 @@ fn is_plane_of(plane: &PlaneSurface, section: &Sketch, resolution: f64) -> bool 
 fn side(
     ctx: &DecodeContext<'_>,
     nurbs: &NurbsSurface,
-    sections: [&Sketch; 2],
+    sections: &[Section<'_>; 2],
     tolerance: f64,
 ) -> Result<Side, Unproven> {
     let unread = Unproven::Reason("a spline face has no form that the comparison reads");
@@ -247,10 +313,10 @@ fn side(
         return Err(unread);
     };
     let mut rows = nurbs.pole_grid().raw_points();
-    let on = |rows: &[Vec<Point3>], last: bool, section: &Sketch| {
+    let on = |rows: &[Vec<Point3>], last: bool, section: &Section<'_>| {
         rows.iter().all(|row| {
             let pole = if last { row.last() } else { row.first() };
-            pole.is_some_and(|pole| height(&section.frame, *pole).abs() <= tolerance)
+            pole.is_some_and(|pole| height(&section.sketch.frame, *pole).abs() <= tolerance)
         })
     };
     let [first, last] = sections;
@@ -283,7 +349,7 @@ fn side(
                     return Err(unread);
                 }
             };
-            if !lies_on(section, point, tolerance) {
+            if !section.holds(point, tolerance) {
                 return Err(Unproven::Reason(
                     "the border of a spline face does not lie on the curves of its section",
                 ));
@@ -487,51 +553,6 @@ fn curve_ends(section: &Sketch) -> Vec<Point3> {
         })
         .map(|at| placed(&section.frame, at))
         .collect()
-}
-
-/// Whether `point` lies within `tolerance` of a curve of `section`.
-fn lies_on(section: &Sketch, point: Point3, tolerance: f64) -> bool {
-    let offset = point.vector_from(Point3::from(section.frame.origin));
-    let at = [
-        offset.dot(Vector3::from(section.frame.x)),
-        offset.dot(Vector3::from(section.frame.y)),
-    ];
-    let from = |center: Vec2| [at[0] - center[0], at[1] - center[1]];
-    section
-        .primitives
-        .iter()
-        .any(|primitive| match primitive.curve {
-            Curve::Point(_) => false,
-            Curve::Line { start, end } => {
-                let [Some(at), Some(start), Some(end)] =
-                    [at, start, end].map(|[u, v]| FinitePoint2::new(Point2::new(u, v)))
-                else {
-                    return false;
-                };
-                point_segment_distance(at, start, end) <= tolerance
-            }
-            Curve::Circle { center, radius } => {
-                let [u, v] = from(center);
-                (u.portable_hypot(v) - radius).abs() <= tolerance
-            }
-            Curve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let [u, v] = from(center);
-                let turn = |[u, v]: Vec2| {
-                    let from_start = v.portable_atan2(u)
-                        - (start[1] - center[1]).portable_atan2(start[0] - center[0]);
-                    from_start.rem_euclid(TAU)
-                };
-                let (own, whole) = (turn([u, v]), turn([end[0] - center[0], end[1] - center[1]]));
-                let slack = tolerance / radius;
-                (u.portable_hypot(v) - radius).abs() <= tolerance
-                    && (own <= whole + slack || TAU - own <= slack)
-            }
-        })
 }
 
 impl LoftShape {

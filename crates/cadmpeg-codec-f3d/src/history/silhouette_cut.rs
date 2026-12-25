@@ -9,8 +9,10 @@ use crate::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap};
 
 /// Largest distance, in millimetres, between the planes of the new faces.
@@ -27,14 +29,19 @@ const EPS_SILHOUETTE_OUTLINE_MM: f64 = 1.0e-5;
 /// the plane that holds the outline of a divided surface.
 const EPS_SILHOUETTE_OUTLINE_SINE: f64 = 1.0e-6;
 
-/// State for each `SilhouetteSplit` whether its transition cuts by the plane of
-/// its outline.
-pub(crate) fn bind(
+pub(super) struct SilhouetteCutJob {
+    scope_index: usize,
+    pub(super) state_index: usize,
+    direction: Vector3,
+}
+
+pub(super) fn prepare_silhouette_cuts(
     scopes: &mut [DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) {
-    for scope in scopes {
+) -> Vec<(usize, usize, SilhouetteCutJob)> {
+    let mut jobs = Vec::new();
+    for (scope_index, scope) in scopes.iter_mut().enumerate() {
         let DesignScopePayload::SilhouetteSplit(Some(operation)) = scope.payload() else {
             continue;
         };
@@ -42,15 +49,63 @@ pub(crate) fn bind(
             .carrier
             .as_ref()
             .and_then(|carrier| Vector3::from(carrier.direction.map(FiniteReal::get)).unit());
-        let histories = histories_of_scope(&scope.id, scope_histories, histories);
-        let planar = scope_state_pair(scope, histories)
-            .and_then(|(history, state, previous)| {
-                Some((history.topology(previous)?, history.topology(state)?))
-            })
-            .zip(direction)
-            .is_some_and(|((before, after), direction)| is_planar_cut(&before, &after, direction));
+        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        let job_meta = scope_state_pair(scope, held).zip(direction).and_then(
+            |((history, state, previous), direction)| {
+                let (history_index, previous_index) =
+                    super::binding_histories::history_state_indexes(histories, history, previous)?;
+                let state_index = history
+                    .states()
+                    .iter()
+                    .position(|candidate| std::ptr::eq(candidate, state))?;
+                Some((history_index, previous_index, state_index, direction))
+            },
+        );
         if let DesignScopePayloadMut::SilhouetteSplit(Some(operation)) = scope.payload_mut() {
-            operation.planar_cut = planar;
+            operation.planar_cut = false;
+        }
+        if let Some((history_index, previous_index, state_index, direction)) = job_meta {
+            jobs.push((
+                history_index,
+                previous_index,
+                SilhouetteCutJob {
+                    scope_index,
+                    state_index,
+                    direction,
+                },
+            ));
+        }
+    }
+    jobs
+}
+
+pub(super) fn visit_silhouette_cut_job(
+    history: &AsmHistory,
+    before: &AsmHistoricalTopology,
+    after_opt: Option<&AsmHistoricalTopology>,
+    job: &SilhouetteCutJob,
+) -> Option<(usize, bool)> {
+    let owned;
+    let after = match after_opt {
+        Some(topo) => topo,
+        None => {
+            owned = history.topology(history.states().get(job.state_index)?)?;
+            &owned
+        }
+    };
+    let planar = is_planar_cut(before, after, job.direction);
+    Some((job.scope_index, planar))
+}
+
+pub(super) fn finish_silhouette_cuts(
+    outcomes: impl IntoIterator<Item = (usize, bool)>,
+    scopes: &mut [DesignParameterScope],
+) {
+    for (scope_index, planar) in outcomes {
+        if let Some(scope) = scopes.get_mut(scope_index) {
+            if let DesignScopePayloadMut::SilhouetteSplit(Some(operation)) = scope.payload_mut() {
+                operation.planar_cut = planar;
+            }
         }
     }
 }
@@ -102,16 +157,17 @@ fn is_planar_cut(
     let Some([first, others @ ..]) = planes.as_deref() else {
         return false;
     };
-    let Some(normal) = first.normal.unit() else {
+    let Some(normal) = UnitVector3::normalized(first.normal) else {
         return false;
     };
+    let plane = (first.origin, normal);
     others.iter().all(|other| {
-        other
-            .normal
-            .unit()
-            .is_some_and(|along| along.cross(normal).norm() <= EPS_SILHOUETTE_CUT_SINE)
-            && other.origin.vector_from(first.origin).dot(normal).abs() <= EPS_SILHOUETTE_CUT_MM
-    }) && holds_outline(after, &caps, first.origin, normal, direction)
+        UnitVector3::normalized(other.normal)
+            .and_then(|along| {
+                parallel::planes(plane, (other.origin, along), EPS_SILHOUETTE_CUT_SINE)
+            })
+            .is_some_and(|(_, apart)| apart.abs() <= EPS_SILHOUETTE_CUT_MM)
+    }) && holds_outline(after, &caps, plane, direction)
 }
 
 /// Whether the plane of the faces `caps` holds the outline along `direction` of
@@ -120,8 +176,7 @@ fn is_planar_cut(
 fn holds_outline(
     topology: &AsmHistoricalTopology,
     caps: &BTreeSet<i64>,
-    origin: Point3,
-    normal: Vector3,
+    plane: (Point3, UnitVector3),
     direction: Vector3,
 ) -> bool {
     let loop_faces = topology
@@ -160,9 +215,8 @@ fn holds_outline(
         match outline(&sample.surface, direction) {
             Outline::Everywhere | Outline::Nowhere => {}
             Outline::Plane { through, along }
-                if along.cross(normal).norm() <= EPS_SILHOUETTE_OUTLINE_SINE
-                    && through.vector_from(origin).dot(normal).abs()
-                        <= EPS_SILHOUETTE_OUTLINE_MM =>
+                if parallel::planes(plane, (through, along), EPS_SILHOUETTE_OUTLINE_SINE)
+                    .is_some_and(|(_, apart)| apart.abs() <= EPS_SILHOUETTE_OUTLINE_MM) =>
             {
                 fixed = true;
             }
@@ -180,7 +234,7 @@ enum Outline {
     /// At no point.
     Nowhere,
     /// On one plane, given by a point and its unit normal.
-    Plane { through: Point3, along: Vector3 },
+    Plane { through: Point3, along: UnitVector3 },
     /// On curves that are not read as one plane.
     Unread,
 }
@@ -230,8 +284,7 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
         }
         HistoricalFaceSurface::Cone(_) | HistoricalFaceSurface::Nurbs(_) => return Outline::Unread,
     };
-    along
-        .unit()
+    UnitVector3::normalized(along)
         .map_or(Outline::Unread, |along| Outline::Plane { through, along })
 }
 

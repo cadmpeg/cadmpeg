@@ -12,6 +12,7 @@ use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::decal::DesignRecordHeader;
+use crate::records::feature::patterns::DesignCircularPatternConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceOffsetSupport;
 use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
@@ -172,11 +173,19 @@ pub(crate) fn decode_edge_operands(
                 member_indices.extend(location.edge.as_ref().map(|edge| edge.record_index));
             }
         }
+        if let Some(cut) = scope.rip_operation().and_then(|rip| rip.cut.as_ref()) {
+            member_indices.extend(cut.points.iter().map(|point| point.selection));
+        }
         if let Some(construction) = scope.rectangular_pattern_construction() {
             for direction in construction.directions() {
                 member_indices.insert(direction.selection_record_index);
             }
         }
+        member_indices.extend(
+            scope
+                .circular_pattern_construction()
+                .and_then(DesignCircularPatternConstruction::axis_selection),
+        );
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
@@ -190,13 +199,11 @@ pub(crate) fn decode_edge_operands(
             .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
             if datum_types.as_ref().is_some_and(|types| {
-                !types
-                    .get(&u64::from(record_index))
-                    .is_some_and(|(guid, _)| {
-                        guid.eq_ignore_ascii_case(
-                            crate::records::feature::path_features::pipe::RECIPE_GUID,
-                        )
-                    })
+                !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
+                    guid.eq_ignore_ascii_case(
+                        crate::records::feature::path_features::pipe::RECIPE_GUID,
+                    )
+                })
             }) {
                 continue;
             }
@@ -412,11 +419,14 @@ pub(crate) fn has_edge_recipe_operands(
                 | DesignFeatureFamily::SurfaceExtend
                 | DesignFeatureFamily::SurfaceOffset
                 | DesignFeatureFamily::SurfaceRuled
+                | DesignFeatureFamily::CircularPattern
         )
     ) || matches!(
         kind,
         Kind::EdgeFlange
             | Kind::Hem
+            | Kind::Rip
+            | Kind::CornerClosure
             | Kind::Hole
             | Kind::RPattern
             | Kind::RectangularPattern
@@ -443,8 +453,8 @@ pub(crate) fn edge_recipe_terminal_delta(
     use crate::records::feature::scope::DesignFeatureKind as Kind;
     match design_feature_family(kind) {
         Some(DesignFeatureFamily::Sweep) => 7,
-        Some(DesignFeatureFamily::RectangularPattern) => 5,
-        _ if matches!(kind, Kind::WorkPoint | Kind::Hole) => 5,
+        Some(DesignFeatureFamily::RectangularPattern | DesignFeatureFamily::CircularPattern) => 5,
+        _ if matches!(kind, Kind::WorkPoint | Kind::Hole | Kind::Rip) => 5,
         _ => 4,
     }
 }

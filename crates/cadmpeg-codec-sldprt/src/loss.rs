@@ -947,6 +947,13 @@ pub(crate) enum SldprtLossCode {
     /// Features whose object names their bodies and stores feature-local body
     /// identifiers or body paths beside them, read as naming the same bodies.
     DesignBodySelectionAssumed,
+    /// Holes whose object names the bodies that they cut and stores further
+    /// feature-local body identifiers after them. The identifiers stay native
+    /// text: what they name beside those bodies is unread.
+    DesignHoleBodyIdentifiersNative,
+    /// Sweeps whose section is taken to follow the path without a twist, as no
+    /// field that states the law is known.
+    DesignSweepLawAssumed,
     /// Body deletions without a compact mode field that are taken to delete
     /// their selected bodies, as no other field states whether they keep them.
     DesignBodyRetentionAssumed,
@@ -956,6 +963,14 @@ pub(crate) enum SldprtLossCode {
     /// Extrudes whose depth dimension stores a first-direction travel that
     /// states the side opposite to their reversal flag.
     DesignExtrudeReversalTravelDiffers,
+    /// An extrusion names a direction and the profile normal does not give the
+    /// side: it is read along the vector of the reference, or against it
+    /// where its reversal word is `1`.
+    DesignExtrudeDirectionSideAssumed,
+    /// Extrudes along a named direction that start at a plane whose offset is
+    /// stored along the profile normal: it is stated as the offset along the
+    /// direction.
+    DesignExtrudeStartOffsetNormal,
     /// Extrude end limits that no end condition, depth or compact end spec
     /// states.
     DesignExtrudeTerminationUnread,
@@ -1022,7 +1037,9 @@ pub(crate) enum SldprtLossCode {
     /// every point of that sketch supplies the start.
     DesignHoleStartPointFace,
     /// Hole positions at which the stored solid shows no face of the hole.
-    /// Every point of the position sketch stays a position.
+    /// Where the faces of the hole pass through each point that no curve of
+    /// the position sketch uses, and through no other point, those points are
+    /// the positions. Otherwise every point of the sketch stays a position.
     DesignHolePositionsWitnessed,
     /// Holes whose position sketch holds a point record of selector 0 and
     /// point type 0 that the design leaves out, read as no position of the
@@ -1564,9 +1581,13 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
+            Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
+            Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
             Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
+            Self::DesignExtrudeDirectionSideAssumed => "design.extrude-direction-side-assumed",
+            Self::DesignExtrudeStartOffsetNormal => "design.extrude-start-offset-normal",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignPatternSeedsUnread => "design.pattern-seeds-unread",
@@ -1944,9 +1965,13 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignHoleBodyIdentifiersNative
+            | Self::DesignSweepLawAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
+            | Self::DesignExtrudeDirectionSideAssumed
+            | Self::DesignExtrudeStartOffsetNormal
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignPatternSeedsUnread
@@ -2176,9 +2201,13 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignHoleBodyIdentifiersNative
+            | Self::DesignSweepLawAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
+            | Self::DesignExtrudeDirectionSideAssumed
+            | Self::DesignExtrudeStartOffsetNormal
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignPatternSeedsUnread
@@ -2929,9 +2958,13 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.body-selection-assumed",
+                "design.hole-body-identifiers-native",
+                "design.sweep-law-assumed",
                 "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
+                "design.extrude-direction-side-assumed",
+                "design.extrude-start-offset-normal",
                 "design.extrude-termination-unread",
                 "design.operand-unread",
                 "design.pattern-seeds-unread",

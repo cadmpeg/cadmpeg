@@ -9,18 +9,18 @@ fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
     let origin = Point3::new(value, 0.0, 0.0);
     let axis = Vector3::new(0.0, 0.0, 1.0);
     let mut topology = AsmHistoricalTopology {
-        bodies: keys.to_vec(),
-        regions: keys.to_vec(),
-        shells: keys.to_vec(),
-        faces: keys.to_vec(),
-        loops: keys.to_vec(),
-        coedges: keys.to_vec(),
-        edges: keys.to_vec(),
-        vertices: keys.to_vec(),
-        points: keys.to_vec(),
+        bodies: keys.to_vec().into(),
+        regions: keys.to_vec().into(),
+        shells: keys.to_vec().into(),
+        faces: keys.to_vec().into(),
+        loops: keys.to_vec().into(),
+        coedges: keys.to_vec().into(),
+        edges: keys.to_vec().into(),
+        vertices: keys.to_vec().into(),
+        points: keys.to_vec().into(),
         surfaces: keys.iter().flat_map(|&key| [key, key]).collect(),
         curves: keys.iter().flat_map(|&key| [key, key, key]).collect(),
-        pcurves: keys.to_vec(),
+        pcurves: keys.to_vec().into(),
         surface_radii: keys
             .iter()
             .map(|&key| AsmHistoricalSurfaceRadius {
@@ -214,7 +214,7 @@ fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
 pub(super) fn chain() -> AsmHistory {
     let topologies = [
         AsmHistoricalTopology {
-            bodies: vec![1],
+            bodies: vec![1].into(),
             ..Default::default()
         },
         topology(&[1, 2], false),
@@ -291,7 +291,7 @@ fn expected_versions(state_id: i64) -> BTreeMap<i64, i64> {
 fn expected_topology(state_id: i64, scope: AsmTopologyScope) -> Option<AsmHistoricalTopology> {
     let mut expected = match state_id {
         0 => AsmHistoricalTopology {
-            bodies: vec![1],
+            bodies: vec![1].into(),
             ..Default::default()
         },
         1 => topology(&[1, 2], false),
@@ -1077,17 +1077,17 @@ fn carrier_groups_preserve_membership_multiplicity_changes() {
     let topologies = [
         AsmHistoricalTopology::default(),
         AsmHistoricalTopology {
-            surfaces: vec![2, 2, 4],
-            curves: vec![3, 3, 3],
+            surfaces: vec![2, 2, 4].into(),
+            curves: vec![3, 3, 3].into(),
             ..Default::default()
         },
         AsmHistoricalTopology {
-            surfaces: vec![2, 4, 4, 4],
-            curves: vec![3, 3, 3, 5, 5],
+            surfaces: vec![2, 4, 4, 4].into(),
+            curves: vec![3, 3, 3, 5, 5].into(),
             ..Default::default()
         },
         AsmHistoricalTopology {
-            surfaces: vec![4, 4],
+            surfaces: vec![4, 4].into(),
             ..Default::default()
         },
         AsmHistoricalTopology::default(),
@@ -1160,19 +1160,19 @@ fn shared_carrier_slot_rows_change_as_groups() {
     let topologies = [
         AsmHistoricalTopology::default(),
         AsmHistoricalTopology {
-            surfaces: vec![2, 2, 4],
+            surfaces: vec![2, 2, 4].into(),
             surface_cylinders: vec![cylinder(2, 1.0), cylinder(2, 3.0), cylinder(4, 5.0)].into(),
             surface_axes: vec![axis(2, 1.0), axis(2, 3.0), axis(4, 5.0)].into(),
             ..Default::default()
         },
         AsmHistoricalTopology {
-            surfaces: vec![2, 2, 4],
+            surfaces: vec![2, 2, 4].into(),
             surface_cylinders: vec![cylinder(2, 1.0), cylinder(2, 4.0), cylinder(4, 5.0)].into(),
             surface_axes: vec![axis(2, 1.0), axis(2, 3.0), axis(4, 5.0)].into(),
             ..Default::default()
         },
         AsmHistoricalTopology {
-            surfaces: vec![4],
+            surfaces: vec![4].into(),
             surface_cylinders: vec![cylinder(4, 5.0)].into(),
             surface_axes: vec![axis(4, 5.0)].into(),
             ..Default::default()
@@ -1299,7 +1299,7 @@ fn assert_identity_query(history: &mut AsmHistory, requested: &std::collections:
             all_states_available = false;
             continue;
         };
-        let families: [(AsmHistoricalEntityKind, &[i64]); 12] = [
+        let families: [(AsmHistoricalEntityKind, &crate::history_records::PagedSlots); 12] = [
             (AsmHistoricalEntityKind::Body, &topology.bodies),
             (AsmHistoricalEntityKind::Region, &topology.regions),
             (AsmHistoricalEntityKind::Shell, &topology.shells),
@@ -1350,7 +1350,7 @@ fn identity_query_matches_reconstruction_in_both_scopes() {
 #[test]
 fn retained_scope_cylinder_only_state_retains_topology_and_memberships() {
     let cylinder_topology = AsmHistoricalTopology {
-        surfaces: vec![10, 10],
+        surfaces: vec![10, 10].into(),
         surface_cylinders: vec![AsmHistoricalCylinder {
             surface: 10,
             origin: Point3::new(1.0, 2.0, 3.0),
@@ -1492,7 +1492,7 @@ fn linear_history(len: usize) -> AsmHistory {
     let bodies = |index: usize| (1..=i64::try_from(index + 1).unwrap()).collect::<Vec<_>>();
     let topologies = (0..len)
         .map(|index| AsmHistoricalTopology {
-            bodies: bodies(index),
+            bodies: bodies(index).into(),
             ..Default::default()
         })
         .collect::<Vec<_>>();
@@ -1558,18 +1558,19 @@ fn a_long_history_keeps_held_checkpointed_and_latest_materializations() {
     assert_eq!(short.materialized_state_count(), 8);
 
     let len = crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES + 8;
-    let checkpoints = len.div_ceil(CHECKPOINT_SPACING);
+    let spacing = checkpoint_spacing(len);
+    let checkpoints = len.div_ceil(spacing);
+    let expected = (0..len)
+        .filter(|&pos| pos % spacing == 0 || pos >= len - RECENT_TOPOLOGIES)
+        .count();
     let long = linear_history(len);
     let first = long.topology(&long.states()[0]).unwrap();
     for (index, state) in long.states().iter().enumerate() {
         assert_eq!(long.topology(state).unwrap().bodies.len(), index + 1);
     }
-    // The checkpoints, among them the held first state, and the four latest
+    // The checkpoints, among them the held first state, and the latest states
     // stay materialized.
-    assert_eq!(
-        long.materialized_state_count(),
-        checkpoints + RECENT_TOPOLOGIES
-    );
+    assert_eq!(long.materialized_state_count(), expected);
     assert!(Arc::ptr_eq(
         &first,
         &long.topology(&long.states()[0]).unwrap()
@@ -1658,11 +1659,11 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
     let topologies = [
         // State 0: F1 owns S10, L100 (with C1000 -> P10000), plus F2 sharing S10 and L100.
         AsmHistoricalTopology {
-            faces: vec![1, 2],
-            loops: vec![100],
-            coedges: vec![1000],
-            surfaces: vec![10],
-            pcurves: vec![10000],
+            faces: vec![1, 2].into(),
+            loops: vec![100].into(),
+            coedges: vec![1000].into(),
+            surfaces: vec![10].into(),
+            pcurves: vec![10000].into(),
             face_surfaces: vec![
                 AsmHistoricalCarrierBinding {
                     entity: 1,
@@ -1699,11 +1700,11 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
         },
         // State 1: F2 is deleted, so S10, L100, C1000, P10000 collapse back to unique owner F1.
         AsmHistoricalTopology {
-            faces: vec![1],
-            loops: vec![100],
-            coedges: vec![1000],
-            surfaces: vec![10],
-            pcurves: vec![10000],
+            faces: vec![1].into(),
+            loops: vec![100].into(),
+            coedges: vec![1000].into(),
+            surfaces: vec![10].into(),
+            pcurves: vec![10000].into(),
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 1,
                 carrier: 10,
@@ -1728,10 +1729,10 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
         },
         // State 2: Retained rows cleared (out of scope under Retained), P10000 detached.
         AsmHistoricalTopology {
-            faces: vec![1],
-            loops: vec![100],
-            coedges: vec![1000],
-            surfaces: vec![10],
+            faces: vec![1].into(),
+            loops: vec![100].into(),
+            coedges: vec![1000].into(),
+            surfaces: vec![10].into(),
             ..Default::default()
         },
     ];

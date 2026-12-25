@@ -332,22 +332,13 @@ fn decode_container<'a>(
         dialects,
         cadmpeg_core::text::named_entries("the inventor document", attributes)?,
     ));
-    if matches!(document_kind, DocumentKind::Part | DocumentKind::Assembly) {
-        let entity_count = ir.entity_count();
-        ir.model.product_definitions.push(project_root_product(
-            ctx,
-            &document_kind,
-            &metadata,
-            entity_count,
-            &mut admitted_entities,
-        )?);
-        project_named_properties(
-            ctx,
-            &mut ir,
-            std::mem::take(&mut metadata.named),
-            &mut admitted_entities,
-        )?;
-    }
+    project_document_properties(
+        ctx,
+        &mut ir,
+        &document_kind,
+        &mut metadata,
+        &mut admitted_entities,
+    )?;
     let storage_bands = container
         .rse
         .databases
@@ -961,63 +952,12 @@ fn decode_container<'a>(
         None
     };
     if let (DocumentKind::Part, Some(projected)) = (&document_kind, projected.as_mut()) {
-        let mut named = projected
-            .nodes
-            .iter()
-            .map(|node| node.id.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        for sketch in projected
-            .sketches
-            .reads
-            .sketches
-            .iter()
-            .chain(&projected.sketches.reads.partial_sketches)
-        {
-            if !named.insert(sketch.owner.clone()) {
-                continue;
-            }
-            let Some(record) = &sketch.native_ref else {
-                continue;
-            };
-            ctx.charge_entities(1, "project Inventor history feature")?;
-            projected.nodes.push(crate::feature::node::Node {
-                id: sketch.owner.clone(),
-                record: record.clone(),
-                ordinal: 0,
-                name: sketch.name.clone(),
-                suppressed: None,
-                placed: false,
-                below_end: false,
-                flat_pattern: false,
-                holder: crate::feature::history::WorkGeometryHolder::User,
-                inputs: Vec::new(),
-                shown: None,
-                kind: crate::feature::node::NodeKind::Sketch,
-            });
-        }
-        for record in &spatial_inventory.records {
-            let Ok(owner) = crate::feature::history_feature_id(&record.identity) else {
-                continue;
-            };
-            if !named.insert(owner.clone()) {
-                continue;
-            }
-            ctx.charge_entities(1, "project Inventor history feature")?;
-            projected.nodes.push(crate::feature::node::Node {
-                id: owner,
-                record: record.id(),
-                ordinal: 0,
-                name: None,
-                suppressed: None,
-                placed: false,
-                below_end: false,
-                flat_pattern: false,
-                holder: crate::feature::history::WorkGeometryHolder::User,
-                inputs: Vec::new(),
-                shown: None,
-                kind: crate::feature::node::NodeKind::Sketch,
-            });
-        }
+        crate::feature::node::state_unlisted_sketches(
+            ctx,
+            &mut projected.nodes,
+            &projected.sketches.reads,
+            &spatial_inventory.records,
+        )?;
     }
     let mut unresolved = projected
         .as_mut()
@@ -1406,19 +1346,7 @@ fn decode_container<'a>(
     }
     if !ctx.container_only() {
         if delivered >= DecodeDepth::Geometry {
-            state_spindle_sheets(
-                ctx,
-                &mut ir,
-                &mut losses,
-                |ordinal| {
-                    ProceduralSurfaceId::compose(
-                        &cadmpeg_ir::identity_namespace!("inventor", "brep", "torus-sheet"),
-                        ordinal,
-                    )
-                },
-                |message| InventorLossCode::SurfaceTorusSheetUnresolved.note(message),
-                |message| InventorLossCode::SurfaceTorusSheetAssumed.note(message),
-            )?;
+            state_sheets(ctx, &mut ir, &mut decoded_states, &mut losses)?;
         }
         if let (ActiveCarrierState::Selected(carrier), false) =
             (&container.rse.active_carrier, carrier_given_up)
@@ -1641,8 +1569,9 @@ fn decode_container<'a>(
         ));
         losses.extend(composite_losses);
         losses.extend(crate::feature::unrecognized_class_losses(read));
+        losses.extend(crate::feature::boundary_patch::native_losses(read));
         if document_kind == DocumentKind::Part {
-            losses.extend(crate::feature::face_draft::assumed_family_losses(read));
+            losses.extend(crate::feature::face_draft::native_losses(read));
         }
         losses.extend(crate::feature::stitch::losses(
             projected_operations
@@ -2826,13 +2755,33 @@ fn project_root_product(
     Ok(definition)
 }
 
-/// States each named property as an attribute of the root definition.
-fn project_named_properties(
+/// States the document properties. A part or an assembly has a root definition,
+/// which holds the summary fields and the named properties. Every other
+/// document holds its named properties itself.
+fn project_document_properties(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    named: Vec<NamedProperty>,
+    document_kind: &DocumentKind,
+    metadata: &mut MetadataProjection,
     admitted_entities: &mut u64,
 ) -> Result<(), CodecError> {
+    let target = if matches!(document_kind, DocumentKind::Part | DocumentKind::Assembly) {
+        let entity_count = ir.entity_count();
+        ir.model.product_definitions.push(project_root_product(
+            ctx,
+            document_kind,
+            metadata,
+            entity_count,
+            admitted_entities,
+        )?);
+        AttributeTarget::ProductDefinition(root_product_id())
+    } else {
+        // The source attributes of the document hold every summary field but
+        // the category.
+        metadata.unmapped += usize::from(metadata.category.is_some());
+        AttributeTarget::Document
+    };
+    let named = std::mem::take(&mut metadata.named);
     ctx.admit_entities(
         cadmpeg_core::decode::u64_from_index(ir.entity_count() + named.len()),
         admitted_entities,
@@ -2845,7 +2794,7 @@ fn project_named_properties(
                 &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
                 property.key,
             ),
-            target: AttributeTarget::ProductDefinition(root_product_id()).into(),
+            target: target.clone().into(),
             name: property.name,
             values: vec![Some(property.value)],
         }));
@@ -3022,6 +2971,51 @@ fn carrier_unknown_id(carrier: &crate::kernel::ActiveCarrier<'_>) -> UnknownId {
     UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "kernel", "carrier"),
         carrier.segment_token.clone().dash(carrier.record_ordinal),
+    )
+}
+
+/// State the sheet of each spindle torus of the current geometry and of the
+/// decoded history states. A construction takes the key of its surface, so a
+/// torus that two states share has one construction in both. A loss that the
+/// current geometry or an earlier state already reports is not repeated.
+pub(crate) fn state_sheets(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    states: &mut BTreeMap<u32, crate::feature::history_bodies::StateRecords>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let mut stated = Vec::new();
+    sheets_of_current(ctx, ir, &mut stated)?;
+    for state in states.values_mut() {
+        std::mem::swap(&mut ir.geometry, &mut state.geometry);
+        let mut found = Vec::new();
+        let outcome = sheets_of_current(ctx, ir, &mut found);
+        std::mem::swap(&mut ir.geometry, &mut state.geometry);
+        outcome?;
+        found.retain(|loss| !stated.contains(loss));
+        stated.append(&mut found);
+    }
+    losses.append(&mut stated);
+    Ok(())
+}
+
+fn sheets_of_current(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    state_spindle_sheets(
+        ctx,
+        ir,
+        losses,
+        |surface, _| {
+            ProceduralSurfaceId::compose(
+                &cadmpeg_ir::identity_namespace!("inventor", "brep", "torus-sheet"),
+                surface.key(),
+            )
+        },
+        |message| InventorLossCode::SurfaceTorusSheetUnresolved.note(message),
+        |message| InventorLossCode::SurfaceTorusSheetAssumed.note(message),
     )
 }
 
@@ -4159,12 +4153,12 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         }
         // The coverage of the report counts the retained records.
         AsmLoss::RecordRetained(_) => return None,
-        // The solved surface of each construction is in the document. No code
-        // of this format counts unread record kinds.
-        AsmLoss::SurfaceCacheUntyped { .. }
-        | AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::BlendSupportPartial { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        AsmLoss::SurfaceCacheUntyped { .. } => InventorLossCode::GeometryProceduralSurfaceUntyped,
+        AsmLoss::SurfaceFieldsUnprojected { .. } => {
+            InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
+        }
+        AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
+        AsmLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
     };
     Some(code.note(format!("{loss}.")))
 }

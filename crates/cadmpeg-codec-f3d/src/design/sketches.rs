@@ -55,6 +55,24 @@ impl SketchFrame {
         let [normal, u_axis] = [frame.normal.unit_nonzero()?, frame.u_axis.unit_nonzero()?];
         (normal.dot(u_axis).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
     }
+
+    /// The `v` axis, at the length that the two stated axes give it.
+    fn v_axis(&self) -> Vector3 {
+        self.normal.cross(self.u_axis.get())
+    }
+
+    /// The sketch coordinates of the projection of `point` onto the plane.
+    pub(crate) fn project(&self, point: Point3) -> Point2 {
+        let offset = point.vector_from(self.origin.get());
+        Point2::new(offset.dot(self.u_axis.get()), offset.dot(self.v_axis()))
+    }
+
+    /// The model-space point at the sketch coordinates `point`.
+    pub(crate) fn place(&self, point: Point2) -> Point3 {
+        self.origin
+            .translated(self.u_axis.get(), point.u)
+            .translated(self.v_axis(), point.v)
+    }
 }
 
 /// A planar sketch.
@@ -1087,4 +1105,24 @@ pub(crate) fn text_admits(text: &SketchText) -> bool {
     NonBlankString::new(text.text.clone()).is_some()
         && NonBlankString::new(text.font_family.clone()).is_some()
         && matches!(text.font_weight, 400 | 500 | 750)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SketchFrame;
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+    #[test]
+    fn a_placed_point_projects_to_its_sketch_coordinates() {
+        let frame = SketchFrame::new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap();
+        let placed = frame.place(Point2::new(4.0, 5.0));
+        assert_eq!(placed, Point3::new(-4.0, 6.0, 3.0));
+        let above = placed.translated(Vector3::new(0.0, 0.0, 1.0), 7.0);
+        assert_eq!(frame.project(above), Point2::new(4.0, 5.0));
+    }
 }

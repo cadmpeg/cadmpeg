@@ -56,7 +56,7 @@ pub(super) fn context_owner(
 ) -> Option<DesignPasteOwner> {
     let is = |record: u32, guid: &str| {
         types
-            .get(&u64::from(record))
+            .get(u64::from(record))
             .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(guid))
     };
     let (collection, tail) = [
@@ -97,7 +97,7 @@ fn owners(
     types: &StreamTypes<'_>,
 ) -> HashMap<u64, u32> {
     let mut owners = HashMap::new();
-    for (&context, &(kind, version)) in types {
+    for (context, (kind, version)) in types {
         if !kind.eq_ignore_ascii_case(CONTEXT_TYPE) || version != CONTEXT_VERSION {
             continue;
         }
@@ -109,52 +109,12 @@ fn owners(
                 continue;
             };
             let collection = u64::from(owner.collection);
-            if types.get(&collection).map(|(_, version)| *version) == Some(COLLECTION_VERSION) {
+            if types.get(collection).map(|(_, version)| version) == Some(COLLECTION_VERSION) {
                 owners.insert(collection, owner.component);
             }
         }
     }
     owners
-}
-
-/// Whether Fusion lists the features of the kind of `scope` under the component
-/// of their owner collection.
-pub(crate) fn owner_is_settled(scope: &DesignParameterScope) -> bool {
-    matches!(
-        scope.kind_name(),
-        "Arrange"
-            | "As-built"
-            | "Assemble"
-            | "Base Feature"
-            | "C-Pattern"
-            | "Chamfer"
-            | "CoilPrimitive"
-            | "Combine"
-            | "CopyPaste"
-            | "CopyPasteBodies"
-            | "CutPaste"
-            | "CutPasteBodies"
-            | "DeleteFace"
-            | "Draft"
-            | "Extrude"
-            | "Fillet"
-            | "GeometricRelationship"
-            | "JointOrigin"
-            | "Loft"
-            | "Mirror"
-            | "MotionLink"
-            | "Move"
-            | "OffsetFaces"
-            | "Pipe"
-            | "R-Pattern"
-            | "RemoveBody"
-            | "Revolve"
-            | "Sketch"
-            | "Split"
-            | "Sweep"
-            | "Thread"
-            | "WorkPlane"
-    )
 }
 
 /// Whether `scope` is a joint or a rigid group.

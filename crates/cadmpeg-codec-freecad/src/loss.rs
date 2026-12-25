@@ -101,6 +101,8 @@ pub(crate) enum FreecadLossCode {
     /// A wall of the `SheetMetal` add-on whose shape is absent or does not
     /// follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalWallNotTransferred,
+    /// A `Draft` clone that is not its one source at another place.
+    FeatureCloneNotTransferred,
     /// A corner relief of the `SheetMetal` add-on whose shape is absent or does
     /// not follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalCornerReliefNotTransferred,
@@ -165,6 +167,9 @@ pub(crate) enum FreecadLossCode {
     /// No design parameter holds the target of an `ExpressionEngine` entry;
     /// the entry stays in the native record.
     ParameterBindingUnheld,
+    /// A bound expression gives another value than its property stores; it is
+    /// stated as the source's text.
+    ParameterExpressionDisagrees,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -263,6 +268,12 @@ pub(crate) enum FreecadLossCode {
     /// The stored outline of a text that a step takes as its profile does not
     /// make a sketch; the text keeps its native kind.
     DesignTextOutlineUnstated,
+    /// A filled Draft object that a step takes as its profile is a sketch of
+    /// the curves of its stored outline, which do not follow its values.
+    DesignDraftOutlineAsCurves,
+    /// The stored outline of a filled Draft object that a step takes as its
+    /// profile does not make a sketch; the object keeps its native kind.
+    DesignDraftOutlineUnstated,
     /// A manufacturing operand is stored and no process field states it.
     ProcessOperandNotTransferred,
 }
@@ -320,6 +331,7 @@ impl FreecadLossCode {
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureSheetMetalWallNotTransferred => "feature.sheet-metal-wall-not-transferred",
+            Self::FeatureCloneNotTransferred => "feature.clone-not-transferred",
             Self::FeatureSheetMetalCornerReliefNotTransferred => {
                 "feature.sheet-metal-corner-relief-not-transferred"
             }
@@ -338,6 +350,7 @@ impl FreecadLossCode {
                 "parameter.configuration-table-not-transferred"
             }
             Self::ParameterBindingUnheld => "parameter.binding-unheld",
+            Self::ParameterExpressionDisagrees => "parameter.expression-disagrees",
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchConicNormalAssumed => "sketch.conic-normal-assumed",
@@ -391,6 +404,8 @@ impl FreecadLossCode {
             Self::DesignSketchLocusAssumed => "design.sketch-locus-assumed",
             Self::DesignTextOutlineAsCurves => "design.text-outline-as-curves",
             Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
+            Self::DesignDraftOutlineAsCurves => "design.draft-outline-as-curves",
+            Self::DesignDraftOutlineUnstated => "design.draft-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
@@ -405,6 +420,7 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureCloneNotTransferred
             | Self::FeatureSheetMetalCornerReliefNotTransferred
             | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
@@ -445,6 +461,7 @@ impl FreecadLossCode {
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
             | Self::ParameterBindingUnheld
+            | Self::ParameterExpressionDisagrees
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -497,6 +514,8 @@ impl FreecadLossCode {
             | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
             | Self::DesignTextOutlineUnstated
+            | Self::DesignDraftOutlineAsCurves
+            | Self::DesignDraftOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
@@ -531,6 +550,7 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureCloneNotTransferred
             | Self::FeatureSheetMetalCornerReliefNotTransferred
             | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
@@ -565,6 +585,7 @@ impl FreecadLossCode {
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
             | Self::ParameterBindingUnheld
+            | Self::ParameterExpressionDisagrees
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -598,7 +619,9 @@ impl FreecadLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
-            | Self::DesignTextOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignTextOutlineUnstated
+            | Self::DesignDraftOutlineAsCurves
+            | Self::DesignDraftOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -685,6 +708,7 @@ mod tests {
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.sheet-metal-wall-not-transferred",
+                "feature.clone-not-transferred",
                 "feature.sheet-metal-corner-relief-not-transferred",
                 "feature.sheet-metal-flat-pattern-not-transferred",
                 "feature.sheet-metal-unfold-derived",
@@ -706,6 +730,7 @@ mod tests {
                 "parameter.stage-not-transferred",
                 "parameter.configuration-table-not-transferred",
                 "parameter.binding-unheld",
+                "parameter.expression-disagrees",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.conic-normal-assumed",
@@ -748,6 +773,8 @@ mod tests {
                 "design.sketch-locus-assumed",
                 "design.text-outline-as-curves",
                 "design.text-outline-unstated",
+                "design.draft-outline-as-curves",
+                "design.draft-outline-unstated",
                 "process.operand-not-transferred",
             ]
         );

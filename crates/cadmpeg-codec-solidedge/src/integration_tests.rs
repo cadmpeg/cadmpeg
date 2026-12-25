@@ -1406,7 +1406,7 @@ fn free_vertex_referenced_by_edge_is_still_refused() {
             loss.code.local_code() == "record.undecoded"
                 && loss
                     .message
-                    .contains("free vertex is also referenced by an edge")
+                    .contains("not implemented yet: free vertex is also referenced by an edge")
         }));
     }
 }

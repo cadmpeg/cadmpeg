@@ -9,7 +9,9 @@ use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::bytes::finite_reals_at;
 use crate::bytes::lp_ascii_filtered_view;
-use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
+use crate::design::decode::operands::entity_selections::{
+    parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
+};
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
@@ -266,9 +268,9 @@ fn selection_identity(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record: u32,
 ) -> Option<Located<u64>> {
-    if stream_types.get(&u64::from(record)) != Some(&(DIRECTION_SELECTION_TYPE_GUID, 1))
-        || stream_types.get(&u64::from(record.checked_add(3)?))
-            != Some(&(TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
+    if stream_types.get(u64::from(record)) != Some((DIRECTION_SELECTION_TYPE_GUID, 1))
+        || stream_types.get(u64::from(record.checked_add(3)?))
+            != Some((TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
     {
         return None;
     }
@@ -822,7 +824,7 @@ fn exact_rectangular_pattern_distribution(
     for body in 0..bodies {
         let target = form.reference(bytes, references_at + body * reference_len)?;
         let is_browser_node = stream_types
-            .get(&u64::from(target))
+            .get(u64::from(target))
             .is_some_and(|(type_guid, _)| {
                 type_guid.eq_ignore_ascii_case(crate::records::presentation::BROWSER_NODE_TYPE_GUID)
             });
@@ -1350,7 +1352,11 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
             *count,
         )
         .unzip();
+        let axis_entity = matches!(axis, patterns::DesignCircularPatternAxis::Inline { .. })
+            .then(|| exact_axis_entity(bytes, records, selection_record_index))
+            .flatten();
         Some(Ok(DesignCircularPatternConstruction {
+            axis_entity,
             symmetric,
             suppressed,
             count: std::num::NonZeroU32::new(*count)?,
@@ -1369,6 +1375,31 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
         }))
     })();
     parsed.transpose()
+}
+
+/// The entity that the entity selection at `record` names by its persistent
+/// identity.
+fn exact_axis_entity(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record: u32,
+) -> Option<patterns::DesignPatternAxisEntity> {
+    let start = *records.offsets(record).first()?;
+    let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
+    let at = u64::try_from(start).ok()?;
+    let frame = parse_entity_selection_frame(bytes, record, at, class_tag).or_else(|| {
+        parse_compact_three_record_entity_selection_frame(bytes, record, at, class_tag)
+    })?;
+    Some(patterns::DesignPatternAxisEntity {
+        identity: Located {
+            value: frame.primary_identity,
+            offset: frame.primary_identity_offset,
+        },
+        curve: frame.secondary.map(|secondary| secondary.identity),
+        curve_secondary: frame
+            .secondary
+            .and_then(|secondary| secondary.curve_identity),
+    })
 }
 
 /// Circular pattern axis with its carrier and selection record indices.

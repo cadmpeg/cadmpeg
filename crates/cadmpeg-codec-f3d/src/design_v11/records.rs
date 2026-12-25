@@ -292,7 +292,7 @@ impl BodySlotIndex {
                     let history = &histories[h_idx];
                     indexed_history.states[prev_idx].bodies = history
                         .topology(&history.states()[prev_idx])
-                        .map(|topology| topology.bodies.clone());
+                        .map(|topology| topology.bodies.to_vec());
                 }
             }
         }
@@ -306,7 +306,7 @@ impl BodySlotIndex {
                         let history = &histories[h_idx];
                         indexed_history.states[state_idx].bodies = history
                             .topology(&history.states()[state_idx])
-                            .map(|topology| topology.bodies.clone());
+                            .map(|topology| topology.bodies.to_vec());
                     }
                 }
             }

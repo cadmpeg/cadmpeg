@@ -1550,8 +1550,10 @@ let mut groups=matching_groups();
             {
                 bounded
             } else {
+                // The radius rule reads a seed face, a member of the seed group.
                 let pattern = if feature_family
                     == Some(crate::design::DesignFeatureFamily::CircularPattern)
+                    && operand.group_record_index().is_some()
                 {
                     if let Some(result) = history.topology(state) {
                         resolve_pattern_face_by_surface_radius(

@@ -469,8 +469,8 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
             transition: None,
         },
         Some(AsmHistoricalTopology {
-            edges: vec![17],
-            vertices: vec![3, 4, 5],
+            edges: vec![17].into(),
+            vertices: vec![3, 4, 5].into(),
             edge_vertices: vec![AsmHistoricalEdge {
                 edge: 17,
                 start_vertex: 3,

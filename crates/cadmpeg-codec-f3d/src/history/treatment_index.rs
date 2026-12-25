@@ -4,11 +4,9 @@ use super::blend_spine::{blend_spines, BlendSpine, EdgeRows};
 use super::topology_cache::BoundaryEdges;
 use super::topology_rows::unique_rows;
 use super::treatment_candidates::treatment_face_supports;
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistoricalTopology;
-use std::collections::HashMap;
 use std::sync::Arc;
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 type TransitionKey = (*const AsmHistoricalTopology, *const AsmHistoricalTopology);
 pub(super) struct TreatmentIndex<'a> {
@@ -26,8 +24,9 @@ impl<'a> TreatmentIndex<'a> {
         result_boundaries: Arc<BoundaryEdges>,
         preceding_boundaries: Arc<BoundaryEdges>,
     ) -> Self {
+        let result_faces = result.faces.to_vec();
         let supports =
-            treatment_face_supports(&result.faces, result, preceding, &result_boundaries)
+            treatment_face_supports(&result_faces, result, preceding, &result_boundaries)
                 .into_iter()
                 .map(|(face, carrier, supports, _)| (face, (carrier, supports)))
                 .collect::<FastMap<_, _>>();

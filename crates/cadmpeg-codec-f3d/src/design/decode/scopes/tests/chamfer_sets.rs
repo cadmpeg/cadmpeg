@@ -891,18 +891,7 @@ fn the_type_table_versions_select_the_prefix_and_the_set_frame() {
         assert_eq!(stored.read(ChamferVersions::default()), Some(list));
         let known = stored.versions();
         let losses = stored.losses(known);
-        if versions == (3, 2, 2) {
-            assert!(losses.is_empty(), "{losses:?}");
-        } else {
-            let (scope, set, item) = versions;
-            let text = format!(
-                "scope class version {scope}, set class version {set} and item base version {item}"
-            );
-            assert!(
-                matches!(losses.as_slice(), [loss] if loss.contains(&text)),
-                "{versions:?}: {losses:?}"
-            );
-        }
+        assert!(losses.is_empty(), "{versions:?}: {losses:?}");
         for unknown in [
             ChamferVersions::default(),
             ChamferVersions {
@@ -995,7 +984,7 @@ fn a_set_can_name_a_face_group_only_and_no_set_names_no_group() {
 }
 
 #[test]
-fn an_empty_entry_run_numbers_its_set_zero_and_keeps_the_level_flags() {
+fn an_empty_entry_run_numbers_its_set_zero_or_by_position_and_keeps_the_level_flags() {
     for level_flags in [[0, 0], [1, 0], [1, 1]] {
         let stored = Stored {
             entries: 0,
@@ -1015,9 +1004,10 @@ fn an_empty_entry_run_numbers_its_set_zero_and_keeps_the_level_flags() {
         let (mut bytes, scope) = stored.stream();
         let start =
             crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-        assert!(decode_bytes(&bytes, &scope).is_some());
-        bytes[start + 53] = 1;
-        assert!(decode_bytes(&bytes, &scope).is_none());
+        for (number, admitted) in [(0, true), (1, true), (2, false)] {
+            bytes[start + 53] = number;
+            assert_eq!(decode_bytes(&bytes, &scope).is_some(), admitted, "{number}");
+        }
     }
 }
 
@@ -1048,11 +1038,9 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
     let empty = Stored { entries: 0, ..base };
     let face_only = (None, Some(FACE_GROUP));
     let both = (Some(GROUP), Some(FACE_GROUP));
-    let layout = "select the layout that fits";
-    let item = "also omits the byte after its set number";
     let level = "or the no-result flag of a set with entries";
     let faces = "where an equal-distance set does";
-    let cases: [(Stored, &[&str]); 20] = [
+    let cases: [(Stored, &[&str]); 21] = [
         (base, &[]),
         (empty, &[]),
         (Stored { kind: 2, ..base }, &[]),
@@ -1071,22 +1059,22 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
             },
             &[],
         ),
-        (older, &[layout]),
-        (Stored { kind: 2, ..older }, &[layout, item]),
-        (Stored { kind: 3, ..older }, &[layout, item]),
+        (older, &[]),
+        (Stored { kind: 2, ..older }, &[]),
+        (Stored { kind: 3, ..older }, &[]),
         (
             Stored {
                 groups: both,
                 ..older
             },
-            &[layout, item],
+            &[],
         ),
         (
             Stored {
                 entries: 0,
                 ..older
             },
-            &[layout, "a list without entries"],
+            &[],
         ),
         (
             Stored {
@@ -1100,7 +1088,7 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
                 groups: face_only,
                 ..older
             },
-            &[layout, item],
+            &[],
         ),
         (
             Stored {
@@ -1113,17 +1101,25 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
         (
             Stored {
                 kind: 3,
+                groups: both,
+                ..older
+            },
+            &[faces],
+        ),
+        (
+            Stored {
+                kind: 3,
                 groups: face_only,
                 ..base
             },
-            &[faces],
+            &[],
         ),
         (
             Stored {
                 versions: (3, 2, 1),
                 ..base
             },
-            &[layout],
+            &[],
         ),
         (
             Stored {

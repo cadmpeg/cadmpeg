@@ -20,8 +20,9 @@ use crate::layout::widened_marked_reference_box_prefix as widened_box;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::{
     feature::{
-        extrude::DesignExtrudeOperation, primitives::DesignSolidPrimitive,
-        scope::DesignParameterScope,
+        extrude::DesignExtrudeOperation,
+        primitives::DesignSolidPrimitive,
+        scope::{DesignFeatureKind, DesignParameterScope},
     },
     parameters::{DesignParameter, DesignParameterOwner},
     sketch_placement::SketchPlacementMatrix,
@@ -53,6 +54,11 @@ const TYPED_BOX_TABLE_GUIDS: [&str; 8] = [
 /// The support selection, placement, five parameter owners and result of a
 /// marked-reference box.
 const BOX_MEMBERS: usize = 8;
+/// The GUID count, 36 code units and three zero bytes before the reference
+/// count.
+const BOX_GUID_TO_REFERENCE_COUNT: usize =
+    marked_box::REFERENCE_COUNT - marked_box::GUID_CODE_UNIT_COUNT;
+const MATRIX_LEN: usize = 16 * size_of::<f64>();
 /// Ordered-reference index named by each of the seven prefix references.
 const TYPED_BOX_PREFIX_MEMBERS: [usize; 7] = [7, 2, 3, 4, 1, 5, 6];
 
@@ -63,6 +69,9 @@ pub(super) fn exact_solid_primitive(
     parameter_owners: &[DesignParameterOwner],
     parameters: &[DesignParameter],
 ) -> Option<DesignSolidPrimitive> {
+    if scope.kind() == DesignFeatureKind::TorusPrimitive {
+        return super::torus::decode(bytes, records, scope).map(DesignSolidPrimitive::Torus);
+    }
     let start = usize::try_from(scope.byte_offset()).ok()?;
     // A frame that the shifted reader accepts keeps the shifted reading.
     let cylinder_prologue = (scope.kind_name() == "CylinderPrimitive"
@@ -71,7 +80,7 @@ pub(super) fn exact_solid_primitive(
     .flatten();
     let mut box_members_end = None;
     let (operation, operation_offset, frame_transform) = match scope.kind_name() {
-        "SpherePrimitive" | "TorusPrimitive" => {
+        "SpherePrimitive" => {
             let operation_offset = start.checked_add(25)?;
             (
                 extrude_operation_at(bytes, operation_offset)?,
@@ -86,7 +95,16 @@ pub(super) fn exact_solid_primitive(
                     .checked_sub(scope.byte_offset())?,
             )
             .ok()?;
-            if [
+            let prologue = exact_typed_reference_box_prologue(bytes, scope, start)
+                .or_else(|| exact_marked_reference_box_prologue(bytes, scope, start));
+            if let Some(prologue) = prologue {
+                box_members_end = Some(prologue.members_end);
+                (
+                    prologue.operation,
+                    prologue.operation_offset,
+                    Some(prologue.transform),
+                )
+            } else if [
                 marked_box::REFERENCE_COUNT,
                 prefixed_box::REFERENCE_COUNT,
                 widened_box::REFERENCE_COUNT,
@@ -95,14 +113,7 @@ pub(super) fn exact_solid_primitive(
             ]
             .contains(&reference_count)
             {
-                let prologue = exact_typed_reference_box_prologue(bytes, scope, start)
-                    .or_else(|| exact_marked_reference_box_prologue(bytes, scope, start))?;
-                box_members_end = Some(prologue.members_end);
-                (
-                    prologue.operation,
-                    prologue.operation_offset,
-                    Some(prologue.transform),
-                )
+                return None;
             } else {
                 let operation_offset = exact_named_solid_primitive_operation(bytes, start)?;
                 (
@@ -169,39 +180,6 @@ pub(super) fn exact_solid_primitive(
                     diameter,
                     diameter_record_index,
                     diameter_offset,
-                    operation,
-                    operation_offset: u64_from_index(operation_offset),
-                },
-            ))
-        }
-        "TorusPrimitive"
-            if scope.frame_length() == 486
-                && bytes.get(start + 29) == Some(&1)
-                && bytes.get(start + 30) == Some(&1)
-                && bytes.get(start + 41) == Some(&1)
-                && bytes.get(start + 52) == Some(&1)
-                && bytes.get(start + 63) == Some(&1) =>
-        {
-            let major_diameter_record_index = View::u32_le_at(bytes, start + 31)?;
-            let minor_diameter_record_index = View::u32_le_at(bytes, start + 53)?;
-            if major_diameter_record_index == minor_diameter_record_index {
-                return None;
-            }
-            let (major_diameter, major_diameter_offset) =
-                exact_primitive_diameter(bytes, records, major_diameter_record_index)?;
-            let (minor_diameter, minor_diameter_offset) =
-                exact_primitive_diameter(bytes, records, minor_diameter_record_index)?;
-            let (transform, transform_offset) = matrix(75)?;
-            Some(DesignSolidPrimitive::Torus(
-                crate::records::feature::primitives::DesignTorusPrimitive {
-                    transform,
-                    transform_offset,
-                    major_diameter,
-                    major_diameter_record_index,
-                    major_diameter_offset,
-                    minor_diameter,
-                    minor_diameter_record_index,
-                    minor_diameter_offset,
                     operation,
                     operation_offset: u64_from_index(operation_offset),
                 },
@@ -338,31 +316,38 @@ fn exact_marked_reference_box_prologue(
     {
         return None;
     }
-    let (prefix_shift, guid, zeros) = match (marked, relative_count) {
+    let prefix_shift = if marked {
+        0
+    } else {
+        prefixed_box::MATRIX - marked_box::MATRIX
+    };
+    let fixed = match (marked, relative_count) {
         (true, marked_box::REFERENCE_COUNT) => {
-            (0, marked_box::GUID_CODE_UNIT_COUNT, marked_box::ZERO_RUN_3)
+            Some((marked_box::GUID_CODE_UNIT_COUNT, marked_box::ZERO_RUN_3))
         }
-        (true, widened_box::REFERENCE_COUNT) => (
-            0,
-            widened_box::GUID_CODE_UNIT_COUNT,
-            widened_box::ZERO_RUN_3,
+        (true, widened_box::REFERENCE_COUNT) => {
+            Some((widened_box::GUID_CODE_UNIT_COUNT, widened_box::ZERO_RUN_3))
+        }
+        (false, prefixed_box::REFERENCE_COUNT) => {
+            Some((prefixed_box::GUID_CODE_UNIT_COUNT, prefixed_box::ZERO_RUN_3))
+        }
+        (false, extended_box::REFERENCE_COUNT) => {
+            Some((extended_box::GUID_CODE_UNIT_COUNT, extended_box::ZERO_RUN_3))
+        }
+        _ => None,
+    };
+    // The body runs before the GUID move it and the fields after it.
+    let (guid, zeros) = match fixed {
+        Some(offsets) => offsets,
+        None => (
+            relative_count.checked_sub(BOX_GUID_TO_REFERENCE_COUNT)?,
+            relative_count.checked_sub(marked_box::REFERENCE_COUNT - marked_box::ZERO_RUN_3)?,
         ),
-        (false, prefixed_box::REFERENCE_COUNT) => (
-            prefixed_box::MATRIX - marked_box::MATRIX,
-            prefixed_box::GUID_CODE_UNIT_COUNT,
-            prefixed_box::ZERO_RUN_3,
-        ),
-        (false, extended_box::REFERENCE_COUNT) => (
-            prefixed_box::MATRIX - marked_box::MATRIX,
-            extended_box::GUID_CODE_UNIT_COUNT,
-            extended_box::ZERO_RUN_3,
-        ),
-        _ => return None,
     };
     let prefix_at = |offset: usize| at(offset)?.checked_add(prefix_shift);
     let members: Vec<u32> = scope.reference_members().values().copied().collect();
     let count = members.len();
-    if !matches!(count, 8 | 10)
+    if count < BOX_MEMBERS
         || scope.paired_byte_offset() != scope.byte_offset().checked_add(scope.frame_length())?
         || bytes.get(prefix_at(marked_box::FORM_MARKER)?) != Some(&1)
         || bytes.get(prefix_at(marked_box::NESTED_MARKER)?) != Some(&1)
@@ -400,6 +385,19 @@ fn exact_marked_reference_box_prologue(
     let members_end = [count, BOX_MEMBERS]
         .into_iter()
         .find(|end| names_box_members(*end) == Some(true))?;
+    if fixed.is_none() || !matches!(count, 8 | 10) {
+        let runs = prefix_at(marked_box::MATRIX)?.checked_add(MATRIX_LEN)?..at(guid)?;
+        let bodies = cylinder::read_bodies(bytes.get(runs)?)?;
+        let first = members_end - BOX_MEMBERS;
+        let outside = [&members[..first], &members[members_end..]].concat();
+        let named = match bodies.target_group {
+            Some(group) => outside.contains(&group),
+            None => outside.is_empty(),
+        };
+        if !named {
+            return None;
+        }
+    }
     let transform = rigid_transform_at(bytes, prefix_at(marked_box::MATRIX)?)
         .filter(SketchPlacementMatrix::is_right_handed)?;
     let operation_offset = prefix_at(marked_box::OPERATION)?;
@@ -827,7 +825,7 @@ fn exact_owned_primitive_parameters<'a, const N: usize>(
     Some(owners)
 }
 
-fn exact_primitive_diameter(
+pub(super) fn exact_primitive_diameter(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,

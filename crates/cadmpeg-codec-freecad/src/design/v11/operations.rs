@@ -7,6 +7,7 @@ mod copy;
 mod curve;
 mod datum;
 mod dressup;
+mod edge_sizes;
 mod extrude;
 mod helical_sweep;
 mod hole;
@@ -26,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
-    PlaneValue, Relation, Subject,
+    PlaneValue, PostStep, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -40,7 +41,7 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HelixTaper, HoleDraft, Revolve,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, NativeOption, NativeOptions,
+    BodyForm, Boolean, BooleanOp, Hand, LimitOffset, LoopNesting, NativeOption, NativeOptions,
     SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::parameter::{
@@ -59,6 +60,7 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::bindings;
 use super::sketches::{
     attachment, is_attached, is_outside_current, leading_offset, own_result, pick, Attached,
 };
@@ -312,6 +314,9 @@ pub(super) fn project(
         ReadOperation::Refine(source) => copy::refine(source, stating, losses),
         ReadOperation::Reverse(source) => copy::reverse(source, stating, losses),
         ReadOperation::Binder(read) => copy::binder(read, feature, stating, losses),
+        ReadOperation::Clone(read) => {
+            copy::clone(read.copy.as_ref().ok()?, feature, stating, losses)
+        }
         ReadOperation::Datum(read) => datum::state(read, stating, losses),
         ReadOperation::Extrude(read) => extrude::state(read, stating, losses),
         ReadOperation::Revolve(read) => revolve::state(read, stating, losses),
@@ -323,6 +328,8 @@ pub(super) fn project(
         ReadOperation::Hole(read) => hole::state(read, stating, losses),
         ReadOperation::Fillet(read) => dressup::fillet(read, stating, losses),
         ReadOperation::Chamfer(read) => dressup::chamfer(read, stating, losses),
+        ReadOperation::SizedFillet(read) => edge_sizes::fillet(read, stating, losses),
+        ReadOperation::SizedChamfer(read) => edge_sizes::chamfer(read, stating, losses),
         ReadOperation::Thickness(read) => dressup::thickness(read, stating, losses),
         ReadOperation::Draft(read) => dressup::draft(read, stating, losses),
         ReadOperation::Combine(read) => combine::combine(read, stating, losses),
@@ -474,6 +481,35 @@ impl Stating<'_> {
 
     fn flag(&self, name: &str, value: bool) -> Dimension<bool> {
         flag(self.feature, self.context.parameters, name, value)
+    }
+
+    /// The Boolean `stated`, which is the property `name` or its complement.
+    fn sense(&self, name: &str, stated: bool) -> Dimension<bool> {
+        match self.flag(name, stated) {
+            Dimension::Literal(_) => match self.flag(name, !stated) {
+                Dimension::Parameter(complement) => Dimension::Negated(complement),
+                _ => Dimension::Literal(stated),
+            },
+            bound => bound,
+        }
+    }
+
+    /// The `Flip` step of [`Stating::sense`]. A literal false has no step.
+    fn flips(&self, name: &str, stated: bool) -> Vec<PostStep> {
+        match self.sense(name, stated) {
+            Dimension::Literal(false) => Vec::new(),
+            sense => vec![PostStep::Flip(sense)],
+        }
+    }
+
+    /// The hand of a helix whose `LeftHanded` property stores `left`.
+    fn hand(&self, left: bool) -> Dimension<Hand> {
+        if let Dimension::Parameter(flag) = self.flag(bindings::LEFT_HANDED, left) {
+            if let Some(hand) = bindings::hand(&flag) {
+                return Dimension::Parameter(hand);
+            }
+        }
+        Dimension::Literal(if left { Hand::Left } else { Hand::Right })
     }
 
     /// The picks of a profile link, and whether the design holds no sketch

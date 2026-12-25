@@ -578,7 +578,9 @@ when export or import changes object names. A nonnegative index takes precedence
 key. Absence or `-1` denotes no ordinal reference. Both index spellings, when present, are equal.
 Reserved axis records have no nonnegative reference index. One link may own zero, one, or multiple
 cached carriers. Carrier order remains `ExternalGeo` order; each associated carrier belongs to
-that link's single selector. The `Missing` flag marks a carrier whose referenced source is
+that link's single selector. CADIR decision: where the flags set a bit other than bits 0, 1, and 3, the
+source setting `external_geometry_flags` of the entity keeps the stored number. The `Missing` flag
+marks a carrier whose referenced source is
 unavailable. A cached carrier can outlive its live link; its solved geometry remains distinct
 from reference resolution. An empty key with no nonnegative reference index is detached and has
 no link. A short prefix, wrong reserved id, duplicate current link match, or any `GeometryList`
@@ -627,6 +629,13 @@ for two lines, or a line and a circular arc, this constraint is a `Perpendicular
 and a `Coincident` relation of the ends, whose id is the id of the first with `:ends`. The stored `Value`
 angle is the source option `value` of the first. At other points or on other curves the constraint stays
 native. Loss `design.sketch-relation-native` names the fact that a native constraint lacks.
+CADIR decision: a constraint is a typed relation only where its operands have the shapes that the
+relation needs. An equality of other than two lines or two circles or arcs, a radius or a diameter of
+other than a circle or an arc, an angle between curves that are not lines, an orientation of other than
+one line or two points, and a tangency of a point or at the center of a curve stay native with their
+operands and their parameter. A tangency at the center position of a parabola is one at its vertex. It is
+typed where the other operand is a whole curve, and stays native where that is a point too, because a vertex does
+not bound its curve.
 CADIR decision: a missing or malformed `Type` is retained as a native constraint with kind
 `missing_type` or `malformed_type`; a numeric code outside the known family range is retained as
 `unknown_future_constraint`. None of these cases is projected as `Disabled`.
@@ -650,19 +659,65 @@ enters the neutral parameter. Exact expression records remain native.
 
 An expression binding is retained independently from its target property's cached scalar. The
 neutral parameter carries the exact decoded expression, evaluated canonical value, scalar-property
-identity, expression-engine identity, and dependencies on other decoded parameters when qualified
-or same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do
-not create fabricated parameter identities. A path of a bound expression that names no object and
-property also emits `parameter.dependency-dropped`.
+identity, expression-engine identity, and dependencies on other decoded parameters when qualified or
+same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do not
+create fabricated parameter identities. A path of a bound expression that names no object and
+property also emits `parameter.dependency-dropped`. The loss names each reference that has no
+parameter and why: a property that no parameter holds, another document or a sub-object, an indexed
+value, no single property of the document, no cell, or the interior cells of a range.
+
+A formula is a neutral expression where each of its constructs has the neutral form of [CADIR
+§5.13](../cadir-v11.md) for the quantities of its operands: `+`, `-`, `*`, `/`, `^`, signs,
+parentheses, comparisons, `? :`, constants, unit words, `<<…>>` strings without an escape, `href`,
+and the functions `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`,
+`exp`, `log`, `log10`, `sqrt`, `cbrt`, `pow`, `abs`, `round`, `trunc`, `ceil`, `floor`, `hypot`,
+`cath`, `min`, `max`, `sum`, `average`, `and`, `or`, and `not`. A Boolean operand of arithmetic is 1
+or 0. The formula stays the source's text with `%`, `mod`, a range, `count`, `stddev`, a text
+function or a text sum, a vector, a comparison of two different quantities, or a neutral text of
+more than 65536 bytes. An `atan` of a quotient of two lengths can bind the
+`.AttachmentOffset.Rotation.Angle` of a sketch, and the stored angle is the arctangent in radians.
+
+An `App::PropertyBool` target of a design object takes a number as the Boolean rule below states: a
+`LeftHanded` bound to a cell stores `false` for the cell value `0` and `true` for `1`.
+
+CADIR decision: the decoder evaluates each neutral expression that an `ExpressionEngine` binds, with
+the stored values of the parameters that it reads and the formulas of the cells that it reads. The
+result agrees with the stored value within the document's linear tolerance for a length, within its
+angular tolerance for an angle, within 1e-9 of the larger magnitude for another number (1e-9
+absolute where both magnitudes are at most 1), and exactly for a Boolean and a text.
+`AttachmentOffset.Rotation.Angle` agrees modulo whole turns. Where the values disagree, or where the
+expression has no value, the parameter keeps its stored value, states the source's text as its
+expression, and emits `parameter.expression-disagrees`. An expression that reads a parameter without
+a value is not tested, and neither is a yaw, pitch, or roll of an `AttachmentOffset`, because the
+file stores the rotation as an axis and an angle.
 
 A parameter holds a binding when the binding's path names a scalar property of a design feature, a
-`Placement.Base` or `AttachmentOffset` component, a dimensional sketch constraint, or a length or
-angle property of a joint. CADIR decision: each other binding, such as the placement of an
-`App::Part` or a component of a vector property, stays in the native record, and its object emits
-`parameter.binding-unheld` with each such path and expression. Joint entries and a sketch's
-`AttachmentOffset` entries have their own loss codes. A CAM object that the process records read
-does not emit this loss: a process field or a process parameter holds each of its bindings, or
-`process.operand-not-transferred` names the binding. A job or step that they do not read emits it.
+`Placement.Base` or `AttachmentOffset` component, an `App::PropertyBool` of a design object, a
+dimensional sketch constraint, or a length or angle property of a joint. The `AttachmentOffset`
+components of any attached design object, such as
+a datum plane or a sketch, have parameters: `Base.x`, `.y`, and `.z`, and `Rotation.Yaw`, `.Pitch`,
+`.Roll`, and `.Angle`. The offset step of a component names its parameter. An `.Angle` has a step
+only where the stored axis is X, Y, or Z and no expression binds another rotation component. A
+component with no binding has no parameter, and its step holds the stored number. CADIR decision:
+each other binding, such as the placement of an `App::Part` or a component of a vector property,
+stays in the native record, and its object emits `parameter.binding-unheld` with each such path and
+expression. Joint entries and a sketch's `AttachmentOffset` entries have their own loss codes. A CAM
+object that the process records read does not emit this loss: a process field or a process parameter
+holds each of its bindings, or `process.operand-not-transferred` names the binding. A job or step
+that they do not read emits it.
+
+CADIR decision: an operation reads the parameter of an `App::PropertyBool` where its field takes a
+binding. A `Flip` step takes `Reversed` of a helix, a draft, a linear or polar pattern, and a hole,
+and `MapReversed` of an attachment, and it is present also where the property stores false. A hole
+drills against the profile's normal unless `Reversed` is true, so its step takes the complement. The
+sense of an extrusion along its profile normal takes `Reversed` or its complement, and `suppressed`
+takes `Suppressed`. Where the parameter has no place in the operation, such as `Midplane` of a Pad,
+the feature keeps the stored value and emits `feature.operand-not-transferred` with the property,
+its expression, and the parameter.
+
+A formula can name a stored value that has no parameter of its own. CADIR decision: an
+`App::PropertyBool` of a design object, and a `Base` component of the `AttachmentOffset` of a sketch
+or a datum, then becomes a parameter whose expression is its stored value.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -811,6 +866,43 @@ value root. Each value root is an immediate child of its property element; a nes
 not a carrier. Each root's `Count` equals its direct records. Duplicate matching properties or
 value roots are malformed. A vendor-qualified runtime type or another property name does not
 select a spreadsheet carrier.
+
+### Attachment roles
+
+An attached sketch or datum has one construction input for each fact that its map mode gives. The
+resolved frame is the stored `Placement`. The attached frame is `Placement × AttachmentOffset⁻¹`,
+with its normal negated where `MapReversed` is true; `MapReversed` and `AttachmentOffset` are later
+steps of the construction. For the two modes below the decoder states a role only where the attached
+frame agrees with the stored shapes of the references, within the document tolerances. Edge, face,
+and vertex are placed by the `Placement` of the object that stores the shape.
+
+| Mode | References | Roles of the whole plane |
+|---|---|---|
+| `NormalToEdge` | one edge on a line, a circle, an ellipse, a parabola, a hyperbola, or a B-spline | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
+| `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
+
+`F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
+line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin
+(10, 15, 5) and normal (0, 0, −1). `normal_planes.FCStd`, saved by FreeCAD 1.1.4, has planes at 0.3
+and 0.6 on an arc of a circle, of an ellipse, of a parabola, and of a hyperbola, and on a B-spline,
+and at 0.3 on two edges of a box, one of which is reversed. Each plane is at the point of the curve
+at the parameter `first + MapPathParameter × (last − first)`, where `first` and `last` are the
+parameter range of the edge. `MapPathParameter` is thus a fraction of the parameter range, always
+from the start of the curve and whatever the orientation of the edge. The value is a `Ratio` on a
+line or a circle, where the parameter is proportional to the arc length, and a `ParameterRatio` on
+the other curves. The normal of the attached frame is against the direction of the curve there, so
+the `Perpendicular` input is reversed; the decoder reads this sense from each stored frame.
+
+`F16f`, saved by the same versions, shows `TangentPlane`. `Face1` of its `Pad` is a cylinder of radius
+10 about Z, the vertex is at (0, −10, 0), and the plane has that origin and normal (0, −1, 0). The
+normal is along the outward normal of the face, so the `Tangent` input is not reversed. The object
+that owns the vertex comes after the plane in the `Group` of the Body. The input picks the vertex by
+its name within that object, as each element of a reference.
+
+Where the frame does not agree, or a reference is of another kind, the support is one input with no
+role. The loss `feature.operand-not-transferred`, or `design.sketch-support-unread` for a sketch,
+gives the reason. A decode without stored states reads no shape of an earlier feature and has the same
+result. Open item EX-4065B lists what no stored file shows.
 
 ### Sheet-metal walls
 
@@ -1307,7 +1399,8 @@ motion composed before the placement of copy 0:
   four at -360 at 0, -120, -240, and -360, and four at 180 at 0, 60, 120, and 180.
 
 An array is a `ComponentPattern` only where these motions give the stored placement of each copy, in
-order, within 1e-9 in each rotation entry and 1e-7 mm in each position. Copy 0 is the seed. It is an occurrence of the
+order: the positions stand within 1e-7 mm of each other, and the image of each axis within 1e-9.
+Copy 0 is the seed. It is an occurrence of the
 definition of the array that no feature creates, as `Base` stays an object of its own. The other
 copies are the instances, and the feature names the definition of the array as its `component`, so
 that the layout is in the frame of the copies. Each ortho direction with more than one copy, or with
@@ -1486,7 +1579,8 @@ and a plane connector its origin, z axis as normal, and x axis.
 An element is unread where its object is in another document, or where a face or edge that the
 order reads has no decoded surface or curve. An assembly of linked files stores three facts about
 such an element, and no shape: `recipes/1.0.2-A02a.FCStd`, `recipes/1.0.2-A02b.FCStd`,
-`recipes/1.1.4-A02a.FCStd`, and `recipes/1.1.4-A02b.FCStd` are examples.
+`recipes/1.1.4-A02a.FCStd`, `recipes/1.1.4-A02b.FCStd`, `recipes/1.1.4-A03b.FCStd`,
+`recipes/1.0.2-A06a.FCStd`, `recipes/1.0.2-A06b.FCStd`, and `recipes/1.1.4-A06b.FCStd` are examples.
 
 - The sub-name gives the element type and index, such as `Pad.Face6`.
 - The `shadow` attribute of the `Sub` or `XLink` gives the mapped name of the element, such as
@@ -1503,14 +1597,29 @@ the element maps of `recipe_1.0.2_N04a.FCStd`, `recipe_1.1.4_N04a.FCStd`,
 The side faces in the N04a files do not. The decoder reads such an unread face as
 a plane.
 
+A mapped name whose operation is `:G;XTR`, followed only by object tags, names a side face of an
+extrusion: the face that an edge sweeps along a line. In `design_history.FCStd` these faces are
+planes and a cylinder, and in the N04a files they are extruded surfaces. No edge that moves along a
+line sweeps a cone, a sphere, or a torus. The decoder reads such an unread face as a plane, a
+cylinder, or another surface.
+
 The decoder gives each other unread face and edge every type in turn, with any radius greater than
 `1e-7` mm for a cylinder, a sphere, or a circle, and compares the joint of each pair with the
 saved frames. A joint is ruled out where the frames miss its distance by more than `1e-5` mm, or its
 axis direction by more than `1e-5` as the sine of the angle. The joint is the one that is left where:
 
 - exactly one is left, and it holds within `1e-7`;
-- it adds no unread radius, because such a radius fits any larger gap;
+- it adds no unread radius, because such a radius fits any larger gap, with the exception below;
 - it does not need an exchange of the references that only an unread type implies.
+
+A plane and an unread cylinder are the exception. The joint is stated where the saved axis directions
+alone rule out the joint of each other pair of types, the plane is the first element, and the gap
+between the plane and the axis is larger than `d` by more than `1e-5` mm. The offset `d + r2` is then
+the saved gap. No stored value confirms the radius, so the joint depends on solved positions. In
+`recipes/1.0.2-A06a.FCStd` and `recipes/1.1.4-A06b.FCStd` the first face is an end face, the second is
+a side face, the z axes are perpendicular, `Distance` is zero, and the saved gap is 2.5 mm. In
+`recipes/1.0.2-A06b.FCStd` the mapped name of the second face, `;#c:1;:H359,F`, has no operation. A
+sphere also fits, and the joint is unresolved.
 
 Two planar joints that differ only in the order of the references are one joint where both slots
 have the same detach flag, and the same offset or detached connectors. The decoder reads the pair
@@ -1589,6 +1698,16 @@ properties are read has a sheet metal operation, or `feature.sheet-metal-not-tra
 The sheet-metal wall, corner relief, and flat pattern are the exceptions: §8 gives their neutral
 operations. A flat pattern that the decoder states is not a member of its Body.
 
+A Draft clone is a `Part::FeaturePython` whose Proxy is class `Clone` of module `draftobjects.clone`.
+`Objects` links the objects it copies, `Scale` is a factor for each axis, and `Shape` holds the
+shape of the one source with the clone's `Placement` in place of the source's. A clone with a
+`PathResource` is a resource of a CAM job (§11, CAM objects) and no design feature. Any other clone
+is a stored feature with a link to its source; the transform of the link is the clone's placement
+after the inverse of the source's. The decoder states the link only where `Objects` links one
+design object, each factor of `Scale` is 1, `Fuse` and `ForceCompound` are false, and the stored
+shape has the face count of the source and its moved vertices. Otherwise the clone is a native
+operation, and `feature.clone-not-transferred` names the cause.
+
 A Draft text outline is a `Part::Part2DObjectPython` object whose `Proxy` property is an
 `App::PropertyPythonObject` with `module` `draftobjects.shapestring` and `class` `ShapeString`.
 The object stores the text in `String`, `FontFile`, `Size`, and `Tracking`, and the filled faces
@@ -1597,8 +1716,10 @@ the root location of the shape. A face can have its own location under the root 
 decoder applies it to the surface and the curves of the face.
 
 CADIR decision: a text that a PartDesign extrusion or revolution takes whole as its `Profile`,
-and that precedes that feature in the same Body, is a `Sketch` feature. The sketch frame is the
-`Placement` of the text. The sketch states each edge of the stored faces as a line or a B-spline,
+and that precedes that feature in the same Body, is a `Sketch` feature. So is a filled text outside
+a Body that a `Part::Extrusion` takes whole as its `Base`, or a `Part::Revolution` as its `Source`,
+where both are outside a Body. The sketch frame is the
+`Placement` of the text. The sketch states each edge of the stored faces as a line, a circle, an arc, or a B-spline,
 each face loop as an entry of `loops`, and each face as one `SketchLoopRegion` with its holes. The
 regions are the profile of the feature. The names `H_Axis`, `V_Axis`, and `N_Axis` in a link to
 the text select the X, Y, and Z axes of the sketch frame. The decoder does not read the font file.
@@ -1615,8 +1736,10 @@ The stored shape makes a sketch when these conditions are true:
 - The shape contains only filled faces, and each face is planar.
 - Each vertex and each pole is in the plane of its face and in the XY plane of the text, and each
   loop is closed. The tolerance is the largest of the stored tolerances that apply.
-- Each edge is a bounded line, or a B-spline used from its first pole to its last, and ends on its
-  vertices.
+- Each edge is a bounded line, a whole circle, an arc of a circle shorter than a full turn, or a
+  B-spline used from its first pole to its last, and ends on its vertices. An arc whose stored axis
+  is against the Z axis of the sketch is stated counterclockwise, and its use in the loop changes
+  sense.
 - No edge is in two loops. In a face with more than one loop, exactly one loop can contain all
   others.
 - The root location of the shape puts the vertices at the same points as the `Placement`.
@@ -1626,6 +1749,40 @@ If a condition is false, the text keeps its native kind, and `design.text-outlin
 the condition. A text that such a feature takes whole as its `Profile` without preceding it in one
 Body also keeps its native kind and emits `design.text-outline-unstated`. A text that no extrusion
 or revolution takes as its `Profile` keeps its native kind without this loss.
+
+CADIR decision: any other `Part::Part2DObjectPython` or `Part::FeaturePython` (a Draft wire and a
+Draft B-spline are of the second class) whose Proxy module is in the package `draftobjects`, and whose stored shape has a face, is a `Sketch` feature by the same rules
+(`draft_profiles.FCStd`). The curves are those of the stored shape, so they include the corners that
+`FilletRadius` makes. The stored values, such as `Length` and `Radius`, are native options of the
+sketch, and `design.draft-outline-as-curves` reports that the curves do not follow them. Where the
+stored shape makes no such sketch, for example of a closed Draft B-spline, which is periodic, the
+object keeps its native kind and `design.draft-outline-unstated` names the condition.
+
+A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
+module is in the package `draftobjects`, is a feature outside a Body also where the decoder does not
+read its class. It has a native operation with the options
+`fcstd:Proxy.class` and `fcstd:Proxy.module` and its scalar properties, its shape is its result, and
+the decoder charges `feature.native-kind-retained`. An operation that links the object picks that
+result. An extrusion or a revolution picks that result as its profile only where the shape has no
+face; the rules above state the profile of a filled outline. A Draft array (§9) and a resource of a CAM job are no such feature.
+
+The other Draft classes with a stored shape have these properties, in the frame of `Placement`
+(`draft_objects.FCStd`). Each angle is from the X axis toward the Y axis. A curve with `MakeFace`
+true and a closed outline stores a face, and otherwise edges.
+
+- `draftobjects.wire` `Wire`: straight edges through `Points` in order, and with `Closed` true one
+  from the last point to the first.
+- `draftobjects.rectangle` `Rectangle`: the corners (0, 0), (`Length`, 0), (`Length`, `Height`), and
+  (0, `Height`).
+- `draftobjects.circle` `Circle`: the circle of `Radius` about the origin. With `FirstAngle` equal to
+  `LastAngle` it is whole, and otherwise the arc from `FirstAngle` to `LastAngle`.
+- `draftobjects.polygon` `Polygon`: `FacesNumber` corners at equal angles about the origin, the
+  first on the X axis. `DrawMode` `inscribed` puts the corners at `Radius`, and `circumscribed` the
+  middles of the sides.
+- `draftobjects.bspline` `BSpline`: one B-spline through `Points`, which starts at the first point
+  and, with `Closed` false, ends at the last.
+- `draftobjects.point` `Point`: one vertex at `Placement`, whose position is also `X`, `Y`, and `Z`.
+
 A native member can be the Tip. Intermediate shapes follow the same state and native-payload
 rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
@@ -1701,6 +1858,20 @@ edge selection in `Base`; `false` uses the edge selection in `Base`. PartDesign 
 carries `FlipDirection` as an `App::PropertyBool` with absent value `false`; a direct `Bool=true`
 reverses the chamfer direction. Part `Fillet` and `Chamfer` do not use these PartDesign carriers;
 their `Base` and `Edges` properties provide the source edge selection and dimensions.
+The rows of `Edges` with the same two values are one set of the feature, in the order of their first
+row. A `Part::Fillet` row with two different radii is a set by itself: `radius1` is at the start of
+the edge's curve and `radius2` at its end, whichever way the faces go along the edge
+(`part_edge_sizes.FCStd`). An `Edges` property that repeats an edge, or that has a value that is not
+positive, states no sets. The feature is then a stored shape, and the decoder emits
+`feature.operand-not-transferred`.
+The first size of a chamfer with two sizes, and the distance of one with a distance and an angle, is
+on the first face of the edge in the order of the shape, for `Part::Chamfer` and for
+`PartDesign::Chamfer` without `FlipDirection`; `FlipDirection` puts it on the other face
+(`part_edge_sizes.FCStd`, `chamfer_sides.FCStd`). A neutral chamfer has it on the face whose loop
+goes along the edge in the edge's own direction. The edges whose first face goes along them against
+that direction are therefore a set of their own, with the opposite `flip`. Where the shape does not
+show the first face of each edge, the set has no `flip`, the native option `fcstd:FlipDirection`
+holds a true flag, and the decoder emits `feature.operand-not-transferred`.
 For a PartDesign chamfer with `ChamferType` index `1` or `2`, a `ProgramVersion` attribute whose
 value begins with `0` inverts the stored `FlipDirection` during restore. The stored value is
 used directly for index `0`, for `ProgramVersion` values beginning with `1`, and when the
@@ -2699,7 +2870,10 @@ center at the pole and the weight of the pole as its radius. The knot index coun
 records, not their multiplicities: in `corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd` the cubic
 of sketch `SplineWeightRelation` stores two knots of multiplicity 4, and the point aligned to knot 1 is at
 the end of the curve. The neutral role `Knot(i)` names the first entry of the neutral knot vector with the
-value of that knot. An index past the stored poles or knots leaves the alignment native.
+value of that knot. CADIR decision: an index past the stored poles or knots, or an
+`InternalAlignmentType` that the decoder does not know, leaves the alignment native. The native relation
+keeps both numbers as the options `alignment_type` and `alignment_index`. The poles that the periodic
+extension appends are not stored poles.
 A declared count or multiplicity sum that disagrees with these relations is malformed.
 A record with no admitted finite planar neutral representation remains native with a loss.
 
@@ -2985,13 +3159,21 @@ pitch/height/turn/growth/angle law, handedness, reversal, tolerance, and multipl
 policy. `Mode` is an `App::PropertyEnumeration` carrier with one direct `Integer`: indices `0`
 through `3` mean pitch-height-angle, pitch-turns-angle, height-turns-angle, and height-turns-growth.
 An absent `Mode` means index `0`. `LeftHanded`, `Reversed`, and `AllowMultiFace` are exact
-`App::PropertyBool` carriers with absent value `false`. `Tolerance` is an exact
+`App::PropertyBool` carriers with absent value `false`. CADIR decision: where an expression binds
+`LeftHanded`, the helix takes its hand from the derived text parameter `LeftHanded.hand`, whose
+expression is `if($0, "left", "right")` of the `LeftHanded` parameter. `Tolerance` is an exact
 `App::PropertyFloatConstraint` carrier with one direct `Float`; its absent value is `0.1`.
 `SubtractiveHelix` carries `Outside` as an exact `App::PropertyBool` with absent value `false`;
 `false` selects subtraction and `true` selects intersection. Additive helices always select Join,
 and their hidden `Outside` property has no operation effect. A present selector with another
 runtime type, without exactly one direct value, or with an unsupported value leaves the helix
 attributable and native. An absent or unresolved profile also leaves it native.
+
+Each value that the law of a helix states is a parameter: `Pitch` and `Height` of a Part helix,
+`Growth` and `Rotations` of a Part spiral, and those that `Mode` selects of `Pitch`, `Height`,
+`Turns`, and `Growth` of a PartDesign helix. `Turns` and `Rotations` are plain numbers. A PartDesign
+helix value that `Mode` does not select is a parameter only where an expression binds it. The radius
+of a Part helix or spiral and the cone angle are parameters in each case.
 
 Part projection-on-surface operations retain the complete ordered source-subelement property, one
 support face, normalized projection direction, all-shapes, faces-only, or edges-only result mode,
@@ -3105,7 +3287,7 @@ Standalone Part revolutions create a new body, PartDesign revolutions join, and 
 subject to the first-feature rule of the extrusion section.
 
 Part and PartDesign fillets distinguish an explicit edge selection from the persisted all-edges
-mode and require a finite positive constant radius. Chamfers retain equal-distance,
+mode and require finite positive radii. Chamfers retain equal-distance,
 two-distance, and distance-angle dimensions plus the persisted reference-side reversal. Their
 linear dimensions must be finite and positive, and their angle must lie strictly between zero and
 180 degrees. An absent selection or invalid dimensional law remains an attributable native
@@ -3171,14 +3353,31 @@ relative radial error 1e-9. All curve coordinates must be finite.
 `Reversed` false. `HLRVisible` selects the hidden-line class and `Visible`
 selects `displayed`. Geometry type 7 supplies a line only when `Points` has
 exactly two points. Geometry type 1 supplies a circle from `Center` and a
-positive `Radius`. All selected points must have Z equal to zero. Arc records and other forms
+positive `Radius`. The Y of `Points` and of a circle's `Center` runs down, so
+the view frame has its negative. Geometry type 2 supplies an arc from `Center`,
+`Radius`, `Start`, `Middle`, and `End`, whose Y runs up. `Middle` selects the sweep.
+An arc record has `Source` 0. The coordinates are
+before the view's scale, as in `techdraw-cosmetic.FCStd`.
+All selected points must have Z equal to zero. Other forms
 retain their native records and emit `drawing.cosmetic-edge-not-transferred`.
 
 `CenterLineList` uses source class `center_line` and `Source` 2. Neutral transfer
-admits a type-7 line with `HShift`, `VShift`, `Rotate`, and `Extend` equal to zero,
-`Flip` false, `Mode` and `Type` each in 0 through 2, and `Start` and `End` equal
-to the two stored branch points. Other curve gates are the cosmetic-edge gates.
-Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
+admits a type-7 line with `Mode` and `Type` each in 0 through 2. The Y of `Start` and
+`End` runs up, and they equal the two stored branch points, whose Y runs down.
+Other curve gates are the cosmetic-edge gates. The stored line is without its
+adjustment, whatever the adjustment fields hold. The drawn line, which is the
+neutral curve, has these changes in the view frame:
+
+- It is turned about its middle by `Rotate` degrees, counterclockwise.
+- It is moved by `HShift` along X and by `VShift` along Y, before the view's scale.
+- Each end moves outward by `Extend`, a length on the sheet: the view frame has
+  `Extend` over the view's scale.
+- `Flip` swaps the ends of a line through two vertices (`Type` 2), and `Extend` then
+  moves each end inward. A line of faces or edges does not depend on `Flip`. FreeCAD
+  changes the stored `Flip` of every line when it opens and saves a document.
+
+A line with an `Extend` other than zero in a view that states no scale, and a line that its
+`Extend` leaves no length, are not transferred. Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
 per record. Each of these losses names the record by its index in its list. Empty lists emit no

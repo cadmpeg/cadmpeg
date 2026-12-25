@@ -5,13 +5,10 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::{
-    parse_property, property, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PmDcKernelEntityLink,
+    parse_property, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
+    PmDcFeatureReferenceFamily, PmDcKernelEntityLink,
 };
-use crate::pmdc::{
-    content_header, reference_list, type_id_string, Cursor, PmDcListMetadata, PmDcReference,
-    PmDcReferenceList,
-};
+use crate::pmdc::{reference_list, type_id_string, PmDcReference};
 
 pub(crate) mod controls;
 pub(super) mod projection;
@@ -146,49 +143,16 @@ pub(crate) const MAPPED_POINT_TYPE: [u8; 16] = [
 ];
 
 pub(super) fn parse_sections(
-    ctx: &DecodeContext<'_>,
+    _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    if cursor.u32("loft section list marker")? != 0x3000_0002 {
-        return Err(CodecError::malformed(
-            "Inventor loft section list marker is invalid",
-        ));
-    }
-    let count = cursor.u32("loft section list count")?;
-    let metadata = if count == 0 {
-        None
-    } else {
-        Some(PmDcListMetadata::U32(
-            cursor.u32_array("loft section list metadata")?,
-        ))
-    };
-    let mut source = cursor.into_view();
-    let count = source.counted(u64::from(count), 4).ok_or_else(|| {
-        CodecError::malformed("Inventor loft section list count exceeds remaining payload")
-    })?;
-    let mut items = ctx.alloc_filled_bounded(
-        count,
-        PmDcReference::from_packed(0),
-        "retain Inventor loft section references",
-    )?;
-    for reference in &mut items {
-        *reference = crate::reader::pmdc_reference(&mut source, "loft section reference")?;
-    }
-    Cursor::new(source).finish("loft section list")?;
-    let items = PmDcReferenceList::new(2, metadata, items).ok_or_else(|| {
-        CodecError::malformed("Inventor loft section list metadata disagrees with length")
-    })?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::References {
+    parse_property(source, version, "loft section list", |cursor| {
+        Ok(PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::LoftSections,
-            items,
-        },
-    ))
+            items: reference_list(cursor, 2, "loft section list")?,
+        })
+    })
 }
 
 /// Admits section records with an empty type-7 map.

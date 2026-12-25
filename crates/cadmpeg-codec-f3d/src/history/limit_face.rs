@@ -13,6 +13,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::geometry::parallel;
@@ -167,16 +168,17 @@ impl StateChange<'_> {
             return false;
         }
         // Neither the cap at the start of an extrusion nor a side wall supports
-        // its end.
-        let ahead = |(origin, normal): Plane| {
+        // its end. The travel goes to a parallel plane on either side of the
+        // start plane, whatever its stored direction.
+        let off_start = |(origin, normal): Plane| {
             limit.start
                 || limit.travel.is_some_and(|(start, direction)| {
                     (normal.as_raw().dot(direction).abs() - 1.0).abs() <= self.angular_tolerance
-                        && origin.vector_from(start).dot(direction) > self.linear_tolerance
+                        && origin.vector_from(start).dot(direction).abs() > self.linear_tolerance
                 })
         };
         self.changed.contains(&face)
-            || plane.is_some_and(|plane| ahead(plane) && self.has_cap(plane))
+            || plane.is_some_and(|plane| off_start(plane) && self.has_cap(plane))
     }
 }
 
@@ -267,8 +269,7 @@ fn bind_limit(
     input: &mut Inputs<'_>,
     kept: &mut Vec<BoundFace>,
 ) {
-    let mut groups = input.groups.iter().filter(|group| group.id == limit.group);
-    let (Some(group), None) = (groups.next(), groups.next()) else {
+    let Some(group) = sole(input.groups.iter().filter(|group| group.id == limit.group)) else {
         return;
     };
     let stream = crate::ids::native_stream(&group.id);

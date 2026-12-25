@@ -12,11 +12,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-use crate::history_records::fast_map::FastMap;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
@@ -30,7 +29,7 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, HolePositions, RoundSide};
 use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
-use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, Rip, RipPath, SheetMetalKind};
 use cadmpeg_ir::design::ops::surface::{
     CircleMode, FaceReference, ImplicitSection, LineMode, PatchBounds, PatchEdge,
 };
@@ -49,7 +48,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
-    InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    parallel, InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProductDefinitionId, SurfaceId,
@@ -62,6 +61,7 @@ use cadmpeg_ir::Exactness;
 
 use self::tail_slots::{TailBodies, TailSlot};
 use super::exactness::{self, Mark, MarkOwner};
+use super::read::{selects_together, Read};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
@@ -73,6 +73,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::unique_index;
 
 mod body_identity;
@@ -1259,10 +1260,40 @@ impl EntityKind {
 
 type OperandKey<'a> = (&'a str, u32, u32);
 
-struct GroupSelected {
+/// The entities that the members of an operand group select together.
+struct GroupSelected<'a> {
     entity: DesignGroupEntity,
     slots: Vec<i64>,
+    /// The stored geometry of each slot in the state of the selection.
+    witnesses: Vec<Option<&'a Witness>>,
     inferred: bool,
+}
+
+impl GroupSelected<'_> {
+    /// The slot of each of `picks`. A set orders its picks by their geometry,
+    /// so the geometry names the slot of a pick. The slots of picks without
+    /// geometry of the group stand in the order of the picks.
+    fn slots_of(&self, picks: &[Picked]) -> Option<Vec<i64>> {
+        if self.slots.len() != picks.len() {
+            return None;
+        }
+        let named = picks
+            .iter()
+            .map(|pick| {
+                let witness = pick.witness.as_ref()?;
+                let mut held = self
+                    .witnesses
+                    .iter()
+                    .zip(&self.slots)
+                    .filter(|(held, _)| **held == Some(witness));
+                match (held.next(), held.next()) {
+                    (Some((_, &slot)), None) => Some(slot),
+                    _ => None,
+                }
+            })
+            .collect::<Option<Vec<_>>>();
+        Some(named.unwrap_or_else(|| self.slots.clone()))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1418,6 +1449,9 @@ struct OperandSlots<'a> {
     /// The BREP stream and the body slot of each `Combine` tool of another
     /// component.
     component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
+    /// The BREP stream and the face slot of each Extrude limit in another
+    /// component than the one that the Extrude works in.
+    component_faces: HashMap<OperandKey<'a>, (&'a str, i64)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     /// Every face operand with face slots of which none carries every
     /// reference of the first prefix operand of its recipe.
@@ -1425,7 +1459,11 @@ struct OperandSlots<'a> {
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
-    group_selected: HashMap<OperandKey<'a>, GroupSelected>,
+    /// The selection of each operand group, by its first member.
+    group_selected: HashMap<OperandKey<'a>, GroupSelected<'a>>,
+    /// The first member of the one group of each scope whose members select
+    /// more together than each on its own.
+    joint_groups: HashMap<(&'a str, u32), Option<u32>>,
     changed_reference_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     member_aliases: HashSet<OperandKey<'a>>,
     member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember>,
@@ -1478,6 +1516,20 @@ impl<'a> OperandSlots<'a> {
                 ))
             },
         ));
+
+        let component_faces = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| Some((native_stream(&scope.id)?, scope)))
+            .flat_map(|(stream, scope)| {
+                scope.extrude_limit_faces().iter().map(move |limit| {
+                    (
+                        (stream, scope.record_index, limit.record_index),
+                        (limit.brep_source.as_str(), limit.face.slot),
+                    )
+                })
+            })
+            .collect();
 
         let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
             unique_index(records.design_face_operands.iter().filter_map(|operand| {
@@ -1537,14 +1589,7 @@ impl<'a> OperandSlots<'a> {
                     .into_iter()
                     .map(|(slot, face)| (slot, body_brep_source(face)))
                     .collect::<Vec<_>>();
-                datum_face_candidates
-                    .entry(key)
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(&named) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(named));
+                insert_consistent(&mut datum_face_candidates, key, named);
             }
         }
 
@@ -1596,7 +1641,12 @@ impl<'a> OperandSlots<'a> {
 
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
-        let mut group_selected: HashMap<OperandKey<'a>, GroupSelected> = HashMap::new();
+        let scopes = unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
+            let stream = native_stream(&scope.id)?;
+            Some(((stream, scope.record_index), scope))
+        }));
+        let mut group_selected: HashMap<OperandKey<'a>, GroupSelected<'a>> = HashMap::new();
+        let mut joint_groups: HashMap<(&'a str, u32), Option<u32>> = HashMap::new();
         let mut member_aliases: HashSet<OperandKey<'a>> = HashSet::new();
         let mut member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember> = HashMap::new();
         for group in &records.design_construction_operand_groups {
@@ -1607,12 +1657,28 @@ impl<'a> OperandSlots<'a> {
                 continue;
             };
             if let Some(first) = group.members().first() {
+                let scope_key = (stream, group.scope_record_index);
+                let scope = scopes.get(&scope_key).copied().flatten();
                 let key = (stream, group.scope_record_index, first.value);
                 group_selected.entry(key).or_insert_with(|| GroupSelected {
                     entity: selected.entity,
                     slots: selected.slots.clone(),
+                    witnesses: selected
+                        .slots
+                        .iter()
+                        .map(|&slot| {
+                            Read::input(scope?, selected.state_id, selected.entity, slot)
+                                .map(|held| &held.witness)
+                        })
+                        .collect(),
                     inferred: selected.inferred,
                 });
+                if selects_together(selected) {
+                    joint_groups
+                        .entry(scope_key)
+                        .and_modify(|held| *held = None)
+                        .or_insert(Some(first.value));
+                }
             }
             for (ordinal, (member, slot)) in group
                 .members()
@@ -1646,14 +1712,7 @@ impl<'a> OperandSlots<'a> {
                     DesignGroupEntity::Edge => &mut group_edges,
                 };
                 let candidate = (vec![slot], selected.inferred);
-                target
-                    .entry(key)
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(&candidate) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(candidate));
+                insert_consistent(target, key, candidate);
             }
         }
 
@@ -1873,12 +1932,14 @@ impl<'a> OperandSlots<'a> {
             bodies,
             disputed_bodies,
             component_bodies,
+            component_faces,
             faces,
             partly_named_faces,
             edges,
             edge_sources,
             vertices,
             group_selected,
+            joint_groups,
             changed_reference_candidates,
             member_aliases,
             member_unresolved,
@@ -2387,6 +2448,17 @@ impl OverlayTopoLayer {
                 .insert(face.id.as_str().to_owned(), face_topo_from(face));
         }
     }
+
+    fn merge(&mut self, other: Self) {
+        self.points.extend(other.points);
+        self.vertex_points.extend(other.vertex_points);
+        self.curves.extend(other.curves);
+        self.surfaces.extend(other.surfaces);
+        self.edges.extend(other.edges);
+        self.coedges.extend(other.coedges);
+        self.loops.extend(other.loops);
+        self.faces.extend(other.faces);
+    }
 }
 
 fn face_topo_from(face: &cadmpeg_ir::topology::Face) -> FaceTopo {
@@ -2890,15 +2962,15 @@ impl<'a> TopoIndex<'a> {
     fn face_oriented_plane(
         &self,
         face: &FaceId,
-    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
         let (InlineSurface::Plane(plane), sense) = self.face_surface(face)? else {
             return None;
         };
-        let normal = cadmpeg_ir::math::Vector3::from(*plane.frame().axis());
+        let normal = *plane.frame().axis();
         let outward = if sense == Sense::Forward {
             normal
         } else {
-            cadmpeg_ir::math::Vector3::new(-normal.x, -normal.y, -normal.z)
+            normal.reversed()
         };
         Some((plane.origin().get(), outward))
     }
@@ -3132,6 +3204,26 @@ impl<'a> ScopeStates<'a> {
         meta: ScopeMeta,
         shared_base: Option<&'a SharedBaseGeometry>,
     ) -> Option<Self> {
+        Self::build_with_workers(
+            geometry,
+            scopes,
+            evals,
+            scope_def,
+            meta,
+            shared_base,
+            cadmpeg_core::parallelism(),
+        )
+    }
+
+    fn build_with_workers(
+        geometry: &'a Topology,
+        scopes: &[cadmpeg_ir::design::scope::DesignScope],
+        evals: &[cadmpeg_ir::design::evaluation::Evaluation],
+        scope_def: &ProductDefinitionId,
+        meta: ScopeMeta,
+        shared_base: Option<&'a SharedBaseGeometry>,
+        workers: usize,
+    ) -> Option<Self> {
         if stores_no_state(scopes, evals, scope_def) {
             return None;
         }
@@ -3142,10 +3234,21 @@ impl<'a> ScopeStates<'a> {
             .collect();
 
         let mut pool = EntityPool::default();
-        let mut topo = TopoIndex::new(geometry, shared_base);
-        let reach = match shared_base {
-            Some(shared) => GeometryReach::Shared(&shared.reach),
-            None => GeometryReach::Borrowed(Box::new(BorrowedReach::from_topology(geometry))),
+        let (mut topo, reach) = match shared_base {
+            Some(shared) => (
+                TopoIndex::new(geometry, Some(shared)),
+                GeometryReach::Shared(&shared.reach),
+            ),
+            None => {
+                let parallel_base =
+                    workers > 1 && geometry.faces.len() + geometry.edges.len() >= 1024;
+                let (topo, reach) = crate::scoped::join(
+                    parallel_base,
+                    || TopoIndex::new(geometry, None),
+                    || BorrowedReach::from_topology(geometry),
+                );
+                (topo, GeometryReach::Borrowed(Box::new(reach)))
+            }
         };
         let mut extents = FastMap::default();
         let mut current_union = LiveState::default();
@@ -3164,9 +3267,32 @@ impl<'a> ScopeStates<'a> {
 
         // Resolve only the evaluations of `scope_def` needed by `Evaluated::State` targets,
         // moving single-use non-output intermediates instead of cloning their live state.
-        for eval in &scope_evals {
-            if let Some(content) = &eval.content {
-                topo.record_topology(&content.delta.records);
+        let eval_workers = if scope_evals.len() >= 32 {
+            workers.max(1)
+        } else {
+            1
+        };
+        if eval_workers > 1 {
+            let chunk_len = scope_evals.len().div_ceil(eval_workers).max(1);
+            let chunks: Vec<&[&cadmpeg_ir::design::evaluation::Evaluation]> =
+                scope_evals.chunks(chunk_len).collect();
+            let overlays = Schedule::at_once(eval_workers).map_owned(chunks, |chunk| {
+                let mut layer = OverlayTopoLayer::default();
+                for eval in chunk {
+                    if let Some(content) = &eval.content {
+                        layer.record_topology(&content.delta.records);
+                    }
+                }
+                layer
+            });
+            for layer in overlays {
+                topo.overlay.merge(layer);
+            }
+        } else {
+            for eval in &scope_evals {
+                if let Some(content) = &eval.content {
+                    topo.record_topology(&content.delta.records);
+                }
             }
         }
 
@@ -4131,6 +4257,24 @@ impl FeatureWalker<'_, '_> {
                 for pick in resolved.iter().flat_map(Members::as_slice) {
                     record_pick(pick, &mut seen, &mut out);
                 }
+                // Without a seed, the picks that carry no operand record have no
+                // other pick that reports them.
+                let unbound = resolved
+                    .iter()
+                    .flat_map(Members::as_slice)
+                    .filter(|pick| {
+                        pick.native.is_none()
+                            && pick.resolved.is_none()
+                            && pick.context.is_none()
+                            && pick.target == (PickTarget::Native { within: None })
+                    })
+                    .count();
+                if terms.is_empty() && unbound > 0 {
+                    out.push((
+                        code,
+                        format!("{unbound} of the picks that its {role} group selects together name no entity of the state before the feature"),
+                    ));
+                }
             }
         }
         self.unresolved.extend(out);
@@ -4473,6 +4617,25 @@ impl FeatureWalker<'_, '_> {
                     slot,
                 )?;
                 return id_names_brep(body.id(), source).then(|| (vec![body], Exactness::Derived));
+            }
+            // Without a witness, the design does not hold the occurrence of the
+            // limit.
+            let limit = u32::try_from(value)
+                .ok()
+                .filter(|_| !asm_slot_direct && pick.witness.is_some())
+                .and_then(|record| {
+                    let key = (self.stream, self.scope_record_index, record);
+                    self.slots.component_faces.get(&key)
+                });
+            if let Some(&(source, slot)) = limit {
+                let face = self.states.match_slot(
+                    stored,
+                    self.prefix,
+                    Some(source),
+                    EntityKind::Face,
+                    slot,
+                )?;
+                return id_names_brep(face.id(), source).then(|| (vec![face], Exactness::Inferred));
             }
         }
         let (kind, slots, inferred) = slot_resolution?;
@@ -4881,7 +5044,7 @@ impl FeatureWalker<'_, '_> {
                 .get(&(self.stream, self.scope_record_index, record))
         });
         let mut picks = members.as_slice().to_vec();
-        let picks_len = picks.len();
+        let group = group.and_then(|group| Some((group, group.slots_of(&picks)?)));
         let mut any = false;
         let mut new_marks = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
@@ -4904,7 +5067,7 @@ impl FeatureWalker<'_, '_> {
             {
                 continue;
             }
-            let Some(group) = group.filter(|group| group.slots.len() == picks_len) else {
+            let Some((group, slots)) = &group else {
                 continue;
             };
             let kind = match group.entity {
@@ -4923,13 +5086,10 @@ impl FeatureWalker<'_, '_> {
             if !compatible {
                 continue;
             }
-            let Some(entity) = self.states.match_slot(
-                stored,
-                self.prefix,
-                self.brep_source,
-                kind,
-                group.slots[index],
-            ) else {
+            let Some(entity) =
+                self.states
+                    .match_slot(stored, self.prefix, self.brep_source, kind, slots[index])
+            else {
                 continue;
             };
             pick.resolved = Some(vec![entity]);
@@ -5012,16 +5172,21 @@ impl FeatureWalker<'_, '_> {
                 excluded,
                 resolved,
             } => {
-                let first_seed_record = terms.first().and_then(|term| {
-                    let pick = term.seeds.as_slice().first()?;
-                    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-                        return None;
-                    };
-                    let &[value] = values.as_slice() else {
-                        return None;
-                    };
-                    u32::try_from(value).ok()
-                });
+                // A rule without terms names no seed, so the scope gives the
+                // group that selects the entities.
+                let first_seed_record = match terms.first() {
+                    Some(term) => term
+                        .seeds
+                        .as_slice()
+                        .first()
+                        .and_then(integer_native_record),
+                    None => self
+                        .slots
+                        .joint_groups
+                        .get(&(self.stream, self.scope_record_index))
+                        .copied()
+                        .flatten(),
+                };
                 for (t, term) in terms.iter_mut().enumerate() {
                     let seed_kind = match term.rule {
                         SelectionRule::Of {
@@ -5199,7 +5364,6 @@ impl FeatureWalker<'_, '_> {
         };
         use cadmpeg_ir::design::dimension::Dimension;
         use cadmpeg_ir::math::portable::Portable;
-        use cadmpeg_ir::math::Vector3;
 
         if plane.resolved.is_none() || plane.inputs.len() != 1 {
             return false;
@@ -5241,8 +5405,10 @@ impl FeatureWalker<'_, '_> {
             return false;
         };
 
-        let expected_origin = expected_parent.origin().get();
-        let expected_normal = Vector3::from(*expected_parent.frame().axis());
+        let expected = (
+            expected_parent.origin().get(),
+            *expected_parent.frame().axis(),
+        );
         let sin_angular = self.angular_tolerance.portable_sin();
         let stored = self.states.of_feature(self.feature).anchored(&picks.at);
         let matched_entity = if stored.is_empty() {
@@ -5250,18 +5416,13 @@ impl FeatureWalker<'_, '_> {
         } else {
             let faces = self.datum_recipe_faces(&stored, record);
             let mut parents = faces.into_iter().flatten().filter(|face| {
-                self.states.topo.face_oriented_plane(face).is_some_and(
-                    |(face_origin, face_normal)| {
-                        let delta = Vector3::new(
-                            expected_origin.x - face_origin.x,
-                            expected_origin.y - face_origin.y,
-                            expected_origin.z - face_origin.z,
-                        );
-                        face_normal.dot(expected_normal) > 0.0
-                            && face_normal.cross(expected_normal).norm() <= sin_angular
-                            && delta.dot(face_normal).abs() <= self.linear_tolerance
-                    },
-                )
+                self.states
+                    .topo
+                    .face_oriented_plane(face)
+                    .and_then(|plane| parallel::planes(plane, expected, sin_angular))
+                    .is_some_and(|(sense, distance)| {
+                        sense == Sense::Forward && distance.abs() <= self.linear_tolerance
+                    })
             });
             parents
                 .next()
@@ -6196,11 +6357,40 @@ impl FeatureWalker<'_, '_> {
                         self.selection("kind.value.body", &mut convert.body, ExpectedKind::Body);
                         self.selection("kind.value.fixed", &mut convert.fixed, ExpectedKind::Face);
                     }
+                    SheetMetalKind::Rip(rip) => self.rip(rip),
+                    SheetMetalKind::CornerSeam { corners, .. } => {
+                        for (at, corner) in corners.iter_mut().enumerate() {
+                            for (side, edge) in corner.iter_mut().enumerate() {
+                                self.selection(
+                                    &format!("kind.value.corners.{at}.{side}"),
+                                    edge,
+                                    ExpectedKind::Edge,
+                                );
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 self.native_options(&mut sheet.native_options);
             }
             _ => {}
+        }
+    }
+
+    fn rip(&mut self, rip: &mut Rip) {
+        match rip {
+            Rip::Faces { faces } => {
+                self.selection("kind.value.faces", faces, ExpectedKind::Face);
+            }
+            Rip::Along {
+                path: RipPath::Line { face, from, to },
+                ..
+            } => {
+                self.selection("kind.value.path.face", face, ExpectedKind::Face);
+                self.construction("kind.value.path.from", from, ExpectedKind::Any);
+                self.construction("kind.value.path.to", to, ExpectedKind::Any);
+            }
+            Rip::Along { .. } => {}
         }
     }
 
@@ -6681,6 +6871,158 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
         if let Some(curve) = inline_curve {
             witness.curves.push(curve);
         }
+    }
+}
+
+#[cfg(test)]
+mod parallel_scope_states_tests {
+    use super::{PosKey, ScopeMeta, ScopeStates};
+    use cadmpeg_ir::design::container::Container;
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId};
+    use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::document::{CadIr, Topology};
+    use cadmpeg_ir::ids::{PointId, ProductDefinitionId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::Point;
+    use cadmpeg_ir::units::FinitePoint3;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
+        let scope_def = ProductDefinitionId::mint("f3d:doc:product-def#root").unwrap();
+        let container_id = ContainerId::mint("f3d:model:timeline#t-root").unwrap();
+        let feature_id = FeatureId::mint("f3d:model:feature#f0").unwrap();
+        let member = Member::Feature(feature_id);
+        let pos = Position::After(member.clone());
+
+        let mut ir = CadIr::empty();
+        let container: Container =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "kind": "ordered",
+                "value": {
+                    "id": container_id.as_str(),
+                    "kind": "timeline",
+                    "members": [member],
+                    "folders": [],
+                    "rollback": {"kind": "end"}
+                }
+            }))
+            .unwrap();
+        ir.design.containers.push(container);
+        ir.design.scopes.push(DesignScope {
+            definition: scope_def.clone(),
+            roots: vec![container_id.clone()],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+
+        let shared_pid = PointId::mint("f3d:brep:point#shared").unwrap();
+        let eval_count = 64_u32;
+        let mut prev_id: Option<EvaluationId> = None;
+        for i in 0..eval_count {
+            let eid = EvaluationId::mint(format!("f3d:eval:evaluation#{i}")).unwrap();
+            let mut records = Topology::default();
+            let unique_pid = PointId::mint(format!("f3d:brep:point#{i}")).unwrap();
+            records.points.push(Point::new(
+                unique_pid,
+                FinitePoint3::new(Point3::new(f64::from(i), 0.0, 0.0)).unwrap(),
+                None,
+            ));
+            // Overwrite the shared point across chunk boundaries to assert forward-order merge.
+            if i == 0 || i == 15 || i == 40 || i == eval_count - 1 {
+                records.points.push(Point::new(
+                    shared_pid.clone(),
+                    FinitePoint3::new(Point3::new(f64::from(i), 1.0, 2.0)).unwrap(),
+                    None,
+                ));
+            }
+            let base = match &prev_id {
+                None => StateBase::Empty,
+                Some(prev) => StateBase::Evaluation(prev.clone()),
+            };
+            let of = if i == eval_count - 1 {
+                Evaluated::State(pos.clone())
+            } else {
+                Evaluated::State(Position::Start(container_id.clone()))
+            };
+            ir.design.evaluations.push(Evaluation {
+                id: eid.clone(),
+                scope: scope_def.clone(),
+                of,
+                configuration: None,
+                status: EvaluationStatus::Current,
+                content: Some(StateContent {
+                    base,
+                    delta: StateDelta {
+                        records,
+                        ..StateDelta::default()
+                    },
+                }),
+                native_ref: None,
+            });
+            prev_id = Some(eid);
+        }
+
+        let meta_serial = ScopeMeta::collect(&ir, &scope_def).unwrap();
+        let serial = ScopeStates::build_with_workers(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
+            &scope_def,
+            meta_serial,
+            None,
+            1,
+        )
+        .unwrap();
+
+        let meta_par = ScopeMeta::collect(&ir, &scope_def).unwrap();
+        let parallel = ScopeStates::build_with_workers(
+            &ir.geometry,
+            &ir.design.scopes,
+            &ir.design.evaluations,
+            &scope_def,
+            meta_par,
+            None,
+            8,
+        )
+        .unwrap();
+
+        let serial_pts: BTreeMap<_, _> = serial
+            .topo
+            .overlay
+            .points
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.get()))
+            .collect();
+        let parallel_pts: BTreeMap<_, _> = parallel
+            .topo
+            .overlay
+            .points
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.get()))
+            .collect();
+        assert_eq!(parallel_pts, serial_pts);
+        assert_eq!(
+            parallel
+                .topo
+                .point_pos("f3d:brep:point#shared")
+                .unwrap()
+                .get(),
+            Point3::new(f64::from(eval_count - 1), 1.0, 2.0)
+        );
+        assert_eq!(
+            parallel.evaluations.contains_key(&(PosKey::of(&pos), None)),
+            serial.evaluations.contains_key(&(PosKey::of(&pos), None))
+        );
+        assert_eq!(parallel.pool.faces.len(), serial.pool.faces.len());
     }
 }
 

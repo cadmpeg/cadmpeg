@@ -121,7 +121,8 @@ fn stage_spatial_sketch(
         .copied()
         .filter_map(|entity| match *entity.geometry.definition() {
             SpatialSketchGeometryDefinition::Point { position } => Some((entity, position.get())),
-            SpatialSketchGeometryDefinition::Line { .. } => None,
+            SpatialSketchGeometryDefinition::Line { .. }
+            | SpatialSketchGeometryDefinition::Arc(_) => None,
         })
         .collect::<Vec<_>>();
     let marker_offsets = first_marker_offsets_by_id(
@@ -186,7 +187,14 @@ fn stage_spatial_sketch(
             )
         })
         .collect::<Vec<_>>();
-    if entities.len() != line_entities.len() + point_entities.len() {
+    // An arc keeps its stored record.
+    let arcs = entities.iter().filter(|entity| {
+        matches!(
+            *entity.geometry.definition(),
+            SpatialSketchGeometryDefinition::Arc(_)
+        )
+    });
+    if entities.len() != line_entities.len() + point_entities.len() + arcs.count() {
         return Err(cadmpeg_core::CodecError::NotImplemented(format!(
             "SLDPRT spatial sketch {} supports retained point and line geometry only",
             sketch.id.as_str()

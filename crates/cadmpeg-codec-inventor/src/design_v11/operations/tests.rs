@@ -555,6 +555,10 @@ fn sweep_and_loft_keep_profiles_paths_and_outputs() {
         panic!("sweep");
     };
     assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
+    assert_eq!(
+        sweep.controls.orientation,
+        Some(cadmpeg_ir::design::ops::swept::SweepOrientation::FollowPath)
+    );
     let FeatureOperation::Loft(loft) = admit(&operation::Operation::Loft {
         sections: vec![
             native_profile(PROFILE_NAME),
@@ -1837,6 +1841,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 
+mod dressup;
 mod extrude_bodies;
 mod mirror;
 mod pattern_pitches;

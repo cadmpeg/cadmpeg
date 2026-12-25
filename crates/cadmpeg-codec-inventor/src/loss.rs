@@ -35,6 +35,12 @@ pub(crate) enum InventorLossCode {
     GeometryKernelCarrierNotTransferred,
     /// Faces use procedural surfaces without a decoded carrier.
     GeometryProceduralSurfaceNotTransferred,
+    /// Surface constructions are not typed; their solved caches are read.
+    GeometryProceduralSurfaceUntyped,
+    /// Blend constructions are read without their native fields.
+    GeometryProceduralSurfaceFieldsUnprojected,
+    /// Only one of the two supports of a rolling-ball blend resolves.
+    GeometryBlendSupportPartial,
     /// Edges rest on procedural curve records without a decoded carrier.
     GeometryProceduralCurveUndecoded,
     /// Edges carry a curve fitted to the intersection of their surfaces.
@@ -257,6 +263,8 @@ pub(crate) enum InventorLossCode {
     /// A typed Stitch Surface keeps its Boolean controls as source properties
     /// and assumes the tolerance role of its slot-4 parameter.
     FeatureStitchControlsNative,
+    /// A Boundary Patch with a boundary other than a sketch profile stays native.
+    FeatureBoundaryPatchOperandsNative,
     /// Shell operations retain construction controls only natively.
     FeatureShellDefinitionPartial,
     /// A typed Shell assumes the inside and outside polarity of direction values 0 and 1
@@ -336,8 +344,8 @@ pub(crate) enum InventorLossCode {
     FeatureEdgeInventoryUnavailable,
     /// A feature-label class has no recognized family; its features stay native and the note names the class.
     FeatureNativeClassUnrecognized,
-    /// A feature's family is assumed from its feature-label class's record form and default label; the note names the feature and the class.
-    FeatureClassFamilyAssumed,
+    /// Face Draft operands stay in their native records.
+    FeatureFaceDraftOperandsNative,
     /// Solid Bend Part operands have no admitted layout.
     FeatureBendPartOperandsNative,
     /// A sheet-metal style record has a segment version without a field layout; plates that need the style stay native.
@@ -648,6 +656,9 @@ pub(crate) enum InventorLossCode {
     KernelDialectUnverified,
     /// The selected kernel carrier did not expose a parseable kernel header.
     KernelCarrierUnparseable,
+    /// Kernel records of kinds that the decoder does not read are not in the
+    /// document.
+    KernelRecordsUnread,
     /// An independently framed kernel product string is unreadable.
     KernelHeaderMetadataUnresolved,
     /// An optional kernel tolerance cannot enter document units.
@@ -730,6 +741,11 @@ impl InventorLossCode {
             Self::GeometryProceduralSurfaceNotTransferred => {
                 "geometry.procedural-surface-not-transferred"
             }
+            Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
+            Self::GeometryProceduralSurfaceFieldsUnprojected => {
+                "geometry.procedural-surface-fields-unprojected"
+            }
+            Self::GeometryBlendSupportPartial => "geometry.blend-support-partial",
             Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
@@ -851,6 +867,7 @@ impl InventorLossCode {
             Self::FeatureThickenControlsNative => "feature.thicken-controls-native",
             Self::FeatureThickenConstructionNative => "feature.thicken-construction-native",
             Self::FeatureStitchControlsNative => "feature.stitch-controls-native",
+            Self::FeatureBoundaryPatchOperandsNative => "feature.boundary-patch-operands-native",
             Self::FeatureShellDefinitionPartial => "feature.shell-definition-partial",
             Self::FeatureShellDirectionAssumed => "feature.shell-direction-assumed",
             Self::FeatureShellExtensionNative => "feature.shell-extension-native",
@@ -924,7 +941,7 @@ impl InventorLossCode {
             Self::FeatureEdgeInventoryUnavailable => "feature.edge-inventory-unavailable",
             Self::FeatureBendPartOperandsNative => "feature.bend-part-operands-native",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
-            Self::FeatureClassFamilyAssumed => "feature.class-family-assumed",
+            Self::FeatureFaceDraftOperandsNative => "feature.face-draft-operands-native",
             Self::FeatureSheetMetalStyleVersionUnread => "feature.sheet-metal-style-version-unread",
             Self::FeatureBodySelectionNative => "feature.body-selection-native",
             Self::FeatureMirrorOperandsNative => "feature.mirror-operands-native",
@@ -1051,6 +1068,7 @@ impl InventorLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
+            Self::KernelRecordsUnread => "source.kernel-records-unread",
             Self::KernelHeaderMetadataUnresolved => "source.kernel-header-metadata-unresolved",
             Self::KernelHeaderToleranceUnresolved => "source.kernel-header-tolerance-unresolved",
             Self::ContainerNoncanonical => "container.noncanonical",
@@ -1110,9 +1128,11 @@ impl InventorLossCode {
             | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
             | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
-            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
-                LossTaxonomy::ProceduralReduced
-            }
+            Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
+            | Self::GeometryBlendSupportPartial
+            | Self::GeometryProceduralCurveUndecoded
+            | Self::GeometryProceduralCurveApproximated => LossTaxonomy::ProceduralReduced,
             Self::TopologyFaceBoundaryUnstated
             | Self::TopologyFacesNotEmitted
             | Self::TopologyBodyOutsideFinalSolid => LossTaxonomy::TopologyNotTransferred,
@@ -1132,7 +1152,9 @@ impl InventorLossCode {
             | Self::GeometryTolerantCoedgeExtensionUnsettled
             | Self::GeometryTolerantCoedgeExtensionTailUnread
             | Self::SurfaceTorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
-            Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
+            Self::KernelCarrierUnparseable | Self::KernelRecordsUnread => {
+                LossTaxonomy::RecordNotTyped
+            }
             Self::KernelHeaderMetadataUnresolved
             | Self::ContainerNoncanonical
             | Self::PropertySetCodePageAssumed
@@ -1184,6 +1206,7 @@ impl InventorLossCode {
             | Self::FeatureThickenControlsNative
             | Self::FeatureThickenConstructionNative
             | Self::FeatureStitchControlsNative
+            | Self::FeatureBoundaryPatchOperandsNative
             | Self::FeatureDesignOperationNative
             | Self::FeatureOutputNotStated
             | Self::SketchDesignConstraintNative
@@ -1228,7 +1251,7 @@ impl InventorLossCode {
             | Self::FeatureEdgeInventoryUnavailable
             | Self::FeatureBendPartOperandsNative
             | Self::FeatureNativeClassUnrecognized
-            | Self::FeatureClassFamilyAssumed
+            | Self::FeatureFaceDraftOperandsNative
             | Self::FeatureSheetMetalStyleVersionUnread
             | Self::FeatureBodySelectionNative
             | Self::FeatureMirrorOperandsNative
@@ -1419,6 +1442,9 @@ mod tests {
             [
                 "geometry.kernel-carrier-not-transferred",
                 "geometry.procedural-surface-not-transferred",
+                "geometry.procedural-surface-untyped",
+                "geometry.procedural-surface-fields-unprojected",
+                "geometry.blend-support-partial",
                 "geometry.procedural-curve-undecoded",
                 "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
@@ -1512,6 +1538,7 @@ mod tests {
                 "feature.thicken-automatic-blending-native",
                 "feature.thicken-surface-output-native",
                 "feature.stitch-controls-native",
+                "feature.boundary-patch-operands-native",
                 "feature.shell-definition-partial",
                 "feature.shell-direction-assumed",
                 "feature.shell-extension-native",
@@ -1552,7 +1579,7 @@ mod tests {
                 "feature.sheet-metal-native-unexplained",
                 "feature.edge-inventory-unavailable",
                 "feature.native-class-unrecognized",
-                "feature.class-family-assumed",
+                "feature.face-draft-operands-native",
                 "feature.bend-part-operands-native",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",
@@ -1666,6 +1693,7 @@ mod tests {
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
+                "source.kernel-records-unread",
                 "source.kernel-header-metadata-unresolved",
                 "source.kernel-header-tolerance-unresolved",
                 "container.noncanonical",

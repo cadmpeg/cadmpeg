@@ -28,7 +28,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 
 use super::names::native;
-use super::sketch::pick;
 use super::swept::Context;
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::resolved_features::conversions::{BendRadius, Conversion, Stated};
@@ -185,7 +184,7 @@ fn fixed(feature: &FeatureId, stated: &Stated, context: &Context<'_>) -> Option<
             .names
             .face(list, |owner| context.precedes(owner, feature))
         {
-            let mut picked = pick(PickTarget::Entity(name));
+            let mut picked = Picked::new(PickTarget::Entity(name));
             picked.native = Some(native(list));
             return Some(picked);
         }
@@ -196,7 +195,7 @@ fn fixed(feature: &FeatureId, stated: &Stated, context: &Context<'_>) -> Option<
         .filter(|owner| context.precedes(owner, feature))
         .cloned()
         .map(NativeOwner::Feature);
-    let mut picked = pick(PickTarget::Native { within });
+    let mut picked = Picked::new(PickTarget::Native { within });
     picked.native = Some(NativeName {
         codec: cadmpeg_ir::codec_id!("sldprt"),
         value: NativeNameValue::Text(NonBlankString::new(face.path.clone())?),

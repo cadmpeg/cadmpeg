@@ -915,6 +915,26 @@ fn a_tapped_hole_states_the_sizes_of_its_cosmetic_thread() {
     assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.standard"));
 }
 
+/// A tapped hole at two positions has a cosmetic thread at each, on faces that
+/// it made. Threads of one size give the sizes of the hole; threads of two
+/// sizes leave them unread.
+#[test]
+fn a_tapped_hole_takes_the_one_size_of_the_threads_on_its_faces() {
+    let size: &[(&str, &str)] = &[("D2", "&lt;MOD-DIAM&gt;6")];
+    let other: &[(&str, &str)] = &[("D2", "&lt;MOD-DIAM&gt;8")];
+    for (second, path, read) in [
+        (size, FacePath::Terminal, true),
+        (size, FacePath::Traversed, true),
+        (other, FacePath::Terminal, false),
+    ] {
+        let pair = hole_and_threads(3, &[], &[size, second], path);
+        let thread = pair.hole.thread.as_ref().expect("a thread");
+        assert_eq!(thread.major_diameter.is_some(), read);
+        let sizes = "the sizes of the thread of a hole";
+        assert_eq!(pair.operand_note.contains(sizes), !read);
+    }
+}
+
 /// A cosmetic thread that states no `D1` length dimension is a through thread,
 /// so the tapped hole states a full thread length (`sldprt.md` §2).
 #[test]
@@ -990,6 +1010,12 @@ fn a_cosmetic_thread_states_its_diameter_and_its_length() {
         assert_eq!(thread.spec.major_diameter, Some(diameter));
         assert_eq!(thread.spec.length, Some(ThreadLength::Full));
     });
+    thread(
+        &[("D1", "0mm"), ("D2", "&lt;MOD-DIAM&gt;8")],
+        |thread, _| {
+            assert_eq!(thread.spec.length, None);
+        },
+    );
     thread(&[], |thread, _| {
         assert_eq!(thread.spec.major_diameter, None);
     });
@@ -1041,6 +1067,41 @@ fn a_thread_requires_its_face_selections_to_agree() {
                 }
             },
         );
+    }
+}
+
+/// The object of a cosmetic thread states its pitch. One thread on a
+/// millimetre stands for other pitches as well.
+#[test]
+fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
+    use crate::carchive::reader::ThreadValues;
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Thread1" id="20"/></Keywords>"#,
+        &[("moCosmeticThread_c", "Thread1", 20)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let at = lane.names.iter().find(|name| name.value == "Thread1");
+    let at = usize::try_from(at.unwrap().offset).unwrap() + 1;
+    for (per_mm, read) in [(0.5, Some(2.0)), (1.0, None)] {
+        let mut exact = ExactProfiles::default();
+        exact.insert_thread_values(&lane.id, vec![ThreadValues { at, per_mm }]);
+        let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Thread1");
+        let FeatureOperation::Thread(thread) = &feature.definition.operation else {
+            panic!("thread")
+        };
+        let pitch = thread.spec.pitch.as_ref().map(|pitch| match pitch {
+            Dimension::Literal(pitch) => pitch.get(),
+            pitch => panic!("{pitch:?}"),
+        });
+        assert_eq!(pitch, read);
+        let clause = "the pitch and the hand of a thread";
+        assert_eq!(unread(feature, &typed).contains(clause), read.is_none());
     }
 }
 

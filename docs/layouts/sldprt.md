@@ -4869,13 +4869,20 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `scale` | `f64` | little | spec | The options hold f64 `1` at +8 · value `1.0` |
+| 35 | 1 | `thin` | `u8` | little | spec | a thin byte (`0` or `1`) at +35 |
+| 36 | 8 | `thickness` | `f64` | little | spec | the wall thickness as an f64 in metres at +36 |
+| 44 | 8 | `second_thickness` | `f64` | little | spec | a second f64 thickness at +44 |
+| 52 | 4 | `wall_type` | `u32` | little | spec | the u32 wall type at +52 |
 | 86 | 2 | `circular_section` | `u16` | little | spec | Their circular-section selector u16 |
 | 88 | 2 | `section_word` | `u16` | little | spec | A zero section word follows the selector · value `0` |
 | 90 | 8 | `diameter` | `f64` | little | spec | The section diameter f64 is in metres |
 
 Unstated regions:
 
-- `0..86` (86 B): Sweep options before the section fields.
+- `0..8` (8 B): Sweep options before the f64 1.
+- `16..35` (19 B): Sweep options between the f64 1 and the thin byte.
+- `56..86` (30 B): Sweep options between the wall type and the section fields.
 - `98..105` (7 B): Sweep options after the section diameter.
 
 ## `sweep_reference_blob_trailer`

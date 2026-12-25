@@ -17,6 +17,7 @@ use crate::history_records::states::{
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_core::decode::extend_unique;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -197,8 +198,8 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     // that holds one body. A Combine tool of another history can
                     // have candidate faces here, because a join tags them with it.
                     let mut other_body = false;
-                    if operand.resolved_body_slot.is_none() {
-                        if let [body] = topology.bodies.as_slice() {
+                    if operand.resolved_body_slot.is_none() && topology.bodies.len() == 1 {
+                        if let Some(&body) = topology.bodies.first() {
                             let in_source = operand.references().iter().any(|reference| {
                                 reference
                                     .candidate_faces
@@ -207,15 +208,15 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                             });
                             if in_source {
                                 other_body = is_combine(&operand, &scopes_by_key)
-                                    && made_by_unnamed_feature(&operand, topology, *body);
+                                    && made_by_unnamed_feature(&operand, topology, body);
                                 if !other_body {
-                                    operand.resolved_body_slot = Some(*body);
+                                    operand.resolved_body_slot = Some(body);
                                 }
                                 length_assumed |= other_body
                                     && topology
                                         .body_design_links
                                         .iter()
-                                        .any(|link| link.body == *body && link.length_assumed);
+                                        .any(|link| link.body == body && link.length_assumed);
                             }
                         }
                     }
@@ -430,12 +431,11 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<
 pub(super) fn recipes_by_id(
     recipes: &[crate::records::recipes::ConstructionRecipe],
 ) -> FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>> {
-    let mut out = FastMap::<_, Option<_>>::default();
-    for recipe in recipes {
-        out.entry(recipe.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(recipe));
-    }
+    let mut out = FastMap::default();
+    extend_unique(
+        &mut out,
+        recipes.iter().map(|recipe| (recipe.id.as_str(), recipe)),
+    );
     out
 }
 

@@ -12,15 +12,16 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint2;
 use serde::{Deserialize, Serialize};
 
+use super::stored_curve::{stored_curve, width, StoredCurve};
 use super::{PmDcSketchEntity, PmDcSketchEntityKind, PmDcSketchEntityPayload};
 use crate::layout::{
     pm_dc_open_cubic_curve_prefix as open_prefix, pm_dc_open_cubic_pole_prefix as open_poles,
-    pm_dc_spline_curve_prefix as curve_prefix,
 };
 use crate::pmdc::{
-    content_header, reference_list_with_context, u32_list_with_context, Cursor, PmDcListMetadata,
-    PmDcReference, PmDcReferenceList, PmDcU32List,
+    content_header, reference_list, u32_list, PmDcListMetadata, PmDcReference, PmDcReferenceList,
+    PmDcU32List,
 };
+use crate::reader::Cursor;
 
 const OPEN_ARRAY_TOLERANCE: f64 = 1.0e-9;
 const OPEN_POLE_TOLERANCE: f64 = 1.0e-12;
@@ -71,94 +72,21 @@ pub(crate) enum SplineTail {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct SplineCurve {
-    form: u32,
-    degree: u32,
-    tolerance: FiniteReal,
-    knot_value: u32,
-    knots: Vec<FiniteReal>,
-    knot_values: [u32; 2],
-    pole_value: u32,
-    poles: Vec<[FiniteReal; 2]>,
-    pole_tolerance: FiniteReal,
-    values: [u32; 2],
-    interval: [FiniteReal; 2],
-    terminal_value: FiniteReal,
-}
-
-fn width(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
-    if cursor.u32("spline scalar width")? != curve_prefix::SCALAR_WIDTH_VALUE {
-        return Err(CodecError::NotImplemented(
-            "Inventor spline scalar width is not 8".into(),
-        ));
-    }
-    Ok(())
-}
+type SplineCurve = StoredCurve<[FiniteReal; 2]>;
 
 fn curve(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineCurve, CodecError> {
-    let form = cursor.u32("spline curve form")?;
-    let degree = cursor.u32("spline degree")?;
-    let tolerance = cursor.f64("spline tolerance")?;
-    let knot_count = cursor.u32("spline knot count")?;
-    let knot_value = cursor.u32("spline knot value")?;
+    let curve = stored_curve(ctx, cursor)?;
     width(cursor)?;
-    let knots = cursor.counted_reals(
-        ctx,
-        knot_count,
-        "read Inventor spline scalars",
-        "spline scalar",
-        "Inventor spline scalar count exceeds remaining payload",
-    )?;
-    let knot_values = cursor.u32_array("spline knot values")?;
-    if knot_values != [0, 0] {
-        return Err(CodecError::NotImplemented(
-            "Inventor spline has nonzero knot values".into(),
-        ));
-    }
-    width(cursor)?;
-    let pole_count = cursor.u32("spline pole count")?;
-    let pole_value = cursor.u32("spline pole value")?;
-    width(cursor)?;
-    let count = cursor
-        .view()
-        .counted(u64::from(pole_count), 16)
-        .ok_or_else(|| {
-            CodecError::malformed("Inventor spline pole count exceeds remaining payload")
-        })?;
-    let mut poles =
-        ctx.alloc_filled_bounded(count, [FiniteReal::ZERO; 2], "read Inventor spline poles")?;
-    for pole in &mut poles {
-        *pole = super::point2(cursor, "spline pole")?;
-    }
-    let pole_tolerance = cursor.f64("spline pole tolerance")?;
-    let values = cursor.u32_array("spline curve values")?;
-    let interval = super::point2(cursor, "spline interval")?;
-    let terminal_value = cursor.f64("spline curve terminal value")?;
-    width(cursor)?;
-    Ok(SplineCurve {
-        form,
-        degree,
-        tolerance,
-        knot_value,
-        knots,
-        knot_values,
-        pole_value,
-        poles,
-        pole_tolerance,
-        values,
-        interval,
-        terminal_value,
-    })
+    Ok(curve)
 }
 
 /// The curve tail: one reference list, or a gate pair whose gate `1, 0`
 /// stores two reference lists. The form is read from the bytes: a list starts
 /// with the type-2 marker word, a gate with its count word.
-fn spline_tail(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineTail, CodecError> {
+fn spline_tail(cursor: &mut Cursor<'_>) -> Result<SplineTail, CodecError> {
     if cursor.peek_u32("spline tail marker")? == LIST_MARKER_WORD {
         return Ok(SplineTail::List {
-            list: reference_list_with_context(ctx, cursor, 2, "spline tail list")?,
+            list: reference_list(cursor, 2, "spline tail list")?,
         });
     }
     let present = cursor.u32("spline tail gate")?;
@@ -167,18 +95,8 @@ fn spline_tail(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<Splin
     match present {
         0 => {}
         1 => {
-            lists.push(reference_list_with_context(
-                ctx,
-                cursor,
-                2,
-                "spline tail list",
-            )?);
-            lists.push(reference_list_with_context(
-                ctx,
-                cursor,
-                2,
-                "spline tail list",
-            )?);
+            lists.push(reference_list(cursor, 2, "spline tail list")?);
+            lists.push(reference_list(cursor, 2, "spline tail list")?);
         }
         _ => {
             return Err(CodecError::NotImplemented(
@@ -203,16 +121,16 @@ pub(crate) fn parse(
     let entity_flags = cursor.u32("spline entity flags")?;
     let sketch = cursor.reference("spline sketch reference")?;
     let data = SplineRecord {
-        points: reference_list_with_context(ctx, &mut cursor, 2, "spline point list")?,
-        tail: spline_tail(ctx, &mut cursor)?,
+        points: reference_list(&mut cursor, 2, "spline point list")?,
+        tail: spline_tail(&mut cursor)?,
         handles: cursor.u32_array("spline handle words")?,
-        point_values: u32_list_with_context(ctx, &mut cursor, 2, "spline point value list")?,
+        point_values: u32_list(&mut cursor, 2, "spline point value list")?,
         state: cursor.u32("spline state")?,
         primary: curve(ctx, &mut cursor)?,
         curve_state: cursor.u8("spline curve state")?,
         auxiliary: [
-            reference_list_with_context(ctx, &mut cursor, 2, "spline auxiliary list")?,
-            reference_list_with_context(ctx, &mut cursor, 2, "spline auxiliary list")?,
+            reference_list(&mut cursor, 2, "spline auxiliary list")?,
+            reference_list(&mut cursor, 2, "spline auxiliary list")?,
         ],
         auxiliary_values: cursor.u32_array("spline auxiliary values")?,
         secondary_prefix: cursor.u8("spline secondary prefix")?,
@@ -261,7 +179,8 @@ impl SplineRecord {
             || curve.tolerance.get() != OPEN_ARRAY_TOLERANCE
             || curve.pole_tolerance.get() != OPEN_POLE_TOLERANCE
             || curve.values != [1, 1]
-            || curve.knot_values != [0, 0]
+            || curve.weight_value != 0
+            || !curve.weights.is_empty()
             || usize::try_from(curve.knot_value).ok()? != curve.knots.len()
             || curve.pole_value != open_poles::POLE_VALUE_VALUE
             || curve.terminal_value != FiniteReal::ZERO
@@ -301,7 +220,8 @@ impl SplineRecord {
             || self.secondary_prefix != 0
             || self.secondary_state != 0
             || self.terminal_values != [2, 0, 0, 0, 0, 0, 0, 0, 0]
-            || curve.knot_values != [0, 0]
+            || curve.weight_value != 0
+            || !curve.weights.is_empty()
             || curve.terminal_value != FiniteReal::ZERO
             || usize::try_from(curve.pole_value).ok()? != curve.poles.len()
         {
@@ -406,7 +326,12 @@ impl SplineCurve {
         let curve = self;
         let degree = usize::try_from(curve.degree).map_err(|_| CurveRefusal::Controls)?;
         let poles = curve.poles.len();
-        if degree == 0 || poles == 0 || curve.knots.len() != poles + degree + 1 {
+        if degree == 0
+            || poles == 0
+            || curve.knots.len() != poles + degree + 1
+            || curve.weight_value != 0
+            || !curve.weights.is_empty()
+        {
             return Err(CurveRefusal::Controls);
         }
         if !curve.knots.windows(2).all(|pair| pair[0] <= pair[1]) {

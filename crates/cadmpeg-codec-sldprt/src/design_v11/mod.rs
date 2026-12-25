@@ -441,6 +441,7 @@ pub(crate) fn project(
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
     decoded.hold_companion_dimensions(histories, lanes);
     decoded.repeat_dimensions(histories);
+    decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles);
     let mut readings = parameters::Readings::new(
         decoded,
         length,
@@ -926,6 +927,12 @@ pub(crate) fn project(
                 &between.blend_unavailable,
             ));
             let mut unread = typed.unread.clone();
+            let alone = if stale {
+                HashSet::new()
+            } else {
+                let makers = names.lone_makers(&ir.geometry.faces);
+                states::booleans::sole_makers(&ir.geometry, &bodies, &makers)
+            };
             let settled = states::booleans::settle(
                 &mut timeline.features,
                 &states::booleans::Settled {
@@ -937,6 +944,8 @@ pub(crate) fn project(
                         .collect(),
                     configuration: configurations.active.as_ref(),
                     current: (&at, &bodies),
+                    faces: &ir.geometry.faces,
+                    alone,
                 },
                 &ctx.policy().limits,
                 &mut unread,
@@ -972,6 +981,7 @@ pub(crate) fn project(
                         &read.configurations,
                         histories,
                         &bodies,
+                        losses,
                     )?,
                     ..Default::default()
                 },
@@ -1305,9 +1315,17 @@ pub(crate) fn state_current_model(
             }
         }
     }
+    let mut losses = Vec::new();
     let retired = if listed {
         let Ok(retired) = ctx.run_part(|| {
-            states::retired_records(ctx, ir, &read.configurations, histories, &bodies)
+            states::retired_records(
+                ctx,
+                ir,
+                &read.configurations,
+                histories,
+                &bodies,
+                &mut losses,
+            )
         })?
         else {
             return Ok(CurrentModel::default());
@@ -1323,7 +1341,6 @@ pub(crate) fn state_current_model(
     } else {
         BTreeMap::new()
     };
-    let mut losses = Vec::new();
     let unassigned =
         configurations::unassigned_bodies(&ir.geometry.bodies, &bodies, &retired, &mut losses);
     bodies.extend(unassigned);

@@ -67,8 +67,8 @@ pub(super) fn ends_the_write(error: &CodecError) -> bool {
 /// Synthesizes `ir`, with each open shell that `version` does not define
 /// written as unjoined trimmed surfaces. Each time the write fails, drops the
 /// faces, else the bodies, that use a record the failure names, else the
-/// curves it names that no face or body uses, and synthesizes again; when the
-/// failure names none, writes the empty file.
+/// curves and surfaces it names that no face or body uses, and synthesizes
+/// again; when the failure names none, writes the empty file.
 pub(super) fn synthesize_dropping(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -98,7 +98,7 @@ pub(super) fn synthesize_dropping(
         };
         let culprits = Culprits::named(&Uses::new(&document), &unwritten.records);
         if culprits.faces.is_empty() && culprits.bodies.is_empty() {
-            let Some((smaller, mut notes)) = without_free_curves(&document, &unwritten) else {
+            let Some((smaller, mut notes)) = without_free_carriers(&document, &unwritten) else {
                 return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
             };
             dropped.append(&mut notes);
@@ -120,35 +120,57 @@ pub(super) fn synthesize_dropping(
     }
 }
 
-/// `ir` without the curves that `unwritten` names, which no face or body
-/// uses, and without the constructions that define them, with a loss for each
-/// curve; `None` where `unwritten` names no curve.
-fn without_free_curves(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<LossNote>)> {
-    let named =
-        |curve: &&cadmpeg_ir::geometry::Curve| unwritten.records.contains(curve.id.as_str());
-    let curves = ir.geometry.curves.iter().filter(named).collect::<Vec<_>>();
-    if curves.is_empty() {
-        return None;
-    }
-    let constructions = curves
+/// `ir` without the curves and surfaces that `unwritten` names, which no face
+/// or body uses, and without the constructions that define them, with a loss
+/// for each; `None` where `unwritten` names no curve and no surface.
+fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<LossNote>)> {
+    let named = |id: &str| unwritten.records.contains(id);
+    let geometry = &ir.geometry;
+    let curves = geometry
+        .curves
         .iter()
-        .filter_map(|curve| curve.geometry.procedural_construction())
-        .collect::<BTreeSet<_>>();
+        .filter(|curve| named(curve.id.as_str()));
+    let surfaces = geometry
+        .surfaces
+        .iter()
+        .filter(|surface| named(surface.id.as_str()));
     let notes = curves
-        .iter()
-        .map(|curve| {
+        .clone()
+        .map(|curve| curve.id.as_str())
+        .chain(surfaces.clone().map(|surface| surface.id.as_str()))
+        .map(|id| {
             IgesLossCode::WriterFreeGeometryOmitted.note(format!(
-                "free record {} was not written: {}",
-                curve.id, unwritten.error
+                "free record {id} was not written: {}",
+                unwritten.error
             ))
         })
-        .collect();
+        .collect::<Vec<_>>();
+    if notes.is_empty() {
+        return None;
+    }
+    let curve_constructions = curves
+        .filter_map(|curve| curve.geometry.procedural_construction())
+        .collect::<BTreeSet<_>>();
+    let surface_constructions = surfaces
+        .filter_map(|surface| surface.geometry.procedural_construction())
+        .collect::<BTreeSet<_>>();
     let mut smaller = ir.clone();
-    smaller.geometry.curves.retain(|curve| !named(&curve));
+    smaller
+        .geometry
+        .curves
+        .retain(|curve| !named(curve.id.as_str()));
+    smaller
+        .geometry
+        .surfaces
+        .retain(|surface| !named(surface.id.as_str()));
     smaller
         .geometry
         .procedural_curves
-        .retain(|construction| !constructions.contains(&construction.id));
+        .retain(|construction| !curve_constructions.contains(&construction.id));
+    smaller
+        .geometry
+        .procedural_surfaces
+        .retain(|construction| !surface_constructions.contains(&construction.id));
     Some((smaller, notes))
 }
 

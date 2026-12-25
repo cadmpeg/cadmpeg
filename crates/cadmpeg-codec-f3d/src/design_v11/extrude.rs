@@ -3,11 +3,14 @@
 
 pub(super) mod absent_limit;
 mod at_target;
-mod chain;
+pub(super) mod chain;
+mod other_component;
+mod profile_place;
 mod target_side;
 
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
+    kinds, Construction, ConstructionInput, InputRole, PlaneValue, Relation, ScalarDimension,
+    Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -27,7 +30,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{input, names_bodies, output, Source, TARGET_BODIES};
+use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
 use super::read::{ProfileFrame, Read};
 use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
@@ -38,8 +41,9 @@ use crate::design::extrude_travel::{
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
-    DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
+    DesignExtrudeExtent, DesignExtrudeOpaqueDistanceWord, DesignExtrudeOperation,
+    DesignExtrudePrologue, DesignExtrudeSideControls, DesignExtrudeStart,
+    DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 use crate::records::feature::scope::DesignExtrudeScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -109,6 +113,10 @@ struct Extent {
     reversed: Option<bool>,
     span: Option<Span<Length>>,
     sides: Sides,
+    /// The side whose limit ends the span.
+    last: usize,
+    /// The sides that end at a body.
+    at_body: [bool; 2],
 }
 
 pub(super) fn extrude(
@@ -127,11 +135,14 @@ pub(super) fn extrude(
             NativeOption::Integer(Dimension::Literal(1)),
         );
     }
-    let profile = profile(source);
+    let mut profile = profile(source);
+    profile_place::state(&mut profile, &mut native_options, source);
     let Extent {
         reversed,
-        span,
+        mut span,
         sides,
+        last,
+        at_body,
     } = extent(
         prologue,
         &measures,
@@ -161,7 +172,7 @@ pub(super) fn extrude(
         }
     }
     unused(prologue, &measures, &faces, source);
-    at_target::charge(stored, span.as_ref(), faces.end(), source, losses);
+    at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()
@@ -268,6 +279,14 @@ fn walled(walls: Option<&DesignExtrudeWalls>, source: &Source<'_>) -> bool {
     walls.is_some_and(|walls| walls.thin) || WALLS.iter().any(|role| !source.held(role).is_empty())
 }
 
+/// The opaque distance word whose meaning is open. In a symmetric distance the
+/// word is the target option of a side that has no target, so it states nothing.
+fn open_distance_word(prologue: DesignExtrudePrologue) -> Option<DesignExtrudeOpaqueDistanceWord> {
+    prologue
+        .opaque_distance_word()
+        .filter(|_| prologue.extent() != Some(DesignExtrudeExtent::SymmetricDistance))
+}
+
 /// Charge the thin-wall block of a scope that stores an opaque distance word:
 /// the assumed place of a thin block, and a block that does not read.
 fn walls_behind_opaque_word(
@@ -284,7 +303,7 @@ fn walls_behind_opaque_word(
     }
     let feature = &source.feature;
     match walls {
-        Some(walls) if walls.thin => {
+        Some(walls) if walls.thin && open_distance_word(prologue).is_some() => {
             losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
                 "Extrude {feature} assumes that its thin-wall block keeps its place behind the opaque distance word (DR-819)."
             )));
@@ -504,7 +523,8 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
     )
 }
 
-/// The bodies that an extrusion or a revolution acts on.
+/// The bodies that an extrusion, a revolution, a pipe, or a solid primitive acts
+/// on.
 pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
     let bodies = |source: &Source<'_>, group: &Group| {
         names_bodies(group.role()) || participant_group(operation, group, source)
@@ -626,9 +646,8 @@ pub(super) fn plane(
     };
     let plane = source.read.plane(source.scope, member.value)?;
     Some(Construction::new(
-        vec![input(
+        vec![ConstructionInput::coincident(
             source.members(Some(group), operand),
-            Some((Subject::Whole, Relation::Coincident)),
         )],
         Some(plane),
     ))
@@ -671,6 +690,14 @@ fn extent(
     let mut stored = StoredSides::read(prologue, measures, faces);
     let assumed = target_side::settle(&mut stored, prologue, measures, faces, source);
     let StoredSides { reversed, extent } = stored;
+    let last = match extent {
+        StoredExtent::Between {
+            end: StoredEnd::Target { side, .. },
+            ..
+        } => side,
+        _ => 0,
+    };
+    let mut at_body = [false; 2];
     let (span, sides) = match extent {
         StoredExtent::Unread => (None, Sides::One),
         StoredExtent::Symmetric {
@@ -702,6 +729,7 @@ fn extent(
                 StoredEnd::Origin => Limit::AtOrigin,
                 StoredEnd::Distance { number, sign, .. } => amount(number, sign, source),
                 StoredEnd::Target { group, side } => {
+                    at_body[side] = at_target::names_a_body(group, source);
                     let offset = measures.offsets[side].as_ref();
                     let sense = Sense { sign, settled };
                     to_group(group, (side, offset), sense, native_options, source, losses)
@@ -709,10 +737,7 @@ fn extent(
                 StoredEnd::Next => Limit::Next,
                 StoredEnd::ThroughAll => Limit::ThroughAll,
             };
-            let span = Span::Between {
-                start: Box::new(limit(start, -along)),
-                end: Box::new(limit(end, along)),
-            };
+            let span = Span::between(limit(start, -along), limit(end, along));
             (Some(span), sides)
         }
     };
@@ -728,6 +753,8 @@ fn extent(
         reversed,
         span,
         sides,
+        last,
+        at_body,
     }
 }
 
@@ -799,7 +826,8 @@ fn to_group(
         }
         return Limit::ToPlane(plane);
     }
-    let target = source.members(Some(group), TARGET);
+    let mut target = source.members(Some(group), TARGET);
+    other_component::state(group, side, &mut target, native_options, source);
     let offset = offset.and_then(|offset| {
         let turn = facing(group, source).map(|cosine| (cosine * sense.sign).signum());
         match turn.and_then(|turn| offset.length(turn)) {
@@ -1113,7 +1141,7 @@ fn assumptions(
         }
         _ => {}
     }
-    if let Some(word) = prologue.opaque_distance_word() {
+    if let Some(word) = open_distance_word(prologue) {
         losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
             "Extrude {feature} reads the stored blind distance with an unspecified word at offset {} (DR-819).",
             word.byte_offset
